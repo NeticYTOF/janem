@@ -8,7 +8,9 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, BorderType, List, ListItem, Paragraph};
 
-use crate::app::{App, Connection, MessageRow, Pane};
+use crate::app::{
+    App, Connection, LoginState, MessageRow, Overlay, OverlayKind, Pane, Screen,
+};
 use crate::theme::{Theme, Token};
 
 /// the avatar colours, picked per author so a user keeps one colour
@@ -30,18 +32,47 @@ pub fn draw(frame: &mut Frame, app: &App) {
 
     frame.render_widget(Block::default().style(Style::default().bg(theme.color(Token::Bg))), area);
 
-    if area.width < 60 || area.height < 20 {
+    if area.width < 40 || area.height < 12 {
         let message = format!(
-            "janem needs at least 60x20, this terminal is {}x{}",
+            "janem needs at least 40x12, this terminal is {}x{}",
             area.width, area.height
         );
-        let paragraph = Paragraph::new(message)
-            .style(Style::default().fg(theme.color(Token::Danger)))
-            .centered();
-        frame.render_widget(paragraph, area);
+        frame.render_widget(
+            Paragraph::new(message)
+                .style(Style::default().fg(theme.color(Token::Danger)))
+                .centered(),
+            area,
+        );
         return;
     }
 
+    match &app.screen {
+        Screen::Login(state) => draw_login(frame, app, state, area),
+        Screen::Main => {
+            if area.width < 60 || area.height < 20 {
+                let message = format!(
+                    "janem needs at least 60x20, this terminal is {}x{}",
+                    area.width, area.height
+                );
+                frame.render_widget(
+                    Paragraph::new(message)
+                        .style(Style::default().fg(theme.color(Token::Danger)))
+                        .centered(),
+                    area,
+                );
+                return;
+            }
+            draw_main(frame, app, area);
+        }
+    }
+
+    if let Some(overlay) = &app.overlay {
+        draw_overlay(frame, app, overlay, area);
+    }
+}
+
+/// the client itself
+fn draw_main(frame: &mut Frame, app: &App, area: Rect) {
     let rows = Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).split(area);
     let main = rows[0];
     let status = rows[1];
@@ -483,6 +514,196 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
         Paragraph::new(Line::from(spans)).style(Style::default().bg(theme.color(Token::Bg))),
         area,
     );
+}
+
+/// the sign-in card
+fn draw_login(frame: &mut Frame, app: &App, state: &LoginState, area: Rect) {
+    let theme = &app.theme;
+    let width = 52u16.min(area.width.saturating_sub(2));
+    let height = 12u16.min(area.height.saturating_sub(2));
+    let card = Rect {
+        x: area.x + (area.width.saturating_sub(width)) / 2,
+        y: area.y + (area.height.saturating_sub(height)) / 2,
+        width,
+        height,
+    };
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(theme.color(Token::BorderFocus)))
+        .style(Style::default().bg(theme.color(Token::Surface)));
+    let inner = block.inner(card);
+    frame.render_widget(ratatui::widgets::Clear, card);
+    frame.render_widget(block, card);
+
+    let mut lines: Vec<Line> = vec![
+        Line::from(Span::styled(" janem", theme.bold(Token::Accent))),
+        Line::from(Span::styled(" a discord client that lives in your terminal", theme.style(Token::Muted))),
+        Line::from(""),
+    ];
+
+    match state {
+        LoginState::Idle => {
+            lines.push(Line::from(vec![
+                Span::styled(" enter ", theme.bold(Token::Accent)),
+                Span::styled(" sign in with discord", theme.style(Token::TextStrong)),
+            ]));
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled(
+                " a small window opens on discord's own login",
+                theme.dim(Token::Muted),
+            )));
+            lines.push(Line::from(Span::styled(
+                " page. sign in there, it closes itself after.",
+                theme.dim(Token::Muted),
+            )));
+        }
+        LoginState::Opening => {
+            lines.push(Line::from(Span::styled(" opening the sign-in window", theme.style(Token::Text))));
+        }
+        LoginState::Waiting => {
+            lines.push(Line::from(Span::styled(" waiting for you to finish signing in", theme.style(Token::Text))));
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled(
+                " the window is titled discord, it closes itself",
+                theme.dim(Token::Muted),
+            )));
+            lines.push(Line::from(Span::styled(" when it is done.", theme.dim(Token::Muted))));
+        }
+        LoginState::Capturing => {
+            lines.push(Line::from(Span::styled(" saving your session", theme.style(Token::Text))));
+        }
+        LoginState::Failed(reason) => {
+            lines.push(Line::from(Span::styled(
+                format!(" {}", fit(reason, inner.width as usize - 2)),
+                theme.style(Token::Danger),
+            )));
+            lines.push(Line::from(""));
+            lines.push(Line::from(vec![
+                Span::styled(" enter ", theme.bold(Token::Accent)),
+                Span::styled(" try again", theme.style(Token::TextStrong)),
+            ]));
+        }
+        LoginState::Blocked(reason) => {
+            lines.push(Line::from(Span::styled(
+                format!(" {}", fit(reason, inner.width as usize - 2)),
+                theme.style(Token::Warn),
+            )));
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled(
+                " the window is still open, finish what discord",
+                theme.dim(Token::Muted),
+            )));
+            lines.push(Line::from(Span::styled(" asked for there.", theme.dim(Token::Muted))));
+        }
+    }
+
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(" q  quit", theme.dim(Token::Faint))));
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+/// an overlay above whatever is behind it
+fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
+    let theme = &app.theme;
+    // an overlay is as tall as its content, up to a share of the screen, so a
+    // short list never opens a mostly empty box
+    let content_height = (overlay.items.len() as u16).saturating_add(4);
+    let max_height = ((area.height as u32 * 6 / 10).max(8)) as u16;
+    let (width, height) = match overlay.kind {
+        OverlayKind::Palette | OverlayKind::Switcher | OverlayKind::Keymap | OverlayKind::Settings => (
+            ((area.width as u32 * 6 / 10).max(40)) as u16,
+            content_height.min(max_height),
+        ),
+        OverlayKind::Actions | OverlayKind::Reactions | OverlayKind::Profile => {
+            (44, content_height.min(max_height))
+        }
+        OverlayKind::Confirm => (44, content_height.max(6).min(max_height)),
+    };
+    let width = width.min(area.width.saturating_sub(2));
+    let height = height.min(area.height.saturating_sub(2));
+    let rect = Rect {
+        x: area.x + (area.width.saturating_sub(width)) / 2,
+        y: area.y + (area.height.saturating_sub(height)) / 2,
+        width,
+        height,
+    };
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(theme.color(Token::BorderFocus)))
+        .style(Style::default().bg(theme.color(Token::Overlay)))
+        .title(Line::from(vec![
+            Span::styled(" ", theme.style(Token::Muted)),
+            Span::styled(overlay.kind.title(), theme.bold(Token::TextStrong)),
+        ]))
+        .title_bottom(
+            Line::from(Span::styled(
+                format!("{} ", overlay.kind.hint()),
+                theme.dim(Token::Faint),
+            ))
+            .alignment(ratatui::layout::Alignment::Right),
+        );
+    let inner = block.inner(rect);
+    frame.render_widget(ratatui::widgets::Clear, rect);
+    frame.render_widget(block, rect);
+
+    let takes_filter = matches!(
+        overlay.kind,
+        OverlayKind::Palette | OverlayKind::Switcher | OverlayKind::Keymap
+    );
+    let list_area = if takes_filter {
+        let rows = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).split(inner);
+        let text = if overlay.query.is_empty() {
+            Span::styled(" type to filter", theme.dim(Token::Faint))
+        } else {
+            Span::styled(format!(" {}", overlay.query), theme.style(Token::Text))
+        };
+        frame.render_widget(Paragraph::new(Line::from(text)), rows[0]);
+        rows[1]
+    } else {
+        inner
+    };
+
+    let items: Vec<ListItem> = overlay
+        .filtered()
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            let selected = index == overlay.selected;
+            let marker = if selected { theme.icons.selection } else { "  " };
+            let mut spans = vec![
+                Span::raw(" "),
+                Span::styled(marker.to_owned(), theme.style(Token::Accent)),
+                Span::styled(
+                    fit(&item.label, (inner.width as usize).saturating_sub(18)),
+                    if selected {
+                        theme.bold(Token::TextStrong)
+                    } else {
+                        theme.style(Token::Text)
+                    },
+                ),
+            ];
+            if let Some(key) = &item.key {
+                spans.push(Span::styled(format!("  {key}"), theme.dim(Token::Muted)));
+            }
+            if let Some(description) = &item.description
+                && !description.is_empty()
+            {
+                spans.push(Span::styled(format!("  {description}"), theme.dim(Token::Faint)));
+            }
+            let line = Line::from(spans);
+            if selected {
+                ListItem::new(line).style(Style::default().bg(theme.color(Token::SurfaceAlt)))
+            } else {
+                ListItem::new(line)
+            }
+        })
+        .collect();
+
+    frame.render_widget(List::new(items), list_area);
 }
 
 /// cut a string to a width in cells, adding an ellipsis when it had to cut

@@ -73,6 +73,19 @@ replace it with the real one without guessing.
 Nothing in the interface blocks on the backend. Every operation that can take
 time has a visible pending state in `ui-spec.md`.
 
+## login
+
+The session comes from a window janem owns. On first run the client opens a small
+webview on discord's own login page, the person signs in there exactly as they
+would in a browser, and when that page is signed in the client reads the session
+the page itself holds, hands it to the platform's secure storage, and closes the
+window so the memory goes with it. Nothing is typed into the terminal and no
+other program's cookie store is read: it is the window we control, or nothing.
+
+The auth module owns that flow and the storage. The rest of the backend only ever
+sees `Option<Token>`, so a test can run the whole backend with a fixture token
+and never open a window.
+
 ## where state lives
 
 | state | owner | lifetime |

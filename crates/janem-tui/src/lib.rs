@@ -12,7 +12,7 @@ pub mod icons;
 pub mod theme;
 pub mod ui;
 
-pub use app::{App, Connection, Pane, Snapshot};
+pub use app::{App, Connection, LoginState, Overlay, OverlayKind, Pane, Screen, Snapshot};
 pub use theme::{Theme, Token};
 
 /// render one frame into an offscreen buffer and return it as text.
@@ -89,6 +89,7 @@ mod tests {
     fn a_frame_draws_at_the_specs_smallest_size() {
         let mut app = App::new(Theme::default());
         app.snapshot = app::mock_snapshot();
+        app.enter_main();
         let text = dump_frame(&app, 100, 30);
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 30);
@@ -98,9 +99,49 @@ mod tests {
     }
 
     #[test]
+    fn the_login_card_draws_its_whole_pitch() {
+        let app = App::new(Theme::default());
+        let text = dump_frame(&app, 100, 30);
+        assert!(text.contains("sign in with discord"), "{text}");
+        assert!(text.contains("a discord client that lives in your terminal"), "{text}");
+        assert!(text.contains("discord's own login"), "{text}");
+    }
+
+    #[test]
+    fn a_failed_login_says_what_happened_and_what_to_do() {
+        let mut app = App::new(Theme::default());
+        app.screen = Screen::Login(LoginState::Failed("discord said the password was wrong".into()));
+        let text = dump_frame(&app, 100, 30);
+        assert!(text.contains("password was wrong"), "{text}");
+        assert!(text.contains("try again"), "{text}");
+    }
+
+    #[test]
+    fn every_overlay_draws_its_title_and_shows_how_to_close() {
+        for kind in [
+            OverlayKind::Palette,
+            OverlayKind::Switcher,
+            OverlayKind::Actions,
+            OverlayKind::Reactions,
+            OverlayKind::Profile,
+            OverlayKind::Settings,
+            OverlayKind::Keymap,
+            OverlayKind::Confirm,
+        ] {
+            let mut app = App::new(Theme::default());
+            app.snapshot = app::mock_snapshot();
+            app.enter_main();
+            app.open_overlay(kind);
+            let text = dump_frame(&app, 140, 40);
+            assert!(text.contains(kind.title()), "{kind:?} missing its title:\n{text}");
+            assert!(text.contains("esc"), "{kind:?} does not show how to close:\n{text}");
+        }
+    }
+
+    #[test]
     fn a_tiny_terminal_gets_one_clear_message() {
         let app = App::new(Theme::default());
-        let text = dump_frame(&app, 40, 10);
-        assert!(text.contains("60x20"), "{text}");
+        let text = dump_frame(&app, 30, 8);
+        assert!(text.contains("40x12"), "{text}");
     }
 }

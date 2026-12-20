@@ -147,6 +147,135 @@ pub struct Snapshot {
     pub latency_ms: Option<u128>,
 }
 
+/// which screen is up
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Screen {
+    /// the sign-in card
+    Login(LoginState),
+    /// the client itself
+    Main,
+}
+
+/// where the sign-in flow is
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoginState {
+    /// waiting for the person to press enter
+    Idle,
+    /// the window is being created
+    Opening,
+    /// the window is open and discord is asking for something
+    Waiting,
+    /// the session was found and is being stored
+    Capturing,
+    /// something went wrong, in words
+    Failed(String),
+    /// discord wants something janem cannot do for them
+    Blocked(String),
+}
+
+impl Default for Screen {
+    fn default() -> Self {
+        Self::Login(LoginState::Idle)
+    }
+}
+
+/// one row inside an overlay
+#[derive(Debug, Clone)]
+pub struct OverlayItem {
+    /// what the row says
+    pub label: String,
+    /// the key that does it, when there is one
+    pub key: Option<String>,
+    /// a short description on the right
+    pub description: Option<String>,
+}
+
+/// which overlay is up
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverlayKind {
+    /// every action with its key
+    Palette,
+    /// channels, threads and dms
+    Switcher,
+    /// what you can do to one message
+    Actions,
+    /// emoji to react with
+    Reactions,
+    /// one member's card
+    Profile,
+    /// theme, keys, notifications, cache
+    Settings,
+    /// every binding, grouped
+    Keymap,
+    /// yes or no, for anything destructive
+    Confirm,
+}
+
+impl OverlayKind {
+    /// the title drawn on the frame
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Palette => "commands",
+            Self::Switcher => "go to",
+            Self::Actions => "message",
+            Self::Reactions => "react",
+            Self::Profile => "member",
+            Self::Settings => "settings",
+            Self::Keymap => "keys",
+            Self::Confirm => "are you sure",
+        }
+    }
+
+    /// the hint drawn on the right of the title
+    pub const fn hint(self) -> &'static str {
+        match self {
+            Self::Confirm => "enter yes   esc no",
+            _ => "enter pick   esc close",
+        }
+    }
+}
+
+/// an overlay: a title, a filter and a list
+#[derive(Debug, Clone)]
+pub struct Overlay {
+    /// what kind it is, which decides its size and its content
+    pub kind: OverlayKind,
+    /// the rows
+    pub items: Vec<OverlayItem>,
+    /// what has been typed into the filter
+    pub query: String,
+    /// the selected row
+    pub selected: usize,
+}
+
+impl Overlay {
+    /// build an overlay of a kind with its rows already filled
+    pub fn of(kind: OverlayKind, items: Vec<OverlayItem>) -> Self {
+        Self { kind, items, query: String::new(), selected: 0 }
+    }
+
+    /// the rows that match the filter, in order
+    pub fn filtered(&self) -> Vec<&OverlayItem> {
+        if self.query.is_empty() {
+            return self.items.iter().collect();
+        }
+        let needle = self.query.to_lowercase();
+        self.items
+            .iter()
+            .filter(|item| item.label.to_lowercase().contains(&needle))
+            .collect()
+    }
+
+    /// move the selection, clamped
+    pub fn move_selection(&mut self, delta: isize) {
+        let len = self.filtered().len();
+        if len == 0 {
+            return;
+        }
+        self.selected = (self.selected as isize + delta).clamp(0, len as isize - 1) as usize;
+    }
+}
+
 /// the interface's own state
 #[derive(Debug)]
 pub struct App {
@@ -168,6 +297,10 @@ pub struct App {
     pub composer: String,
     /// a one line message for the status bar, like a failed send
     pub notice: Option<String>,
+    /// which screen is up
+    pub screen: Screen,
+    /// the overlay above it, when one is open
+    pub overlay: Option<Overlay>,
 }
 
 impl App {
@@ -183,7 +316,24 @@ impl App {
             member_index: 0,
             composer: String::new(),
             notice: None,
+            screen: Screen::Login(LoginState::Idle),
+            overlay: None,
         }
+    }
+
+    /// switch to the client itself
+    pub fn enter_main(&mut self) {
+        self.screen = Screen::Main;
+    }
+
+    /// open one of the overlays with the rows that fit the current state
+    pub fn open_overlay(&mut self, kind: OverlayKind) {
+        self.overlay = Some(overlay_for(kind, &self.snapshot));
+    }
+
+    /// close whatever is on top
+    pub fn close_overlay(&mut self) {
+        self.overlay = None;
     }
 
     /// the selected guild row
@@ -351,4 +501,97 @@ mod tests {
         app.focus_next(false);
         assert_eq!(app.focus, Pane::Members);
     }
+}
+
+/// the rows an overlay shows, built from what is on screen
+pub fn overlay_for(kind: OverlayKind, snapshot: &Snapshot) -> Overlay {
+    let item = |label: &str, key: Option<&str>, description: Option<&str>| OverlayItem {
+        label: label.to_owned(),
+        key: key.map(str::to_owned),
+        description: description.map(str::to_owned),
+    };
+
+    let items = match kind {
+        OverlayKind::Palette => vec![
+            item("go to a channel", Some("ctrl+p"), Some("switch")),
+            item("search this channel", Some("/"), Some("search")),
+            item("send a message", Some("i"), Some("compose")),
+            item("reply to a message", Some("shift+r"), Some("message")),
+            item("edit your message", Some("e"), Some("message")),
+            item("delete your message", Some("d d"), Some("message")),
+            item("react", Some("r"), Some("message")),
+            item("open the thread", Some("t"), Some("message")),
+            item("mark channel read", Some("shift+a"), Some("channel")),
+            item("notifications", Some("ctrl+n"), Some("inbox")),
+            item("settings", Some(","), Some("app")),
+            item("show keys", Some("?"), Some("help")),
+            item("quit", Some("q"), Some("app")),
+        ],
+        OverlayKind::Switcher => snapshot
+            .channels
+            .iter()
+            .filter(|channel| !channel.is_category)
+            .map(|channel| {
+                item(
+                    &channel.name,
+                    None,
+                    Some(if channel.unread { "unread" } else { "" }),
+                )
+            })
+            .collect(),
+        OverlayKind::Actions => vec![
+            item("reply", Some("shift+r"), None),
+            item("react", Some("r"), None),
+            item("open thread", Some("t"), None),
+            item("copy text", Some("y"), None),
+            item("edit", Some("e"), Some("yours only")),
+            item("delete", Some("d d"), Some("yours only")),
+            item("pin", Some("shift+p"), Some("needs manage messages")),
+            item("copy message id", Some("shift+i"), None),
+        ],
+        OverlayKind::Reactions => vec![
+            item("thumbs up", None, Some("\u{1f44d}")),
+            item("laugh", None, Some("\u{1f602}")),
+            item("fire", None, Some("\u{1f525}")),
+            item("pray", None, Some("\u{1f64f}")),
+            item("catjam", None, Some("custom")),
+            item("prayge", None, Some("custom")),
+        ],
+        OverlayKind::Profile => vec![
+            item("roles", None, Some("2")),
+            item("joined", None, Some("2025-11-03")),
+            item("send a dm", Some("enter"), None),
+            item("copy user id", Some("shift+i"), None),
+        ],
+        OverlayKind::Settings => vec![
+            item("theme", None, Some("dark")),
+            item("icon set", None, Some("nerd")),
+            item("keys", Some("?"), Some("remap")),
+            item("notifications", None, Some("mentions only")),
+            item("cache", None, Some("412 MB")),
+            item("about", None, Some("janem 0.1.0")),
+        ],
+        OverlayKind::Keymap => vec![
+            item("j / k", None, Some("move")),
+            item("h / l", None, Some("change pane")),
+            item("i", None, Some("type")),
+            item("esc", None, Some("back one step")),
+            item("enter", None, Some("open")),
+            item("ctrl+k", None, Some("commands")),
+            item("ctrl+p", None, Some("go to")),
+            item("/", None, Some("search")),
+            item("r", None, Some("react")),
+            item("shift+r", None, Some("reply")),
+            item("t", None, Some("thread")),
+            item("p", None, Some("profile")),
+            item("?", None, Some("this list")),
+            item("q", None, Some("quit")),
+        ],
+        OverlayKind::Confirm => vec![
+            item("no, keep it", Some("esc"), None),
+            item("yes, delete", Some("enter"), None),
+        ],
+    };
+
+    Overlay::of(kind, items)
 }

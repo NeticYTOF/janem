@@ -33,6 +33,18 @@ struct Cli {
     #[arg(long, global = true)]
     ansi: bool,
 
+    /// which screen to dump: main or login
+    #[arg(long, global = true, default_value = "main")]
+    screen: String,
+
+    /// which login state to dump, when --screen login is used
+    #[arg(long, global = true, default_value = "idle")]
+    login_state: String,
+
+    /// which overlay to dump above the screen
+    #[arg(long, global = true)]
+    overlay: Option<String>,
+
     #[command(subcommand)]
     command: Option<Cmd>,
 }
@@ -57,6 +69,35 @@ fn main() -> anyhow::Result<()> {
         let theme = load_theme(&cli.theme);
         let mut app = App::new(theme);
         app.snapshot = janem_tui::app::mock_snapshot();
+        if cli.screen == "login" {
+            app.screen = janem_tui::Screen::Login(match cli.login_state.as_str() {
+                "opening" => janem_tui::app::LoginState::Opening,
+                "waiting" => janem_tui::app::LoginState::Waiting,
+                "capturing" => janem_tui::app::LoginState::Capturing,
+                "failed" => janem_tui::app::LoginState::Failed(
+                    "discord said the password was wrong".to_owned(),
+                ),
+                "blocked" => janem_tui::app::LoginState::Blocked(
+                    "discord wants a code from a new device".to_owned(),
+                ),
+                _ => janem_tui::app::LoginState::Idle,
+            });
+        } else {
+            app.enter_main();
+        }
+        if let Some(kind) = &cli.overlay {
+            let kind = match kind.as_str() {
+                "switcher" => janem_tui::app::OverlayKind::Switcher,
+                "actions" => janem_tui::app::OverlayKind::Actions,
+                "reactions" => janem_tui::app::OverlayKind::Reactions,
+                "profile" => janem_tui::app::OverlayKind::Profile,
+                "settings" => janem_tui::app::OverlayKind::Settings,
+                "keymap" => janem_tui::app::OverlayKind::Keymap,
+                "confirm" => janem_tui::app::OverlayKind::Confirm,
+                _ => janem_tui::app::OverlayKind::Palette,
+            };
+            app.open_overlay(kind);
+        }
         let text = if cli.ansi {
             janem_tui::dump_frame_ansi(&app, width, height)
         } else {

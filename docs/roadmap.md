@@ -7,7 +7,10 @@
 
 ## next
 
-1. backend: config, errors, models, gateway, rest, rate limits, cache, events,
+1. login: a window janem owns, on discord's own login page, capturing the session
+   the page holds into the platform's secure storage, then closing itself. no
+   token box, no pasted secret, no reading another program's cookies.
+2. backend: config, errors, models, gateway, rest, rate limits, cache, events,
    store, probe. Everything in `backend.md`.
 2. a live probe run against the real gateway with a real token, logging every
    dispatch type for an hour, to prove the parser covers what actually arrives.
@@ -23,4 +26,5 @@
 - voice. Concord carries a whole cpal/opus/h264 stack for it; that is a second
   project, not a feature.
 - the RPC bridge that lets other programs drive the client.
-- password and QR login. A token is one field; the other two drag in captchas.
+- a token box. The window is the login; a field for a pasted session token is the
+  thing this design exists to avoid.

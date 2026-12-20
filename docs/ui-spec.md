@@ -4,6 +4,31 @@ Everything the interface needs, with nothing about how the backend works. If you
 are rebuilding the ui, this file plus the `Command`/`ClientEvent` contract in
 `backend.md` is all you need.
 
+## the bar: convenience first
+
+This is the rule every screen is judged against before it counts as done. It is
+not a suggestion and it outranks any layout preference below.
+
+1. **Nothing needs the docs to use the first time.** A person who has never seen
+   janem signs in and sends a message without reading anything.
+2. **No dead ends.** Every error says what happened and what to do next, in
+   words. Never a code, never a bare "failed".
+3. **Every list is reachable without knowing a command**, and every overlay
+   closes with `esc`. Nothing traps the keyboard.
+4. **The common action is one key**, and that key is shown where the action is:
+   in the status line, in the overlay's hint, in the empty state.
+5. **Sensible defaults for everything.** A config file is for people who want to
+   change something, never a requirement to start.
+6. **Never make anyone retype what the app already knows.** The channel you last
+   read, the message you were replying to, the text you were drafting after a
+   failed send, the search you just ran: all of it comes back.
+7. **The app does the work.** Login opens the window, the window closes itself,
+   the token is stored, the first channel opens. No manual, no copy-paste, no
+   terminal incantation.
+
+Login is the worked example of this bar, not an exception to it. See `login`
+below.
+
 ## the frame
 
 One screen, five regions, no tabs. Discord's own layout is already the right
@@ -107,7 +132,52 @@ fields; adding a set is adding one struct.
 
 ## screens and overlays
 
-`login`, `main`, and overlays that sit above `main`:
+`login`, `main`, and overlays that sit above `main`.
+
+### login
+
+One card, centred, 44x12, on the plain background. No menu, no fields, no token
+box. It says what janem is, and it has one thing to press.
+
+```
++------------------------------------------+
+|                                          |
+|  janem                                   |
+|  a discord client that lives in your     |
+|  terminal                                |
+|                                          |
+|  enter  sign in with discord             |
+|                                          |
+|  a small window opens on discord's own   |
+|  login page. sign in there, it closes    |
+|  itself when it is done.                 |
+|                                          |
+|  q  quit                                 |
++------------------------------------------+
+```
+
+States, all of them drawn:
+
+| state | what it shows |
+| --- | --- |
+| `idle` | the card above, `enter` highlighted |
+| `opening` | "opening the sign-in window", the card stays, `enter` disabled |
+| `waiting` | "waiting for you to finish signing in", with the window's title repeated so it is obvious which window |
+| `capturing` | "saving your session", a single line, no spinner longer than a second |
+| `failed` | the reason in `danger` in words ("discord said the password was wrong", "the window was closed before sign in finished"), and `enter` to try again |
+| `blocked` | discord asked for something janem cannot do itself (a captcha, a new device email): says exactly that, and keeps the window open |
+
+The window is the login. Nothing is typed into the terminal, nothing is pasted,
+and janem never reads another program's cookie store: it opens discord's own page
+in a window it owns, and when that page is signed in it reads the session the
+page itself holds, stores it in the platform's secure storage, and closes the
+window. That is the whole flow.
+
+After `capturing` succeeds the card is replaced by the main screen with the last
+channel that account had open, or the first channel it can read when there is no
+history.
+
+
 
 | overlay | opened by | contents |
 | --- | --- | --- |

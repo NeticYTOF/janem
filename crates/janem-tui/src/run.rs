@@ -620,6 +620,26 @@ fn accept_autocomplete(app: &mut App) -> bool {
     true
 }
 
+/// load the history for whatever channel is selected now
+///
+/// one place for it, so moving the rail to another server, picking a channel or
+/// opening a dm all end up asking for the right history exactly once
+fn wanted_channel(app: &mut App) -> Action {
+    let channel = match &app.thread_open {
+        Some((id, _)) => id.clone(),
+        None => match app.selected_channel() {
+            Some(row) if !row.is_category => row.id.clone(),
+            _ => return Action::None,
+        },
+    };
+    if app.loaded_channel.as_deref() == Some(channel.as_str()) {
+        return Action::None;
+    }
+    app.loaded_channel = Some(channel.clone());
+    app.message_index = 0;
+    Action::SelectChannel(channel)
+}
+
 /// mark the channel being read as read, once per newest message
 ///
 /// the badge should go the moment the messages are on screen, so the row is cleared
@@ -1015,6 +1035,10 @@ pub fn run(
         if let Some(notice) = on_action(app, wanted) {
             app.notice = Some(notice);
         }
+        let wanted = wanted_channel(app);
+        if let Some(notice) = on_action(app, wanted) {
+            app.notice = Some(notice);
+        }
         let wanted = wanted_ack(app);
         if let Some(notice) = on_action(app, wanted) {
             app.notice = Some(notice);
@@ -1233,6 +1257,23 @@ mod tests {
         assert!(split_attach("attached the log").is_none());
         assert!(split_attach("/attach").is_none());
         assert!(split_attach("/attach   ").is_none());
+    }
+
+    #[test]
+    fn a_channel_is_loaded_once_and_only_when_it_changes() {
+        let mut app = main_app();
+        app.channel_index = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| !row.is_category)
+            .expect("the mock has a channel");
+        let channel = app.snapshot.channels[app.channel_index].id.clone();
+        match wanted_channel(&mut app) {
+            Action::SelectChannel(id) => assert_eq!(id, channel),
+            other => panic!("expected a channel load, got {other:?}"),
+        }
+        assert_eq!(wanted_channel(&mut app), Action::None, "it loaded twice");
     }
 
     #[test]

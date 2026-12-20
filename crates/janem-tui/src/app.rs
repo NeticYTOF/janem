@@ -488,6 +488,8 @@ pub struct App {
     pub acked: std::collections::HashSet<String>,
     /// where the config and the cache are, as (config, cache)
     pub paths: (Option<String>, Option<String>),
+    /// the channel whose history has been asked for, so it is asked once
+    pub loaded_channel: Option<String>,
 }
 
 impl App {
@@ -515,6 +517,7 @@ impl App {
             autocomplete: None,
             acked: std::collections::HashSet::new(),
             paths: (None, None),
+            loaded_channel: None,
         }
     }
 

@@ -124,6 +124,23 @@ pub fn snapshot(
                 .map(|member| {
                     let user_id = member.user.as_ref().map(|u| u.id).unwrap_or_default();
                     MemberRow {
+                        id: user_id.to_string(),
+                        // role names, highest first, which is how discord shows them
+                        roles: {
+                            let guild = cache.guild(guild_id);
+                            let mut names: Vec<(i32, String)> = member
+                                .roles
+                                .iter()
+                                .filter_map(|id| {
+                                    guild
+                                        .and_then(|g| g.roles.iter().find(|role| role.id == *id))
+                                        .map(|role| (role.position, role.name.clone()))
+                                })
+                                .collect();
+                            names.sort_by(|a, b| b.0.cmp(&a.0));
+                            names.into_iter().map(|(_, name)| name).collect()
+                        },
+                        joined: member.joined_at.as_ref().map(|at| at.chars().take(10).collect()),
                         name: member
                             .nick
                             .clone()

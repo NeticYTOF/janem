@@ -166,6 +166,12 @@ pub struct InboxRow {
 /// one row in the member list
 #[derive(Debug, Clone)]
 pub struct MemberRow {
+    /// the member's id, so a card can act on the right person
+    pub id: String,
+    /// their role names, highest first
+    pub roles: Vec<String>,
+    /// when they joined, as a date
+    pub joined: Option<String>,
     /// display name
     pub name: String,
     /// online, idle, dnd or offline
@@ -235,6 +241,51 @@ impl Default for Screen {
     fn default() -> Self {
         Self::Login(LoginState::Idle)
     }
+}
+
+/// the card for whoever is selected in the member list
+fn profile_items(app: &App) -> Vec<OverlayItem> {
+    let Some(member) = app.snapshot.members.get(app.member_index) else {
+        return vec![OverlayItem {
+            label: "nobody selected".to_owned(),
+            key: None,
+            description: None,
+        }];
+    };
+    let mut items = vec![
+        OverlayItem {
+            label: member.name.clone(),
+            key: Some(member.status.clone()),
+            description: member.roles.first().cloned(),
+        },
+        OverlayItem {
+            label: "mention".to_owned(),
+            key: Some("enter".to_owned()),
+            description: Some(member.name.clone()),
+        },
+    ];
+    if !member.roles.is_empty() {
+        items.push(OverlayItem {
+            label: format!("roles: {}", member.roles.join(", ")),
+            key: None,
+            description: None,
+        });
+    }
+    if let Some(joined) = &member.joined {
+        items.push(OverlayItem {
+            label: format!("joined {joined}"),
+            key: None,
+            description: None,
+        });
+    }
+    if member.bot {
+        items.push(OverlayItem {
+            label: "a bot".to_owned(),
+            key: None,
+            description: None,
+        });
+    }
+    items
 }
 
 /// one row inside an overlay
@@ -419,7 +470,10 @@ impl App {
 
     /// open one of the overlays with the rows that fit the current state
     pub fn open_overlay(&mut self, kind: OverlayKind) {
-        self.overlay = Some(overlay_for(kind, &self.snapshot));
+        self.overlay = Some(match kind {
+            OverlayKind::Profile => Overlay::of(kind, profile_items(self)),
+            _ => overlay_for(kind, &self.snapshot),
+        });
     }
 
     /// close whatever is on top
@@ -584,12 +638,12 @@ pub fn mock_snapshot() -> Snapshot {
     ];
 
     let members = vec![
-        MemberRow { name: "agneya".into(), status: "online".into(), role_color: Some((0x6f, 0xa8, 0xd9)), bot: false },
-        MemberRow { name: "aarav".into(), status: "online".into(), role_color: Some((0xe3, 0xa4, 0x4b)), bot: false },
-        MemberRow { name: "orry".into(), status: "online".into(), role_color: None, bot: true },
-        MemberRow { name: "someone".into(), status: "idle".into(), role_color: None, bot: false },
-        MemberRow { name: "sleepy".into(), status: "dnd".into(), role_color: None, bot: false },
-        MemberRow { name: "gone".into(), status: "offline".into(), role_color: None, bot: false },
+        MemberRow { id: "1".into(), roles: vec!["maintainer".into()], joined: Some("2025-11-03".into()), name: "agneya".into(), status: "online".into(), role_color: Some((0x6f, 0xa8, 0xd9)), bot: false },
+        MemberRow { id: "2".into(), roles: vec!["owner".into()], joined: Some("2024-02-11".into()), name: "aarav".into(), status: "online".into(), role_color: Some((0xe3, 0xa4, 0x4b)), bot: false },
+        MemberRow { id: "3".into(), roles: vec!["bot".into()], joined: None, name: "orry".into(), status: "online".into(), role_color: None, bot: true },
+        MemberRow { id: "4".into(), roles: vec![], joined: None, name: "someone".into(), status: "idle".into(), role_color: None, bot: false },
+        MemberRow { id: "5".into(), roles: vec![], joined: None, name: "sleepy".into(), status: "dnd".into(), role_color: None, bot: false },
+        MemberRow { id: "6".into(), roles: vec![], joined: None, name: "gone".into(), status: "offline".into(), role_color: None, bot: false },
     ];
 
     Snapshot {
@@ -722,12 +776,8 @@ pub fn overlay_for(kind: OverlayKind, snapshot: &Snapshot) -> Overlay {
                 }
             })
             .collect(),
-        OverlayKind::Profile => vec![
-            item("roles", None, Some("2")),
-            item("joined", None, Some("2025-11-03")),
-            item("send a dm", Some("enter"), None),
-            item("copy user id", Some("shift+i"), None),
-        ],
+        // the profile card needs the selected member, so it is built in open_overlay
+        OverlayKind::Profile => Vec::new(),
         OverlayKind::Settings => vec![
             item("theme", None, Some("dark")),
             item("icon set", None, Some("nerd")),

@@ -271,6 +271,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                     OverlayKind::Actions => pick_message_action(app, picked.as_ref()),
                     OverlayKind::Pins => pick_pin(app, picked.as_ref()),
                     OverlayKind::Inbox => pick_inbox(app, picked.as_ref()),
+                    OverlayKind::Profile => pick_profile(app, picked.as_ref()),
                     OverlayKind::Reactions => pick_reaction(app, picked.as_ref()),
                     _ => Action::None,
                 };
@@ -744,6 +745,21 @@ fn is_mine(app: &App, message: &crate::app::MessageRow) -> bool {
     !app.snapshot.me.is_empty() && message.author == app.snapshot.me
 }
 
+/// the only thing on a member card that does something: mention them
+fn pick_profile(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
+    let Some(item) = picked else {
+        return Action::None;
+    };
+    if item.label != "mention" {
+        return Action::None;
+    }
+    if let Some(name) = &item.description {
+        app.composer.push_str(&format!("@{name} "));
+        app.editing = true;
+    }
+    Action::None
+}
+
 /// go to where an inbox row happened
 fn pick_inbox(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
     let Some(item) = picked else {
@@ -1124,6 +1140,28 @@ mod tests {
         assert!(split_attach("attached the log").is_none());
         assert!(split_attach("/attach").is_none());
         assert!(split_attach("/attach   ").is_none());
+    }
+
+    #[test]
+    fn the_profile_card_is_for_the_selected_member() {
+        let mut app = main_app();
+        app.member_index = 1;
+        app.open_overlay(OverlayKind::Profile);
+        let overlay = app.overlay.as_ref().expect("no card");
+        assert_eq!(overlay.items[0].label, "aarav");
+        assert!(overlay.items.iter().any(|item| item.label == "mention"));
+    }
+
+    #[test]
+    fn mentioning_from_the_card_arms_the_composer() {
+        let mut app = main_app();
+        app.member_index = 1;
+        app.open_overlay(OverlayKind::Profile);
+        // the second row is "mention"
+        handle_key(&mut app, key(KeyCode::Char('j')));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(app.composer, "@aarav ");
+        assert!(app.editing);
     }
 
     #[test]

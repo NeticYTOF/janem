@@ -6,6 +6,10 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+default = []
+login = ["janem-discord/login"]
+
 [[bin]]
 name = "janem"
 path = "src/main.rs"

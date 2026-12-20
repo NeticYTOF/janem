@@ -244,6 +244,15 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
     }
 }
 
+/// why the loop stopped
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// the person quit
+    Quit,
+    /// the person asked to sign in, so the caller owns the terminal again
+    Login,
+}
+
 /// restore the terminal however the loop ends
 struct Restore;
 
@@ -278,7 +287,7 @@ pub fn run(
     app: &mut App,
     mut live: Option<&mut Live>,
     mut on_action: impl FnMut(&mut App, Action) -> Option<String>,
-) -> std::io::Result<()> {
+) -> std::io::Result<Outcome> {
     let _restore = Restore::enter()?;
     let backend = CrosstermBackend::new(std::io::stdout());
     let mut terminal = Terminal::new(backend)?;
@@ -295,8 +304,10 @@ pub fn run(
         }
         let Event::Key(key) = event::read()? else { continue };
         let action = handle_key(app, key);
-        if action == Action::Quit {
-            return Ok(());
+        match action {
+            Action::Quit => return Ok(Outcome::Quit),
+            Action::Login => return Ok(Outcome::Login),
+            _ => {}
         }
         if let Some(notice) = on_action(app, action) {
             app.notice = Some(notice);

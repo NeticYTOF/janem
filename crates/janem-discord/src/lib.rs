@@ -9,6 +9,9 @@
 #![forbid(unsafe_code)]
 
 pub mod auth;
+pub mod login_flow;
+#[cfg(feature = "login")]
+pub mod login_window;
 pub mod client;
 pub mod config;
 pub mod error;
@@ -20,6 +23,7 @@ pub mod rest;
 pub mod state;
 
 pub use auth::{LoginStep, TokenStore};
+pub use login_flow::{LoginEnding, LoginWindow, capture_session};
 pub use client::{Client, ClientEvent, Command, ConnectionState, Handle};
 pub use config::Config;
 pub use error::{Error, ErrorClass};

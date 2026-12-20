@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 use janem_discord::{Client, ClientEvent, Command, Config, TokenStore};
 use janem_tui::{Action, App, LoginState, Screen, Theme};
+use std::time::Duration;
 
 #[derive(Parser)]
 #[command(name = "janem", version, about = "a discord client that lives in your terminal")]
@@ -66,6 +67,12 @@ enum Cmd {
 }
 
 fn main() -> anyhow::Result<()> {
+    // the window process: the binary re-runs itself as the sign-in window, so the
+    // webview's memory goes when the window closes
+    if std::env::args().any(|arg| arg == janem_discord::login_flow::WINDOW_FLAG) {
+        return run_login_window();
+    }
+
     let cli = Cli::parse();
     let theme = load_theme(&cli.theme);
 
@@ -125,58 +132,144 @@ fn run_tui(theme: Theme, config: Config, mock: bool) -> anyhow::Result<()> {
         return Ok(());
     }
 
-    let token = TokenStore::Secure
-        .load()
-        .or_else(|_| TokenStore::File.load())?;
+    let mut runtime: Option<tokio::runtime::Runtime> = None;
+    let mut handle: Option<janem_discord::Handle> = None;
+    let mut live: Option<janem_tui::Live> = None;
 
-    let Some(token) = token else {
-        app.screen = Screen::Login(LoginState::Idle);
-        janem_tui::run(&mut app, None, |app, action| {
-            if action == Action::Login {
-                app.screen = Screen::Login(LoginState::Failed(
-                    "the sign-in window is the next thing being built".to_owned(),
-                ));
-            }
-            None
-        })?;
-        return Ok(());
-    };
+    match load_token()? {
+        Some(token) => {
+            let started = start_backend(&config, token)?;
+            runtime = Some(started.0);
+            handle = Some(started.1);
+            live = Some(started.2);
+            app.enter_main();
+        }
+        None => app.screen = Screen::Login(LoginState::Idle),
+    }
 
-    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
-    let janem_discord::Client { handle, events } = Client::spawn(config, token)?;
-    let mut live = janem_tui::Live::new(handle.cache().clone(), events);
-    let send_handle = handle.clone();
-    let runtime_handle = runtime.handle().clone();
-
-    app.enter_main();
-    janem_tui::run(&mut app, Some(&mut live), move |app, action| match action {
-        Action::Send(text) => {
-            let channel = app
-                .selected_channel()
-                .and_then(|row| row.id.parse::<u64>().ok())
-                .map(janem_discord::ChannelId);
-            match channel {
-                Some(channel_id) => {
-                    let nonce = format!("local-{}", app.snapshot.messages.len());
-                    let command = Command::SendMessage {
-                        nonce,
-                        channel_id,
-                        content: text,
-                        reply_to: None,
-                    };
-                    match runtime_handle.block_on(send_handle.send(command)) {
-                        Ok(()) => None,
-                        Err(err) => Some(format!("could not send: {}", err.message())),
+    loop {
+        let sender = handle.clone();
+        let runtime_handle = runtime.as_ref().map(|runtime| runtime.handle().clone());
+        let outcome = janem_tui::run(&mut app, live.as_mut(), move |app, action| match action {
+            Action::Send(text) => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                let channel = app
+                    .selected_channel()
+                    .and_then(|row| row.id.parse::<u64>().ok())
+                    .map(janem_discord::ChannelId);
+                match channel {
+                    Some(channel_id) => {
+                        let nonce = format!("local-{}", app.snapshot.messages.len());
+                        let command = Command::SendMessage {
+                            nonce,
+                            channel_id,
+                            content: text,
+                            reply_to: None,
+                        };
+                        match runtime_handle.block_on(sender.send(command)) {
+                            Ok(()) => None,
+                            Err(err) => Some(format!("could not send: {}", err.message())),
+                        }
                     }
+                    None => Some("pick a channel first".to_owned()),
                 }
-                None => Some("pick a channel first".to_owned()),
+            }
+            _ => None,
+        })?;
+
+        match outcome {
+            janem_tui::Outcome::Quit => break,
+            janem_tui::Outcome::Login => {
+                app.screen = Screen::Login(LoginState::Opening);
+                match sign_in() {
+                    Ok(token) => {
+                        app.screen = Screen::Login(LoginState::Capturing);
+                        let started = start_backend(&config, token)?;
+                        runtime = Some(started.0);
+                        handle = Some(started.1);
+                        live = Some(started.2);
+                        app.enter_main();
+                    }
+                    Err(step) => app.screen = Screen::Login(step),
+                }
             }
         }
-        _ => None,
-    })?;
+    }
 
-    handle.shutdown();
+    if let Some(handle) = &handle {
+        handle.shutdown();
+    }
     Ok(())
+}
+
+/// the session, from the secure store or the per-user file
+fn load_token() -> anyhow::Result<Option<String>> {
+    Ok(TokenStore::Secure
+        .load()
+        .or_else(|_| TokenStore::File.load())?)
+}
+
+/// open the sign-in window and store what it captures
+fn sign_in() -> Result<String, LoginState> {
+    let ending = sign_in_window(Duration::from_secs(900))
+        .map_err(|err| LoginState::Failed(err.message()))?;
+    match ending {
+        janem_discord::LoginEnding::SignedIn(token) => {
+            TokenStore::Secure
+                .save(&token)
+                .or_else(|_| TokenStore::File.save(&token))
+                .map_err(|err| LoginState::Failed(err.message()))?;
+            Ok(token)
+        }
+        janem_discord::LoginEnding::ClosedEarly => Err(LoginState::Failed(
+            "the window was closed before sign in finished".to_owned(),
+        )),
+        janem_discord::LoginEnding::TimedOut => Err(LoginState::Failed(
+            "the sign-in window was open too long, try again".to_owned(),
+        )),
+    }
+}
+
+#[cfg(feature = "login")]
+fn sign_in_window(timeout: Duration) -> Result<janem_discord::LoginEnding, janem_discord::Error> {
+    janem_discord::login_window::capture(timeout)
+}
+
+#[cfg(not(feature = "login"))]
+fn sign_in_window(_timeout: Duration) -> Result<janem_discord::LoginEnding, janem_discord::Error> {
+    Err(janem_discord::Error::Internal(
+        "this build has no sign-in window".to_owned(),
+    ))
+}
+
+/// the window process: run it, print what it captures, exit
+#[cfg(feature = "login")]
+fn run_login_window() -> anyhow::Result<()> {
+    janem_discord::login_window::run_window(Duration::from_secs(900))?;
+    Ok(())
+}
+
+#[cfg(not(feature = "login"))]
+fn run_login_window() -> anyhow::Result<()> {
+    anyhow::bail!("this build has no sign-in window")
+}
+
+/// start the backend and the pieces the interface reads from it
+fn start_backend(
+    config: &Config,
+    token: String,
+) -> anyhow::Result<(
+    tokio::runtime::Runtime,
+    janem_discord::Handle,
+    janem_tui::Live,
+)> {
+    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+    let janem_discord::Client { handle, events } = Client::spawn(config.clone(), token)?;
+    let live = janem_tui::Live::new(handle.cache().clone(), events);
+    Ok((runtime, handle, live))
 }
 
 fn overlay_kind(kind: &str) -> janem_tui::OverlayKind {

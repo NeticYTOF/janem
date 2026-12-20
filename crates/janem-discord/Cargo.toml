@@ -9,6 +9,7 @@ license.workspace = true
 [features]
 default = ["keychain"]
 keychain = ["dep:keyring"]
+login = ["dep:wry", "dep:tao"]
 
 [dependencies]
 base64.workspace = true
@@ -17,6 +18,8 @@ dirs.workspace = true
 flate2.workspace = true
 futures-util.workspace = true
 keyring = { version = "3", optional = true }
+tao = { version = "0.34", optional = true }
+wry = { version = "0.53", optional = true }
 rand.workspace = true
 reqwest.workspace = true
 serde.workspace = true

@@ -64,6 +64,32 @@ impl Live {
                 janem_discord::ClientEvent::Error(error) => {
                     app.notice = Some(error.message());
                 }
+                janem_discord::ClientEvent::SearchResults { messages, .. } => {
+                    app.snapshot.search_results = messages
+                        .iter()
+                        .map(|message| {
+                            let body = message.content.replace('\n', " ");
+                            let line = if body.chars().count() > 60 {
+                                body.chars().take(59).collect::<String>() + "..."
+                            } else {
+                                body
+                            };
+                            (
+                                message.id.to_string(),
+                                format!("{}: {line}", message.author.display_name()),
+                            )
+                        })
+                        .collect();
+                    // keep what was typed, so the box does not clear under the typist
+                    let query = app
+                        .overlay
+                        .as_ref()
+                        .map(|overlay| overlay.query.clone())
+                        .unwrap_or_default();
+                    let mut overlay = crate::app::overlay_for(OverlayKind::Search, &app.snapshot);
+                    overlay.query = query;
+                    app.overlay = Some(overlay);
+                }
                 janem_discord::ClientEvent::DirectMessages { channels } => {
                     self.dms = channels.into_iter().map(|channel| *channel).collect();
                     self.dirty = true;
@@ -171,6 +197,13 @@ pub enum Action {
         /// which
         message: String,
     },
+    /// search the channel for what has been typed
+    Search {
+        /// where
+        channel: String,
+        /// what for
+        query: String,
+    },
     /// ask for the page of messages before the oldest one loaded
     LoadOlder {
         /// where
@@ -277,6 +310,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                     OverlayKind::Pins => pick_pin(app, picked.as_ref()),
                     OverlayKind::Inbox => pick_inbox(app, picked.as_ref()),
                     OverlayKind::Profile => pick_profile(app, picked.as_ref()),
+                    OverlayKind::Search => pick_search(app, picked.as_ref()),
                     OverlayKind::Reactions => pick_reaction(app, picked.as_ref()),
                     _ => Action::None,
                 };
@@ -298,14 +332,14 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                     overlay.query.pop();
                     overlay.selected = 0;
                 }
-                return Action::None;
+                return search_action(app);
             }
             KeyCode::Char(ch) if !ctrl => {
                 if let Some(overlay) = &mut app.overlay {
                     overlay.query.push(ch);
                     overlay.selected = 0;
                 }
-                return Action::None;
+                return search_action(app);
             }
             _ => return Action::None,
         }
@@ -457,6 +491,10 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
         KeyCode::Char('P') => Action::FetchPins {
             channel: app.selected_channel().map(|c| c.id.clone()).unwrap_or_default(),
         },
+        KeyCode::Char('/') => {
+            app.open_overlay(OverlayKind::Search);
+            Action::None
+        }
         KeyCode::Char('o') => open_selected(app),
         KeyCode::Char('t') => open_thread(app),
         KeyCode::Char('e') => edit_selected(app),
@@ -661,6 +699,28 @@ fn split_attach(text: &str) -> Option<(String, String)> {
     Some((path.to_owned(), String::new()))
 }
 
+/// ask the backend for results when the search box has enough in it
+fn search_action(app: &App) -> Action {
+    let Some(overlay) = &app.overlay else {
+        return Action::None;
+    };
+    if overlay.kind != OverlayKind::Search {
+        return Action::None;
+    }
+    let query = overlay.query.trim();
+    if query.chars().count() < 2 {
+        return Action::None;
+    }
+    let channel = match &app.thread_open {
+        Some((id, _)) => id.clone(),
+        None => match app.selected_channel() {
+            Some(row) if !row.is_category => row.id.clone(),
+            _ => return Action::None,
+        },
+    };
+    Action::Search { channel, query: query.to_owned() }
+}
+
 /// at the top of the loaded history, ask for the page before it
 ///
 /// the message list only holds what has been fetched, so the honest thing when
@@ -748,6 +808,26 @@ fn delete_selected(app: &mut App) -> Action {
 /// whether a message was written by the signed-in account
 fn is_mine(app: &App, message: &crate::app::MessageRow) -> bool {
     !app.snapshot.me.is_empty() && message.author == app.snapshot.me
+}
+
+/// go to a message a search found
+fn pick_search(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
+    let Some(item) = picked else {
+        return Action::None;
+    };
+    let Some(id) = item.description.as_deref() else {
+        return Action::None;
+    };
+    match app.snapshot.messages.iter().position(|row| row.id == id) {
+        Some(index) => {
+            app.message_index = index;
+            Action::None
+        }
+        None => {
+            app.notice = Some("that message is further back than the messages loaded".to_owned());
+            Action::None
+        }
+    }
 }
 
 /// the only thing on a member card that does something: mention them
@@ -1153,6 +1233,23 @@ mod tests {
         assert!(split_attach("attached the log").is_none());
         assert!(split_attach("/attach").is_none());
         assert!(split_attach("/attach   ").is_none());
+    }
+
+    #[test]
+    fn slash_opens_search_and_two_letters_ask_the_backend() {
+        let mut app = main_app();
+        app.channel_index = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| !row.is_category)
+            .expect("the mock has a channel");
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('/'))), Action::None);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('u'))), Action::None);
+        match handle_key(&mut app, key(KeyCode::Char('p'))) {
+            Action::Search { query, .. } => assert_eq!(query, "up"),
+            other => panic!("expected a search, got {other:?}"),
+        }
     }
 
     #[test]

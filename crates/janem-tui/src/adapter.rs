@@ -181,6 +181,7 @@ pub fn snapshot(
             messages,
             pins: Vec::new(),
             inbox,
+            search_results: Vec::new(),
             members,
             typing,
             channel_name,

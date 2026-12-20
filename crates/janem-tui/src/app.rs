@@ -201,6 +201,8 @@ pub struct Snapshot {
     pub pins: Vec<(String, String)>,
     /// mentions and dms that want attention, newest first
     pub inbox: Vec<InboxRow>,
+    /// what the last search found, as (message id, one line about it)
+    pub search_results: Vec<(String, String)>,
     /// who is typing, by name
     pub typing: Vec<String>,
     /// the channel's name for the header
@@ -323,6 +325,8 @@ pub enum OverlayKind {
     Pins,
     /// mentions and dms
     Inbox,
+    /// results for what has been typed
+    Search,
     /// every binding, grouped
     Keymap,
     /// yes or no, for anything destructive
@@ -341,6 +345,7 @@ impl OverlayKind {
             Self::Settings => "settings",
             Self::Pins => "pinned",
             Self::Inbox => "inbox",
+            Self::Search => "search",
             Self::Keymap => "keys",
             Self::Confirm => "are you sure",
         }
@@ -657,6 +662,7 @@ pub fn mock_snapshot() -> Snapshot {
         guilds,
         channels,
         messages,
+        search_results: vec![("m1".into(), "agneya: the homelab box is back up".into())],
         inbox: vec![
             InboxRow {
                 channel: "100".into(),
@@ -706,7 +712,7 @@ mod tests {
 }
 
 /// the rows an overlay shows, built from what is on screen
-pub fn overlay_for(kind: OverlayKind, snapshot: &Snapshot) -> Overlay {
+pub(crate) fn overlay_for(kind: OverlayKind, snapshot: &Snapshot) -> Overlay {
     let item = |label: &str, key: Option<&str>, description: Option<&str>| OverlayItem {
         label: label.to_owned(),
         key: key.map(str::to_owned),
@@ -739,6 +745,15 @@ pub fn overlay_for(kind: OverlayKind, snapshot: &Snapshot) -> Overlay {
                     None,
                     Some(if channel.unread { "unread" } else { "" }),
                 )
+            })
+            .collect(),
+        OverlayKind::Search => snapshot
+            .search_results
+            .iter()
+            .map(|(id, label)| OverlayItem {
+                label: label.clone(),
+                key: None,
+                description: Some(id.clone()),
             })
             .collect(),
         OverlayKind::Inbox => snapshot

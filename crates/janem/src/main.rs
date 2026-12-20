@@ -451,6 +451,23 @@ fn run_tui(theme: Theme, config: Config, mock: bool) -> anyhow::Result<()> {
                     Err(_) => Some("that member has no id".to_owned()),
                 }
             }
+            Action::Search { channel, query } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return None;
+                };
+                let Ok(channel_id) = channel.parse::<u64>() else {
+                    return None;
+                };
+                let command = Command::Search {
+                    nonce: nonce(),
+                    channel_id: janem_discord::ChannelId(channel_id),
+                    query,
+                    limit: 50,
+                };
+                let _ = runtime_handle.block_on(sender.send(command));
+                None
+            }
             _ => None,
         })?;
 
@@ -546,6 +563,7 @@ fn overlay_kind(kind: &str) -> janem_tui::OverlayKind {
         "actions" => janem_tui::OverlayKind::Actions,
         "pins" => janem_tui::OverlayKind::Pins,
         "inbox" => janem_tui::OverlayKind::Inbox,
+        "search" => janem_tui::OverlayKind::Search,
         "reactions" => janem_tui::OverlayKind::Reactions,
         "profile" => janem_tui::OverlayKind::Profile,
         "settings" => janem_tui::OverlayKind::Settings,

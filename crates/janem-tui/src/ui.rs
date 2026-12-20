@@ -750,7 +750,8 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
         | OverlayKind::Reactions
         | OverlayKind::Profile
         | OverlayKind::Pins
-        | OverlayKind::Inbox => {
+        | OverlayKind::Inbox
+        | OverlayKind::Search => {
             (44, content_height.min(max_height))
         }
         OverlayKind::Confirm => (44, content_height.max(6).min(max_height)),

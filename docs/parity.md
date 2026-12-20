@@ -60,7 +60,7 @@ that is his call, but the file says so instead of implying it away.
 | edit your own message | done (e or the message menu, body goes in the composer, enter saves) (account route) |
 | delete your own message, with confirm | partial (d or the message menu deletes; no second confirm yet) (account route) |
 | reactions, unicode and custom | partial (unicode reactions work from the picker; custom server emoji need the emoji list) (account route) |
-| message search in a channel | done (local; discord's own search endpoint not used) (account route) |
+| message search in a channel | done (/ opens the box, two letters search the cache and the store, enter jumps; discord's own search endpoint is not used) (account route) |
 | pinned messages | partial (shift+p lists them and jumps to one; pinning is not wired) (account route) |
 | threads, readable | partial (t opens the thread under a message, read only) (account route) |
 | threads, create and reply | not started (account route) |

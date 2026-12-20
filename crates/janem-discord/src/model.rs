@@ -9,9 +9,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::ids::{
-    ApplicationId, AttachmentId, ChannelId, EmojiId, GuildId, MessageId, RoleId, UserId,
-};
+use crate::ids::{AttachmentId, ChannelId, EmojiId, GuildId, MessageId, RoleId, UserId};
 
 /// the untouched json a struct was built from
 pub type Raw = Option<Value>;

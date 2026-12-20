@@ -1,11 +1,14 @@
 //! janem binary: reads the config, authenticates, starts the backend and hands the
 //! terminal to the ui. `janem probe` runs the backend with no ui at all, which is
-//! how the gateway and rest layers get tested against the real discord.
+//! how the gateway and rest layers get tested against the real discord, and
+//! `janem --dump-frame 140x40` draws one frame of mock state and prints it, which
+//! is how the interface is checked without a terminal.
 
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 use janem_discord::{Client, ClientEvent, Command, Config};
+use janem_tui::{App, Theme};
 
 #[derive(Parser)]
 #[command(name = "janem", version, about = "a discord client that lives in your terminal")]
@@ -17,6 +20,18 @@ struct Cli {
     /// config file to read instead of the default one
     #[arg(long, global = true)]
     config: Option<PathBuf>,
+
+    /// theme file to read instead of the default one
+    #[arg(long, global = true)]
+    theme: Option<PathBuf>,
+
+    /// draw one frame of mock state at this size and print it, then exit
+    #[arg(long, global = true, value_name = "WxH")]
+    dump_frame: Option<String>,
+
+    /// print the dumped frame with ansi colours
+    #[arg(long, global = true)]
+    ansi: bool,
 
     #[command(subcommand)]
     command: Option<Cmd>,
@@ -36,6 +51,21 @@ enum Cmd {
 
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
+
+    if let Some(size) = &cli.dump_frame {
+        let (width, height) = parse_size(size)?;
+        let theme = load_theme(&cli.theme);
+        let mut app = App::new(theme);
+        app.snapshot = janem_tui::app::mock_snapshot();
+        let text = if cli.ansi {
+            janem_tui::dump_frame_ansi(&app, width, height)
+        } else {
+            janem_tui::dump_frame(&app, width, height)
+        };
+        print!("{text}");
+        return Ok(());
+    }
+
     let config = match &cli.config {
         Some(path) => Config::load(path)?,
         None => match Config::default_path() {
@@ -52,10 +82,31 @@ fn main() -> anyhow::Result<()> {
         match cli.command.unwrap_or(Cmd::Tui) {
             Cmd::Probe { seconds } => probe(cli.token, config, seconds).await,
             Cmd::Tui => {
-                anyhow::bail!("the interface is not built yet; run `janem probe` for the backend")
+                anyhow::bail!("the interface is not wired to the backend yet; run `janem --dump-frame 140x40` or `janem probe`")
             }
         }
     })
+}
+
+fn load_theme(path: &Option<PathBuf>) -> Theme {
+    match path {
+        Some(path) => {
+            let (theme, warnings) = Theme::load(path);
+            for warning in warnings {
+                eprintln!("{warning}");
+            }
+            theme
+        }
+        None => Theme::default(),
+    }
+}
+
+/// parse `140x40` into a size
+fn parse_size(value: &str) -> anyhow::Result<(u16, u16)> {
+    let (width, height) = value
+        .split_once('x')
+        .ok_or_else(|| anyhow::anyhow!("size must look like 140x40"))?;
+    Ok((width.trim().parse()?, height.trim().parse()?))
 }
 
 /// run the backend with no interface and print what it does
@@ -108,7 +159,7 @@ async fn probe(token: Option<String>, config: Config, seconds: u64) -> anyhow::R
     Ok(())
 }
 
-/// the token, in the order the docs promise: flag, env, config file
+/// the token, in the order the docs promise: flag, then env
 fn resolve_token(flag: Option<String>) -> anyhow::Result<String> {
     if let Some(token) = flag.filter(|t| !t.trim().is_empty()) {
         return Ok(token);

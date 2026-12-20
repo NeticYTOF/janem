@@ -1,0 +1,354 @@
+//! View state: everything the interface owns, and nothing the backend owns.
+//!
+//! The interface never reads a socket and never holds a second copy of discord
+//! state. It draws from a [`Snapshot`], which the backend adapter fills from the
+//! cache and from events, and it keeps only what is genuinely its own: which pane
+//! has focus, which row is selected, what is in the composer, and what is on
+//! screen right now.
+
+use crate::theme::Theme;
+
+/// which pane has the keyboard
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pane {
+    /// the server rail
+    Guilds,
+    /// the channel list
+    Channels,
+    /// the message list
+    Messages,
+    /// the member list
+    Members,
+}
+
+/// the connection state the status line draws
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Connection {
+    /// opening the first socket
+    #[default]
+    Connecting,
+    /// identified
+    Ready,
+    /// dropped, retrying
+    Reconnecting,
+    /// stopped
+    Offline,
+    /// the token is dead
+    AuthFailed,
+}
+
+impl Connection {
+    /// the short label for the status line
+    pub const fn label(&self) -> &'static str {
+        match self {
+            Self::Connecting => "connecting",
+            Self::Ready => "ready",
+            Self::Reconnecting => "reconnecting",
+            Self::Offline => "offline",
+            Self::AuthFailed => "auth failed",
+        }
+    }
+}
+
+/// one row in the server rail
+#[derive(Debug, Clone)]
+pub struct GuildRow {
+    /// guild id as a string, for the adapter
+    pub id: String,
+    /// what to draw
+    pub name: String,
+    /// unread channels inside
+    pub unread: u32,
+    /// mentions inside
+    pub mentions: u32,
+}
+
+/// one row in the channel list
+#[derive(Debug, Clone)]
+pub struct ChannelRow {
+    /// channel id as a string
+    pub id: String,
+    /// what to draw
+    pub name: String,
+    /// a category header rather than a channel
+    pub is_category: bool,
+    /// a voice channel
+    pub is_voice: bool,
+    /// unread
+    pub unread: bool,
+    /// mentions
+    pub mentions: u32,
+}
+
+/// one message row, already formatted for the width it will be drawn at
+#[derive(Debug, Clone)]
+pub struct MessageRow {
+    /// message id as a string
+    pub id: String,
+    /// who wrote it
+    pub author: String,
+    /// the two characters drawn in the avatar block
+    pub initials: String,
+    /// a colour index 0..8 picked from the author id, so it is stable per user
+    pub author_hue: u8,
+    /// the time, already formatted
+    pub time: String,
+    /// the body
+    pub body: String,
+    /// was it edited
+    pub edited: bool,
+    /// does it mention you
+    pub mentions_me: bool,
+    /// a send that has not been confirmed yet
+    pub pending: bool,
+    /// a send that failed
+    pub failed: bool,
+    /// reaction summary, like `catjam 3`
+    pub reactions: Vec<String>,
+    /// an attachment summary line, when there is one
+    pub attachment: Option<String>,
+}
+
+/// one row in the member list
+#[derive(Debug, Clone)]
+pub struct MemberRow {
+    /// display name
+    pub name: String,
+    /// online, idle, dnd or offline
+    pub status: String,
+    /// role colour, when the member has one
+    pub role_color: Option<(u8, u8, u8)>,
+    /// a bot
+    pub bot: bool,
+}
+
+/// everything the interface draws, in one plain struct
+#[derive(Debug, Clone, Default)]
+pub struct Snapshot {
+    /// the connection state
+    pub connection: Connection,
+    /// the signed-in account's name
+    pub me: String,
+    /// the server rail
+    pub guilds: Vec<GuildRow>,
+    /// the channel list for the selected guild
+    pub channels: Vec<ChannelRow>,
+    /// the messages for the selected channel, oldest first
+    pub messages: Vec<MessageRow>,
+    /// the member list
+    pub members: Vec<MemberRow>,
+    /// who is typing, by name
+    pub typing: Vec<String>,
+    /// the channel's name for the header
+    pub channel_name: String,
+    /// the channel's topic, when it has one
+    pub channel_topic: Option<String>,
+    /// heartbeat round trip, when we have one
+    pub latency_ms: Option<u128>,
+}
+
+/// the interface's own state
+#[derive(Debug)]
+pub struct App {
+    /// what to draw
+    pub snapshot: Snapshot,
+    /// the resolved theme
+    pub theme: Theme,
+    /// which pane has focus
+    pub focus: Pane,
+    /// selected guild
+    pub guild_index: usize,
+    /// selected channel
+    pub channel_index: usize,
+    /// selected message
+    pub message_index: usize,
+    /// selected member
+    pub member_index: usize,
+    /// the composer's contents
+    pub composer: String,
+    /// a one line message for the status bar, like a failed send
+    pub notice: Option<String>,
+}
+
+impl App {
+    /// a fresh interface with a theme and an empty snapshot
+    pub fn new(theme: Theme) -> Self {
+        Self {
+            snapshot: Snapshot::default(),
+            theme,
+            focus: Pane::Channels,
+            guild_index: 0,
+            channel_index: 0,
+            message_index: 0,
+            member_index: 0,
+            composer: String::new(),
+            notice: None,
+        }
+    }
+
+    /// the selected guild row
+    pub fn selected_guild(&self) -> Option<&GuildRow> {
+        self.snapshot.guilds.get(self.guild_index)
+    }
+
+    /// the selected channel row
+    pub fn selected_channel(&self) -> Option<&ChannelRow> {
+        self.snapshot.channels.get(self.channel_index)
+    }
+
+    /// move the selection in the focused pane, clamped to the list
+    pub fn move_selection(&mut self, delta: isize) {
+        let (index, len) = match self.focus {
+            Pane::Guilds => (&mut self.guild_index, self.snapshot.guilds.len()),
+            Pane::Channels => (&mut self.channel_index, self.snapshot.channels.len()),
+            Pane::Messages => (&mut self.message_index, self.snapshot.messages.len()),
+            Pane::Members => (&mut self.member_index, self.snapshot.members.len()),
+        };
+        if len == 0 {
+            return;
+        }
+        let next = (*index as isize + delta).clamp(0, len as isize - 1);
+        *index = next as usize;
+    }
+
+    /// move focus one pane left or right
+    pub fn focus_next(&mut self, forward: bool) {
+        let order = [Pane::Guilds, Pane::Channels, Pane::Messages, Pane::Members];
+        let current = order.iter().position(|p| *p == self.focus).unwrap_or(0);
+        let next = if forward {
+            (current + 1) % order.len()
+        } else {
+            (current + order.len() - 1) % order.len()
+        };
+        self.focus = order[next];
+    }
+}
+
+/// a mock snapshot with enough shape to draw every region, so the interface can be
+/// built and checked without a token and without touching an account.
+pub fn mock_snapshot() -> Snapshot {
+    let guilds = vec![
+        GuildRow { id: "1".into(), name: "hack club".into(), unread: 3, mentions: 2 },
+        GuildRow { id: "2".into(), name: "loadout".into(), unread: 0, mentions: 0 },
+        GuildRow { id: "3".into(), name: "idk".into(), unread: 1, mentions: 0 },
+        GuildRow { id: "4".into(), name: "shipyard".into(), unread: 0, mentions: 0 },
+    ];
+
+    let channels = vec![
+        ChannelRow { id: "c0".into(), name: "TEXT CHANNELS".into(), is_category: true, is_voice: false, unread: false, mentions: 0 },
+        ChannelRow { id: "c1".into(), name: "general".into(), is_category: false, is_voice: false, unread: true, mentions: 0 },
+        ChannelRow { id: "c2".into(), name: "help".into(), is_category: false, is_voice: false, unread: true, mentions: 2 },
+        ChannelRow { id: "c3".into(), name: "showcase".into(), is_category: false, is_voice: false, unread: false, mentions: 0 },
+        ChannelRow { id: "c4".into(), name: "off-topic".into(), is_category: false, is_voice: false, unread: false, mentions: 0 },
+        ChannelRow { id: "c5".into(), name: "VOICE".into(), is_category: true, is_voice: false, unread: false, mentions: 0 },
+        ChannelRow { id: "c6".into(), name: "lounge".into(), is_category: false, is_voice: true, unread: false, mentions: 0 },
+    ];
+
+    let messages = vec![
+        MessageRow {
+            id: "m1".into(),
+            author: "agneya".into(),
+            initials: "AG".into(),
+            author_hue: 3,
+            time: "9:41 pm".into(),
+            body: "the homelab box is back up, i moved it to the other switch".into(),
+            edited: false,
+            mentions_me: false,
+            pending: false,
+            failed: false,
+            reactions: vec!["ok 2".into()],
+            attachment: None,
+        },
+        MessageRow {
+            id: "m2".into(),
+            author: "aarav".into(),
+            initials: "AA".into(),
+            author_hue: 5,
+            time: "9:42 pm".into(),
+            body: "nice, can you check orry is still alive on it".into(),
+            edited: false,
+            mentions_me: false,
+            pending: false,
+            failed: false,
+            reactions: vec![],
+            attachment: None,
+        },
+        MessageRow {
+            id: "m3".into(),
+            author: "agneya".into(),
+            initials: "AG".into(),
+            author_hue: 3,
+            time: "9:44 pm".into(),
+            body: "yeah it is, uptime 14 days. also the backup job has been failing since tuesday so i fixed the cron".into(),
+            edited: true,
+            mentions_me: true,
+            pending: false,
+            failed: false,
+            reactions: vec!["catjam 1".into(), "prayge 4".into()],
+            attachment: Some("cron.log".into()),
+        },
+        MessageRow {
+            id: "m4".into(),
+            author: "aarav".into(),
+            initials: "AA".into(),
+            author_hue: 5,
+            time: "9:45 pm".into(),
+            body: "sending the new build in a sec".into(),
+            edited: false,
+            mentions_me: false,
+            pending: true,
+            failed: false,
+            reactions: vec![],
+            attachment: None,
+        },
+    ];
+
+    let members = vec![
+        MemberRow { name: "agneya".into(), status: "online".into(), role_color: Some((0x6f, 0xa8, 0xd9)), bot: false },
+        MemberRow { name: "aarav".into(), status: "online".into(), role_color: Some((0xe3, 0xa4, 0x4b)), bot: false },
+        MemberRow { name: "orry".into(), status: "online".into(), role_color: None, bot: true },
+        MemberRow { name: "someone".into(), status: "idle".into(), role_color: None, bot: false },
+        MemberRow { name: "sleepy".into(), status: "dnd".into(), role_color: None, bot: false },
+        MemberRow { name: "gone".into(), status: "offline".into(), role_color: None, bot: false },
+    ];
+
+    Snapshot {
+        connection: Connection::Ready,
+        me: "aarav".into(),
+        guilds,
+        channels,
+        messages,
+        members,
+        typing: vec!["agneya is typing".into()],
+        channel_name: "general".into(),
+        channel_topic: Some("ship things, talk about shipping them".into()),
+        latency_ms: Some(38),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selection_is_clamped_to_the_list() {
+        let mut app = App::new(Theme::default());
+        app.snapshot = mock_snapshot();
+        app.focus = Pane::Messages;
+        app.message_index = 0;
+        app.move_selection(-5);
+        assert_eq!(app.message_index, 0);
+        app.move_selection(999);
+        assert_eq!(app.message_index, app.snapshot.messages.len() - 1);
+    }
+
+    #[test]
+    fn focus_wraps_between_panes() {
+        let mut app = App::new(Theme::default());
+        app.focus = Pane::Members;
+        app.focus_next(true);
+        assert_eq!(app.focus, Pane::Guilds);
+        app.focus_next(false);
+        assert_eq!(app.focus, Pane::Members);
+    }
+}

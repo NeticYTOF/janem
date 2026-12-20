@@ -1,0 +1,556 @@
+//! Drawing. Every widget here reads from [`App`] and writes to the frame; nothing
+//! in this file talks to the network, holds a lock or formats anything the
+//! backend already formatted.
+
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Borders, BorderType, List, ListItem, Paragraph};
+
+use crate::app::{App, Connection, MessageRow, Pane};
+use crate::theme::{Theme, Token};
+
+/// the avatar colours, picked per author so a user keeps one colour
+const AVATAR_HUES: [Color; 8] = [
+    Color::Rgb(0x6f, 0xa8, 0xd9),
+    Color::Rgb(0x8f, 0xb8, 0x6f),
+    Color::Rgb(0xd9, 0x8f, 0x6f),
+    Color::Rgb(0xb0, 0x8f, 0xd9),
+    Color::Rgb(0xd9, 0x6f, 0x9c),
+    Color::Rgb(0xe3, 0xa4, 0x4b),
+    Color::Rgb(0x6f, 0xd9, 0xc4),
+    Color::Rgb(0xa8, 0xa8, 0xb8),
+];
+
+/// draw the whole interface
+pub fn draw(frame: &mut Frame, app: &App) {
+    let theme = &app.theme;
+    let area = frame.area();
+
+    frame.render_widget(Block::default().style(Style::default().bg(theme.color(Token::Bg))), area);
+
+    if area.width < 60 || area.height < 20 {
+        let message = format!(
+            "janem needs at least 60x20, this terminal is {}x{}",
+            area.width, area.height
+        );
+        let paragraph = Paragraph::new(message)
+            .style(Style::default().fg(theme.color(Token::Danger)))
+            .centered();
+        frame.render_widget(paragraph, area);
+        return;
+    }
+
+    let rows = Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).split(area);
+    let main = rows[0];
+    let status = rows[1];
+
+    let rail_width = if main.width >= 100 { 18 } else { 3 };
+    let channel_width = if main.width >= 60 { 22 } else { 0 };
+    let member_width = if main.width >= 110 { 24 } else { 0 };
+
+    let columns = Layout::horizontal([
+        Constraint::Length(rail_width),
+        Constraint::Length(channel_width),
+        Constraint::Min(30),
+        Constraint::Length(member_width),
+    ])
+    .split(main);
+
+    draw_guilds(frame, app, columns[0]);
+    draw_channels(frame, app, columns[1]);
+    draw_conversation(frame, app, columns[2]);
+    if member_width > 0 {
+        draw_members(frame, app, columns[3]);
+    }
+    draw_status(frame, app, status);
+}
+
+fn pane_block<'a>(theme: &Theme, title: &'a str, focused: bool) -> Block<'a> {
+    let border_color = if focused {
+        theme.color(Token::BorderFocus)
+    } else {
+        theme.color(Token::Border)
+    };
+    Block::default()
+        .borders(Borders::RIGHT)
+        .border_type(BorderType::Plain)
+        .border_style(Style::default().fg(border_color))
+        .title(Span::styled(
+            title,
+            if focused {
+                theme.bold(Token::Accent)
+            } else {
+                theme.dim(Token::Muted)
+            },
+        ))
+        .style(Style::default().bg(theme.color(Token::Surface)))
+}
+
+fn draw_guilds(frame: &mut Frame, app: &App, area: Rect) {
+    if area.width == 0 {
+        return;
+    }
+    let theme = &app.theme;
+    let focused = app.focus == Pane::Guilds;
+    let block = pane_block(theme, "", focused);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let wide = area.width >= 10;
+    let items: Vec<ListItem> = app
+        .snapshot
+        .guilds
+        .iter()
+        .enumerate()
+        .map(|(index, guild)| {
+            let selected = index == app.guild_index;
+            let marker = if selected { theme.icons.selection } else { "  " };
+            let name = if wide {
+                fit(&guild.name, inner.width as usize - 4)
+            } else {
+                guild.name.chars().take(1).collect::<String>().to_uppercase()
+            };
+            let mut spans = vec![Span::styled(
+                format!("{marker}{name}"),
+                if selected {
+                    theme.bold(Token::Accent)
+                } else if guild.unread > 0 {
+                    theme.style(Token::Unread)
+                } else {
+                    theme.dim(Token::Muted)
+                },
+            )];
+            if guild.mentions > 0 {
+                spans.push(Span::styled(
+                    format!(" {}", guild.mentions),
+                    theme.bold(Token::Danger),
+                ));
+            }
+            ListItem::new(Line::from(spans))
+        })
+        .collect();
+
+    frame.render_widget(List::new(items), inner);
+}
+
+fn draw_channels(frame: &mut Frame, app: &App, area: Rect) {
+    if area.width == 0 {
+        return;
+    }
+    let theme = &app.theme;
+    let focused = app.focus == Pane::Channels;
+    let block = pane_block(theme, "", focused);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let items: Vec<ListItem> = app
+        .snapshot
+        .channels
+        .iter()
+        .enumerate()
+        .map(|(index, channel)| {
+            let selected = index == app.channel_index && focused;
+            if channel.is_category {
+                return ListItem::new(Line::from(Span::styled(
+                    format!("{}", fit(&channel.name, inner.width as usize)),
+                    theme.dim(Token::Faint).add_modifier(Modifier::BOLD),
+                )));
+            }
+            let glyph = if channel.is_voice {
+                theme.icons.voice_channel
+            } else {
+                theme.icons.text_channel
+            };
+            let marker = if selected { theme.icons.selection } else { "  " };
+            let name_width = (inner.width as usize).saturating_sub(4 + channel.mentions.to_string().len());
+            let mut spans = vec![
+                Span::styled(marker.to_owned(), theme.style(Token::Accent)),
+                Span::styled(format!("{glyph} "), theme.dim(Token::Faint)),
+                Span::styled(
+                    fit(&channel.name, name_width),
+                    if selected {
+                        theme.bold(Token::TextStrong)
+                    } else if channel.unread {
+                        theme.bold(Token::Unread)
+                    } else {
+                        theme.style(Token::Muted)
+                    },
+                ),
+            ];
+            if channel.mentions > 0 {
+                spans.push(Span::styled(
+                    format!(" {}", channel.mentions),
+                    theme.bold(Token::Danger),
+                ));
+            } else if channel.unread {
+                spans.push(Span::styled(format!(" {}", theme.icons.unread), theme.style(Token::Unread)));
+            }
+            let line = Line::from(spans);
+            if selected {
+                ListItem::new(line).style(Style::default().bg(theme.color(Token::SurfaceAlt)))
+            } else {
+                ListItem::new(line)
+            }
+        })
+        .collect();
+
+    frame.render_widget(List::new(items), inner);
+}
+
+fn draw_conversation(frame: &mut Frame, app: &App, area: Rect) {
+    let theme = &app.theme;
+    let rows = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(3),
+        Constraint::Length(1),
+        Constraint::Length(composer_height(app)),
+    ])
+    .split(area);
+
+    draw_header(frame, app, rows[0]);
+    draw_messages(frame, app, rows[1]);
+    draw_typing(frame, app, rows[2]);
+    draw_composer(frame, app, rows[3]);
+}
+
+fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
+    let theme = &app.theme;
+    let mut spans = vec![
+        Span::styled(theme.icons.text_channel.to_owned() + " ", theme.dim(Token::Faint)),
+        Span::styled(app.snapshot.channel_name.clone(), theme.bold(Token::TextStrong)),
+    ];
+    if let Some(topic) = &app.snapshot.channel_topic {
+        let used = app.snapshot.channel_name.len() + 3;
+        let room = (area.width as usize).saturating_sub(used + 2);
+        if room > 8 {
+            spans.push(Span::styled(
+                format!("  {}", fit(topic, room)),
+                theme.dim(Token::Muted),
+            ));
+        }
+    }
+    frame.render_widget(
+        Paragraph::new(Line::from(spans))
+            .style(Style::default().bg(theme.color(Token::Surface))),
+        area,
+    );
+}
+
+fn draw_typing(frame: &mut Frame, app: &App, area: Rect) {
+    let theme = &app.theme;
+    let text = if app.snapshot.typing.is_empty() {
+        String::new()
+    } else {
+        format!(" {}", app.snapshot.typing.join(", "))
+    };
+    frame.render_widget(
+        Paragraph::new(text).style(
+            Style::default()
+                .fg(theme.color(Token::Muted))
+                .bg(theme.color(Token::Surface))
+                .add_modifier(Modifier::ITALIC),
+        ),
+        area,
+    );
+}
+
+fn composer_height(app: &App) -> u16 {
+    let lines = app.composer.lines().count().max(1) as u16;
+    (lines + 2).clamp(3, 10)
+}
+
+fn draw_messages(frame: &mut Frame, app: &App, area: Rect) {
+    let theme = &app.theme;
+    let focused = app.focus == Pane::Messages;
+    let block = Block::default().style(Style::default().bg(theme.color(Token::Surface)));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    if app.snapshot.messages.is_empty() {
+        frame.render_widget(
+            Paragraph::new("no messages yet, say something").style(theme.dim(Token::Faint)).centered(),
+            inner,
+        );
+        return;
+    }
+
+    let width = inner.width as usize;
+    let mut lines: Vec<Line> = Vec::new();
+    for (index, message) in app.snapshot.messages.iter().enumerate() {
+        let selected = index == app.message_index && focused;
+        lines.extend(message_lines(theme, message, width, selected));
+        lines.push(Line::from(""));
+    }
+
+    let height = inner.height as usize;
+    let skip = lines.len().saturating_sub(height);
+    let mut visible: Vec<Line> = lines.into_iter().skip(skip).collect();
+    // newest sits at the bottom, like every chat client ever
+    while visible.len() < height {
+        visible.insert(0, Line::from(""));
+    }
+    let padded = Rect {
+        x: inner.x + 1,
+        y: inner.y,
+        width: inner.width.saturating_sub(1),
+        height: inner.height,
+    };
+    frame.render_widget(Paragraph::new(visible), padded);
+}
+
+fn message_lines<'a>(theme: &Theme, message: &MessageRow, width: usize, selected: bool) -> Vec<Line<'a>> {
+    let avatar_color = AVATAR_HUES[(message.author_hue as usize) % AVATAR_HUES.len()];
+    let background = if selected { Some(theme.color(Token::SurfaceAlt)) } else { None };
+    let body_width = width.saturating_sub(12).max(10);
+
+    let mut header = vec![
+        Span::styled(format!(" {} ", message.initials), Style::default().fg(Color::Black).bg(avatar_color)),
+        Span::raw(" "),
+        Span::styled(message.author.clone(), theme.bold(Token::TextStrong)),
+        Span::raw(" "),
+        Span::styled(message.time.clone(), theme.dim(Token::Muted)),
+    ];
+    if message.edited {
+        header.push(Span::styled(format!(" {}", theme.icons.edited), theme.dim(Token::Faint)));
+    }
+    if message.pending {
+        header.push(Span::styled(format!(" {}", theme.icons.pending), theme.dim(Token::Faint)));
+    }
+    if message.failed {
+        header.push(Span::styled(format!(" {}", theme.icons.failed), theme.style(Token::Danger)));
+    }
+
+    let mut lines = vec![Line::from(header)];
+    for line in wrap(&message.body, body_width) {
+        lines.push(Line::from(vec![
+            Span::raw("          "),
+            Span::styled(line, theme.style(Token::Text)),
+        ]));
+    }
+    if let Some(attachment) = &message.attachment {
+        lines.push(Line::from(vec![
+            Span::raw("          "),
+            Span::styled(format!("{} {attachment}", theme.icons.attachment), theme.style(Token::Info)),
+        ]));
+    }
+    if !message.reactions.is_empty() {
+        let mut spans = vec![Span::raw("          ")];
+        for reaction in &message.reactions {
+            spans.push(Span::styled(
+                format!(" {reaction} "),
+                Style::default().bg(theme.color(Token::SurfaceAlt)).fg(theme.color(Token::Text)),
+            ));
+            spans.push(Span::raw(" "));
+        }
+        lines.push(Line::from(spans));
+    }
+
+    if let Some(bg) = background {
+        lines = lines
+            .into_iter()
+            .map(|line| {
+                let style = Style::default().bg(bg);
+                Line::from(line.spans.into_iter().map(|span| span.patch_style(style)).collect::<Vec<_>>())
+            })
+            .collect();
+    }
+    if message.mentions_me {
+        lines[0].spans.insert(
+            0,
+            Span::styled(" ", Style::default().bg(theme.color(Token::Accent))),
+        );
+    }
+    lines
+}
+
+fn draw_composer(frame: &mut Frame, app: &App, area: Rect) {
+    let theme = &app.theme;
+    let focused = app.focus == Pane::Messages;
+    let block = Block::default()
+        .borders(Borders::TOP)
+        .border_style(Style::default().fg(if focused {
+            theme.color(Token::BorderFocus)
+        } else {
+            theme.color(Token::Border)
+        }))
+        .style(Style::default().bg(theme.color(Token::SurfaceAlt)));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    if app.composer.is_empty() {
+        frame.render_widget(
+            Paragraph::new("message #general, i to type")
+                .style(theme.dim(Token::Faint).add_modifier(Modifier::ITALIC)),
+            inner,
+        );
+    } else {
+        frame.render_widget(
+            Paragraph::new(app.composer.clone()).style(theme.style(Token::Text)),
+            inner,
+        );
+    }
+
+}
+
+fn draw_members(frame: &mut Frame, app: &App, area: Rect) {
+    let theme = &app.theme;
+    let focused = app.focus == Pane::Members;
+    let block = Block::default()
+        .borders(Borders::LEFT)
+        .border_style(Style::default().fg(if focused {
+            theme.color(Token::BorderFocus)
+        } else {
+            theme.color(Token::Border)
+        }))
+        .style(Style::default().bg(theme.color(Token::Surface)));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let items: Vec<ListItem> = app
+        .snapshot
+        .members
+        .iter()
+        .enumerate()
+        .map(|(index, member)| {
+            let (glyph, color) = match member.status.as_str() {
+                "online" => (theme.icons.online, Token::Ok),
+                "idle" => (theme.icons.idle, Token::Warn),
+                "dnd" => (theme.icons.dnd, Token::Danger),
+                _ => (theme.icons.offline, Token::Faint),
+            };
+            let name_style = match member.role_color {
+                Some((r, g, b)) => Style::default().fg(Color::Rgb(r, g, b)),
+                None => theme.style(Token::Text),
+            };
+            let mut spans = vec![
+                Span::styled(format!("{glyph} "), theme.style(color)),
+                Span::styled(fit(&member.name, inner.width as usize - 5), name_style),
+            ];
+            if member.bot {
+                spans.push(Span::styled(format!(" {}", theme.icons.bot), theme.dim(Token::Info)));
+            }
+            let line = Line::from(spans);
+            if index == app.member_index && focused {
+                ListItem::new(line).style(Style::default().bg(theme.color(Token::SurfaceAlt)))
+            } else {
+                ListItem::new(line)
+            }
+        })
+        .collect();
+
+    frame.render_widget(List::new(items), inner);
+}
+
+fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
+    let theme = &app.theme;
+    let (label, color) = match app.snapshot.connection {
+        Connection::Ready => ("ready", Token::Ok),
+        Connection::Connecting => ("connecting", Token::Warn),
+        Connection::Reconnecting => ("reconnecting", Token::Warn),
+        Connection::Offline => ("offline", Token::Danger),
+        Connection::AuthFailed => ("auth failed", Token::Danger),
+    };
+
+    let mut spans = vec![
+        Span::styled(format!(" {label} "), Style::default().fg(Color::Black).bg(theme.color(color))),
+        Span::raw(" "),
+        Span::styled(format!("#{}", app.snapshot.channel_name), theme.style(Token::Muted)),
+    ];
+    if let Some(latency) = app.snapshot.latency_ms {
+        spans.push(Span::styled(format!("  {latency}ms"), theme.dim(Token::Faint)));
+    }
+    if !app.snapshot.me.is_empty() {
+        spans.push(Span::styled(format!("  {}", app.snapshot.me), theme.dim(Token::Faint)));
+    }
+    if let Some(notice) = &app.notice {
+        spans.push(Span::styled(format!("  {notice}"), theme.style(Token::Danger)));
+    }
+    let hint = match app.focus {
+        Pane::Guilds => "j/k pick a server  h/l move  i type",
+        Pane::Channels => "j/k pick a channel  h/l move  i type",
+        Pane::Messages => "j/k scroll  i type  ? keys",
+        Pane::Members => "j/k pick a member  h/l move",
+    };
+    let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
+    let room = (area.width as usize).saturating_sub(used + 1);
+    if room > hint.len() {
+        spans.push(Span::styled(format!("  {hint}"), theme.dim(Token::Faint)));
+    }
+
+    frame.render_widget(
+        Paragraph::new(Line::from(spans)).style(Style::default().bg(theme.color(Token::Bg))),
+        area,
+    );
+}
+
+/// cut a string to a width in cells, adding an ellipsis when it had to cut
+pub fn fit(text: &str, width: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    let mut out = String::new();
+    let mut used = 0;
+    for ch in text.chars() {
+        let w = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+        if used + w > width.saturating_sub(1) {
+            out.push('\u{2026}');
+            return out;
+        }
+        out.push(ch);
+        used += w;
+    }
+    out
+}
+
+/// wrap a paragraph to a width in cells
+pub fn wrap(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    let mut used = 0;
+    for word in text.split_whitespace() {
+        let word_width: usize = word
+            .chars()
+            .map(|c| unicode_width::UnicodeWidthChar::width(c).unwrap_or(0))
+            .sum();
+        if used > 0 && used + 1 + word_width > width {
+            lines.push(current.clone());
+            current.clear();
+            used = 0;
+        }
+        if used > 0 {
+            current.push(' ');
+            used += 1;
+        }
+        current.push_str(word);
+        used += word_width;
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wrapping_breaks_on_words_and_keeps_every_word() {
+        let lines = wrap("the quick brown fox jumps over the lazy dog", 12);
+        assert!(lines.iter().all(|line| line.len() <= 12), "{lines:?}");
+        assert_eq!(lines.join(" "), "the quick brown fox jumps over the lazy dog");
+    }
+
+    #[test]
+    fn fitting_cuts_with_an_ellipsis() {
+        assert_eq!(fit("general", 20), "general");
+        assert_eq!(fit("general", 5), "gene\u{2026}");
+        assert_eq!(fit("general", 0), "");
+    }
+}

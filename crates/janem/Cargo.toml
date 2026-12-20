@@ -1,0 +1,20 @@
+[package]
+name = "janem"
+description = "a discord client that lives in your terminal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "janem"
+path = "src/main.rs"
+
+[dependencies]
+janem-discord.workspace = true
+janem-tui.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

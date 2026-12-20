@@ -1,0 +1,106 @@
+# architecture
+
+janem is three crates. The split is the whole design, everything else follows
+from it.
+
+```
+crates/janem-discord   backend. gateway, rest, rate limits, cache, store.
+crates/janem-tui       interface. ratatui views, theme, keymap, view state.
+crates/janem           binary. config, auth, logging, wiring.
+```
+
+## the boundary
+
+`janem-discord` does not know a terminal exists. It has no ratatui, no
+crossterm, no notion of a pane, a cursor or a colour. Its public surface is:
+
+- a `Client` you start with a token and a config,
+- `Command` values you send into it,
+- `ClientEvent` values it sends back,
+- read-only snapshots for the state it holds.
+
+`janem-tui` depends on that surface and nothing else. It never opens a socket,
+never parses a Discord payload, never computes a rate limit. It owns view state
+only: selection, scroll offsets, filter strings, the composer buffer, which
+overlay is open.
+
+Three things fall out of that rule:
+
+1. the interface can be rewritten from scratch, by anyone, without reading the
+   backend. That is the point of `docs/ui-spec.md`.
+2. the backend can be run with no interface at all (`janem probe`), which is how
+   it is tested against the real gateway.
+3. a wrong cache or a missed rate limit is a backend bug, never a drawing bug,
+   because the interface has no way to cause one.
+
+The boundary is enforced by the compiler: `janem-tui` has no dependency that can
+reach the network, and `janem-discord` has no dependency that can draw.
+
+## data flow
+
+```
+                ┌──────────────── janem-tui ────────────────┐
+ crossterm ───► │ input → view state → widgets → frame      │
+                │            │                              │
+                └────────────┼──────────────────────────────┘
+                             │ Command
+                             ▼
+                ┌──────────── janem-discord ────────────────┐
+                │ dispatch → rest client ──► discord api    │
+                │         │                                 │
+                │ gateway ─┴─► parser → cache → events      │
+                └────────────┬──────────────────────────────┘
+                             │ ClientEvent
+                             ▼
+                        view state, redraw
+```
+
+Commands are fire-and-forget with a correlation id. Anything a command needs to
+report back (a message that was sent, a search that finished) comes back as an
+event carrying the same id, so the interface can show a pending row and then
+replace it with the real one without guessing.
+
+## threading
+
+- the backend runs on a tokio runtime it owns: one task for the gateway socket,
+  one for the heartbeat, one for rest dispatch, one per long-lived subscription.
+- the interface runs a single loop on the main thread: poll input with a timeout,
+  drain backend events, draw if anything changed.
+- the two talk over bounded channels in both directions. A full event channel
+  drops the oldest *low value* events (presence churn, typing) and never drops
+  message, ready or error events. The drop rule lives in the backend.
+
+Nothing in the interface blocks on the backend. Every operation that can take
+time has a visible pending state in `ui-spec.md`.
+
+## where state lives
+
+| state | owner | lifetime |
+| --- | --- | --- |
+| token | binary, after auth | process |
+| connection, session id, sequence | backend | until shutdown |
+| guilds, channels, members, messages, read state | backend cache | process, refreshed by gateway |
+| message history per channel | backend cache + store | ring buffer in memory, full log on disk |
+| rate limit buckets | backend | process |
+| selection, scroll, overlays, composer text | interface | process |
+| theme, keymap, preferences | config files | until edited |
+
+The interface asks the backend for state; it never keeps a second copy of
+Discord data that could drift. Where it needs speed (the message list it is
+currently drawing) it holds a *borrowed view* built from a snapshot, rebuilt
+whenever the backend says that channel changed.
+
+## the store
+
+On-disk caching is append-only NDJSON per channel plus a small index file per
+guild, written by the backend, no C dependencies and no database server. The
+cache is a convenience: if it is deleted the client still works, it just has no
+history to show before the gateway fills in. Nothing is ever read from the store
+that the gateway could contradict.
+
+## errors
+
+Backend errors are typed (`Error`) and classified: auth, permission, rate limit,
+network, protocol, internal. The interface maps classes to states, never to
+strings. Anything the interface shows as an error came from a typed class, so
+wording changes never change behaviour.

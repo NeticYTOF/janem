@@ -1,0 +1,191 @@
+# ui spec
+
+Everything the interface needs, with nothing about how the backend works. If you
+are rebuilding the ui, this file plus the `Command`/`ClientEvent` contract in
+`backend.md` is all you need.
+
+## the frame
+
+One screen, five regions, no tabs. Discord's own layout is already the right
+one: servers on the left, channels next to them, the conversation in the middle,
+people on the right, one line of status at the bottom.
+
+```
++----+------------------+----------------------------------------+------------------+
+|    |                  | channel header (1)                     |                  |
+| g  | channel list     | -------------------------------------- | member list      |
+| u  |                  | message list (flexible)                |                  |
+| i  |                  |                                        |                  |
+| l  |                  | -------------------------------------- |                  |
+| d  |                  | composer (1..8, grows with content)    |                  |
+| s  |                  |                                        |                  |
++----+------------------+----------------------------------------+------------------+
+| status line (1)                                                                  |
++----------------------------------------------------------------------------------+
+```
+
+- guild rail: fixed 3 cells when collapsed to glyphs, expands to 22 with names
+  when focused and wide enough (>= 100 cols). One cell gap on each side.
+- channel list: 22 cells at 100+ cols, 26 at 140+, hidden when the terminal is
+  under 60 wide.
+- member list: hidden under 110 cols, 24 cells at 110+, 30 at 160+.
+- composer: one line when empty, grows to 8, then scrolls internally.
+- status line: always present, 1 cell, full width.
+
+Below 60x20 the client shows a single centred line saying the terminal is too
+small, with the size it needs. It does not try to cram the layout.
+
+## tokens
+
+Every colour is a named token. No widget picks a raw colour. Themes are TOML
+files that set tokens and may link one token to another, and every token has a
+default so a partial theme is valid.
+
+### colour
+
+| token | default | used for |
+| --- | --- | --- |
+| `bg` | `#0b0c0e` | app background |
+| `surface` | `#121417` | panes |
+| `surface_alt` | `#171a1f` | selected rows, composer |
+| `overlay` | `#1b1f25` | popups, menus |
+| `border` | `#23272e` | unfocused borders, separators |
+| `border_focus` | `#3a4049` | the focused pane's border |
+| `text` | `#d7dbe0` | message bodies, list items |
+| `text_strong` | `#f2f4f6` | author names, titles |
+| `muted` | `#8a9199` | timestamps, secondary text |
+| `faint` | `#5c636b` | disabled, placeholders |
+| `accent` | `#e3a44b` | selection marker, mentions of you, focus |
+| `accent_dim` | `#a8762f` | accent on dim surfaces |
+| `ok` | `#6fbf73` | online, connected |
+| `warn` | `#e3a44b` | idle, degraded, rate limited |
+| `danger` | `#d9615b` | errors, dnd, destructive actions |
+| `info` | `#6fa8d9` | links, bot tags |
+| `mention_bg` | `#2a2117` | a message that mentions you |
+| `unread` | `#f2f4f6` | unread marker and bold unread names |
+
+Role colours from Discord override `text_strong` on author names only, and are
+dimmed 20% so they never glare on a dark background. If a role colour is too
+close to the background it falls back to `text_strong`.
+
+### text
+
+Terminals have no fonts, so emphasis is modifiers: `bold` for author names,
+channel names with unreads, and the focused item; `dim` for timestamps, edited
+markers, system text and disabled items; `italic` for the composer placeholder
+and typing indicators; `underline` for links; `crossed_out` for deleted.
+
+### spacing
+
+One unit is one cell. Gaps are 1 cell, never 2. Panes are separated by a 1 cell
+border or a 1 cell gap with `surface` behind it, never both. Lists have 1 cell
+of horizontal padding inside the pane.
+
+### glyphs
+
+Two icon sets, chosen by config: `nerd` (default, needs a patched font) and
+`unicode` (works anywhere). Every glyph in the interface comes from the set:
+channel types, unread dots, status dots, reply arrows, thread markers, voice
+speakers, lock, pin, bot tag, selection marker. A set is a struct of `&str`
+fields; adding a set is adding one struct.
+
+## components
+
+| component | notes |
+| --- | --- |
+| guild rail item | 1 cell glyph or 2..20 cell name, unread dot, mention badge, selected state |
+| channel row | type glyph, name, unread dot or mention count, thread indent, voice user rows beneath |
+| channel header | name, topic on the right when it fits, thread/pin/search counts, connection pill |
+| message row | avatar block (2 cells wide, 2 rows tall, initials when no image), author, timestamp, body, attachments, embeds, reactions, reply preview, edited marker |
+| message group | consecutive messages from one author inside 5 minutes share one header |
+| composer | multi-line, mention autocomplete above it, attachment tray, char counter when over 1800 |
+| member row | status dot, name in role colour, bot tag, group headers by role |
+| popup frame | 1 cell border, title left, hint right, dimmed backdrop, centred |
+| list row | selection marker, primary text, right-aligned meta, selected and hover states |
+| toast | bottom right, 3s, one line, error toasts stay until dismissed |
+| status line | connection state, latency, rate limit state, unread total, mode hint |
+
+## screens and overlays
+
+`login`, `main`, and overlays that sit above `main`:
+
+| overlay | opened by | contents |
+| --- | --- | --- |
+| command palette | `ctrl+k` | fuzzy list of every action with its key |
+| channel switcher | `ctrl+p` | fuzzy channels, threads and DMs, `*` prefix searches guilds |
+| search | `/` | query box, filters (from, in, has, before, after), result list |
+| message actions | `enter` on a message | reply, edit, delete, react, thread, copy, pin, open link |
+| reaction picker | `r` | recent, guild emoji, unicode, search |
+| profile card | `p` on a member | avatar, roles, joined, mutuals, actions |
+| settings | `,` | theme, keymap, notifications, cache, about |
+| keymap help | `?` | every binding, grouped, searchable |
+| notifications inbox | `ctrl+n` | mentions and unreads, jump on enter |
+| image viewer | `o` on an attachment | fits the pane, half-block or graphics protocol |
+| confirm | any destructive action | yes/no, destructive action highlighted `danger` |
+
+Each overlay is a full-screen dim plus a centred box: 60% width and 60% height
+for lists, 40x12 for confirms, 70% for the image viewer. `esc` closes the
+topmost overlay and nothing else.
+
+## states
+
+Every pane and every overlay has all of these, and each one is drawn, not
+skipped:
+
+| state | what it looks like |
+| --- | --- |
+| loading | skeleton rows in `faint`, no spinner in the message list, a small spinner in headers |
+| empty | one centred muted line saying why it is empty, plus the key that fixes it |
+| error | one centred line in `danger` with the class of error, plus `r` to retry |
+| pending | the row exists with a `faint` clock glyph, replaced by the real row on the event |
+| stale | a thin `warn` line at the top of the pane saying it is reconnecting |
+| disconnected | the status line turns `danger`, the message list keeps its content, the composer is disabled and says why |
+
+The whole app has one connection state: `connecting`, `ready`, `reconnecting`,
+`resuming`, `offline`, `auth_failed`. It is always visible in the status line
+and it is the only thing that ever changes the status line's colour.
+
+## keymap
+
+Defaults. Every binding is remappable in `keymap.toml` and every action appears
+in the command palette.
+
+| key | action |
+| --- | --- |
+| `j` / `k`, arrows | move selection in the focused pane |
+| `h` / `l` | move focus left / right between panes |
+| `g g` / `G` | top / bottom of the list |
+| `ctrl+d` / `ctrl+u` | half page down / up |
+| `enter` | open the selected thing: channel, thread, message actions, member |
+| `i` | focus the composer |
+| `esc` | leave the composer, then close the topmost overlay, then unfocus |
+| `tab` / `shift+tab` | next / previous pane |
+| `ctrl+k` | command palette |
+| `ctrl+p` | channel switcher |
+| `/` | search in this channel |
+| `r` | react to the selected message |
+| `R` | reply |
+| `e` | edit your own message |
+| `d d` | delete your own message, with confirm |
+| `t` | open the thread on the selected message |
+| `p` | profile card |
+| `o` | open the selected attachment |
+| `y` | copy the selected message's text |
+| `ctrl+n` | notifications inbox |
+| `,` | settings |
+| `?` | keymap help |
+| `q` | quit from anywhere except the composer |
+| `ctrl+c` | quit always |
+
+In the composer: `enter` sends, `shift+enter` and `alt+enter` insert a newline,
+`up`/`down` walk your own edit history, `@` and `#` and `:` open autocomplete,
+`esc` leaves the composer, `ctrl+e` opens an editor for long messages.
+
+## what the interface never does
+
+- it never guesses an id, a name or a permission; anything it does not have it
+  asks the backend for and shows a loading state until it arrives
+- it never renders a message it did not receive as an event
+- it never blocks the loop on a network call
+- it never shows a spinner where a skeleton would do, and never a skeleton where
+  the data is already in the cache

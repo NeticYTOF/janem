@@ -171,6 +171,13 @@ pub enum Action {
         /// which
         message: String,
     },
+    /// mark a channel read up to this message
+    Ack {
+        /// where
+        channel: String,
+        /// how far
+        message: String,
+    },
     /// ask for the direct message list
     FetchDirectMessages,
     /// ask for the channel's pins
@@ -521,6 +528,39 @@ fn accept_autocomplete(app: &mut App) -> bool {
     true
 }
 
+/// mark the channel being read as read, once per newest message
+///
+/// the badge should go the moment the messages are on screen, so the row is cleared
+/// here as well as told to discord; the gateway's own ack event then agrees with it
+fn wanted_ack(app: &mut App) -> Action {
+    let Some(message) = app.snapshot.messages.last() else {
+        return Action::None;
+    };
+    let channel = match &app.thread_open {
+        Some((id, _)) => id.clone(),
+        None => match app.selected_channel() {
+            Some(row) if !row.is_category => row.id.clone(),
+            _ => return Action::None,
+        },
+    };
+    let key = format!("{channel}:{}", message.id);
+    if !app.acked.insert(key) {
+        return Action::None;
+    }
+    let message = message.id.clone();
+    // the badge goes now, not when the round trip comes back
+    if let Some(index) = app
+        .snapshot
+        .channels
+        .iter()
+        .position(|row| row.id == channel)
+    {
+        app.snapshot.channels[index].unread = false;
+        app.snapshot.channels[index].mentions = 0;
+    }
+    Action::Ack { channel, message }
+}
+
 /// ask for the direct message list the first time the client draws
 fn wanted_direct_messages(app: &mut App) -> Action {
     if app.dm_requested {
@@ -734,6 +774,10 @@ pub fn run(
         if let Some(notice) = on_action(app, wanted) {
             app.notice = Some(notice);
         }
+        let wanted = wanted_ack(app);
+        if let Some(notice) = on_action(app, wanted) {
+            app.notice = Some(notice);
+        }
         let wanted = wanted_attachment(app);
         if let Some(notice) = on_action(app, wanted) {
             app.notice = Some(notice);
@@ -877,6 +921,30 @@ mod tests {
             handle_key(&mut app, key(KeyCode::Char(ch)));
         }
         assert!(app.autocomplete.is_none());
+    }
+
+    #[test]
+    fn opening_a_channel_marks_it_read_once() {
+        let mut app = main_app();
+        // the first row in the mock channel list is a category header
+        let index = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| !row.is_category)
+            .expect("the mock has a channel");
+        app.channel_index = index;
+        app.snapshot.channels[index].unread = true;
+        let action = wanted_ack(&mut app);
+        match action {
+            Action::Ack { channel, message } => {
+                assert_eq!(channel, app.snapshot.channels[index].id);
+                assert_eq!(message, app.snapshot.messages.last().unwrap().id);
+            }
+            other => panic!("expected an ack, got {other:?}"),
+        }
+        assert!(!app.snapshot.channels[index].unread, "the badge did not clear");
+        assert_eq!(wanted_ack(&mut app), Action::None, "it acked twice");
     }
 
     #[test]

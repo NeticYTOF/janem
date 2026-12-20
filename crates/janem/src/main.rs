@@ -350,6 +350,23 @@ fn run_tui(theme: Theme, config: Config, mock: bool) -> anyhow::Result<()> {
                     }
                 }
             }
+            Action::Ack { channel, message } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return None;
+                };
+                let (Ok(channel_id), Ok(message_id)) = (channel.parse::<u64>(), message.parse::<u64>())
+                else {
+                    return None;
+                };
+                let command = Command::AckMessage {
+                    channel_id: janem_discord::ChannelId(channel_id),
+                    message_id: janem_discord::MessageId(message_id),
+                };
+                // a failed ack is not worth a notice: the badge simply stays
+                let _ = runtime_handle.block_on(sender.send(command));
+                None
+            }
             _ => None,
         })?;
 

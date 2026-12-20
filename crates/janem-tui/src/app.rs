@@ -361,6 +361,8 @@ pub struct App {
     pub dm_requested: bool,
     /// what the composer is suggesting, when it is suggesting anything
     pub autocomplete: Option<Autocomplete>,
+    /// "channel:message" pairs already marked read, so an ack is sent once
+    pub acked: std::collections::HashSet<String>,
 }
 
 impl App {
@@ -386,6 +388,7 @@ impl App {
             thread_open: None,
             dm_requested: false,
             autocomplete: None,
+            acked: std::collections::HashSet::new(),
         }
     }
 

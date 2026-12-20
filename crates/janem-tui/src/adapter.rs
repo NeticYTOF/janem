@@ -101,6 +101,7 @@ pub fn snapshot(
             guilds,
             channels,
             messages,
+            pins: Vec::new(),
             members,
             typing,
             channel_name,
@@ -170,6 +171,15 @@ fn message_row(message: &Message, me: Option<UserId>) -> MessageRow {
         // filled once the attachment has been fetched and cached locally
         media: None,
         attachment_url: message.attachments.first().map(|a| a.url.clone()).filter(|u| !u.is_empty()),
+        // a thread hangs off the message in the raw payload; a client that ignored
+        // it would hide half the conversation
+        thread_id: message
+            .raw
+            .as_ref()
+            .and_then(|raw| raw.get("thread"))
+            .and_then(|thread| thread.get("id"))
+            .and_then(|id| id.as_str())
+            .map(|id| id.to_owned()),
         attachment_is_image: message
             .attachments
             .first()

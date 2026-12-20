@@ -286,6 +286,45 @@ fn run_tui(theme: Theme, config: Config, mock: bool) -> anyhow::Result<()> {
                     Err(err) => Some(format!("could not fetch that file: {}", err.message())),
                 }
             }
+            Action::OpenThread { id, .. } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                match id.parse::<u64>() {
+                    Ok(raw) => {
+                        let command = Command::FetchHistory {
+                            channel_id: janem_discord::ChannelId(raw),
+                            before: None,
+                            limit: 50,
+                        };
+                        match runtime_handle.block_on(sender.send(command)) {
+                            Ok(()) => None,
+                            Err(err) => Some(format!("could not open that thread: {}", err.message())),
+                        }
+                    }
+                    Err(_) => Some("that thread has no id".to_owned()),
+                }
+            }
+            Action::FetchPins { channel } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                match channel.parse::<u64>() {
+                    Ok(raw) => {
+                        let command = Command::FetchPins {
+                            nonce: nonce(),
+                            channel_id: janem_discord::ChannelId(raw),
+                        };
+                        match runtime_handle.block_on(sender.send(command)) {
+                            Ok(()) => None,
+                            Err(err) => Some(format!("could not load pins: {}", err.message())),
+                        }
+                    }
+                    Err(_) => Some("pick a channel first".to_owned()),
+                }
+            }
             _ => None,
         })?;
 
@@ -379,6 +418,7 @@ fn overlay_kind(kind: &str) -> janem_tui::OverlayKind {
     match kind {
         "switcher" => janem_tui::OverlayKind::Switcher,
         "actions" => janem_tui::OverlayKind::Actions,
+        "pins" => janem_tui::OverlayKind::Pins,
         "reactions" => janem_tui::OverlayKind::Reactions,
         "profile" => janem_tui::OverlayKind::Profile,
         "settings" => janem_tui::OverlayKind::Settings,

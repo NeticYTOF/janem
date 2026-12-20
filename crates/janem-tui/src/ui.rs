@@ -247,9 +247,15 @@ fn draw_conversation(frame: &mut Frame, app: &App, area: Rect) {
 
 fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
     let theme = &app.theme;
+    // a thread is a channel with a parent, and the header says so, so nobody wonders
+    // why the message list changed under them
+    let (icon, name) = match &app.thread_open {
+        Some((_, name)) => (theme.icons.thread.to_owned(), name.clone()),
+        None => (theme.icons.text_channel.to_owned(), app.snapshot.channel_name.clone()),
+    };
     let mut spans = vec![
-        Span::styled(theme.icons.text_channel.to_owned() + " ", theme.dim(Token::Faint)),
-        Span::styled(app.snapshot.channel_name.clone(), theme.bold(Token::TextStrong)),
+        Span::styled(icon + " ", theme.dim(Token::Faint)),
+        Span::styled(name, theme.bold(Token::TextStrong)),
     ];
     if let Some(topic) = &app.snapshot.channel_topic {
         let used = app.snapshot.channel_name.len() + 3;
@@ -675,7 +681,7 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
             ((area.width as u32 * 6 / 10).max(40)) as u16,
             content_height.min(max_height),
         ),
-        OverlayKind::Actions | OverlayKind::Reactions | OverlayKind::Profile => {
+        OverlayKind::Actions | OverlayKind::Reactions | OverlayKind::Profile | OverlayKind::Pins => {
             (44, content_height.min(max_height))
         }
         OverlayKind::Confirm => (44, content_height.max(6).min(max_height)),

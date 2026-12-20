@@ -61,6 +61,24 @@ impl Live {
                 janem_discord::ClientEvent::Error(error) => {
                     app.notice = Some(error.message());
                 }
+                janem_discord::ClientEvent::Pins { messages, .. } => {
+                    app.snapshot.pins = messages
+                        .iter()
+                        .map(|message| {
+                            let body = message.content.replace('\n', " ");
+                            let line = if body.chars().count() > 60 {
+                                body.chars().take(59).collect::<String>() + "..."
+                            } else {
+                                body
+                            };
+                            (
+                                message.id.to_string(),
+                                format!("{}: {line}", message.author.display_name()),
+                            )
+                        })
+                        .collect();
+                    app.open_overlay(OverlayKind::Pins);
+                }
                 janem_discord::ClientEvent::AttachmentReady { message_id, path } => {
                     self.media.insert(message_id.to_string(), path);
                     self.dirty = true;
@@ -88,12 +106,17 @@ impl Live {
             .get(app.guild_index)
             .and_then(|row| row.id.parse::<u64>().ok())
             .map(janem_discord::GuildId);
-        let channel = app
-            .snapshot
-            .channels
-            .get(app.channel_index)
-            .and_then(|row| row.id.parse::<u64>().ok())
-            .map(janem_discord::ChannelId);
+        // a thread being read is just a channel with a parent, so it goes down the
+        // same path and the same cache
+        let channel = match &app.thread_open {
+            Some((id, _)) => id.parse::<u64>().ok().map(janem_discord::ChannelId),
+            None => app
+                .snapshot
+                .channels
+                .get(app.channel_index)
+                .and_then(|row| row.id.parse::<u64>().ok())
+                .map(janem_discord::ChannelId),
+        };
         app.snapshot = crate::adapter::snapshot(
             &self.cache,
             guild,
@@ -139,6 +162,18 @@ pub enum Action {
         channel: String,
         /// which
         message: String,
+    },
+    /// ask for the channel's pins
+    FetchPins {
+        /// where
+        channel: String,
+    },
+    /// read a thread inside this channel
+    OpenThread {
+        /// the thread's channel id
+        id: String,
+        /// its name, for the header
+        name: String,
     },
     /// pull an attachment down so it can be drawn
     FetchAttachment {
@@ -198,6 +233,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 app.close_overlay();
                 return match kind {
                     OverlayKind::Actions => pick_message_action(app, picked.as_ref()),
+                    OverlayKind::Pins => pick_pin(app, picked.as_ref()),
                     OverlayKind::Reactions => pick_reaction(app, picked.as_ref()),
                     _ => Action::None,
                 };
@@ -325,6 +361,10 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
             app.open_overlay(OverlayKind::Reactions);
             Action::None
         }
+        KeyCode::Char('P') => Action::FetchPins {
+            channel: app.selected_channel().map(|c| c.id.clone()).unwrap_or_default(),
+        },
+        KeyCode::Char('t') => open_thread(app),
         KeyCode::Char('e') => edit_selected(app),
         KeyCode::Char('d') => delete_selected(app),
         KeyCode::Char('R') => {
@@ -335,6 +375,9 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
             Action::None
         }
         KeyCode::Esc => {
+            if app.thread_open.take().is_some() {
+                return Action::None;
+            }
             app.notice = None;
             Action::None
         }
@@ -374,6 +417,20 @@ fn wanted_attachment(app: &mut App) -> Action {
     Action::FetchAttachment { message_id, url, filename }
 }
 
+/// open the thread hanging off the selected message, if it has one
+fn open_thread(app: &mut App) -> Action {
+    let Some(message) = app.selected_message() else {
+        return Action::None;
+    };
+    let Some(id) = message.thread_id.clone() else {
+        app.notice = Some("that message has no thread, shift+m starts one".into());
+        return Action::None;
+    };
+    let name = format!("thread on {}", message.author);
+    app.thread_open = Some((id.clone(), name.clone()));
+    Action::OpenThread { id, name }
+}
+
 /// start editing the selected message, if it is yours
 fn edit_selected(app: &mut App) -> Action {
     let Some(message) = app.selected_message() else {
@@ -408,6 +465,26 @@ fn is_mine(app: &App, message: &crate::app::MessageRow) -> bool {
     !app.snapshot.me.is_empty() && message.author == app.snapshot.me
 }
 
+/// jump to a pinned message when it is in the channel being read
+fn pick_pin(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
+    let Some(item) = picked else {
+        return Action::None;
+    };
+    let Some(id) = item.description.as_deref() else {
+        return Action::None;
+    };
+    match app.snapshot.messages.iter().position(|message| message.id == id) {
+        Some(index) => {
+            app.message_index = index;
+            Action::None
+        }
+        None => {
+            app.notice = Some("that pin is further back than the messages loaded".to_owned());
+            Action::None
+        }
+    }
+}
+
 /// what picking a row in the message actions overlay does
 fn pick_message_action(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
     let Some(item) = picked else {
@@ -425,6 +502,7 @@ fn pick_message_action(app: &mut App, picked: Option<&crate::app::OverlayItem>) 
             app.open_overlay(OverlayKind::Reactions);
             Action::None
         }
+        "open thread" => open_thread(app),
         "edit" => edit_selected(app),
         "delete" => delete_selected(app),
         other => {
@@ -609,6 +687,55 @@ mod tests {
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::Login);
         app.screen = Screen::Login(LoginState::Waiting);
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+    }
+
+    #[test]
+    fn picking_a_pin_jumps_to_that_message() {
+        let mut app = main_app();
+        app.message_index = 0;
+        app.open_overlay(OverlayKind::Pins);
+        // the mock pins list starts with m1, which is the first message in the channel
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(app.snapshot.messages[app.message_index].id, "m1");
+    }
+
+    #[test]
+    fn a_pin_from_further_back_says_it_is_not_loaded() {
+        let mut app = main_app();
+        app.snapshot.pins = vec![("999".into(), "someone: long gone".into())];
+        app.open_overlay(OverlayKind::Pins);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.notice.is_some(), "it should say why nothing moved");
+    }
+
+    #[test]
+    fn t_opens_the_thread_on_a_message() {
+        let mut app = main_app();
+        app.message_index = 2;
+        match handle_key(&mut app, key(KeyCode::Char('t'))) {
+            Action::OpenThread { id, .. } => {
+                assert_eq!(id, "900000000000000001");
+                assert_eq!(app.thread_open.as_ref().map(|(id, _)| id.clone()), Some(id));
+            }
+            other => panic!("expected a thread, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn t_on_a_message_without_a_thread_says_so() {
+        let mut app = main_app();
+        app.message_index = 0;
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('t'))), Action::None);
+        assert!(app.notice.is_some());
+        assert!(app.thread_open.is_none());
+    }
+
+    #[test]
+    fn esc_leaves_a_thread_before_it_does_anything_else() {
+        let mut app = main_app();
+        app.thread_open = Some(("900000000000000001".into(), "thread".into()));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Esc)), Action::None);
+        assert!(app.thread_open.is_none());
     }
 
     #[test]

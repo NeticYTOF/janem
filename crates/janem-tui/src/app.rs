@@ -113,6 +113,8 @@ pub struct MessageRow {
     pub attachment_url: Option<String>,
     /// is the attachment a picture, so it is worth fetching to draw
     pub attachment_is_image: bool,
+    /// the thread hung off this message, when it has one
+    pub thread_id: Option<String>,
 }
 
 /// one row in the member list
@@ -143,6 +145,8 @@ pub struct Snapshot {
     pub messages: Vec<MessageRow>,
     /// the member list
     pub members: Vec<MemberRow>,
+    /// the channel's pins, as (message id, one line about it)
+    pub pins: Vec<(String, String)>,
     /// who is typing, by name
     pub typing: Vec<String>,
     /// the channel's name for the header
@@ -211,6 +215,8 @@ pub enum OverlayKind {
     Profile,
     /// theme, keys, notifications, cache
     Settings,
+    /// the channel's pinned messages
+    Pins,
     /// every binding, grouped
     Keymap,
     /// yes or no, for anything destructive
@@ -227,6 +233,7 @@ impl OverlayKind {
             Self::Reactions => "react",
             Self::Profile => "member",
             Self::Settings => "settings",
+            Self::Pins => "pinned",
             Self::Keymap => "keys",
             Self::Confirm => "are you sure",
         }
@@ -317,6 +324,8 @@ pub struct App {
     pub media: std::cell::RefCell<crate::media::ImageCache>,
     /// messages whose picture has already been asked for, so it is asked once
     pub requested_media: std::collections::HashSet<String>,
+    /// a thread being read inside the channel, as (id, name)
+    pub thread_open: Option<(String, String)>,
 }
 
 impl App {
@@ -339,6 +348,7 @@ impl App {
             overlay: None,
             media: std::cell::RefCell::new(crate::media::ImageCache::new()),
             requested_media: std::collections::HashSet::new(),
+            thread_open: None,
         }
     }
 
@@ -454,6 +464,7 @@ pub fn mock_snapshot() -> Snapshot {
             media: None,
             attachment_url: None,
             attachment_is_image: false,
+            thread_id: None,
         },
         MessageRow {
             id: "m2".into(),
@@ -471,6 +482,7 @@ pub fn mock_snapshot() -> Snapshot {
             media: None,
             attachment_url: None,
             attachment_is_image: false,
+            thread_id: None,
         },
         MessageRow {
             id: "m3".into(),
@@ -488,6 +500,7 @@ pub fn mock_snapshot() -> Snapshot {
             media: Some("mock/sample.png".into()),
             attachment_url: Some("https://cdn.discordapp.com/mock/sample.png".into()),
             attachment_is_image: true,
+            thread_id: Some("900000000000000001".into()),
         },
         MessageRow {
             id: "m4".into(),
@@ -505,6 +518,7 @@ pub fn mock_snapshot() -> Snapshot {
             media: None,
             attachment_url: None,
             attachment_is_image: false,
+            thread_id: None,
         },
     ];
 
@@ -523,6 +537,10 @@ pub fn mock_snapshot() -> Snapshot {
         guilds,
         channels,
         messages,
+        pins: vec![
+            ("m1".into(), "agneya: the homelab box is back up".into()),
+            ("m3".into(), "agneya: yeah it is, uptime 14 days".into()),
+        ],
         members,
         typing: vec!["agneya is typing".into()],
         channel_name: "general".into(),
@@ -592,6 +610,15 @@ pub fn overlay_for(kind: OverlayKind, snapshot: &Snapshot) -> Overlay {
                     None,
                     Some(if channel.unread { "unread" } else { "" }),
                 )
+            })
+            .collect(),
+        OverlayKind::Pins => snapshot
+            .pins
+            .iter()
+            .map(|(id, label)| OverlayItem {
+                label: label.clone(),
+                key: None,
+                description: Some(id.clone()),
             })
             .collect(),
         OverlayKind::Actions => vec![

@@ -61,8 +61,8 @@ that is his call, but the file says so instead of implying it away.
 | delete your own message, with confirm | partial (d or the message menu deletes; no second confirm yet) (account route) |
 | reactions, unicode and custom | partial (unicode reactions work; custom emoji need the emoji list) (account route) |
 | message search in a channel | done (local; discord's own search endpoint not used) (account route) |
-| pinned messages | not started (account route) |
-| threads, readable | not started (account route) |
+| pinned messages | partial (shift+p lists them and jumps to one; pinning is not wired) (account route) |
+| threads, readable | partial (t opens the thread under a message, read only) (account route) |
 | threads, create and reply | not started (account route) |
 | mention autocomplete | not started (account route) |
 | channel and emoji autocomplete in the composer | not started (account route) |

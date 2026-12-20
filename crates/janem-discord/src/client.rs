@@ -102,6 +102,13 @@ pub enum Command {
         /// the emoji
         emoji: String,
     },
+    /// ask for the channel's pinned messages
+    FetchPins {
+        /// correlation id
+        nonce: String,
+        /// where
+        channel_id: ChannelId,
+    },
     /// pull one attachment down to the local cache
     FetchAttachment {
         /// correlation id
@@ -196,6 +203,13 @@ pub enum ClientEvent {
         channel_id: ChannelId,
         /// which
         message_id: MessageId,
+    },
+    /// the channel's pins
+    Pins {
+        /// where
+        channel_id: ChannelId,
+        /// the pinned messages, newest first
+        messages: Vec<Box<crate::model::Message>>,
     },
     /// an attachment arrived and is on disk
     AttachmentReady {
@@ -570,6 +584,20 @@ async fn handle_command(
         Command::RemoveReaction { nonce, channel_id, message_id, emoji } => {
             match rest.remove_reaction(channel_id, message_id, &emoji).await {
                 Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::FetchPins { nonce, channel_id } => {
+            match rest.pins(channel_id).await {
+                Ok(messages) => {
+                    let _ = events
+                        .send(ClientEvent::Pins {
+                            channel_id,
+                            messages: messages.into_iter().map(Box::new).collect(),
+                        })
+                        .await;
                     let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
                 }
                 Err(error) => fail(nonce, error).await,

@@ -19,6 +19,7 @@ use crate::ids::{ChannelId, GuildId, MessageId, UserId};
 use crate::model::{Channel, Guild, Message, User};
 use crate::rest::Rest;
 use crate::state::{Cache, CacheView, GuildSummary};
+use crate::store::Store;
 
 /// where the connection stands. the interface draws this and never decides it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -280,6 +281,7 @@ impl Client {
         let (event_tx, event_rx) = mpsc::channel(2048);
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let (signal_tx, signal_rx) = mpsc::channel(4096);
+        let store = config.cache_path().ok().and_then(|path| Store::open(path).ok());
 
         tokio::spawn(gateway::run(
             token,
@@ -291,6 +293,7 @@ impl Client {
         tokio::spawn(run_loop(
             rest,
             cache.clone(),
+            store,
             command_rx,
             signal_rx,
             event_tx,
@@ -307,6 +310,7 @@ impl Client {
 async fn run_loop(
     rest: Arc<Rest>,
     cache: CacheView,
+    store: Option<Store>,
     mut commands: mpsc::Receiver<Command>,
     mut signals: mpsc::Receiver<GatewaySignal>,
     events: mpsc::Sender<ClientEvent>,
@@ -351,6 +355,12 @@ async fn run_loop(
                         return;
                     }
                     GatewaySignal::Dispatch { name, body, .. } => {
+                        if name == "MESSAGE_CREATE"
+                            && let Some(store) = &store
+                            && let Ok(message) = serde_json::from_value::<Message>(body.clone())
+                        {
+                            let _ = store.append(&message);
+                        }
                         if let Some(event) = apply_dispatch(&cache, &name, &body)
                             && events.send(event).await.is_err()
                         {
@@ -367,8 +377,9 @@ async fn run_loop(
                 let rest = Arc::clone(&rest);
                 let cache = cache.clone();
                 let events = events.clone();
+                let store = store.clone();
                 tokio::spawn(async move {
-                    handle_command(rest, cache, command, events).await;
+                    handle_command(rest, cache, store, command, events).await;
                 });
             }
 
@@ -464,6 +475,7 @@ fn apply_dispatch(cache: &CacheView, name: &str, body: &Value) -> Option<ClientE
 async fn handle_command(
     rest: Arc<Rest>,
     cache: CacheView,
+    store: Option<Store>,
     command: Command,
     events: mpsc::Sender<ClientEvent>,
 ) {
@@ -527,6 +539,9 @@ async fn handle_command(
                         for message in &messages {
                             let body = serde_json::to_value(message).unwrap_or(Value::Null);
                             let _ = guard.apply("MESSAGE_CREATE", &body);
+                            if let Some(store) = &store {
+                                let _ = store.append(message);
+                            }
                         }
                     }
                     let _ = events

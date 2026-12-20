@@ -20,6 +20,7 @@ pub mod ids;
 pub mod model;
 pub mod ratelimit;
 pub mod rest;
+pub mod search;
 pub mod state;
 pub mod store;
 
@@ -30,6 +31,7 @@ pub use config::Config;
 pub use error::{Error, ErrorClass};
 pub use gateway::GatewaySignal;
 pub use rest::Rest;
+pub use search::{Query, search};
 pub use state::{Cache, CacheView, GuildSummary};
 pub use store::Store;
 pub use ratelimit::{RateLimiter, Reservation};

@@ -130,6 +130,17 @@ pub enum Command {
         /// where
         channel_id: ChannelId,
     },
+    /// search the messages janem already has in a channel
+    Search {
+        /// correlation id
+        nonce: String,
+        /// where
+        channel_id: ChannelId,
+        /// what to look for, with an optional `from:` filter
+        query: String,
+        /// how many results at most
+        limit: u8,
+    },
     /// stop everything
     Shutdown,
 }
@@ -232,6 +243,17 @@ pub enum ClientEvent {
     },
     /// heartbeat round trip
     Latency(Duration),
+    /// search results, newest first
+    SearchResults {
+        /// the command's correlation id
+        nonce: String,
+        /// where the search ran
+        channel_id: ChannelId,
+        /// what was searched for
+        query: String,
+        /// the messages that matched
+        messages: Vec<Message>,
+    },
     /// something went wrong that is not a connection change
     Error(Error),
 }
@@ -600,6 +622,20 @@ async fn handle_command(
             if let Err(error) = rest.typing(channel_id).await {
                 fail(String::new(), error).await;
             }
+        }
+        Command::Search { nonce, channel_id, query, limit } => {
+            let parsed = crate::search::Query::parse(&query);
+            let mut pool: Vec<Message> = cache.read(|cache| cache.messages(channel_id, 500));
+            if let Some(store) = &store {
+                match store.recent(channel_id, 500) {
+                    Ok(history) => pool.extend(history),
+                    Err(err) => tracing::warn!(%err, "store search failed"),
+                }
+            }
+            let messages = crate::search::search(&parsed, &pool, limit.max(1) as usize);
+            let _ = events
+                .send(ClientEvent::SearchResults { nonce, channel_id, query, messages })
+                .await;
         }
         Command::Shutdown => {}
     }

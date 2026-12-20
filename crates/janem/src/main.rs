@@ -432,6 +432,25 @@ fn run_tui(theme: Theme, config: Config, mock: bool) -> anyhow::Result<()> {
                     Err(err) => Some(format!("could not load older messages: {}", err.message())),
                 }
             }
+            Action::OpenDirectMessage { user } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                match user.parse::<u64>() {
+                    Ok(id) => {
+                        let command = Command::OpenDirectMessage {
+                            nonce: nonce(),
+                            user_id: janem_discord::ids::UserId(id),
+                        };
+                        match runtime_handle.block_on(sender.send(command)) {
+                            Ok(()) => None,
+                            Err(err) => Some(format!("could not open that dm: {}", err.message())),
+                        }
+                    }
+                    Err(_) => Some("that member has no id".to_owned()),
+                }
+            }
             _ => None,
         })?;
 

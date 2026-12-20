@@ -27,6 +27,8 @@ pub enum Route {
     CurrentUserGuilds,
     /// the channels this account has open in dms
     UserChannels,
+    /// open a dm with someone
+    CreateDm,
     /// one guild
     Guild,
     /// a guild's channels
@@ -58,6 +60,7 @@ impl Route {
             Self::CurrentUser => "GET /users/@me",
             Self::CurrentUserGuilds => "GET /users/@me/guilds",
             Self::UserChannels => "GET /users/@me/channels",
+            Self::CreateDm => "POST /users/@me/channels",
             Self::Guild => "GET /guilds/{guild}",
             Self::GuildChannels => "GET /guilds/{guild}/channels",
             Self::GuildMembers => "GET /guilds/{guild}/members",
@@ -383,6 +386,22 @@ impl Rest {
             return Err(Error::Internal("that file is larger than janem will keep".into()));
         }
         Ok(bytes.to_vec())
+    }
+
+    /// open the dm with someone, or get the one that already exists
+    ///
+    /// discord treats this as idempotent: asking twice gives the same channel back,
+    /// which is why the interface can offer it on every member card
+    pub async fn create_dm(&self, user: crate::ids::UserId) -> Result<crate::model::Channel, Error> {
+        self.request(
+            Method::Post,
+            Route::CreateDm,
+            "/users/@me/channels",
+            None,
+            Some(serde_json::json!({ "recipient_id": user.to_string() })),
+            None,
+        )
+        .await
     }
 
     /// every direct message and group dm this account has open

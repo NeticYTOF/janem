@@ -178,6 +178,11 @@ pub enum Action {
         /// the oldest message id, which is where the next page starts
         before: String,
     },
+    /// open the dm with someone
+    OpenDirectMessage {
+        /// who
+        user: String,
+    },
     /// send a file from this machine
     SendAttachment {
         /// the file
@@ -750,6 +755,14 @@ fn pick_profile(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
     let Some(item) = picked else {
         return Action::None;
     };
+    if item.label == "dm" {
+        // the card is about one member, so the id comes from the selection rather
+        // than from the row: nothing raw ends up on screen
+        return match app.snapshot.members.get(app.member_index) {
+            Some(member) => Action::OpenDirectMessage { user: member.id.clone() },
+            None => Action::None,
+        };
+    }
     if item.label != "mention" {
         return Action::None;
     }
@@ -1143,6 +1156,19 @@ mod tests {
     }
 
     #[test]
+    fn a_dm_can_be_opened_from_the_card() {
+        let mut app = main_app();
+        app.member_index = 1;
+        app.open_overlay(OverlayKind::Profile);
+        // the first row is the member, the second is "dm"
+        handle_key(&mut app, key(KeyCode::Char('j')));
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Action::OpenDirectMessage { user } => assert_eq!(user, "2"),
+            other => panic!("expected a dm, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn the_profile_card_is_for_the_selected_member() {
         let mut app = main_app();
         app.member_index = 1;
@@ -1157,7 +1183,8 @@ mod tests {
         let mut app = main_app();
         app.member_index = 1;
         app.open_overlay(OverlayKind::Profile);
-        // the second row is "mention"
+        // rows are the member, "dm", then "mention"
+        handle_key(&mut app, key(KeyCode::Char('j')));
         handle_key(&mut app, key(KeyCode::Char('j')));
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
         assert_eq!(app.composer, "@aarav ");

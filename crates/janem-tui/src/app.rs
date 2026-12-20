@@ -259,6 +259,11 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
             description: member.roles.first().cloned(),
         },
         OverlayItem {
+            label: "dm".to_owned(),
+            key: Some("enter".to_owned()),
+            description: None,
+        },
+        OverlayItem {
             label: "mention".to_owned(),
             key: Some("enter".to_owned()),
             description: Some(member.name.clone()),

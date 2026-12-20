@@ -102,6 +102,13 @@ pub enum Command {
         /// the emoji
         emoji: String,
     },
+    /// open the dm with someone and hand back the refreshed dm list
+    OpenDirectMessage {
+        /// correlation id
+        nonce: String,
+        /// who to talk to
+        user_id: crate::ids::UserId,
+    },
     /// send a file, with the message text that goes with it
     SendAttachment {
         /// correlation id
@@ -608,6 +615,34 @@ async fn handle_command(
             match rest.remove_reaction(channel_id, message_id, &emoji).await {
                 Ok(()) => {
                     let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::OpenDirectMessage { nonce, user_id } => {
+            match rest.create_dm(user_id).await {
+                Ok(channel) => {
+                    {
+                        let writer = cache.writer();
+                        let mut guard = writer.write().expect("cache lock poisoned");
+                        guard.apply(
+                            "CHANNEL_CREATE",
+                            &serde_json::to_value(&channel).unwrap_or(Value::Null),
+                        );
+                    }
+                    match rest.direct_messages().await {
+                        Ok(channels) => {
+                            let _ = events
+                                .send(ClientEvent::DirectMessages {
+                                    channels: channels.into_iter().map(Box::new).collect(),
+                                })
+                                .await;
+                        }
+                        Err(_) => {}
+                    }
+                    let _ = events
+                        .send(ClientEvent::CommandOk { nonce, message: None })
+                        .await;
                 }
                 Err(error) => fail(nonce, error).await,
             }

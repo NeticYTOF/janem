@@ -17,7 +17,7 @@ chrono.workspace = true
 dirs.workspace = true
 flate2.workspace = true
 futures-util.workspace = true
-keyring = { version = "3", optional = true }
+keyring = { version = "3", optional = true, features = ["windows-native"] }
 tao = { version = "0.34", optional = true }
 wry = { version = "0.53", optional = true }
 rand.workspace = true

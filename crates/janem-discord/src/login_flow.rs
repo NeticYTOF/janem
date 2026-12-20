@@ -1,3 +1,4 @@
+
 //! The sign-in flow as a state machine, with the window behind a trait.
 //!
 //! The logic is testable without a browser: [`capture_session`] polls a
@@ -26,7 +27,10 @@ pub trait LoginWindow {
 }
 
 /// how a sign-in attempt ended
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// the debug form never shows the session: this value travels through the
+/// interface and can end up in a log line, and a token in a log is a token loose
+#[derive(Clone, PartialEq, Eq)]
 pub enum LoginEnding {
     /// a session was captured and stored
     SignedIn(String),
@@ -34,6 +38,16 @@ pub enum LoginEnding {
     ClosedEarly,
     /// nothing happened for long enough that janem stopped waiting
     TimedOut,
+}
+
+impl std::fmt::Debug for LoginEnding {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SignedIn(_) => formatter.write_str("SignedIn(<session redacted>)"),
+            Self::ClosedEarly => formatter.write_str("ClosedEarly"),
+            Self::TimedOut => formatter.write_str("TimedOut"),
+        }
+    }
 }
 
 /// poll the window until it has a session, is closed, or times out.

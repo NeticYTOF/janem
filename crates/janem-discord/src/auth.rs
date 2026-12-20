@@ -1,3 +1,4 @@
+
 //! Login and the token store.
 //!
 //! The session comes from a window janem owns: a small webview on discord's own
@@ -23,10 +24,12 @@ pub const ACCOUNT: &str = "discord-session";
 #[derive(Debug, Clone, Copy)]
 pub enum TokenStore {
     /// the platform's own secure storage: credential manager on windows, keychain
-    /// on macos, secret service on linux
+    /// on macos, secret service on linux.
+    ///
+    /// there is deliberately no second option. a session written to a file, a log,
+    /// a terminal or a command's output is a session that has escaped, so the only
+    /// place it is allowed to live is the platform's own store.
     Secure,
-    /// a file with the user's permissions only, for machines with no keychain
-    File,
 }
 
 impl Default for TokenStore {
@@ -40,7 +43,6 @@ impl TokenStore {
     pub fn load(self) -> Result<Option<String>, Error> {
         match self {
             Self::Secure => secure_load(),
-            Self::File => file_load(),
         }
     }
 
@@ -48,7 +50,6 @@ impl TokenStore {
     pub fn save(self, token: &str) -> Result<(), Error> {
         match self {
             Self::Secure => secure_save(token),
-            Self::File => file_save(token),
         }
     }
 
@@ -56,7 +57,6 @@ impl TokenStore {
     pub fn clear(self) -> Result<(), Error> {
         match self {
             Self::Secure => secure_clear(),
-            Self::File => file_clear(),
         }
     }
 }
@@ -75,7 +75,7 @@ fn secure_load() -> Result<Option<String>, Error> {
 #[cfg(not(feature = "keychain"))]
 fn secure_load() -> Result<Option<String>, Error> {
     Err(Error::Internal(
-        "this build has no keychain support, use the file store".into(),
+        "this build has no secure storage, rebuild with the keychain feature".into(),
     ))
 }
 
@@ -91,7 +91,7 @@ fn secure_save(token: &str) -> Result<(), Error> {
 #[cfg(not(feature = "keychain"))]
 fn secure_save(_token: &str) -> Result<(), Error> {
     Err(Error::Internal(
-        "this build has no keychain support, use the file store".into(),
+        "this build has no secure storage, rebuild with the keychain feature".into(),
     ))
 }
 
@@ -111,55 +111,6 @@ fn secure_clear() -> Result<(), Error> {
     Ok(())
 }
 
-fn token_path() -> Result<std::path::PathBuf, Error> {
-    let dir = dirs::config_dir()
-        .ok_or_else(|| Error::Internal("no config directory on this system".into()))?
-        .join("janem");
-    std::fs::create_dir_all(&dir)?;
-    Ok(dir.join("session"))
-}
-
-fn file_load() -> Result<Option<String>, Error> {
-    let path = token_path()?;
-    match std::fs::read_to_string(&path) {
-        Ok(text) => Ok(Some(text.trim().to_owned()).filter(|t| !t.is_empty())),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(Error::Io(err)),
-    }
-}
-
-fn file_save(token: &str) -> Result<(), Error> {
-    let path = token_path()?;
-    std::fs::write(&path, token)?;
-    restrict_permissions(&path)?;
-    Ok(())
-}
-
-fn file_clear() -> Result<(), Error> {
-    let path = token_path()?;
-    match std::fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(Error::Io(err)),
-    }
-}
-
-#[cfg(unix)]
-fn restrict_permissions(path: &std::path::Path) -> Result<(), Error> {
-    use std::os::unix::fs::PermissionsExt;
-    let mut permissions = std::fs::metadata(path)?.permissions();
-    permissions.set_mode(0o600);
-    std::fs::set_permissions(path, permissions)?;
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn restrict_permissions(_path: &std::path::Path) -> Result<(), Error> {
-    // on windows the file inherits the user's profile acl, which is already
-    // per-user; the secure store is the default path anyway
-    Ok(())
-}
-
 /// where the sign-in flow is, as the interface draws it
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoginStep {
@@ -171,8 +122,8 @@ pub enum LoginStep {
     Waiting,
     /// the page is signed in and the session is being read
     Capturing,
-    /// done, with the token
-    Done(String),
+    /// done, and the session is in the platform's store
+    Done,
     /// failed, in words a person can read
     Failed(String),
     /// discord wants something janem cannot do for them
@@ -235,13 +186,28 @@ mod tests {
         assert_eq!(parse_captured("\"abc\""), None);
     }
 
+    /// a dummy, not a session: this proves the store is the platform's own by
+    /// writing something and reading it back, and never prints a real token
+    #[cfg(feature = "keychain")]
     #[test]
-    fn the_file_store_round_trips_and_clears() {
-        let store = TokenStore::File;
-        let token = "mfa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-        store.save(token).unwrap();
-        assert_eq!(store.load().unwrap().as_deref(), Some(token));
-        store.clear().unwrap();
-        assert_eq!(store.load().unwrap(), None);
+    fn the_secure_store_round_trips_a_dummy_value() {
+        let store = TokenStore::Secure;
+        let dummy = "janem-test-value-not-a-session";
+        store.save(dummy).expect("the platform store refused a write");
+        let loaded = store.load().expect("the platform store refused a read");
+        assert_eq!(loaded.as_deref(), Some(dummy), "the store gave back something else");
+        store.clear().expect("the platform store refused a delete");
+        assert_eq!(store.load().unwrap(), None, "the store kept it after a clear");
     }
+
+    #[test]
+    fn the_sign_in_step_never_carries_the_session() {
+        // a step is drawn on screen and can end up in a trace, so it holds no token:
+        // after capture the only place a session goes is the platform's store
+        let step = LoginStep::Done;
+        assert_eq!(step, LoginStep::Done);
+        assert!(!format!("{step:?}").contains("mfa"));
+    }
+
 }
+

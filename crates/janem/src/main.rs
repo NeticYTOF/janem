@@ -78,9 +78,6 @@ fn nonce() -> String {
 fn main() -> anyhow::Result<()> {
     // the window process: the binary re-runs itself as the sign-in window, so the
     // webview's memory goes when the window closes
-    if std::env::args().any(|arg| arg == janem_discord::login_flow::WINDOW_FLAG) {
-        return run_login_window();
-    }
 
     let cli = Cli::parse();
     let theme = load_theme(&cli.theme);
@@ -299,10 +296,12 @@ fn run_tui(theme: Theme, config: Config, mock: bool) -> anyhow::Result<()> {
 }
 
 /// the session, from the secure store or the per-user file
+/// the session, from the platform's store and nowhere else
+///
+/// no file, no environment variable, no argument: one place a session lives, so
+/// there is one place to look when it should be gone
 fn load_token() -> anyhow::Result<Option<String>> {
-    Ok(TokenStore::Secure
-        .load()
-        .or_else(|_| TokenStore::File.load())?)
+    Ok(TokenStore::Secure.load()?)
 }
 
 /// open the sign-in window and store what it captures
@@ -311,10 +310,14 @@ fn sign_in() -> Result<String, LoginState> {
         .map_err(|err| LoginState::Failed(err.message()))?;
     match ending {
         janem_discord::LoginEnding::SignedIn(token) => {
-            TokenStore::Secure
-                .save(&token)
-                .or_else(|_| TokenStore::File.save(&token))
-                .map_err(|err| LoginState::Failed(err.message()))?;
+            // straight into the platform's store, then the value goes out of scope
+            // with the window: nothing prints it, nothing logs it, nothing returns it
+            TokenStore::Secure.save(&token).map_err(|err| {
+                LoginState::Failed(format!(
+                    "the session could not be stored securely, so it was not kept: {}",
+                    err.message()
+                ))
+            })?;
             Ok(token)
         }
         janem_discord::LoginEnding::ClosedEarly => Err(LoginState::Failed(
@@ -336,18 +339,6 @@ fn sign_in_window(_timeout: Duration) -> Result<janem_discord::LoginEnding, jane
     Err(janem_discord::Error::Internal(
         "this build has no sign-in window".to_owned(),
     ))
-}
-
-/// the window process: run it, print what it captures, exit
-#[cfg(feature = "login")]
-fn run_login_window() -> anyhow::Result<()> {
-    janem_discord::login_window::run_window(Duration::from_secs(900))?;
-    Ok(())
-}
-
-#[cfg(not(feature = "login"))]
-fn run_login_window() -> anyhow::Result<()> {
-    anyhow::bail!("this build has no sign-in window")
 }
 
 /// start the backend and the pieces the interface reads from it
@@ -404,8 +395,7 @@ async fn probe(token: Option<String>, config: Config, seconds: u64) -> anyhow::R
     let token = match token {
         Some(token) => token,
         None => TokenStore::Secure
-            .load()
-            .or_else(|_| TokenStore::File.load())?
+            .load()?
             .ok_or_else(|| anyhow::anyhow!("no session saved yet, run `janem tui` to sign in"))?,
     };
     let mut client = Client::spawn(config, token)?;

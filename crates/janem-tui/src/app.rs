@@ -245,6 +245,48 @@ impl Default for Screen {
     }
 }
 
+/// what the settings screen says: the things that are true right now
+///
+/// a settings screen full of static text is a lie waiting to happen, so every line
+/// here comes from the running client or from the file it would be read from
+fn settings_items(app: &App) -> Vec<OverlayItem> {
+    let line = |label: &str, value: String| OverlayItem {
+        label: label.to_owned(),
+        key: None,
+        description: Some(value),
+    };
+    let mut items = vec![
+        line("version", env!("CARGO_PKG_VERSION").to_owned()),
+        line("account", if app.snapshot.me.is_empty() { "not signed in".to_owned() } else { app.snapshot.me.clone() }),
+        line("connection", format!("{:?}", app.snapshot.connection).to_lowercase()),
+        line(
+            "latency",
+            app.snapshot
+                .latency_ms
+                .map(|ms| format!("{ms} ms"))
+                .unwrap_or_else(|| "no heartbeat yet".to_owned()),
+        ),
+        line("servers", app.snapshot.guilds.len().to_string()),
+        line("channels here", app.snapshot.channels.iter().filter(|row| !row.is_category).count().to_string()),
+        line("images", format!("{:?}", crate::media::detect()).to_lowercase()),
+    ];
+    items.push(line(
+        "config",
+        app.paths
+            .0
+            .clone()
+            .unwrap_or_else(|| "the default location".to_owned()),
+    ));
+    items.push(line(
+        "cache",
+        app.paths
+            .1
+            .clone()
+            .unwrap_or_else(|| "the default location".to_owned()),
+    ));
+    items
+}
+
 /// the card for whoever is selected in the member list
 fn profile_items(app: &App) -> Vec<OverlayItem> {
     let Some(member) = app.snapshot.members.get(app.member_index) else {
@@ -444,6 +486,8 @@ pub struct App {
     pub autocomplete: Option<Autocomplete>,
     /// "channel:message" pairs already marked read, so an ack is sent once
     pub acked: std::collections::HashSet<String>,
+    /// where the config and the cache are, as (config, cache)
+    pub paths: (Option<String>, Option<String>),
 }
 
 impl App {
@@ -470,6 +514,7 @@ impl App {
             dm_requested: false,
             autocomplete: None,
             acked: std::collections::HashSet::new(),
+            paths: (None, None),
         }
     }
 
@@ -482,6 +527,7 @@ impl App {
     pub fn open_overlay(&mut self, kind: OverlayKind) {
         self.overlay = Some(match kind {
             OverlayKind::Profile => Overlay::of(kind, profile_items(self)),
+            OverlayKind::Settings => Overlay::of(kind, settings_items(self)),
             _ => overlay_for(kind, &self.snapshot),
         });
     }
@@ -798,14 +844,8 @@ pub(crate) fn overlay_for(kind: OverlayKind, snapshot: &Snapshot) -> Overlay {
             .collect(),
         // the profile card needs the selected member, so it is built in open_overlay
         OverlayKind::Profile => Vec::new(),
-        OverlayKind::Settings => vec![
-            item("theme", None, Some("dark")),
-            item("icon set", None, Some("nerd")),
-            item("keys", Some("?"), Some("remap")),
-            item("notifications", None, Some("mentions only")),
-            item("cache", None, Some("412 MB")),
-            item("about", None, Some("janem 0.1.0")),
-        ],
+        // settings reads the app, so it is built in open_overlay
+        OverlayKind::Settings => Vec::new(),
         OverlayKind::Keymap => vec![
             item("j / k", None, Some("move")),
             item("h / l", None, Some("change pane")),

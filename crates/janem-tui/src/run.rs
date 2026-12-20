@@ -1236,6 +1236,20 @@ mod tests {
     }
 
     #[test]
+    fn settings_says_what_is_actually_true() {
+        let mut app = main_app();
+        app.paths = (Some("C:/x/config.toml".into()), Some("C:/x/cache".into()));
+        app.open_overlay(OverlayKind::Settings);
+        let overlay = app.overlay.as_ref().expect("no settings");
+        let labels: Vec<String> = overlay.items.iter().map(|item| item.label.clone()).collect();
+        for expected in ["version", "account", "connection", "latency", "config", "cache"] {
+            assert!(labels.iter().any(|label| label == expected), "{expected} is missing");
+        }
+        let account = overlay.items.iter().find(|item| item.label == "account").unwrap();
+        assert_eq!(account.description.as_deref(), Some("aarav"));
+    }
+
+    #[test]
     fn slash_opens_search_and_two_letters_ask_the_backend() {
         let mut app = main_app();
         app.channel_index = app

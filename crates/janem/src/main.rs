@@ -147,6 +147,12 @@ fn run_tui(theme: Theme, config: Config, mock: bool) -> anyhow::Result<()> {
         return Ok(());
     }
 
+    // the settings screen shows the real paths, so they are set once here
+    app.paths = (
+        Config::default_path().map(|path| path.to_string_lossy().into_owned()),
+        config.cache_path().ok().map(|path| path.to_string_lossy().into_owned()),
+    );
+
     let mut runtime: Option<tokio::runtime::Runtime> = None;
     let mut handle: Option<janem_discord::Handle> = None;
     let mut live: Option<janem_tui::Live> = None;

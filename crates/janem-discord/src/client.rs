@@ -102,6 +102,17 @@ pub enum Command {
         /// the emoji
         emoji: String,
     },
+    /// start a thread on a message
+    CreateThread {
+        /// correlation id
+        nonce: String,
+        /// where the message is
+        channel_id: ChannelId,
+        /// which message
+        message_id: MessageId,
+        /// what to call it
+        name: String,
+    },
     /// open the dm with someone and hand back the refreshed dm list
     OpenDirectMessage {
         /// correlation id
@@ -232,6 +243,15 @@ pub enum ClientEvent {
         channel_id: ChannelId,
         /// which
         message_id: MessageId,
+    },
+    /// a thread was created, and here it is
+    ThreadCreated {
+        /// the thread's own channel id
+        thread_id: ChannelId,
+        /// what it is called
+        name: String,
+        /// the channel it hangs off
+        parent_id: ChannelId,
     },
     /// a page of members arrived and is in the cache
     MembersFetched {
@@ -625,6 +645,29 @@ async fn handle_command(
         Command::RemoveReaction { nonce, channel_id, message_id, emoji } => {
             match rest.remove_reaction(channel_id, message_id, &emoji).await {
                 Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::CreateThread { nonce, channel_id, message_id, name } => {
+            match rest.create_thread(channel_id, message_id, &name).await {
+                Ok(thread) => {
+                    {
+                        let writer = cache.writer();
+                        let mut guard = writer.write().expect("cache lock poisoned");
+                        guard.apply(
+                            "CHANNEL_CREATE",
+                            &serde_json::to_value(&thread).unwrap_or(Value::Null),
+                        );
+                    }
+                    let _ = events
+                        .send(ClientEvent::ThreadCreated {
+                            thread_id: thread.id,
+                            name: thread.display_name(),
+                            parent_id: channel_id,
+                        })
+                        .await;
                     let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
                 }
                 Err(error) => fail(nonce, error).await,

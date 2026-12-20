@@ -63,7 +63,7 @@ that is his call, but the file says so instead of implying it away.
 | message search in a channel | done (/ opens the box, two letters search the cache and the store, enter jumps; discord's own search endpoint is not used) (account route) |
 | pinned messages | partial (shift+p lists them and jumps to one; pinning is not wired) (account route) |
 | threads, readable | partial (t opens the thread under a message, read only) (account route) |
-| threads, create and reply | not started (account route) |
+| threads, create and reply | partial (shift+m starts one named after the message and opens it; replying inside is the same send path, not live tested) (account route) |
 | mention autocomplete | done (type @, arrows pick, tab or enter takes the name) (account route) |
 | channel and emoji autocomplete in the composer | done (@ members, # channels, :emoji) (account route) |
 | emoji picker | done (48 shortcodes with meanings, the same table the composer completes from) (account route) |

@@ -474,6 +474,26 @@ fn run_tui(theme: Theme, config: Config, mock: bool) -> anyhow::Result<()> {
                 let _ = runtime_handle.block_on(sender.send(command));
                 None
             }
+            Action::CreateThread { channel, message, name } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                let (Ok(channel_id), Ok(message_id)) = (channel.parse::<u64>(), message.parse::<u64>())
+                else {
+                    return Some("that message cannot start a thread".to_owned());
+                };
+                let command = Command::CreateThread {
+                    nonce: nonce(),
+                    channel_id: janem_discord::ChannelId(channel_id),
+                    message_id: janem_discord::MessageId(message_id),
+                    name,
+                };
+                match runtime_handle.block_on(sender.send(command)) {
+                    Ok(()) => None,
+                    Err(err) => Some(format!("could not start that thread: {}", err.message())),
+                }
+            }
             Action::FetchMembers { guild, after } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {

@@ -90,6 +90,10 @@ impl Live {
                     overlay.query = query;
                     app.overlay = Some(overlay);
                 }
+                janem_discord::ClientEvent::ThreadCreated { thread_id, name, .. } => {
+                    app.thread_open = Some((thread_id.to_string(), name));
+                    app.loaded_channel = None;
+                }
                 janem_discord::ClientEvent::MembersFetched { guild_id, count } => {
                     let _ = (guild_id, count);
                     self.dirty = true;
@@ -200,6 +204,15 @@ pub enum Action {
         channel: String,
         /// which
         message: String,
+    },
+    /// start a thread on a message
+    CreateThread {
+        /// where
+        channel: String,
+        /// which message
+        message: String,
+        /// what to call it
+        name: String,
     },
     /// ask for the next page of members
     FetchMembers {
@@ -515,6 +528,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
             }
         }
         KeyCode::Char('o') => open_selected(app),
+        KeyCode::Char('M') => create_thread(app),
         KeyCode::Char('t') => open_thread(app),
         KeyCode::Char('e') => edit_selected(app),
         KeyCode::Char('d') => delete_selected(app),
@@ -799,6 +813,30 @@ fn open_selected(app: &mut App) -> Action {
             Action::None
         }
     }
+}
+
+/// start a thread on the selected message
+///
+/// the name comes from the message itself, because asking someone to name a thread
+/// before they have said anything in it is a question with no good answer
+fn create_thread(app: &mut App) -> Action {
+    let Some(message) = app.selected_message() else {
+        return Action::None;
+    };
+    let channel = match &app.thread_open {
+        Some((id, _)) => id.clone(),
+        None => match app.selected_channel() {
+            Some(row) if !row.is_category => row.id.clone(),
+            _ => return Action::None,
+        },
+    };
+    let words: String = message.body.split_whitespace().take(8).collect::<Vec<_>>().join(" ");
+    let name = if words.is_empty() {
+        format!("thread on {}", message.author)
+    } else {
+        words.chars().take(60).collect()
+    };
+    Action::CreateThread { channel, message: message.id.clone(), name }
 }
 
 /// open the thread hanging off the selected message, if it has one
@@ -1276,6 +1314,26 @@ mod tests {
         assert!(split_attach("attached the log").is_none());
         assert!(split_attach("/attach").is_none());
         assert!(split_attach("/attach   ").is_none());
+    }
+
+    #[test]
+    fn shift_m_starts_a_thread_named_after_the_message() {
+        let mut app = main_app();
+        app.channel_index = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| !row.is_category)
+            .expect("the mock has a channel");
+        app.message_index = 0;
+        match handle_key(&mut app, key(KeyCode::Char('M'))) {
+            Action::CreateThread { name, message, .. } => {
+                assert_eq!(message, "m1");
+                assert!(name.starts_with("the homelab box"), "named {name}");
+                assert!(name.chars().count() <= 60, "name too long");
+            }
+            other => panic!("expected a thread, got {other:?}"),
+        }
     }
 
     #[test]

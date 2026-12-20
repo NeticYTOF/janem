@@ -29,6 +29,8 @@ pub enum Route {
     UserChannels,
     /// open a dm with someone
     CreateDm,
+    /// start a thread on a message
+    CreateThread,
     /// one guild
     Guild,
     /// a guild's channels
@@ -61,6 +63,7 @@ impl Route {
             Self::CurrentUserGuilds => "GET /users/@me/guilds",
             Self::UserChannels => "GET /users/@me/channels",
             Self::CreateDm => "POST /users/@me/channels",
+            Self::CreateThread => "POST /channels/{channel}/messages/{message}/threads",
             Self::Guild => "GET /guilds/{guild}",
             Self::GuildChannels => "GET /guilds/{guild}/channels",
             Self::GuildMembers => "GET /guilds/{guild}/members",
@@ -386,6 +389,28 @@ impl Rest {
             return Err(Error::Internal("that file is larger than janem will keep".into()));
         }
         Ok(bytes.to_vec())
+    }
+
+    /// start a thread on a message
+    ///
+    /// a thread is a channel with a parent, so what comes back is the channel the
+    /// interface then reads and writes like any other
+    pub async fn create_thread(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+        name: &str,
+    ) -> Result<crate::model::Channel, Error> {
+        let path = format!("/channels/{channel}/messages/{message}/threads");
+        self.request(
+            Method::Post,
+            Route::CreateThread,
+            &path,
+            Some(channel.0),
+            Some(serde_json::json!({ "name": name })),
+            None,
+        )
+        .await
     }
 
     /// open the dm with someone, or get the one that already exists

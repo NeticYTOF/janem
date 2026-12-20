@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [features]
-default = []
+default = ["login"]
 login = ["janem-discord/login"]
 
 [[bin]]

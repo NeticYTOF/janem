@@ -167,6 +167,8 @@ fn message_row(message: &Message, me: Option<UserId>) -> MessageRow {
             .attachments
             .first()
             .map(|attachment| attachment.filename.clone()),
+        // filled once the attachment has been fetched and cached locally
+        media: None,
     }
 }
 

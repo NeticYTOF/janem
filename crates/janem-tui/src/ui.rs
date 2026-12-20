@@ -231,7 +231,6 @@ fn draw_channels(frame: &mut Frame, app: &App, area: Rect) {
 }
 
 fn draw_conversation(frame: &mut Frame, app: &App, area: Rect) {
-    let theme = &app.theme;
     let rows = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(3),
@@ -311,7 +310,7 @@ fn draw_messages(frame: &mut Frame, app: &App, area: Rect) {
     let mut lines: Vec<Line> = Vec::new();
     for (index, message) in app.snapshot.messages.iter().enumerate() {
         let selected = index == app.message_index && focused;
-        lines.extend(message_lines(theme, message, width, selected));
+        lines.extend(message_lines(theme, message, width, selected, &app.media));
         lines.push(Line::from(""));
     }
 
@@ -331,7 +330,13 @@ fn draw_messages(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_widget(Paragraph::new(visible), padded);
 }
 
-fn message_lines<'a>(theme: &Theme, message: &MessageRow, width: usize, selected: bool) -> Vec<Line<'a>> {
+fn message_lines<'a>(
+    theme: &Theme,
+    message: &MessageRow,
+    width: usize,
+    selected: bool,
+    media: &std::cell::RefCell<crate::media::ImageCache>,
+) -> Vec<Line<'a>> {
     let avatar_color = AVATAR_HUES[(message.author_hue as usize) % AVATAR_HUES.len()];
     let background = if selected { Some(theme.color(Token::SurfaceAlt)) } else { None };
     let body_width = width.saturating_sub(12).max(10);
@@ -365,6 +370,36 @@ fn message_lines<'a>(theme: &Theme, message: &MessageRow, width: usize, selected
             Span::raw("          "),
             Span::styled(format!("{} {attachment}", theme.icons.attachment), theme.style(Token::Info)),
         ]));
+    }
+    if let Some(path) = &message.media {
+        // the picture goes under the attachment line, sized to the pane but never
+        // taller than a third of the conversation
+        let room = body_width.min(48).max(8) as u16;
+        // never more than ten rows: a picture should sit in the conversation, not be it
+        let tall = 10.min((room / 2).max(3));
+        let rendered = {
+            let mut cache = media.borrow_mut();
+            cache.get(path, room, tall).cloned()
+        };
+        match rendered {
+            Some(rendered) => {
+                for row in rendered.lines() {
+                    let mut spans = vec![Span::raw("          ")];
+                    spans.extend(row.spans);
+                    lines.push(Line::from(spans));
+                }
+            }
+            None => lines.push(Line::from(vec![
+                Span::raw("          "),
+                Span::styled(
+                    crate::media::placeholder(
+                        path.rsplit(['/', '\\']).next().unwrap_or(path),
+                        "could not be drawn, o opens it",
+                    ),
+                    theme.dim(Token::Faint),
+                ),
+            ])),
+        }
     }
     if !message.reactions.is_empty() {
         let mut spans = vec![Span::raw("          ")];

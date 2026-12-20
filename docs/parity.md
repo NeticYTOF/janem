@@ -54,7 +54,7 @@ that. Nothing here is out of scope, including voice.
 | channel and emoji autocomplete in the composer | not started |
 | emoji picker | not started |
 | gif picker | not started |
-| attachments: show inline | not started |
+| attachments: show inline | partial - an image under the message, half blocks, sized to the pane |
 | attachments: upload from the composer | not started |
 | terminal file manager attachment picking | not started |
 | rich embeds, stickers, polls | not started |
@@ -98,8 +98,8 @@ that. Nothing here is out of scope, including voice.
 | leader key window | not started |
 | mouse: click, double click, right click | not started |
 | resize panes | not started |
-| image protocols: kitty, sixel, iterm2 | not started |
-| image fallback: half blocks, then a placeholder line | not started |
+| image protocols: kitty, sixel, iterm2 | partial - detected from the environment, drawing still goes through half blocks |
+| image fallback: half blocks, then a placeholder line | done - a broken or missing image never breaks the frame |
 | desktop notifications | not started |
 
 ## voice and screen share

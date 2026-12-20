@@ -107,6 +107,8 @@ pub struct MessageRow {
     pub reactions: Vec<String>,
     /// an attachment summary line, when there is one
     pub attachment: Option<String>,
+    /// a local image file to draw under the message, when there is one
+    pub media: Option<String>,
 }
 
 /// one row in the member list
@@ -305,6 +307,8 @@ pub struct App {
     pub screen: Screen,
     /// the overlay above it, when one is open
     pub overlay: Option<Overlay>,
+    /// decoded images, kept between frames
+    pub media: std::cell::RefCell<crate::media::ImageCache>,
 }
 
 impl App {
@@ -324,6 +328,7 @@ impl App {
             reply_to: None,
             screen: Screen::Login(LoginState::Idle),
             overlay: None,
+            media: std::cell::RefCell::new(crate::media::ImageCache::new()),
         }
     }
 
@@ -414,6 +419,7 @@ pub fn mock_snapshot() -> Snapshot {
             failed: false,
             reactions: vec!["ok 2".into()],
             attachment: None,
+            media: None,
         },
         MessageRow {
             id: "m2".into(),
@@ -428,6 +434,7 @@ pub fn mock_snapshot() -> Snapshot {
             failed: false,
             reactions: vec![],
             attachment: None,
+            media: None,
         },
         MessageRow {
             id: "m3".into(),
@@ -442,6 +449,7 @@ pub fn mock_snapshot() -> Snapshot {
             failed: false,
             reactions: vec!["catjam 1".into(), "prayge 4".into()],
             attachment: Some("cron.log".into()),
+            media: Some("mock/sample.png".into()),
         },
         MessageRow {
             id: "m4".into(),
@@ -456,6 +464,7 @@ pub fn mock_snapshot() -> Snapshot {
             failed: false,
             reactions: vec![],
             attachment: None,
+            media: None,
         },
     ];
 

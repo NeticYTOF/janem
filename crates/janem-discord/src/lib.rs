@@ -9,11 +9,13 @@
 #![forbid(unsafe_code)]
 
 pub mod error;
+pub mod gateway;
 pub mod ids;
 pub mod model;
 pub mod ratelimit;
 
 pub use error::{Error, ErrorClass};
+pub use gateway::GatewaySignal;
 pub use ratelimit::{RateLimiter, Reservation};
 pub use model::{
     Attachment, Channel, CurrentUser, Embed, Emoji, Guild, Member, Message, Presence, Reaction,

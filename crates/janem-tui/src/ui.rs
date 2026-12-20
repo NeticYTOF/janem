@@ -468,7 +468,7 @@ fn draw_composer(frame: &mut Frame, app: &App, area: Rect) {
         let placeholder = if app.snapshot.channel_name.is_empty() {
             "i to type".to_owned()
         } else {
-            format!("message {}, i to type", app.snapshot.channel_name)
+            format!("message {}{}, i to type", theme.icons.text_channel, app.snapshot.channel_name)
         };
         frame.render_widget(
             Paragraph::new(placeholder)

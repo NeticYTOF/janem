@@ -10,8 +10,13 @@
 
 pub mod error;
 pub mod ids;
+pub mod model;
 
 pub use error::{Error, ErrorClass};
+pub use model::{
+    Attachment, Channel, CurrentUser, Embed, Emoji, Guild, Member, Message, Presence, Reaction,
+    ReadState, Role, User,
+};
 pub use ids::{
     ApplicationId, AttachmentId, ChannelId, EmojiId, GuildId, MessageId, RoleId, UserId, WebhookId,
 };

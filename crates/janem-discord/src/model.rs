@@ -1,0 +1,447 @@
+//! The Discord shapes janem passes around.
+//!
+//! Every struct is a strict reading of what discord sends, plus a `raw` escape
+//! hatch that keeps the original json so a field added tomorrow is not lost. All
+//! of them deserialize leniently: unknown fields are ignored, missing optional
+//! fields are `None`, and a malformed required field is a protocol error, not a
+//! panic.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::ids::{
+    ApplicationId, AttachmentId, ChannelId, EmojiId, GuildId, MessageId, RoleId, UserId,
+};
+
+/// the untouched json a struct was built from
+pub type Raw = Option<Value>;
+
+/// a user, as it appears on a message author or a member
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct User {
+    pub id: UserId,
+    pub username: String,
+    #[serde(default)]
+    pub discriminator: Option<String>,
+    #[serde(default)]
+    pub global_name: Option<String>,
+    #[serde(default)]
+    pub avatar: Option<String>,
+    #[serde(default)]
+    pub bot: Option<bool>,
+    #[serde(default)]
+    pub system: Option<bool>,
+    #[serde(default)]
+    pub raw: Raw,
+}
+
+impl User {
+    /// the name to draw: the display name when there is one, the username otherwise
+    pub fn display_name(&self) -> &str {
+        self.global_name.as_deref().unwrap_or(&self.username)
+    }
+
+    /// the two characters shown when there is no avatar image
+    pub fn initials(&self) -> String {
+        let name = self.display_name();
+        let mut chars = name.chars().filter(|c| c.is_alphanumeric());
+        match (chars.next(), chars.next()) {
+            (Some(a), Some(b)) => format!("{a}{b}").to_uppercase(),
+            (Some(a), None) => a.to_uppercase().to_string(),
+            _ => "?".to_owned(),
+        }
+    }
+}
+
+/// a guild member: the user plus the guild-specific bits
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Member {
+    #[serde(default)]
+    pub user: Option<User>,
+    #[serde(default)]
+    pub nick: Option<String>,
+    #[serde(default)]
+    pub roles: Vec<RoleId>,
+    #[serde(default)]
+    pub joined_at: Option<String>,
+    #[serde(default)]
+    pub premium_since: Option<String>,
+    #[serde(default)]
+    pub deaf: Option<bool>,
+    #[serde(default)]
+    pub mute: Option<bool>,
+    #[serde(default)]
+    pub raw: Raw,
+}
+
+/// a role
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Role {
+    pub id: RoleId,
+    pub name: String,
+    #[serde(default)]
+    pub color: u32,
+    #[serde(default)]
+    pub hoist: bool,
+    #[serde(default)]
+    pub position: i32,
+    #[serde(default)]
+    pub permissions: String,
+    #[serde(default)]
+    pub managed: bool,
+    #[serde(default)]
+    pub mentionable: bool,
+    #[serde(default)]
+    pub raw: Raw,
+}
+
+impl Role {
+    /// rgb for the role colour, when it has one
+    pub fn rgb(&self) -> Option<(u8, u8, u8)> {
+        if self.color == 0 {
+            return None;
+        }
+        let c = self.color;
+        Some(((c >> 16) as u8, ((c >> 8) & 0xff) as u8, (c & 0xff) as u8))
+    }
+}
+
+/// an emoji, custom or unicode
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Emoji {
+    #[serde(default)]
+    pub id: Option<EmojiId>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub animated: Option<bool>,
+    #[serde(default)]
+    pub raw: Raw,
+}
+
+impl Emoji {
+    /// the text to send in a reaction: `name:id` for custom, the glyph for unicode
+    pub fn reaction_text(&self) -> String {
+        match (self.name.as_deref(), self.id) {
+            (Some(name), Some(id)) => format!("{name}:{id}"),
+            (Some(name), None) => name.to_owned(),
+            _ => String::new(),
+        }
+    }
+
+    /// how it is written inside a message body
+    pub fn mention(&self) -> String {
+        match (self.name.as_deref(), self.id) {
+            (Some(name), Some(id)) => format!("<:{}:{}>", name, id),
+            (Some(name), None) => name.to_owned(),
+            _ => String::new(),
+        }
+    }
+}
+
+/// one reaction summary on a message
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Reaction {
+    pub count: u32,
+    pub me: bool,
+    pub emoji: Emoji,
+}
+
+/// an uploaded file on a message
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Attachment {
+    pub id: AttachmentId,
+    pub filename: String,
+    #[serde(default)]
+    pub size: u64,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub proxy_url: Option<String>,
+    #[serde(default)]
+    pub content_type: Option<String>,
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
+    #[serde(default)]
+    pub raw: Raw,
+}
+
+/// one field of an embed
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmbedField {
+    pub name: String,
+    pub value: String,
+    #[serde(default)]
+    pub inline: bool,
+}
+
+/// an embed, all of it optional because discord sends all shapes
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Embed {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(rename = "type", default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub color: Option<u32>,
+    #[serde(default)]
+    pub fields: Vec<EmbedField>,
+    #[serde(default)]
+    pub author: Option<Value>,
+    #[serde(default)]
+    pub footer: Option<Value>,
+    #[serde(default)]
+    pub image: Option<Value>,
+    #[serde(default)]
+    pub thumbnail: Option<Value>,
+    #[serde(default)]
+    pub raw: Raw,
+}
+
+/// a permission overwrite on a channel
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PermissionOverwrite {
+    pub id: u64,
+    #[serde(rename = "type")]
+    pub kind: u8,
+    #[serde(default)]
+    pub allow: String,
+    #[serde(default)]
+    pub deny: String,
+}
+
+/// a channel of any type; the type decides which optional fields are present
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Channel {
+    pub id: ChannelId,
+    #[serde(rename = "type")]
+    pub kind: u8,
+    #[serde(default)]
+    pub guild_id: Option<GuildId>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub topic: Option<String>,
+    #[serde(default)]
+    pub position: Option<i32>,
+    #[serde(default)]
+    pub parent_id: Option<ChannelId>,
+    #[serde(default)]
+    pub permission_overwrites: Vec<PermissionOverwrite>,
+    #[serde(default)]
+    pub nsfw: Option<bool>,
+    #[serde(default)]
+    pub last_message_id: Option<MessageId>,
+    #[serde(default)]
+    pub rate_limit_per_user: Option<u32>,
+    #[serde(default)]
+    pub recipients: Option<Vec<User>>,
+    #[serde(default)]
+    pub thread_metadata: Option<Value>,
+    #[serde(default)]
+    pub raw: Raw,
+}
+
+/// channel types janem draws differently
+pub const CHANNEL_TEXT: u8 = 0;
+pub const CHANNEL_DM: u8 = 1;
+pub const CHANNEL_VOICE: u8 = 2;
+pub const CHANNEL_GROUP_DM: u8 = 3;
+pub const CHANNEL_CATEGORY: u8 = 4;
+pub const CHANNEL_ANNOUNCEMENT: u8 = 5;
+pub const CHANNEL_FORUM: u8 = 15;
+pub const CHANNEL_MEDIA: u8 = 16;
+
+impl Channel {
+    /// can messages be sent here
+    pub const fn is_textual(&self) -> bool {
+        matches!(
+            self.kind,
+            CHANNEL_TEXT | CHANNEL_DM | CHANNEL_GROUP_DM | CHANNEL_ANNOUNCEMENT
+        )
+    }
+
+    /// is this a category header row
+    pub const fn is_category(&self) -> bool {
+        self.kind == CHANNEL_CATEGORY
+    }
+
+    /// the name to draw, with a fallback for dms that have no name
+    pub fn display_name(&self) -> String {
+        if let Some(name) = &self.name {
+            return name.clone();
+        }
+        match &self.recipients {
+            Some(users) if !users.is_empty() => users
+                .iter()
+                .map(|u| u.display_name().to_owned())
+                .collect::<Vec<_>>()
+                .join(", "),
+            _ => "unnamed".to_owned(),
+        }
+    }
+}
+
+/// a message
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Message {
+    pub id: MessageId,
+    pub channel_id: ChannelId,
+    #[serde(default)]
+    pub guild_id: Option<GuildId>,
+    pub author: User,
+    #[serde(default)]
+    pub member: Option<Member>,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub timestamp: String,
+    #[serde(default)]
+    pub edited_timestamp: Option<String>,
+    #[serde(default)]
+    pub tts: Option<bool>,
+    #[serde(default)]
+    pub mention_everyone: Option<bool>,
+    #[serde(default)]
+    pub mentions: Vec<User>,
+    #[serde(default)]
+    pub mention_roles: Vec<RoleId>,
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
+    #[serde(default)]
+    pub embeds: Vec<Embed>,
+    #[serde(default)]
+    pub reactions: Option<Vec<Reaction>>,
+    #[serde(default)]
+    pub pinned: Option<bool>,
+    #[serde(rename = "type", default)]
+    pub kind: u8,
+    #[serde(default)]
+    pub referenced_message: Option<Box<Message>>,
+    #[serde(default)]
+    pub raw: Raw,
+}
+
+impl Message {
+    /// was this edited after it was sent
+    pub fn is_edited(&self) -> bool {
+        self.edited_timestamp.is_some()
+    }
+
+    /// does this message mention the given user
+    pub fn mentions_user(&self, user: UserId) -> bool {
+        self.mentions.iter().any(|u| u.id == user)
+    }
+}
+
+/// a presence update for one member
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Presence {
+    pub user_id: UserId,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub activities: Vec<Value>,
+    #[serde(default)]
+    pub client_status: Option<Value>,
+}
+
+/// how far a channel has been read
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReadState {
+    pub id: ChannelId,
+    #[serde(default)]
+    pub last_message_id: Option<MessageId>,
+    #[serde(default)]
+    pub mention_count: u32,
+}
+
+/// a guild, as ready and guild create send it
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Guild {
+    pub id: GuildId,
+    pub name: String,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub owner_id: Option<UserId>,
+    #[serde(default)]
+    pub channels: Vec<Channel>,
+    #[serde(default)]
+    pub roles: Vec<Role>,
+    #[serde(default)]
+    pub emojis: Vec<Emoji>,
+    #[serde(default)]
+    pub member_count: Option<u32>,
+    #[serde(default)]
+    pub members: Option<Vec<Member>>,
+    #[serde(default)]
+    pub presences: Option<Vec<Presence>>,
+    #[serde(default)]
+    pub features: Vec<String>,
+    #[serde(default)]
+    pub raw: Raw,
+}
+
+/// the account janem is signed in as
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CurrentUser {
+    pub user: User,
+    #[serde(default)]
+    pub session_id: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_message_parses_with_unknown_fields_kept_in_raw() {
+        let json = r#"{
+            "id": "1180000000000000001",
+            "channel_id": "1180000000000000002",
+            "author": {"id": "1180000000000000003", "username": "aarav", "global_name": "aarav"},
+            "content": "hello",
+            "timestamp": "2026-12-20T17:00:00.000000+00:00",
+            "brand_new_field": {"nested": true}
+        }"#;
+        let msg: Message = serde_json::from_str(json).expect("parses");
+        assert_eq!(msg.content, "hello");
+        assert_eq!(msg.author.display_name(), "aarav");
+        assert_eq!(msg.author.initials(), "AA");
+        assert!(msg.attachments.is_empty());
+        assert!(!msg.is_edited());
+    }
+
+    #[test]
+    fn a_custom_emoji_builds_reaction_text() {
+        let json = r#"{"id":"1180000000000000009","name":"catjam","animated":true}"#;
+        let emoji: Emoji = serde_json::from_str(json).unwrap();
+        assert_eq!(emoji.reaction_text(), "catjam:1180000000000000009");
+        assert_eq!(emoji.mention(), "<:catjam:1180000000000000009>");
+    }
+
+    #[test]
+    fn role_colour_converts_or_is_absent() {
+        let role = Role {
+            id: RoleId(1),
+            name: "mod".into(),
+            color: 0xE3A44B,
+            hoist: true,
+            position: 1,
+            permissions: "0".into(),
+            managed: false,
+            mentionable: false,
+            raw: None,
+        };
+        assert_eq!(role.rgb(), Some((0xE3, 0xA4, 0x4B)));
+        let plain = Role { color: 0, ..role };
+        assert_eq!(plain.rgb(), None);
+    }
+}

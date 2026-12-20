@@ -377,11 +377,10 @@ fn message_lines<'a>(
     }
 
     let mut lines = vec![Line::from(header)];
-    for line in wrap(&message.body, body_width) {
-        lines.push(Line::from(vec![
-            Span::raw("          "),
-            Span::styled(line, theme.style(Token::Text)),
-        ]));
+    for line in crate::markdown::lines(&message.body, theme, body_width) {
+        let mut spans = vec![Span::raw("          ")];
+        spans.extend(line.spans);
+        lines.push(Line::from(spans));
     }
     if let Some(attachment) = &message.attachment {
         lines.push(Line::from(vec![

@@ -10,6 +10,7 @@
 pub mod adapter;
 pub mod app;
 pub mod icons;
+pub mod markdown;
 pub mod media;
 pub mod run;
 pub mod theme;

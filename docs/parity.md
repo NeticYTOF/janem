@@ -72,8 +72,8 @@ that is his call, but the file says so instead of implying it away.
 | attachments: upload from the composer | not started (account route) |
 | terminal file manager attachment picking | not started (account route) |
 | rich embeds, stickers, polls | not started (account route) |
-| markdown subset: bold, italic, underline, strike, code, quotes, lists, headings | not started (account route) |
-| code blocks with syntax highlighting | not started (account route) |
+| markdown subset: bold, italic, underline, strike, code, quotes, lists, headings | done (parsed into styled runs, tested) (account route) |
+| code blocks with syntax highlighting | partial (blocks keep their spacing and get a bar; no syntax colours) (account route) |
 | link detection and opening | not started (account route) |
 | translation | not started (account route) |
 | bot and slash commands in the composer | not started (account route) |

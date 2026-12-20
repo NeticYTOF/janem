@@ -44,6 +44,8 @@ pub enum Token {
     Danger,
     /// links, bot tags
     Info,
+    /// inline code and code blocks
+    Code,
     /// a message that mentions you
     MentionBg,
     /// unread markers
@@ -70,6 +72,7 @@ impl Token {
             Self::Warn => Color::Rgb(0xe3, 0xa4, 0x4b),
             Self::Danger => Color::Rgb(0xd9, 0x61, 0x5b),
             Self::Info => Color::Rgb(0x6f, 0xa8, 0xd9),
+            Self::Code => Color::Rgb(0xd8, 0xb4, 0x8a),
             Self::MentionBg => Color::Rgb(0x2a, 0x21, 0x17),
             Self::Unread => Color::Rgb(0xf2, 0xf4, 0xf6),
         }
@@ -94,13 +97,14 @@ impl Token {
             Self::Warn => "warn",
             Self::Danger => "danger",
             Self::Info => "info",
+            Self::Code => "code",
             Self::MentionBg => "mention_bg",
             Self::Unread => "unread",
         }
     }
 
     /// every token, so the loader can walk them
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::Bg,
         Self::Surface,
         Self::SurfaceAlt,
@@ -117,6 +121,7 @@ impl Token {
         Self::Warn,
         Self::Danger,
         Self::Info,
+        Self::Code,
         Self::MentionBg,
         Self::Unread,
     ];

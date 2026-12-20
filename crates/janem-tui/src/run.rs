@@ -263,6 +263,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 return match kind {
                     OverlayKind::Actions => pick_message_action(app, picked.as_ref()),
                     OverlayKind::Pins => pick_pin(app, picked.as_ref()),
+                    OverlayKind::Inbox => pick_inbox(app, picked.as_ref()),
                     OverlayKind::Reactions => pick_reaction(app, picked.as_ref()),
                     _ => Action::None,
                 };
@@ -388,6 +389,10 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
         }
         KeyCode::Char('p') if ctrl => {
             app.open_overlay(OverlayKind::Switcher);
+            Action::None
+        }
+        KeyCode::Char('i') if ctrl => {
+            app.open_overlay(OverlayKind::Inbox);
             Action::None
         }
         KeyCode::Char('n') if ctrl => {
@@ -695,6 +700,34 @@ fn delete_selected(app: &mut App) -> Action {
 /// whether a message was written by the signed-in account
 fn is_mine(app: &App, message: &crate::app::MessageRow) -> bool {
     !app.snapshot.me.is_empty() && message.author == app.snapshot.me
+}
+
+/// go to where an inbox row happened
+fn pick_inbox(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
+    let Some(item) = picked else {
+        return Action::None;
+    };
+    let Some(target) = item.description.as_deref() else {
+        return Action::None;
+    };
+    let channel = target.split(':').next().unwrap_or_default().to_owned();
+    let message = target.split(':').nth(1).unwrap_or_default().to_owned();
+
+    // the channel may be in another server, and the list only holds the open one
+    match app.snapshot.channels.iter().position(|row| row.id == channel) {
+        Some(index) => {
+            app.channel_index = index;
+            app.thread_open = None;
+            if let Some(position) = app.snapshot.messages.iter().position(|row| row.id == message) {
+                app.message_index = position;
+            }
+            Action::SelectChannel(channel)
+        }
+        None => {
+            app.notice = Some("that is in another server, open it from the rail first".to_owned());
+            Action::None
+        }
+    }
 }
 
 /// jump to a pinned message when it is in the channel being read
@@ -1049,6 +1082,28 @@ mod tests {
         assert!(split_attach("attached the log").is_none());
         assert!(split_attach("/attach").is_none());
         assert!(split_attach("/attach   ").is_none());
+    }
+
+    #[test]
+    fn the_inbox_lists_what_it_has_and_says_where() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Inbox);
+        let overlay = app.overlay.as_ref().expect("no inbox");
+        assert_eq!(overlay.items.len(), 1);
+        assert!(overlay.items[0].label.contains("general"));
+    }
+
+    #[test]
+    fn picking_an_inbox_row_switches_channel() {
+        let mut app = main_app();
+        // the mock inbox points at the first channel in the list
+        let channel = app.snapshot.channels[0].id.clone();
+        app.snapshot.inbox[0].channel = channel.clone();
+        app.open_overlay(OverlayKind::Inbox);
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Action::SelectChannel(id) => assert_eq!(id, channel),
+            other => panic!("expected a channel switch, got {other:?}"),
+        }
     }
 
     #[test]

@@ -93,8 +93,8 @@ that is his call, but the file says so instead of implying it away.
 | last channel per server remembered | not started (account route) |
 | member list with presence and role colours | done (render verified) (account route) |
 | member actions: profile, dm, mention | partial (profile overlay drawn) (account route) |
-| notification inbox | not started (account route) |
-| per server mentions only | not started (account route) |
+| notification inbox | partial (ctrl+i lists unread mentions and dms from the cache; picking one jumps if it is in the open server) (account route) |
+| per server mentions only | not started (the rail counts mentions per server; the inbox does not filter by it yet) (account route) |
 
 ## interface
 

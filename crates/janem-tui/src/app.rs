@@ -148,6 +148,21 @@ impl Autocomplete {
     }
 }
 
+/// one thing worth telling someone about: a mention, or a dm
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InboxRow {
+    /// the channel it happened in
+    pub channel: String,
+    /// what that channel is called
+    pub channel_name: String,
+    /// who said it
+    pub author: String,
+    /// the first line of it
+    pub preview: String,
+    /// the message itself, so a pick can jump to it
+    pub message_id: String,
+}
+
 /// one row in the member list
 #[derive(Debug, Clone)]
 pub struct MemberRow {
@@ -178,6 +193,8 @@ pub struct Snapshot {
     pub members: Vec<MemberRow>,
     /// the channel's pins, as (message id, one line about it)
     pub pins: Vec<(String, String)>,
+    /// mentions and dms that want attention, newest first
+    pub inbox: Vec<InboxRow>,
     /// who is typing, by name
     pub typing: Vec<String>,
     /// the channel's name for the header
@@ -248,6 +265,8 @@ pub enum OverlayKind {
     Settings,
     /// the channel's pinned messages
     Pins,
+    /// mentions and dms
+    Inbox,
     /// every binding, grouped
     Keymap,
     /// yes or no, for anything destructive
@@ -265,6 +284,7 @@ impl OverlayKind {
             Self::Profile => "member",
             Self::Settings => "settings",
             Self::Pins => "pinned",
+            Self::Inbox => "inbox",
             Self::Keymap => "keys",
             Self::Confirm => "are you sure",
         }
@@ -578,6 +598,15 @@ pub fn mock_snapshot() -> Snapshot {
         guilds,
         channels,
         messages,
+        inbox: vec![
+            InboxRow {
+                channel: "100".into(),
+                channel_name: "general".into(),
+                author: "agneya".into(),
+                preview: "yeah it is, uptime 14 days".into(),
+                message_id: "m3".into(),
+            },
+        ],
         pins: vec![
             ("m1".into(), "agneya: the homelab box is back up".into()),
             ("m3".into(), "agneya: yeah it is, uptime 14 days".into()),
@@ -636,7 +665,7 @@ pub fn overlay_for(kind: OverlayKind, snapshot: &Snapshot) -> Overlay {
             item("react", Some("r"), Some("message")),
             item("open the thread", Some("t"), Some("message")),
             item("mark channel read", Some("shift+a"), Some("channel")),
-            item("notifications", Some("ctrl+n"), Some("inbox")),
+            item("notifications", Some("ctrl+i"), Some("inbox")),
             item("settings", Some(","), Some("app")),
             item("show keys", Some("?"), Some("help")),
             item("quit", Some("q"), Some("app")),
@@ -651,6 +680,15 @@ pub fn overlay_for(kind: OverlayKind, snapshot: &Snapshot) -> Overlay {
                     None,
                     Some(if channel.unread { "unread" } else { "" }),
                 )
+            })
+            .collect(),
+        OverlayKind::Inbox => snapshot
+            .inbox
+            .iter()
+            .map(|row| OverlayItem {
+                label: format!("{} in {}: {}", row.author, row.channel_name, row.preview),
+                key: None,
+                description: Some(format!("{}:{}", row.channel, row.message_id)),
             })
             .collect(),
         OverlayKind::Pins => snapshot

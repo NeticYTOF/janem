@@ -10,8 +10,63 @@ use janem_discord::model::Message;
 use janem_discord::{CacheView, Channel, ConnectionState};
 
 use crate::app::{
-    ChannelRow, Connection, GuildRow, MemberRow, MessageRow, Snapshot,
+    ChannelRow, Connection, GuildRow, InboxRow, MemberRow, MessageRow, Snapshot,
 };
+
+/// mentions and unread dms, newest first, for the inbox
+///
+/// this is the question the inbox answers: what happened that i have not read, that
+/// was meant for me. it reads the cache only, so it is cheap enough to rebuild on
+/// every event.
+pub fn inbox(cache: &janem_discord::Cache, dms: &[Channel], limit: usize) -> Vec<InboxRow> {
+    let me = cache.me().map(|user| user.id);
+    let mut rows: Vec<InboxRow> = Vec::new();
+
+    let mut consider = |channel: &Channel, direct: bool| {
+        if !cache.is_unread(channel.id) && !direct {
+            return;
+        }
+        for message in cache.messages(channel.id, 50).iter().rev() {
+            let mine = me.is_some_and(|id| message.author.id == id);
+            if mine {
+                continue;
+            }
+            let for_me = direct || me.is_some_and(|id| message.mentions_user(id));
+            if !for_me {
+                continue;
+            }
+            let preview: String = message
+                .content
+                .replace('\n', " ")
+                .chars()
+                .take(70)
+                .collect();
+            rows.push(InboxRow {
+                channel: channel.id.to_string(),
+                channel_name: channel.display_name(),
+                author: message.author.display_name().to_owned(),
+                preview,
+                message_id: message.id.to_string(),
+            });
+            if rows.len() >= limit {
+                return;
+            }
+        }
+    };
+
+    for guild in cache.guilds() {
+        for channel in cache.channels(guild.id) {
+            if channel.is_category() {
+                continue;
+            }
+            consider(channel, false);
+        }
+    }
+    for channel in dms {
+    consider(channel, true);
+    }
+    rows
+}
 
 /// build the whole snapshot for one guild and one channel
 pub fn snapshot(
@@ -50,6 +105,8 @@ pub fn snapshot(
                 .collect(),
             None => dms.iter().map(|channel| channel_row(cache, channel)).collect(),
         };
+
+        let inbox = inbox(cache, dms, 40);
 
         let messages = match channel {
             Some(channel_id) => cache
@@ -106,6 +163,7 @@ pub fn snapshot(
             channels,
             messages,
             pins: Vec::new(),
+            inbox,
             members,
             typing,
             channel_name,

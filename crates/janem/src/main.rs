@@ -507,6 +507,7 @@ fn overlay_kind(kind: &str) -> janem_tui::OverlayKind {
         "switcher" => janem_tui::OverlayKind::Switcher,
         "actions" => janem_tui::OverlayKind::Actions,
         "pins" => janem_tui::OverlayKind::Pins,
+        "inbox" => janem_tui::OverlayKind::Inbox,
         "reactions" => janem_tui::OverlayKind::Reactions,
         "profile" => janem_tui::OverlayKind::Profile,
         "settings" => janem_tui::OverlayKind::Settings,

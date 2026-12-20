@@ -1,22 +1,19 @@
-//! janem binary: reads the config, authenticates, starts the backend and hands the
-//! terminal to the ui. `janem probe` runs the backend with no ui at all, which is
-//! how the gateway and rest layers get tested against the real discord, and
-//! `janem --dump-frame 140x40` draws one frame of mock state and prints it, which
-//! is how the interface is checked without a terminal.
+//! janem binary: reads the config, finds a session, starts the backend and hands
+//! the terminal to the ui.
+//!
+//! `janem tui --mock` runs the interface against mock state with no account and no
+//! network, `janem probe` runs the backend with no interface, and
+//! `janem --dump-frame 140x40` draws one frame and prints it.
 
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
-use janem_discord::{Client, ClientEvent, Command, Config};
-use janem_tui::{App, Theme};
+use janem_discord::{Client, ClientEvent, Command, Config, TokenStore};
+use janem_tui::{Action, App, LoginState, Screen, Theme};
 
 #[derive(Parser)]
 #[command(name = "janem", version, about = "a discord client that lives in your terminal")]
 struct Cli {
-    /// discord token; overrides the config file and JANEM_TOKEN
-    #[arg(long, global = true)]
-    token: Option<String>,
-
     /// config file to read instead of the default one
     #[arg(long, global = true)]
     config: Option<PathBuf>,
@@ -52,9 +49,16 @@ struct Cli {
 #[derive(Subcommand)]
 enum Cmd {
     /// run the interface
-    Tui,
+    Tui {
+        /// draw mock state instead of connecting to discord
+        #[arg(long)]
+        mock: bool,
+    },
     /// run the backend headless and print the event stream
     Probe {
+        /// discord session token; normally read from the secure store
+        #[arg(long)]
+        token: Option<String>,
         /// stop after this many seconds instead of running until interrupted
         #[arg(long, default_value_t = 0)]
         seconds: u64,
@@ -63,40 +67,26 @@ enum Cmd {
 
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
+    let theme = load_theme(&cli.theme);
 
     if let Some(size) = &cli.dump_frame {
         let (width, height) = parse_size(size)?;
-        let theme = load_theme(&cli.theme);
         let mut app = App::new(theme);
         app.snapshot = janem_tui::app::mock_snapshot();
         if cli.screen == "login" {
-            app.screen = janem_tui::Screen::Login(match cli.login_state.as_str() {
-                "opening" => janem_tui::app::LoginState::Opening,
-                "waiting" => janem_tui::app::LoginState::Waiting,
-                "capturing" => janem_tui::app::LoginState::Capturing,
-                "failed" => janem_tui::app::LoginState::Failed(
-                    "discord said the password was wrong".to_owned(),
-                ),
-                "blocked" => janem_tui::app::LoginState::Blocked(
-                    "discord wants a code from a new device".to_owned(),
-                ),
-                _ => janem_tui::app::LoginState::Idle,
+            app.screen = Screen::Login(match cli.login_state.as_str() {
+                "opening" => LoginState::Opening,
+                "waiting" => LoginState::Waiting,
+                "capturing" => LoginState::Capturing,
+                "failed" => LoginState::Failed("discord said the password was wrong".to_owned()),
+                "blocked" => LoginState::Blocked("discord wants a code from a new device".to_owned()),
+                _ => LoginState::Idle,
             });
         } else {
             app.enter_main();
         }
         if let Some(kind) = &cli.overlay {
-            let kind = match kind.as_str() {
-                "switcher" => janem_tui::app::OverlayKind::Switcher,
-                "actions" => janem_tui::app::OverlayKind::Actions,
-                "reactions" => janem_tui::app::OverlayKind::Reactions,
-                "profile" => janem_tui::app::OverlayKind::Profile,
-                "settings" => janem_tui::app::OverlayKind::Settings,
-                "keymap" => janem_tui::app::OverlayKind::Keymap,
-                "confirm" => janem_tui::app::OverlayKind::Confirm,
-                _ => janem_tui::app::OverlayKind::Palette,
-            };
-            app.open_overlay(kind);
+            app.open_overlay(overlay_kind(kind));
         }
         let text = if cli.ansi {
             janem_tui::dump_frame_ansi(&app, width, height)
@@ -115,18 +105,91 @@ fn main() -> anyhow::Result<()> {
         },
     };
 
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()?;
+    match cli.command.unwrap_or(Cmd::Tui { mock: false }) {
+        Cmd::Tui { mock } => run_tui(theme, config, mock),
+        Cmd::Probe { token, seconds } => {
+            let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+            runtime.block_on(probe(token, config, seconds))
+        }
+    }
+}
 
-    runtime.block_on(async move {
-        match cli.command.unwrap_or(Cmd::Tui) {
-            Cmd::Probe { seconds } => probe(cli.token, config, seconds).await,
-            Cmd::Tui => {
-                anyhow::bail!("the interface is not wired to the backend yet; run `janem --dump-frame 140x40` or `janem probe`")
+/// the interface, against mock state or against discord
+fn run_tui(theme: Theme, config: Config, mock: bool) -> anyhow::Result<()> {
+    let mut app = App::new(theme);
+
+    if mock {
+        app.snapshot = janem_tui::app::mock_snapshot();
+        app.enter_main();
+        janem_tui::run(&mut app, None, |_app, _action| None)?;
+        return Ok(());
+    }
+
+    let token = TokenStore::Secure
+        .load()
+        .or_else(|_| TokenStore::File.load())?;
+
+    let Some(token) = token else {
+        app.screen = Screen::Login(LoginState::Idle);
+        janem_tui::run(&mut app, None, |app, action| {
+            if action == Action::Login {
+                app.screen = Screen::Login(LoginState::Failed(
+                    "the sign-in window is the next thing being built".to_owned(),
+                ));
+            }
+            None
+        })?;
+        return Ok(());
+    };
+
+    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+    let janem_discord::Client { handle, events } = Client::spawn(config, token)?;
+    let mut live = janem_tui::Live::new(handle.cache().clone(), events);
+    let send_handle = handle.clone();
+    let runtime_handle = runtime.handle().clone();
+
+    app.enter_main();
+    janem_tui::run(&mut app, Some(&mut live), move |app, action| match action {
+        Action::Send(text) => {
+            let channel = app
+                .selected_channel()
+                .and_then(|row| row.id.parse::<u64>().ok())
+                .map(janem_discord::ChannelId);
+            match channel {
+                Some(channel_id) => {
+                    let nonce = format!("local-{}", app.snapshot.messages.len());
+                    let command = Command::SendMessage {
+                        nonce,
+                        channel_id,
+                        content: text,
+                        reply_to: None,
+                    };
+                    match runtime_handle.block_on(send_handle.send(command)) {
+                        Ok(()) => None,
+                        Err(err) => Some(format!("could not send: {}", err.message())),
+                    }
+                }
+                None => Some("pick a channel first".to_owned()),
             }
         }
-    })
+        _ => None,
+    })?;
+
+    handle.shutdown();
+    Ok(())
+}
+
+fn overlay_kind(kind: &str) -> janem_tui::OverlayKind {
+    match kind {
+        "switcher" => janem_tui::OverlayKind::Switcher,
+        "actions" => janem_tui::OverlayKind::Actions,
+        "reactions" => janem_tui::OverlayKind::Reactions,
+        "profile" => janem_tui::OverlayKind::Profile,
+        "settings" => janem_tui::OverlayKind::Settings,
+        "keymap" => janem_tui::OverlayKind::Keymap,
+        "confirm" => janem_tui::OverlayKind::Confirm,
+        _ => janem_tui::OverlayKind::Palette,
+    }
 }
 
 fn load_theme(path: &Option<PathBuf>) -> Theme {
@@ -152,7 +215,13 @@ fn parse_size(value: &str) -> anyhow::Result<(u16, u16)> {
 
 /// run the backend with no interface and print what it does
 async fn probe(token: Option<String>, config: Config, seconds: u64) -> anyhow::Result<()> {
-    let token = resolve_token(token)?;
+    let token = match token {
+        Some(token) => token,
+        None => TokenStore::Secure
+            .load()
+            .or_else(|_| TokenStore::File.load())?
+            .ok_or_else(|| anyhow::anyhow!("no session saved yet, run `janem tui` to sign in"))?,
+    };
     let mut client = Client::spawn(config, token)?;
     println!("probe: connecting");
 
@@ -198,17 +267,4 @@ async fn probe(token: Option<String>, config: Config, seconds: u64) -> anyhow::R
 
     client.handle.shutdown();
     Ok(())
-}
-
-/// the token, in the order the docs promise: flag, then env
-fn resolve_token(flag: Option<String>) -> anyhow::Result<String> {
-    if let Some(token) = flag.filter(|t| !t.trim().is_empty()) {
-        return Ok(token);
-    }
-    if let Ok(token) = std::env::var("JANEM_TOKEN")
-        && !token.trim().is_empty()
-    {
-        return Ok(token);
-    }
-    anyhow::bail!("no token: pass --token, or set JANEM_TOKEN")
 }

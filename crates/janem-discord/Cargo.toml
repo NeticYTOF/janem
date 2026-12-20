@@ -6,12 +6,17 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+default = ["keychain"]
+keychain = ["dep:keyring"]
+
 [dependencies]
 base64.workspace = true
 chrono.workspace = true
 dirs.workspace = true
 flate2.workspace = true
 futures-util.workspace = true
+keyring = { version = "3", optional = true }
 rand.workspace = true
 reqwest.workspace = true
 serde.workspace = true

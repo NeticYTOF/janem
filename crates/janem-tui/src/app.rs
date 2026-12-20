@@ -297,6 +297,8 @@ pub struct App {
     pub composer: String,
     /// a one line message for the status bar, like a failed send
     pub notice: Option<String>,
+    /// true while the composer has the keyboard
+    pub editing: bool,
     /// which screen is up
     pub screen: Screen,
     /// the overlay above it, when one is open
@@ -316,6 +318,7 @@ impl App {
             member_index: 0,
             composer: String::new(),
             notice: None,
+            editing: false,
             screen: Screen::Login(LoginState::Idle),
             overlay: None,
         }

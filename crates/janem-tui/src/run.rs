@@ -1,0 +1,391 @@
+//! The loop: raw mode, keys in, frames out.
+//!
+//! Key handling is a pure function ([`handle_key`]) so every binding can be tested
+//! without a terminal, and the loop itself only owns the terminal: alternate
+//! screen, raw mode, a tick, and a restore that runs even when a draw fails.
+
+use std::time::Duration;
+
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::Terminal;
+use ratatui::backend::CrosstermBackend;
+
+use crate::app::{App, LoginState, OverlayKind, Pane, Screen};
+
+/// a running backend the interface reads from
+pub struct Live {
+    /// the backend's cache, for rebuilding the snapshot
+    pub cache: janem_discord::CacheView,
+    /// the backend's events
+    pub events: tokio::sync::mpsc::Receiver<janem_discord::ClientEvent>,
+    /// the connection state as last reported
+    pub connection: janem_discord::ConnectionState,
+    /// heartbeat round trip, when there is one
+    pub latency_ms: Option<u128>,
+    /// set when something arrived and the snapshot needs rebuilding
+    dirty: bool,
+}
+
+impl Live {
+    /// wrap the pieces a client hands out
+    pub fn new(
+        cache: janem_discord::CacheView,
+        events: tokio::sync::mpsc::Receiver<janem_discord::ClientEvent>,
+    ) -> Self {
+        Self {
+            cache,
+            events,
+            connection: janem_discord::ConnectionState::Connecting,
+            latency_ms: None,
+            dirty: true,
+        }
+    }
+
+    /// drain what the backend has said since the last frame
+    fn pump(&mut self, app: &mut App) {
+        while let Ok(event) = self.events.try_recv() {
+            match event {
+                janem_discord::ClientEvent::Connection(state) => {
+                    self.connection = state;
+                    self.dirty = true;
+                }
+                janem_discord::ClientEvent::Latency(duration) => {
+                    self.latency_ms = Some(duration.as_millis());
+                }
+                janem_discord::ClientEvent::CommandFailed { nonce, error } => {
+                    app.notice = Some(format!("{nonce}: {}", error.message()));
+                }
+                janem_discord::ClientEvent::Error(error) => {
+                    app.notice = Some(error.message());
+                }
+                _ => self.dirty = true,
+            }
+        }
+
+        if self.dirty {
+            self.refresh(app);
+            self.dirty = false;
+        }
+    }
+
+    /// rebuild the snapshot for whatever is selected
+    fn refresh(&self, app: &mut App) {
+        let guild = app
+            .snapshot
+            .guilds
+            .get(app.guild_index)
+            .and_then(|row| row.id.parse::<u64>().ok())
+            .map(janem_discord::GuildId);
+        let channel = app
+            .snapshot
+            .channels
+            .get(app.channel_index)
+            .and_then(|row| row.id.parse::<u64>().ok())
+            .map(janem_discord::ChannelId);
+        app.snapshot = crate::adapter::snapshot(
+            &self.cache,
+            guild,
+            channel,
+            &self.connection,
+            self.latency_ms,
+        );
+    }
+}
+
+/// what a key asked the caller to do
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    /// nothing beyond what already changed in the app
+    None,
+    /// leave
+    Quit,
+    /// send this text to the selected channel
+    Send(String),
+    /// open the sign-in window
+    Login,
+}
+
+/// apply one key press to the app and say whether the caller needs to do anything
+pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
+    if key.kind != KeyEventKind::Press {
+        return Action::None;
+    }
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+
+    if ctrl && key.code == KeyCode::Char('c') {
+        return Action::Quit;
+    }
+
+    // the login screen has exactly two keys, and says so on the card
+    if let Screen::Login(state) = &app.screen {
+        return match key.code {
+            KeyCode::Enter => match state {
+                LoginState::Opening | LoginState::Waiting | LoginState::Capturing => Action::None,
+                _ => Action::Login,
+            },
+            KeyCode::Char('q') | KeyCode::Esc => Action::Quit,
+            _ => Action::None,
+        };
+    }
+
+    // an open overlay takes the keyboard first
+    if let Some(overlay) = &mut app.overlay {
+        match key.code {
+            KeyCode::Esc | KeyCode::Enter => {
+                app.close_overlay();
+                return Action::None;
+            }
+            KeyCode::Up | KeyCode::Char('k') if !ctrl => {
+                overlay.move_selection(-1);
+                return Action::None;
+            }
+            KeyCode::Down | KeyCode::Char('j') if !ctrl => {
+                overlay.move_selection(1);
+                return Action::None;
+            }
+            KeyCode::Backspace => {
+                overlay.query.pop();
+                return Action::None;
+            }
+            KeyCode::Char(ch) if !ctrl => {
+                overlay.query.push(ch);
+                return Action::None;
+            }
+            _ => return Action::None,
+        }
+    }
+
+    if app.editing {
+        return match key.code {
+            KeyCode::Esc => {
+                app.editing = false;
+                Action::None
+            }
+            KeyCode::Enter => {
+                let text = std::mem::take(&mut app.composer);
+                app.editing = false;
+                if text.trim().is_empty() {
+                    Action::None
+                } else {
+                    Action::Send(text)
+                }
+            }
+            KeyCode::Backspace => {
+                app.composer.pop();
+                Action::None
+            }
+            KeyCode::Char(ch) if !ctrl => {
+                app.composer.push(ch);
+                Action::None
+            }
+            _ => Action::None,
+        };
+    }
+
+    match key.code {
+        KeyCode::Char('q') if !ctrl => Action::Quit,
+        KeyCode::Char('i') => {
+            app.editing = true;
+            Action::None
+        }
+        KeyCode::Char('?') => {
+            app.open_overlay(OverlayKind::Keymap);
+            Action::None
+        }
+        KeyCode::Char(',') => {
+            app.open_overlay(OverlayKind::Settings);
+            Action::None
+        }
+        KeyCode::Char('k') if ctrl => {
+            app.open_overlay(OverlayKind::Palette);
+            Action::None
+        }
+        KeyCode::Char('p') if ctrl => {
+            app.open_overlay(OverlayKind::Switcher);
+            Action::None
+        }
+        KeyCode::Char('n') if ctrl => {
+            app.open_overlay(OverlayKind::Settings);
+            Action::None
+        }
+        KeyCode::Char('j') | KeyCode::Down => {
+            app.move_selection(1);
+            Action::None
+        }
+        KeyCode::Char('k') | KeyCode::Up => {
+            app.move_selection(-1);
+            Action::None
+        }
+        KeyCode::Char('l') | KeyCode::Right | KeyCode::Tab => {
+            app.focus_next(true);
+            Action::None
+        }
+        KeyCode::Char('h') | KeyCode::Left | KeyCode::BackTab => {
+            app.focus_next(false);
+            Action::None
+        }
+        KeyCode::Enter => {
+            app.open_overlay(match app.focus {
+                Pane::Messages => OverlayKind::Actions,
+                Pane::Members => OverlayKind::Profile,
+                _ => OverlayKind::Switcher,
+            });
+            Action::None
+        }
+        KeyCode::Char('r') => {
+            app.open_overlay(OverlayKind::Reactions);
+            Action::None
+        }
+        KeyCode::Esc => {
+            app.notice = None;
+            Action::None
+        }
+        _ => Action::None,
+    }
+}
+
+/// restore the terminal however the loop ends
+struct Restore;
+
+impl Restore {
+    fn enter() -> std::io::Result<Self> {
+        crossterm::terminal::enable_raw_mode()?;
+        crossterm::execute!(
+            std::io::stdout(),
+            crossterm::terminal::EnterAlternateScreen,
+            crossterm::cursor::Hide
+        )?;
+        Ok(Self)
+    }
+}
+
+impl Drop for Restore {
+    fn drop(&mut self) {
+        let _ = crossterm::execute!(
+            std::io::stdout(),
+            crossterm::cursor::Show,
+            crossterm::terminal::LeaveAlternateScreen
+        );
+        let _ = crossterm::terminal::disable_raw_mode();
+    }
+}
+
+/// run the interface until the app asks to quit.
+///
+/// `on_action` is called for everything the interface cannot do itself: sending a
+/// message, opening the sign-in window. It returns the notice to show, if any.
+pub fn run(
+    app: &mut App,
+    mut live: Option<&mut Live>,
+    mut on_action: impl FnMut(&mut App, Action) -> Option<String>,
+) -> std::io::Result<()> {
+    let _restore = Restore::enter()?;
+    let backend = CrosstermBackend::new(std::io::stdout());
+    let mut terminal = Terminal::new(backend)?;
+    terminal.clear()?;
+
+    loop {
+        if let Some(live) = live.as_deref_mut() {
+            live.pump(app);
+        }
+        terminal.draw(|frame| crate::ui::draw(frame, app))?;
+
+        if !event::poll(Duration::from_millis(80))? {
+            continue;
+        }
+        let Event::Key(key) = event::read()? else { continue };
+        let action = handle_key(app, key);
+        if action == Action::Quit {
+            return Ok(());
+        }
+        if let Some(notice) = on_action(app, action) {
+            app.notice = Some(notice);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::Theme;
+
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    fn main_app() -> App {
+        let mut app = App::new(Theme::default());
+        app.snapshot = crate::app::mock_snapshot();
+        app.enter_main();
+        app
+    }
+
+    #[test]
+    fn q_quits_from_the_client_but_types_in_the_composer() {
+        let mut app = main_app();
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('q'))), Action::Quit);
+        handle_key(&mut app, key(KeyCode::Char('i')));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('q'))), Action::None);
+        assert_eq!(app.composer, "q");
+    }
+
+    #[test]
+    fn esc_closes_an_overlay_and_nothing_else() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Palette);
+        handle_key(&mut app, key(KeyCode::Esc));
+        assert!(app.overlay.is_none());
+        assert!(matches!(app.screen, Screen::Main));
+    }
+
+    #[test]
+    fn j_and_k_walk_the_focused_pane() {
+        let mut app = main_app();
+        app.focus = Pane::Channels;
+        app.channel_index = 0;
+        handle_key(&mut app, key(KeyCode::Char('j')));
+        assert_eq!(app.channel_index, 1);
+        handle_key(&mut app, key(KeyCode::Char('k')));
+        assert_eq!(app.channel_index, 0);
+    }
+
+    #[test]
+    fn enter_in_the_composer_sends_and_clears() {
+        let mut app = main_app();
+        handle_key(&mut app, key(KeyCode::Char('i')));
+        for ch in "hello".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::Send("hello".into()));
+        assert!(app.composer.is_empty());
+        assert!(!app.editing);
+    }
+
+    #[test]
+    fn an_overlay_filter_takes_letters() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Palette);
+        for ch in "re".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        let overlay = app.overlay.as_ref().unwrap();
+        assert_eq!(overlay.query, "re");
+        assert!(overlay.filtered().iter().all(|item| item.label.contains("re")));
+    }
+
+    #[test]
+    fn enter_on_the_login_card_asks_to_sign_in() {
+        let mut app = App::new(Theme::default());
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::Login);
+        app.screen = Screen::Login(LoginState::Waiting);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+    }
+
+    #[test]
+    fn ctrl_c_quits_even_while_typing() {
+        let mut app = main_app();
+        handle_key(&mut app, key(KeyCode::Char('i')));
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert_eq!(handle_key(&mut app, ctrl_c), Action::Quit);
+    }
+}

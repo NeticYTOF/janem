@@ -105,6 +105,31 @@ pub enum Action {
     Login,
     /// load this channel's history
     SelectChannel(String),
+    /// change a message you wrote
+    Edit {
+        /// where
+        channel: String,
+        /// which
+        message: String,
+        /// the new body
+        body: String,
+    },
+    /// delete a message you wrote
+    Delete {
+        /// where
+        channel: String,
+        /// which
+        message: String,
+    },
+    /// react to a message
+    React {
+        /// where
+        channel: String,
+        /// which
+        message: String,
+        /// the emoji, unicode or `name:id`
+        emoji: String,
+    },
 }
 
 /// apply one key press to the app and say whether the caller needs to do anything
@@ -131,26 +156,48 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
     }
 
     // an open overlay takes the keyboard first
-    if let Some(overlay) = &mut app.overlay {
+    if let Some(kind) = app.overlay.as_ref().map(|overlay| overlay.kind) {
         match key.code {
-            KeyCode::Esc | KeyCode::Enter => {
+            KeyCode::Esc => {
                 app.close_overlay();
+                app.cancel_edit();
                 return Action::None;
             }
+            KeyCode::Enter => {
+                let picked = app.overlay.as_ref().and_then(|overlay| {
+                    overlay.filtered().get(overlay.selected).map(|item| (*item).clone())
+                });
+                app.close_overlay();
+                return match kind {
+                    OverlayKind::Actions => pick_message_action(app, picked.as_ref()),
+                    OverlayKind::Reactions => pick_reaction(app, picked.as_ref()),
+                    _ => Action::None,
+                };
+            }
             KeyCode::Up | KeyCode::Char('k') if !ctrl => {
-                overlay.move_selection(-1);
+                if let Some(overlay) = &mut app.overlay {
+                    overlay.move_selection(-1);
+                }
                 return Action::None;
             }
             KeyCode::Down | KeyCode::Char('j') if !ctrl => {
-                overlay.move_selection(1);
+                if let Some(overlay) = &mut app.overlay {
+                    overlay.move_selection(1);
+                }
                 return Action::None;
             }
             KeyCode::Backspace => {
-                overlay.query.pop();
+                if let Some(overlay) = &mut app.overlay {
+                    overlay.query.pop();
+                    overlay.selected = 0;
+                }
                 return Action::None;
             }
             KeyCode::Char(ch) if !ctrl => {
-                overlay.query.push(ch);
+                if let Some(overlay) = &mut app.overlay {
+                    overlay.query.push(ch);
+                    overlay.selected = 0;
+                }
                 return Action::None;
             }
             _ => return Action::None,
@@ -160,6 +207,9 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
     if app.editing {
         return match key.code {
             KeyCode::Esc => {
+                // leaving the composer also drops a reply or an edit it was holding
+                app.reply_to = None;
+                app.cancel_edit();
                 app.editing = false;
                 Action::None
             }
@@ -167,9 +217,18 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 let text = std::mem::take(&mut app.composer);
                 app.editing = false;
                 if text.trim().is_empty() {
-                    Action::None
-                } else {
-                    Action::Send(text)
+                    app.cancel_edit();
+                    return Action::None;
+                }
+                // the composer either sends a new message or saves an old one, and
+                // the line above the box says which
+                match app.edit_target.take() {
+                    Some(message) => Action::Edit {
+                        channel: app.selected_channel().map(|c| c.id.clone()).unwrap_or_default(),
+                        message,
+                        body: text,
+                    },
+                    None => Action::Send(text),
                 }
             }
             KeyCode::Backspace => {
@@ -238,6 +297,8 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
             app.open_overlay(OverlayKind::Reactions);
             Action::None
         }
+        KeyCode::Char('e') => edit_selected(app),
+        KeyCode::Char('d') => delete_selected(app),
         KeyCode::Char('R') => {
             if let Some(message) = app.snapshot.messages.get(app.message_index) {
                 app.reply_to = Some((message.id.clone(), message.author.clone()));
@@ -260,6 +321,88 @@ pub enum Outcome {
     Quit,
     /// the person asked to sign in, so the caller owns the terminal again
     Login,
+}
+
+/// start editing the selected message, if it is yours
+fn edit_selected(app: &mut App) -> Action {
+    let Some(message) = app.selected_message() else {
+        return Action::None;
+    };
+    if !is_mine(app, message) {
+        app.notice = Some("you can only edit your own messages".into());
+        return Action::None;
+    }
+    let (id, body) = (message.id.clone(), message.body.clone());
+    app.start_edit(id, body);
+    Action::None
+}
+
+/// delete the selected message, if it is yours
+fn delete_selected(app: &mut App) -> Action {
+    let Some(message) = app.selected_message() else {
+        return Action::None;
+    };
+    if !is_mine(app, message) {
+        app.notice = Some("you can only delete your own messages".into());
+        return Action::None;
+    }
+    Action::Delete {
+        channel: app.selected_channel().map(|channel| channel.id.clone()).unwrap_or_default(),
+        message: message.id.clone(),
+    }
+}
+
+/// whether a message was written by the signed-in account
+fn is_mine(app: &App, message: &crate::app::MessageRow) -> bool {
+    !app.snapshot.me.is_empty() && message.author == app.snapshot.me
+}
+
+/// what picking a row in the message actions overlay does
+fn pick_message_action(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
+    let Some(item) = picked else {
+        return Action::None;
+    };
+    match item.label.as_str() {
+        "reply" => {
+            if let Some(message) = app.selected_message() {
+                app.reply_to = Some((message.id.clone(), message.author.clone()));
+                app.editing = true;
+            }
+            Action::None
+        }
+        "react" => {
+            app.open_overlay(OverlayKind::Reactions);
+            Action::None
+        }
+        "edit" => edit_selected(app),
+        "delete" => delete_selected(app),
+        other => {
+            app.notice = Some(format!("{other} is not wired to discord yet"));
+            Action::None
+        }
+    }
+}
+
+/// what picking a row in the reactions overlay does
+fn pick_reaction(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
+    let Some(item) = picked else {
+        return Action::None;
+    };
+    let Some(message) = app.selected_message() else {
+        return Action::None;
+    };
+    let emoji = match item.description.as_deref() {
+        Some("custom") | None => {
+            app.notice = Some("custom emoji need the server's emoji list, not wired yet".into());
+            return Action::None;
+        }
+        Some(emoji) => emoji.to_owned(),
+    };
+    Action::React {
+        channel: app.selected_channel().map(|channel| channel.id.clone()).unwrap_or_default(),
+        message: message.id.clone(),
+        emoji,
+    }
 }
 
 /// when the channel pane moved, ask the backend for that channel's history
@@ -410,6 +553,73 @@ mod tests {
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::Login);
         app.screen = Screen::Login(LoginState::Waiting);
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+    }
+
+    #[test]
+    fn enter_saves_an_edit_instead_of_sending_a_new_message() {
+        let mut app = main_app();
+        app.start_edit("42".into(), "old words".into());
+        assert_eq!(app.composer, "old words");
+        assert!(app.editing);
+        app.composer.push('!');
+        let channel = app.selected_channel().map(|c| c.id.clone()).unwrap_or_default();
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::Edit { channel, message: "42".into(), body: "old words!".into() }
+        );
+        assert_eq!(app.edit_target, None, "the edit is finished once it is sent");
+    }
+
+    #[test]
+    fn esc_leaves_an_edit_and_clears_the_box() {
+        let mut app = main_app();
+        app.start_edit("42".into(), "old words".into());
+        assert_eq!(handle_key(&mut app, key(KeyCode::Esc)), Action::None);
+        assert_eq!(app.edit_target, None);
+        assert!(app.composer.is_empty());
+    }
+
+    #[test]
+    fn you_can_only_edit_your_own_messages() {
+        let mut app = main_app();
+        app.snapshot.me = "aarav".into();
+        // the first message in the mock is agneya's
+        app.message_index = 0;
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('e'))), Action::None);
+        assert!(app.notice.is_some(), "it should say why nothing happened");
+        assert_eq!(app.edit_target, None);
+    }
+
+    #[test]
+    fn deleting_your_own_message_asks_the_backend() {
+        let mut app = main_app();
+        app.snapshot.me = "aarav".into();
+        app.message_index = 1;
+        let action = handle_key(&mut app, key(KeyCode::Char('d')));
+        assert!(matches!(action, Action::Delete { .. }), "got {action:?}");
+    }
+
+    #[test]
+    fn picking_a_reaction_in_the_overlay_reacts() {
+        let mut app = main_app();
+        app.message_index = 0;
+        app.open_overlay(OverlayKind::Reactions);
+        let action = handle_key(&mut app, key(KeyCode::Enter));
+        match action {
+            Action::React { emoji, .. } => assert_eq!(emoji, "\u{1f44d}"),
+            other => panic!("expected a reaction, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_actions_overlay_wires_reply() {
+        let mut app = main_app();
+        app.snapshot.me = "aarav".into();
+        app.message_index = 1;
+        app.open_overlay(OverlayKind::Actions);
+        // "reply" is the first row
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.reply_to.is_some(), "reply should arm the composer");
     }
 
     #[test]

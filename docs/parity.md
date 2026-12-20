@@ -42,10 +42,10 @@ that. Nothing here is out of scope, including voice.
 | --- | --- |
 | read channels and history | partial (backend yes, ui wiring just landed) |
 | send a message, optimistic row until confirmed | partial |
-| reply | partial (backend command, ui sets the target) |
-| edit your own message | partial (backend command, no ui action yet) |
-| delete your own message, with confirm | partial (backend command, confirm overlay exists) |
-| reactions, unicode and custom | partial (backend commands, picker drawn) |
+| reply | done (shift+r or the message menu, the target rides on the send) |
+| edit your own message | done (e or the message menu, body goes in the composer, enter saves) |
+| delete your own message, with confirm | partial (d or the message menu deletes; no second confirm yet) |
+| reactions, unicode and custom | partial (unicode reactions work; custom emoji need the emoji list) |
 | message search in a channel | done (local; discord's own search endpoint not used) |
 | pinned messages | not started |
 | threads, readable | not started |
@@ -91,7 +91,7 @@ that. Nothing here is out of scope, including voice.
 | overlay stack, esc closes exactly one | done (render verified) |
 | command palette | partial (drawn, not wired) |
 | message actions menu | partial (drawn, not wired) |
-| reaction picker | partial (drawn, not wired) |
+| reaction picker | done (enter on a row reacts) |
 | settings screen | partial (drawn, static) |
 | keymap help | partial (drawn, static) |
 | keymap file, every binding remappable | not started |

@@ -288,7 +288,18 @@ fn draw_typing(frame: &mut Frame, app: &App, area: Rect) {
 
 fn composer_height(app: &App) -> u16 {
     let lines = app.composer.lines().count().max(1) as u16;
-    (lines + 2).clamp(3, 10)
+    let banner = u16::from(composer_banner(app).is_some());
+    (lines + banner + 2).clamp(3, 10)
+}
+
+/// what the composer is doing, when it is doing more than sending
+fn composer_banner(app: &App) -> Option<String> {
+    if app.edit_target.is_some() {
+        return Some("editing this message - enter saves it, esc leaves it alone".to_owned());
+    }
+    app.reply_to
+        .as_ref()
+        .map(|(_, author)| format!("replying to {author} - enter sends, esc cancels"))
 }
 
 fn draw_messages(frame: &mut Frame, app: &App, area: Rect) {
@@ -445,16 +456,29 @@ fn draw_composer(frame: &mut Frame, app: &App, area: Rect) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
+    // the line above the box says what enter will do, so nothing is a surprise
+    let mut input = inner;
+    if let Some(banner) = composer_banner(app) {
+        let split = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).split(inner);
+        frame.render_widget(Paragraph::new(banner).style(theme.style(Token::Info)), split[0]);
+        input = split[1];
+    }
+
     if app.composer.is_empty() {
+        let placeholder = if app.snapshot.channel_name.is_empty() {
+            "i to type".to_owned()
+        } else {
+            format!("message {}, i to type", app.snapshot.channel_name)
+        };
         frame.render_widget(
-            Paragraph::new("message #general, i to type")
+            Paragraph::new(placeholder)
                 .style(theme.dim(Token::Faint).add_modifier(Modifier::ITALIC)),
-            inner,
+            input,
         );
     } else {
         frame.render_widget(
             Paragraph::new(app.composer.clone()).style(theme.style(Token::Text)),
-            inner,
+            input,
         );
     }
 
@@ -801,6 +825,34 @@ mod tests {
         let lines = wrap("the quick brown fox jumps over the lazy dog", 12);
         assert!(lines.iter().all(|line| line.len() <= 12), "{lines:?}");
         assert_eq!(lines.join(" "), "the quick brown fox jumps over the lazy dog");
+    }
+
+    fn main_app() -> crate::app::App {
+        let mut app = crate::app::App::new(crate::Theme::default());
+        app.snapshot = crate::app::mock_snapshot();
+        app.enter_main();
+        app
+    }
+
+    #[test]
+    fn the_composer_says_when_it_is_editing() {
+        let mut app = main_app();
+        app.snapshot.me = "aarav".into();
+        app.start_edit("42".into(), "old words".into());
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("editing this message"), "the banner is missing");
+        assert!(frame.contains("old words"), "the body being edited is missing");
+        assert_eq!(frame.lines().count(), 30, "the frame is the size asked for");
+    }
+
+    #[test]
+    fn the_composer_says_when_it_is_replying() {
+        let mut app = main_app();
+        app.reply_to = Some(("42".into(), "agneya".into()));
+        app.composer = "on it".into();
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("replying to agneya"), "the reply banner is missing");
+        assert!(frame.contains("on it"));
     }
 
     #[test]

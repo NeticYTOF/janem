@@ -303,6 +303,8 @@ pub struct App {
     pub editing: bool,
     /// the message being replied to, as (id, author), shown above the composer
     pub reply_to: Option<(String, String)>,
+    /// the message being edited, when the composer is changing one instead of sending
+    pub edit_target: Option<String>,
     /// which screen is up
     pub screen: Screen,
     /// the overlay above it, when one is open
@@ -326,6 +328,7 @@ impl App {
             notice: None,
             editing: false,
             reply_to: None,
+            edit_target: None,
             screen: Screen::Login(LoginState::Idle),
             overlay: None,
             media: std::cell::RefCell::new(crate::media::ImageCache::new()),
@@ -355,6 +358,28 @@ impl App {
     /// the selected channel row
     pub fn selected_channel(&self) -> Option<&ChannelRow> {
         self.snapshot.channels.get(self.channel_index)
+    }
+
+    /// the message under the cursor, if the channel has any
+    pub fn selected_message(&self) -> Option<&MessageRow> {
+        self.snapshot.messages.get(self.message_index)
+    }
+
+    /// start changing a message: its body goes in the composer, and enter saves it
+    /// instead of sending a new one
+    pub fn start_edit(&mut self, message_id: String, body: String) {
+        self.edit_target = Some(message_id);
+        self.composer = body;
+        self.editing = true;
+        self.overlay = None;
+    }
+
+    /// stop changing a message and put the composer back to empty
+    pub fn cancel_edit(&mut self) {
+        if self.edit_target.take().is_some() {
+            self.composer.clear();
+            self.editing = false;
+        }
     }
 
     /// move the selection in the focused pane, clamped to the list

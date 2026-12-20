@@ -66,6 +66,15 @@ enum Cmd {
     },
 }
 
+/// a nonce for one command, unique within the session
+fn nonce() -> String {
+    let micros = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_micros())
+        .unwrap_or(0);
+    format!("local-{micros}")
+}
+
 fn main() -> anyhow::Result<()> {
     // the window process: the binary re-runs itself as the sign-in window, so the
     // webview's memory goes when the window closes
@@ -200,6 +209,65 @@ fn run_tui(theme: Theme, config: Config, mock: bool) -> anyhow::Result<()> {
                         }
                     }
                     Err(_) => None,
+                }
+            }
+            Action::Edit { channel, message, body } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                let (Ok(channel_id), Ok(message_id)) = (channel.parse::<u64>(), message.parse::<u64>())
+                else {
+                    return Some("that message cannot be edited".to_owned());
+                };
+                let command = Command::EditMessage {
+                    nonce: nonce(),
+                    channel_id: janem_discord::ChannelId(channel_id),
+                    message_id: janem_discord::MessageId(message_id),
+                    content: body,
+                };
+                match runtime_handle.block_on(sender.send(command)) {
+                    Ok(()) => None,
+                    Err(err) => Some(format!("could not save the edit: {}", err.message())),
+                }
+            }
+            Action::Delete { channel, message } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                let (Ok(channel_id), Ok(message_id)) = (channel.parse::<u64>(), message.parse::<u64>())
+                else {
+                    return Some("that message cannot be deleted".to_owned());
+                };
+                let command = Command::DeleteMessage {
+                    nonce: nonce(),
+                    channel_id: janem_discord::ChannelId(channel_id),
+                    message_id: janem_discord::MessageId(message_id),
+                };
+                match runtime_handle.block_on(sender.send(command)) {
+                    Ok(()) => None,
+                    Err(err) => Some(format!("could not delete: {}", err.message())),
+                }
+            }
+            Action::React { channel, message, emoji } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                let (Ok(channel_id), Ok(message_id)) = (channel.parse::<u64>(), message.parse::<u64>())
+                else {
+                    return Some("that message cannot be reacted to".to_owned());
+                };
+                let command = Command::AddReaction {
+                    nonce: nonce(),
+                    channel_id: janem_discord::ChannelId(channel_id),
+                    message_id: janem_discord::MessageId(message_id),
+                    emoji,
+                };
+                match runtime_handle.block_on(sender.send(command)) {
+                    Ok(()) => None,
+                    Err(err) => Some(format!("could not react: {}", err.message())),
                 }
             }
             _ => None,

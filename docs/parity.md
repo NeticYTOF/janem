@@ -8,6 +8,20 @@ Status words: `done` means it works and has been checked. `partial` means some o
 it works. `wip` means it is being built right now. `not started` means exactly
 that. Nothing here is out of scope, including voice.
 
+## the account route
+
+janem signs in as you and talks to discord as your account. that is not a route
+discord supports for third party clients: their terms say a user account may not be
+automated, and an account can be actioned for it. the supported route is a bot, and a
+bot cannot do much of what a client does - it cannot read your dms, it cannot see a
+server it is not in, and reading message content needs privileged intents the server
+owner has to grant.
+
+so every feature below that only works through your account session is marked
+`(account route)`. nothing here is written as achievable the supported way when the
+only way is the one discord forbids. the risk is his to take with his own account and
+that is his call, but the file says so instead of implying it away.
+
 ## core
 
 | feature | status |
@@ -40,47 +54,47 @@ that. Nothing here is out of scope, including voice.
 
 | feature | status |
 | --- | --- |
-| read channels and history | partial (backend yes, ui wiring just landed) |
-| send a message, optimistic row until confirmed | partial |
-| reply | done (shift+r or the message menu, the target rides on the send) |
-| edit your own message | done (e or the message menu, body goes in the composer, enter saves) |
-| delete your own message, with confirm | partial (d or the message menu deletes; no second confirm yet) |
-| reactions, unicode and custom | partial (unicode reactions work; custom emoji need the emoji list) |
-| message search in a channel | done (local; discord's own search endpoint not used) |
-| pinned messages | not started |
-| threads, readable | not started |
-| threads, create and reply | not started |
-| mention autocomplete | not started |
-| channel and emoji autocomplete in the composer | not started |
-| emoji picker | not started |
-| gif picker | not started |
-| attachments: show inline | partial - an image under the message, half blocks, sized to the pane |
-| attachments: upload from the composer | not started |
-| terminal file manager attachment picking | not started |
-| rich embeds, stickers, polls | not started |
-| markdown subset: bold, italic, underline, strike, code, quotes, lists, headings | not started |
-| code blocks with syntax highlighting | not started |
-| link detection and opening | not started |
-| translation | not started |
-| bot and slash commands in the composer | not started |
-| typing indicators | partial (backend and ui, mock only) |
+| read channels and history | partial (backend yes, ui wiring just landed) (account route) |
+| send a message, optimistic row until confirmed | partial (account route) |
+| reply | done (shift+r or the message menu, the target rides on the send) (account route) |
+| edit your own message | done (e or the message menu, body goes in the composer, enter saves) (account route) |
+| delete your own message, with confirm | partial (d or the message menu deletes; no second confirm yet) (account route) |
+| reactions, unicode and custom | partial (unicode reactions work; custom emoji need the emoji list) (account route) |
+| message search in a channel | done (local; discord's own search endpoint not used) (account route) |
+| pinned messages | not started (account route) |
+| threads, readable | not started (account route) |
+| threads, create and reply | not started (account route) |
+| mention autocomplete | not started (account route) |
+| channel and emoji autocomplete in the composer | not started (account route) |
+| emoji picker | not started (account route) |
+| gif picker | not started (account route) |
+| attachments: show inline | partial - an image under the message, half blocks, sized to the pane (account route) |
+| attachments: upload from the composer | not started (account route) |
+| terminal file manager attachment picking | not started (account route) |
+| rich embeds, stickers, polls | not started (account route) |
+| markdown subset: bold, italic, underline, strike, code, quotes, lists, headings | not started (account route) |
+| code blocks with syntax highlighting | not started (account route) |
+| link detection and opening | not started (account route) |
+| translation | not started (account route) |
+| bot and slash commands in the composer | not started (account route) |
+| typing indicators | partial (backend and ui, mock only) (account route) |
 
 ## channels and people
 
 | feature | status |
 | --- | --- |
-| server rail with unread and mention badges | done (render verified) |
-| channel list with categories, unread dots, mention counts | done (render verified) |
-| switching channels loads history | partial (wired, not live tested) |
-| direct messages list | not started |
-| group dms | not started |
-| fuzzy channel switcher | partial (overlay drawn, filtering works, not wired to navigation) |
-| forums and media channels | not started |
-| last channel per server remembered | not started |
-| member list with presence and role colours | done (render verified) |
-| member actions: profile, dm, mention | partial (profile overlay drawn) |
-| notification inbox | not started |
-| per server mentions only | not started |
+| server rail with unread and mention badges | done (render verified) (account route) |
+| channel list with categories, unread dots, mention counts | done (render verified) (account route) |
+| switching channels loads history | partial (wired, not live tested) (account route) |
+| direct messages list | not started (account route) |
+| group dms | not started (account route) |
+| fuzzy channel switcher | partial (overlay drawn, filtering works, not wired to navigation) (account route) |
+| forums and media channels | not started (account route) |
+| last channel per server remembered | not started (account route) |
+| member list with presence and role colours | done (render verified) (account route) |
+| member actions: profile, dm, mention | partial (profile overlay drawn) (account route) |
+| notification inbox | not started (account route) |
+| per server mentions only | not started (account route) |
 
 ## interface
 

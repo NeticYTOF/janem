@@ -325,6 +325,22 @@ fn run_tui(theme: Theme, config: Config, mock: bool) -> anyhow::Result<()> {
                     Err(_) => Some("pick a channel first".to_owned()),
                 }
             }
+            Action::FetchDirectMessages => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    // not connected yet: let the next frame ask again
+                    app.dm_requested = false;
+                    return None;
+                };
+                let command = Command::FetchDirectMessages { nonce: nonce() };
+                match runtime_handle.block_on(sender.send(command)) {
+                    Ok(()) => None,
+                    Err(err) => {
+                        app.dm_requested = false;
+                        Some(format!("could not load direct messages: {}", err.message()))
+                    }
+                }
+            }
             _ => None,
         })?;
 

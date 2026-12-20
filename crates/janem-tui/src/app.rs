@@ -326,6 +326,8 @@ pub struct App {
     pub requested_media: std::collections::HashSet<String>,
     /// a thread being read inside the channel, as (id, name)
     pub thread_open: Option<(String, String)>,
+    /// has the direct message list been asked for yet
+    pub dm_requested: bool,
 }
 
 impl App {
@@ -349,6 +351,7 @@ impl App {
             media: std::cell::RefCell::new(crate::media::ImageCache::new()),
             requested_media: std::collections::HashSet::new(),
             thread_open: None,
+            dm_requested: false,
         }
     }
 
@@ -431,6 +434,7 @@ impl App {
 /// built and checked without a token and without touching an account.
 pub fn mock_snapshot() -> Snapshot {
     let guilds = vec![
+        GuildRow { id: "dm".into(), name: "dms".into(), unread: 2, mentions: 0 },
         GuildRow { id: "1".into(), name: "hack club".into(), unread: 3, mentions: 2 },
         GuildRow { id: "2".into(), name: "loadout".into(), unread: 0, mentions: 0 },
         GuildRow { id: "3".into(), name: "idk".into(), unread: 1, mentions: 0 },

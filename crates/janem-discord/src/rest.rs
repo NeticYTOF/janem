@@ -25,6 +25,8 @@ pub enum Route {
     CurrentUser,
     /// the guilds this account is in
     CurrentUserGuilds,
+    /// the channels this account has open in dms
+    UserChannels,
     /// one guild
     Guild,
     /// a guild's channels
@@ -55,6 +57,7 @@ impl Route {
         match self {
             Self::CurrentUser => "GET /users/@me",
             Self::CurrentUserGuilds => "GET /users/@me/guilds",
+            Self::UserChannels => "GET /users/@me/channels",
             Self::Guild => "GET /guilds/{guild}",
             Self::GuildChannels => "GET /guilds/{guild}/channels",
             Self::GuildMembers => "GET /guilds/{guild}/members",
@@ -311,6 +314,19 @@ impl Rest {
             return Err(Error::Internal("that file is larger than janem will keep".into()));
         }
         Ok(bytes.to_vec())
+    }
+
+    /// every direct message and group dm this account has open
+    pub async fn direct_messages(&self) -> Result<Vec<crate::model::Channel>, Error> {
+        self.request(
+            Method::Get,
+            Route::UserChannels,
+            "/users/@me/channels",
+            None,
+            None,
+            None,
+        )
+        .await
     }
 
     pub async fn send_message(

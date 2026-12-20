@@ -86,8 +86,8 @@ that is his call, but the file says so instead of implying it away.
 | server rail with unread and mention badges | done (render verified) (account route) |
 | channel list with categories, unread dots, mention counts | done (render verified) (account route) |
 | switching channels loads history | partial (wired, not live tested) (account route) |
-| direct messages list | not started (account route) |
-| group dms | not started (account route) |
+| direct messages list | partial (the rail starts with dms; the list loads from /users/@me/channels, not live tested) (account route) |
+| group dms | partial (they come back in the same list with their names joined; reading one is the same as a dm) (account route) |
 | fuzzy channel switcher | partial (overlay drawn, filtering works, not wired to navigation) (account route) |
 | forums and media channels | not started (account route) |
 | last channel per server remembered | not started (account route) |

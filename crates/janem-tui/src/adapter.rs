@@ -16,6 +16,7 @@ use crate::app::{
 /// build the whole snapshot for one guild and one channel
 pub fn snapshot(
     cache: &CacheView,
+    dms: &[Channel],
     guild: Option<GuildId>,
     channel: Option<ChannelId>,
     connection: &ConnectionState,
@@ -24,10 +25,13 @@ pub fn snapshot(
     cache.read(|cache| {
         let me = cache.me().map(|user| user.id);
 
-        let guilds = cache
-            .guilds()
-            .iter()
-            .map(|guild| {
+        let mut guilds: Vec<GuildRow> = vec![GuildRow {
+            id: "dm".to_owned(),
+            name: "dms".to_owned(),
+            unread: 0,
+            mentions: 0,
+        }];
+        guilds.extend(cache.guilds().iter().map(|guild| {
                 let summary = cache.guild_summary(guild.id);
                 GuildRow {
                     id: guild.id.to_string(),
@@ -35,16 +39,16 @@ pub fn snapshot(
                     unread: summary.unread_channels,
                     mentions: summary.mentions,
                 }
-            })
-            .collect();
+            }));
 
+        // no guild means the dm rail is selected, and the channel list is the dms
         let channels = match guild {
             Some(guild_id) => cache
                 .channels(guild_id)
                 .into_iter()
                 .map(|channel| channel_row(cache, channel))
                 .collect(),
-            None => Vec::new(),
+            None => dms.iter().map(|channel| channel_row(cache, channel)).collect(),
         };
 
         let messages = match channel {

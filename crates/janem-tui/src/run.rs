@@ -26,6 +26,8 @@ pub struct Live {
     dirty: bool,
     /// attachment paths, keyed by message id
     media: std::collections::HashMap<String, String>,
+    /// the direct messages, as the backend last sent them
+    dms: Vec<janem_discord::model::Channel>,
 }
 
 impl Live {
@@ -41,6 +43,7 @@ impl Live {
             latency_ms: None,
             dirty: true,
             media: std::collections::HashMap::new(),
+            dms: Vec::new(),
         }
     }
 
@@ -60,6 +63,10 @@ impl Live {
                 }
                 janem_discord::ClientEvent::Error(error) => {
                     app.notice = Some(error.message());
+                }
+                janem_discord::ClientEvent::DirectMessages { channels } => {
+                    self.dms = channels.into_iter().map(|channel| *channel).collect();
+                    self.dirty = true;
                 }
                 janem_discord::ClientEvent::Pins { messages, .. } => {
                     app.snapshot.pins = messages
@@ -119,6 +126,7 @@ impl Live {
         };
         app.snapshot = crate::adapter::snapshot(
             &self.cache,
+            &self.dms,
             guild,
             channel,
             &self.connection,
@@ -163,6 +171,8 @@ pub enum Action {
         /// which
         message: String,
     },
+    /// ask for the direct message list
+    FetchDirectMessages,
     /// ask for the channel's pins
     FetchPins {
         /// where
@@ -394,6 +404,15 @@ pub enum Outcome {
     Login,
 }
 
+/// ask for the direct message list the first time the client draws
+fn wanted_direct_messages(app: &mut App) -> Action {
+    if app.dm_requested {
+        return Action::None;
+    }
+    app.dm_requested = true;
+    Action::FetchDirectMessages
+}
+
 /// the picture under the cursor, if it has one that has not been fetched yet
 ///
 /// this is what makes images appear without a keypress: moving onto a message with
@@ -594,6 +613,10 @@ pub fn run(
         if !event::poll(Duration::from_millis(80))? {
             continue;
         }
+        let wanted = wanted_direct_messages(app);
+        if let Some(notice) = on_action(app, wanted) {
+            app.notice = Some(notice);
+        }
         let wanted = wanted_attachment(app);
         if let Some(notice) = on_action(app, wanted) {
             app.notice = Some(notice);
@@ -687,6 +710,13 @@ mod tests {
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::Login);
         app.screen = Screen::Login(LoginState::Waiting);
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+    }
+
+    #[test]
+    fn the_dm_list_is_asked_for_once() {
+        let mut app = main_app();
+        assert_eq!(wanted_direct_messages(&mut app), Action::FetchDirectMessages);
+        assert_eq!(wanted_direct_messages(&mut app), Action::None, "it asked twice");
     }
 
     #[test]

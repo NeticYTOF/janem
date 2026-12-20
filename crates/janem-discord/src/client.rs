@@ -102,6 +102,11 @@ pub enum Command {
         /// the emoji
         emoji: String,
     },
+    /// ask for the direct message list
+    FetchDirectMessages {
+        /// correlation id
+        nonce: String,
+    },
     /// ask for the channel's pinned messages
     FetchPins {
         /// correlation id
@@ -203,6 +208,11 @@ pub enum ClientEvent {
         channel_id: ChannelId,
         /// which
         message_id: MessageId,
+    },
+    /// the direct message list arrived
+    DirectMessages {
+        /// one entry per open dm or group
+        channels: Vec<Box<crate::model::Channel>>,
     },
     /// the channel's pins
     Pins {
@@ -584,6 +594,26 @@ async fn handle_command(
         Command::RemoveReaction { nonce, channel_id, message_id, emoji } => {
             match rest.remove_reaction(channel_id, message_id, &emoji).await {
                 Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::FetchDirectMessages { nonce } => {
+            match rest.direct_messages().await {
+                Ok(channels) => {
+                    {
+                        let writer = cache.writer();
+                        let mut guard = writer.write().expect("cache lock poisoned");
+                        for channel in &channels {
+                            guard.apply("CHANNEL_CREATE", &serde_json::to_value(channel).unwrap_or(Value::Null));
+                        }
+                    }
+                    let _ = events
+                        .send(ClientEvent::DirectMessages {
+                            channels: channels.into_iter().map(Box::new).collect(),
+                        })
+                        .await;
                     let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
                 }
                 Err(error) => fail(nonce, error).await,

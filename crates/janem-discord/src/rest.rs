@@ -1,0 +1,417 @@
+//! The rest client: one place that knows urls, headers, buckets and error mapping.
+//!
+//! Every call goes through [`Rest::request`], which reserves a slot from the
+//! [`RateLimiter`], sends, reads discord's rate limit headers back into the
+//! limiter, and maps a failure onto [`Error`]. Nothing else in the backend talks
+//! http directly, so there is exactly one place where a 429 can be handled.
+
+use std::time::Duration;
+
+use reqwest::header::{HeaderMap, HeaderValue};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+use crate::error::Error;
+use crate::ids::{ChannelId, GuildId, MessageId, UserId};
+use crate::ratelimit::RateLimiter;
+
+/// the api base, overridable for tests
+pub const API_BASE: &str = "https://discord.com/api/v10";
+
+/// a route's shape, used as the limiter key before discord names its bucket
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    /// current user
+    CurrentUser,
+    /// the guilds this account is in
+    CurrentUserGuilds,
+    /// one guild
+    Guild,
+    /// a guild's channels
+    GuildChannels,
+    /// a guild's members, paginated
+    GuildMembers,
+    /// member search in one guild
+    GuildMemberSearch,
+    /// one channel
+    Channel,
+    /// messages in a channel
+    ChannelMessages,
+    /// one message
+    Message,
+    /// reactions on one message
+    Reactions,
+    /// typing indicator in a channel
+    Typing,
+    /// read acknowledgement in a channel
+    ReadAck,
+    /// pinned messages in a channel
+    Pins,
+}
+
+impl Route {
+    /// the route template the limiter keys on
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::CurrentUser => "GET /users/@me",
+            Self::CurrentUserGuilds => "GET /users/@me/guilds",
+            Self::Guild => "GET /guilds/{guild}",
+            Self::GuildChannels => "GET /guilds/{guild}/channels",
+            Self::GuildMembers => "GET /guilds/{guild}/members",
+            Self::GuildMemberSearch => "GET /guilds/{guild}/members/search",
+            Self::Channel => "GET /channels/{channel}",
+            Self::ChannelMessages => "GET /channels/{channel}/messages",
+            Self::Message => "GET /channels/{channel}/messages/{message}",
+            Self::Reactions => "PUT /channels/{channel}/messages/{message}/reactions",
+            Self::Typing => "POST /channels/{channel}/typing",
+            Self::ReadAck => "POST /channels/{channel}/messages/{message}/ack",
+            Self::Pins => "GET /channels/{channel}/pins",
+        }
+    }
+}
+
+/// one http method, spelled out so the route key is stable
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Method {
+    /// read
+    Get,
+    /// create
+    Post,
+    /// replace
+    Put,
+    /// change part
+    Patch,
+    /// remove
+    Delete,
+}
+
+impl Method {
+    const fn as_reqwest(self) -> reqwest::Method {
+        match self {
+            Self::Get => reqwest::Method::GET,
+            Self::Post => reqwest::Method::POST,
+            Self::Put => reqwest::Method::PUT,
+            Self::Patch => reqwest::Method::PATCH,
+            Self::Delete => reqwest::Method::DELETE,
+        }
+    }
+
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Get => "GET",
+            Self::Post => "POST",
+            Self::Put => "PUT",
+            Self::Patch => "PATCH",
+            Self::Delete => "DELETE",
+        }
+    }
+}
+
+/// the rest client
+#[derive(Debug)]
+pub struct Rest {
+    http: reqwest::Client,
+    token: String,
+    base: String,
+    limiter: RateLimiter,
+}
+
+impl Rest {
+    /// build a client. the token is never logged and never put in a url.
+    pub fn new(token: String) -> Result<Self, Error> {
+        Self::with_base(token, API_BASE)
+    }
+
+    /// build a client against another base, for tests
+    pub fn with_base(token: String, base: &str) -> Result<Self, Error> {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            reqwest::header::USER_AGENT,
+            HeaderValue::from_static("DiscordBot (https://github.com/NeticYTOF/janem, 0.1.0)"),
+        );
+        let http = reqwest::Client::builder()
+            .default_headers(headers)
+            .timeout(Duration::from_secs(30))
+            .build()
+            .map_err(|e| Error::Internal(format!("http client: {e}")))?;
+        Ok(Self { http, token, base: base.trim_end_matches('/').to_owned(), limiter: RateLimiter::new() })
+    }
+
+    /// the rate limiter, so the client can report a global wait
+    pub fn limiter(&self) -> &RateLimiter {
+        &self.limiter
+    }
+
+    /// send one request and decode the body.
+    ///
+    /// `major` is the id the bucket is scoped to (a channel or a guild), so two
+    /// channels never share a counter even when discord gives them the same bucket.
+    pub async fn request<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        route: Route,
+        path: &str,
+        major: Option<u64>,
+        body: Option<Value>,
+        audit_reason: Option<&str>,
+    ) -> Result<T, Error> {
+        let url = format!("{}{}", self.base, path);
+        let route_key = format!("{} {}", method.as_str(), route.key());
+
+        let reservation = self.limiter.reserve(&route_key, major);
+        if !reservation.wait.is_zero() {
+            tokio::time::sleep(reservation.wait).await;
+        }
+
+        let mut request = self
+            .http
+            .request(method.as_reqwest(), &url)
+            .header(reqwest::header::AUTHORIZATION, &self.token);
+        if let Some(reason) = audit_reason {
+            request = request.header("X-Audit-Log-Reason", reason);
+        }
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+
+        let response = match request.send().await {
+            Ok(response) => response,
+            Err(err) => {
+                // the request never reached discord, so give the slot back
+                self.limiter.refund(&route_key, major);
+                return Err(Error::Network(err.to_string()));
+            }
+        };
+
+        self.absorb_headers(&route_key, major, response.headers());
+
+        let status = response.status();
+        let text = response.text().await.unwrap_or_default();
+
+        if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            let err = Error::from_http(429, &text);
+            if let Error::RateLimit { retry_after_ms, global } = err {
+                self.limiter.penalise(
+                    &route_key,
+                    major,
+                    Duration::from_millis(retry_after_ms),
+                    global,
+                );
+                return Err(Error::RateLimit { retry_after_ms, global });
+            }
+            return Err(Error::RateLimit { retry_after_ms: 1000, global: false });
+        }
+
+        if !status.is_success() {
+            return Err(Error::from_http(status.as_u16(), &text));
+        }
+
+        if text.is_empty() {
+            return serde_json::from_str("null")
+                .map_err(|e| Error::Protocol(format!("empty body: {e}")));
+        }
+
+        serde_json::from_str(&text)
+            .map_err(|e| Error::Protocol(format!("bad json from {path}: {e}")))
+    }
+
+    fn absorb_headers(&self, route_key: &str, major: Option<u64>, headers: &HeaderMap) {
+        let bucket = headers
+            .get("x-ratelimit-bucket")
+            .and_then(|v| v.to_str().ok());
+        let limit = headers
+            .get("x-ratelimit-limit")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<u32>().ok());
+        let remaining = headers
+            .get("x-ratelimit-remaining")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<u32>().ok());
+        let reset_after = headers
+            .get("x-ratelimit-reset-after")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<f64>().ok())
+            .map(Duration::from_secs_f64);
+        if bucket.is_some() || limit.is_some() || remaining.is_some() {
+            self.limiter.observe(route_key, major, bucket, limit, remaining, reset_after);
+        }
+    }
+
+    /// the account this token belongs to
+    pub async fn current_user(&self) -> Result<crate::model::User, Error> {
+        self.request(Method::Get, Route::CurrentUser, "/users/@me", None, None, None)
+            .await
+    }
+
+    /// the guilds this account is in
+    pub async fn current_user_guilds(&self) -> Result<Vec<Value>, Error> {
+        self.request(Method::Get, Route::CurrentUserGuilds, "/users/@me/guilds", None, None, None)
+            .await
+    }
+
+    /// one guild's channels
+    pub async fn guild_channels(&self, guild: GuildId) -> Result<Vec<crate::model::Channel>, Error> {
+        let path = format!("/guilds/{guild}/channels");
+        self.request(Method::Get, Route::GuildChannels, &path, Some(guild.0), None, None)
+            .await
+    }
+
+    /// a page of messages, newest first, before the given id when one is passed
+    pub async fn channel_messages(
+        &self,
+        channel: ChannelId,
+        before: Option<MessageId>,
+        limit: u8,
+    ) -> Result<Vec<crate::model::Message>, Error> {
+        let mut path = format!("/channels/{channel}/messages?limit={}", limit.clamp(1, 100));
+        if let Some(before) = before {
+            path.push_str(&format!("&before={before}"));
+        }
+        self.request(Method::Get, Route::ChannelMessages, &path, Some(channel.0), None, None)
+            .await
+    }
+
+    /// send a message, optionally as a reply
+    pub async fn send_message(
+        &self,
+        channel: ChannelId,
+        content: &str,
+        reply_to: Option<MessageId>,
+        nonce: &str,
+    ) -> Result<crate::model::Message, Error> {
+        let mut body = serde_json::json!({ "content": content, "nonce": nonce });
+        if let Some(reply) = reply_to {
+            body["message_reference"] = serde_json::json!({
+                "message_id": reply.to_string(),
+                "channel_id": channel.to_string(),
+                "fail_if_not_exists": false
+            });
+        }
+        let path = format!("/channels/{channel}/messages");
+        self.request(Method::Post, Route::ChannelMessages, &path, Some(channel.0), Some(body), None)
+            .await
+    }
+
+    /// edit one of your own messages
+    pub async fn edit_message(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+        content: &str,
+    ) -> Result<crate::model::Message, Error> {
+        let path = format!("/channels/{channel}/messages/{message}");
+        let body = serde_json::json!({ "content": content });
+        self.request(Method::Patch, Route::Message, &path, Some(channel.0), Some(body), None)
+            .await
+    }
+
+    /// delete one of your own messages
+    pub async fn delete_message(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+    ) -> Result<(), Error> {
+        let path = format!("/channels/{channel}/messages/{message}");
+        let _: Value = self
+            .request(Method::Delete, Route::Message, &path, Some(channel.0), None, None)
+            .await?;
+        Ok(())
+    }
+
+    /// add a reaction; `emoji` is `name:id` for custom emoji and the glyph otherwise
+    pub async fn add_reaction(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+        emoji: &str,
+    ) -> Result<(), Error> {
+        let encoded = urlencode(emoji);
+        let path = format!("/channels/{channel}/messages/{message}/reactions/{encoded}/@me");
+        let _: Value = self
+            .request(Method::Put, Route::Reactions, &path, Some(channel.0), None, None)
+            .await?;
+        Ok(())
+    }
+
+    /// remove your own reaction
+    pub async fn remove_reaction(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+        emoji: &str,
+    ) -> Result<(), Error> {
+        let encoded = urlencode(emoji);
+        let path = format!("/channels/{channel}/messages/{message}/reactions/{encoded}/@me");
+        let _: Value = self
+            .request(Method::Delete, Route::Reactions, &path, Some(channel.0), None, None)
+            .await?;
+        Ok(())
+    }
+
+    /// start a typing indicator
+    pub async fn typing(&self, channel: ChannelId) -> Result<(), Error> {
+        let path = format!("/channels/{channel}/typing");
+        let _: Value = self
+            .request(Method::Post, Route::Typing, &path, Some(channel.0), None, None)
+            .await?;
+        Ok(())
+    }
+
+    /// mark a channel read up to a message
+    pub async fn ack(&self, channel: ChannelId, message: MessageId) -> Result<(), Error> {
+        let path = format!("/channels/{channel}/messages/{message}/ack");
+        let _: Value = self
+            .request(Method::Post, Route::ReadAck, &path, Some(channel.0), Some(serde_json::json!({})), None)
+            .await?;
+        Ok(())
+    }
+
+    /// the pinned messages in a channel
+    pub async fn pins(&self, channel: ChannelId) -> Result<Vec<crate::model::Message>, Error> {
+        let path = format!("/channels/{channel}/pins");
+        self.request(Method::Get, Route::Pins, &path, Some(channel.0), None, None)
+            .await
+    }
+
+    /// one user by id
+    pub async fn user(&self, user: UserId) -> Result<crate::model::User, Error> {
+        let path = format!("/users/{user}");
+        self.request(Method::Get, Route::CurrentUser, &path, None, None, None)
+            .await
+    }
+}
+
+/// percent-encode an emoji for a path segment
+fn urlencode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() * 3);
+    for byte in value.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*byte as char)
+            }
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_unicode_emoji_is_percent_encoded() {
+        assert_eq!(urlencode("🔥"), "%F0%9F%94%A5");
+    }
+
+    #[test]
+    fn a_custom_emoji_keeps_its_colon() {
+        assert_eq!(urlencode("catjam:118"), "catjam%3A118");
+    }
+
+    #[test]
+    fn route_keys_are_stable_strings() {
+        assert_eq!(Route::ChannelMessages.key(), "GET /channels/{channel}/messages");
+        assert_eq!(Method::Post.as_str(), "POST");
+    }
+}

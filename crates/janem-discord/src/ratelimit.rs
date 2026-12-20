@@ -91,18 +91,6 @@ impl<C: Clock> RateLimiter<C> {
         }
     }
 
-    fn bucket_key(&self, route: &str, major: Option<u64>) -> (String, u64) {
-        let route_key = Self::route_key(route, major);
-        let inner = self.inner.lock().expect("rate limiter lock");
-        let bucket = inner.routes.get(&route_key).cloned().unwrap_or(route_key.clone());
-        let hash = {
-            use std::hash::{Hash, Hasher};
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            bucket.hash(&mut h);
-            h.finish()
-        };
-        (bucket, hash)
-    }
 
     /// reserve a slot. the returned wait must be slept before sending.
     pub fn reserve(&self, route: &str, major: Option<u64>) -> Reservation {
@@ -196,7 +184,7 @@ impl<C: Clock> RateLimiter<C> {
         let mut inner = self.inner.lock().expect("rate limiter lock");
         if global {
             let until = now + retry_after;
-            if inner.global_until.map_or(true, |existing| existing < until) {
+            if inner.global_until.is_none_or(|existing| existing < until) {
                 inner.global_until = Some(until);
             }
             return;

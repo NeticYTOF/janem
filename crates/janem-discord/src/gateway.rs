@@ -402,12 +402,12 @@ async fn connect_once(
                                     .send(GatewaySignal::Identified { session_id: id })
                                     .await;
                             }
-                        } else if name == "RESUMED" {
-                            if let Some(id) = session.id.clone() {
-                                let _ = signals
-                                    .send(GatewaySignal::Resumed { session_id: id })
-                                    .await;
-                            }
+                        } else if name == "RESUMED"
+                            && let Some(id) = session.id.clone()
+                        {
+                            let _ = signals
+                                .send(GatewaySignal::Resumed { session_id: id })
+                                .await;
                         }
                         let _ = signals
                             .send(GatewaySignal::Dispatch {

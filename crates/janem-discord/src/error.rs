@@ -97,7 +97,7 @@ impl Error {
     pub fn message(&self) -> String {
         match self {
             Self::RateLimit { retry_after_ms, .. } => {
-                format!("rate limited, retrying in {}s", (retry_after_ms + 999) / 1000)
+                format!("rate limited, retrying in {}s", retry_after_ms.div_ceil(1000))
             }
             other => other.to_string(),
         }

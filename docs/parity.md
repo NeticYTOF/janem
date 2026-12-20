@@ -106,7 +106,7 @@ that is his call, but the file says so instead of implying it away.
 | command palette | partial (drawn, not wired) |
 | message actions menu | partial (drawn, not wired) |
 | reaction picker | done (enter on a row reacts) |
-| settings screen | partial (drawn, static) |
+| settings screen | partial (every line is real: version, account, connection, latency, counts, image protocol, config and cache paths; nothing is editable yet) |
 | keymap help | partial (drawn, static) |
 | keymap file, every binding remappable | not started |
 | leader key window | not started |

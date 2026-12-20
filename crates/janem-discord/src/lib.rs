@@ -8,5 +8,13 @@
 
 #![forbid(unsafe_code)]
 
+pub mod error;
+pub mod ids;
+
+pub use error::{Error, ErrorClass};
+pub use ids::{
+    ApplicationId, AttachmentId, ChannelId, EmojiId, GuildId, MessageId, RoleId, UserId, WebhookId,
+};
+
 /// crate version, reported by `janem --version`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

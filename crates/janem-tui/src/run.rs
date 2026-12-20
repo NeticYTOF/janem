@@ -103,6 +103,8 @@ pub enum Action {
     Send(String),
     /// open the sign-in window
     Login,
+    /// load this channel's history
+    SelectChannel(String),
 }
 
 /// apply one key press to the app and say whether the caller needs to do anything
@@ -210,11 +212,11 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
         }
         KeyCode::Char('j') | KeyCode::Down => {
             app.move_selection(1);
-            Action::None
+            selected_channel_action(app)
         }
         KeyCode::Char('k') | KeyCode::Up => {
             app.move_selection(-1);
-            Action::None
+            selected_channel_action(app)
         }
         KeyCode::Char('l') | KeyCode::Right | KeyCode::Tab => {
             app.focus_next(true);
@@ -236,6 +238,13 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
             app.open_overlay(OverlayKind::Reactions);
             Action::None
         }
+        KeyCode::Char('R') => {
+            if let Some(message) = app.snapshot.messages.get(app.message_index) {
+                app.reply_to = Some((message.id.clone(), message.author.clone()));
+                app.editing = true;
+            }
+            Action::None
+        }
         KeyCode::Esc => {
             app.notice = None;
             Action::None
@@ -251,6 +260,17 @@ pub enum Outcome {
     Quit,
     /// the person asked to sign in, so the caller owns the terminal again
     Login,
+}
+
+/// when the channel pane moved, ask the backend for that channel's history
+fn selected_channel_action(app: &App) -> Action {
+    if app.focus != Pane::Channels {
+        return Action::None;
+    }
+    match app.selected_channel() {
+        Some(channel) if !channel.is_category => Action::SelectChannel(channel.id.clone()),
+        _ => Action::None,
+    }
 }
 
 /// restore the terminal however the loop ends

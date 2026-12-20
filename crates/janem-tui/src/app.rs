@@ -299,6 +299,8 @@ pub struct App {
     pub notice: Option<String>,
     /// true while the composer has the keyboard
     pub editing: bool,
+    /// the message being replied to, as (id, author), shown above the composer
+    pub reply_to: Option<(String, String)>,
     /// which screen is up
     pub screen: Screen,
     /// the overlay above it, when one is open
@@ -319,6 +321,7 @@ impl App {
             composer: String::new(),
             notice: None,
             editing: false,
+            reply_to: None,
             screen: Screen::Login(LoginState::Idle),
             overlay: None,
         }

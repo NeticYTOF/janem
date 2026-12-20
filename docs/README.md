@@ -13,7 +13,8 @@ only in the code.
 | [state.md](state.md) | the cache: what is held, what is evicted, how it is indexed, the on-disk store |
 | [data-model.md](data-model.md) | the ids and structs janem passes around, and the Discord shapes they map to |
 | [ui-spec.md](ui-spec.md) | layout, screens, states, components, colour and spacing tokens, keymap |
-| [roadmap.md](roadmap.md) | what is done, what is next, what is deliberately out of scope |
+| [parity.md](parity.md) | every feature the reference client has, one line each, with an honest status |
+| [roadmap.md](roadmap.md) | what is done, what is next, and the order things land in |
 
 `ui-spec.md` is written to be enough on its own: someone who has never seen the
 code should be able to rebuild the interface from that file plus the backend

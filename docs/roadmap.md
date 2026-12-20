@@ -1,5 +1,17 @@
 # roadmap
 
+## the reference
+
+The parity target is a checkout of the reference client kept outside this project,
+at `C:\Github Code etc v2\concord-reference`, on version 2.8.0, commit 79cc3c4.
+
+It is read only. It is never edited, never committed, never copied into this repo
+and never appears in janem's git history. It is there to answer "what does the
+reference actually do here", and janem's own implementation is written from that
+answer, not lifted from it. `parity.md` carries the feature list; when a feature is
+modelled on something in the reference, that entry says what the reference does and
+what janem does differently.
+
 ## done
 
 - workspace, crate split, docs skeleton

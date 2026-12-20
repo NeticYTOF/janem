@@ -177,6 +177,26 @@ fn run_tui(theme: Theme, config: Config, mock: bool) -> anyhow::Result<()> {
                     None => Some("pick a channel first".to_owned()),
                 }
             }
+            Action::SelectChannel(id) => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                match id.parse::<u64>() {
+                    Ok(raw) => {
+                        let command = Command::FetchHistory {
+                            channel_id: janem_discord::ChannelId(raw),
+                            before: None,
+                            limit: 50,
+                        };
+                        match runtime_handle.block_on(sender.send(command)) {
+                            Ok(()) => None,
+                            Err(err) => Some(format!("could not load history: {}", err.message())),
+                        }
+                    }
+                    Err(_) => None,
+                }
+            }
             _ => None,
         })?;
 

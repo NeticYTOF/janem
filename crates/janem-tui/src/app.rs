@@ -109,6 +109,10 @@ pub struct MessageRow {
     pub attachment: Option<String>,
     /// a local image file to draw under the message, when there is one
     pub media: Option<String>,
+    /// where the cdn has the attachment, for fetching it
+    pub attachment_url: Option<String>,
+    /// is the attachment a picture, so it is worth fetching to draw
+    pub attachment_is_image: bool,
 }
 
 /// one row in the member list
@@ -311,6 +315,8 @@ pub struct App {
     pub overlay: Option<Overlay>,
     /// decoded images, kept between frames
     pub media: std::cell::RefCell<crate::media::ImageCache>,
+    /// messages whose picture has already been asked for, so it is asked once
+    pub requested_media: std::collections::HashSet<String>,
 }
 
 impl App {
@@ -332,6 +338,7 @@ impl App {
             screen: Screen::Login(LoginState::Idle),
             overlay: None,
             media: std::cell::RefCell::new(crate::media::ImageCache::new()),
+            requested_media: std::collections::HashSet::new(),
         }
     }
 
@@ -445,6 +452,8 @@ pub fn mock_snapshot() -> Snapshot {
             reactions: vec!["ok 2".into()],
             attachment: None,
             media: None,
+            attachment_url: None,
+            attachment_is_image: false,
         },
         MessageRow {
             id: "m2".into(),
@@ -460,6 +469,8 @@ pub fn mock_snapshot() -> Snapshot {
             reactions: vec![],
             attachment: None,
             media: None,
+            attachment_url: None,
+            attachment_is_image: false,
         },
         MessageRow {
             id: "m3".into(),
@@ -475,6 +486,8 @@ pub fn mock_snapshot() -> Snapshot {
             reactions: vec!["catjam 1".into(), "prayge 4".into()],
             attachment: Some("cron.log".into()),
             media: Some("mock/sample.png".into()),
+            attachment_url: Some("https://cdn.discordapp.com/mock/sample.png".into()),
+            attachment_is_image: true,
         },
         MessageRow {
             id: "m4".into(),
@@ -490,6 +503,8 @@ pub fn mock_snapshot() -> Snapshot {
             reactions: vec![],
             attachment: None,
             media: None,
+            attachment_url: None,
+            attachment_is_image: false,
         },
     ];
 

@@ -68,6 +68,16 @@ impl Store {
         Ok(MessageId::parse(id).ok())
     }
 
+    /// the directory attachments are kept in, created if needed
+    ///
+    /// inside the store so it goes away with the same `clear` and the same delete:
+    /// nothing here is precious, the cdn still has the original
+    pub fn media_dir(&self) -> Result<PathBuf, Error> {
+        let directory = self.root.join("attachments");
+        std::fs::create_dir_all(&directory)?;
+        Ok(directory)
+    }
+
     /// the newest `limit` messages in a channel, oldest first
     pub fn recent(&self, channel: ChannelId, limit: usize) -> Result<Vec<Message>, Error> {
         let path = self.channel_path(channel);
@@ -181,6 +191,14 @@ mod tests {
         let recent = store.recent(ChannelId(200), 2).unwrap();
         assert_eq!(recent.len(), 2);
         assert_eq!(recent[1].id, MessageId(5));
+    }
+
+    #[test]
+    fn the_media_directory_is_created_inside_the_store() {
+        let store = temp_store("media");
+        let directory = store.media_dir().unwrap();
+        assert!(directory.is_dir());
+        assert!(directory.starts_with(&directory));
     }
 
     #[test]

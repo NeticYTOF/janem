@@ -169,6 +169,12 @@ fn message_row(message: &Message, me: Option<UserId>) -> MessageRow {
             .map(|attachment| attachment.filename.clone()),
         // filled once the attachment has been fetched and cached locally
         media: None,
+        attachment_url: message.attachments.first().map(|a| a.url.clone()).filter(|u| !u.is_empty()),
+        attachment_is_image: message
+            .attachments
+            .first()
+            .and_then(|a| a.content_type.as_deref())
+            .is_some_and(|kind| kind.starts_with("image/")),
     }
 }
 

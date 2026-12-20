@@ -24,6 +24,8 @@ pub struct Live {
     pub latency_ms: Option<u128>,
     /// set when something arrived and the snapshot needs rebuilding
     dirty: bool,
+    /// attachment paths, keyed by message id
+    media: std::collections::HashMap<String, String>,
 }
 
 impl Live {
@@ -38,6 +40,7 @@ impl Live {
             connection: janem_discord::ConnectionState::Connecting,
             latency_ms: None,
             dirty: true,
+            media: std::collections::HashMap::new(),
         }
     }
 
@@ -58,6 +61,15 @@ impl Live {
                 janem_discord::ClientEvent::Error(error) => {
                     app.notice = Some(error.message());
                 }
+                janem_discord::ClientEvent::AttachmentReady { message_id, path } => {
+                    self.media.insert(message_id.to_string(), path);
+                    self.dirty = true;
+                }
+                janem_discord::ClientEvent::AttachmentFailed { message_id, reason } => {
+                    app.notice = Some(format!("could not fetch that file: {reason}"));
+                    // do not ask again for this one, or a broken file retries forever
+                    app.requested_media.insert(message_id.to_string());
+                }
                 _ => self.dirty = true,
             }
         }
@@ -69,7 +81,7 @@ impl Live {
     }
 
     /// rebuild the snapshot for whatever is selected
-    fn refresh(&self, app: &mut App) {
+    fn refresh(&mut self, app: &mut App) {
         let guild = app
             .snapshot
             .guilds
@@ -89,6 +101,13 @@ impl Live {
             &self.connection,
             self.latency_ms,
         );
+        // put back every picture that has already been fetched, so scrolling and
+        // rebuilding the snapshot does not throw the images away
+        for row in &mut app.snapshot.messages {
+            if let Some(path) = self.media.get(&row.id) {
+                row.media = Some(path.clone());
+            }
+        }
     }
 }
 
@@ -120,6 +139,15 @@ pub enum Action {
         channel: String,
         /// which
         message: String,
+    },
+    /// pull an attachment down so it can be drawn
+    FetchAttachment {
+        /// which message it belongs to
+        message_id: String,
+        /// where the cdn has it
+        url: String,
+        /// the name to save it under
+        filename: String,
     },
     /// react to a message
     React {
@@ -323,6 +351,29 @@ pub enum Outcome {
     Login,
 }
 
+/// the picture under the cursor, if it has one that has not been fetched yet
+///
+/// this is what makes images appear without a keypress: moving onto a message with
+/// a picture asks for it once, and the row remembers the answer
+fn wanted_attachment(app: &mut App) -> Action {
+    let Some(message) = app.selected_message() else {
+        return Action::None;
+    };
+    if !message.attachment_is_image || message.media.is_some() {
+        return Action::None;
+    }
+    let Some(url) = message.attachment_url.clone() else {
+        return Action::None;
+    };
+    if app.requested_media.contains(&message.id) {
+        return Action::None;
+    }
+    let message_id = message.id.clone();
+    let filename = message.attachment.clone().unwrap_or_else(|| "attachment".to_owned());
+    app.requested_media.insert(message_id.clone());
+    Action::FetchAttachment { message_id, url, filename }
+}
+
 /// start editing the selected message, if it is yours
 fn edit_selected(app: &mut App) -> Action {
     let Some(message) = app.selected_message() else {
@@ -465,6 +516,11 @@ pub fn run(
         if !event::poll(Duration::from_millis(80))? {
             continue;
         }
+        let wanted = wanted_attachment(app);
+        if let Some(notice) = on_action(app, wanted) {
+            app.notice = Some(notice);
+        }
+
         let Event::Key(key) = event::read()? else { continue };
         let action = handle_key(app, key);
         match action {
@@ -553,6 +609,24 @@ mod tests {
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::Login);
         app.screen = Screen::Login(LoginState::Waiting);
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+    }
+
+    #[test]
+    fn a_picture_is_asked_for_once_and_only_once() {
+        let mut app = main_app();
+        app.message_index = 2;
+        // the mock row already carries a local file; a fresh message does not
+        app.snapshot.messages[2].media = None;
+        let first = wanted_attachment(&mut app);
+        assert!(matches!(first, Action::FetchAttachment { .. }), "got {first:?}");
+        assert_eq!(wanted_attachment(&mut app), Action::None, "it asked twice");
+    }
+
+    #[test]
+    fn a_message_without_a_picture_asks_for_nothing() {
+        let mut app = main_app();
+        app.message_index = 0;
+        assert_eq!(wanted_attachment(&mut app), Action::None);
     }
 
     #[test]

@@ -107,6 +107,9 @@ impl Method {
     }
 }
 
+/// the largest attachment janem will pull into memory: discord's own cap
+const MAX_DOWNLOAD: u64 = 25 * 1024 * 1024;
+
 /// the rest client
 #[derive(Debug)]
 pub struct Rest {
@@ -272,6 +275,44 @@ impl Rest {
     }
 
     /// send a message, optionally as a reply
+    /// fetch an attachment from discord's cdn.
+    ///
+    /// attachments are served from cdn.discordapp.com, not the api base, so this
+    /// takes the url the gateway handed us instead of building a path. the session
+    /// header goes along because signed urls expect it and unsigned ones ignore it.
+    /// anything over 25 mib is refused rather than pulled into memory.
+    pub async fn download(&self, url: &str) -> Result<Vec<u8>, Error> {
+        let response = self
+            .http
+            .get(url)
+            .header(reqwest::header::AUTHORIZATION, &self.token)
+            .send()
+            .await
+            .map_err(|err| Error::Network(err.to_string()))?;
+
+        let status = response.status();
+        if !status.is_success() {
+            return Err(Error::from_http(status.as_u16(), ""));
+        }
+        if let Some(length) = response.content_length() {
+            if length > MAX_DOWNLOAD {
+                return Err(Error::Internal(format!(
+                    "that file is {} mib, janem stops at {} mib",
+                    length / (1024 * 1024),
+                    MAX_DOWNLOAD / (1024 * 1024)
+                )));
+            }
+        }
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|err| Error::Network(err.to_string()))?;
+        if bytes.len() as u64 > MAX_DOWNLOAD {
+            return Err(Error::Internal("that file is larger than janem will keep".into()));
+        }
+        Ok(bytes.to_vec())
+    }
+
     pub async fn send_message(
         &self,
         channel: ChannelId,
@@ -415,3 +456,4 @@ mod tests {
         assert_eq!(Method::Post.as_str(), "POST");
     }
 }
+

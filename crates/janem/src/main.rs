@@ -267,6 +267,25 @@ fn run_tui(theme: Theme, config: Config, mock: bool) -> anyhow::Result<()> {
                     Err(err) => Some(format!("could not react: {}", err.message())),
                 }
             }
+            Action::FetchAttachment { message_id, url, filename } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                let Ok(message_id) = message_id.parse::<u64>() else {
+                    return Some("that message has no id to hang a file on".to_owned());
+                };
+                let command = Command::FetchAttachment {
+                    nonce: nonce(),
+                    message_id: janem_discord::MessageId(message_id),
+                    url,
+                    filename,
+                };
+                match runtime_handle.block_on(sender.send(command)) {
+                    Ok(()) => None,
+                    Err(err) => Some(format!("could not fetch that file: {}", err.message())),
+                }
+            }
             _ => None,
         })?;
 

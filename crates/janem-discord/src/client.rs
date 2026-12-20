@@ -102,6 +102,17 @@ pub enum Command {
         /// the emoji
         emoji: String,
     },
+    /// pull one attachment down to the local cache
+    FetchAttachment {
+        /// correlation id
+        nonce: String,
+        /// the message it belongs to, so the interface can put it in the right row
+        message_id: MessageId,
+        /// where the cdn has it
+        url: String,
+        /// the name to save it under
+        filename: String,
+    },
     /// page backwards through a channel
     FetchHistory {
         /// where
@@ -185,6 +196,20 @@ pub enum ClientEvent {
         channel_id: ChannelId,
         /// which
         message_id: MessageId,
+    },
+    /// an attachment arrived and is on disk
+    AttachmentReady {
+        /// which message it belongs to
+        message_id: MessageId,
+        /// the local path, ready to draw
+        path: String,
+    },
+    /// an attachment could not be fetched
+    AttachmentFailed {
+        /// which message it belongs to
+        message_id: MessageId,
+        /// why, in words a person can read
+        reason: String,
     },
     /// someone is typing
     TypingStarted {
@@ -550,6 +575,51 @@ async fn handle_command(
                 Err(error) => fail(nonce, error).await,
             }
         }
+        Command::FetchAttachment { nonce, message_id, url, filename } => {
+            let Some(store) = store.as_ref() else {
+                fail(nonce, Error::Internal("there is no cache directory to keep files in".into()))
+                    .await;
+                return;
+            };
+            let directory = match store.media_dir() {
+                Ok(directory) => directory,
+                Err(error) => {
+                    fail(nonce, error).await;
+                    return;
+                }
+            };
+            match rest.download(&url).await {
+                Ok(bytes) => {
+                    // the name comes from the message, so it is cleaned before it
+                    // becomes part of a path: no separators, no dots-only names
+                    let safe = safe_filename(&filename);
+                    let path = directory.join(format!("{message_id}-{safe}"));
+                    match std::fs::write(&path, &bytes) {
+                        Ok(()) => {
+                            let _ = events
+                                .send(ClientEvent::AttachmentReady {
+                                    message_id,
+                                    path: path.to_string_lossy().into_owned(),
+                                })
+                                .await;
+                            let _ = events
+                                .send(ClientEvent::CommandOk { nonce, message: None })
+                                .await;
+                        }
+                        Err(error) => {
+                            fail(nonce, Error::Io(error)).await;
+                        }
+                    }
+                }
+                Err(error) => {
+                    let reason = error.message().to_owned();
+                    let _ = events
+                        .send(ClientEvent::AttachmentFailed { message_id, reason })
+                        .await;
+                    fail(nonce, error).await;
+                }
+            }
+        }
         Command::FetchHistory { channel_id, before, limit } => {
             match rest.channel_messages(channel_id, before, limit).await {
                 Ok(mut messages) => {
@@ -694,5 +764,51 @@ mod tests {
     fn an_uninteresting_dispatch_produces_no_event() {
         let cache = CacheView::new(Cache::new());
         assert!(apply_dispatch(&cache, "SOMETHING_NEW", &json!({})).is_none());
+    }
+}
+
+/// a filename that cannot escape the directory it is written into
+fn safe_filename(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|ch| match ch {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0' => '_',
+            other if other.is_control() => '_',
+            other => other,
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches('.').trim();
+    if trimmed.is_empty() {
+        "attachment".to_owned()
+    } else {
+        trimmed.chars().take(120).collect()
+    }
+}
+
+#[cfg(test)]
+mod filename_tests {
+    use super::safe_filename;
+
+    #[test]
+    fn a_name_cannot_escape_the_directory() {
+        for name in ["../../etc/passwd", "a/b\\c.png", "C:\\windows\\system32\\x.png"] {
+            let safe = safe_filename(name);
+            assert!(!safe.contains('/'), "{safe} kept a slash");
+            assert!(!safe.contains('\\'), "{safe} kept a backslash");
+            assert!(!safe.starts_with('.'), "{safe} starts with a dot");
+        }
+        assert_eq!(safe_filename("../../etc/passwd"), "_.._etc_passwd");
+    }
+
+    #[test]
+    fn an_empty_or_dotty_name_still_gets_one() {
+        assert_eq!(safe_filename(""), "attachment");
+        assert_eq!(safe_filename(".."), "attachment");
+        assert_eq!(safe_filename("   "), "attachment");
+    }
+
+    #[test]
+    fn a_normal_name_is_left_alone() {
+        assert_eq!(safe_filename("screenshot 2026.png"), "screenshot 2026.png");
     }
 }

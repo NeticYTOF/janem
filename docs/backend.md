@@ -1,0 +1,115 @@
+# backend contract
+
+This is the whole surface `janem-tui` is allowed to use. If something is not in
+this file, the interface cannot do it, and that is deliberate: adding a feature
+means adding a command or an event here first.
+
+```rust
+let (handle, events) = Client::spawn(config, token)?;
+handle.send(Command::FetchHistory { channel_id, before: None, limit: 50 }).await?;
+while let Ok(event) = events.recv().await { /* render */ }
+```
+
+## lifecycle
+
+`Client::spawn` returns immediately. Nothing has connected yet. The first event
+is always `Connection(ConnectionState::Connecting)`, and the connection state
+machine is:
+
+```
+Connecting -> Ready            first identify accepted
+Connecting -> AuthFailed       close 4004, or a 401 from the first rest call
+Ready      -> Reconnecting     socket dropped, we will retry
+Reconnecting -> Resuming       we still hold a session id and sequence
+Resuming   -> Ready            resumed, replay follows
+Resuming   -> Reconnecting     resume refused, next attempt identifies fresh
+Ready      -> Offline          shutdown, or retries exhausted
+```
+
+The interface draws this state; it never decides it.
+
+## commands
+
+Every command that produces a result carries a `nonce`. The result comes back as
+`CommandOk { nonce, .. }` or `CommandFailed { nonce, error }` with the same
+nonce, in order for that nonce. A command with no result (`Typing`, `Shutdown`)
+has no nonce.
+
+| command | what it does | result |
+| --- | --- | --- |
+| `SendMessage` | post to a channel, optionally as a reply | `MessageSent` with the optimistic id replaced by the real message |
+| `EditMessage` | edit one of your own messages | `MessageUpdated` |
+| `DeleteMessage` | delete one of your own messages | `MessageDeleted` |
+| `AddReaction` / `RemoveReaction` | react with a unicode or custom emoji | `ReactionAdded` / `ReactionRemoved` |
+| `FetchHistory` | page backwards from a message id, or from the top | `HistoryPage` |
+| `FetchMembers` | load or search a guild's member list | `MembersLoaded` |
+| `AckMessage` | mark a channel read up to a message | `ReadStateUpdated` |
+| `Typing` | start a typing indicator, throttled by the backend | none |
+| `Shutdown` | stop every task, flush the store | none |
+
+Sending a message is optimistic. The interface draws the message immediately with
+the nonce as its id, and `MessageSent` carries both the nonce and the real
+message so the row is replaced in place instead of appearing twice. If the send
+fails, `CommandFailed` carries the nonce and the interface marks that row failed
+with a retry action.
+
+## events
+
+Events are the only way state changes reach the interface.
+
+| event | carries | the interface does |
+| --- | --- | --- |
+| `Connection(state)` | one of the states above, plus a reason for `AuthFailed` and `Offline` | redraws the status line, enables or disables the composer |
+| `Ready` | current user, guild list, session id | leaves the login screen, fills the guild rail |
+| `GuildAdded` / `GuildUpdated` / `GuildRemoved` | guild, or just the id | adds, updates or drops a rail item |
+| `ChannelsUpdated(guild)` | the guild's full channel list | rebuilds the channel pane for that guild |
+| `MessageCreated` | channel id, message | appends, or fills a pending row |
+| `MessageUpdated` | channel id, message | replaces that row |
+| `MessageDeleted` | channel id, message id | strikes the row or removes it |
+| `ReactionAdded` / `ReactionRemoved` | channel, message, emoji, user | updates the reaction bar on that row |
+| `TypingStarted` | channel, user, expires at | shows and expires the typing line |
+| `PresenceUpdated` | guild, user, status | recolours a member row |
+| `MembersLoaded` | guild, members, whether it was a search | fills the member pane |
+| `HistoryPage` | channel, messages, whether more exist | prepends and keeps the scroll anchored |
+| `ReadStateUpdated` | channel, last read id, mention count | clears or sets the unread marker |
+| `CommandOk` / `CommandFailed` | nonce, result or typed error | resolves the pending row or shows the failure |
+| `RateLimited` | route label, until | a small warn marker in the status line |
+| `Latency(ms)` | heartbeat round trip | the status line number |
+| `Error` | typed error, fatal flag | toast, or the error screen when fatal |
+
+Events are ordered per channel. Across channels they are ordered by arrival, and
+the interface must not assume anything else.
+
+## snapshots
+
+Anything the interface needs to draw that is not an event comes from the cache
+view:
+
+```rust
+let view = handle.cache();              // cheap clone, read-only
+let guilds = view.guilds();             // in the order discord sent them
+let channels = view.channels(guild_id);
+let messages = view.messages(channel_id, 50);   // newest last
+let members = view.members(guild_id);
+let user = view.user(user_id);
+```
+
+A snapshot is consistent for the duration of one call and may be stale a
+millisecond later; the interface redraws on events, not on polling.
+
+## errors
+
+`Error` has a `class()` returning `Auth`, `Permission`, `RateLimit`, `Network`,
+`Protocol` or `Internal`, and a `message()` that is safe to show. The interface
+switches on the class, never on the text. `Auth` on a rest call means the token
+is dead: the backend emits `Connection(AuthFailed)` and stops trying.
+
+## what the backend guarantees
+
+- no event is emitted for a channel before `Ready`
+- every id in an event can be resolved through the cache view, except ids of
+  things that were deleted in the same batch
+- a command that needs a permission check the client cannot do locally will fail
+  with `Permission` instead of silently doing nothing
+- the store never blocks a command; a slow disk shows up as a late `HistoryPage`,
+  never as a hung send

@@ -223,6 +223,9 @@ impl Cache {
             "PRESENCE_UPDATE" => self.apply_presence(body)?,
             "GUILD_MEMBER_ADD" | "GUILD_MEMBER_UPDATE" => self.apply_member(body)?,
             "GUILD_MEMBER_REMOVE" => self.apply_member_remove(body)?,
+            // the same members arrive this way whether the gateway chunked them or
+            // the rest api paged them, so both go through one door
+            "GUILD_MEMBERS_CHUNK" => self.apply_members(body)?,
             "MESSAGE_ACK" => self.apply_ack(body)?,
             _ => {}
         }
@@ -425,6 +428,30 @@ impl Cache {
         )?;
         if let Some(members) = self.members.get_mut(&guild_id) {
             members.remove(&user_id);
+        }
+        Ok(())
+    }
+
+    /// fold a page of guild members into the cache
+    fn apply_members(&mut self, body: &Value) -> Result<(), Error> {
+        let guild = body
+            .get("guild_id")
+            .and_then(|value| value.as_str())
+            .ok_or_else(|| Error::Protocol("member chunk without a guild".into()))?;
+        let guild = GuildId::parse(guild)?;
+        let members = body
+            .get("members")
+            .and_then(|value| value.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let entry = self.members.entry(guild).or_default();
+        for value in members {
+            if let Ok(member) = serde_json::from_value::<Member>(value) {
+                if let Some(user) = &member.user {
+                    entry.insert(user.id, member.clone());
+                    self.users.insert(user.id, user.clone());
+                }
+            }
         }
         Ok(())
     }

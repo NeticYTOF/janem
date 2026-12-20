@@ -404,6 +404,46 @@ impl Rest {
         .await
     }
 
+    /// one page of a guild's members, starting after `after`
+    ///
+    /// discord pages members by user id, not by an offset, so the cursor is the last
+    /// id of the previous page
+    pub async fn guild_members(
+        &self,
+        guild: GuildId,
+        after: Option<crate::ids::UserId>,
+        limit: u16,
+    ) -> Result<Vec<crate::model::Member>, Error> {
+        let limit = limit.clamp(1, 1000);
+        let mut path = format!("/guilds/{guild}/members?limit={limit}");
+        if let Some(after) = after {
+            path.push_str(&format!("&after={after}"));
+        }
+        self.request(Method::Get, Route::GuildMembers, &path, Some(guild.0), None, None)
+            .await
+    }
+
+    /// members whose name starts with what has been typed
+    pub async fn search_members(
+        &self,
+        guild: GuildId,
+        query: &str,
+        limit: u16,
+    ) -> Result<Vec<crate::model::Member>, Error> {
+        let limit = limit.clamp(1, 1000);
+        let encoded = query.replace(' ', "%20").replace('#', "%23");
+        let path = format!("/guilds/{guild}/members/search?query={encoded}&limit={limit}");
+        self.request(
+            Method::Get,
+            Route::GuildMemberSearch,
+            &path,
+            Some(guild.0),
+            None,
+            None,
+        )
+        .await
+    }
+
     /// every direct message and group dm this account has open
     pub async fn direct_messages(&self) -> Result<Vec<crate::model::Channel>, Error> {
         self.request(

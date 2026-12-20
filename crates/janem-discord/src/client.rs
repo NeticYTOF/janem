@@ -160,6 +160,10 @@ pub enum Command {
         guild_id: GuildId,
         /// search string, when searching rather than listing
         query: Option<String>,
+        /// the last member of the page before this one
+        after: Option<crate::ids::UserId>,
+        /// how many to ask for, 1 to 1000
+        limit: u16,
     },
     /// mark a channel read up to a message
     AckMessage {
@@ -228,6 +232,13 @@ pub enum ClientEvent {
         channel_id: ChannelId,
         /// which
         message_id: MessageId,
+    },
+    /// a page of members arrived and is in the cache
+    MembersFetched {
+        /// which guild
+        guild_id: GuildId,
+        /// how many came back, so the interface can tell whether there are more
+        count: usize,
     },
     /// the direct message list arrived
     DirectMessages {
@@ -760,30 +771,29 @@ async fn handle_command(
                 Err(error) => fail(String::new(), error).await,
             }
         }
-        Command::FetchMembers { guild_id, query } => {
-            let path = match &query {
-                Some(q) => format!("/guilds/{guild_id}/members/search?query={q}&limit=100"),
-                None => format!("/guilds/{guild_id}/members?limit=100"),
+        Command::FetchMembers { guild_id, query, after, limit } => {
+            let result = match &query {
+                Some(q) => rest.search_members(guild_id, q, limit).await,
+                None => rest.guild_members(guild_id, after, limit).await,
             };
-            let result: Result<Vec<Value>, Error> = rest
-                .request(
-                    crate::rest::Method::Get,
-                    crate::rest::Route::GuildMembers,
-                    &path,
-                    Some(guild_id.0),
-                    None,
-                    None,
-                )
-                .await;
             match result {
                 Ok(members) => {
-                    for raw in members {
+                    let count = members.len();
+                    {
                         let writer = cache.writer();
                         let mut guard = writer.write().expect("cache lock poisoned");
-                        let mut body = raw.clone();
-                        body["guild_id"] = Value::String(guild_id.to_string());
-                        let _ = guard.apply("GUILD_MEMBER_ADD", &body);
+                        let body = serde_json::json!({
+                            "guild_id": guild_id.to_string(),
+                            "members": members
+                                .iter()
+                                .map(|member| serde_json::to_value(member).unwrap_or(Value::Null))
+                                .collect::<Vec<_>>(),
+                        });
+                        let _ = guard.apply("GUILD_MEMBERS_CHUNK", &body);
                     }
+                    let _ = events
+                        .send(ClientEvent::MembersFetched { guild_id, count })
+                        .await;
                     let _ = events
                         .send(ClientEvent::CommandOk { nonce: String::new(), message: None })
                         .await;

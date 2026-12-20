@@ -474,6 +474,25 @@ fn run_tui(theme: Theme, config: Config, mock: bool) -> anyhow::Result<()> {
                 let _ = runtime_handle.block_on(sender.send(command));
                 None
             }
+            Action::FetchMembers { guild, after } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                let Ok(guild_id) = guild.parse::<u64>() else {
+                    return None;
+                };
+                let command = Command::FetchMembers {
+                    guild_id: janem_discord::GuildId(guild_id),
+                    query: None,
+                    after: after.and_then(|id| id.parse::<u64>().ok()).map(janem_discord::ids::UserId),
+                    limit: 100,
+                };
+                match runtime_handle.block_on(sender.send(command)) {
+                    Ok(()) => None,
+                    Err(err) => Some(format!("could not load members: {}", err.message())),
+                }
+            }
             _ => None,
         })?;
 
@@ -634,7 +653,12 @@ async fn probe(token: Option<String>, config: Config, seconds: u64) -> anyhow::R
                     println!("first guild: {} with {} channels", guild.name, channels);
                     let _ = client
                         .handle
-                        .send(Command::FetchMembers { guild_id: guild.id, query: None })
+                        .send(Command::FetchMembers {
+                            guild_id: guild.id,
+                            query: None,
+                            after: None,
+                            limit: 100,
+                        })
                         .await;
                 }
             }

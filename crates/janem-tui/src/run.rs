@@ -90,6 +90,10 @@ impl Live {
                     overlay.query = query;
                     app.overlay = Some(overlay);
                 }
+                janem_discord::ClientEvent::MembersFetched { guild_id, count } => {
+                    let _ = (guild_id, count);
+                    self.dirty = true;
+                }
                 janem_discord::ClientEvent::DirectMessages { channels } => {
                     self.dms = channels.into_iter().map(|channel| *channel).collect();
                     self.dirty = true;
@@ -196,6 +200,13 @@ pub enum Action {
         channel: String,
         /// which
         message: String,
+    },
+    /// ask for the next page of members
+    FetchMembers {
+        /// which server
+        guild: String,
+        /// the last member of the page before this one
+        after: Option<String>,
     },
     /// search the channel for what has been typed
     Search {
@@ -494,6 +505,14 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
         KeyCode::Char('/') => {
             app.open_overlay(OverlayKind::Search);
             Action::None
+        }
+        KeyCode::Char('n') if app.focus == Pane::Members => {
+            let guild = app.snapshot.guilds.get(app.guild_index).map(|row| row.id.clone());
+            let after = app.snapshot.members.last().map(|member| member.id.clone());
+            match guild {
+                Some(guild) if guild != "dm" => Action::FetchMembers { guild, after },
+                _ => Action::None,
+            }
         }
         KeyCode::Char('o') => open_selected(app),
         KeyCode::Char('t') => open_thread(app),
@@ -1257,6 +1276,21 @@ mod tests {
         assert!(split_attach("attached the log").is_none());
         assert!(split_attach("/attach").is_none());
         assert!(split_attach("/attach   ").is_none());
+    }
+
+    #[test]
+    fn n_in_the_member_list_asks_for_the_next_page() {
+        let mut app = main_app();
+        app.focus = Pane::Members;
+        // the mock rail starts with the dms row, which has no members
+        app.guild_index = 1;
+        match handle_key(&mut app, key(KeyCode::Char('n'))) {
+            Action::FetchMembers { guild, after } => {
+                assert_eq!(guild, app.snapshot.guilds[1].id);
+                assert_eq!(after, app.snapshot.members.last().map(|member| member.id.clone()));
+            }
+            other => panic!("expected a member page, got {other:?}"),
+        }
     }
 
     #[test]

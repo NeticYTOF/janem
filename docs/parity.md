@@ -64,8 +64,8 @@ that is his call, but the file says so instead of implying it away.
 | pinned messages | partial (shift+p lists them and jumps to one; pinning is not wired) (account route) |
 | threads, readable | partial (t opens the thread under a message, read only) (account route) |
 | threads, create and reply | not started (account route) |
-| mention autocomplete | not started (account route) |
-| channel and emoji autocomplete in the composer | not started (account route) |
+| mention autocomplete | done (type @, arrows pick, tab or enter takes the name) (account route) |
+| channel and emoji autocomplete in the composer | partial (channels work like mentions; emoji is not wired) (account route) |
 | emoji picker | not started (account route) |
 | gif picker | not started (account route) |
 | attachments: show inline | partial - an image under the message, half blocks, sized to the pane (account route) |

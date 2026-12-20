@@ -281,14 +281,39 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
     if app.editing {
         return match key.code {
             KeyCode::Esc => {
+                // esc closes the suggestions first, and only then leaves the composer
+                if app.autocomplete.take().is_some() {
+                    return Action::None;
+                }
                 // leaving the composer also drops a reply or an edit it was holding
                 app.reply_to = None;
                 app.cancel_edit();
                 app.editing = false;
                 Action::None
             }
+            KeyCode::Up if app.autocomplete.is_some() => {
+                if let Some(autocomplete) = &mut app.autocomplete {
+                    autocomplete.move_selection(-1);
+                }
+                Action::None
+            }
+            KeyCode::Down if app.autocomplete.is_some() => {
+                if let Some(autocomplete) = &mut app.autocomplete {
+                    autocomplete.move_selection(1);
+                }
+                Action::None
+            }
+            KeyCode::Tab if app.autocomplete.is_some() => {
+                accept_autocomplete(app);
+                Action::None
+            }
+            KeyCode::Enter if app.autocomplete.is_some() => {
+                accept_autocomplete(app);
+                Action::None
+            }
             KeyCode::Enter => {
                 let text = std::mem::take(&mut app.composer);
+                app.autocomplete = None;
                 app.editing = false;
                 if text.trim().is_empty() {
                     app.cancel_edit();
@@ -307,10 +332,12 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
             }
             KeyCode::Backspace => {
                 app.composer.pop();
+                suggest(app);
                 Action::None
             }
             KeyCode::Char(ch) if !ctrl => {
                 app.composer.push(ch);
+                suggest(app);
                 Action::None
             }
             _ => Action::None,
@@ -402,6 +429,96 @@ pub enum Outcome {
     Quit,
     /// the person asked to sign in, so the caller owns the terminal again
     Login,
+}
+
+/// work out what the composer should be suggesting, from what has been typed
+///
+/// the token is whatever follows the last `@`, `#` or `:` with no space in between,
+/// which is how discord's own composer decides too
+pub fn suggest(app: &mut App) {
+    let text = &app.composer;
+    let start = text
+        .char_indices()
+        .rev()
+        .find(|(_, ch)| ch.is_whitespace())
+        .map(|(index, ch)| index + ch.len_utf8())
+        .unwrap_or(0);
+    let token = &text[start..];
+
+    let mut trigger = None;
+    let mut query = String::new();
+    for candidate in ['@', '#', ':'] {
+        if let Some(rest) = token.strip_prefix(candidate) {
+            trigger = Some(candidate);
+            query = rest.to_owned();
+            break;
+        }
+    }
+
+    let Some(trigger) = trigger else {
+        app.autocomplete = None;
+        return;
+    };
+    if query.contains(':') && trigger == ':' {
+        app.autocomplete = None;
+        return;
+    }
+
+    let needle = query.to_lowercase();
+    let mut items: Vec<(String, String)> = Vec::new();
+    match trigger {
+        '@' => {
+            for member in &app.snapshot.members {
+                if member.name.to_lowercase().starts_with(&needle) {
+                    items.push((member.name.clone(), format!("@{} ", member.name)));
+                }
+                if items.len() >= 8 {
+                    break;
+                }
+            }
+        }
+        '#' => {
+            for channel in &app.snapshot.channels {
+                if channel.is_category {
+                    continue;
+                }
+                if channel.name.to_lowercase().starts_with(&needle) {
+                    items.push((channel.name.clone(), format!("#{} ", channel.name)));
+                }
+                if items.len() >= 8 {
+                    break;
+                }
+            }
+        }
+        _ => {}
+    }
+
+    if items.is_empty() {
+        app.autocomplete = None;
+        return;
+    }
+    app.autocomplete = Some(crate::app::Autocomplete {
+        trigger,
+        query,
+        start,
+        items,
+        selected: 0,
+    });
+}
+
+/// put the highlighted suggestion into the message
+fn accept_autocomplete(app: &mut App) -> bool {
+    let Some(autocomplete) = app.autocomplete.take() else {
+        return false;
+    };
+    let Some((_, insert)) = autocomplete.picked() else {
+        return false;
+    };
+    let insert = insert.clone();
+    let start = autocomplete.start;
+    app.composer.truncate(start);
+    app.composer.push_str(&insert);
+    true
 }
 
 /// ask for the direct message list the first time the client draws
@@ -710,6 +827,56 @@ mod tests {
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::Login);
         app.screen = Screen::Login(LoginState::Waiting);
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+    }
+
+    #[test]
+    fn typing_at_someone_suggests_members_and_tab_takes_one() {
+        let mut app = main_app();
+        app.editing = true;
+        for ch in "hi @ag".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        let autocomplete = app.autocomplete.as_ref().expect("no suggestions");
+        assert_eq!(autocomplete.trigger, '@');
+        assert_eq!(autocomplete.items[0].0, "agneya");
+        assert_eq!(handle_key(&mut app, key(KeyCode::Tab)), Action::None);
+        assert_eq!(app.composer, "hi @agneya ");
+        assert!(app.autocomplete.is_none(), "the box stayed open after a pick");
+    }
+
+    #[test]
+    fn enter_takes_a_suggestion_instead_of_sending() {
+        let mut app = main_app();
+        app.editing = true;
+        for ch in "#sh".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert!(app.autocomplete.is_some(), "no suggestions for a channel");
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(app.composer, "#showcase ");
+    }
+
+    #[test]
+    fn esc_dismisses_the_suggestions_without_losing_the_message() {
+        let mut app = main_app();
+        app.editing = true;
+        for ch in "@ag".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Esc)), Action::None);
+        assert!(app.autocomplete.is_none());
+        assert_eq!(app.composer, "@ag");
+        assert!(app.editing, "esc should not leave the composer");
+    }
+
+    #[test]
+    fn plain_words_suggest_nothing() {
+        let mut app = main_app();
+        app.editing = true;
+        for ch in "hello there".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert!(app.autocomplete.is_none());
     }
 
     #[test]

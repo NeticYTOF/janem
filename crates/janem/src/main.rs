@@ -43,6 +43,10 @@ struct Cli {
     #[arg(long, global = true)]
     overlay: Option<String>,
 
+    /// put this text in the composer before drawing, for checking the suggestions
+    #[arg(long, global = true)]
+    composer: Option<String>,
+
     #[command(subcommand)]
     command: Option<Cmd>,
 }
@@ -97,6 +101,11 @@ fn main() -> anyhow::Result<()> {
             });
         } else {
             app.enter_main();
+        }
+        if let Some(text) = &cli.composer {
+            app.composer = text.clone();
+            app.editing = true;
+            janem_tui::suggest(&mut app);
         }
         if let Some(kind) = &cli.overlay {
             app.open_overlay(overlay_kind(kind));

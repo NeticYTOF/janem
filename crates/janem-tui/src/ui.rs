@@ -243,6 +243,7 @@ fn draw_conversation(frame: &mut Frame, app: &App, area: Rect) {
     draw_messages(frame, app, rows[1]);
     draw_typing(frame, app, rows[2]);
     draw_composer(frame, app, rows[3]);
+    draw_autocomplete(frame, app, rows[1]);
 }
 
 fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
@@ -446,6 +447,71 @@ fn message_lines<'a>(
         );
     }
     lines
+}
+
+/// the suggestion box, drawn over the bottom of the conversation so it never
+/// pushes the layout around
+fn draw_autocomplete(frame: &mut Frame, app: &App, area: Rect) {
+    let Some(autocomplete) = &app.autocomplete else {
+        return;
+    };
+    let theme = &app.theme;
+    let rows = autocomplete.items.len() as u16 + 2;
+    let width = autocomplete
+        .items
+        .iter()
+        .map(|(label, _)| label.chars().count() as u16 + 6)
+        .max()
+        .unwrap_or(20)
+        .clamp(20, 44)
+        .min(area.width.saturating_sub(4));
+    if area.height < rows + 4 || width < 10 {
+        return;
+    }
+    let popup = Rect {
+        x: area.x + 11,
+        y: area.y + area.height.saturating_sub(rows + 3),
+        width,
+        height: rows,
+    };
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(theme.color(Token::BorderFocus)))
+        .style(Style::default().bg(theme.color(Token::SurfaceAlt)))
+        .title(Span::styled(
+            format!(" {}{} ", autocomplete.trigger, autocomplete.query),
+            theme.dim(Token::Muted),
+        ));
+    let inner = block.inner(popup);
+    frame.render_widget(block, popup);
+
+    let lines: Vec<Line> = autocomplete
+        .items
+        .iter()
+        .enumerate()
+        .map(|(index, (label, _))| {
+            let chosen = index == autocomplete.selected;
+            let style = if chosen {
+                Style::default()
+                    .bg(theme.color(Token::Accent))
+                    .fg(theme.color(Token::Bg))
+            } else {
+                theme.style(Token::Text)
+            };
+            // pad to the full width so the message behind never shows through the box
+            let text = format!(
+                " {}{}",
+                if chosen { ">" } else { " " },
+                fit(label, inner.width as usize - 2)
+            );
+            let padded = format!("{text:<width$}", width = inner.width as usize);
+            Line::from(Span::styled(padded, style))
+        })
+        .collect();
+    frame.render_widget(
+        Paragraph::new(lines).style(Style::default().bg(theme.color(Token::SurfaceAlt))),
+        inner,
+    );
 }
 
 fn draw_composer(frame: &mut Frame, app: &App, area: Rect) {

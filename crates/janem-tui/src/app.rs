@@ -117,6 +117,37 @@ pub struct MessageRow {
     pub thread_id: Option<String>,
 }
 
+/// what the composer is suggesting as you type
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Autocomplete {
+    /// the character the token starts with: `@`, `#` or `:`
+    pub trigger: char,
+    /// what has been typed after it
+    pub query: String,
+    /// the byte the token starts at, so accepting replaces exactly the token
+    pub start: usize,
+    /// what can be inserted, as (what is shown, what goes in the message)
+    pub items: Vec<(String, String)>,
+    /// the highlighted row
+    pub selected: usize,
+}
+
+impl Autocomplete {
+    /// the row that would be inserted if enter were pressed
+    pub fn picked(&self) -> Option<&(String, String)> {
+        self.items.get(self.selected)
+    }
+
+    /// move the highlight, clamped
+    pub fn move_selection(&mut self, delta: isize) {
+        if self.items.is_empty() {
+            return;
+        }
+        let last = self.items.len() as isize - 1;
+        self.selected = (self.selected as isize + delta).clamp(0, last) as usize;
+    }
+}
+
 /// one row in the member list
 #[derive(Debug, Clone)]
 pub struct MemberRow {
@@ -328,6 +359,8 @@ pub struct App {
     pub thread_open: Option<(String, String)>,
     /// has the direct message list been asked for yet
     pub dm_requested: bool,
+    /// what the composer is suggesting, when it is suggesting anything
+    pub autocomplete: Option<Autocomplete>,
 }
 
 impl App {
@@ -352,6 +385,7 @@ impl App {
             requested_media: std::collections::HashSet::new(),
             thread_open: None,
             dm_requested: false,
+            autocomplete: None,
         }
     }
 

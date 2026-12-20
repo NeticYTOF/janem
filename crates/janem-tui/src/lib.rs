@@ -15,8 +15,8 @@ pub mod run;
 pub mod theme;
 pub mod ui;
 
-pub use app::{App, Connection, LoginState, Overlay, OverlayKind, Pane, Screen, Snapshot};
-pub use run::{Action, Live, Outcome, handle_key, run};
+pub use app::{App, Autocomplete, Connection, LoginState, Overlay, OverlayKind, Pane, Screen, Snapshot};
+pub use run::{Action, Live, Outcome, handle_key, run, suggest};
 pub use theme::{Theme, Token};
 
 /// render one frame into an offscreen buffer and return it as text.

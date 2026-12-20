@@ -495,7 +495,7 @@ pub fn mock_snapshot() -> Snapshot {
             initials: "AG".into(),
             author_hue: 3,
             time: "9:41 pm".into(),
-            body: "the homelab box is back up, **finally**, moved to the other switch. `uptime` agrees".into(),
+            body: "the homelab box is back up, **finally**, moved to the other switch. `uptime` agrees, see https://example.com/uptime".into(),
             edited: false,
             mentions_me: false,
             pending: false,

@@ -171,6 +171,11 @@ pub enum Action {
         /// which
         message: String,
     },
+    /// open a link in the browser
+    OpenUrl {
+        /// where
+        url: String,
+    },
     /// mark a channel read up to this message
     Ack {
         /// where
@@ -408,6 +413,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
         KeyCode::Char('P') => Action::FetchPins {
             channel: app.selected_channel().map(|c| c.id.clone()).unwrap_or_default(),
         },
+        KeyCode::Char('o') => open_selected(app),
         KeyCode::Char('t') => open_thread(app),
         KeyCode::Char('e') => edit_selected(app),
         KeyCode::Char('d') => delete_selected(app),
@@ -597,6 +603,26 @@ fn wanted_attachment(app: &mut App) -> Action {
     Action::FetchAttachment { message_id, url, filename }
 }
 
+/// open whatever the selected message holds: its picture, or its first link
+///
+/// the message says "o opens it" when a picture cannot be drawn, so o has to mean
+/// that, and a link is the same promise in words
+fn open_selected(app: &mut App) -> Action {
+    let Some(message) = app.selected_message() else {
+        return Action::None;
+    };
+    if let Some(path) = message.media.clone() {
+        return Action::OpenUrl { url: path };
+    }
+    match crate::markdown::links(&message.body).into_iter().next() {
+        Some(url) => Action::OpenUrl { url },
+        None => {
+            app.notice = Some("nothing on that message to open".to_owned());
+            Action::None
+        }
+    }
+}
+
 /// open the thread hanging off the selected message, if it has one
 fn open_thread(app: &mut App) -> Action {
     let Some(message) = app.selected_message() else {
@@ -683,6 +709,7 @@ fn pick_message_action(app: &mut App, picked: Option<&crate::app::OverlayItem>) 
             Action::None
         }
         "open thread" => open_thread(app),
+        "open link" => open_selected(app),
         "edit" => edit_selected(app),
         "delete" => delete_selected(app),
         other => {
@@ -973,6 +1000,28 @@ mod tests {
             handle_key(&mut app, key(KeyCode::Char(ch)));
         }
         assert!(app.autocomplete.is_none(), "it suggested something for a time");
+    }
+
+    #[test]
+    fn o_opens_the_first_link_on_a_message() {
+        let mut app = main_app();
+        app.message_index = 0;
+        app.snapshot.messages[0].media = None;
+        app.snapshot.messages[0].body = "the docs are at https://example.com/docs.".into();
+        match handle_key(&mut app, key(KeyCode::Char('o'))) {
+            Action::OpenUrl { url } => assert_eq!(url, "https://example.com/docs"),
+            other => panic!("expected a url, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn o_on_a_message_with_nothing_to_open_says_so() {
+        let mut app = main_app();
+        app.message_index = 1;
+        app.snapshot.messages[1].media = None;
+        app.snapshot.messages[1].body = "just words".into();
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('o'))), Action::None);
+        assert!(app.notice.is_some());
     }
 
     #[test]

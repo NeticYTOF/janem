@@ -367,6 +367,23 @@ fn run_tui(theme: Theme, config: Config, mock: bool) -> anyhow::Result<()> {
                 let _ = runtime_handle.block_on(sender.send(command));
                 None
             }
+            Action::OpenUrl { url } => {
+                // the same shell call a terminal would make; a failure is worth
+                // saying out loud because the person pressed a key and nothing happened
+                let opened = if cfg!(windows) {
+                    std::process::Command::new("cmd")
+                        .args(["/C", "start", "", &url])
+                        .spawn()
+                } else if cfg!(target_os = "macos") {
+                    std::process::Command::new("open").arg(&url).spawn()
+                } else {
+                    std::process::Command::new("xdg-open").arg(&url).spawn()
+                };
+                match opened {
+                    Ok(_) => None,
+                    Err(err) => Some(format!("could not open that: {err}")),
+                }
+            }
             _ => None,
         })?;
 

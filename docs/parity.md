@@ -74,7 +74,7 @@ that is his call, but the file says so instead of implying it away.
 | rich embeds, stickers, polls | not started (account route) |
 | markdown subset: bold, italic, underline, strike, code, quotes, lists, headings | done (parsed into styled runs, tested) (account route) |
 | code blocks with syntax highlighting | partial (blocks keep their spacing and get a bar; no syntax colours) (account route) |
-| link detection and opening | not started (account route) |
+| link detection and opening | done (links are found, drawn underlined, and o opens the first one) (account route) |
 | translation | not started (account route) |
 | bot and slash commands in the composer | not started (account route) |
 | typing indicators | partial (backend and ui, mock only) (account route) |

@@ -27,15 +27,22 @@ pub struct Flags {
     pub strike: bool,
     /// `` `code` ``
     pub code: bool,
+    /// a url, which is underlined and coloured as a link
+    pub link: bool,
 }
 
 impl Flags {
     fn style(self, theme: &Theme) -> Style {
         let mut style = if self.code {
             theme.style(Token::Code)
+        } else if self.link {
+            theme.style(Token::Info)
         } else {
             theme.style(Token::Text)
         };
+        if self.link {
+            style = style.add_modifier(Modifier::UNDERLINED);
+        }
         if self.bold {
             style = style.add_modifier(Modifier::BOLD);
         }
@@ -135,7 +142,73 @@ pub fn inline(text: &str) -> Vec<Run> {
     if runs.is_empty() {
         runs.push(Run { text: String::new(), flags });
     }
-    runs
+    split_links(runs)
+}
+
+/// pull urls out of the runs so they can be drawn as links
+fn split_links(runs: Vec<Run>) -> Vec<Run> {
+    let mut out = Vec::new();
+    for run in runs {
+        if run.flags.code || run.flags.link {
+            out.push(run);
+            continue;
+        }
+        let mut rest = run.text.as_str();
+        while let Some(start) = find_url(rest) {
+            if start > 0 {
+                out.push(Run { text: rest[..start].to_owned(), flags: run.flags });
+            }
+            let tail = &rest[start..];
+            let end = url_end(tail);
+            out.push(Run { text: tail[..end].to_owned(), flags: Flags { link: true, ..run.flags } });
+            rest = &tail[end..];
+        }
+        if !rest.is_empty() {
+            out.push(Run { text: rest.to_owned(), flags: run.flags });
+        }
+    }
+    out
+}
+
+/// where the first url in a string starts
+fn find_url(text: &str) -> Option<usize> {
+    for prefix in ["https://", "http://"] {
+        if let Some(index) = text.find(prefix) {
+            return Some(index);
+        }
+    }
+    None
+}
+
+/// how far a url runs, stopping at whitespace and dropping trailing punctuation
+fn url_end(text: &str) -> usize {
+    let mut end = text
+        .find(|ch: char| ch.is_whitespace())
+        .unwrap_or(text.len());
+    while end > 0 {
+        let last = text[..end].chars().next_back().unwrap_or(' ');
+        if matches!(last, '.' | ',' | ')' | ']' | ';' | ':' | '!' | '?') {
+            end -= last.len_utf8();
+        } else {
+            break;
+        }
+    }
+    end.max(1)
+}
+
+/// every url in a message, in the order they appear
+pub fn links(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for line in text.lines() {
+        let mut rest = line;
+        while let Some(start) = find_url(rest) {
+            let tail = &rest[start..];
+            let end = url_end(tail);
+            found.push(tail[..end].to_owned());
+            rest = &tail[end..];
+        }
+    }
+    found
 }
 
 /// break a message into blocks, one per line, with fenced code kept whole
@@ -316,6 +389,31 @@ mod tests {
         assert!(out.iter().all(|line| {
             line.spans.iter().map(|span| span.content.chars().count()).sum::<usize>() <= 20
         }));
+    }
+
+    #[test]
+    fn a_url_is_found_and_kept_whole() {
+        let found = links("see https://example.com/a?b=c and also http://x.test");
+        assert_eq!(found, vec!["https://example.com/a?b=c", "http://x.test"]);
+    }
+
+    #[test]
+    fn trailing_punctuation_is_not_part_of_the_link() {
+        assert_eq!(links("read https://example.com/page."), vec!["https://example.com/page"]);
+        assert_eq!(links("(https://example.com)"), vec!["https://example.com"]);
+    }
+
+    #[test]
+    fn a_link_is_drawn_as_one() {
+        let runs = inline("go to https://example.com now");
+        let link = runs.iter().find(|run| run.flags.link).expect("no link run");
+        assert_eq!(link.text, "https://example.com");
+    }
+
+    #[test]
+    fn a_url_inside_code_is_not_a_link() {
+        let runs = inline("`curl https://example.com`");
+        assert!(runs.iter().all(|run| !run.flags.link), "code became a link");
     }
 
     #[test]

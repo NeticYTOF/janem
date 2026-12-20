@@ -1,0 +1,566 @@
+//! The cache: every piece of discord state janem keeps, folded from gateway events.
+//!
+//! There is one writer (the client task) and many readers (the interface, through
+//! [`CacheView`]). Writes take the write lock for the duration of one event and
+//! never hold it across an await, so a slow draw can never stall the socket.
+//!
+//! Everything here is a cache, not a source of truth: a missing field means no
+//! event has brought it yet, and the interface draws a loading state instead of
+//! inventing a value.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, RwLock};
+
+use serde_json::Value;
+
+use crate::error::Error;
+use crate::ids::{ChannelId, GuildId, MessageId, UserId};
+use crate::model::{Channel, Guild, Member, Message, ReadState, User};
+
+/// how many messages one channel keeps in memory before the oldest are dropped
+pub const MESSAGES_PER_CHANNEL: usize = 200;
+
+/// a guild as the interface needs it: a rail entry with its counts
+#[derive(Debug, Clone)]
+pub struct GuildSummary {
+    /// guild id
+    pub id: GuildId,
+    /// name
+    pub name: String,
+    /// icon hash, when it has one
+    pub icon: Option<String>,
+    /// channels with something unread
+    pub unread_channels: u32,
+    /// mentions across the guild
+    pub mentions: u32,
+}
+
+/// one member currently typing
+#[derive(Debug, Clone)]
+pub struct TypingEntry {
+    /// who
+    pub user: UserId,
+    /// their name at the time, so the interface does not have to look it up
+    pub name: String,
+}
+
+/// everything the backend remembers about discord
+#[derive(Debug, Default)]
+pub struct Cache {
+    me: Option<User>,
+    guilds: Vec<Guild>,
+    channels: HashMap<ChannelId, Channel>,
+    messages: HashMap<ChannelId, VecDeque<Message>>,
+    users: HashMap<UserId, User>,
+    members: HashMap<GuildId, HashMap<UserId, Member>>,
+    presences: HashMap<(GuildId, UserId), String>,
+    read_state: HashMap<ChannelId, ReadState>,
+    typing: HashMap<ChannelId, Vec<TypingEntry>>,
+    max_messages: usize,
+}
+
+impl Cache {
+    /// an empty cache with the default message cap
+    pub fn new() -> Self {
+        Self { max_messages: MESSAGES_PER_CHANNEL, ..Self::default() }
+    }
+
+    /// the account we are signed in as
+    pub fn me(&self) -> Option<&User> {
+        self.me.as_ref()
+    }
+
+    /// guilds in the order discord sent them
+    pub fn guilds(&self) -> &[Guild] {
+        &self.guilds
+    }
+
+    /// one guild
+    pub fn guild(&self, id: GuildId) -> Option<&Guild> {
+        self.guilds.iter().find(|g| g.id == id)
+    }
+
+    /// a guild's channels, by position
+    pub fn channels(&self, guild: GuildId) -> Vec<&Channel> {
+        let mut list: Vec<&Channel> = self
+            .channels
+            .values()
+            .filter(|c| c.guild_id == Some(guild))
+            .collect();
+        list.sort_by_key(|c| (c.position.unwrap_or(0), c.id.0));
+        list
+    }
+
+    /// one channel
+    pub fn channel(&self, id: ChannelId) -> Option<&Channel> {
+        self.channels.get(&id)
+    }
+
+    /// the newest messages in a channel, oldest first
+    pub fn messages(&self, channel: ChannelId, limit: usize) -> Vec<Message> {
+        match self.messages.get(&channel) {
+            Some(list) => list.iter().rev().take(limit).rev().cloned().collect(),
+            None => Vec::new(),
+        }
+    }
+
+    /// one message, if it is cached
+    pub fn message(&self, channel: ChannelId, id: MessageId) -> Option<&Message> {
+        self.messages.get(&channel)?.iter().find(|m| m.id == id)
+    }
+
+    /// a user
+    pub fn user(&self, id: UserId) -> Option<&User> {
+        self.users.get(&id)
+    }
+
+    /// a guild member
+    pub fn member(&self, guild: GuildId, user: UserId) -> Option<&Member> {
+        self.members.get(&guild)?.get(&user)
+    }
+
+    /// a guild's members, sorted by display name
+    pub fn members(&self, guild: GuildId) -> Vec<&Member> {
+        let mut list: Vec<&Member> = self
+            .members
+            .get(&guild)
+            .map(|m| m.values().collect())
+            .unwrap_or_default();
+        list.sort_by(|a, b| {
+            let name = |m: &&Member| {
+                m.nick
+                    .clone()
+                    .or_else(|| m.user.as_ref().map(|u| u.display_name().to_owned()))
+                    .unwrap_or_default()
+                    .to_lowercase()
+            };
+            name(a).cmp(&name(b))
+        });
+        list
+    }
+
+    /// a member's presence string: online, idle, dnd, offline
+    pub fn presence(&self, guild: GuildId, user: UserId) -> &'static str {
+        match self.presences.get(&(guild, user)).map(String::as_str) {
+            Some("online") => "online",
+            Some("idle") => "idle",
+            Some("dnd") => "dnd",
+            _ => "offline",
+        }
+    }
+
+    /// how far a channel has been read
+    pub fn read_state(&self, channel: ChannelId) -> Option<&ReadState> {
+        self.read_state.get(&channel)
+    }
+
+    /// who is typing in a channel right now
+    pub fn typing(&self, channel: ChannelId) -> &[TypingEntry] {
+        self.typing.get(&channel).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    /// does this channel have anything newer than its read marker
+    pub fn is_unread(&self, channel: ChannelId) -> bool {
+        let last = self.channels.get(&channel).and_then(|c| c.last_message_id);
+        let read = self.read_state.get(&channel).and_then(|r| r.last_message_id);
+        match (last, read) {
+            (Some(last), Some(read)) => last > read,
+            (Some(_), None) => true,
+            _ => false,
+        }
+    }
+
+    /// unread and mention counts for one guild
+    pub fn guild_summary(&self, guild: GuildId) -> GuildSummary {
+        let entry = self.guild(guild);
+        let mut unread_channels = 0;
+        let mut mentions = 0;
+        for channel in self.channels.values().filter(|c| c.guild_id == Some(guild)) {
+            if self.is_unread(channel.id) {
+                unread_channels += 1;
+            }
+            mentions += self
+                .read_state
+                .get(&channel.id)
+                .map(|r| r.mention_count)
+                .unwrap_or(0);
+        }
+        GuildSummary {
+            id: guild,
+            name: entry.map(|g| g.name.clone()).unwrap_or_default(),
+            icon: entry.and_then(|g| g.icon.clone()),
+            unread_channels,
+            mentions,
+        }
+    }
+
+    /// fold one dispatch event into the cache. unknown events are ignored on
+    /// purpose: a new discord event must never break the client.
+    pub fn apply(&mut self, name: &str, body: &Value) -> Result<(), Error> {
+        match name {
+            "READY" => self.apply_ready(body)?,
+            "GUILD_CREATE" | "GUILD_UPDATE" => self.apply_guild(body)?,
+            "GUILD_DELETE" => {
+                if let Some(id) = body.get("id").and_then(|v| v.as_str()) {
+                    let id = GuildId::parse(id)?;
+                    self.guilds.retain(|g| g.id != id);
+                    self.channels.retain(|_, c| c.guild_id != Some(id));
+                    self.members.remove(&id);
+                }
+            }
+            "CHANNEL_CREATE" | "CHANNEL_UPDATE" => self.apply_channel(body)?,
+            "CHANNEL_DELETE" => {
+                if let Some(id) = body.get("id").and_then(|v| v.as_str()) {
+                    let id = ChannelId::parse(id)?;
+                    self.channels.remove(&id);
+                    self.messages.remove(&id);
+                }
+            }
+            "MESSAGE_CREATE" => self.apply_message_create(body)?,
+            "MESSAGE_UPDATE" => self.apply_message_update(body)?,
+            "MESSAGE_DELETE" => self.apply_message_delete(body)?,
+            "TYPING_START" => self.apply_typing(body)?,
+            "PRESENCE_UPDATE" => self.apply_presence(body)?,
+            "GUILD_MEMBER_ADD" | "GUILD_MEMBER_UPDATE" => self.apply_member(body)?,
+            "GUILD_MEMBER_REMOVE" => self.apply_member_remove(body)?,
+            "MESSAGE_ACK" => self.apply_ack(body)?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn remember_user(&mut self, user: &User) {
+        self.users.insert(user.id, user.clone());
+    }
+
+    fn apply_ready(&mut self, body: &Value) -> Result<(), Error> {
+        let user: User = serde_json::from_value(body.get("user").cloned().unwrap_or(Value::Null))
+            .map_err(|e| Error::Protocol(format!("ready.user: {e}")))?;
+        self.remember_user(&user);
+        self.me = Some(user);
+
+        if let Some(guilds) = body.get("guilds").and_then(|v| v.as_array()) {
+            for raw in guilds {
+                let guild: Guild = serde_json::from_value(raw.clone())
+                    .map_err(|e| Error::Protocol(format!("ready.guild: {e}")))?;
+                self.ingest_guild(guild);
+            }
+        }
+        if let Some(states) = body.get("read_state").and_then(|v| v.as_array()) {
+            for raw in states {
+                if let Ok(state) = serde_json::from_value::<ReadState>(raw.clone()) {
+                    self.read_state.insert(state.id, state);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn ingest_guild(&mut self, guild: Guild) {
+        for channel in &guild.channels {
+            self.channels.insert(channel.id, channel.clone());
+        }
+        if let Some(members) = &guild.members {
+            let entry = self.members.entry(guild.id).or_default();
+            for member in members {
+                if let Some(user) = &member.user {
+                    self.users.insert(user.id, user.clone());
+                }
+                if let Some(id) = member.user.as_ref().map(|u| u.id) {
+                    entry.insert(id, member.clone());
+                }
+            }
+        }
+        if let Some(presences) = &guild.presences {
+            for presence in presences {
+                self.presences
+                    .insert((guild.id, presence.user_id), presence.status.clone());
+            }
+        }
+        match self.guilds.iter_mut().find(|g| g.id == guild.id) {
+            Some(existing) => {
+                existing.name = guild.name;
+                existing.icon = guild.icon;
+                existing.roles = guild.roles;
+                existing.emojis = guild.emojis;
+                existing.member_count = guild.member_count;
+            }
+            None => self.guilds.push(Guild {
+                channels: Vec::new(),
+                members: None,
+                presences: None,
+                ..guild
+            }),
+        }
+    }
+
+    fn apply_guild(&mut self, body: &Value) -> Result<(), Error> {
+        let guild: Guild = serde_json::from_value(body.clone())
+            .map_err(|e| Error::Protocol(format!("guild: {e}")))?;
+        self.ingest_guild(guild);
+        Ok(())
+    }
+
+    fn apply_channel(&mut self, body: &Value) -> Result<(), Error> {
+        let channel: Channel = serde_json::from_value(body.clone())
+            .map_err(|e| Error::Protocol(format!("channel: {e}")))?;
+        self.channels.insert(channel.id, channel);
+        Ok(())
+    }
+
+    fn apply_message_create(&mut self, body: &Value) -> Result<(), Error> {
+        let message: Message = serde_json::from_value(body.clone())
+            .map_err(|e| Error::Protocol(format!("message: {e}")))?;
+        self.remember_user(&message.author);
+        let list = self.messages.entry(message.channel_id).or_default();
+        if let Some(existing) = list.iter_mut().find(|m| m.id == message.id) {
+            *existing = message;
+        } else {
+            list.push_back(message);
+            while list.len() > self.max_messages {
+                list.pop_front();
+            }
+        }
+        Ok(())
+    }
+
+    fn apply_message_update(&mut self, body: &Value) -> Result<(), Error> {
+        let channel_id = ChannelId::parse(
+            body.get("channel_id").and_then(|v| v.as_str()).unwrap_or_default(),
+        )?;
+        let id = MessageId::parse(body.get("id").and_then(|v| v.as_str()).unwrap_or_default())?;
+        let list = self.messages.entry(channel_id).or_default();
+        if let Some(slot) = list.iter_mut().find(|m| m.id == id) {
+            if let Some(content) = body.get("content").and_then(|v| v.as_str()) {
+                slot.content = content.to_owned();
+            }
+            if let Some(edited) = body.get("edited_timestamp").and_then(|v| v.as_str()) {
+                slot.edited_timestamp = Some(edited.to_owned());
+            }
+            if let Some(embeds) = body.get("embeds")
+                && let Ok(parsed) = serde_json::from_value(embeds.clone())
+            {
+                slot.embeds = parsed;
+            }
+        }
+        Ok(())
+    }
+
+    fn apply_message_delete(&mut self, body: &Value) -> Result<(), Error> {
+        let channel_id = ChannelId::parse(
+            body.get("channel_id").and_then(|v| v.as_str()).unwrap_or_default(),
+        )?;
+        let id = MessageId::parse(body.get("id").and_then(|v| v.as_str()).unwrap_or_default())?;
+        if let Some(list) = self.messages.get_mut(&channel_id) {
+            list.retain(|m| m.id != id);
+        }
+        Ok(())
+    }
+
+    fn apply_typing(&mut self, body: &Value) -> Result<(), Error> {
+        let channel_id = ChannelId::parse(
+            body.get("channel_id").and_then(|v| v.as_str()).unwrap_or_default(),
+        )?;
+        let user_id =
+            UserId::parse(body.get("user_id").and_then(|v| v.as_str()).unwrap_or_default())?;
+        if self.me.as_ref().map(|u| u.id) == Some(user_id) {
+            return Ok(());
+        }
+        let name = self
+            .users
+            .get(&user_id)
+            .map(|u| u.display_name().to_owned())
+            .unwrap_or_else(|| "someone".to_owned());
+        let entry = self.typing.entry(channel_id).or_default();
+        entry.retain(|t| t.user != user_id);
+        entry.push(TypingEntry { user: user_id, name });
+        Ok(())
+    }
+
+    fn apply_presence(&mut self, body: &Value) -> Result<(), Error> {
+        let user_id = UserId::parse(body.get("user").and_then(|v| v.as_str()).unwrap_or_default())?;
+        let guild_id = body
+            .get("guild_id")
+            .and_then(|v| v.as_str())
+            .map(GuildId::parse)
+            .transpose()?;
+        let status = body
+            .get("status")
+            .and_then(|v| v.as_str())
+            .unwrap_or("offline")
+            .to_owned();
+        if let Some(guild_id) = guild_id {
+            self.presences.insert((guild_id, user_id), status);
+        }
+        Ok(())
+    }
+
+    fn apply_member(&mut self, body: &Value) -> Result<(), Error> {
+        let guild_id = GuildId::parse(
+            body.get("guild_id").and_then(|v| v.as_str()).unwrap_or_default(),
+        )?;
+        let member: Member = serde_json::from_value(body.clone())
+            .map_err(|e| Error::Protocol(format!("member: {e}")))?;
+        let user_id = member
+            .user
+            .as_ref()
+            .map(|u| u.id)
+            .ok_or_else(|| Error::Protocol("member without user".into()))?;
+        if let Some(user) = &member.user {
+            self.remember_user(user);
+        }
+        self.members.entry(guild_id).or_default().insert(user_id, member);
+        Ok(())
+    }
+
+    fn apply_member_remove(&mut self, body: &Value) -> Result<(), Error> {
+        let guild_id = GuildId::parse(
+            body.get("guild_id").and_then(|v| v.as_str()).unwrap_or_default(),
+        )?;
+        let user_id = UserId::parse(
+            body.get("user")
+                .and_then(|u| u.get("id"))
+                .and_then(|v| v.as_str())
+                .unwrap_or_default(),
+        )?;
+        if let Some(members) = self.members.get_mut(&guild_id) {
+            members.remove(&user_id);
+        }
+        Ok(())
+    }
+
+    fn apply_ack(&mut self, body: &Value) -> Result<(), Error> {
+        let channel_id = ChannelId::parse(
+            body.get("channel_id").and_then(|v| v.as_str()).unwrap_or_default(),
+        )?;
+        let message_id = body
+            .get("message_id")
+            .and_then(|v| v.as_str())
+            .map(MessageId::parse)
+            .transpose()?;
+        let entry = self.read_state.entry(channel_id).or_insert(ReadState {
+            id: channel_id,
+            last_message_id: None,
+            mention_count: 0,
+        });
+        if message_id.is_some() {
+            entry.last_message_id = message_id;
+        }
+        entry.mention_count = 0;
+        Ok(())
+    }
+
+    /// forget a typing entry once it has expired
+    pub fn expire_typing(&mut self, channel: ChannelId, user: UserId) {
+        if let Some(list) = self.typing.get_mut(&channel) {
+            list.retain(|t| t.user != user);
+        }
+    }
+}
+
+/// a cheap, read-only handle the interface holds
+#[derive(Debug, Clone)]
+pub struct CacheView {
+    inner: Arc<RwLock<Cache>>,
+}
+
+impl CacheView {
+    /// wrap a cache
+    pub fn new(cache: Cache) -> Self {
+        Self { inner: Arc::new(RwLock::new(cache)) }
+    }
+
+    /// run a closure against the cache under a read lock
+    pub fn read<T>(&self, f: impl FnOnce(&Cache) -> T) -> T {
+        let guard = self.inner.read().expect("cache lock poisoned");
+        f(&guard)
+    }
+
+    /// the same cache, for the one writer
+    pub fn writer(&self) -> Arc<RwLock<Cache>> {
+        Arc::clone(&self.inner)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn message_json(id: u64, channel: u64, content: &str) -> Value {
+        json!({
+            "id": id.to_string(),
+            "channel_id": channel.to_string(),
+            "author": { "id": "9", "username": "aarav" },
+            "content": content,
+            "timestamp": "2026-12-20T17:00:00+00:00"
+        })
+    }
+
+    #[test]
+    fn ready_fills_the_account_and_the_guilds() {
+        let mut cache = Cache::new();
+        let ready = json!({
+            "user": { "id": "1", "username": "aarav" },
+            "guilds": [{
+                "id": "100",
+                "name": "hack club",
+                "channels": [
+                    { "id": "200", "type": 0, "guild_id": "100", "name": "general", "position": 1 }
+                ]
+            }],
+            "read_state": []
+        });
+        cache.apply("READY", &ready).unwrap();
+        assert_eq!(cache.me().unwrap().username, "aarav");
+        assert_eq!(cache.guilds().len(), 1);
+        assert_eq!(cache.channels(GuildId(100)).len(), 1);
+    }
+
+    #[test]
+    fn a_new_message_lands_in_the_channel() {
+        let mut cache = Cache::new();
+        cache.apply("MESSAGE_CREATE", &message_json(11, 200, "hello")).unwrap();
+        cache.apply("MESSAGE_CREATE", &message_json(12, 200, "again")).unwrap();
+        let list = cache.messages(ChannelId(200), 10);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[1].content, "again");
+        assert_eq!(cache.user(UserId(9)).unwrap().username, "aarav");
+    }
+
+    #[test]
+    fn the_ring_buffer_drops_the_oldest() {
+        let mut cache = Cache { max_messages: 2, ..Cache::new() };
+        for id in 1..=4 {
+            cache.apply("MESSAGE_CREATE", &message_json(id, 200, "x")).unwrap();
+        }
+        let list = cache.messages(ChannelId(200), 10);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].id, MessageId(3));
+    }
+
+    #[test]
+    fn deleting_a_message_removes_it() {
+        let mut cache = Cache::new();
+        cache.apply("MESSAGE_CREATE", &message_json(11, 200, "hello")).unwrap();
+        cache
+            .apply("MESSAGE_DELETE", &json!({ "id": "11", "channel_id": "200" }))
+            .unwrap();
+        assert!(cache.messages(ChannelId(200), 10).is_empty());
+    }
+
+    #[test]
+    fn an_ack_clears_the_mention_count() {
+        let mut cache = Cache::new();
+        cache.apply("MESSAGE_ACK", &json!({ "channel_id": "200", "message_id": "11" })).unwrap();
+        let state = cache.read_state(ChannelId(200)).unwrap();
+        assert_eq!(state.mention_count, 0);
+        assert_eq!(state.last_message_id, Some(MessageId(11)));
+    }
+
+    #[test]
+    fn an_unknown_event_is_ignored_not_an_error() {
+        let mut cache = Cache::new();
+        cache.apply("SOMETHING_NEW", &json!({ "whatever": true })).unwrap();
+    }
+}

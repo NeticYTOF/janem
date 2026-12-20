@@ -14,10 +14,12 @@ pub mod ids;
 pub mod model;
 pub mod ratelimit;
 pub mod rest;
+pub mod state;
 
 pub use error::{Error, ErrorClass};
 pub use gateway::GatewaySignal;
 pub use rest::Rest;
+pub use state::{Cache, CacheView, GuildSummary};
 pub use ratelimit::{RateLimiter, Reservation};
 pub use model::{
     Attachment, Channel, CurrentUser, Embed, Emoji, Guild, Member, Message, Presence, Reaction,

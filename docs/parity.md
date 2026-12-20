@@ -69,8 +69,8 @@ that is his call, but the file says so instead of implying it away.
 | emoji picker | done (48 shortcodes with meanings, the same table the composer completes from) (account route) |
 | gif picker | not started (account route) |
 | attachments: show inline | partial - an image under the message, half blocks, sized to the pane (account route) |
-| attachments: upload from the composer | not started (account route) |
-| terminal file manager attachment picking | not started (account route) |
+| attachments: upload from the composer | partial (/attach <path>, multipart with the text in one call, not live tested) (account route) |
+| terminal file manager attachment picking | not started (typing the path works; no picker yet) (account route) |
 | rich embeds, stickers, polls | not started (account route) |
 | markdown subset: bold, italic, underline, strike, code, quotes, lists, headings | done (parsed into styled runs, tested) (account route) |
 | code blocks with syntax highlighting | partial (blocks keep their spacing and get a bar; no syntax colours) (account route) |

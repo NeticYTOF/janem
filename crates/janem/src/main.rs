@@ -384,6 +384,35 @@ fn run_tui(theme: Theme, config: Config, mock: bool) -> anyhow::Result<()> {
                     Err(err) => Some(format!("could not open that: {err}")),
                 }
             }
+            Action::SendAttachment { path, content } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                let channel = app
+                    .selected_channel()
+                    .and_then(|row| row.id.parse::<u64>().ok())
+                    .map(janem_discord::ChannelId);
+                let Some(channel_id) = channel else {
+                    return Some("pick a channel first".to_owned());
+                };
+                let reply_to = app
+                    .reply_to
+                    .take()
+                    .and_then(|(id, _)| id.parse::<u64>().ok())
+                    .map(janem_discord::MessageId);
+                let command = Command::SendAttachment {
+                    nonce: nonce(),
+                    channel_id,
+                    path,
+                    content,
+                    reply_to,
+                };
+                match runtime_handle.block_on(sender.send(command)) {
+                    Ok(()) => None,
+                    Err(err) => Some(format!("could not send that file: {}", err.message())),
+                }
+            }
             _ => None,
         })?;
 

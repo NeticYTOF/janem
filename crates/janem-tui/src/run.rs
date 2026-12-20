@@ -171,6 +171,13 @@ pub enum Action {
         /// which
         message: String,
     },
+    /// send a file from this machine
+    SendAttachment {
+        /// the file
+        path: String,
+        /// the words that go with it
+        content: String,
+    },
     /// open a link in the browser
     OpenUrl {
         /// where
@@ -330,6 +337,11 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 if text.trim().is_empty() {
                     app.cancel_edit();
                     return Action::None;
+                }
+                // a file goes up with the same enter, because remembering a second
+                // command for it is exactly the kind of friction this is meant to lose
+                if let Some((path, content)) = split_attach(&text) {
+                    return Action::SendAttachment { path, content };
                 }
                 // the composer either sends a new message or saves an old one, and
                 // the line above the box says which
@@ -601,6 +613,20 @@ fn wanted_attachment(app: &mut App) -> Action {
     let filename = message.attachment.clone().unwrap_or_else(|| "attachment".to_owned());
     app.requested_media.insert(message_id.clone());
     Action::FetchAttachment { message_id, url, filename }
+}
+
+/// read `/attach <path>` out of what was typed
+///
+/// the rest of the line is the path, spaces and all, because windows paths have
+/// spaces in them and asking someone to quote a path is a way to lose them
+fn split_attach(text: &str) -> Option<(String, String)> {
+    let trimmed = text.trim();
+    let rest = trimmed.strip_prefix("/attach ")?;
+    let path = rest.trim();
+    if path.is_empty() {
+        return None;
+    }
+    Some((path.to_owned(), String::new()))
 }
 
 /// open whatever the selected message holds: its picture, or its first link
@@ -1000,6 +1026,29 @@ mod tests {
             handle_key(&mut app, key(KeyCode::Char(ch)));
         }
         assert!(app.autocomplete.is_none(), "it suggested something for a time");
+    }
+
+    #[test]
+    fn attach_takes_a_path_with_spaces_in_it() {
+        let mut app = main_app();
+        app.editing = true;
+        for ch in "/attach C:\\Github Code etc v2\\shot.png".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Action::SendAttachment { path, content } => {
+                assert_eq!(path, "C:\\Github Code etc v2\\shot.png");
+                assert!(content.is_empty());
+            }
+            other => panic!("expected an attachment, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_message_that_merely_starts_with_attach_still_sends_as_text() {
+        assert!(split_attach("attached the log").is_none());
+        assert!(split_attach("/attach").is_none());
+        assert!(split_attach("/attach   ").is_none());
     }
 
     #[test]

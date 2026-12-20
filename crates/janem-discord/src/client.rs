@@ -102,6 +102,19 @@ pub enum Command {
         /// the emoji
         emoji: String,
     },
+    /// send a file, with the message text that goes with it
+    SendAttachment {
+        /// correlation id
+        nonce: String,
+        /// where
+        channel_id: ChannelId,
+        /// the file on this machine
+        path: String,
+        /// the text to send with it
+        content: String,
+        /// the message this answers, when it is a reply
+        reply_to: Option<MessageId>,
+    },
     /// ask for the direct message list
     FetchDirectMessages {
         /// correlation id
@@ -595,6 +608,17 @@ async fn handle_command(
             match rest.remove_reaction(channel_id, message_id, &emoji).await {
                 Ok(()) => {
                     let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::SendAttachment { nonce, channel_id, path, content, reply_to } => {
+            let path = std::path::PathBuf::from(path);
+            match rest.upload_message(channel_id, &path, &content, reply_to, &nonce).await {
+                Ok(message) => {
+                    let _ = events
+                        .send(ClientEvent::CommandOk { nonce, message: Some(Box::new(message)) })
+                        .await;
                 }
                 Err(error) => fail(nonce, error).await,
             }

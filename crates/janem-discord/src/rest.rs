@@ -278,6 +278,75 @@ impl Rest {
     }
 
     /// send a message, optionally as a reply
+    /// send a file with a message, as multipart/form-data
+    ///
+    /// the payload and the file go in one request, which is how discord wants it: a
+    /// message with an attachment is one call, not an upload followed by a message.
+    pub async fn upload_message(
+        &self,
+        channel: ChannelId,
+        path: &std::path::Path,
+        content: &str,
+        reply_to: Option<MessageId>,
+        nonce: &str,
+    ) -> Result<crate::model::Message, Error> {
+        let bytes = std::fs::read(path)?;
+        if bytes.len() as u64 > MAX_DOWNLOAD {
+            return Err(Error::Internal(format!(
+                "that file is {} mib, discord will not take more than {} mib",
+                bytes.len() / (1024 * 1024),
+                MAX_DOWNLOAD / (1024 * 1024)
+            )));
+        }
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("file")
+            .to_owned();
+
+        let mut payload = serde_json::json!({ "content": content, "nonce": nonce });
+        if let Some(reply) = reply_to {
+            payload["message_reference"] = serde_json::json!({
+                "message_id": reply.to_string(),
+                "channel_id": channel.to_string(),
+                "fail_if_not_exists": false
+            });
+        }
+
+        let part = reqwest::multipart::Part::bytes(bytes)
+            .file_name(name.clone())
+            .mime_str(mime_for(&name))
+            .map_err(|err| Error::Internal(format!("attachment type: {err}")))?;
+        let form = reqwest::multipart::Form::new()
+            .text("payload_json", payload.to_string())
+            .part("files[0]", part);
+
+        let path_string = format!("/channels/{channel}/messages");
+        let url = format!("{}{}", self.base, path_string);
+        let route_key = "POST /channels/{channel}/messages";
+        let reservation = self.limiter.reserve(route_key, Some(channel.0));
+        if !reservation.wait.is_zero() {
+            tokio::time::sleep(reservation.wait).await;
+        }
+
+        let response = self
+            .http
+            .post(&url)
+            .header(reqwest::header::AUTHORIZATION, &self.token)
+            .multipart(form)
+            .send()
+            .await
+            .map_err(|err| Error::Network(err.to_string()))?;
+
+        let status = response.status();
+        let text = response.text().await.unwrap_or_default();
+        if !status.is_success() {
+            return Err(Error::from_http(status.as_u16(), &text));
+        }
+        serde_json::from_str(&text)
+            .map_err(|err| Error::Protocol(format!("bad json from {path_string}: {err}")))
+    }
+
     /// fetch an attachment from discord's cdn.
     ///
     /// attachments are served from cdn.discordapp.com, not the api base, so this
@@ -473,3 +542,23 @@ mod tests {
     }
 }
 
+/// the content type for a file, guessed from its extension
+///
+/// discord only needs a sensible type for the preview; getting it wrong is not an
+/// error, so anything unknown is sent as a binary stream
+fn mime_for(name: &str) -> &'static str {
+    let extension = name.rsplit('.').next().unwrap_or_default().to_lowercase();
+    match extension.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "mp4" => "video/mp4",
+        "mp3" => "audio/mpeg",
+        "pdf" => "application/pdf",
+        "txt" | "log" | "md" => "text/plain",
+        "json" => "application/json",
+        "zip" => "application/zip",
+        _ => "application/octet-stream",
+    }
+}

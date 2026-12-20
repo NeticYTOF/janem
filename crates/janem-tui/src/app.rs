@@ -713,6 +713,7 @@ pub fn overlay_for(kind: OverlayKind, snapshot: &Snapshot) -> Overlay {
             item("p", None, Some("profile")),
             item("?", None, Some("this list")),
             item("q", None, Some("quit")),
+            item("send a file", Some("/attach <path>"), None),
         ],
         OverlayKind::Confirm => vec![
             item("no, keep it", Some("esc"), None),

@@ -8,6 +8,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod client;
+pub mod config;
 pub mod error;
 pub mod gateway;
 pub mod ids;
@@ -16,6 +18,8 @@ pub mod ratelimit;
 pub mod rest;
 pub mod state;
 
+pub use client::{Client, ClientEvent, Command, ConnectionState, Handle};
+pub use config::Config;
 pub use error::{Error, ErrorClass};
 pub use gateway::GatewaySignal;
 pub use rest::Rest;

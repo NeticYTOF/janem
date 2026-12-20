@@ -1,0 +1,647 @@
+//! The client: one place that ties the gateway, the rest client and the cache
+//! together, and the only thing the interface is allowed to hold.
+//!
+//! [`Client::spawn`] returns a [`Handle`] and an event receiver immediately.
+//! Commands go in through the handle, every state change comes back as a
+//! [`ClientEvent`], and the cache is readable through [`CacheView`] for anything
+//! that is not a change.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::Value;
+use tokio::sync::{mpsc, watch};
+
+use crate::config::Config;
+use crate::error::Error;
+use crate::gateway::{self, GatewaySignal};
+use crate::ids::{ChannelId, GuildId, MessageId, UserId};
+use crate::model::{Channel, Guild, Message, User};
+use crate::rest::Rest;
+use crate::state::{Cache, CacheView, GuildSummary};
+
+/// where the connection stands. the interface draws this and never decides it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConnectionState {
+    /// the first socket is being opened
+    Connecting,
+    /// identified and receiving events
+    Ready,
+    /// the socket dropped and we are retrying; `resumable` says whether the
+    /// session will be picked back up or a fresh identify is coming
+    Reconnecting {
+        /// will the next attempt resume the same session
+        resumable: bool,
+    },
+    /// stopped, and why
+    Offline {
+        /// reason for the status line
+        reason: String,
+    },
+    /// the token is dead
+    AuthFailed {
+        /// reason for the login screen
+        reason: String,
+    },
+}
+
+/// everything the interface can ask the backend to do
+#[derive(Debug)]
+pub enum Command {
+    /// post a message
+    SendMessage {
+        /// correlation id, echoed back on the result
+        nonce: String,
+        /// where
+        channel_id: ChannelId,
+        /// what
+        content: String,
+        /// reply to this message, when set
+        reply_to: Option<MessageId>,
+    },
+    /// edit one of your own messages
+    EditMessage {
+        /// correlation id
+        nonce: String,
+        /// where
+        channel_id: ChannelId,
+        /// which
+        message_id: MessageId,
+        /// new body
+        content: String,
+    },
+    /// delete one of your own messages
+    DeleteMessage {
+        /// correlation id
+        nonce: String,
+        /// where
+        channel_id: ChannelId,
+        /// which
+        message_id: MessageId,
+    },
+    /// react with a unicode glyph or a `name:id` custom emoji
+    AddReaction {
+        /// correlation id
+        nonce: String,
+        /// where
+        channel_id: ChannelId,
+        /// which
+        message_id: MessageId,
+        /// the emoji
+        emoji: String,
+    },
+    /// take your reaction back
+    RemoveReaction {
+        /// correlation id
+        nonce: String,
+        /// where
+        channel_id: ChannelId,
+        /// which
+        message_id: MessageId,
+        /// the emoji
+        emoji: String,
+    },
+    /// page backwards through a channel
+    FetchHistory {
+        /// where
+        channel_id: ChannelId,
+        /// page before this message, or from the newest when empty
+        before: Option<MessageId>,
+        /// how many, 1 to 100
+        limit: u8,
+    },
+    /// load a guild's members
+    FetchMembers {
+        /// which guild
+        guild_id: GuildId,
+        /// search string, when searching rather than listing
+        query: Option<String>,
+    },
+    /// mark a channel read up to a message
+    AckMessage {
+        /// where
+        channel_id: ChannelId,
+        /// up to here
+        message_id: MessageId,
+    },
+    /// show a typing indicator
+    Typing {
+        /// where
+        channel_id: ChannelId,
+    },
+    /// stop everything
+    Shutdown,
+}
+
+/// everything the backend tells the interface
+#[derive(Debug)]
+pub enum ClientEvent {
+    /// the connection state changed
+    Connection(ConnectionState),
+    /// the first ready: who we are and which guilds exist
+    Ready {
+        /// the signed-in account
+        user: User,
+        /// one entry per guild
+        guilds: Vec<GuildSummary>,
+    },
+    /// a guild appeared
+    GuildAdded(Box<Guild>),
+    /// a guild changed
+    GuildUpdated(GuildId),
+    /// a guild disappeared
+    GuildRemoved(GuildId),
+    /// a guild's channels changed
+    ChannelsUpdated(GuildId),
+    /// a message arrived
+    MessageCreated {
+        /// where
+        channel_id: ChannelId,
+        /// the message
+        message: Box<Message>,
+    },
+    /// a message changed
+    MessageUpdated {
+        /// where
+        channel_id: ChannelId,
+        /// the message
+        message: Box<Message>,
+    },
+    /// a message was deleted
+    MessageDeleted {
+        /// where
+        channel_id: ChannelId,
+        /// which
+        message_id: MessageId,
+    },
+    /// someone is typing
+    TypingStarted {
+        /// where
+        channel_id: ChannelId,
+        /// who
+        user_id: UserId,
+        /// their name
+        name: String,
+    },
+    /// a presence changed
+    PresenceUpdated {
+        /// guild, when it was a guild presence
+        guild_id: Option<GuildId>,
+        /// who
+        user_id: UserId,
+        /// online, idle, dnd or offline
+        status: String,
+    },
+    /// a page of history arrived
+    HistoryPage {
+        /// where
+        channel_id: ChannelId,
+        /// oldest first
+        messages: Vec<Message>,
+        /// is there more before these
+        more: bool,
+    },
+    /// a channel was marked read
+    ReadStateUpdated {
+        /// where
+        channel_id: ChannelId,
+        /// up to here
+        last_message_id: Option<MessageId>,
+        /// mentions left, usually zero
+        mention_count: u32,
+    },
+    /// a command finished
+    CommandOk {
+        /// the command's correlation id
+        nonce: String,
+        /// the message it produced, when it made one
+        message: Option<Box<Message>>,
+    },
+    /// a command failed
+    CommandFailed {
+        /// the command's correlation id, empty for commands that had none
+        nonce: String,
+        /// what went wrong
+        error: Error,
+    },
+    /// a bucket is empty; the interface may show a warn marker
+    RateLimited {
+        /// how long
+        retry_after: Duration,
+    },
+    /// heartbeat round trip
+    Latency(Duration),
+    /// something went wrong that is not a connection change
+    Error(Error),
+}
+
+/// what the interface holds. cheap to clone, safe to keep in a struct.
+#[derive(Debug, Clone)]
+pub struct Handle {
+    commands: mpsc::Sender<Command>,
+    cache: CacheView,
+    shutdown: watch::Sender<bool>,
+}
+
+impl Handle {
+    /// send a command. a closed channel means the backend has stopped.
+    pub async fn send(&self, command: Command) -> Result<(), Error> {
+        self.commands
+            .send(command)
+            .await
+            .map_err(|_| Error::Internal("backend is not running".into()))
+    }
+
+    /// the cache, for reads
+    pub fn cache(&self) -> &CacheView {
+        &self.cache
+    }
+
+    /// stop the backend
+    pub fn shutdown(&self) {
+        let _ = self.shutdown.send(true);
+    }
+}
+
+/// the backend, before it is split into a handle and an event stream
+pub struct Client {
+    /// the handle the interface keeps
+    pub handle: Handle,
+    /// the events the interface drains
+    pub events: mpsc::Receiver<ClientEvent>,
+}
+
+impl Client {
+    /// start the backend. nothing has connected when this returns.
+    pub fn spawn(config: Config, token: String) -> Result<Self, Error> {
+        let rest = Arc::new(Rest::with_base(token.clone(), &config.api_base)?);
+        let cache = CacheView::new(Cache::new());
+        let (command_tx, command_rx) = mpsc::channel(256);
+        let (event_tx, event_rx) = mpsc::channel(2048);
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let (signal_tx, signal_rx) = mpsc::channel(4096);
+
+        tokio::spawn(gateway::run(
+            token,
+            config.gateway_url.clone(),
+            signal_tx,
+            shutdown_rx.clone(),
+        ));
+
+        tokio::spawn(run_loop(
+            rest,
+            cache.clone(),
+            command_rx,
+            signal_rx,
+            event_tx,
+            shutdown_rx,
+        ));
+
+        Ok(Self {
+            handle: Handle { commands: command_tx, cache, shutdown: shutdown_tx },
+            events: event_rx,
+        })
+    }
+}
+
+async fn run_loop(
+    rest: Arc<Rest>,
+    cache: CacheView,
+    mut commands: mpsc::Receiver<Command>,
+    mut signals: mpsc::Receiver<GatewaySignal>,
+    events: mpsc::Sender<ClientEvent>,
+    mut shutdown: watch::Receiver<bool>,
+) {
+    let mut connected_once = false;
+    loop {
+        tokio::select! {
+            _ = shutdown.changed() => {
+                if *shutdown.borrow() {
+                    return;
+                }
+            }
+
+            Some(signal) = signals.recv() => {
+                match signal {
+                    GatewaySignal::Connected { .. } => {
+                        let state = if connected_once {
+                            ConnectionState::Reconnecting { resumable: true }
+                        } else {
+                            ConnectionState::Connecting
+                        };
+                        let _ = events.send(ClientEvent::Connection(state)).await;
+                    }
+                    GatewaySignal::Identified { .. } | GatewaySignal::Resumed { .. } => {
+                        connected_once = true;
+                        let _ = events.send(ClientEvent::Connection(ConnectionState::Ready)).await;
+                    }
+                    GatewaySignal::Latency(duration) => {
+                        let _ = events.send(ClientEvent::Latency(duration)).await;
+                    }
+                    GatewaySignal::Disconnected { reason, resumable } => {
+                        let _ = events
+                            .send(ClientEvent::Connection(ConnectionState::Reconnecting { resumable }))
+                            .await;
+                        tracing::info!(%reason, resumable, "gateway disconnected");
+                    }
+                    GatewaySignal::AuthFailed { reason } => {
+                        let _ = events
+                            .send(ClientEvent::Connection(ConnectionState::AuthFailed { reason }))
+                            .await;
+                        return;
+                    }
+                    GatewaySignal::Dispatch { name, body, .. } => {
+                        if let Some(event) = apply_dispatch(&cache, &name, &body)
+                            && events.send(event).await.is_err()
+                        {
+                            return;
+                        }
+                    }
+                }
+            }
+
+            Some(command) = commands.recv() => {
+                if matches!(command, Command::Shutdown) {
+                    return;
+                }
+                let rest = Arc::clone(&rest);
+                let cache = cache.clone();
+                let events = events.clone();
+                tokio::spawn(async move {
+                    handle_command(rest, cache, command, events).await;
+                });
+            }
+
+            else => return,
+        }
+    }
+}
+
+/// fold one dispatch into the cache and turn it into the event the interface sees
+fn apply_dispatch(cache: &CacheView, name: &str, body: &Value) -> Option<ClientEvent> {
+    {
+        let writer = cache.writer();
+        let mut guard = writer.write().expect("cache lock poisoned");
+        if let Err(err) = guard.apply(name, body) {
+            tracing::warn!(%err, event = name, "could not apply dispatch");
+        }
+    }
+
+    cache.read(|cache| match name {
+        "READY" => {
+            let user = cache.me().cloned()?;
+            let guilds = cache
+                .guilds()
+                .iter()
+                .map(|g| cache.guild_summary(g.id))
+                .collect();
+            Some(ClientEvent::Ready { user, guilds })
+        }
+        "GUILD_CREATE" => {
+            let id = GuildId::parse(body.get("id")?.as_str()?).ok()?;
+            let guild = cache.guild(id)?.clone();
+            Some(ClientEvent::GuildAdded(Box::new(guild)))
+        }
+        "GUILD_UPDATE" => {
+            let id = GuildId::parse(body.get("id")?.as_str()?).ok()?;
+            Some(ClientEvent::GuildUpdated(id))
+        }
+        "GUILD_DELETE" => {
+            let id = GuildId::parse(body.get("id")?.as_str()?).ok()?;
+            Some(ClientEvent::GuildRemoved(id))
+        }
+        "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "CHANNEL_DELETE" => {
+            let guild = body.get("guild_id")?.as_str()?;
+            Some(ClientEvent::ChannelsUpdated(GuildId::parse(guild).ok()?))
+        }
+        "MESSAGE_CREATE" => {
+            let channel_id = ChannelId::parse(body.get("channel_id")?.as_str()?).ok()?;
+            let message = cache.messages(channel_id, 1).pop().map(Box::new)?;
+            Some(ClientEvent::MessageCreated { channel_id, message })
+        }
+        "MESSAGE_UPDATE" => {
+            let channel_id = ChannelId::parse(body.get("channel_id")?.as_str()?).ok()?;
+            let id = MessageId::parse(body.get("id")?.as_str()?).ok()?;
+            let message = cache.message(channel_id, id)?.clone();
+            Some(ClientEvent::MessageUpdated { channel_id, message: Box::new(message) })
+        }
+        "MESSAGE_DELETE" => {
+            let channel_id = ChannelId::parse(body.get("channel_id")?.as_str()?).ok()?;
+            let message_id = MessageId::parse(body.get("id")?.as_str()?).ok()?;
+            Some(ClientEvent::MessageDeleted { channel_id, message_id })
+        }
+        "TYPING_START" => {
+            let channel_id = ChannelId::parse(body.get("channel_id")?.as_str()?).ok()?;
+            let user_id = UserId::parse(body.get("user_id")?.as_str()?).ok()?;
+            let name = cache
+                .user(user_id)
+                .map(|u| u.display_name().to_owned())
+                .unwrap_or_else(|| "someone".to_owned());
+            Some(ClientEvent::TypingStarted { channel_id, user_id, name })
+        }
+        "PRESENCE_UPDATE" => {
+            let user_id = UserId::parse(body.get("user")?.as_str()?).ok()?;
+            let guild_id = body
+                .get("guild_id")
+                .and_then(|v| v.as_str())
+                .and_then(|v| GuildId::parse(v).ok());
+            let status = body.get("status")?.as_str()?.to_owned();
+            Some(ClientEvent::PresenceUpdated { guild_id, user_id, status })
+        }
+        "MESSAGE_ACK" => {
+            let channel_id = ChannelId::parse(body.get("channel_id")?.as_str()?).ok()?;
+            let state = cache.read_state(channel_id);
+            Some(ClientEvent::ReadStateUpdated {
+                channel_id,
+                last_message_id: state.and_then(|s| s.last_message_id),
+                mention_count: state.map(|s| s.mention_count).unwrap_or(0),
+            })
+        }
+        _ => None,
+    })
+}
+
+async fn handle_command(
+    rest: Arc<Rest>,
+    cache: CacheView,
+    command: Command,
+    events: mpsc::Sender<ClientEvent>,
+) {
+    let fail = |nonce: String, error: Error| async {
+        let _ = events.send(ClientEvent::CommandFailed { nonce, error }).await;
+    };
+
+    match command {
+        Command::SendMessage { nonce, channel_id, content, reply_to } => {
+            match rest.send_message(channel_id, &content, reply_to, &nonce).await {
+                Ok(message) => {
+                    let _ = events
+                        .send(ClientEvent::CommandOk { nonce, message: Some(Box::new(message)) })
+                        .await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::EditMessage { nonce, channel_id, message_id, content } => {
+            match rest.edit_message(channel_id, message_id, &content).await {
+                Ok(message) => {
+                    let _ = events
+                        .send(ClientEvent::CommandOk { nonce, message: Some(Box::new(message)) })
+                        .await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::DeleteMessage { nonce, channel_id, message_id } => {
+            match rest.delete_message(channel_id, message_id).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::AddReaction { nonce, channel_id, message_id, emoji } => {
+            match rest.add_reaction(channel_id, message_id, &emoji).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::RemoveReaction { nonce, channel_id, message_id, emoji } => {
+            match rest.remove_reaction(channel_id, message_id, &emoji).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::FetchHistory { channel_id, before, limit } => {
+            match rest.channel_messages(channel_id, before, limit).await {
+                Ok(mut messages) => {
+                    let more = messages.len() as u8 >= limit;
+                    messages.reverse();
+                    {
+                        let writer = cache.writer();
+                        let mut guard = writer.write().expect("cache lock poisoned");
+                        for message in &messages {
+                            let body = serde_json::to_value(message).unwrap_or(Value::Null);
+                            let _ = guard.apply("MESSAGE_CREATE", &body);
+                        }
+                    }
+                    let _ = events
+                        .send(ClientEvent::HistoryPage { channel_id, messages, more })
+                        .await;
+                }
+                Err(error) => fail(String::new(), error).await,
+            }
+        }
+        Command::FetchMembers { guild_id, query } => {
+            let path = match &query {
+                Some(q) => format!("/guilds/{guild_id}/members/search?query={q}&limit=100"),
+                None => format!("/guilds/{guild_id}/members?limit=100"),
+            };
+            let result: Result<Vec<Value>, Error> = rest
+                .request(
+                    crate::rest::Method::Get,
+                    crate::rest::Route::GuildMembers,
+                    &path,
+                    Some(guild_id.0),
+                    None,
+                    None,
+                )
+                .await;
+            match result {
+                Ok(members) => {
+                    for raw in members {
+                        let writer = cache.writer();
+                        let mut guard = writer.write().expect("cache lock poisoned");
+                        let mut body = raw.clone();
+                        body["guild_id"] = Value::String(guild_id.to_string());
+                        let _ = guard.apply("GUILD_MEMBER_ADD", &body);
+                    }
+                    let _ = events
+                        .send(ClientEvent::CommandOk { nonce: String::new(), message: None })
+                        .await;
+                }
+                Err(error) => fail(String::new(), error).await,
+            }
+        }
+        Command::AckMessage { channel_id, message_id } => {
+            match rest.ack(channel_id, message_id).await {
+                Ok(()) => {
+                    let _ = events
+                        .send(ClientEvent::ReadStateUpdated {
+                            channel_id,
+                            last_message_id: Some(message_id),
+                            mention_count: 0,
+                        })
+                        .await;
+                }
+                Err(error) => fail(String::new(), error).await,
+            }
+        }
+        Command::Typing { channel_id } => {
+            if let Err(error) = rest.typing(channel_id).await {
+                fail(String::new(), error).await;
+            }
+        }
+        Command::Shutdown => {}
+    }
+}
+
+/// a channel's name, without touching the cache
+pub fn channel_title(channel: &Channel) -> String {
+    channel.display_name()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_ready_dispatch_becomes_a_ready_event() {
+        let cache = CacheView::new(Cache::new());
+        let body = json!({
+            "user": { "id": "1", "username": "aarav" },
+            "guilds": [{ "id": "100", "name": "hack club", "channels": [] }],
+            "read_state": []
+        });
+        let event = apply_dispatch(&cache, "READY", &body).expect("ready event");
+        match event {
+            ClientEvent::Ready { user, guilds } => {
+                assert_eq!(user.username, "aarav");
+                assert_eq!(guilds.len(), 1);
+                assert_eq!(guilds[0].name, "hack club");
+            }
+            other => panic!("wrong event: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_message_dispatch_carries_the_message() {
+        let cache = CacheView::new(Cache::new());
+        let body = json!({
+            "id": "11",
+            "channel_id": "200",
+            "author": { "id": "9", "username": "aarav" },
+            "content": "hi",
+            "timestamp": "2026-12-20T17:00:00+00:00"
+        });
+        let event = apply_dispatch(&cache, "MESSAGE_CREATE", &body).expect("message event");
+        match event {
+            ClientEvent::MessageCreated { channel_id, message } => {
+                assert_eq!(channel_id, ChannelId(200));
+                assert_eq!(message.content, "hi");
+            }
+            other => panic!("wrong event: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_uninteresting_dispatch_produces_no_event() {
+        let cache = CacheView::new(Cache::new());
+        assert!(apply_dispatch(&cache, "SOMETHING_NEW", &json!({})).is_none());
+    }
+}

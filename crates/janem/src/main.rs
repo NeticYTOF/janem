@@ -413,6 +413,25 @@ fn run_tui(theme: Theme, config: Config, mock: bool) -> anyhow::Result<()> {
                     Err(err) => Some(format!("could not send that file: {}", err.message())),
                 }
             }
+            Action::LoadOlder { channel, before } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                let (Ok(channel_id), Ok(before_id)) = (channel.parse::<u64>(), before.parse::<u64>())
+                else {
+                    return None;
+                };
+                let command = Command::FetchHistory {
+                    channel_id: janem_discord::ChannelId(channel_id),
+                    before: Some(janem_discord::MessageId(before_id)),
+                    limit: 50,
+                };
+                match runtime_handle.block_on(sender.send(command)) {
+                    Ok(()) => None,
+                    Err(err) => Some(format!("could not load older messages: {}", err.message())),
+                }
+            }
             _ => None,
         })?;
 

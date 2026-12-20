@@ -171,6 +171,13 @@ pub enum Action {
         /// which
         message: String,
     },
+    /// ask for the page of messages before the oldest one loaded
+    LoadOlder {
+        /// where
+        channel: String,
+        /// the oldest message id, which is where the next page starts
+        before: String,
+    },
     /// send a file from this machine
     SendAttachment {
         /// the file
@@ -327,6 +334,16 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 accept_autocomplete(app);
                 Action::None
             }
+            KeyCode::Enter if key.modifiers.contains(KeyModifiers::ALT) => {
+                app.composer.push('\n');
+                suggest(app);
+                Action::None
+            }
+            KeyCode::Char('j') if ctrl => {
+                app.composer.push('\n');
+                suggest(app);
+                Action::None
+            }
             KeyCode::Enter if app.autocomplete.is_some() => {
                 accept_autocomplete(app);
                 Action::None
@@ -404,8 +421,12 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
             selected_channel_action(app)
         }
         KeyCode::Char('k') | KeyCode::Up => {
+            let older = load_older(app);
             app.move_selection(-1);
-            selected_channel_action(app)
+            match older {
+                Action::None => selected_channel_action(app),
+                action => action,
+            }
         }
         KeyCode::Char('l') | KeyCode::Right | KeyCode::Tab => {
             app.focus_next(true);
@@ -632,6 +653,27 @@ fn split_attach(text: &str) -> Option<(String, String)> {
         return None;
     }
     Some((path.to_owned(), String::new()))
+}
+
+/// at the top of the loaded history, ask for the page before it
+///
+/// the message list only holds what has been fetched, so the honest thing when
+/// someone scrolls past the start is to fetch, not to stop
+fn load_older(app: &App) -> Action {
+    if app.focus != Pane::Messages || app.message_index > 0 {
+        return Action::None;
+    }
+    let Some(first) = app.snapshot.messages.first() else {
+        return Action::None;
+    };
+    let channel = match &app.thread_open {
+        Some((id, _)) => id.clone(),
+        None => match app.selected_channel() {
+            Some(row) if !row.is_category => row.id.clone(),
+            _ => return Action::None,
+        },
+    };
+    Action::LoadOlder { channel, before: first.id.clone() }
 }
 
 /// open whatever the selected message holds: its picture, or its first link
@@ -1103,6 +1145,41 @@ mod tests {
         match handle_key(&mut app, key(KeyCode::Enter)) {
             Action::SelectChannel(id) => assert_eq!(id, channel),
             other => panic!("expected a channel switch, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn ctrl_j_and_alt_enter_write_a_newline_instead_of_sending() {
+        let mut app = main_app();
+        app.editing = true;
+        for ch in "one".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        let ctrl_j = KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL);
+        assert_eq!(handle_key(&mut app, ctrl_j), Action::None);
+        let alt_enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT);
+        assert_eq!(handle_key(&mut app, alt_enter), Action::None);
+        assert_eq!(app.composer, "one\n\n");
+        assert!(app.editing, "it left the composer");
+    }
+
+    #[test]
+    fn k_at_the_top_of_the_history_asks_for_the_page_before_it() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.message_index = 0;
+        // the first row in the mock channel list is a category header
+        app.channel_index = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| !row.is_category)
+            .expect("the mock has a channel");
+        match handle_key(&mut app, key(KeyCode::Char('k'))) {
+            Action::LoadOlder { before, .. } => {
+                assert_eq!(before, app.snapshot.messages.first().unwrap().id)
+            }
+            other => panic!("expected older messages, got {other:?}"),
         }
     }
 

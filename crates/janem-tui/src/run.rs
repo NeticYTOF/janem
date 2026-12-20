@@ -466,10 +466,6 @@ pub fn suggest(app: &mut App) {
         app.autocomplete = None;
         return;
     };
-    if query.contains(':') && trigger == ':' {
-        app.autocomplete = None;
-        return;
-    }
 
     let needle = query.to_lowercase();
     let mut items: Vec<(String, String)> = Vec::new();
@@ -495,6 +491,14 @@ pub fn suggest(app: &mut App) {
                 if items.len() >= 8 {
                     break;
                 }
+            }
+        }
+        ':' => {
+            for emoji in crate::emoji::search(&needle, 8) {
+                items.push((
+                    format!("{} {}", emoji.glyph, emoji.name),
+                    format!("{} ", emoji.glyph),
+                ));
             }
         }
         _ => {}
@@ -945,6 +949,30 @@ mod tests {
         }
         assert!(!app.snapshot.channels[index].unread, "the badge did not clear");
         assert_eq!(wanted_ack(&mut app), Action::None, "it acked twice");
+    }
+
+    #[test]
+    fn typing_a_colon_completes_an_emoji() {
+        let mut app = main_app();
+        app.editing = true;
+        for ch in "shipped :fi".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        let autocomplete = app.autocomplete.as_ref().expect("no emoji suggested");
+        assert_eq!(autocomplete.trigger, ':');
+        assert!(autocomplete.items[0].0.contains("fire"));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Tab)), Action::None);
+        assert_eq!(app.composer, "shipped 🔥 ");
+    }
+
+    #[test]
+    fn a_colon_with_nothing_matching_suggests_nothing() {
+        let mut app = main_app();
+        app.editing = true;
+        for ch in "ratio 1:3".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert!(app.autocomplete.is_none(), "it suggested something for a time");
     }
 
     #[test]

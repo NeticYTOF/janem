@@ -672,14 +672,18 @@ pub fn overlay_for(kind: OverlayKind, snapshot: &Snapshot) -> Overlay {
             item("pin", Some("shift+p"), Some("needs manage messages")),
             item("copy message id", Some("shift+i"), None),
         ],
-        OverlayKind::Reactions => vec![
-            item("thumbs up", None, Some("\u{1f44d}")),
-            item("laugh", None, Some("\u{1f602}")),
-            item("fire", None, Some("\u{1f525}")),
-            item("pray", None, Some("\u{1f64f}")),
-            item("catjam", None, Some("custom")),
-            item("prayge", None, Some("custom")),
-        ],
+        // the same table the composer completes from, so a glyph you can type is a
+        // glyph you can react with
+        OverlayKind::Reactions => crate::emoji::search("", 10)
+            .into_iter()
+            .map(|emoji| {
+                OverlayItem {
+                    label: format!("{} {}", emoji.glyph, emoji.name),
+                    key: None,
+                    description: Some(emoji.glyph.to_owned()),
+                }
+            })
+            .collect(),
         OverlayKind::Profile => vec![
             item("roles", None, Some("2")),
             item("joined", None, Some("2025-11-03")),

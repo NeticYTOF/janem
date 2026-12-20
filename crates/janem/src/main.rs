@@ -163,11 +163,16 @@ fn run_tui(theme: Theme, config: Config, mock: bool) -> anyhow::Result<()> {
                 match channel {
                     Some(channel_id) => {
                         let nonce = format!("local-{}", app.snapshot.messages.len());
+                        let reply_to = app
+                            .reply_to
+                            .take()
+                            .and_then(|(id, _)| id.parse::<u64>().ok())
+                            .map(janem_discord::MessageId);
                         let command = Command::SendMessage {
                             nonce,
                             channel_id,
                             content: text,
-                            reply_to: None,
+                            reply_to,
                         };
                         match runtime_handle.block_on(sender.send(command)) {
                             Ok(()) => None,

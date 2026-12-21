@@ -969,7 +969,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 let counted = text.chars().count();
                 if counted > crate::app::MESSAGE_LIMIT {
                     app.notice = Some(format!(
-                        "that is {counted} characters, discord takes {}",
+                        "that is {counted} characters and discord takes {}: trim it or send it as two",
                         crate::app::MESSAGE_LIMIT
                     ));
                     // the words go back in the box and the box stays open: a refusal

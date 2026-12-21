@@ -245,7 +245,17 @@ fn draw_posts(frame: &mut Frame, app: &App, area: Rect) {
             ListItem::new(line)
         });
     }
-    frame.render_widget(List::new(items), inner);
+    // the list scrolls with the selection, so walking a forum of thirty posts keeps
+    // the row the keys are on in view instead of the first screenful for ever. the
+    // heading is the first row, so the post under the cursor is one past its index
+    let rows = inner.height as usize;
+    let selected = (app.post_index + 1).min(items.len().saturating_sub(1));
+    let mut state = ratatui::widgets::ListState::default();
+    state.select(Some(selected));
+    if rows > 0 && selected + 1 > rows {
+        *state.offset_mut() = selected + 1 - rows;
+    }
+    frame.render_stateful_widget(List::new(items), inner, &mut state);
 }
 
 fn pane_block<'a>(theme: &Theme, title: &'a str, focused: bool) -> Block<'a> {
@@ -353,9 +363,22 @@ fn draw_post_grid(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
     let tile_height = 4u16;
     let gap = 1u16;
     let columns = ((grid.width + gap) / (tile_width + gap)).max(1);
+    let visible = ((grid.height + gap) / (tile_height + gap)).max(1);
+    // the grid scrolls with the selection, so walking a forum of thirty posts keeps
+    // showing the one the keys are on rather than the first row forever
+    let selected_row = app.post_index as u16 / columns;
+    let first_row = if selected_row + 1 > visible {
+        selected_row + 1 - visible
+    } else {
+        0
+    };
     for (index, post) in app.snapshot.posts.iter().enumerate() {
         let column = index as u16 % columns;
         let row = index as u16 / columns;
+        if row < first_row {
+            continue;
+        }
+        let row = row - first_row;
         let x = grid.x + column * (tile_width + gap);
         let y = grid.y + row * (tile_height + gap);
         if y + tile_height > grid.bottom() || x >= grid.right() {
@@ -1642,6 +1665,30 @@ mod tests {
                 "{width}x{height} keeps the tags:\n{frame}"
             );
         }
+    }
+
+    #[test]
+    fn the_post_grid_scrolls_to_keep_the_selected_tile_on_screen() {
+        let mut app = main_app();
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        app.snapshot.messages.clear();
+        app.snapshot.posts = (0..30)
+            .map(|index| crate::app::PostRow {
+                id: format!("t{index}"),
+                title: format!("post number {index}"),
+                tags: Vec::new(),
+            })
+            .collect();
+        app.post_index = 29;
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(
+            frame.contains("post number 29"),
+            "the selected post is drawn even at the end of the list:\n{frame}"
+        );
+        assert!(
+            !frame.contains("post number 0"),
+            "and the first row has scrolled away:\n{frame}"
+        );
     }
 
     #[test]

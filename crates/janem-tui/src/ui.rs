@@ -742,7 +742,7 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
         // in a call the channel pane also drives the people in it, so the keys for
         // that are named here rather than hidden in the help overlay
         Pane::Channels if !app.voice_members.is_empty() => {
-            "[ ] pick a person in the call  m mute  +/- volume  v leave"
+            "[ ] pick a person  m mute  +/- volume  s share screen  v leave"
         }
         Pane::Channels => "j/k pick a channel  h/l move  i type",
         Pane::Messages => "j/k scroll  i type  ? keys",

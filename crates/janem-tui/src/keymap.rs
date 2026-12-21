@@ -63,6 +63,8 @@ pub enum Binding {
     VoiceNext,
     /// pick the previous person in the call
     VoicePrev,
+    /// start or stop sharing the screen into the call
+    ShareScreen,
     /// load more members
     MembersMore,
     /// mark this server read
@@ -83,7 +85,7 @@ pub enum Binding {
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 31] = [
+    pub const ALL: [Binding; 32] = [
         Binding::MoveDown,
         Binding::MoveUp,
         Binding::PaneNext,
@@ -108,6 +110,7 @@ impl Binding {
         Binding::VoiceQuieter,
         Binding::VoiceNext,
         Binding::VoicePrev,
+        Binding::ShareScreen,
         Binding::Switcher,
         Binding::Palette,
         Binding::Inbox,
@@ -143,6 +146,7 @@ impl Binding {
         Binding::VoiceQuieter => "voice-quieter",
         Binding::VoiceNext => "voice-next",
         Binding::VoicePrev => "voice-prev",
+        Binding::ShareScreen => "share-screen",
             Binding::MembersMore => "members_more",
             Binding::Acknowledge => "acknowledge",
             Binding::ThreadNew => "thread_new",
@@ -180,6 +184,7 @@ impl Binding {
         Binding::VoiceQuieter => "turn the person picked in the call down",
         Binding::VoiceNext => "pick the next person in the call",
         Binding::VoicePrev => "pick the previous person in the call",
+        Binding::ShareScreen => "start or stop sharing your screen into the call",
             Binding::MembersMore => "load more members",
             Binding::Acknowledge => "mark this server read",
             Binding::ThreadNew => "start a thread",
@@ -424,6 +429,7 @@ set(Binding::VoiceLouder, &[plain(KeyCode::Char('+'))]);
 set(Binding::VoiceQuieter, &[plain(KeyCode::Char('-'))]);
 set(Binding::VoiceNext, &[plain(KeyCode::Char(']'))]);
 set(Binding::VoicePrev, &[plain(KeyCode::Char('['))]);
+set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         set(Binding::Switcher, &[Key { code: KeyCode::Char('p'), ctrl: true, alt: false }]);
         set(Binding::Palette, &[Key { code: KeyCode::Char('k'), ctrl: true, alt: false }]);
         set(Binding::Inbox, &[Key { code: KeyCode::Char('i'), ctrl: true, alt: false }]);

@@ -684,6 +684,8 @@ pub struct App {
     pub voice_members: Vec<VoiceRow>,
     /// which of them the keys act on
     pub voice_index: usize,
+    /// true while the screen is being shared into the call
+    pub sharing: bool,
 }
 
 impl App {
@@ -728,6 +730,7 @@ impl App {
             voice_state: String::new(),
     voice_members: Vec::new(),
     voice_index: 0,
+    sharing: false,
         }
     }
 

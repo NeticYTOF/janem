@@ -82,6 +82,7 @@ restart, no relaunch.
 | `search` | `/` | search the channel you are in |
 | `gifs` | `g` | the gif picker: type to search, arrows to walk, enter sends the one under the cursor |
 | `voice` | `v` | join the voice channel under the cursor, and leave the one you are in |
+| `share-screen` | `s` | start sharing your screen into the call, and stop it again. outside a call the key says it needs one |
 | `switcher` | `ctrl+p` | go to a channel |
 | `palette` | `ctrl+k` | every command, with its key |
 | `inbox` | `ctrl+i` | mentions and unreads |

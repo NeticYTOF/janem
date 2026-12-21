@@ -355,6 +355,11 @@ pub enum Action {
         /// the last member of the page before this one
         after: Option<String>,
     },
+    /// start or stop sharing the screen into the call
+    ShareScreen {
+        /// true to start, false to stop
+        on: bool,
+    },
     /// join a voice channel, or leave the one that is joined
     JoinVoice {
         /// which channel, or none to leave
@@ -829,11 +834,29 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
                 _ => Action::None,
             }
         }
+        Binding::ShareScreen => {
+            // s shares the screen into the call and stops it again. one key, two
+            // directions, and the status line says which one just happened
+            if app.voice.is_none() {
+                app.notice =
+                    Some("s shares your screen: join a voice channel first".to_owned());
+                return Action::None;
+            }
+            let on = !app.sharing;
+            app.sharing = on;
+            app.voice_state = if on {
+                "sharing your screen".to_owned()
+            } else {
+                "stopped sharing".to_owned()
+            };
+            Action::ShareScreen { on }
+        }
         Binding::Voice => {
             // v joins the voice channel under the cursor, and leaves when there is
             // already a call going: one key, two directions, whichever makes sense
             if app.voice.is_some() {
                 app.voice = None;
+                app.sharing = false;
                 app.voice_state = "left voice".to_owned();
                 return Action::JoinVoice { channel: None };
             }
@@ -2281,6 +2304,71 @@ mod tests {
             Action::JoinVoice { channel: None }
         );
         assert!(app.voice.is_none());
+    }
+
+
+    #[test]
+    fn s_shares_the_screen_only_from_inside_a_call() {
+        let mut app = main_app();
+        // outside a call the key explains itself instead of pretending
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('s'))), Action::None);
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("join a voice channel"),
+            "the notice says what is missing"
+        );
+
+        // inside a call one press starts the share and the next stops it
+        app.voice = Some("c6".to_owned());
+        app.notice = None;
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Char('s'))),
+            Action::ShareScreen { on: true }
+        );
+        assert!(app.sharing);
+        assert_eq!(app.voice_state, "sharing your screen");
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Char('s'))),
+            Action::ShareScreen { on: false }
+        );
+        assert!(!app.sharing);
+        assert_eq!(app.voice_state, "stopped sharing");
+    }
+
+    #[test]
+    fn leaving_the_call_drops_the_share_with_it() {
+        let mut app = main_app();
+        app.voice = Some("c6".to_owned());
+        app.sharing = true;
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Char('v'))),
+            Action::JoinVoice { channel: None }
+        );
+        assert!(!app.sharing, "no share without a call");
+    }
+
+
+    #[test]
+    fn a_call_shows_the_share_key_in_the_hint_line() {
+        let mut app = main_app();
+        app.focus = Pane::Channels;
+        app.voice = Some("c6".to_owned());
+        app.voice_members = vec![crate::app::VoiceRow {
+            user_id: "7".to_owned(),
+            name: "rohan".to_owned(),
+            muted: false,
+            deaf: false,
+            local_muted: false,
+            gain: 100,
+            speaking: true,
+        }];
+        let frame = crate::dump_frame(&app, 100, 30);
+        let bottom = frame.lines().last().unwrap_or_default();
+        println!("{frame}");
+        assert!(
+            bottom.contains("s share screen"),
+            "the hint line names the share key: {bottom}"
+        );
+        assert!(bottom.contains("v leave"), "and still names leaving: {bottom}");
     }
 
     #[test]

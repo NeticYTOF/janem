@@ -313,6 +313,19 @@ packet goes out, the same way the audio side refuses a mode it cannot seal. a fa
 in the tests runs the whole handshake: hello, identify, the udp question, the protocol
 selection, the key, and the video status, and it checks the status names ssrc plus one.
 
+the interface can start one now. `s` in a call sends a share command, which puts up the
+video state, asks for a stream, and waits for the two answers; when both are in, the
+client opens the share socket and runs the frame clock with the real screen and a real
+encoder behind it. pressing `s` again stops the clock, deletes the stream and puts the
+video state back down. leaving the call does the same, so a share can never outlive the
+call it belonged to. outside a call the key says it needs one instead of doing nothing.
+
+the clock asks for ten frames a second, but it waits for each frame instead of dropping
+one, so on this machine a share runs at whatever openh264 manages: a 640x360 frame takes
+about a fifth of a second to encode here, which is a few frames a second. that is slow
+enough to be worth a faster preset later, and it is honest rather than a share that claims
+thirty and sends five.
+
 what is still not proven: none of this has been in a real call yet.
 
 ## screen share, what the reference says

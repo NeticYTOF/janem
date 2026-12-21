@@ -547,6 +547,17 @@ fn run_tui(
                     .block_on(sender.send(Command::PersonVolume { user_id, louder }));
                 None
             }
+            Action::ShareScreen { on } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet, so there is nothing to share to".to_owned());
+                };
+                if app.voice.is_none() {
+                    return Some("screen share needs a call: join a voice channel first".to_owned());
+                }
+                let _ = runtime_handle.block_on(sender.send(Command::ShareScreen { on }));
+                None
+            }
             Action::JoinVoice { channel } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {

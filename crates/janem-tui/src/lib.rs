@@ -11,6 +11,7 @@ pub mod adapter;
 pub mod app;
 pub mod emoji;
 pub mod icons;
+pub mod keymap;
 pub mod markdown;
 pub mod media;
 pub mod run;
@@ -18,6 +19,7 @@ pub mod theme;
 pub mod ui;
 
 pub use app::{App, Autocomplete, Connection, LoginState, Overlay, OverlayKind, Pane, Screen, Snapshot};
+pub use keymap::{Binding, Key, Keymap, Loaded};
 pub use run::{Action, Live, Outcome, handle_key, run, suggest};
 pub use theme::{Theme, Token};
 

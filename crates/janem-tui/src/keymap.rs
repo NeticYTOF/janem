@@ -1,0 +1,697 @@
+//! every key that means the same thing on every screen, in a file you can edit.
+//!
+//! these are the bindings the help overlay lists: moving, panes, messages, and the
+//! app keys. keys that only mean something inside a text box or an overlay stay
+//! fixed, because changing them would break typing.
+//!
+//! the file sits next to the config, at `<config>/janem/keymap.toml`. a missing
+//! file is written out with every default in it on first start, so there is always
+//! something to edit. a file that names only some bindings keeps the defaults for
+//! the rest, and an empty list turns a binding off.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+/// something a key can do, whatever screen is showing
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Binding {
+    /// leave janem
+    Quit,
+    /// start typing a message
+    Compose,
+    /// show the key list
+    Help,
+    /// open settings
+    Settings,
+    /// the command list
+    Palette,
+    /// jump to a channel
+    Switcher,
+    /// mentions and unreads
+    Inbox,
+    /// one row down
+    MoveDown,
+    /// one row up
+    MoveUp,
+    /// the next pane
+    PaneNext,
+    /// the pane before
+    PanePrev,
+    /// open what is selected
+    Open,
+    /// react to the selected message
+    React,
+    /// the pins in this channel
+    Pins,
+    /// search this channel
+    Search,
+    /// load more members
+    MembersMore,
+    /// mark this server read
+    Acknowledge,
+    /// start a thread on the selected message
+    ThreadNew,
+    /// open the thread on the selected message
+    ThreadOpen,
+    /// edit your own message
+    MessageEdit,
+    /// delete your own message
+    MessageDelete,
+    /// reply to the selected message
+    MessageReply,
+    /// back one step
+    Dismiss,
+}
+
+impl Binding {
+    /// every binding, in the order the help overlay shows them
+    pub const ALL: [Binding; 23] = [
+        Binding::MoveDown,
+        Binding::MoveUp,
+        Binding::PaneNext,
+        Binding::PanePrev,
+        Binding::Open,
+        Binding::React,
+        Binding::ThreadOpen,
+        Binding::ThreadNew,
+        Binding::MessageReply,
+        Binding::MessageEdit,
+        Binding::MessageDelete,
+        Binding::Pins,
+        Binding::Acknowledge,
+        Binding::MembersMore,
+        Binding::Compose,
+        Binding::Search,
+        Binding::Switcher,
+        Binding::Palette,
+        Binding::Inbox,
+        Binding::Settings,
+        Binding::Help,
+        Binding::Dismiss,
+        Binding::Quit,
+    ];
+
+    /// the name this binding has in the file, which is also what docs call it
+    pub const fn name(self) -> &'static str {
+        match self {
+            Binding::Quit => "quit",
+            Binding::Compose => "compose",
+            Binding::Help => "help",
+            Binding::Settings => "settings",
+            Binding::Palette => "palette",
+            Binding::Switcher => "switcher",
+            Binding::Inbox => "inbox",
+            Binding::MoveDown => "move_down",
+            Binding::MoveUp => "move_up",
+            Binding::PaneNext => "pane_next",
+            Binding::PanePrev => "pane_prev",
+            Binding::Open => "open",
+            Binding::React => "react",
+            Binding::Pins => "pins",
+            Binding::Search => "search",
+            Binding::MembersMore => "members_more",
+            Binding::Acknowledge => "acknowledge",
+            Binding::ThreadNew => "thread_new",
+            Binding::ThreadOpen => "thread_open",
+            Binding::MessageEdit => "message_edit",
+            Binding::MessageDelete => "message_delete",
+            Binding::MessageReply => "message_reply",
+            Binding::Dismiss => "dismiss",
+        }
+    }
+
+    /// the words the help overlay puts next to the keys
+    pub const fn label(self) -> &'static str {
+        match self {
+            Binding::Quit => "quit",
+            Binding::Compose => "type a message",
+            Binding::Help => "this list",
+            Binding::Settings => "settings",
+            Binding::Palette => "all commands",
+            Binding::Switcher => "go to a channel",
+            Binding::Inbox => "notifications",
+            Binding::MoveDown => "down",
+            Binding::MoveUp => "up",
+            Binding::PaneNext => "next pane",
+            Binding::PanePrev => "pane before",
+            Binding::Open => "open",
+            Binding::React => "react",
+            Binding::Pins => "pins in this channel",
+            Binding::Search => "search this channel",
+            Binding::MembersMore => "load more members",
+            Binding::Acknowledge => "mark this server read",
+            Binding::ThreadNew => "start a thread",
+            Binding::ThreadOpen => "open the thread",
+            Binding::MessageEdit => "edit your message",
+            Binding::MessageDelete => "delete your message",
+            Binding::MessageReply => "reply",
+            Binding::Dismiss => "back one step",
+        }
+    }
+
+    /// the heading this binding is listed under
+    pub const fn group(self) -> &'static str {
+        match self {
+            Binding::MoveDown | Binding::MoveUp => "moving",
+            Binding::PaneNext | Binding::PanePrev => "panes",
+            Binding::Open
+            | Binding::React
+            | Binding::ThreadOpen
+            | Binding::ThreadNew
+            | Binding::MessageReply
+            | Binding::MessageEdit
+            | Binding::MessageDelete
+            | Binding::Pins => "the selected message",
+            Binding::Acknowledge | Binding::MembersMore => "the selected channel",
+            _ => "anywhere",
+        }
+    }
+
+    /// the binding a name refers to, for reading the file
+    pub fn from_name(name: &str) -> Option<Self> {
+        let name = name.trim().to_ascii_lowercase().replace('-', "_");
+        Binding::ALL.into_iter().find(|binding| binding.name() == name)
+    }
+}
+
+/// one key press: a code, and the modifiers that are not implied by the code
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Key {
+    /// which key
+    pub code: KeyCode,
+    /// was ctrl held
+    pub ctrl: bool,
+    /// was alt held
+    pub alt: bool,
+}
+
+impl Key {
+    /// a plain key, no modifiers
+    pub const fn plain(code: KeyCode) -> Self {
+        Self { code, ctrl: false, alt: false }
+    }
+
+    /// does this binding fire for this press
+    ///
+    /// shift is not compared, because crossterm already folds it into the
+    /// character: shift+a arrives as a capital `A`, and that is how it is written
+    /// in the file too
+    pub fn matches(&self, event: &KeyEvent) -> bool {
+        let ctrl = event.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = event.modifiers.contains(KeyModifiers::ALT);
+        if ctrl != self.ctrl || alt != self.alt {
+            return false;
+        }
+        match (self.code, event.code) {
+            (KeyCode::Char(mine), KeyCode::Char(theirs)) => mine == theirs,
+            (mine, theirs) => mine == theirs,
+        }
+    }
+
+    /// how this key is written in the file and on screen
+    pub fn label(&self) -> String {
+        let mut out = String::new();
+        if self.ctrl {
+            out.push_str("ctrl+");
+        }
+        if self.alt {
+            out.push_str("alt+");
+        }
+        out.push_str(&match self.code {
+            KeyCode::Char(' ') => "space".to_owned(),
+            KeyCode::Char(ch) => ch.to_string(),
+            KeyCode::Enter => "enter".to_owned(),
+            KeyCode::Tab => "tab".to_owned(),
+            KeyCode::BackTab => "shift+tab".to_owned(),
+            KeyCode::Esc => "esc".to_owned(),
+            KeyCode::Backspace => "backspace".to_owned(),
+            KeyCode::Delete => "delete".to_owned(),
+            KeyCode::Insert => "insert".to_owned(),
+            KeyCode::Up => "up".to_owned(),
+            KeyCode::Down => "down".to_owned(),
+            KeyCode::Left => "left".to_owned(),
+            KeyCode::Right => "right".to_owned(),
+            KeyCode::Home => "home".to_owned(),
+            KeyCode::End => "end".to_owned(),
+            KeyCode::PageUp => "pageup".to_owned(),
+            KeyCode::PageDown => "pagedown".to_owned(),
+            KeyCode::F(n) => format!("f{n}"),
+            other => format!("{other:?}").to_lowercase(),
+        });
+        out
+    }
+
+    /// read a key the way a person writes one: `j`, `enter`, `ctrl+k`, `shift+a`
+    pub fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        if text.is_empty() {
+            return None;
+        }
+        // a lone plus is a key too, so only split when there is something after it
+        let mut ctrl = false;
+        let mut alt = false;
+        let mut shift = false;
+        let mut rest = text;
+        loop {
+            let lower = rest.to_ascii_lowercase();
+            if let Some(tail) = lower.strip_prefix("ctrl+") {
+                if !tail.is_empty() {
+                    ctrl = true;
+                    rest = &rest[5..];
+                    continue;
+                }
+            }
+            if let Some(tail) = lower.strip_prefix("control+") {
+                if !tail.is_empty() {
+                    ctrl = true;
+                    rest = &rest[8..];
+                    continue;
+                }
+            }
+            if let Some(tail) = lower.strip_prefix("alt+") {
+                if !tail.is_empty() {
+                    alt = true;
+                    rest = &rest[4..];
+                    continue;
+                }
+            }
+            if let Some(tail) = lower.strip_prefix("option+") {
+                if !tail.is_empty() {
+                    alt = true;
+                    rest = &rest[7..];
+                    continue;
+                }
+            }
+            // shift is folded into the character or the tab, the way crossterm
+            // reports it, so it is read here and applied below
+            if let Some(tail) = lower.strip_prefix("shift+") {
+                if !tail.is_empty() {
+                    shift = true;
+                    rest = &rest[6..];
+                    continue;
+                }
+            }
+            break;
+        }
+        let code = match rest.to_ascii_lowercase().as_str() {
+            "enter" | "return" => KeyCode::Enter,
+            "tab" if shift => KeyCode::BackTab,
+            "tab" => KeyCode::Tab,
+            "shift+tab" | "backtab" => KeyCode::BackTab,
+            "esc" | "escape" => KeyCode::Esc,
+            "space" => KeyCode::Char(' '),
+            "backspace" => KeyCode::Backspace,
+            "delete" | "del" => KeyCode::Delete,
+            "insert" | "ins" => KeyCode::Insert,
+            "up" => KeyCode::Up,
+            "down" => KeyCode::Down,
+            "left" => KeyCode::Left,
+            "right" => KeyCode::Right,
+            "home" => KeyCode::Home,
+            "end" => KeyCode::End,
+            "pageup" | "pgup" => KeyCode::PageUp,
+            "pagedown" | "pgdn" => KeyCode::PageDown,
+            name => {
+                let mut chars = rest.chars();
+                let first = chars.next()?;
+                if chars.next().is_some() {
+                    // a function key, or a name nobody knows
+                    if let Some(number) = name.strip_prefix('f') {
+                        return number.parse::<u8>().ok().map(|n| Self { code: KeyCode::F(n), ctrl, alt });
+                    }
+                    return None;
+                }
+                // a capital is what shift and a letter arrive as
+                KeyCode::Char(if shift { first.to_ascii_uppercase() } else { first })
+            }
+        };
+        Some(Self { code, ctrl, alt })
+    }
+}
+
+/// every binding and the keys that fire it
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Keymap {
+    bindings: BTreeMap<Binding, Vec<Key>>,
+}
+
+impl Default for Keymap {
+    fn default() -> Self {
+        Self::defaults()
+    }
+}
+
+impl Keymap {
+    /// the bindings janem starts with
+    pub fn defaults() -> Self {
+        let mut bindings = BTreeMap::new();
+        let mut set = |binding: Binding, keys: &[Key]| {
+            bindings.insert(binding, keys.to_vec());
+        };
+        let plain = Key::plain;
+        set(Binding::MoveDown, &[plain(KeyCode::Char('j')), plain(KeyCode::Down)]);
+        set(Binding::MoveUp, &[plain(KeyCode::Char('k')), plain(KeyCode::Up)]);
+        set(
+            Binding::PaneNext,
+            &[plain(KeyCode::Char('l')), plain(KeyCode::Right), plain(KeyCode::Tab)],
+        );
+        set(
+            Binding::PanePrev,
+            &[plain(KeyCode::Char('h')), plain(KeyCode::Left), plain(KeyCode::BackTab)],
+        );
+        set(Binding::Open, &[plain(KeyCode::Enter)]);
+        set(Binding::React, &[plain(KeyCode::Char('r'))]);
+        set(Binding::ThreadOpen, &[plain(KeyCode::Char('t'))]);
+        set(Binding::ThreadNew, &[plain(KeyCode::Char('M'))]);
+        set(Binding::MessageReply, &[plain(KeyCode::Char('R'))]);
+        set(Binding::MessageEdit, &[plain(KeyCode::Char('e'))]);
+        set(Binding::MessageDelete, &[plain(KeyCode::Char('d'))]);
+        set(Binding::Pins, &[plain(KeyCode::Char('P'))]);
+        set(Binding::Acknowledge, &[plain(KeyCode::Char('A'))]);
+        set(Binding::MembersMore, &[plain(KeyCode::Char('n'))]);
+        set(Binding::Compose, &[plain(KeyCode::Char('i'))]);
+        set(Binding::Search, &[plain(KeyCode::Char('/'))]);
+        set(Binding::Switcher, &[Key { code: KeyCode::Char('p'), ctrl: true, alt: false }]);
+        set(Binding::Palette, &[Key { code: KeyCode::Char('k'), ctrl: true, alt: false }]);
+        set(Binding::Inbox, &[Key { code: KeyCode::Char('i'), ctrl: true, alt: false }]);
+        set(
+            Binding::Settings,
+            &[plain(KeyCode::Char(',')), Key { code: KeyCode::Char('n'), ctrl: true, alt: false }],
+        );
+        set(Binding::Help, &[plain(KeyCode::Char('?'))]);
+        set(Binding::Dismiss, &[plain(KeyCode::Esc)]);
+        set(Binding::Quit, &[plain(KeyCode::Char('q'))]);
+        Self { bindings }
+    }
+
+    /// the keys that fire a binding, which may be none
+    pub fn keys(&self, binding: Binding) -> &[Key] {
+        self.bindings.get(&binding).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    /// the keys that fire a binding, written the way the overlay shows them
+    pub fn keys_label(&self, binding: Binding) -> String {
+        let labels: Vec<String> = self.keys(binding).iter().map(Key::label).collect();
+        labels.join(" / ")
+    }
+
+    /// change a binding
+    pub fn set(&mut self, binding: Binding, keys: Vec<Key>) {
+        self.bindings.insert(binding, keys);
+    }
+
+    /// which binding this press belongs to, if any
+    pub fn lookup(&self, event: &KeyEvent) -> Option<Binding> {
+        Binding::ALL
+            .into_iter()
+            .find(|binding| self.keys(*binding).iter().any(|key| key.matches(event)))
+    }
+
+    /// the bindings this keymap fires twice, which means one of them never runs
+    pub fn conflicts(&self) -> Vec<(Key, Binding, Binding)> {
+        let mut out = Vec::new();
+        for (index, first) in Binding::ALL.into_iter().enumerate() {
+            for second in Binding::ALL.into_iter().skip(index + 1) {
+                for key in self.keys(first) {
+                    if self.keys(second).contains(key) {
+                        out.push((*key, first, second));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// read a keymap file over the defaults
+    ///
+    /// a name the file gets wrong is reported and skipped rather than failing the
+    /// whole file, because one typo should not leave someone with no keys
+    pub fn from_toml(text: &str) -> (Self, Vec<String>) {
+        let mut keymap = Self::defaults();
+        let mut warnings = Vec::new();
+        let table: toml::Table = match toml::from_str(text) {
+            Ok(table) => table,
+            Err(err) => {
+                warnings.push(format!("keymap is not valid toml, using the defaults: {err}"));
+                return (keymap, warnings);
+            }
+        };
+        for (name, value) in table {
+            let Some(binding) = Binding::from_name(&name) else {
+                warnings.push(format!("no such binding: {name}"));
+                continue;
+            };
+            let Some(list) = value.as_array() else {
+                warnings.push(format!("{name} should be a list of keys, like [\"ctrl+k\"]"));
+                continue;
+            };
+            let mut keys = Vec::new();
+            for entry in list {
+                let Some(text) = entry.as_str() else {
+                    warnings.push(format!("{name} has a key that is not text"));
+                    continue;
+                };
+                match Key::parse(text) {
+                    Some(key) => keys.push(key),
+                    None => warnings.push(format!("{name}: {text} is not a key i know")),
+                }
+            }
+            keymap.set(binding, keys);
+        }
+        for (key, first, second) in keymap.conflicts() {
+            warnings.push(format!(
+                "{} fires both {} and {}, so {} never runs",
+                key.label(),
+                first.name(),
+                second.name(),
+                second.name()
+            ));
+        }
+        (keymap, warnings)
+    }
+
+    /// write the keymap out as the file it is read from, with the notes that make
+    /// it editable by someone who has never opened it before
+    pub fn to_toml(&self) -> String {
+        let mut out = String::new();
+        out.push_str(
+            "# janem keys\n\
+             #\n\
+             # one line per action, listing the keys that fire it. write a key the way\n\
+             # you would say it: a character on its own, or enter, tab, esc, up, down,\n\
+             # left, right, home, end, pageup, pagedown, space, backspace, delete, f1 to\n\
+             # f12, with ctrl+ or alt+ in front. a capital letter is shift and that\n\
+             # letter, so shift+a is written A.\n\
+             #\n\
+             # delete a line and that action keeps its default. set it to [] to turn it\n\
+             # off. this file is read when janem starts, and again from settings (,).\n\
+             # ctrl+c always quits, whatever this file says, so there is always a way out.\n",
+        );
+        let mut group = "";
+        for binding in Binding::ALL {
+            if binding.group() != group {
+                group = binding.group();
+                out.push_str(&format!("\n# {group}\n"));
+            }
+            let keys: Vec<String> = self
+                .keys(binding)
+                .iter()
+                .map(|key| format!("\"{}\"", key.label()))
+                .collect();
+            out.push_str(&format!("{} = [{}]\n", binding.name(), keys.join(", ")));
+        }
+        out
+    }
+
+    /// read the file, writing the defaults first when there is no file yet
+    ///
+    /// nothing here can stop janem starting: a file that cannot be read is a
+    /// warning and the defaults, because a broken keymap should never be a wall
+    pub fn load(path: &Path) -> Loaded {
+        let mut warnings = Vec::new();
+        let mut created = false;
+        if !path.exists() {
+            let keymap = Self::defaults();
+            if let Some(dir) = path.parent() {
+                if let Err(err) = std::fs::create_dir_all(dir) {
+                    warnings.push(format!("could not make {}: {err}", dir.display()));
+                }
+            }
+            match std::fs::write(path, keymap.to_toml()) {
+                Ok(()) => created = true,
+                Err(err) => warnings.push(format!(
+                    "could not write {}: {err}, so the keys are the defaults and nothing is editable yet",
+                    path.display()
+                )),
+            }
+            return Loaded { keymap, warnings, path: path.to_path_buf(), created };
+        }
+        match std::fs::read_to_string(path) {
+            Ok(text) => {
+                let (keymap, mut file_warnings) = Self::from_toml(&text);
+                warnings.append(&mut file_warnings);
+                Loaded { keymap, warnings, path: path.to_path_buf(), created }
+            }
+            Err(err) => {
+                warnings.push(format!("could not read {}: {err}", path.display()));
+                Loaded { keymap: Self::defaults(), warnings, path: path.to_path_buf(), created }
+            }
+        }
+    }
+}
+
+/// what came back from reading the keymap file
+#[derive(Debug, Clone)]
+pub struct Loaded {
+    /// the bindings to use
+    pub keymap: Keymap,
+    /// everything that was wrong with the file, in words a person can act on
+    pub warnings: Vec<String>,
+    /// where the file is
+    pub path: PathBuf,
+    /// did this run write the file for the first time
+    pub created: bool,
+}
+
+/// where the keymap lives: beside the config, in the same folder janem owns
+pub fn default_path() -> Option<PathBuf> {
+    janem_discord::Config::default_path()
+        .and_then(|config| config.parent().map(Path::to_path_buf))
+        .map(|dir| dir.join("keymap.toml"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn press(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    fn press_ctrl(ch: char) -> KeyEvent {
+        KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL)
+    }
+
+    #[test]
+    fn every_binding_has_a_default_key() {
+        let keymap = Keymap::defaults();
+        for binding in Binding::ALL {
+            assert!(!keymap.keys(binding).is_empty(), "{} has no key", binding.name());
+        }
+    }
+
+    #[test]
+    fn the_defaults_do_not_fight_over_a_key() {
+        assert_eq!(Keymap::defaults().conflicts(), Vec::new());
+    }
+
+    #[test]
+    fn a_key_is_read_the_way_it_is_written() {
+        let key = Key::parse("ctrl+k").unwrap();
+        assert_eq!(key, Key { code: KeyCode::Char('k'), ctrl: true, alt: false });
+        assert_eq!(key.label(), "ctrl+k");
+
+        assert_eq!(Key::parse("enter").unwrap().code, KeyCode::Enter);
+        assert_eq!(Key::parse("shift+tab").unwrap().code, KeyCode::BackTab);
+        assert_eq!(Key::parse("shift+tab").unwrap().label(), "shift+tab");
+        assert_eq!(Key::parse("shift+a").unwrap().code, KeyCode::Char('A'));
+        assert_eq!(Key::parse("A").unwrap().code, KeyCode::Char('A'));
+        assert_eq!(Key::parse("?").unwrap().code, KeyCode::Char('?'));
+        assert_eq!(Key::parse("space").unwrap().code, KeyCode::Char(' '));
+        assert_eq!(Key::parse("f5").unwrap().code, KeyCode::F(5));
+        assert_eq!(Key::parse("nonsense"), None);
+        assert_eq!(Key::parse(""), None);
+    }
+
+    #[test]
+    fn shift_is_folded_into_the_character() {
+        let key = Key::parse("shift+a").unwrap();
+        assert!(key.matches(&KeyEvent::new(KeyCode::Char('A'), KeyModifiers::SHIFT)));
+        assert!(!key.matches(&press(KeyCode::Char('a'))));
+    }
+
+    #[test]
+    fn a_press_finds_its_binding() {
+        let keymap = Keymap::defaults();
+        assert_eq!(keymap.lookup(&press(KeyCode::Char('j'))), Some(Binding::MoveDown));
+        assert_eq!(keymap.lookup(&press(KeyCode::Down)), Some(Binding::MoveDown));
+        assert_eq!(keymap.lookup(&press_ctrl('k')), Some(Binding::Palette));
+        assert_eq!(keymap.lookup(&press(KeyCode::Char('k'))), Some(Binding::MoveUp));
+        assert_eq!(keymap.lookup(&press(KeyCode::Char('z'))), None);
+    }
+
+    #[test]
+    fn a_file_overrides_only_what_it_names() {
+        let (keymap, warnings) = Keymap::from_toml("quit = [\"ctrl+q\"]\n");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(keymap.keys_label(Binding::Quit), "ctrl+q");
+        // everything else keeps the default
+        assert_eq!(keymap.keys_label(Binding::Compose), "i");
+    }
+
+    #[test]
+    fn an_empty_list_turns_a_binding_off() {
+        let (keymap, warnings) = Keymap::from_toml("help = []\n");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(keymap.keys(Binding::Help).is_empty());
+        assert_eq!(keymap.lookup(&press(KeyCode::Char('?'))), None);
+    }
+
+    #[test]
+    fn a_typo_is_a_warning_not_a_wall() {
+        let (keymap, warnings) = Keymap::from_toml("compse = [\"i\"]\nquit = [\"ctrl+q\"]\n");
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("compse"), "{warnings:?}");
+        assert_eq!(keymap.keys_label(Binding::Quit), "ctrl+q");
+    }
+
+    #[test]
+    fn a_key_nobody_knows_is_reported_and_skipped() {
+        let (keymap, warnings) = Keymap::from_toml("quit = [\"ctrl+q\", \"banana\"]\n");
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("banana"), "{warnings:?}");
+        assert_eq!(keymap.keys(Binding::Quit).len(), 1);
+    }
+
+    #[test]
+    fn two_actions_on_one_key_is_reported() {
+        let (_, warnings) = Keymap::from_toml("quit = [\"j\"]\n");
+        assert!(warnings.iter().any(|warning| warning.contains("move_down")), "{warnings:?}");
+    }
+
+    #[test]
+    fn broken_toml_falls_back_to_the_defaults() {
+        let (keymap, warnings) = Keymap::from_toml("quit = [\n");
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(keymap, Keymap::defaults());
+    }
+
+    #[test]
+    fn the_file_it_writes_reads_back_the_same() {
+        let keymap = Keymap::defaults();
+        let (again, warnings) = Keymap::from_toml(&keymap.to_toml());
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(again, keymap);
+    }
+
+    #[test]
+    fn a_missing_file_is_written_with_every_binding_in_it() {
+        let dir = std::env::temp_dir().join(format!("janem-keymap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("keymap.toml");
+        let loaded = Keymap::load(&path);
+        assert!(loaded.created);
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        let text = std::fs::read_to_string(&path).unwrap();
+        for binding in Binding::ALL {
+            assert!(text.contains(binding.name()), "{} missing from the file", binding.name());
+        }
+        // and reading it back gives the same keys
+        let second = Keymap::load(&path);
+        assert!(!second.created);
+        assert_eq!(second.keymap, Keymap::defaults());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -1024,6 +1024,25 @@ fn draw_messages(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_widget(Paragraph::new(visible), padded);
 }
 
+/// what the member list says about its dots while the connection is down
+///
+/// a presence dot is a claim about somebody else right now, so it is the one thing in
+/// the lists that is actively misleading when it is old. an unread count is a count of
+/// what already arrived, which stays true whether or not the socket is up.
+///
+/// the words depend on how wide the pane is, because a member list beside a wide
+/// conversation is roomy and the same list on a small terminal is sixteen columns
+fn presence_note(app: &App, width: usize) -> Option<&'static str> {
+    match &app.snapshot.connection {
+        Connection::Reconnecting { .. } | Connection::Offline { .. } => Some(if width >= 17 {
+            "presence is old"
+        } else {
+            "dots are old"
+        }),
+        _ => None,
+    }
+}
+
 /// what the pane says while the connection is down, if anything
 ///
 /// the status line names the state; this says what the state means for the messages
@@ -1450,8 +1469,31 @@ fn draw_members(frame: &mut Frame, app: &App, area: Rect) {
             theme.color(Token::Border)
         }))
         .style(Style::default().bg(theme.color(Token::Surface)));
-    let inner = block.inner(area);
+    let mut inner = block.inner(area);
     frame.render_widget(block, area);
+
+    // the dots below are the last thing discord said about each person, and while the
+    // connection is down that is not the same as now. the row says so rather than the
+    // dots being dimmed, because dimming every dot reads as everyone leaving
+    if let Some(said) = presence_note(app, inner.width as usize) {
+        if inner.height > 3 {
+            frame.render_widget(
+                Paragraph::new(Line::from(Span::styled(said, theme.style(Token::Warn)))),
+                Rect {
+                    x: inner.x + 1,
+                    y: inner.y,
+                    width: inner.width.saturating_sub(1),
+                    height: 1,
+                },
+            );
+            inner = Rect {
+                x: inner.x,
+                y: inner.y + 1,
+                width: inner.width,
+                height: inner.height - 1,
+            };
+        }
+    }
 
     let items: Vec<ListItem> = app
         .snapshot
@@ -2203,6 +2245,30 @@ mod tests {
         // and a narrow one keeps the short hint rather than a clipped long one
         let narrow = crate::dump_frame(&app, 100, 30);
         assert!(narrow.contains("j/k scroll  i type  ? keys"), "{narrow}");
+    }
+
+    #[test]
+    fn the_member_list_says_its_dots_are_old() {
+        let mut app = main_app();
+        app.snapshot.connection = Connection::Reconnecting { resumable: true };
+        let frame = crate::dump_frame(&app, 140, 40);
+        assert!(frame.contains("presence is old"), "{frame}");
+
+        // the same list on a small terminal is sixteen columns, so the words are
+        // shorter rather than cut off in the middle of one
+        app.focus = Pane::Members;
+        app.snapshot.connection = Connection::Offline {
+            reason: "the token expired".to_owned(),
+        };
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("dots are old"), "{frame}");
+        assert!(!frame.contains("presence is o"), "cut in half:\n{frame}");
+
+        // and a ready one says nothing, with the first member back on the top row
+        app.snapshot.connection = Connection::Ready;
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(!frame.contains("dots are old"), "{frame}");
+        assert!(!frame.contains("presence is old"), "{frame}");
     }
 
     #[test]

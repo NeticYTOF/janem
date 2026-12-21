@@ -53,7 +53,11 @@ people on the right, one line of status at the bottom.
   when focused and wide enough (>= 100 cols). One cell gap on each side.
 - channel list: 22 cells at 100+ cols, 26 at 140+, hidden when the terminal is
   under 60 wide.
-- member list: hidden under 110 cols, 24 cells at 110+, 30 at 160+.
+- member list: hidden under 110 cols, 24 cells at 110+, 30 at 160+. while the
+  connection is down its presence dots are the last thing discord said rather than
+  the truth, so the pane's top row says `presence is old`, or `dots are old` when
+  the pane is too narrow for the longer words. an unread count needs no such note:
+  it counts what already arrived and stays true either way
 - composer: one line when empty, grows to 8, then scrolls internally.
 - status line: always present, 1 cell, full width.
 

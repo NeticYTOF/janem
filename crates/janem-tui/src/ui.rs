@@ -900,7 +900,7 @@ fn draw_messages(frame: &mut Frame, app: &App, area: Rect) {
     let theme = &app.theme;
     let focused = app.focus == Pane::Messages;
     let block = Block::default().style(Style::default().bg(theme.color(Token::Surface)));
-    let inner = block.inner(area);
+    let mut inner = block.inner(area);
     frame.render_widget(block, area);
 
     // a forum or media channel with nothing open shows its posts as tiles: a channel
@@ -917,6 +917,30 @@ fn draw_messages(frame: &mut Frame, app: &App, area: Rect) {
             inner,
         );
         return;
+    }
+
+    // while the connection is down the list below is only what janem had, and a list
+    // that says nothing about that reads as if nothing has been said since. the line is
+    // here rather than only in the status line because this is where the eyes are, and
+    // it takes its row out of the list rather than covering the top message
+    if let Some(said) = stale_line(app) {
+        if inner.height > 1 {
+            frame.render_widget(
+                Paragraph::new(Line::from(Span::styled(said, theme.style(Token::Warn)))),
+                Rect {
+                    x: inner.x + 1,
+                    y: inner.y,
+                    width: inner.width.saturating_sub(1),
+                    height: 1,
+                },
+            );
+            inner = Rect {
+                x: inner.x,
+                y: inner.y + 1,
+                width: inner.width,
+                height: inner.height - 1,
+            };
+        }
     }
 
     let width = inner.width as usize;
@@ -998,6 +1022,35 @@ fn draw_messages(frame: &mut Frame, app: &App, area: Rect) {
         height: inner.height,
     };
     frame.render_widget(Paragraph::new(visible), padded);
+}
+
+/// what the pane says while the connection is down, if anything
+///
+/// the status line names the state; this says what the state means for the messages
+/// below, which is a different sentence and the one somebody reading needs. it stays
+/// short because the pane is narrow on a small terminal
+fn stale_line(app: &App) -> Option<String> {
+    let waited = app
+        .reconnecting_since
+        .map(|since| since.elapsed().as_secs())
+        .unwrap_or(0);
+    let head = if waited >= 5 {
+        format!("reconnecting for {waited}s")
+    } else {
+        "reconnecting".to_owned()
+    };
+    match &app.snapshot.connection {
+        Connection::Reconnecting { resumable: true } => {
+            Some(format!("{head} - the list may be behind"))
+        }
+        // a fresh session means the events in the gap are gone for good, which is a
+        // different thing to tell someone than "wait a moment"
+        Connection::Reconnecting { resumable: false } => {
+            Some(format!("{head} - some will not arrive"))
+        }
+        Connection::Offline { .. } => Some("offline - nothing new will arrive".to_owned()),
+        _ => None,
+    }
 }
 
 /// whether a message belongs to the one above it: same person, close in time, and
@@ -2150,6 +2203,37 @@ mod tests {
         // and a narrow one keeps the short hint rather than a clipped long one
         let narrow = crate::dump_frame(&app, 100, 30);
         assert!(narrow.contains("j/k scroll  i type  ? keys"), "{narrow}");
+    }
+
+    #[test]
+    fn the_list_says_whether_it_is_behind() {
+        let mut app = main_app();
+        app.snapshot.connection = Connection::Reconnecting { resumable: true };
+        app.reconnecting_since =
+            Some(std::time::Instant::now() - std::time::Duration::from_secs(42));
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(
+            frame.contains("reconnecting for 42s - the list may be behind"),
+            "{frame}"
+        );
+
+        // a reconnect that cannot resume says the messages in the gap will not turn up
+        app.snapshot.connection = Connection::Reconnecting { resumable: false };
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("some will not arrive"), "{frame}");
+
+        // and offline says the list will not move at all
+        app.snapshot.connection = Connection::Offline {
+            reason: "the token expired".to_owned(),
+        };
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("offline - nothing new will arrive"), "{frame}");
+
+        // a ready connection has no such line, and the top row is a message again
+        app.snapshot.connection = Connection::Ready;
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(!frame.contains("nothing new will arrive"), "{frame}");
+        assert!(!frame.contains("the list may be behind"), "{frame}");
     }
 
     #[test]

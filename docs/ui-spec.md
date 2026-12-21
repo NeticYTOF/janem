@@ -214,7 +214,7 @@ skipped:
 | empty | one centred muted line saying why it is empty, plus the key that fixes it |
 | error | one centred line in `danger` with the class of error, plus `r` to retry |
 | pending | the row exists with a `faint` clock glyph, replaced by the real row on the event |
-| stale | a thin `warn` line at the top of the pane saying it is reconnecting |
+| stale | a `warn` line on the top row of the conversation pane while the connection is down, taking its row out of the list rather than covering the top message: `reconnecting for 42s - the list may be behind`, `reconnecting for 42s - some will not arrive` when discord will not replay the gap, and `offline - nothing new will arrive`. it says what the state means for the messages below rather than repeating the state the status line already names |
 | disconnected | the status line turns `danger` and the message list keeps its content. the composer still takes what is typed, because a box that goes dead mid-sentence loses the sentence: `enter` refuses the send with `not connected - the message is kept, enter retries`, or `the files are kept` when files are held, and the words or the files stay where they are until the connection is back. a connection that drops mid-send reads the same way, `message back in the box - the connection dropped`, rather than handing back the transport's own url and rust error |
 
 The whole app has one connection state: `connecting`, `ready`, `reconnecting`,

@@ -12,6 +12,8 @@
 use serde_json::{json, Value};
 
 pub mod packet;
+#[cfg(feature = "audio")]
+pub mod audio;
 
 /// where a voice connection is
 #[derive(Debug, Clone, PartialEq, Eq)]

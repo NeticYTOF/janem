@@ -9,6 +9,8 @@ license.workspace = true
 [features]
 default = ["login"]
 login = ["janem-discord/login"]
+# the microphone and the opus codec, for a build that can actually speak
+audio = ["janem-discord/audio"]
 
 [[bin]]
 name = "janem"

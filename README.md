@@ -16,7 +16,7 @@ the theme is a file of named tokens rather than a pile of hardcoded colours. eve
 
 config sits in appdata on windows and .config everywhere else, the message cache lives beside it, and the log is one file you can actually read. deleting the cache costs you history, nothing else.
 
-building needs the msvc rust toolchain on windows and nothing beyond it, no C libraries, no sqlite, no openssl, no node. cargo build --release drops janem.exe in target/release. cargo test --workspace runs the suite. janem probe runs the backend with no interface at all and prints the event stream, which is how the gateway gets tested without a terminal.
+building needs the msvc rust toolchain on windows and nothing beyond it, no C libraries, no sqlite, no openssl, no node. cargo build --release drops janem.exe in target/release. voice is behind a flag because it needs the opus codec, which is the one piece that builds native code: cargo build --release --features audio compiles opus from source on the same toolchain, in about twenty seconds, and a build without the flag works and says that voice is missing rather than failing to link. cargo test --workspace runs the suite. janem probe runs the backend with no interface at all and prints the event stream, which is how the gateway gets tested without a terminal.
 
 it is early. the backend came first and the interface is being drawn on top of it, so if something looks unfinished it is.
 

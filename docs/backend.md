@@ -140,7 +140,19 @@ looks connected and stays silent is worse than a call that says why it will not
 start. `Sequencer` hands out the numbers: one sequence per packet, and the clock
 forward by the samples the packet carried, which is 960 for twenty milliseconds.
 
-the audio layer is not built yet. it needs a microphone through cpal, an opus
-encoder, and a loop that turns twenty millisecond blocks into packets, and it will
-land behind its own feature flag so a build without a codec still compiles and
-still says what is missing.
+the audio layer in `voice/audio.rs` is behind the `audio` feature, because it is
+the one piece that binds native code. `Collector` takes whatever sized chunks the
+device hands over and returns whole twenty millisecond blocks, keeping the
+remainder for the next chunk, because opus only takes exactly 960 frames and a
+device hands over anything. `Encoder` is opus at forty eight kilohertz stereo in
+voip mode, which is what a voice client is meant to ask for. `open` finds an input
+device that will run at forty eight kilohertz and pushes its sound down a channel;
+a device that will not run at that rate is refused by name and by rate rather than
+resampled, because resampling in the client is a second project and a place for
+sound to drift. opus builds from source on the same toolchain in about twenty
+seconds, so the flag costs nothing but the dependency.
+
+what is still missing above this layer is the sender: taking a block, encoding it,
+sealing it with `packet::seal`, and putting it on the udp socket the handshake
+opened, on a timer, with the speaking flag turned on and off. that is the next
+commit, and it is why the handshake keeps the socket rather than dropping it.

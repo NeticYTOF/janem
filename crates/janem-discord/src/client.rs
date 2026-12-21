@@ -792,6 +792,33 @@ async fn handle_command(
             }
         }
         Command::FetchHistory { channel_id, before, limit } => {
+            // what the store already has goes on screen first: a restart, or a slow
+            // network, should not mean an empty channel for a second
+            if before.is_none() {
+                if let Some(store) = &store {
+                    if let Ok(known) = store.recent(channel_id, limit as usize) {
+                        if !known.is_empty() {
+                            {
+                                let writer = cache.writer();
+                                let mut guard = writer.write().expect("cache lock poisoned");
+                                for message in &known {
+                                    let body =
+                                        serde_json::to_value(message).unwrap_or(Value::Null);
+                                    let _ = guard.apply("MESSAGE_CREATE", &body);
+                                }
+                            }
+                            let _ = events
+                                .send(ClientEvent::HistoryPage {
+                                    channel_id,
+                                    messages: known,
+                                    more: true,
+                                })
+                                .await;
+                        }
+                    }
+                }
+            }
+
             match rest.channel_messages(channel_id, before, limit).await {
                 Ok(mut messages) => {
                     let more = messages.len() as u8 >= limit;

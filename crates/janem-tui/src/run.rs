@@ -2659,6 +2659,21 @@ mod tests {
     }
 
     #[test]
+    fn the_people_list_marks_whoever_is_talking() {
+        let mut app = main_app();
+        let who = app.snapshot.members[0].id.clone();
+        let name = app.snapshot.members[0].name.clone();
+        app.voice_members = vec![crate::app::VoiceRow {
+            speaking: true,
+            ..crate::app::VoiceRow::new(who, name.clone(), false, false)
+        }];
+        app.open_overlay(OverlayKind::People);
+        let first = app.overlay.as_ref().expect("no list").items[0].label.clone();
+        assert!(first.starts_with('\u{25cf}'), "the talking row should be marked: {first}");
+        assert!(first.contains(&name), "and still say who it is: {first}");
+    }
+
+    #[test]
     fn starting_a_group_dm_with_nobody_picked_says_so_instead_of_sending_it() {
         let mut app = main_app();
         app.open_overlay(OverlayKind::People);

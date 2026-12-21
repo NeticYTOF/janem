@@ -770,12 +770,24 @@ fn colour_items(app: &App) -> Vec<OverlayItem> {
 /// that index: nothing raw is drawn, and two people with the same name are still two
 /// different rows
 fn people_items(app: &App) -> Vec<OverlayItem> {
+    // who is talking is drawn here the way the sidebar draws it, because the list is
+    // about people and a person mid sentence is the one thing worth seeing first
+    let talking: Vec<&str> = app
+        .voice_members
+        .iter()
+        .filter(|row| row.speaking)
+        .map(|row| row.user_id.as_str())
+        .collect();
     let mut items: Vec<OverlayItem> = app
         .snapshot
         .members
         .iter()
         .map(|member| OverlayItem {
-            label: member.name.clone(),
+            label: if talking.contains(&member.id.as_str()) {
+                format!("\u{25cf} {}", member.name)
+            } else {
+                member.name.clone()
+            },
             key: None,
             description: if app.group_picks.contains(&member.id) {
                 Some("added".to_owned())

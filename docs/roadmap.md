@@ -46,9 +46,10 @@ what janem does differently.
 - the leader window: `space` opens a short list of single letters, each running an
   action, with the letters living in a `[leader_chords]` table in the keymap file so a
   bad name is reported rather than silently dead. `enter` runs the row under the cursor.
-- a dead-end pass, first half: every list that can be empty now says why in one line
-  instead of drawing an empty box, including when a filter is what emptied it. checked
-  across seven lists at 100x30, 140x40 and 180x50.
+- a dead-end pass: every list that can be empty says why in one line instead of drawing
+  an empty box, including when a filter is what emptied it, and every key that cannot
+  work where it was pressed says what it needs instead of doing nothing quietly. the
+  empty lists are checked across seven lists at 100x30, 140x40 and 180x50.
 - sending a sticker: `G` opens the picker with the server's own stickers first and then
   discord's packs, and `enter` sends the one under the cursor. the picker says it is
   loading rather than opening blank, and an id is never shown on screen: the row carries
@@ -69,9 +70,7 @@ what janem does differently.
 
 ## next
 
-1. a dead-end pass over every screen: nothing that opens a list should end in a blank
-   frame, and every error should say what to do next.
-2. message translation, which is blocked on a provider: there is nothing honest to ship
+1. message translation, which is blocked on a provider: there is nothing honest to ship
    until there is one, and a dead button is worse than an absent one.
 
 ## deliberately out of scope for now

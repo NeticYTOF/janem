@@ -573,6 +573,7 @@ pub enum Action {
 /// which is what actually changes the sound
 fn voice_volume(app: &mut crate::app::App, up: bool) -> Action {
     let Some(row) = app.voice_members.get_mut(app.voice_index) else {
+        app.notice = Some("nobody is in the call yet, v joins a voice channel".to_owned());
         return Action::None;
     };
     row.gain = if up {
@@ -953,11 +954,19 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
             Action::None
         }
         Binding::React => {
+            if app.selected_message().is_none() {
+                app.notice = Some("there is no message under the cursor".to_owned());
+                return Action::None;
+            }
             app.open_overlay(OverlayKind::Reactions);
             Action::None
         }
-        Binding::Pins => Action::FetchPins {
-            channel: app.selected_channel().map(|c| c.id.clone()).unwrap_or_default(),
+        Binding::Pins => match app.selected_channel().map(|channel| channel.id.clone()) {
+            Some(channel) => Action::FetchPins { channel },
+            None => {
+                app.notice = Some("pick a channel first, j and k walk the channel list".to_owned());
+                Action::None
+            }
         },
         Binding::Search => {
             app.open_overlay(OverlayKind::Search);
@@ -976,13 +985,20 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
         Binding::MembersMore => {
             // only the member list has more to load
             if app.focus != Pane::Members {
+                app.notice = Some(
+                    "n loads more members, and the member list is its own pane: h and l move between panes"
+                        .to_owned(),
+                );
                 return Action::None;
             }
             let guild = app.snapshot.guilds.get(app.guild_index).map(|row| row.id.clone());
             let after = app.snapshot.members.last().map(|member| member.id.clone());
             match guild {
                 Some(guild) if guild != "dm" => Action::FetchMembers { guild, after },
-                _ => Action::None,
+                _ => {
+                    app.notice = Some("a dm has no member list".to_owned());
+                    Action::None
+                }
             }
         }
         Binding::VoiceMute => {
@@ -992,22 +1008,27 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
                 let user_id = row.user_id.clone();
                 Action::MutePerson { user_id, muted }
             } else {
+                app.notice = Some("nobody is in the call yet, v joins a voice channel".to_owned());
                 Action::None
             }
         }
         Binding::VoiceLouder => voice_volume(app, true),
         Binding::VoiceQuieter => voice_volume(app, false),
         Binding::VoiceNext => {
-            if !app.voice_members.is_empty() {
-                app.voice_index = (app.voice_index + 1) % app.voice_members.len();
+            if app.voice_members.is_empty() {
+                app.notice = Some("nobody is in the call yet, v joins a voice channel".to_owned());
+                return Action::None;
             }
+            app.voice_index = (app.voice_index + 1) % app.voice_members.len();
             Action::None
         }
         Binding::VoicePrev => {
-            if !app.voice_members.is_empty() {
-                app.voice_index =
-                    (app.voice_index + app.voice_members.len() - 1) % app.voice_members.len();
+            if app.voice_members.is_empty() {
+                app.notice = Some("nobody is in the call yet, v joins a voice channel".to_owned());
+                return Action::None;
             }
+            app.voice_index =
+                (app.voice_index + app.voice_members.len() - 1) % app.voice_members.len();
             Action::None
         }
         Binding::OpenSelected => open_selected(app),
@@ -1026,7 +1047,10 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
                     }
                     Action::AckGuild { guild }
                 }
-                _ => Action::None,
+                _ => {
+                    app.notice = Some("a dm has nothing to mark read".to_owned());
+                    Action::None
+                }
             }
         }
         Binding::PreviewBig => {
@@ -1147,9 +1171,14 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
         Binding::MessageEdit => edit_selected(app),
         Binding::MessageDelete => delete_selected(app),
         Binding::MessageReply => {
-            if let Some(message) = app.snapshot.messages.get(app.message_index) {
-                app.reply_to = Some((message.id.clone(), message.author.clone()));
-                app.editing = true;
+            match app.snapshot.messages.get(app.message_index) {
+                Some(message) => {
+                    app.reply_to = Some((message.id.clone(), message.author.clone()));
+                    app.editing = true;
+                }
+                None => {
+                    app.notice = Some("there is no message under the cursor".to_owned());
+                }
             }
             Action::None
         }
@@ -1819,9 +1848,11 @@ fn open_selected(app: &mut App) -> Action {
 /// before they have said anything in it is a question with no good answer
 fn create_thread(app: &mut App) -> Action {
     let Some(message) = app.selected_message() else {
+        app.notice = Some("there is no message under the cursor".to_owned());
         return Action::None;
     };
     let Some(channel) = app.reading_channel() else {
+        app.notice = Some("pick a channel first, j and k walk the channel list".to_owned());
         return Action::None;
     };
     let words: String = message.body.split_whitespace().take(8).collect::<Vec<_>>().join(" ");
@@ -1850,6 +1881,7 @@ fn open_thread(app: &mut App) -> Action {
 /// start editing the selected message, if it is yours
 fn edit_selected(app: &mut App) -> Action {
     let Some(message) = app.selected_message() else {
+        app.notice = Some("there is no message under the cursor".to_owned());
         return Action::None;
     };
     if !is_mine(app, message) {
@@ -2927,6 +2959,41 @@ mod tests {
             author: "agneya".to_owned(),
             preview: preview.to_owned(),
             message_id: message_id.to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_key_that_cannot_work_here_says_what_it_needs() {
+        let mut app = main_app();
+        // nobody is in a call, so the call keys have nothing to act on and say so
+        for key_press in ['m', ']', '+'] {
+            app.notice = None;
+            let _ = handle_key(&mut app, key(KeyCode::Char(key_press)));
+            assert!(
+                app.notice.as_deref().unwrap_or_default().contains("nobody is in the call"),
+                "{key_press} should say the call is empty: {:?}",
+                app.notice
+            );
+        }
+        // the member list has its own pane, and n says which
+        app.notice = None;
+        app.focus = Pane::Messages;
+        let _ = handle_key(&mut app, key(KeyCode::Char('n')));
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("its own pane"),
+            "n should say where it works: {:?}",
+            app.notice
+        );
+        // nothing under the cursor, for the keys that act on a message
+        app.snapshot.messages.clear();
+        for key_press in ['R', 'r', 'e'] {
+            app.notice = None;
+            let _ = handle_key(&mut app, key(KeyCode::Char(key_press)));
+            assert!(
+                app.notice.as_deref().unwrap_or_default().contains("no message under the cursor"),
+                "{key_press} should say there is no message: {:?}",
+                app.notice
+            );
         }
     }
 

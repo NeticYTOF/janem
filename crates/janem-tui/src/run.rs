@@ -2162,6 +2162,11 @@ fn open_selected(app: &mut App) -> Action {
     if let Some(path) = message.medias.first().cloned() {
         return Action::OpenUrl { url: path };
     }
+    // a file that is not a picture has no local copy to open, so the url is what opens
+    // it: the browser downloads it, which is what opening a file means for a link
+    if let Some(url) = message.attachment_urls.first().cloned() {
+        return Action::OpenUrl { url };
+    }
     match crate::markdown::links(&message.body).into_iter().next() {
         Some(url) => Action::OpenUrl { url },
         None => {
@@ -5537,6 +5542,23 @@ mod tests {
         app.thread_open = Some(("900000000000000001".into(), "thread".into()));
         assert_eq!(handle_key(&mut app, key(KeyCode::Esc)), Action::None);
         assert!(app.thread_open.is_none());
+    }
+
+    #[test]
+    fn a_file_on_a_message_can_be_opened() {
+        let mut app = main_app();
+        // a message with a file on it and no picture: a log, not an image
+        let index = app
+            .snapshot
+            .messages
+            .iter()
+            .position(|row| !row.attachment_urls.is_empty())
+            .expect("the mock has a message with an attachment");
+        app.message_index = index;
+        app.snapshot.messages[index].medias.clear();
+        app.snapshot.messages[index].body = String::new();
+        let url = app.snapshot.messages[index].attachment_urls[0].clone();
+        assert_eq!(open_selected(&mut app), Action::OpenUrl { url });
     }
 
     #[test]

@@ -76,6 +76,7 @@ impl Live {
                     // to try once more
                     let files = app.files_refused(&nonce);
                     let words = app.text_refused(&nonce);
+                    let edit = app.edit_refused(&nonce);
                     let said = match &error {
                         janem_discord::Error::RateLimit { retry_after_ms, .. } => format!(
                             "discord is holding this channel for {}s",
@@ -86,20 +87,20 @@ impl Live {
                     // what became of the send goes first, because the status line is one
                     // line and it is the words or the files a person is looking for, not
                     // the reason they came back
-                    let what = match (words, files) {
-                        (crate::app::Refusal::Back, _) => {
-                            Some("message back in the box".to_owned())
-                        }
-                        (_, crate::app::Refusal::Back) => {
-                            Some("files back under the box".to_owned())
-                        }
-                        (crate::app::Refusal::Gone, _) => {
-                            Some("message saved as a draft there".to_owned())
-                        }
-                        (_, crate::app::Refusal::Gone) => {
-                            Some("files dropped, the channel changed".to_owned())
-                        }
-                        _ => None,
+                    let what = if words == crate::app::Refusal::Back {
+                        Some("message back in the box".to_owned())
+                    } else if edit == crate::app::Refusal::Back {
+                        Some("the edit is back in the box".to_owned())
+                    } else if files == crate::app::Refusal::Back {
+                        Some("files back under the box".to_owned())
+                    } else if words == crate::app::Refusal::Gone {
+                        Some("message saved as a draft there".to_owned())
+                    } else if edit == crate::app::Refusal::Gone {
+                        Some("the edit is saved as a draft there".to_owned())
+                    } else if files == crate::app::Refusal::Gone {
+                        Some("files dropped, the channel changed".to_owned())
+                    } else {
+                        None
                     };
                     app.notice = Some(match what {
                         Some(what) => format!("{what} - {said}"),
@@ -109,6 +110,7 @@ impl Live {
                 janem_discord::ClientEvent::CommandOk { nonce, .. } => {
                     app.files_accepted(&nonce);
                     app.text_accepted(&nonce);
+                    app.edit_accepted(&nonce);
                 }
                 janem_discord::ClientEvent::Error(error) => {
                     app.notice = Some(error.message());
@@ -3506,6 +3508,52 @@ mod tests {
         app.files_accepted("nonce-4");
         assert!(app.sending_files.is_none());
         assert!(app.pending_files.is_empty(), "a send that landed is not put back");
+    }
+
+    #[test]
+    fn a_refused_edit_puts_the_words_and_the_message_back() {
+        let mut app = main_app();
+        let channel = app.selected_channel().expect("a channel").id.clone();
+        app.sending_edit = Some((
+            "edit-1".to_owned(),
+            channel.clone(),
+            "m2".to_owned(),
+            "fixed the typo".to_owned(),
+        ));
+
+        // a refusal for another command leaves the box alone
+        assert_eq!(app.edit_refused("edit-2"), crate::app::Refusal::NotMine);
+        assert!(app.composer.is_empty());
+
+        // its own refusal puts the words back with the message they were changing, so
+        // the next enter saves the edit rather than sending a new message
+        assert_eq!(app.edit_refused("edit-1"), crate::app::Refusal::Back);
+        assert_eq!(app.composer, "fixed the typo");
+        assert_eq!(app.edit_target.as_deref(), Some("m2"));
+        assert!(app.editing, "the box takes the cursor");
+
+        // a box with something else in it keeps the words as a draft instead
+        app.composer = "something newer".to_owned();
+        app.edit_target = None;
+        app.sending_edit = Some((
+            "edit-3".to_owned(),
+            channel.clone(),
+            "m2".to_owned(),
+            "the lost edit".to_owned(),
+        ));
+        assert_eq!(app.edit_refused("edit-3"), crate::app::Refusal::Gone);
+        assert_eq!(app.composer, "something newer", "the newer words stay");
+        assert_eq!(app.drafts.get(&channel).map(String::as_str), Some("the lost edit"));
+
+        // and an edit that landed leaves nothing waiting
+        app.sending_edit = Some((
+            "edit-4".to_owned(),
+            channel,
+            "m2".to_owned(),
+            "saved".to_owned(),
+        ));
+        app.edit_accepted("edit-4");
+        assert!(app.sending_edit.is_none());
     }
 
     #[test]

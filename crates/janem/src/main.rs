@@ -402,15 +402,33 @@ fn run_tui(
                 else {
                     return Some("that message cannot be edited".to_owned());
                 };
+                // the words and the message they change are remembered against the
+                // nonce, so a refusal puts both back in the box
+                let sent = nonce();
+                app.sending_edit = Some((
+                    sent.clone(),
+                    channel.clone(),
+                    message.clone(),
+                    body.clone(),
+                ));
                 let command = Command::EditMessage {
-                    nonce: nonce(),
+                    nonce: sent.clone(),
                     channel_id: janem_discord::ChannelId(channel_id),
                     message_id: janem_discord::MessageId(message_id),
                     content: body,
                 };
                 match runtime_handle.block_on(sender.send(command)) {
                     Ok(()) => None,
-                    Err(err) => Some(format!("could not save the edit: {}", err.message())),
+                    Err(err) => {
+                        let back = app.edit_refused(&sent);
+                        Some(match back {
+                            janem_tui::app::Refusal::Back => format!(
+                                "could not save the edit: {} - the edit is back in the box",
+                                err.message()
+                            ),
+                            _ => format!("could not save the edit: {}", err.message()),
+                        })
+                    }
                 }
             }
             Action::Delete { channel, message } => {

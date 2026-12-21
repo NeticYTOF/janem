@@ -1307,6 +1307,9 @@ pub struct App {
     /// the words a send is carrying, with its nonce and channel, for the same reason:
     /// a refusal that eats what was typed is worse than the refusal
     pub sending_text: Option<(String, String, String)>,
+    /// an edit a send is carrying: its nonce, the channel, the message it changes and
+    /// the words, so a refusal puts the words and the message back in the box
+    pub sending_edit: Option<(String, String, String, String)>,
     /// which messages were on screen in the last frame, in reading order, so their
     /// pictures can be asked for without waiting for the cursor to reach them
     pub visible_messages: std::cell::RefCell<Vec<usize>>,
@@ -1406,6 +1409,7 @@ impl App {
     pending_files: Vec::new(),
     sending_files: None,
     sending_text: None,
+    sending_edit: None,
     files_at: std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")),
     visible_messages: std::cell::RefCell::new(Vec::new()),
     message_rows: std::cell::RefCell::new(Vec::new()),
@@ -2055,6 +2059,54 @@ impl App {
             self.drafts.insert(channel, text);
         }
         Refusal::Gone
+    }
+
+    /// put a refused edit back in the box, with the message it was changing
+    ///
+    /// the words go back with their message only while the same channel is open and the
+    /// box is free, the rule a refused message follows: anything else keeps the words as
+    /// a draft rather than pushing them in front of something newer
+    pub fn edit_refused(&mut self, nonce: &str) -> Refusal {
+        let (channel, message, body) = match &self.sending_edit {
+            Some((sent, channel, message, body)) if sent == nonce => {
+                (channel.clone(), message.clone(), body.clone())
+            }
+            _ => return Refusal::NotMine,
+        };
+        self.sending_edit = None;
+        let here = self
+            .selected_channel()
+            .map(|row| row.id == channel)
+            .unwrap_or(false);
+        if here && self.composer.trim().is_empty() && self.edit_target.is_none() {
+            self.composer = body;
+            self.composer_at = None;
+            self.edit_target = Some(message);
+            self.focus = Pane::Messages;
+            self.editing = true;
+            return Refusal::Back;
+        }
+        let draft_free = self
+            .drafts
+            .get(&channel)
+            .map(|draft| draft.trim().is_empty())
+            .unwrap_or(true);
+        if draft_free {
+            self.drafts.insert(channel, body);
+        }
+        Refusal::Gone
+    }
+
+    /// the edit landed, so it is not waiting to be tried again
+    pub fn edit_accepted(&mut self, nonce: &str) {
+        if self
+            .sending_edit
+            .as_ref()
+            .map(|(sent, _, _, _)| sent == nonce)
+            .unwrap_or(false)
+        {
+            self.sending_edit = None;
+        }
     }
 
     /// the send landed, so its words are not waiting to be tried again

@@ -375,7 +375,10 @@ reading.
   with `message back in the box` before the reason. if the box already holds
   something newer, or the cursor has moved to another channel, the words are kept
   as that channel's draft and the notice says `message saved as a draft there`,
-  because pushing them in front of newer words would lose those instead
+  because pushing them in front of newer words would lose those instead. an edit
+  that is refused comes back the same way and brings the message it was changing
+  with it, so the banner reads `editing this message` again and the next `enter`
+  saves the edit rather than sending a new message
 - a file send that comes back refused puts its files back under the box and the
   cursor with them, so the next `enter` is the retry. the notice leads with what
   became of them (`files back under the box - discord is holding this channel for

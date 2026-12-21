@@ -206,6 +206,14 @@ pub enum Command {
         /// how many results at most
         limit: u8,
     },
+    /// set what janem appears as. this goes over the gateway socket, not the rest
+    /// api, so it is carried rather than requested
+    SetPresence {
+        /// online, idle, dnd or invisible
+        status: String,
+        /// the line under the name, when there is one
+        activity: Option<String>,
+    },
     /// stop everything
     Shutdown,
 }
@@ -415,6 +423,11 @@ impl Client {
         let (event_tx, event_rx) = mpsc::channel(2048);
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let (signal_tx, signal_rx) = mpsc::channel(4096);
+        // what only the gateway socket can say. the status starts as whatever the
+        // config asked for, so the first connection already shows the right thing
+        let (outbound_tx, outbound_rx) = mpsc::unbounded_channel();
+        let presence =
+            gateway::presence_update(&config.presence.status, config.presence.activity.as_deref());
         let store = config.cache_path().ok().and_then(|path| Store::open(path).ok());
 
         tokio::spawn(gateway::run(
@@ -422,6 +435,7 @@ impl Client {
             config.gateway_url.clone(),
             signal_tx,
             shutdown_rx.clone(),
+            outbound_rx,
         ));
 
         tokio::spawn(run_loop(
@@ -432,6 +446,8 @@ impl Client {
             signal_rx,
             event_tx,
             shutdown_rx,
+            outbound_tx,
+            presence,
         ));
 
         Ok(Self {
@@ -449,6 +465,8 @@ async fn run_loop(
     mut signals: mpsc::Receiver<GatewaySignal>,
     events: mpsc::Sender<ClientEvent>,
     mut shutdown: watch::Receiver<bool>,
+    outbound: mpsc::UnboundedSender<Value>,
+    mut presence: Value,
 ) {
     let mut connected_once = false;
     loop {
@@ -471,6 +489,9 @@ async fn run_loop(
                     }
                     GatewaySignal::Identified { .. } | GatewaySignal::Resumed { .. } => {
                         connected_once = true;
+                        // the status goes with the connection, so a reconnect puts
+                        // janem back to whatever it was set to
+                        let _ = outbound.send(presence.clone());
                         let _ = events.send(ClientEvent::Connection(ConnectionState::Ready)).await;
                     }
                     GatewaySignal::Latency(duration) => {
@@ -507,6 +528,13 @@ async fn run_loop(
             Some(command) = commands.recv() => {
                 if matches!(command, Command::Shutdown) {
                     return;
+                }
+                // a status is a gateway frame, not a rest call, so it never reaches
+                // the command handler
+                if let Command::SetPresence { status, activity } = &command {
+                    presence = gateway::presence_update(status, activity.as_deref());
+                    let _ = outbound.send(presence.clone());
+                    continue;
                 }
                 let rest = Arc::clone(&rest);
                 let cache = cache.clone();
@@ -930,6 +958,7 @@ async fn handle_command(
                 .send(ClientEvent::SearchResults { nonce, channel_id, query, messages })
                 .await;
         }
+        Command::SetPresence { .. } => {}
         Command::Shutdown => {}
     }
 }

@@ -24,6 +24,8 @@ pub mod op {
     pub const HEARTBEAT: u8 = 1;
     /// client identifies
     pub const IDENTIFY: u8 = 2;
+    /// client sets what it appears as
+    pub const PRESENCE_UPDATE: u8 = 3;
     /// client resumes a session
     pub const RESUME: u8 = 6;
     /// server asks the client to reconnect, resumable
@@ -143,6 +145,39 @@ pub fn identify(token: &str) -> Value {
     })
 }
 
+/// the statuses discord accepts, in the order janem offers them
+pub const STATUSES: [&str; 4] = ["online", "idle", "dnd", "invisible"];
+
+/// a status name discord will take, or `online`
+///
+/// the config file can say anything at all, so anything that is not one of the
+/// four becomes online rather than a payload discord refuses
+pub fn clean_status(status: &str) -> &'static str {
+    let wanted = status.trim().to_ascii_lowercase();
+    match wanted.as_str() {
+        "idle" => "idle",
+        "dnd" | "do not disturb" | "busy" => "dnd",
+        "invisible" | "offline" | "appear offline" => "invisible",
+        _ => "online",
+    }
+}
+
+/// what janem appears as, sent on op 3
+///
+/// `since` is null and `afk` is false because a status here is chosen on purpose,
+/// not because the keyboard went quiet, and an activity is a plain line of text
+pub fn presence_update(status: &str, activity: Option<&str>) -> Value {
+    let status = clean_status(status);
+    let activities = match activity {
+        Some(text) if !text.trim().is_empty() => json!([{ "name": text.trim(), "type": 0 }]),
+        _ => json!([]),
+    };
+    json!({
+        "op": op::PRESENCE_UPDATE,
+        "d": { "since": null, "activities": activities, "status": status, "afk": false }
+    })
+}
+
 /// the resume payload
 pub fn resume(token: &str, session_id: &str, sequence: u64) -> Value {
     json!({
@@ -192,6 +227,7 @@ pub async fn run(
     url: String,
     signals: mpsc::Sender<GatewaySignal>,
     mut shutdown: tokio::sync::watch::Receiver<bool>,
+    mut outbound: mpsc::UnboundedReceiver<Value>,
 ) {
     let mut session = Session::default();
     let mut attempt: u32 = 0;
@@ -203,7 +239,16 @@ pub async fn run(
         }
         let target = session.resume_url.clone().unwrap_or_else(|| url.clone());
 
-        match connect_once(&token, &target, &mut session, &mut signals, &mut shutdown).await {
+        match connect_once(
+            &token,
+            &target,
+            &mut session,
+            &mut signals,
+            &mut shutdown,
+            &mut outbound,
+        )
+        .await
+        {
             Ok(Outcome::Shutdown) => return,
             Ok(Outcome::Fatal(reason)) => {
                 let _ = signals.send(GatewaySignal::AuthFailed { reason }).await;
@@ -249,6 +294,7 @@ async fn connect_once(
     session: &mut Session,
     signals: &mut mpsc::Sender<GatewaySignal>,
     shutdown: &mut tokio::sync::watch::Receiver<bool>,
+    outbound: &mut mpsc::UnboundedReceiver<Value>,
 ) -> Result<Outcome, Error> {
     let (ws, _response) = tokio_tungstenite::connect_async(url)
         .await
@@ -307,6 +353,22 @@ async fn connect_once(
                     .map_err(|e| Error::Network(e.to_string()))?;
                 awaiting_ack = true;
                 last_heartbeat = std::time::Instant::now();
+            }
+
+            // anything the interface asked the socket to say: a status, and later
+            // whatever else only the gateway can carry
+            payload = outbound.recv() => {
+                match payload {
+                    Some(payload) => {
+                        write
+                            .send(WsMessage::Text(payload.to_string().into()))
+                            .await
+                            .map_err(|e| Error::Network(e.to_string()))?;
+                    }
+                    // every sender is gone, so nothing is left to say and the
+                    // client is on its way out
+                    None => return Ok(Outcome::Shutdown),
+                }
             }
 
             frame = read.next() => {
@@ -467,6 +529,36 @@ mod tests {
         let payload = identify("token-here");
         assert_eq!(payload["d"]["intents"].as_u64().unwrap(), INTENTS);
         assert_eq!(payload["op"].as_u64(), Some(2));
+    }
+
+    #[test]
+    fn a_status_goes_out_as_a_presence_frame() {
+        let payload = presence_update("idle", Some("shipping janem"));
+        assert_eq!(payload["op"], 3);
+        assert_eq!(payload["d"]["status"], "idle");
+        assert_eq!(payload["d"]["activities"][0]["name"], "shipping janem");
+        assert_eq!(payload["d"]["activities"][0]["type"], 0);
+        assert_eq!(payload["d"]["afk"], false);
+        assert!(payload["d"]["since"].is_null());
+    }
+
+    #[test]
+    fn a_status_with_no_activity_sends_no_activities() {
+        let payload = presence_update("online", None);
+        assert_eq!(payload["d"]["activities"].as_array().map(Vec::len), Some(0));
+        let blank = presence_update("online", Some("   "));
+        assert_eq!(blank["d"]["activities"].as_array().map(Vec::len), Some(0));
+    }
+
+    #[test]
+    fn a_status_the_file_made_up_becomes_online() {
+        assert_eq!(clean_status("busy"), "dnd");
+        assert_eq!(clean_status("  Idle "), "idle");
+        assert_eq!(clean_status("appear offline"), "invisible");
+        assert_eq!(clean_status("sleepy"), "online");
+        for status in STATUSES {
+            assert_eq!(clean_status(status), status);
+        }
     }
 
     #[test]

@@ -255,7 +255,15 @@ fn message_row(message: &Message, me: Option<UserId>) -> MessageRow {
             .map(|attachment| attachment.filename.clone()),
         // filled once the attachment has been fetched and cached locally
         media: None,
-        attachment_url: message.attachments.first().map(|a| a.url.clone()).filter(|u| !u.is_empty()),
+        // a sticker is drawn the same way an image attachment is: the png comes off
+        // discord's sticker route. a lottie sticker has no still picture to fetch, so
+        // it keeps its name line and nothing pretends otherwise.
+        attachment_url: message
+            .attachments
+            .first()
+            .map(|a| a.url.clone())
+            .filter(|u| !u.is_empty())
+            .or_else(|| sticker_url(message)),
         // a thread hangs off the message in the raw payload; a client that ignored
         // it would hide half the conversation
         thread_id: message
@@ -269,7 +277,8 @@ fn message_row(message: &Message, me: Option<UserId>) -> MessageRow {
             .attachments
             .first()
             .and_then(|a| a.content_type.as_deref())
-            .is_some_and(|kind| kind.starts_with("image/")),
+            .is_some_and(|kind| kind.starts_with("image/"))
+            || (message.attachments.is_empty() && sticker_url(message).is_some()),
         // the answers a poll offers, by id, so a number key can vote for one
         poll_answers: message
             .poll
@@ -282,6 +291,18 @@ fn message_row(message: &Message, me: Option<UserId>) -> MessageRow {
             })
             .unwrap_or_default(),
     }
+}
+
+/// where a sticker's still picture lives, when it has one
+///
+/// discord numbers sticker formats: 1 is png, 2 is animated png, 3 is lottie and 4 is
+/// gif. a terminal can show the first two, so those are fetched and the others are not.
+fn sticker_url(message: &Message) -> Option<String> {
+    message
+        .sticker_items
+        .iter()
+        .find(|sticker| sticker.format_type == 1 || sticker.format_type == 2)
+        .map(|sticker| format!("https://media.discordapp.net/stickers/{}.png?size=160", sticker.id))
 }
 
 /// the lines an embed, a sticker or a poll adds under a message
@@ -456,6 +477,40 @@ mod extras_tests {
             row.extras
         );
         assert_eq!(row.poll_answers, vec![(1, "yes".to_owned()), (2, "no".to_owned())]);
+    }
+
+
+    #[test]
+    fn a_png_sticker_is_fetched_like_an_image_and_a_lottie_is_not() {
+        let png = parse(json!({
+            "id": "1", "channel_id": "2",
+            "author": { "id": "9", "username": "aarav" },
+            "content": "",
+            "timestamp": "2026-12-21T02:00:00+00:00",
+            "sticker_items": [{ "id": "77", "name": "catjam", "format_type": 1 }]
+        }));
+        let row = message_row(&png, None);
+        assert!(row.attachment_is_image, "a png sticker is a picture");
+        assert_eq!(
+            row.attachment_url.as_deref(),
+            Some("https://media.discordapp.net/stickers/77.png?size=160")
+        );
+
+        let lottie = parse(json!({
+            "id": "3", "channel_id": "2",
+            "author": { "id": "9", "username": "aarav" },
+            "content": "",
+            "timestamp": "2026-12-21T02:00:00+00:00",
+            "sticker_items": [{ "id": "78", "name": "party", "format_type": 3 }]
+        }));
+        let row = message_row(&lottie, None);
+        assert!(!row.attachment_is_image, "a lottie has no still picture to fetch");
+        assert!(row.attachment_url.is_none());
+        assert!(
+            row.extras.iter().any(|line| line.contains("sticker: party")),
+            "the name still shows: {:?}",
+            row.extras
+        );
     }
 
     #[test]

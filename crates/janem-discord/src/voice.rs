@@ -307,6 +307,12 @@ pub fn parse_ip_discovery(response: &[u8]) -> Option<(String, u16)> {
 /// failed and letting the person try again
 pub const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
+/// how long the gateway gets to answer a join with a session and a server
+///
+/// the handshake cannot start until discord says where the voice server is, so a join
+/// that is never answered sits at "asking to join" with nothing to time out on
+pub const JOIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
 /// open the voice socket, handshake, and come back with a session
 ///
 /// everything the handshake does happens inside one deadline: the tcp connect, the
@@ -982,6 +988,11 @@ pub fn voice_state_video(guild_id: &str, channel_id: &str, video: bool) -> Value
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_join_the_gateway_never_answers_is_given_up_on() {
+        assert_eq!(super::JOIN_TIMEOUT.as_secs(), 15);
+    }
+
     #[test]
     fn a_join_that_hangs_gives_up_instead_of_handshaking_for_ever() {
         // the number is in the sentence a person reads, so it is worth pinning: a

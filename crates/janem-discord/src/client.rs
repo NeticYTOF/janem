@@ -800,6 +800,9 @@ async fn run_loop(
     // the task that owns a joined call, so leaving can stop it instead of leaving a
     // socket and a microphone running behind an idle screen
     let mut voice_task: Option<tokio::task::JoinHandle<()>> = None;
+    // when a join that has not been answered yet should be given up on, so "asking to
+    // join" cannot last for the rest of the session
+    let mut join_deadline: Option<tokio::time::Instant> = None;
     // a screen share is its own connection, its own ticket and its own task
     let mut share_ticket = crate::voice::stream::StreamTicket::default();
     // a build without the video feature has nothing to put in these, so they are
@@ -820,7 +823,28 @@ async fn run_loop(
     // takes effect on the next block
     let noise_on = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
     loop {
+        // copied out before the select so the arm below can write to the deadline
+        // itself without holding a borrow of it
+        let join_due = join_deadline.unwrap_or_else(tokio::time::Instant::now);
         tokio::select! {
+            // a join the gateway never answered is given up on rather than left saying
+            // "asking to join" for ever
+            _ = tokio::time::sleep_until(join_due), if join_deadline.is_some() => {
+                join_deadline = None;
+                ticket = crate::voice::VoiceTicket::default();
+                voice_open = false;
+                if let Some(task) = voice_task.take() {
+                    task.abort();
+                }
+                callers_now = None;
+                let _ = events
+                    .send(ClientEvent::Voice {
+                        state: crate::voice::VoiceState::Closed(
+                            "discord did not answer the join in 15s".to_owned(),
+                        ),
+                    })
+                    .await;
+            }
             _ = shutdown.changed() => {
                 if *shutdown.borrow() {
                     return;
@@ -909,6 +933,7 @@ async fn run_loop(
                                     None => {
                                         ticket = crate::voice::VoiceTicket::default();
                                         voice_open = false;
+                                        join_deadline = None;
                                         if let Some(task) = voice_task.take() {
                                             task.abort();
                                         }
@@ -977,6 +1002,9 @@ async fn run_loop(
                         }
                         if ticket.complete() && !voice_open {
                             voice_open = true;
+                            // the answer arrived, so the join is no longer waiting on the
+                            // gateway: the handshake has its own deadline from here
+                            join_deadline = None;
                             let ticket = ticket.clone();
                             let user_id = me.clone().unwrap_or_default();
                             let speaking = events.clone();
@@ -1094,6 +1122,11 @@ async fn run_loop(
                         *self_deaf,
                     );
                     let _ = outbound.send(payload);
+                    join_deadline = if channel_id.is_some() {
+                        Some(tokio::time::Instant::now() + crate::voice::JOIN_TIMEOUT)
+                    } else {
+                        None
+                    };
                     let state = if channel_id.is_some() {
                         crate::voice::VoiceState::Requesting
                     } else {

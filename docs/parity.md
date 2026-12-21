@@ -116,7 +116,7 @@ that is his call, but the file says so instead of implying it away.
 | keymap file, every binding remappable | partial (the shared bindings are a file: written with every default on first start, read at start, reloadable from settings, tolerant the way the reference is tolerant - an unknown name or key is a warning and the rest of the file loads, and two actions on one key is named in a warning. missing: composer, popup and dashboard binding sets, chords and the leader key window, which the reference has and janem does not) |
 | leader key window | not started |
 | mouse: click, double click, right click | done in the conversation (a click focuses a pane and selects what is under the pointer, in the conversation that is the message itself even when it takes several rows; a double click replies to it and a right click opens its actions; the wheel walks the list under the cursor). a drag on the channel list's edge widens or narrows it, and the width stays where it was let go (12 to 40 columns, so it cannot eat the conversation) |
-| resize panes | not started |
+| resize panes | done for the channel list (drag its edge). the server rail and the member list keep the widths the layout gives them |
 | image protocols: kitty, sixel, iterm2 | partial - detected from the environment, drawing still goes through half blocks |
 | embeds | done (author, title, description and fields under the message, behind a bar, capped at eight lines so a link preview cannot take the screen) |
 | stickers | partial (the sticker's name is shown under the message; the sticker image itself is not fetched yet) |

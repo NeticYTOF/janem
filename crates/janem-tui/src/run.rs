@@ -108,6 +108,23 @@ impl Live {
                     self.dms = channels.into_iter().map(|channel| *channel).collect();
                     self.dirty = true;
                 }
+                janem_discord::ClientEvent::ForumPosts { channel_id, posts } => {
+                    let name = app
+                        .snapshot
+                        .channels
+                        .iter()
+                        .find(|row| row.id == channel_id.to_string())
+                        .map(|row| row.name.clone())
+                        .unwrap_or_else(|| "forum".to_owned());
+                    app.snapshot.posts = posts
+                        .iter()
+                        .map(|post| (post.id.to_string(), post.display_name()))
+                        .collect();
+                    app.forum = Some((channel_id.to_string(), name));
+                    app.post_index = 0;
+                    // the first post opens itself, so a forum is never an empty box
+                    app.loaded_channel = None;
+                }
                 janem_discord::ClientEvent::Commands { channel_id, commands } => {
                     // only the channel being read keeps its list, so switching
                     // channels asks again rather than showing the wrong commands
@@ -261,6 +278,11 @@ pub enum Action {
         guild: String,
         /// the last member of the page before this one
         after: Option<String>,
+    },
+    /// ask for a forum's posts
+    FetchForumPosts {
+        /// which forum
+        channel: String,
     },
     /// ask which slash commands this channel offers
     FetchCommands {
@@ -670,6 +692,13 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
             if app.thread_open.take().is_some() {
                 return Action::None;
             }
+            // a forum's post list is one step in, so esc goes back to the channels
+            if app.forum.take().is_some() {
+                app.snapshot.posts.clear();
+                app.post_index = 0;
+                app.loaded_channel = None;
+                return Action::None;
+            }
             app.notice = None;
             Action::None
         }
@@ -944,12 +973,8 @@ fn accept_autocomplete(app: &mut App) -> bool {
 /// one place for it, so moving the rail to another server, picking a channel or
 /// opening a dm all end up asking for the right history exactly once
 fn wanted_channel(app: &mut App) -> Action {
-    let channel = match &app.thread_open {
-        Some((id, _)) => id.clone(),
-        None => match app.selected_channel() {
-            Some(row) if !row.is_category => row.id.clone(),
-            _ => return Action::None,
-        },
+    let Some(channel) = app.reading_channel() else {
+        return Action::None;
     };
     if app.loaded_channel.as_deref() == Some(channel.as_str()) {
         return Action::None;
@@ -967,12 +992,8 @@ fn wanted_ack(app: &mut App) -> Action {
     let Some(message) = app.snapshot.messages.last() else {
         return Action::None;
     };
-    let channel = match &app.thread_open {
-        Some((id, _)) => id.clone(),
-        None => match app.selected_channel() {
-            Some(row) if !row.is_category => row.id.clone(),
-            _ => return Action::None,
-        },
+    let Some(channel) = app.reading_channel() else {
+        return Action::None;
     };
     let key = format!("{channel}:{}", message.id);
     if !app.acked.insert(key) {
@@ -1066,12 +1087,8 @@ fn search_action(app: &App) -> Action {
     if query.chars().count() < 2 {
         return Action::None;
     }
-    let channel = match &app.thread_open {
-        Some((id, _)) => id.clone(),
-        None => match app.selected_channel() {
-            Some(row) if !row.is_category => row.id.clone(),
-            _ => return Action::None,
-        },
+    let Some(channel) = app.reading_channel() else {
+        return Action::None;
     };
     Action::Search { channel, query: query.to_owned() }
 }
@@ -1087,12 +1104,8 @@ fn load_older(app: &App) -> Action {
     let Some(first) = app.snapshot.messages.first() else {
         return Action::None;
     };
-    let channel = match &app.thread_open {
-        Some((id, _)) => id.clone(),
-        None => match app.selected_channel() {
-            Some(row) if !row.is_category => row.id.clone(),
-            _ => return Action::None,
-        },
+    let Some(channel) = app.reading_channel() else {
+        return Action::None;
     };
     Action::LoadOlder { channel, before: first.id.clone() }
 }
@@ -1125,12 +1138,8 @@ fn create_thread(app: &mut App) -> Action {
     let Some(message) = app.selected_message() else {
         return Action::None;
     };
-    let channel = match &app.thread_open {
-        Some((id, _)) => id.clone(),
-        None => match app.selected_channel() {
-            Some(row) if !row.is_category => row.id.clone(),
-            _ => return Action::None,
-        },
+    let Some(channel) = app.reading_channel() else {
+        return Action::None;
     };
     let words: String = message.body.split_whitespace().take(8).collect::<Vec<_>>().join(" ");
     let name = if words.is_empty() {
@@ -1335,7 +1344,17 @@ fn selected_channel_action(app: &App) -> Action {
     if app.focus != Pane::Channels {
         return Action::None;
     }
+    // inside a forum the list is its posts, so moving the cursor reads that post
+    if app.forum.is_some() {
+        return match app.reading_channel() {
+            Some(post) => Action::SelectChannel(post),
+            None => Action::None,
+        };
+    }
     match app.selected_channel() {
+        Some(channel) if !channel.is_category && channel.is_forum => {
+            Action::FetchForumPosts { channel: channel.id.clone() }
+        }
         Some(channel) if !channel.is_category => Action::SelectChannel(channel.id.clone()),
         _ => Action::None,
     }
@@ -1876,6 +1895,47 @@ mod tests {
                 content: String::new(),
             }
         );
+    }
+
+    #[test]
+    fn moving_onto_a_forum_asks_for_its_posts() {
+        let mut app = main_app();
+        app.focus = Pane::Channels;
+        app.channel_index = 2;
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Char('j'))),
+            Action::FetchForumPosts { channel: "c3".to_owned() }
+        );
+    }
+
+    #[test]
+    fn inside_a_forum_the_cursor_walks_the_posts() {
+        let mut app = main_app();
+        app.focus = Pane::Channels;
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        app.post_index = 0;
+        app.channel_index = 0;
+
+        // moving reads the next post rather than moving down the channel list
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Char('j'))),
+            Action::SelectChannel("700000000000000002".to_owned())
+        );
+        assert_eq!(app.post_index, 1);
+        assert_eq!(app.channel_index, 0);
+        assert_eq!(app.reading_channel().as_deref(), Some("700000000000000002"));
+    }
+
+    #[test]
+    fn esc_leaves_the_forum_before_it_clears_anything_else() {
+        let mut app = main_app();
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        app.notice = Some("a notice".to_owned());
+        handle_key(&mut app, key(KeyCode::Esc));
+        assert!(app.forum.is_none());
+        assert!(app.snapshot.posts.is_empty());
+        // the notice is a step further back than the forum
+        assert!(app.notice.is_some());
     }
 
     #[test]

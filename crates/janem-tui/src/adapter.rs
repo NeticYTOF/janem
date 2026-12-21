@@ -182,6 +182,7 @@ pub fn snapshot(
             pins: Vec::new(),
         gifs: Vec::new(),
         commands: Vec::new(),
+        posts: Vec::new(),
             inbox,
             search_results: Vec::new(),
             members,
@@ -209,6 +210,7 @@ fn channel_row(cache: &janem_discord::Cache, channel: &Channel) -> ChannelRow {
         name: channel.display_name(),
         is_category: channel.is_category(),
         is_voice: channel.kind == janem_discord::model::CHANNEL_VOICE,
+        is_forum: channel.is_forum(),
         unread: cache.is_unread(channel.id),
         mentions: cache
             .read_state(channel.id)

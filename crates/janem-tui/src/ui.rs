@@ -106,6 +106,50 @@ fn draw_main(frame: &mut Frame, app: &App, area: Rect) {
     draw_status(frame, app, status);
 }
 
+/// a forum's posts, in place of the channel list
+///
+/// the forum's own name is the heading, so the pane says where the list came from,
+/// and the post being read is the selected row
+fn draw_posts(frame: &mut Frame, app: &App, area: Rect) {
+    let theme = &app.theme;
+    let focused = app.focus == Pane::Channels;
+    let block = pane_block(theme, "", focused);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let Some((_, name)) = &app.forum else {
+        return;
+    };
+    let mut items: Vec<ListItem> = Vec::with_capacity(app.snapshot.posts.len() + 1);
+    items.push(ListItem::new(Line::from(Span::styled(
+        fit(&format!("# {name}"), inner.width as usize),
+        theme.dim(Token::Faint).add_modifier(Modifier::BOLD),
+    ))));
+    for (index, (_, title)) in app.snapshot.posts.iter().enumerate() {
+        let selected = index == app.post_index && focused;
+        let marker = if selected { theme.icons.selection } else { "  " };
+        let spans = vec![
+            Span::raw(" "),
+            Span::styled(marker.to_owned(), theme.style(Token::Accent)),
+            Span::styled(
+                fit(title, (inner.width as usize).saturating_sub(3)),
+                if selected {
+                    theme.bold(Token::TextStrong)
+                } else {
+                    theme.style(Token::Text)
+                },
+            ),
+        ];
+        let line = Line::from(spans);
+        items.push(if selected {
+            ListItem::new(line).style(Style::default().bg(theme.color(Token::SurfaceAlt)))
+        } else {
+            ListItem::new(line)
+        });
+    }
+    frame.render_widget(List::new(items), inner);
+}
+
 fn pane_block<'a>(theme: &Theme, title: &'a str, focused: bool) -> Block<'a> {
     let border_color = if focused {
         theme.color(Token::BorderFocus)
@@ -176,6 +220,10 @@ fn draw_guilds(frame: &mut Frame, app: &App, area: Rect) {
 
 fn draw_channels(frame: &mut Frame, app: &App, area: Rect) {
     if area.width == 0 {
+        return;
+    }
+    if app.forum.is_some() {
+        draw_posts(frame, app, area);
         return;
     }
     let theme = &app.theme;

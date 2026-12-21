@@ -74,6 +74,8 @@ pub struct ChannelRow {
     pub is_category: bool,
     /// a voice channel
     pub is_voice: bool,
+    /// a forum, where the posts are threads rather than messages
+    pub is_forum: bool,
     /// unread
     pub unread: bool,
     /// mentions
@@ -205,6 +207,8 @@ pub struct Snapshot {
     pub gifs: Vec<(String, String, String)>,
     /// the slash commands this channel offers, as (name, description)
     pub commands: Vec<(String, String)>,
+    /// the posts of the forum being read, as (thread id, title)
+    pub posts: Vec<(String, String)>,
     /// mentions and dms that want attention, newest first
     pub inbox: Vec<InboxRow>,
     /// what the last search found, as (message id, one line about it)
@@ -641,6 +645,10 @@ pub struct App {
     pub regions: std::cell::Cell<Regions>,
     /// the channel whose slash commands have been asked for
     pub commands_for: Option<String>,
+    /// the forum whose posts the channel list is showing, as (id, name)
+    pub forum: Option<(String, String)>,
+    /// the post under the cursor inside that forum
+    pub post_index: usize,
 }
 
 impl App {
@@ -678,6 +686,8 @@ impl App {
             gif_searched: None,
             regions: std::cell::Cell::new(Regions::default()),
             commands_for: None,
+            forum: None,
+            post_index: 0,
         }
     }
 
@@ -893,6 +903,24 @@ impl App {
         self.snapshot.channels.get(self.channel_index)
     }
 
+    /// the channel whose messages should be on screen
+    ///
+    /// a thread comes first because it is what is open, then a post inside a forum,
+    /// then the channel the cursor is on. one answer, so the history fetch, the ack
+    /// and the composer never disagree about where a message would go.
+    pub fn reading_channel(&self) -> Option<String> {
+        if let Some((id, _)) = &self.thread_open {
+            return Some(id.clone());
+        }
+        if self.forum.is_some() {
+            return self.snapshot.posts.get(self.post_index).map(|(id, _)| id.clone());
+        }
+        match self.selected_channel() {
+            Some(row) if !row.is_category => Some(row.id.clone()),
+            _ => None,
+        }
+    }
+
     /// the message under the cursor, if the channel has any
     pub fn selected_message(&self) -> Option<&MessageRow> {
         self.snapshot.messages.get(self.message_index)
@@ -917,6 +945,15 @@ impl App {
 
     /// move the selection in the focused pane, clamped to the list
     pub fn move_selection(&mut self, delta: isize) {
+        // a forum's channel list is its posts, so the cursor walks those
+        if self.focus == Pane::Channels && self.forum.is_some() {
+            let len = self.snapshot.posts.len();
+            if len > 0 {
+                self.post_index =
+                    (self.post_index as isize + delta).clamp(0, len as isize - 1) as usize;
+            }
+            return;
+        }
         let (index, len) = match self.focus {
             Pane::Guilds => (&mut self.guild_index, self.snapshot.guilds.len()),
             Pane::Channels => (&mut self.channel_index, self.snapshot.channels.len()),
@@ -955,13 +992,13 @@ pub fn mock_snapshot() -> Snapshot {
     ];
 
     let channels = vec![
-        ChannelRow { id: "c0".into(), name: "TEXT CHANNELS".into(), is_category: true, is_voice: false, unread: false, mentions: 0 },
-        ChannelRow { id: "c1".into(), name: "general".into(), is_category: false, is_voice: false, unread: true, mentions: 0 },
-        ChannelRow { id: "c2".into(), name: "help".into(), is_category: false, is_voice: false, unread: true, mentions: 2 },
-        ChannelRow { id: "c3".into(), name: "showcase".into(), is_category: false, is_voice: false, unread: false, mentions: 0 },
-        ChannelRow { id: "c4".into(), name: "off-topic".into(), is_category: false, is_voice: false, unread: false, mentions: 0 },
-        ChannelRow { id: "c5".into(), name: "VOICE".into(), is_category: true, is_voice: false, unread: false, mentions: 0 },
-        ChannelRow { id: "c6".into(), name: "lounge".into(), is_category: false, is_voice: true, unread: false, mentions: 0 },
+        ChannelRow { id: "c0".into(), name: "TEXT CHANNELS".into(), is_category: true, is_voice: false, is_forum: false, unread: false, mentions: 0 },
+        ChannelRow { id: "c1".into(), name: "general".into(), is_category: false, is_voice: false, is_forum: false, unread: true, mentions: 0 },
+        ChannelRow { id: "c2".into(), name: "help".into(), is_category: false, is_voice: false, is_forum: false, unread: true, mentions: 2 },
+        ChannelRow { id: "c3".into(), name: "showcase".into(), is_category: false, is_voice: false, is_forum: true, unread: false, mentions: 0 },
+        ChannelRow { id: "c4".into(), name: "off-topic".into(), is_category: false, is_voice: false, is_forum: false, unread: false, mentions: 0 },
+        ChannelRow { id: "c5".into(), name: "VOICE".into(), is_category: true, is_voice: false, is_forum: false, unread: false, mentions: 0 },
+        ChannelRow { id: "c6".into(), name: "lounge".into(), is_category: false, is_voice: true, is_forum: false, unread: false, mentions: 0 },
     ];
 
     let messages = vec![
@@ -1082,6 +1119,10 @@ pub fn mock_snapshot() -> Snapshot {
         commands: vec![
             ("ping".into(), "check the bot is alive".into()),
             ("remind".into(), "set a reminder".into()),
+        ],
+        posts: vec![
+            ("700000000000000001".into(), "my fan is making a noise".into()),
+            ("700000000000000002".into(), "which keyboard should i buy".into()),
         ],
         gifs: vec![
             (

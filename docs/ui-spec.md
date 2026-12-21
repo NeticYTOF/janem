@@ -257,6 +257,15 @@ In the composer: `enter` sends, `shift+enter` and `alt+enter` insert a newline,
 `up`/`down` walk your own edit history, `@` and `#` and `:` open autocomplete,
 `esc` leaves the composer, `ctrl+e` opens an editor for long messages.
 
+## forums
+
+A forum channel is a list of posts, not a stream, so selecting one replaces the
+channel list with its posts: the forum's name is the heading, each row is a post's
+title, and the post being read is the selected row. Moving the cursor reads that post
+immediately, because that is what clicking a post does in discord's own client, and
+`esc` goes back to the channel list. A post is a thread, and a thread id is a channel
+id, so the conversation, the composer and the history all work on it unchanged.
+
 ## mouse
 
 The app captures the mouse, which means a click and a wheel do the obvious thing and

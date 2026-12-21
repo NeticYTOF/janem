@@ -170,6 +170,22 @@ mod tests {
     }
 
     #[test]
+    fn a_forum_draws_its_posts_in_place_of_the_channel_list() {
+        let mut app = App::new(Theme::default());
+        app.snapshot = app::mock_snapshot();
+        app.enter_main();
+        app.focus = Pane::Channels;
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        let text = dump_frame(&app, 140, 40);
+        assert!(text.contains("# showcase"), "{text}");
+        // the pane is narrow, so a long title is cut with an ellipsis, not hidden
+        assert!(text.contains("my fan is making"), "{text}");
+        assert!(text.contains("which keyboard sh"), "{text}");
+        // the channel list it replaced is gone
+        assert!(!text.contains("# off-topic"), "{text}");
+    }
+
+    #[test]
     fn a_tiny_terminal_gets_one_clear_message() {
         let app = App::new(Theme::default());
         let text = dump_frame(&app, 30, 8);

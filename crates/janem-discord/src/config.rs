@@ -229,8 +229,6 @@ mod tests {
         assert_eq!(config.voice.output, None);
     }
 
-    use super::*;
-
     #[test]
     fn a_patch_replaces_a_key_and_keeps_the_comments() {
         let before = "# my config\nlog_level = \"info\"\n\n[presence]\n# what i look like\nstatus = \"online\"\nactivity = \"shipping\"\n";

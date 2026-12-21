@@ -139,6 +139,28 @@ account being left takes its guilds, its messages and its half-typed line along.
 - the store never blocks a command; a slow disk shows up as a late `HistoryPage`,
   never as a hung send
 
+## the jitter buffer
+
+sound is not played the moment it lands. each packet waits in a buffer, per stream,
+until the one before it has played, so a packet that arrives a little late still plays
+in order instead of being skipped or played out of turn. that is the whole difference
+between a call that sounds like a call and one that clicks whenever the network hiccups.
+
+the shape: a `Jitter` holds a queue per stream, ordered by sequence number with the
+wrapping that 16-bit sequence numbers need. `push` takes a packet, `due` hands back what
+should play on this twenty millisecond tick, one packet per stream. a stream starts
+playing as soon as its first packet arrives, so the first word is not delayed.
+
+a packet that never arrives is concealed rather than left as a hole: the decoder is
+asked for packet loss concealment, which is a guess built from the sound around it and
+sounds far better than silence. three in a row may be concealed; past that the stream
+jumps to what has actually arrived, because a stream that fell a second behind should
+catch up rather than conceal a silence nobody sent. a stream with one packet held waits
+up to eighty milliseconds for the one before it, then gives up the same way.
+
+muting, volume and who is talking all moved to the playing side with it: a packet
+carries who sent it, so a concealed one still lights the right name.
+
 ## the microphone's gate
 
 `Command::Talking { on }` opens or shuts the microphone without leaving the call. the

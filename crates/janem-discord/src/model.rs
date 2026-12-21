@@ -575,8 +575,6 @@ mod tests {
     use super::*;
 
     #[test]
-
-    #[test]
     fn a_forum_offers_its_tags_and_a_post_carries_theirs() {
         let forum: Channel = serde_json::from_value(serde_json::json!({
             "id": "11",

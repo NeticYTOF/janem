@@ -58,15 +58,15 @@ what janem does differently.
 
 ## next
 
-1. a jitter buffer for voice.
-4. sticker images and poll voting. both are read today (a sticker's name, a poll's
-   question and counts), and neither can be acted on yet.
-4. a jitter buffer for voice. arriving sound plays as it lands, which a bursty network
-   turns into gaps.
-6. message translation, which is blocked on a provider: there is nothing honest to ship
+1. an editable theme from the settings screen, with the file staying the truth behind
+   it. the theme file exists and is read; what is missing is changing a colour from
+   inside janem.
+2. sending a sticker: png stickers are drawn today, and the picker that sends one is
+   not built.
+3. a dead-end pass over every screen: nothing that opens a list should end in a blank
+   frame, and every error should say what to do next.
+4. message translation, which is blocked on a provider: there is nothing honest to ship
    until there is one, and a dead button is worse than an absent one.
-7. an editable theme and notification settings from the settings screen, with the file
-   staying the truth behind it.
 
 ## deliberately out of scope for now
 

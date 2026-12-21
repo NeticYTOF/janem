@@ -605,6 +605,20 @@ impl Overlay {
     }
 }
 
+/// a share being watched, already reduced to brightness blocks, so the interface can
+/// draw it without knowing anything about codecs
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Preview {
+    /// who is sharing
+    pub name: String,
+    /// how many blocks across
+    pub columns: usize,
+    /// how many blocks down
+    pub rows: usize,
+    /// brightness per block, zero to a hundred
+    pub blocks: Vec<Vec<u8>>,
+}
+
 /// the interface's own state
 #[derive(Debug)]
 pub struct App {
@@ -686,6 +700,8 @@ pub struct App {
     pub voice_index: usize,
     /// true while the screen is being shared into the call
     pub sharing: bool,
+    /// the share being watched, as brightness blocks
+    pub preview: Option<Preview>,
 }
 
 impl App {
@@ -731,6 +747,7 @@ impl App {
     voice_members: Vec::new(),
     voice_index: 0,
     sharing: false,
+    preview: None,
         }
     }
 

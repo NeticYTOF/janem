@@ -326,6 +326,13 @@ about a fifth of a second to encode here, which is a few frames a second. that i
 enough to be worth a faster preset later, and it is honest rather than a share that claims
 thirty and sends five.
 
+a watched share draws now. the picture is reduced to brightness blocks and drawn inside a
+rounded box titled with the sharer's name, over the message area and under any popup, with
+ten steps of character from blank to a filled block. it is deliberately small and plain:
+a terminal cell is not a pixel, and a preview that pretended to be the real thing would be
+a worse lie than a small honest one. the box clears what is under it, so no message text
+bleeds through the picture.
+
 what is still not proven: none of this has been in a real call yet.
 
 ## screen share, what the reference says

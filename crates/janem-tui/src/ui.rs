@@ -6,7 +6,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, BorderType, List, ListItem, Paragraph};
+use ratatui::widgets::{Block, Borders, BorderType, Clear, List, ListItem, Paragraph};
 
 use crate::app::{
     App, Connection, LoginState, MessageRow, Overlay, OverlayKind, Pane, Screen,
@@ -66,9 +66,71 @@ pub fn draw(frame: &mut Frame, app: &App) {
         }
     }
 
+    // the preview goes over the panes but under a popup, and never over the status line
+    if matches!(app.screen, Screen::Main) {
+        let above_status = Rect { height: area.height.saturating_sub(1), ..area };
+        draw_preview(frame, app, above_status);
+    }
+
     if let Some(overlay) = &app.overlay {
         draw_overlay(frame, app, overlay, area);
     }
+}
+
+
+/// the small bordered picture of a share being watched.
+///
+/// a terminal cell is not a pixel, so this is the share's brightness at block size,
+/// inside a frame that says whose it is and that it is a preview. it sits over the
+/// message area on purpose: it is the thing being watched, and it goes away when the
+/// share does.
+fn draw_preview(frame: &mut Frame, app: &App, area: Rect) {
+    let Some(preview) = &app.preview else { return };
+    if preview.columns == 0 || preview.rows == 0 || preview.blocks.is_empty() {
+        return;
+    }
+    let width = (preview.columns as u16 + 2).min(area.width.saturating_sub(2));
+    let height = (preview.rows as u16 + 2).min(area.height.saturating_sub(2));
+    if width < 12 || height < 5 {
+        return;
+    }
+    let box_area = Rect {
+        x: area.x + area.width.saturating_sub(width + 1),
+        y: area.y + area.height.saturating_sub(height + 1),
+        width,
+        height,
+    };
+    frame.render_widget(Clear, box_area);
+
+    let title = format!(" preview: {} ", preview.name);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title(Span::styled(title, app.theme.style(Token::Muted)))
+        .border_style(app.theme.style(Token::BorderFocus))
+        .style(Style::default().bg(app.theme.color(Token::Overlay)));
+    let inner = block.inner(box_area);
+    frame.render_widget(block, box_area);
+
+    // ten steps from dark to bright, which is all a cell can show
+    const RAMP: [char; 10] = [' ', '.', ':', '-', '=', '+', '*', '#', '%', '@'];
+    let lines: Vec<Line> = preview
+        .blocks
+        .iter()
+        .take(inner.height as usize)
+        .map(|row| {
+            let text: String = row
+                .iter()
+                .take(inner.width as usize)
+                .map(|brightness| {
+                    let step = (usize::from(*brightness) * (RAMP.len() - 1)) / 100;
+                    RAMP[step.min(RAMP.len() - 1)]
+                })
+                .collect();
+            Line::from(Span::styled(text, app.theme.style(Token::Text)))
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), inner);
 }
 
 /// the client itself
@@ -1127,6 +1189,37 @@ mod tests {
         let frame = crate::dump_frame(&app, 100, 30);
         assert!(frame.contains("replying to agneya"), "the reply banner is missing");
         assert!(frame.contains("on it"));
+    }
+
+
+    #[test]
+    fn a_watched_share_draws_a_bordered_preview() {
+        let mut app = crate::app::App::new(crate::theme::Theme::default());
+        app.snapshot = crate::app::mock_snapshot();
+        app.enter_main();
+        app.voice = Some("c6".to_owned());
+        // a picture that is dark on the left and bright on the right, thirty by ten
+        let blocks = (0..10u32)
+            .map(|_| (0..30u32).map(|x| ((x * 100) / 29).min(100) as u8).collect())
+            .collect();
+        app.preview = Some(crate::app::Preview {
+            name: "rohan".to_owned(),
+            columns: 30,
+            rows: 10,
+            blocks,
+        });
+        let frame = crate::dump_frame(&app, 100, 30);
+        println!("{frame}");
+
+        assert!(
+            frame.contains("preview: rohan"),
+            "the box says whose share it is"
+        );
+        let boxed: Vec<&str> = frame.lines().filter(|line| line.contains('@')).collect();
+        assert!(!boxed.is_empty(), "the bright side draws bright cells");
+        let line = boxed[0];
+        let at = line.find('@').expect("a bright cell");
+        assert!(at > 60, "the bright side is on the right: {line}");
     }
 
     #[test]

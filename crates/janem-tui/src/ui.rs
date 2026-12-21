@@ -1323,6 +1323,29 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
         height,
     };
 
+    // how many rows the list itself gets, which is the box less its borders and the
+    // filter line when it has one
+    let inner = Rect {
+        x: rect.x + 1,
+        y: rect.y + 1,
+        width: rect.width.saturating_sub(2),
+        height: rect.height.saturating_sub(2),
+    };
+    let list_rows = inner.height.saturating_sub(u16::from(takes_filter)) as usize;
+    let total = overlay.filtered().len();
+    // a list longer than its box says where in itself it is, so a long palette does
+    // not look like the whole palette
+    let title = if total > list_rows && list_rows > 0 {
+        let selected = overlay.selected.min(total.saturating_sub(1));
+        let offset = if selected + 1 > list_rows {
+            selected + 1 - list_rows
+        } else {
+            0
+        };
+        format!("{}  {}-{} of {total}", overlay.kind.title(), offset + 1, offset + list_rows)
+    } else {
+        overlay.kind.title().to_owned()
+    };
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
@@ -1330,7 +1353,7 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
         .style(Style::default().bg(theme.color(Token::Overlay)))
         .title(Line::from(vec![
             Span::styled(" ", theme.style(Token::Muted)),
-            Span::styled(overlay.kind.title(), theme.bold(Token::TextStrong)),
+            Span::styled(title, theme.bold(Token::TextStrong)),
         ]))
         .title_bottom(
             Line::from(Span::styled(
@@ -1339,7 +1362,6 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
             ))
             .alignment(ratatui::layout::Alignment::Right),
         );
-    let inner = block.inner(rect);
     frame.render_widget(ratatui::widgets::Clear, rect);
     frame.render_widget(block, rect);
 

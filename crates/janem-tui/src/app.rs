@@ -1755,6 +1755,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_palette_lists_every_action_the_keymap_offers() {
+        use crate::keymap::Binding;
+        let mut app = App::new(Theme::default());
+        app.snapshot = mock_snapshot();
+        app.enter_main();
+        app.open_overlay(OverlayKind::Palette);
+        let rows = &app.overlay.as_ref().unwrap().items;
+        // the movement keys are not actions to look up, they are how the list is
+        // walked, so they are the only ones allowed to be missing
+        let navigation = [
+            Binding::MoveUp,
+            Binding::MoveDown,
+            Binding::PaneNext,
+            Binding::PanePrev,
+            Binding::Dismiss,
+            Binding::Open,
+            Binding::OpenSelected,
+            Binding::Palette,
+            Binding::Compose,
+        ];
+        let missing: Vec<&str> = Binding::ALL
+            .iter()
+            .filter(|binding| !navigation.contains(binding))
+            .filter(|binding| {
+                let label = app.keymap.keys_label(**binding);
+                !rows.iter().any(|row| row.key.as_deref() == Some(label.as_str()))
+            })
+            .map(|binding| binding.label())
+            .collect();
+        assert!(missing.is_empty(), "not in the palette: {missing:?}");
+    }
+
+    #[test]
     fn selection_is_clamped_to_the_list() {
         let mut app = App::new(Theme::default());
         app.snapshot = mock_snapshot();
@@ -1806,7 +1839,22 @@ pub(crate) fn overlay_for(
                 item("open the thread", Some(&keys(Binding::ThreadOpen)), Some("message")),
                 item("start a thread", Some(&keys(Binding::ThreadNew)), Some("message")),
                 item("mark channel read", Some(&keys(Binding::Acknowledge)), Some("channel")),
+                item("load more members", Some(&keys(Binding::MembersMore)), Some("channel")),
+                item("pins in this channel", Some(&keys(Binding::Pins)), Some("message")),
+                item("find a gif", Some(&keys(Binding::Gifs)), Some("any")),
+                item("send a sticker", Some(&keys(Binding::Stickers)), Some("any")),
+                item("join or leave voice", Some(&keys(Binding::Voice)), Some("voice")),
+                item("hold to talk", Some(&keys(Binding::PushToTalk)), Some("voice")),
+                item("share your screen", Some(&keys(Binding::ShareScreen)), Some("voice")),
+                item("pick the next person in the call", Some(&keys(Binding::VoiceNext)), Some("voice")),
+                item("pick the previous person", Some(&keys(Binding::VoicePrev)), Some("voice")),
+                item("mute or unmute that person", Some(&keys(Binding::VoiceMute)), Some("voice")),
+                item("turn that person up", Some(&keys(Binding::VoiceLouder)), Some("voice")),
+                item("turn that person down", Some(&keys(Binding::VoiceQuieter)), Some("voice")),
+                item("make a share big", Some(&keys(Binding::PreviewBig)), Some("voice")),
+                item("filter a forum by a tag", Some(&keys(Binding::ForumFilter)), Some("forum")),
                 item("notifications", Some(&keys(Binding::Inbox)), Some("inbox")),
+                item("the leader window", Some(&keys(Binding::Leader)), Some("app")),
                 item("settings", Some(&keys(Binding::Settings)), Some("app")),
                 item("show keys", Some(&keys(Binding::Help)), Some("help")),
                 item("quit", Some(&keys(Binding::Quit)), Some("app")),

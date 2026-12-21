@@ -109,6 +109,32 @@ pub fn inside_tmux() -> bool {
     std::env::var_os("TMUX").is_some()
 }
 
+/// the terminal window's own title
+///
+/// a terminal with a dozen tabs in it is a row of identical labels unless the program
+/// in each one says where it is, and janem knows where it is. the title is the one
+/// thing about a terminal window that is visible while you are looking at another one
+pub fn set_title(text: &str) {
+    let said = title_sequence(text, inside_tmux());
+    let mut out = std::io::stdout();
+    let _ = out.write_all(said.as_bytes());
+    let _ = out.flush();
+}
+
+/// the bytes that set a terminal's title, wrapped for tmux when it needs to be
+fn title_sequence(text: &str, tmux: bool) -> String {
+    let cleaned: String = text
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    let inner = format!("\x1b]2;{cleaned}\x07");
+    if tmux {
+        format!("\x1bPtmux;{}\x1b\\", inner.replace('\x1b', "\x1b\x1b"))
+    } else {
+        inner
+    }
+}
+
 /// ask the desktop for a popup per note, between frames
 pub fn send(notes: &[Note]) {
     if notes.is_empty() {
@@ -129,6 +155,24 @@ mod tests {
 
     fn note(title: &str, body: &str) -> Note {
         Note { title: title.to_owned(), body: body.to_owned() }
+    }
+
+    #[test]
+    fn the_window_title_says_where_this_window_is() {
+        // the sequence is the terminal's own: OSC 2, the words, then BEL
+        assert_eq!(
+            title_sequence("janem - #general", false),
+            "\x1b]2;janem - #general\x07"
+        );
+        // a control character in a channel name cannot break out of the sequence
+        assert_eq!(
+            title_sequence("janem - #gene\u{7}ral", false),
+            "\x1b]2;janem - #gene ral\x07"
+        );
+        // inside tmux it has to be wrapped, or tmux eats it
+        let said = title_sequence("janem", true);
+        assert!(said.starts_with("\x1bPtmux;"), "{said:?}");
+        assert!(said.ends_with("\x1b\\"), "{said:?}");
     }
 
     #[test]

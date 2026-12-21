@@ -1397,6 +1397,16 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
     }
 }
 
+/// what this terminal window calls itself: where it is, and how much is waiting
+fn window_title(app: &App) -> String {
+    let mut title = format!("janem - #{}", app.snapshot.channel_name);
+    let waiting: u32 = app.snapshot.guilds.iter().map(|guild| guild.unread).sum();
+    if waiting > 0 {
+        title.push_str(&format!(" ({waiting})"));
+    }
+    title
+}
+
 /// a settings row that does something when it is picked
 fn pick_settings(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
     let Some(item) = picked else {
@@ -2675,6 +2685,8 @@ impl Drop for Restore {
             crossterm::terminal::LeaveAlternateScreen
         );
         let _ = crossterm::terminal::disable_raw_mode();
+        // the window is not janem's any more, so it stops claiming to be
+        crate::notify::set_title("");
     }
 }
 
@@ -2694,9 +2706,17 @@ pub fn run(
     let mut terminal = Terminal::new(backend)?;
     terminal.clear()?;
 
+    let mut shown_title = String::new();
     loop {
         if let Some(live) = live.as_deref_mut() {
             live.pump(app);
+        }
+        // the window's own title says where this window is. it is written only when it
+        // changes, because a title written every frame is a title that flickers
+        let title = window_title(app);
+        if title != shown_title {
+            crate::notify::set_title(&title);
+            shown_title = title;
         }
         // a notice is about something that just happened, so it is aged before the
         // frame that would otherwise show it for the rest of the session
@@ -5472,6 +5492,20 @@ mod tests {
         app.thread_open = Some(("900000000000000001".into(), "thread".into()));
         assert_eq!(handle_key(&mut app, key(KeyCode::Esc)), Action::None);
         assert!(app.thread_open.is_none());
+    }
+
+    #[test]
+    fn the_window_title_says_where_this_window_is() {
+        let mut app = main_app();
+        app.snapshot.channel_name = "general".to_owned();
+        for guild in &mut app.snapshot.guilds {
+            guild.unread = 0;
+        }
+        assert_eq!(window_title(&app), "janem - #general");
+
+        // and how much is waiting, so a window you are not looking at still says so
+        app.snapshot.guilds[1].unread = 3;
+        assert_eq!(window_title(&app), "janem - #general (3)");
     }
 
     #[test]

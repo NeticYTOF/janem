@@ -77,12 +77,14 @@ pub struct VoiceRow {
     pub local_muted: bool,
     /// how loud they are here, in percent
     pub gain: u8,
+    /// talking right now, from the sound that is arriving
+    pub speaking: bool,
 }
 
 impl VoiceRow {
     /// a row from the server's word, with nothing changed locally yet
     pub fn new(user_id: String, name: String, muted: bool, deaf: bool) -> Self {
-        Self { user_id, name, muted, deaf, local_muted: false, gain: 100 }
+        Self { user_id, name, muted, deaf, local_muted: false, gain: 100, speaking: false }
     }
 }
 

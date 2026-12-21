@@ -292,7 +292,16 @@ fn draw_channels(frame: &mut Frame, app: &App, area: Rect) {
                 let mut spans = vec![
                     Span::styled(" ".to_owned(), theme.style(Token::Faint)),
                     Span::styled(marker.to_owned(), theme.style(Token::Accent)),
-                    Span::styled(format!("{} ", theme.icons.unread), theme.dim(Token::Faint)),
+                    // a filled dot for someone talking, a hollow one for someone quiet,
+                    // so a call can be read at a glance with the sound off
+                    Span::styled(
+                        if member.speaking { "\u{25cf} " } else { "\u{25cb} " }.to_owned(),
+                        if member.speaking {
+                            theme.style(Token::Accent)
+                        } else {
+                            theme.dim(Token::Faint)
+                        },
+                    ),
                     Span::styled(
                         fit(&member.name, (inner.width as usize).saturating_sub(6)),
                         if picked {
@@ -1048,7 +1057,10 @@ mod tests {
         let mut app = main_app();
         app.voice = Some("c6".to_owned());
         app.voice_members = vec![
-            crate::app::VoiceRow::new("1".into(), "aarav".into(), false, false),
+            crate::app::VoiceRow {
+                speaking: true,
+                ..crate::app::VoiceRow::new("1".into(), "aarav".into(), false, false)
+            },
             crate::app::VoiceRow {
                 gain: 60,
                 ..crate::app::VoiceRow::new("2".into(), "sam".into(), true, false)
@@ -1062,6 +1074,9 @@ mod tests {
             assert!(frame.contains("aarav"), "{width}x{height}\n{frame}");
             assert!(frame.contains("sam muted"), "{width}x{height}\n{frame}");
             assert!(frame.contains("60%"), "{width}x{height}\n{frame}");
+            // the person talking has a filled dot, the quiet one a hollow dot
+            assert!(frame.contains("\u{25cf} aarav"), "{width}x{height}\n{frame}");
+            assert!(frame.contains("\u{25cb} sam"), "{width}x{height}\n{frame}");
         }
         let frame = crate::dump_frame(&app, 100, 30);
         // they sit below the channel they are in, never above it

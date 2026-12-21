@@ -48,10 +48,17 @@ pub async fn run(
     output: Output,
     dave: Option<super::DaveSlot>,
     callers: super::CallersHandle,
+    events: tokio::sync::mpsc::Sender<crate::client::ClientEvent>,
 ) -> Result<(), Error> {
     let mut player = Player::new()?;
     let mut buffer = vec![0u8; 2048];
     let mut played = 0u64;
+    // who was heard recently, so the interface can show a ring around the people who
+    // are actually talking rather than the ones who say they are
+    let mut heard: std::collections::HashMap<u64, std::time::Instant> =
+        std::collections::HashMap::new();
+    let mut announced: Vec<u64> = Vec::new();
+    let mut last_sweep = std::time::Instant::now();
     loop {
         let (length, _from) = socket
             .recv_from(&mut buffer)
@@ -99,6 +106,24 @@ pub async fn run(
                 }
                 output.push(&shaped);
                 played += 1;
+                if let Some(user) = user {
+                    heard.insert(user, std::time::Instant::now());
+                }
+                // a sweep every fifth of a second is enough for a ring and cheap enough
+                // that it never touches the sound path
+                if last_sweep.elapsed() > std::time::Duration::from_millis(200) {
+                    last_sweep = std::time::Instant::now();
+                    heard.retain(|_, at| at.elapsed() < std::time::Duration::from_millis(400));
+                    let mut now: Vec<u64> = heard.keys().copied().collect();
+                    now.sort_unstable();
+                    if now != announced {
+                        announced = now.clone();
+                        let ids: Vec<String> = now.iter().map(|id| id.to_string()).collect();
+                        let _ = events
+                            .send(crate::client::ClientEvent::VoiceSpeaking { user_ids: ids })
+                            .await;
+                    }
+                }
                 if played == 1 {
                     tracing::info!("voice: first packet decoded");
                 }

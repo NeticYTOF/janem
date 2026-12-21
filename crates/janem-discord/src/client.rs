@@ -293,6 +293,12 @@ pub enum Command {
 pub enum ClientEvent {
     /// the connection state changed
     Connection(ConnectionState),
+    /// who is talking right now, from the sound that is actually arriving rather than
+    /// from the flag anyone sends about themselves
+    VoiceSpeaking {
+        /// who
+        user_ids: Vec<String>,
+    },
     /// who is sitting in a voice channel, so the interface can show them and offer to
     /// turn each of them down
     VoiceMembers {
@@ -520,6 +526,7 @@ async fn join_call(
     call: crate::voice::VoiceConnection,
     microphone: Option<String>,
     speaker: Option<String>,
+    events: mpsc::Sender<ClientEvent>,
 ) -> Result<(), crate::error::Error> {
     #[cfg(feature = "audio")]
     {
@@ -533,6 +540,7 @@ async fn join_call(
             output,
             call.dave.clone(),
             call.callers.clone(),
+            events.clone(),
         ));
         let sent = crate::voice::sender::run(call, microphone).await;
         listener.abort();
@@ -752,6 +760,9 @@ async fn run_loop(
                             // everything it touches
                             let microphone = voice_devices.input.clone();
                             let speaker = voice_devices.output.clone();
+                            // the sound side needs the same event channel, because who is
+                            // talking is learned from the sound and not from a flag
+                            let voice_events = speaking.clone();
                             let callers: crate::voice::CallersHandle = std::sync::Arc::new(
                                 std::sync::Mutex::new(crate::voice::Callers::new()),
                             );
@@ -765,7 +776,7 @@ async fn run_loop(
                                 };
                                 let work = async move {
                                     let call = crate::voice::connect(&ticket, &user_id, tx, callers).await?;
-                                    join_call(call, microphone, speaker).await
+                                    join_call(call, microphone, speaker, voice_events).await
                                 };
                                 let (result, ()) = tokio::join!(work, forward);
                                 if let Err(error) = result {

@@ -108,7 +108,12 @@ impl Live {
                     self.dms = channels.into_iter().map(|channel| *channel).collect();
                     self.dirty = true;
                 }
-                janem_discord::ClientEvent::VoiceMembers { channel_id, members } => {
+                janem_discord::ClientEvent::VoiceSpeaking { user_ids } => {
+                for row in &mut app.voice_members {
+                    row.speaking = user_ids.iter().any(|id| *id == row.user_id);
+                }
+            }
+            janem_discord::ClientEvent::VoiceMembers { channel_id, members } => {
                 app.voice_members = members
                     .iter()
                     .map(|member| crate::app::VoiceRow {
@@ -133,6 +138,12 @@ impl Live {
                             .find(|row| row.user_id == member.user_id)
                             .map(|row| row.gain)
                             .unwrap_or(100),
+                        speaking: app
+                            .voice_members
+                            .iter()
+                            .find(|row| row.user_id == member.user_id)
+                            .map(|row| row.speaking)
+                            .unwrap_or(false),
                     })
                     .collect();
                 // the status line counts who is in the call, because a number is the

@@ -255,6 +255,12 @@ the hint line names all of it while a call is up. the picked row carries the sel
 marker, a silenced person says muted, and a changed volume shows as a percentage, so a
 key press is never a guess. what he sets stays set when the server speaks again.
 
+the ring comes from the sound, not from a claim. the listening side remembers who it
+heard in the last four hundred milliseconds and, every fifth of a second, tells the
+interface when that set changes; a person talking gets a filled dot in an accent colour,
+a quiet one a hollow dot. nothing in that path touches the sound itself, and a call with
+the speakers off still shows who is talking.
+
 what is still not proven: none of this has been in a real call yet. every piece is
 tested against the wire shapes and the library, but a call with another person in it
 is the only thing that can prove the exchange finishes and sound comes back. the next

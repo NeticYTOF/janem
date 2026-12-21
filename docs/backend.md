@@ -303,14 +303,17 @@ key exchange, the same packet sealing, and a second connection alongside the fir
 is new is the codec, the rtp payload type for video, the frame clock, and the fact that
 frames are drawn rather than played.
 
-what is not read yet: the rtp shape the frames travel in and the codec parameters discord
-will accept. the media side lives in `MediaUdp.ts` and a packetizer beside it, and what
-has been read so far is only this: the socket is opened the same way as the voice one and
-the handshake answer has to start with the number two, and there is a counter nonce
-builder in that file which is not the audio nonce janem already implements, so video is
-sealed differently from sound and that has to be read properly rather than assumed. the
-packetizer file itself was not at the path guessed, so it is found next time by listing
-the package rather than guessing again.
+the packet shape is read now, and it is different from sound in three ways that would
+each have cost a day of silence. video is sealed with the `xsalsa20_poly1305_lite` mode,
+which is a counter in the first four bytes of the nonce with the counter also appended to
+the packet, not the header nonce audio uses. the header carries a marker bit on the last
+packet of a frame. and every packet carries one rtp extension, a playout delay of zero,
+which discord expects and which is easy to omit and then wonder why nothing arrives.
+
+`voice/video.rs` has all of it with tests: the header with its marker bit, the extension,
+the lite nonce, sealing and opening, and fu-a fragmentation of an h264 frame into packets
+that fit a datagram, with the start and end bits on the first and last fragment. h264 is
+payload type 101, the clock is ninety kilohertz, and the mtu is 1200.
 
 that is the last piece to read before any of this is written into janem. every piece is
 tested against the wire shapes and the library, but a call with another person in it

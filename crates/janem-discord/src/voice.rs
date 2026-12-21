@@ -12,6 +12,7 @@
 use serde_json::{json, Value};
 
 pub mod packet;
+pub mod video;
 #[cfg(feature = "audio")]
 pub mod audio;
 /// the shared encryption group of a call, or nothing in a build without dave

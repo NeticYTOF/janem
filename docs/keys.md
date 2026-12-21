@@ -93,9 +93,13 @@ restart, no relaunch.
 
 The composer's keys are fixed on purpose, and they are the ones a terminal user
 already has in their fingers: `enter` sends, `alt+enter` or `ctrl+j` inserts a new
-line, `up` and `down` walk the autocomplete and then your own messages, `@`, `#` and
-`:` open autocomplete, `tab` accepts a suggestion, `esc` closes the suggestion and
-then leaves the composer.
+line, `up` and `down` walk the autocomplete and then your own messages, `@`, `#`, `:`
+and a leading `/` open autocomplete, `tab` accepts a suggestion, `esc` closes the
+suggestion and then leaves the composer.
+
+a line that starts with `/` is a slash command: the channel's commands are suggested
+as the name is typed, and `enter` sends it to discord as an interaction with the
+words after the name as its arguments. `/attach` is janem's own and stays here.
 
 ## why a file and not a settings screen
 

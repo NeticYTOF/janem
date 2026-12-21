@@ -43,8 +43,23 @@ what janem does differently.
 4. forums.
 5. slash commands.
 6. mouse: click, double click, right click, drag to resize panes.
-7. voice and screen share, last. it is a second project's worth of cpal, opus and
-   h264, so it lands after everything that makes the client usable every day.
+7. voice: done, with the audio and dave flags. joining, sending, receiving, the
+   encrypted exchange, a mute and a volume per person, who is talking, and the device
+   picker are all in, and the honest gap is that none of it has been in a real call yet.
+
+8. screen share, which is what is left of voice. what it needs, in order: the gateway's
+   stream ops for creating, deleting and watching a stream, which have to be read out of
+   the docs before any of this is written rather than remembered; a video capture path
+   that pulls frames from a window or a screen on windows; a vp8 encoder and the rtp
+   packet shape video travels in, which is the same socket and the same transport
+   sealing the audio already uses; and the dave frame transform for video, which davey
+   already offers as a media type, so an encrypted call can carry a screen too.
+
+   the shape of the work is the same as audio was: a capture side, an encode side, a
+   send loop on a frame clock, a receive side that decodes and draws, and a key to stop.
+   the difference is that video is drawn rather than played, so the terminal has to
+   decide what a screen share looks like in a cell grid, and the honest answer is a
+   small picture with a border and a note that this is a preview, not a viewer.
 
 ## deliberately out of scope for now
 

@@ -59,6 +59,9 @@ enum Cmd {
         #[arg(long)]
         mock: bool,
     },
+    /// list the microphones and speakers this machine has, for naming one in a call
+    #[cfg(feature = "audio")]
+    Devices,
     /// run the backend headless and print the event stream
     Probe {
         /// discord session token; normally read from the secure store
@@ -135,11 +138,41 @@ fn main() -> anyhow::Result<()> {
 
     match cli.command.unwrap_or(Cmd::Tui { mock: false }) {
         Cmd::Tui { mock } => run_tui(theme, config, config_path, mock),
+        #[cfg(feature = "audio")]
+        Cmd::Devices => list_devices(),
         Cmd::Probe { token, seconds } => {
             let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
             runtime.block_on(probe(token, config, seconds))
         }
     }
+}
+
+
+/// print the microphones and speakers, and say which one a call will use when nobody
+/// names one. a person who cannot hear anybody should be able to find out why with one
+/// command instead of guessing at their machine.
+#[cfg(feature = "audio")]
+fn list_devices() -> anyhow::Result<()> {
+    let (inputs, outputs) = janem_discord::voice::audio::devices()?;
+    println!("microphones");
+    if inputs.is_empty() {
+        println!("  none. a call cannot send sound without one");
+    }
+    for (index, name) in inputs.iter().enumerate() {
+        let mark = if index == 0 { "  (default)" } else { "" };
+        println!("  {}. {name}{mark}", index + 1);
+    }
+    println!("speakers");
+    if outputs.is_empty() {
+        println!("  none. a call cannot play sound without one");
+    }
+    for (index, name) in outputs.iter().enumerate() {
+        let mark = if index == 0 { "  (default)" } else { "" };
+        println!("  {}. {name}{mark}", index + 1);
+    }
+    println!();
+    println!("a call uses the default of each. naming another one is not built yet.");
+    Ok(())
 }
 
 /// the interface, against mock state or against discord

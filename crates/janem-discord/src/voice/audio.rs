@@ -120,6 +120,24 @@ impl Drop for Capture {
     }
 }
 
+/// the microphones and speakers this machine has, in the order the system gives them.
+/// a call that cannot open a device is fixed by naming one of these, so they have to be
+/// easy to see without guessing.
+pub fn devices() -> Result<(Vec<String>, Vec<String>), Error> {
+    let host = cpal::default_host();
+    let inputs = host
+        .input_devices()
+        .map_err(|e| Error::Protocol(format!("voice: the system would not list microphones: {e}")))?
+        .filter_map(|device| device.name().ok())
+        .collect();
+    let outputs = host
+        .output_devices()
+        .map_err(|e| Error::Protocol(format!("voice: the system would not list speakers: {e}")))?
+        .filter_map(|device| device.name().ok())
+        .collect();
+    Ok((inputs, outputs))
+}
+
 /// pick an input device and start it. the name is a hint: when it is given and no
 /// device matches, the error names the one that was asked for.
 pub fn open(wanted: Option<&str>) -> Result<(Capture, UnboundedReceiver<Vec<i16>>), Error> {

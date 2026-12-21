@@ -279,6 +279,8 @@ fn run_tui(
     // where reading got to in each channel, kept beside the cache so a restart does not
     // forget it
     app.read_marks_path = config.cache_path().ok().map(|dir| dir.join("read-marks.json"));
+    // the call is written down beside the read marks, for a stream overlay to read
+    app.voice_overlay_path = config.cache_path().ok().map(|dir| dir.join("voice-state.json"));
     app.load_read_marks();
     // the file picker opens where it was last used, when that folder is still there
     if let Some(folder) = ui_text(&config, "last_folder") {

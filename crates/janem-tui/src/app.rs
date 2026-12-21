@@ -871,6 +871,57 @@ fn files_items(app: &App) -> Vec<OverlayItem> {
     items
 }
 
+/// the call as json, for an overlay to read: who is here, who is talking, and whether
+/// the microphone and the share are on
+fn voice_state_json(app: &App, channel: &str) -> String {
+    let name = app
+        .snapshot
+        .channels
+        .iter()
+        .find(|row| row.id == channel)
+        .map(|row| row.name.clone())
+        .unwrap_or_default();
+    let members: Vec<String> = app
+        .voice_members
+        .iter()
+        .map(|row| {
+            format!(
+                "{{\"name\":{},\"speaking\":{},\"muted\":{},\"deaf\":{},\"gain\":{}}}",
+                json_string(&row.name),
+                row.speaking,
+                row.muted || row.local_muted,
+                row.deaf,
+                row.gain
+            )
+        })
+        .collect();
+    format!(
+        "{{\"channel\":{},\"channel_id\":{},\"in_call\":true,\"mic_open\":{},\"sharing\":{},\"camera\":{},\"members\":[{}]}}",
+        json_string(&name),
+        json_string(channel),
+        app.mic_open,
+        app.sharing,
+        app.camera,
+        members.join(",")
+    )
+}
+
+/// a string as json, with the characters that would break it taken out
+fn json_string(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            ch if (ch as u32) < 0x20 => out.push(' '),
+            ch => out.push(ch),
+        }
+    }
+    out.push('"');
+    out
+}
+
 /// what can be done to the message under the cursor
 ///
 /// built here rather than in the table so it can offer to go to the message this one
@@ -1154,6 +1205,10 @@ pub struct App {
     /// the file a save asked for, by message id and file name, so the download that
     /// answers it is copied where a person looks instead of drawn as a picture
     pub saving: Option<(String, String)>,
+    /// where the call is written down for a stream overlay to read
+    pub voice_overlay_path: Option<std::path::PathBuf>,
+    /// the json last written there, so a frame that changed nothing writes nothing
+    pub voice_exported: Option<String>,
     /// when the notice on screen was first said, so it can go after a few seconds
     pub notice_since: std::time::Instant,
     /// the notice that clock belongs to
@@ -1260,6 +1315,8 @@ impl App {
             notice_since: std::time::Instant::now(),
             notice_last: None,
             saving: None,
+            voice_overlay_path: None,
+            voice_exported: None,
     voice_members: Vec::new(),
     voice_index: 0,
     sharing: false,
@@ -1440,6 +1497,31 @@ impl App {
             downloads
         } else {
             home
+        }
+    }
+
+    /// write what the call looks like, for a stream overlay to read
+    ///
+    /// an overlay is a second window that wants to say who is talking without being
+    /// janem, so the call goes into a file beside the cache and goes away when the call
+    /// does. it is janem's one output meant for another program to read
+    pub fn export_voice_state(&mut self) {
+        let Some(path) = self.voice_overlay_path.clone() else {
+            return;
+        };
+        let Some(channel) = self.voice.clone() else {
+            // out of the call, the file is a lie, so it goes
+            if self.voice_exported.take().is_some() {
+                let _ = std::fs::remove_file(&path);
+            }
+            return;
+        };
+        let json = voice_state_json(self, &channel);
+        if self.voice_exported.as_deref() == Some(json.as_str()) {
+            return;
+        }
+        if std::fs::write(&path, &json).is_ok() {
+            self.voice_exported = Some(json);
         }
     }
 
@@ -2214,6 +2296,40 @@ mod tests {
         app.notice = Some("pinned".to_owned());
         app.age_notices();
         assert_eq!(app.notice.as_deref(), Some("pinned"), "the new notice was cut short");
+    }
+
+    #[test]
+    fn the_call_is_written_down_for_an_overlay_and_taken_away_after_it() {
+        let mut app = App::new(Theme::default());
+        app.snapshot = mock_snapshot();
+        let path = std::env::temp_dir().join("janem-voice-state.json");
+        let _ = std::fs::remove_file(&path);
+        app.voice_overlay_path = Some(path.clone());
+
+        // no call, no file: an overlay reading a call that is not happening is worse
+        // than an overlay reading nothing
+        app.export_voice_state();
+        assert!(!path.exists(), "a file was written with no call");
+
+        app.voice = Some("c6".to_owned());
+        app.voice_members = vec![
+            VoiceRow {
+                speaking: true,
+                ..VoiceRow::new("1".into(), "aarav".into(), false, false)
+            },
+            VoiceRow::new("2".into(), "sam".into(), true, false),
+        ];
+        app.export_voice_state();
+        let written = std::fs::read_to_string(&path).expect("the file");
+        assert!(written.contains("\"channel\":\"lounge\""), "{written}");
+        assert!(written.contains("\"name\":\"aarav\""), "{written}");
+        assert!(written.contains("\"speaking\":true"), "{written}");
+        assert!(written.contains("\"muted\":true"), "{written}");
+
+        // and it goes when the call does
+        app.voice = None;
+        app.export_voice_state();
+        assert!(!path.exists(), "the file outlived the call");
     }
 
     #[test]

@@ -146,7 +146,7 @@ that is his call, but the file says so instead of implying it away.
 | broadcast your camera | built behind a `camera` feature (c in a call sends the camera down the same stream a screen share uses: the device is opened on a thread of its own because the camera handle cannot cross threads, frames are taken three bytes a pixel, the alpha byte is added and the same conversion a screen grab gets shrinks it to 640 wide, and the share clock encodes the newest picture. anything older is thrown away rather than queued, so a slow camera sends the present. the sidebar says camera on while it runs. the device has not been opened on real hardware here: the conversion and the error paths are tested, the camera itself is not) |
 | watch a screen share | built, with a key (`S`) to draw it big (the same socket that carries sound carries the picture: packets are opened with the counter nonce, put back together, decoded, and drawn as a small bordered preview titled with the sharer's name. a terminal cell is not a pixel, so the preview is brightness at block size, and it says it is a preview) |
 | video calls | not started |
-| export voice state for overlays | not started |
+| export voice state for overlays | built (while in a call, `voice-state.json` beside the cache says the channel, its name, who is in it, who is talking, who is muted or deafened, and whether the microphone, the share and the camera are on. it is rewritten only when something changes and removed when the call ends, so an overlay never reads a call that is not happening. not yet read by any overlay program here, so the shape is documented rather than proven against one) |
 
 ## parity order
 

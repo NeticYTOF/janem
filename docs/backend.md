@@ -186,3 +186,12 @@ mixed stream, so there is no per person volume, no per person mute and no speaki
 ring driven by what actually arrives; there is no jitter buffer, so a bursty network
 sounds like gaps; and dave, discord's end to end encryption for calls, is not
 implemented, which a server can require before it will carry a call at all.
+
+dave has a way in. `davey` is a pure rust implementation of the protocol published
+in december, and it compiles on this machine against the same toolchain with no
+native code at all, behind the `dave` feature. what it needs before it can carry a
+call: a session made per voice connection, the client list the server sends when
+someone joins, the proposals and commits passed between the two ends, and the
+encrypt and decrypt calls put where `packet::seal` and `packet::open` are now. the
+ssrc to user map that per person volume needs comes out of the same messages, so
+both land together.

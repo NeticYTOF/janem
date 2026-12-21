@@ -13,12 +13,15 @@ login = ["dep:wry", "dep:tao"]
 # the microphone, the codec and the sender. off by default so a build without
 # native code still works and still says what is missing
 audio = ["dep:cpal", "dep:audiopus"]
+# discord's end to end encryption for calls. pure rust, no native code.
+dave = ["dep:davey"]
 
 [dependencies]
 aead = "0.5"
 audiopus = { version = "0.2", optional = true, default-features = false, features = ["coder"] }
 base64.workspace = true
 cpal = { version = "0.15", optional = true }
+davey = { version = "0.2", optional = true }
 chrono.workspace = true
 crypto_secretbox = "0.1"
 dirs.workspace = true

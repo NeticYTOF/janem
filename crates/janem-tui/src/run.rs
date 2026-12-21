@@ -1103,6 +1103,26 @@ pub fn handle_mouse(app: &mut App, mouse: MouseEvent) -> Action {
                 action => action,
             }
         }
+        MouseEventKind::Down(MouseButton::Right) => {
+            // a right click is the menu for what is under it, which on a message is the
+            // list of things that can be done to that message
+            let Some(pane) = under else {
+                return Action::None;
+            };
+            app.focus = pane;
+            if pane == Pane::Messages {
+                if let Some(found) = app
+                    .message_rows
+                    .borrow()
+                    .iter()
+                    .position(|(top, bottom)| mouse.row >= *top && mouse.row <= *bottom)
+                {
+                    app.message_index = found;
+                }
+                app.open_overlay(OverlayKind::Actions);
+            }
+            Action::None
+        }
         MouseEventKind::Down(MouseButton::Left) => {
             let Some(pane) = under else {
                 return Action::None;
@@ -1118,6 +1138,27 @@ pub fn handle_mouse(app: &mut App, mouse: MouseEvent) -> Action {
                     .position(|(top, bottom)| mouse.row >= *top && mouse.row <= *bottom)
                 {
                     app.message_index = found;
+                }
+                // two clicks in the same place, close together, mean the second thing a
+                // person expects a message to do: reply to it
+                let now = std::time::Instant::now();
+                let mut last = app.last_click.borrow_mut();
+                let doubled = matches!(
+                    *last,
+                    Some((when, column, row))
+                        if now.duration_since(when) < std::time::Duration::from_millis(400)
+                            && column.abs_diff(mouse.column) <= 2
+                            && row.abs_diff(mouse.row) <= 1
+                );
+                *last = Some((now, mouse.column, mouse.row));
+                drop(last);
+                if doubled {
+                    if let Some(message) = app.snapshot.messages.get(app.message_index) {
+                        app.reply_to = Some((message.id.clone(), message.author.clone()));
+                        app.editing = true;
+                        app.notice = Some(format!("replying to {}", message.author));
+                    }
+                    return Action::None;
                 }
                 return selected_channel_action(app);
             }
@@ -2448,6 +2489,49 @@ mod tests {
         assert_eq!(action, Action::None);
         assert_eq!(app.message_index, 1, "the click landed on the second message");
         assert_eq!(app.focus, Pane::Messages);
+    }
+
+
+    #[test]
+    fn a_double_click_on_a_message_starts_a_reply() {
+        let mut app = main_app();
+        let _ = crate::dump_frame(&app, 100, 30);
+        let rows = app.message_rows.borrow().clone();
+        let regions = app.regions.get();
+        let (top, _) = rows[1];
+        let at = click(regions.messages.x + 4, top);
+
+        // one click selects, and says nothing about replying
+        handle_mouse(&mut app, at);
+        assert_eq!(app.message_index, 1);
+        assert!(app.reply_to.is_none());
+
+        // the second one, in the same place and straight after, replies
+        handle_mouse(&mut app, at);
+        assert!(app.reply_to.is_some(), "a double click replies");
+        assert!(app.editing, "and the composer opens on it");
+        assert_eq!(app.message_index, 1);
+    }
+
+    #[test]
+    fn a_right_click_on_a_message_opens_its_actions() {
+        let mut app = main_app();
+        let _ = crate::dump_frame(&app, 100, 30);
+        let rows = app.message_rows.borrow().clone();
+        let regions = app.regions.get();
+        let (top, _) = rows[2];
+        let right = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Right),
+            column: regions.messages.x + 6,
+            row: top,
+            modifiers: KeyModifiers::NONE,
+        };
+        assert_eq!(handle_mouse(&mut app, right), Action::None);
+        assert_eq!(app.message_index, 2, "the message under the pointer");
+        assert!(matches!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Actions)
+        ));
     }
 
     #[test]

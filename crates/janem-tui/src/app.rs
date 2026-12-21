@@ -724,6 +724,9 @@ pub struct App {
     /// the screen rows each message took in the last frame, so a click can land on the
     /// message under the pointer rather than on whatever row it happened to be
     pub message_rows: std::cell::RefCell<Vec<(u16, u16)>>,
+    /// where and when the last left click landed, so a second one close in time and
+    /// place counts as a double click
+    pub last_click: std::cell::RefCell<Option<(std::time::Instant, u16, u16)>>,
 }
 
 impl App {
@@ -775,6 +778,7 @@ impl App {
     sharing: false,
     preview: None,
     message_rows: std::cell::RefCell::new(Vec::new()),
+    last_click: std::cell::RefCell::new(None),
         }
     }
 

@@ -320,11 +320,11 @@ encoder behind it. pressing `s` again stops the clock, deletes the stream and pu
 video state back down. leaving the call does the same, so a share can never outlive the
 call it belonged to. outside a call the key says it needs one instead of doing nothing.
 
-the clock asks for ten frames a second, but it waits for each frame instead of dropping
-one, so on this machine a share runs at whatever openh264 manages: a 640x360 frame takes
-about a fifth of a second to encode here, which is a few frames a second. that is slow
-enough to be worth a faster preset later, and it is honest rather than a share that claims
-thirty and sends five.
+the encoder is set up for what a share actually is: screen content, real time, at the
+lowest complexity, which trades detail per frame for a frame that arrives on time. with
+that, a 640x360 frame is about a tenth of a second here including the grab, so the clock
+asks for twelve frames a second and waits for each one instead of dropping it. a slower
+machine gets fewer frames rather than a queue of stale ones.
 
 a watched share draws now. the picture is reduced to brightness blocks and drawn inside a
 rounded box titled with the sharer's name, over the message area and under any popup, with

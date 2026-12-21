@@ -114,8 +114,18 @@ pub struct Encoder {
 
 impl Encoder {
     pub fn new() -> Result<Self, Error> {
-        let inner = openh264::encoder::Encoder::new()
-            .map_err(|e| Error::Protocol(format!("video: the encoder would not start: {e}")))?;
+        // a share is a screen, not a camera, and it has to keep up on a cpu while the
+        // call is running. screen content at the lowest complexity is what that costs:
+        // less detail per frame, and a frame that arrives on time instead of a sharper
+        // one that arrives late.
+        let config = openh264::encoder::EncoderConfig::new()
+            .usage_type(openh264::encoder::UsageType::ScreenContentRealTime)
+            .complexity(openh264::encoder::Complexity::Low);
+        let inner = openh264::encoder::Encoder::with_api_config(
+            openh264::OpenH264API::from_source(),
+            config,
+        )
+        .map_err(|e| Error::Protocol(format!("video: the encoder would not start: {e}")))?;
         Ok(Self { inner, frames: 0 })
     }
 

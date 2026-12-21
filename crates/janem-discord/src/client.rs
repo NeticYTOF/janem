@@ -555,8 +555,9 @@ async fn share_screen(
     const WIDTH: u32 = 640;
     /// the height that goes with the width
     const HEIGHT: u32 = 360;
-    /// how many frames a second the share asks for
-    const FPS: u32 = 10;
+    /// how many frames a second the share asks for. a frame costs about a tenth of a
+    /// second on this machine with the fast preset, so twelve is what it can hold
+    const FPS: u32 = 12;
     /// the bitrate ceiling told to the server, in kbps
     const KBPS: u32 = 1000;
 

@@ -47,23 +47,19 @@ what janem does differently.
    encrypted exchange, a mute and a volume per person, who is talking, and the device
    picker are all in, and the honest gap is that none of it has been in a real call yet.
 
-8. screen share, which is what is left of voice. what it needs, in order: the gateway's
-   stream ops for creating, deleting and watching a stream, which discord does not
-   document publicly, so they are read from a working client rather than remembered: the
-   `@xijulian/discord-video-stream` library on jsdelivr has the opcodes in one file and
-   the connection in another, and that is the reference for the wire shape the same way
-   the concord checkout is the reference for the interface. then a video capture path
-   that pulls frames from a window or a screen on windows; a vp8 or h264 encoder, which
-   is already proven to build here, and the rtp packet shape video travels in, which is
-   the same socket and the same transport sealing the audio uses; and the dave frame
-   transform for video, which davey already offers as a media type, so an encrypted call
-   can carry a screen too.
+8. screen share: done in code, with the video flag. what it took, in order: the
+   gateway's stream ops for creating and deleting a stream, which discord does not
+   document, read from a working client (`@xijulian/discord-video-stream` on jsdelivr)
+   rather than remembered; a second voice connection for the share, which speaks a later
+   protocol version and identifies with the call's own session id; a capture path that
+   grabs a screen and scales it; an h264 encoder; the rtp shape video travels in, sealed
+   with the counter nonce rather than the audio one; a frame clock; and on the other side
+   the inverse of all of it, ending in a small bordered preview in a cell grid.
 
-   the shape of the work is the same as audio was: a capture side, an encode side, a
-   send loop on a frame clock, a receive side that decodes and draws, and a key to stop.
-   the difference is that video is drawn rather than played, so the terminal has to
-   decide what a screen share looks like in a cell grid, and the honest answer is a
-   small picture with a border and a note that this is a preview, not a viewer.
+   what is left of it: a real call, since nothing here has met one; a faster encoder
+   preset, because a fifth of a second a frame is a few frames a second; a key to make
+   the preview big instead of small; and video calls, which are a camera rather than a
+   screen and share every wire the share already uses.
 
 ## deliberately out of scope for now
 

@@ -136,8 +136,8 @@ that is his call, but the file says so instead of implying it away.
 | push to talk | not started |
 | noise suppression | not started |
 | a jitter buffer | not started (a bursty network will sound like gaps) |
-| watch a screen share | not started |
-| broadcast a screen share | not started |
+| broadcast a screen share | built (with the video flag: s in a call asks the gateway for a stream, opens the share socket on its own connection, grabs the screen, scales it, encodes h264 and sends it on a frame clock until s again or the call ends. discord documents none of this, so every shape was read from a working client. the encoder takes about a fifth of a second a frame at 640x360 on this machine, so a share runs at a few frames a second rather than thirty) |
+| watch a screen share | built (the same socket that carries sound carries the picture: packets are opened with the counter nonce, put back together, decoded, and drawn as a small bordered preview titled with the sharer's name. a terminal cell is not a pixel, so the preview is brightness at block size, and it says it is a preview) |
 | video calls | not started |
 | export voice state for overlays | not started |
 

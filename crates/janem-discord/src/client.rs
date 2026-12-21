@@ -497,7 +497,18 @@ impl Handle {
 async fn join_call(call: crate::voice::VoiceConnection) -> Result<(), crate::error::Error> {
     #[cfg(feature = "audio")]
     {
-        crate::voice::sender::run(call, None).await
+        let output = crate::voice::audio::open_output(None)?;
+        tracing::info!("voice: playing to {}", output.device_line());
+        // the same socket carries sound both ways, so the listener gets a handle to
+        // it rather than a second socket the server does not know about
+        let listener = tokio::spawn(crate::voice::receive::run(
+            call.socket_handle(),
+            call.key_bytes(),
+            output,
+        ));
+        let sent = crate::voice::sender::run(call, None).await;
+        listener.abort();
+        sent
     }
     #[cfg(not(feature = "audio"))]
     {

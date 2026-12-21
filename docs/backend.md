@@ -173,6 +173,16 @@ the socket closes. leaving a channel aborts that task, which drops the connectio
 the socket and the microphone together instead of leaving them running behind an
 idle screen.
 
-what is still missing is the receiving side: opening incoming packets, decoding them
-and playing them, which is what makes other people audible, and dave, which discord
-may insist on before it will carry a call at all. neither is claimed yet.
+the listening side in `voice/receive.rs` reads the same socket: it opens each packet
+with the same key, decodes the frame with opus, and pushes the sound into the
+speaker's ring, which plays silence when nobody is talking. a packet that will not
+open is skipped rather than fatal, because the server also sends things that are not
+sound and a wrong key should sound like silence, not crash a call. the speaker, like
+the microphone, runs on its own thread with a short ring, so sound that cannot be
+played in time is dropped rather than drifting behind.
+
+what is still missing in voice, and is not claimed: every speaker goes into one
+mixed stream, so there is no per person volume, no per person mute and no speaking
+ring driven by what actually arrives; there is no jitter buffer, so a bursty network
+sounds like gaps; and dave, discord's end to end encryption for calls, is not
+implemented, which a server can require before it will carry a call at all.

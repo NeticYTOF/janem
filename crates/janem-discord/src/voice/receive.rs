@@ -1,0 +1,108 @@
+//! the listening side of a call: packets in, sound out.
+//!
+//! every packet that arrives on the voice socket is sealed the same way the ones we
+//! send are, so it opens with the same key. what comes out is one opus frame, which
+//! decodes to twenty milliseconds of sound and goes into the speaker's ring. a
+//! packet that will not open is skipped rather than fatal: the server also sends
+//! things that are not sound, and a wrong key shows up as silence instead of a crash.
+
+use std::sync::Arc;
+
+use audiopus::coder::Decoder as Opus;
+use audiopus::{Channels, SampleRate};
+use tokio::net::UdpSocket;
+
+use crate::error::Error;
+
+use super::audio::{Output, FRAME_VALUES};
+use super::packet;
+
+/// one opus packet, decoded into sound
+pub struct Player {
+    opus: Opus,
+    out: Vec<i16>,
+}
+
+impl Player {
+    pub fn new() -> Result<Self, Error> {
+        let opus = Opus::new(SampleRate::Hz48000, Channels::Stereo)
+            .map_err(|e| Error::Protocol(format!("voice: the opus decoder would not start: {e}")))?;
+        Ok(Self { opus, out: vec![0i16; FRAME_VALUES] })
+    }
+
+    /// decode one frame. the result is borrowed from the player, so it has to be
+    /// handed to the speaker before the next frame is decoded
+    pub fn decode(&mut self, frame: &[u8]) -> Result<&[i16], Error> {
+        let wrote = self
+            .opus
+            .decode(Some(frame), &mut self.out, false)
+            .map_err(|e| Error::Protocol(format!("voice: opus refused a packet: {e}")))?;
+        Ok(&self.out[..wrote * 2])
+    }
+}
+
+/// read the socket until it closes, opening each packet and playing what is inside
+pub async fn run(socket: Arc<UdpSocket>, key: Vec<u8>, output: Output) -> Result<(), Error> {
+    let mut player = Player::new()?;
+    let mut buffer = vec![0u8; 2048];
+    let mut played = 0u64;
+    loop {
+        let (length, _from) = socket
+            .recv_from(&mut buffer)
+            .await
+            .map_err(|e| Error::Network(format!("voice udp recv: {e}")))?;
+        if length <= packet::HEADER_LEN + packet::TAG_LEN {
+            continue;
+        }
+        let Ok((_, _, frame)) = packet::open(&key, &buffer[..length]) else {
+            continue;
+        };
+        match player.decode(&frame) {
+            Ok(samples) => {
+                output.push(samples);
+                played += 1;
+                if played == 1 {
+                    tracing::info!("voice: first packet decoded");
+                }
+            }
+            Err(_) => continue,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::voice::audio::{Collector, Encoder};
+
+    #[test]
+    fn a_frame_we_encoded_comes_back_as_sound() {
+        let mut encoder = Encoder::new().expect("opus starts");
+        let mut player = Player::new().expect("the decoder starts");
+        let mut block = [0i16; FRAME_VALUES];
+        for (i, value) in block.iter_mut().enumerate() {
+            *value = (((i / 2) as f32 * 0.05).sin() * 6000.0) as i16;
+        }
+        let frame = encoder.encode(&block).expect("encodes");
+        let samples = player.decode(&frame).expect("decodes");
+        assert_eq!(samples.len(), FRAME_VALUES);
+        // the sound that comes back is not silence, which is all a lossy codec
+        // promises about a tone it has just been given
+        assert!(samples.iter().any(|s| s.abs() > 100));
+    }
+
+    #[test]
+    fn a_packet_of_noise_is_refused_rather_than_played() {
+        let mut player = Player::new().expect("the decoder starts");
+        assert!(player.decode(&[0xFF; 40]).is_err());
+    }
+
+    #[test]
+    fn the_collector_and_the_player_agree_on_a_block() {
+        // a block pushed through the collector is the shape the decoder produces
+        let mut collector = Collector::new();
+        let blocks = collector.push(&vec![0i16; FRAME_VALUES]);
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].len(), FRAME_VALUES);
+    }
+}

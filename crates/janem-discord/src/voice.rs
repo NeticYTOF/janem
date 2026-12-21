@@ -15,6 +15,8 @@ pub mod packet;
 #[cfg(feature = "audio")]
 pub mod audio;
 #[cfg(feature = "audio")]
+pub mod receive;
+#[cfg(feature = "audio")]
 pub mod sender;
 
 /// where a voice connection is
@@ -398,7 +400,7 @@ pub async fn connect(
     Ok(VoiceConnection {
         key: session.key.clone(),
         session,
-        socket,
+        socket: std::sync::Arc::new(socket),
         target,
         ssrc: ready.ssrc,
         sequencer: packet::Sequencer::new(),
@@ -414,7 +416,8 @@ pub struct VoiceConnection {
     /// what the session description said, kept so the caller can see the mode and
     /// whether discord wants end to end encryption
     pub session: Session,
-    socket: tokio::net::UdpSocket,
+    /// shared with the receiving side: the same socket carries sound both ways
+    socket: std::sync::Arc<tokio::net::UdpSocket>,
     target: String,
     key: Vec<u8>,
     pub ssrc: u32,
@@ -426,6 +429,16 @@ pub struct VoiceConnection {
 }
 
 impl VoiceConnection {
+    /// the socket, for a receiving side that has to read from it too
+    pub fn socket_handle(&self) -> std::sync::Arc<tokio::net::UdpSocket> {
+        self.socket.clone()
+    }
+
+    /// the key sound is sealed with, for the receiving side
+    pub fn key_bytes(&self) -> Vec<u8> {
+        self.key.clone()
+    }
+
     /// the address sound goes to, for a status line that can be believed
     pub fn target(&self) -> &str {
         &self.target
@@ -582,7 +595,7 @@ mod tests {
         let (control, _control_rx) = tokio::sync::mpsc::unbounded_channel();
         let mut call = VoiceConnection {
             session: Session { mode: packet::MODE.to_owned(), key: key.clone(), dave_version: 0 },
-            socket: client,
+            socket: std::sync::Arc::new(client),
             target,
             key,
             ssrc: 4242,

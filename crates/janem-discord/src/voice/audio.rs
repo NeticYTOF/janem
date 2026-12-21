@@ -218,6 +218,135 @@ fn start(
     Ok((device_name, channels, stream))
 }
 
+/// a speaker that is running, with a small ring of sound waiting to be played.
+///
+/// like the microphone, the stream lives on a thread of its own. the ring is short
+/// on purpose: if sound cannot be played as fast as it arrives, dropping the oldest
+/// keeps the call in the present instead of drifting further behind.
+pub struct Output {
+    pub device: String,
+    pub sample_rate: u32,
+    pub channels: u16,
+    queue: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<i16>>>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// how much decoded sound may wait to be played: a fifth of a second
+pub const QUEUE_LIMIT: usize = 9_600;
+
+impl Output {
+    pub fn device_line(&self) -> String {
+        format!("{} ({} Hz, {} ch)", self.device, self.sample_rate, self.channels)
+    }
+
+    /// hand decoded sound to the device, dropping the oldest when the ring is full
+    pub fn push(&self, samples: &[i16]) {
+        if let Ok(mut queue) = self.queue.lock() {
+            queue.extend(samples.iter().copied());
+            while queue.len() > QUEUE_LIMIT {
+                queue.pop_front();
+            }
+        }
+    }
+}
+
+impl Drop for Output {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// pick an output device and start it. the sound is handed over by `push`.
+pub fn open_output(wanted: Option<&str>) -> Result<Output, Error> {
+    let queue = std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(String, u16), String>>();
+    let thread_queue = queue.clone();
+    let thread_stop = stop.clone();
+    let wanted = wanted.map(str::to_owned);
+
+    std::thread::Builder::new()
+        .name("janem-voice-out".into())
+        .spawn(move || match start_output(wanted.as_deref(), thread_queue) {
+            Ok((device, channels, stream)) => {
+                let _ = ready_tx.send(Ok((device, channels)));
+                while !thread_stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    std::thread::park_timeout(std::time::Duration::from_millis(200));
+                }
+                drop(stream);
+            }
+            Err(e) => {
+                let _ = ready_tx.send(Err(e.message().to_owned()));
+            }
+        })
+        .map_err(|e| Error::Protocol(format!("voice: could not start the speaker thread: {e}")))?;
+
+    let (device, channels) = match ready_rx.recv() {
+        Ok(Ok(pair)) => pair,
+        Ok(Err(message)) => return Err(Error::Protocol(message)),
+        Err(_) => return Err(Error::Protocol("voice: the speaker thread stopped at once".into())),
+    };
+    Ok(Output { device, sample_rate: RATE, channels, queue, stop })
+}
+
+fn start_output(
+    wanted: Option<&str>,
+    queue: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<i16>>>,
+) -> Result<(String, u16, cpal::Stream), Error> {
+    let host = cpal::default_host();
+    let device = match wanted {
+        Some(name) => host
+            .output_devices()
+            .map_err(|e| Error::Protocol(format!("voice: no output devices: {e}")))?
+            .find(|d| d.name().map(|n| n.eq_ignore_ascii_case(name)).unwrap_or(false))
+            .ok_or_else(|| Error::Protocol(format!("voice: there is no output device called {name}")))?,
+        None => host
+            .default_output_device()
+            .ok_or_else(|| Error::Protocol("voice: this machine has no default speaker".into()))?,
+    };
+    let device_name = device.name().unwrap_or_else(|_| "speaker".into());
+
+    let chosen = device
+        .supported_output_configs()
+        .map_err(|e| Error::Protocol(format!("voice: {device_name} would not say what it can do: {e}")))?
+        .find(|range| {
+            range.sample_format() == SampleFormat::I16
+                && range.min_sample_rate().0 <= RATE
+                && range.max_sample_rate().0 >= RATE
+        })
+        .ok_or_else(|| {
+            Error::Protocol(format!(
+                "voice: {device_name} does not offer 16 bit sound at {RATE} Hz, so it cannot play a call"
+            ))
+        })?;
+    let config = chosen.with_sample_rate(cpal::SampleRate(RATE));
+    let channels = config.channels();
+
+    let stream = device
+        .build_output_stream(
+            &config.into(),
+            move |data: &mut [i16], _: &cpal::OutputCallbackInfo| {
+                let mut queue = match queue.lock() {
+                    Ok(queue) => queue,
+                    Err(_) => return,
+                };
+                for slot in data.iter_mut() {
+                    // silence when there is nothing to play, which is what a call
+                    // with nobody talking should sound like
+                    *slot = queue.pop_front().unwrap_or(0);
+                }
+            },
+            move |err| tracing::warn!("voice: the speaker said {err}"),
+            None,
+        )
+        .map_err(|e| Error::Protocol(format!("voice: {device_name} would not start: {e}")))?;
+    stream
+        .play()
+        .map_err(|e| Error::Protocol(format!("voice: {device_name} would not play: {e}")))?;
+
+    Ok((device_name, channels, stream))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

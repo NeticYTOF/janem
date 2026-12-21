@@ -600,6 +600,9 @@ fn run_tui(
                     channel_id: janem_discord::ChannelId(forum_id),
                     title,
                     body,
+                    // the tag picker is not in the interface yet, so a post goes up
+                    // with no tags rather than with tags nobody chose
+                    tags: Vec::new(),
                 };
                 let _ = runtime_handle.block_on(sender.send(command));
                 None

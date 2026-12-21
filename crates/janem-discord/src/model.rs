@@ -361,8 +361,52 @@ pub struct Channel {
     pub recipients: Option<Vec<User>>,
     #[serde(default)]
     pub thread_metadata: Option<Value>,
+    /// the tags this forum offers, empty on anything that is not a forum
+    #[serde(default)]
+    pub available_tags: Vec<ForumTag>,
+    /// the tags a post carries, as ids into its forum's list
+    #[serde(default)]
+    pub applied_tags: Vec<String>,
+    /// zero for newest activity first, one for creation order
+    #[serde(default)]
+    pub default_sort_order: Option<u8>,
     #[serde(default)]
     pub raw: Raw,
+}
+
+
+/// a tag a forum offers, so a post can be filtered by it
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct ForumTag {
+    /// the id a post carries when it uses this tag
+    pub id: String,
+    /// what the tag is called
+    pub name: String,
+    /// the emoji that goes with it, when there is one
+    #[serde(rename = "emoji_name")]
+    pub emoji: Option<String>,
+}
+
+impl Channel {
+    /// does this forum read newest activity first. discord's default is activity, and a
+    /// forum set to creation order is the exception worth naming
+    pub fn sorts_by_activity(&self) -> bool {
+        self.default_sort_order.unwrap_or(0) == 0
+    }
+
+    /// the names of the tags a post carries, skipping ids this forum does not offer
+    pub fn tag_names(&self, tags: &[String]) -> Vec<String> {
+        let offered = &self.available_tags;
+        tags.iter()
+            .filter_map(|id| {
+                offered
+                    .iter()
+                    .find(|tag| &tag.id == id)
+                    .map(|tag| tag.name.clone())
+            })
+            .collect()
+    }
 }
 
 /// channel types janem draws differently
@@ -529,6 +573,54 @@ pub struct CurrentUser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+
+    #[test]
+    fn a_forum_offers_its_tags_and_a_post_carries_theirs() {
+        let forum: Channel = serde_json::from_value(serde_json::json!({
+            "id": "11",
+            "type": 15,
+            "name": "showcase",
+            "available_tags": [
+                { "id": "1", "name": "art", "emoji_name": "A" },
+                { "id": "2", "name": "music" }
+            ],
+            "default_sort_order": 1
+        }))
+        .expect("a forum");
+
+        let tags = forum.available_tags.clone();
+        assert_eq!(tags.len(), 2);
+        assert_eq!(tags[0].name, "art");
+        assert_eq!(tags[0].emoji.as_deref(), Some("A"));
+        assert_eq!(tags[1].emoji, None);
+        assert!(!forum.sorts_by_activity(), "this one is set to creation order");
+
+        let post: Channel = serde_json::from_value(serde_json::json!({
+            "id": "12",
+            "type": 11,
+            "parent_id": "11",
+            "name": "a sketch",
+            "applied_tags": ["2", "9"]
+        }))
+        .expect("a post");
+        assert_eq!(post.applied_tags, vec!["2".to_owned(), "9".to_owned()]);
+        assert_eq!(
+            forum.tag_names(&post.applied_tags),
+            vec!["music".to_owned()],
+            "an id the forum does not offer is dropped rather than shown as a number"
+        );
+    }
+
+    #[test]
+    fn a_channel_with_no_tags_reads_as_activity_order() {
+        let plain: Channel =
+            serde_json::from_value(serde_json::json!({ "id": "1", "type": 0 })).expect("a channel");
+        assert!(plain.available_tags.is_empty());
+        assert!(plain.applied_tags.is_empty());
+        assert!(plain.sorts_by_activity());
+    }
 
     #[test]
     fn a_message_parses_with_unknown_fields_kept_in_raw() {

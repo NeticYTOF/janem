@@ -253,6 +253,8 @@ pub enum Command {
         title: String,
         /// the first message
         body: String,
+        /// the forum's tags the post carries, by id
+        tags: Vec<String>,
     },
     /// ask which slash commands a channel offers
     FetchCommands {
@@ -1489,8 +1491,8 @@ async fn handle_command(
                 Err(error) => fail(nonce, error).await,
             }
         }
-        Command::CreateForumPost { nonce, channel_id, title, body } => {
-            match rest.create_forum_post(channel_id, &title, &body).await {
+        Command::CreateForumPost { nonce, channel_id, title, body, tags } => {
+            match rest.create_forum_post(channel_id, &title, &body, &tags).await {
                 Ok(post) => {
                     let _ = events
                         .send(ClientEvent::ThreadCreated {

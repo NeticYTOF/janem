@@ -302,6 +302,7 @@ impl Rest {
         channel: ChannelId,
         title: &str,
         body: &str,
+        tags: &[String],
     ) -> Result<crate::model::Channel, Error> {
         if title.trim().is_empty() {
             return Err(Error::Internal("a post needs a title".into()));
@@ -313,6 +314,9 @@ impl Rest {
         let payload = serde_json::json!({
             "name": title.trim(),
             "message": { "content": body },
+            // the tags the post carries, by id. an empty list is what discord means by
+            // no tags, so it is sent either way rather than left out
+            "applied_tags": tags,
         });
         self.request(Method::Post, Route::ForumPost, &path, Some(channel.0), Some(payload), None)
             .await

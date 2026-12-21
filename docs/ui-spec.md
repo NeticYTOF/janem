@@ -215,7 +215,7 @@ skipped:
 | error | one centred line in `danger` with the class of error, plus `r` to retry |
 | pending | the row exists with a `faint` clock glyph, replaced by the real row on the event |
 | stale | a thin `warn` line at the top of the pane saying it is reconnecting |
-| disconnected | the status line turns `danger`, the message list keeps its content, the composer is disabled and says why |
+| disconnected | the status line turns `danger` and the message list keeps its content. the composer still takes what is typed, because a box that goes dead mid-sentence loses the sentence: `enter` refuses the send with `not connected - the message is kept, enter retries`, or `the files are kept` when files are held, and the words or the files stay where they are until the connection is back. a connection that drops mid-send reads the same way, `message back in the box - the connection dropped`, rather than handing back the transport's own url and rust error |
 
 The whole app has one connection state: `connecting`, `ready`, `reconnecting`,
 `resuming`, `offline`, `auth_failed`. It is always visible in the status line

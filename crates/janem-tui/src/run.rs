@@ -82,6 +82,9 @@ impl Live {
                             "discord is holding this channel for {}s",
                             retry_after_ms.div_ceil(1000)
                         ),
+                        // the transport's own words are a url and a rust error, and
+                        // none of it is something a person can act on
+                        janem_discord::Error::Network(_) => "the connection dropped".to_owned(),
                         other => other.message(),
                     };
                     // what became of the send goes first, because the status line is one
@@ -1058,6 +1061,21 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                     if !channel.is_empty() {
                         app.last_sent.insert(channel, std::time::Instant::now());
                     }
+                }
+                // a send while the socket is down would come back as a raw network
+                // error and cost the wait for the reconnect, so the box says what is
+                // happening instead and keeps what was written
+                if !matches!(app.snapshot.connection, crate::app::Connection::Ready) {
+                    let what = if app.pending_files.is_empty() {
+                        "the message is kept, enter retries"
+                    } else {
+                        "the files are kept, enter retries"
+                    };
+                    app.notice = Some(format!("not connected - {what}"));
+                    app.composer = text;
+                    app.composer_at = None;
+                    app.editing = true;
+                    return Action::None;
                 }
                 // files picked from the list go out with whatever was typed above
                 // them, which is the whole reason they are held rather than sent at
@@ -3515,6 +3533,36 @@ mod tests {
         app.files_accepted("nonce-4");
         assert!(app.sending_files.is_none());
         assert!(app.pending_files.is_empty(), "a send that landed is not put back");
+    }
+
+    #[test]
+    fn a_send_while_the_connection_is_down_keeps_the_words() {
+        let mut app = main_app();
+        app.snapshot.connection = crate::app::Connection::Offline;
+        app.focus = Pane::Messages;
+        app.editing = true;
+        app.composer = "are you there".to_owned();
+
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        let said = app.notice.clone().unwrap_or_default();
+        assert!(said.contains("not connected"), "{said:?}");
+        assert_eq!(app.composer, "are you there", "the words stay");
+        assert!(app.editing, "the box is still open");
+
+        // a held file is not sent either, and it is named rather than the message
+        app.composer.clear();
+        app.pending_files = vec!["C:\\shots\\one.png".to_owned()];
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        let said = app.notice.clone().unwrap_or_default();
+        assert!(said.contains("files are kept"), "{said:?}");
+        assert_eq!(app.pending_files.len(), 1, "the file is still held");
+
+        // and once the connection is back the same enter sends
+        app.snapshot.connection = crate::app::Connection::Ready;
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Action::SendAttachment { paths, .. } => assert_eq!(paths.len(), 1, "{paths:?}"),
+            other => panic!("expected the file to go once connected, got {other:?}"),
+        }
     }
 
     #[test]

@@ -478,11 +478,12 @@ fn draw_post_grid(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
             .map(|preview| preview.url.is_none())
             .unwrap_or(true)
         {
-            let said = app
-                .post_previews
-                .get(&post.id)
-                .map(|preview| preview.text.clone())
-                .unwrap_or_default();
+            let said = crate::markdown::plain(
+                &app.post_previews
+                    .get(&post.id)
+                    .map(|preview| preview.text.clone())
+                    .unwrap_or_default(),
+            );
             // a tag row is worth keeping, so the words stop one row short of the
             // bottom when the post has tags: the tag is how a post is found again
             let keep_for_tags = if post.tags.is_empty() { 0 } else { 1 };
@@ -2202,11 +2203,14 @@ mod tests {
                 url: None,
                 path: None,
                 filename: None,
-                text: "i have a keychron k2 and it is fine, the switches are the thing".to_owned(),
+                text: "i have a **keychron k2** and it is fine, the switches are the thing"
+                    .to_owned(),
             },
         );
         let frame = crate::dump_frame(&app, 100, 30);
         assert!(frame.contains("keychron"), "a text post shows its words:\n{frame}");
+        // the markers are the conversation's business, not the tile's
+        assert!(!frame.contains("**"), "the tile drew the asterisks:\n{frame}");
 
         // a long post fills the tile but not the tag row: the tag is how the post is
         // found again, so it keeps its row

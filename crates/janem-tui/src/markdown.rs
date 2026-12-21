@@ -196,6 +196,35 @@ fn url_end(text: &str) -> usize {
     end.max(1)
 }
 
+/// a message as plain words on one line: what a tile needs
+///
+/// the markers are the reader's business in the conversation, where they are drawn as
+/// what they mean. a tile is too small to draw them, and a tile that says `**bold**`
+/// is a tile that looks like a bug
+pub fn plain(text: &str) -> String {
+    let mut words: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        // a fence is punctuation around code, and the code itself is worth keeping
+        if trimmed.starts_with("```") {
+            continue;
+        }
+        let trimmed = trimmed.trim_start_matches('#').trim_start_matches('>').trim();
+        let trimmed = trimmed
+            .strip_prefix("- ")
+            .or_else(|| trimmed.strip_prefix("* "))
+            .unwrap_or(trimmed);
+        if trimmed.is_empty() {
+            continue;
+        }
+        let joined: String = inline(trimmed).into_iter().map(|run| run.text).collect();
+        if !joined.trim().is_empty() {
+            words.push(joined);
+        }
+    }
+    words.join(" ")
+}
+
 /// every url in a message, in the order they appear
 pub fn links(text: &str) -> Vec<String> {
     let mut found = Vec::new();
@@ -343,6 +372,16 @@ mod tests {
                 Run { text: " now".into(), flags: Flags::default() },
             ]
         );
+    }
+
+    #[test]
+    fn plain_words_drop_the_markers_a_tile_cannot_draw() {
+        assert_eq!(plain("**loud** and _quiet_ words"), "loud and quiet words");
+        assert_eq!(plain("run `cargo test` first"), "run cargo test first");
+        assert_eq!(plain("# a heading\n> quoted\n- a bullet"), "a heading quoted a bullet");
+        // a fence is punctuation, but the code inside it is worth keeping
+        assert_eq!(plain("```\nlet x = 1;\n```\nship it"), "let x = 1; ship it");
+        assert_eq!(plain(""), "");
     }
 
     #[test]

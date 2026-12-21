@@ -679,6 +679,8 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                     OverlayKind::Settings => pick_settings(app, picked.as_ref()),
                     OverlayKind::Choice => pick_choice(app, picked.as_ref()),
                     OverlayKind::Accounts => pick_account(app, picked.as_ref()),
+                    OverlayKind::Theme => pick_theme(app, picked.as_ref()),
+                    OverlayKind::Colours => pick_colour(app, picked.as_ref()),
                     OverlayKind::Prompt => pick_prompt(app, &typed),
                     OverlayKind::Gifs => gif_enter(app, picked.as_ref(), &typed),
                     _ => Action::None,
@@ -1170,6 +1172,7 @@ fn pick_settings(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
             app.open_overlay(OverlayKind::Settings);
         }
         "account" => app.open_overlay(OverlayKind::Accounts),
+        "theme" => app.open_overlay(OverlayKind::Theme),
         "notifications" => app.choose(crate::app::Choice::Notifications),
         "status" => app.choose(crate::app::Choice::Status),
         "custom status" => app.edit_activity(),
@@ -1186,6 +1189,48 @@ fn pick_settings(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
         // every other row is a fact about the running client, not a setting
         _ => {}
     }
+    Action::None
+}
+
+/// what enter does in the list of colours: opens the palette for that token
+fn pick_theme(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
+    let Some(item) = picked else {
+        return Action::None;
+    };
+    let Some(token) = crate::theme::Token::ALL
+        .iter()
+        .copied()
+        .find(|token| token.name() == item.label)
+    else {
+        return Action::None;
+    };
+    app.choosing_token = Some(token);
+    app.open_overlay(OverlayKind::Colours);
+    Action::None
+}
+
+/// set one token to the colour picked, write it down, and go back to the list so more
+/// than one can be changed without walking back through settings each time
+fn pick_colour(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
+    let Some(item) = picked else {
+        return Action::None;
+    };
+    let Some(token) = app.choosing_token else {
+        return Action::None;
+    };
+    let Some(color) = crate::theme::parse_color(&item.label) else {
+        app.notice = Some(format!("{} is not a colour", item.label));
+        return Action::None;
+    };
+    app.theme.set(token, color);
+    let saved = app.save_theme(token, &item.label);
+    let said = app.notice.take();
+    app.notice = Some(match said {
+        Some(problem) => problem,
+        None if saved => format!("{} is now {}", token.name(), item.label),
+        None => format!("{} is now {}, for this run only", token.name(), item.label),
+    });
+    app.open_overlay(OverlayKind::Theme);
     Action::None
 }
 
@@ -2826,6 +2871,67 @@ mod tests {
             preview: preview.to_owned(),
             message_id: message_id.to_owned(),
         }
+    }
+
+    #[test]
+    fn a_colour_picked_in_settings_is_set_and_written_down() {
+        let mut app = main_app();
+        let path = std::env::temp_dir().join(format!("janem-theme-{}.toml", std::process::id()));
+        let _ = std::fs::write(&path, "# my theme\n");
+        app.theme_path = Some(path.clone());
+
+        app.open_overlay(OverlayKind::Settings);
+        let theme_row = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "theme"))
+            .expect("settings offers the theme");
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = theme_row;
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::Theme));
+
+        // every colour the interface uses is in the list
+        let rows = app.overlay.as_ref().map(|overlay| overlay.items.len()).unwrap_or(0);
+        assert_eq!(rows, crate::theme::Token::ALL.len());
+
+        let accent = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "accent"))
+            .expect("the accent is listed");
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = accent;
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Colours),
+            "picking a token opens the palette"
+        );
+
+        let red = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "red"))
+            .expect("red is in the palette");
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = red;
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(
+            app.theme.color(crate::theme::Token::Accent),
+            ratatui::style::Color::Red
+        );
+        assert!(app.notice.as_deref().unwrap_or_default().contains("accent is now red"));
+        // it goes back to the list, so more than one can be changed in a row
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::Theme));
+
+        let written = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(written.contains("# my theme"), "the file keeps what was there: {written}");
+        assert!(written.contains("accent = \"red\""), "and gains the colour: {written}");
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

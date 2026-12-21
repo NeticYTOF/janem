@@ -177,6 +177,11 @@ impl Theme {
             .add_modifier(Modifier::BOLD)
     }
 
+    /// change one colour, which is what the settings screen does
+    pub fn set(&mut self, token: Token, color: Color) {
+        self.colors[token as usize] = color;
+    }
+
     /// read a theme file. a missing file is the default theme; a bad colour is a
     /// warning and that one token keeps its default.
     pub fn load(path: &std::path::Path) -> (Self, Vec<String>) {
@@ -228,6 +233,58 @@ struct ThemeFile {
     icons: Option<String>,
 }
 
+/// a colour written the way the theme file writes it
+pub fn colour_text(color: Color) -> String {
+    match color {
+        Color::Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
+        Color::Black => "black".to_owned(),
+        Color::Red => "red".to_owned(),
+        Color::Green => "green".to_owned(),
+        Color::Yellow => "yellow".to_owned(),
+        Color::Blue => "blue".to_owned(),
+        Color::Magenta => "magenta".to_owned(),
+        Color::Cyan => "cyan".to_owned(),
+        Color::Gray => "gray".to_owned(),
+        Color::DarkGray => "darkgray".to_owned(),
+        Color::LightRed => "lightred".to_owned(),
+        Color::LightGreen => "lightgreen".to_owned(),
+        Color::LightYellow => "lightyellow".to_owned(),
+        Color::LightBlue => "lightblue".to_owned(),
+        Color::LightMagenta => "lightmagenta".to_owned(),
+        Color::LightCyan => "lightcyan".to_owned(),
+        Color::White => "white".to_owned(),
+        other => format!("{other:?}").to_lowercase(),
+    }
+}
+
+/// the colours the settings screen offers: the sixteen the terminal names itself, then
+/// every colour this theme ships with, so a token can always be put back the way it was
+pub fn palette() -> Vec<String> {
+    let mut out: Vec<String> = [
+        "black", "red", "green", "yellow", "blue", "magenta", "cyan", "gray", "darkgray",
+        "lightred", "lightgreen", "lightyellow", "lightblue", "lightmagenta", "lightcyan",
+        "white",
+    ]
+    .iter()
+    .map(|name| (*name).to_owned())
+    .collect();
+    for token in Token::ALL {
+        let text = colour_text(token.default_color());
+        if !out.contains(&text) {
+            out.push(text);
+        }
+    }
+    out
+}
+
+/// where the theme file lives, next to the config, so a change made in settings has a
+/// file to go to
+pub fn default_path() -> Option<std::path::PathBuf> {
+    janem_discord::Config::default_path()
+        .and_then(|config| config.parent().map(std::path::Path::to_path_buf))
+        .map(|dir| dir.join("theme.toml"))
+}
+
 /// parse `#rrggbb`, `rrggbb` or one of the sixteen ansi names
 pub fn parse_color(value: &str) -> Option<Color> {
     let value = value.trim();
@@ -271,6 +328,31 @@ mod tests {
         let theme = Theme::default();
         assert_eq!(theme.color(Token::Bg), Color::Rgb(0x0b, 0x0c, 0x0e));
         assert_eq!(theme.color(Token::Accent), Color::Rgb(0xe3, 0xa4, 0x4b));
+    }
+
+    #[test]
+    fn a_colour_reads_back_the_way_it_was_written() {
+        for token in Token::ALL {
+            let text = colour_text(token.default_color());
+            assert_eq!(
+                parse_color(&text),
+                Some(token.default_color()),
+                "{text} should read back as the colour it came from"
+            );
+            // and every default is offered in the palette, so it can be put back
+            assert!(palette().contains(&text), "{text} is missing from the palette");
+        }
+        assert_eq!(colour_text(Color::Rgb(0x0b, 0x0c, 0x0e)), "#0b0c0e");
+        assert_eq!(colour_text(Color::Red), "red");
+    }
+
+    #[test]
+    fn setting_a_colour_changes_only_that_one() {
+        let mut theme = Theme::default();
+        let before = theme.color(Token::Text);
+        theme.set(Token::Accent, Color::Rgb(1, 2, 3));
+        assert_eq!(theme.color(Token::Accent), Color::Rgb(1, 2, 3));
+        assert_eq!(theme.color(Token::Text), before);
     }
 
     #[test]

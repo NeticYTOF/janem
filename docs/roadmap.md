@@ -46,6 +46,10 @@ what janem does differently.
 - the leader window: `space` opens a short list of single letters, each running an
   action, with the letters living in a `[leader_chords]` table in the keymap file so a
   bad name is reported rather than silently dead. `enter` runs the row under the cursor.
+- an editable theme: settings lists every colour the interface uses with what it is set
+  to now, and picking one opens the palette, sets it live, writes it into the theme file
+  as a `[color]` line with the rest of the file left alone, and comes back to the list.
+  the file stays the truth: it is what is read at the next start.
 - push to talk: `ctrl+t` holds the microphone open where the terminal reports key
   releases, and toggles it where it does not. while shut, the sender throws the captured
   sound away and sends encoded silence, so the call stays up and nobody hears him, and
@@ -58,10 +62,7 @@ what janem does differently.
 
 ## next
 
-1. an editable theme from the settings screen, with the file staying the truth behind
-   it. the theme file exists and is read; what is missing is changing a colour from
-   inside janem.
-2. sending a sticker: png stickers are drawn today, and the picker that sends one is
+1. sending a sticker: png stickers are drawn today, and the picker that sends one is
    not built.
 3. a dead-end pass over every screen: nothing that opens a list should end in a blank
    frame, and every error should say what to do next.

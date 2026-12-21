@@ -342,6 +342,21 @@ fn settings_items(app: &App) -> Vec<OverlayItem> {
         ),
     });
     items.push(OverlayItem {
+        label: "theme".to_owned(),
+        key: Some("enter".to_owned()),
+        description: Some(match &app.theme_path {
+            Some(path) => format!(
+                "{} colours, saved to {}",
+                crate::theme::Token::ALL.len(),
+                path.display()
+            ),
+            None => format!(
+                "{} colours, nowhere to save them on this system",
+                crate::theme::Token::ALL.len()
+            ),
+        }),
+    });
+    items.push(OverlayItem {
         label: "notifications".to_owned(),
         key: Some("enter".to_owned()),
         description: Some(if app.settings.notifications {
@@ -490,6 +505,10 @@ pub enum OverlayKind {
     Gifs,
     /// the leader window: one key, then one letter
     Leader,
+    /// every colour the interface uses, to change one
+    Theme,
+    /// the colours one token can be set to
+    Colours,
     /// the accounts janem holds a session for, to switch between
     Accounts,
     /// one setting's values, to pick from
@@ -516,6 +535,8 @@ impl OverlayKind {
             Self::Keymap => "keys",
             Self::Gifs => "gifs",
             Self::Leader => "leader",
+            Self::Theme => "theme",
+            Self::Colours => "pick a colour",
             Self::Accounts => "accounts",
             Self::Choice => "pick one",
             Self::Prompt => "your custom status",
@@ -634,6 +655,42 @@ fn account_line(app: &App) -> String {
         1 => format!("{signed_in} - 1 account, enter to add one"),
         count => format!("{signed_in} - {count} accounts, enter to switch"),
     }
+}
+
+/// every colour the interface uses, with what it is set to now
+fn theme_items(app: &App) -> Vec<OverlayItem> {
+    crate::theme::Token::ALL
+        .iter()
+        .map(|token| OverlayItem {
+            label: token.name().to_owned(),
+            key: Some("enter".to_owned()),
+            // the key column already says enter, so the value is just the colour
+            description: Some(crate::theme::colour_text(app.theme.color(*token))),
+        })
+        .collect()
+}
+
+/// the colours one token can be set to, with the one it has now marked
+fn colour_items(app: &App) -> Vec<OverlayItem> {
+    let Some(token) = app.choosing_token else {
+        return Vec::new();
+    };
+    let now = crate::theme::colour_text(app.theme.color(token));
+    let default = crate::theme::colour_text(token.default_color());
+    crate::theme::palette()
+        .into_iter()
+        .map(|value| OverlayItem {
+            label: value.clone(),
+            key: None,
+            description: Some(if value == now {
+                "the colour it has now".to_owned()
+            } else if value == default {
+                "the colour it ships with".to_owned()
+            } else {
+                format!("set {} to {value}", token.name())
+            }),
+        })
+        .collect()
 }
 
 /// the leader window: every letter it answers to, and what that letter runs
@@ -816,6 +873,10 @@ pub struct App {
     pub notes_started: bool,
     /// where the config file is, so a change can be written down
     pub config_path: Option<std::path::PathBuf>,
+    /// where the theme file is, so a colour picked in settings has somewhere to go
+    pub theme_path: Option<std::path::PathBuf>,
+    /// the token a colour is being picked for
+    pub choosing_token: Option<crate::theme::Token>,
     /// which setting a list of values is choosing for
     pub choosing: Option<Choice>,
     /// the gif search the picker is showing, so typing a new one searches again
@@ -897,6 +958,8 @@ impl App {
             keymap_warnings: Vec::new(),
             settings: Settings::default(),
             config_path: None,
+            theme_path: None,
+            choosing_token: None,
             told: std::collections::HashSet::new(),
             focused: true,
             leader: false,
@@ -1031,6 +1094,23 @@ impl App {
     }
 
     /// write one key into the config file, and say whether it landed
+    /// write one colour into the theme file, keeping everything else in it
+    pub fn save_theme(&mut self, token: crate::theme::Token, value: &str) -> bool {
+        let Some(path) = self.theme_path.clone() else {
+            self.notice =
+                Some("there is no theme file on this system, so nothing was saved".to_owned());
+            return false;
+        };
+        let entry = (token.name().to_owned(), format!("\"{value}\""));
+        match janem_discord::config::patch(&path, "color", &[entry]) {
+            Ok(()) => true,
+            Err(err) => {
+                self.notice = Some(format!("could not write {}: {err}", path.display()));
+                false
+            }
+        }
+    }
+
     fn save_setting(&mut self, section: &str, key: &str, value: &str) -> bool {
         let Some(path) = self.config_path.clone() else {
             self.notice =
@@ -1174,6 +1254,8 @@ impl App {
             OverlayKind::Settings => Overlay::of(kind, settings_items(self)),
             OverlayKind::Accounts => Overlay::of(kind, account_items(self)),
             OverlayKind::Leader => Overlay::of(kind, leader_items(self)),
+            OverlayKind::Theme => Overlay::of(kind, theme_items(self)),
+            OverlayKind::Colours => Overlay::of(kind, colour_items(self)),
             OverlayKind::Choice => {
                 Overlay::of(kind, choice_items(self.choosing.unwrap_or(Choice::Status)))
             }
@@ -1630,6 +1712,8 @@ pub(crate) fn overlay_for(
         // open_overlay
         OverlayKind::Settings
         | OverlayKind::Leader
+        | OverlayKind::Theme
+        | OverlayKind::Colours
         | OverlayKind::Accounts
         | OverlayKind::Choice
         | OverlayKind::Prompt => Vec::new(),

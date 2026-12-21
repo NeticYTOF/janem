@@ -138,7 +138,7 @@ fn main() -> anyhow::Result<()> {
     };
 
     match cli.command.unwrap_or(Cmd::Tui { mock: false }) {
-        Cmd::Tui { mock } => run_tui(theme, config, config_path, mock),
+        Cmd::Tui { mock } => run_tui(theme, config, config_path, cli.theme, mock),
         #[cfg(feature = "audio")]
         Cmd::Devices => list_devices(),
         Cmd::Probe { token, seconds } => {
@@ -184,6 +184,7 @@ fn run_tui(
     theme: Theme,
     config: Config,
     config_path: Option<std::path::PathBuf>,
+    theme_path: Option<PathBuf>,
     mock: bool,
 ) -> anyhow::Result<()> {
     let mut app = App::new(theme);
@@ -227,6 +228,8 @@ fn run_tui(
         return Ok(());
     }
 
+    // a colour picked in settings is written here, so it survives the run
+    app.theme_path = theme_path.clone().or_else(janem_tui::theme::default_path);
     // the settings screen shows the real paths, so they are set once here
     app.paths = (
         Config::default_path().map(|path| path.to_string_lossy().into_owned()),
@@ -1033,6 +1036,7 @@ fn overlay_kind(kind: &str) -> janem_tui::OverlayKind {
     match kind {
         "switcher" => janem_tui::OverlayKind::Switcher,
         "leader" => janem_tui::OverlayKind::Leader,
+        "theme" => janem_tui::OverlayKind::Theme,
         "actions" => janem_tui::OverlayKind::Actions,
         "pins" => janem_tui::OverlayKind::Pins,
         "inbox" => janem_tui::OverlayKind::Inbox,

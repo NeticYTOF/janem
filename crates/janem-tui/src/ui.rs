@@ -1017,6 +1017,7 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
         | OverlayKind::Switcher
         | OverlayKind::Keymap
         | OverlayKind::Settings
+        | OverlayKind::Theme
         | OverlayKind::Gifs => (
             ((area.width as u32 * 6 / 10).max(40)) as u16,
             content_height.min(max_height),
@@ -1025,6 +1026,7 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
         OverlayKind::Choice
         | OverlayKind::Prompt
         | OverlayKind::Accounts
+        | OverlayKind::Colours
         | OverlayKind::Leader => {
             (56, content_height.min(max_height))
         }

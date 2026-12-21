@@ -255,9 +255,16 @@ list is fetched when the channel is opened, the name is suggested as it is typed
 `enter` sends it to discord as an interaction with the words after the name as its
 arguments. `/attach` is janem's own and never leaves the client.
 
-In the composer: `enter` sends, `shift+enter` and `alt+enter` insert a newline,
-`up`/`down` walk your own edit history, `@` and `#` and `:` open autocomplete,
-`esc` leaves the composer, `ctrl+e` opens an editor for long messages.
+In the composer: `enter` sends, `alt+enter` and `ctrl+j` insert a newline,
+`left`/`right` move the cursor a character and `home`/`end` go to either end of the
+line, `backspace` deletes behind the cursor and `delete` under it, `up`/`down` walk
+the autocomplete, `@` and `#` and `:` open autocomplete, `esc` leaves the composer.
+The cursor is drawn as a reversed cell, and a line longer than the box wraps inside it
+rather than running off the edge.
+
+Two things this paragraph used to promise are not built: `shift+enter` arrives as a
+plain enter in these terminals and so sends, and there is no external editor for long
+messages yet.
 
 ## forums
 

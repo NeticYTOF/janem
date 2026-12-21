@@ -48,6 +48,11 @@ struct Cli {
     #[arg(long, global = true)]
     composer: Option<String>,
 
+    /// where the cursor sits in that text, counted in characters, for checking the
+    /// cursor itself
+    #[arg(long, global = true)]
+    composer_at: Option<usize>,
+
     #[command(subcommand)]
     command: Option<Cmd>,
 }
@@ -109,7 +114,13 @@ fn main() -> anyhow::Result<()> {
         if let Some(text) = &cli.composer {
             app.composer = text.clone();
             app.editing = true;
+            // a box with typing in it is the box with the keyboard, so the cursor is
+            // drawn where a person would see it
+            app.focus = janem_tui::app::Pane::Messages;
             janem_tui::suggest(&mut app);
+        }
+        if let Some(at) = cli.composer_at {
+            app.set_composer_cursor(at);
         }
         if let Some(kind) = &cli.overlay {
             // the typed overlays open the way the app opens them, so the frame is

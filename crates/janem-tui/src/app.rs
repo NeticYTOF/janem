@@ -829,6 +829,11 @@ pub struct App {
     pub member_index: usize,
     /// the composer's contents
     pub composer: String,
+    /// where the cursor sits in the composer, counted in characters from the start
+    ///
+    /// none means the end, which is where it is after typing, so a screen that sets
+    /// the box's text without saying anything about a cursor is still right
+    pub composer_at: Option<usize>,
     /// a one line message for the status bar, like a failed send
     pub notice: Option<String>,
     /// true while the composer has the keyboard
@@ -948,6 +953,7 @@ impl App {
             message_index: 0,
             member_index: 0,
             composer: String::new(),
+            composer_at: None,
             notice: None,
             editing: false,
             reply_to: None,
@@ -1250,6 +1256,86 @@ impl App {
     pub fn set_accounts(&mut self, accounts: Vec<(String, String)>, account: Option<String>) {
         self.settings.accounts = accounts;
         self.settings.account = account;
+    }
+
+    /// where the cursor sits in the composer, counted in characters from the start
+    pub fn composer_cursor(&self) -> usize {
+        let end = self.composer.chars().count();
+        self.composer_at.map(|at| at.min(end)).unwrap_or(end)
+    }
+
+    /// the same place as a byte offset, for slicing the text
+    pub fn composer_cursor_byte(&self) -> usize {
+        let at = self.composer_cursor();
+        self.composer
+            .char_indices()
+            .nth(at)
+            .map(|(byte, _)| byte)
+            .unwrap_or(self.composer.len())
+    }
+
+    /// put the cursor somewhere; the end is stored as no cursor at all
+    pub fn set_composer_cursor(&mut self, at: usize) {
+        let end = self.composer.chars().count();
+        self.composer_at = if at >= end { None } else { Some(at) };
+    }
+
+    /// type at the cursor rather than always at the end
+    pub fn composer_insert(&mut self, text: &str) {
+        let at = self.composer_cursor();
+        let byte = self.composer_cursor_byte();
+        self.composer.insert_str(byte, text);
+        self.set_composer_cursor(at + text.chars().count());
+    }
+
+    /// delete the character before the cursor, and say whether there was one
+    pub fn composer_backspace(&mut self) -> bool {
+        let at = self.composer_cursor();
+        if at == 0 {
+            return false;
+        }
+        let start = self
+            .composer
+            .char_indices()
+            .nth(at - 1)
+            .map(|(byte, _)| byte)
+            .unwrap_or(0);
+        let end = self.composer_cursor_byte();
+        self.composer.replace_range(start..end, "");
+        self.set_composer_cursor(at - 1);
+        true
+    }
+
+    /// delete the character under the cursor, which is what delete means
+    pub fn composer_delete(&mut self) -> bool {
+        let at = self.composer_cursor();
+        if at >= self.composer.chars().count() {
+            return false;
+        }
+        let start = self.composer_cursor_byte();
+        let end = self
+            .composer
+            .char_indices()
+            .nth(at + 1)
+            .map(|(byte, _)| byte)
+            .unwrap_or(self.composer.len());
+        self.composer.replace_range(start..end, "");
+        self.set_composer_cursor(at);
+        true
+    }
+
+    /// move the cursor by characters, stopping at both ends
+    pub fn composer_move(&mut self, delta: isize) {
+        let at = self.composer_cursor() as isize;
+        let end = self.composer.chars().count() as isize;
+        let moved = (at + delta).clamp(0, end);
+        self.set_composer_cursor(moved as usize);
+    }
+
+    /// take the text out of the composer, cursor and all
+    pub fn take_composer(&mut self) -> String {
+        self.composer_at = None;
+        std::mem::take(&mut self.composer)
     }
 
     /// switch to the client itself

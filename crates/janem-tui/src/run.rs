@@ -816,12 +816,12 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 Action::None
             }
             KeyCode::Enter if key.modifiers.contains(KeyModifiers::ALT) => {
-                app.composer.push('\n');
+                app.composer_insert("\n");
                 suggest(app);
                 Action::None
             }
             KeyCode::Char('j') if ctrl => {
-                app.composer.push('\n');
+                app.composer_insert("\n");
                 suggest(app);
                 Action::None
             }
@@ -830,7 +830,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 Action::None
             }
             KeyCode::Enter => {
-                let text = std::mem::take(&mut app.composer);
+                let text = app.take_composer();
                 app.autocomplete = None;
                 app.editing = false;
                 if text.trim().is_empty() {
@@ -850,6 +850,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                         app.posting = Some(forum);
                         app.editing = true;
                         app.composer = text;
+                        app.composer_at = None;
                         app.notice =
                             Some("a post needs a title line and the post under it".to_owned());
                         return Action::None;
@@ -883,13 +884,37 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                     None => Action::Send(text),
                 }
             }
+            // the cursor moves inside the box, so a typo three words back is three
+            // presses away instead of a retype
+            KeyCode::Left => {
+                app.composer_move(-1);
+                Action::None
+            }
+            KeyCode::Right => {
+                app.composer_move(1);
+                Action::None
+            }
+            KeyCode::Home => {
+                app.set_composer_cursor(0);
+                Action::None
+            }
+            KeyCode::End => {
+                let end = app.composer.chars().count();
+                app.set_composer_cursor(end);
+                Action::None
+            }
+            KeyCode::Delete => {
+                app.composer_delete();
+                suggest(app);
+                Action::None
+            }
             KeyCode::Backspace => {
-                app.composer.pop();
+                app.composer_backspace();
                 suggest(app);
                 Action::None
             }
             KeyCode::Char(ch) if !ctrl => {
-                app.composer.push(ch);
+                app.composer_insert(&ch.to_string());
                 suggest(app);
                 Action::None
             }
@@ -1708,7 +1733,7 @@ fn accept_autocomplete(app: &mut App) -> bool {
     let insert = insert.clone();
     let start = autocomplete.start;
     app.composer.truncate(start);
-    app.composer.push_str(&insert);
+    app.composer_insert(&insert);
     true
 }
 
@@ -2003,7 +2028,7 @@ fn pick_profile(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
         return Action::None;
     }
     if let Some(name) = &item.description {
-        app.composer.push_str(&format!("@{name} "));
+        app.composer_insert(&format!("@{name} "));
         app.editing = true;
     }
     Action::None
@@ -2423,7 +2448,7 @@ mod tests {
     /// what a state looks like, so a key that changed nothing can be spotted
     fn fingerprint(app: &App) -> String {
         format!(
-            "{:?}|{:?}|{}/{}/{}/{}/{}|{}|{:?}|{}|{}|{:?}|{:?}|{:?}|{}|{}|{}|{}",
+            "{:?}|{:?}|{}/{}/{}/{}/{}|{}@{}|{:?}|{}|{}|{:?}|{:?}|{:?}|{}|{}|{}|{}",
             app.screen,
             app.focus,
             app.guild_index,
@@ -2432,6 +2457,7 @@ mod tests {
             app.member_index,
             app.voice_index,
             app.composer,
+            app.composer_cursor(),
             app.notice,
             app.editing,
             app.reply_to.is_some(),
@@ -2480,6 +2506,9 @@ mod tests {
             let mut app = main_app();
             app.focus = Pane::Messages;
             app.editing = true;
+            app.composer = "half a thought".to_owned();
+            // the cursor in the middle, so moving it either way is a real move
+            app.set_composer_cursor(4);
             app
         }
         fn in_a_thread() -> App {
@@ -2533,8 +2562,6 @@ mod tests {
                     && (label.contains("ctrl+")
                         || label.starts_with("up ")
                         || label.starts_with("down ")
-                        || label.starts_with("left ")
-                        || label.starts_with("right ")
                         || label.starts_with("tab ")
                         || label.starts_with("shift+tab ")))
         };
@@ -2558,6 +2585,64 @@ mod tests {
             "these keys did nothing and said nothing:\n{}",
             silent.join("\n")
         );
+    }
+
+    #[test]
+    fn the_cursor_types_where_it_sits_rather_than_at_the_end() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.editing = true;
+        for ch in "helo".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        // the missing l is one step back and one letter
+        handle_key(&mut app, key(KeyCode::Left));
+        handle_key(&mut app, key(KeyCode::Char('l')));
+        assert_eq!(app.composer, "hello");
+        assert_eq!(app.composer_cursor(), 4, "the cursor is after the letter just typed");
+    }
+
+    #[test]
+    fn backspace_deletes_behind_the_cursor_and_delete_deletes_under_it() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.editing = true;
+        app.composer = "helo".to_owned();
+        // at the end, backspace takes the o
+        handle_key(&mut app, key(KeyCode::Backspace));
+        assert_eq!(app.composer, "hel");
+        // from the start, delete takes the h and leaves the cursor where it was
+        handle_key(&mut app, key(KeyCode::Home));
+        handle_key(&mut app, key(KeyCode::Delete));
+        assert_eq!(app.composer, "el");
+        assert_eq!(app.composer_cursor(), 0);
+        // end goes back to the end, where typing appends again
+        handle_key(&mut app, key(KeyCode::End));
+        handle_key(&mut app, key(KeyCode::Char('l')));
+        assert_eq!(app.composer, "ell");
+    }
+
+    #[test]
+    fn a_multiline_box_moves_the_cursor_across_its_lines() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.editing = true;
+        app.composer = "one\ntwo".to_owned();
+        handle_key(&mut app, key(KeyCode::Home));
+        assert_eq!(app.composer_cursor(), 0);
+        for _ in 0..4 {
+            handle_key(&mut app, key(KeyCode::Right));
+        }
+        assert_eq!(app.composer_cursor(), 4, "past the newline, at the start of line two");
+        handle_key(&mut app, key(KeyCode::Char('X')));
+        assert_eq!(app.composer, "one\nXtwo");
+        // and backspace at the start of a line joins it to the one above
+        handle_key(&mut app, key(KeyCode::Home));
+        for _ in 0..4 {
+            handle_key(&mut app, key(KeyCode::Right));
+        }
+        handle_key(&mut app, key(KeyCode::Backspace));
+        assert_eq!(app.composer, "oneXtwo");
     }
 
     #[test]

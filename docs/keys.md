@@ -126,9 +126,15 @@ post with no way to take it off.
 
 The composer's keys are fixed on purpose, and they are the ones a terminal user
 already has in their fingers: `enter` sends, `alt+enter` or `ctrl+j` inserts a new
-line, `up` and `down` walk the autocomplete and then your own messages, `@`, `#`, `:`
-and a leading `/` open autocomplete, `tab` accepts a suggestion, `esc` closes the
+line, `left` and `right` move the cursor a character and `home` and `end` go to
+either end of the line, `backspace` deletes behind the cursor and `delete` deletes
+under it, `up` and `down` walk the autocomplete and then your own messages, `@`, `#`,
+`:` and a leading `/` open autocomplete, `tab` accepts a suggestion, `esc` closes the
 suggestion and then leaves the composer.
+
+the cursor is drawn as a reversed cell, so where the next letter lands is visible
+rather than guessed at, and a line longer than the box wraps inside it instead of
+running off the edge.
 
 a line that starts with `/` is a slash command: the channel's commands are suggested
 as the name is typed, and `enter` sends it to discord as an interaction with the

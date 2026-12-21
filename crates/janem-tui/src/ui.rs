@@ -434,7 +434,7 @@ fn draw_conversation(frame: &mut Frame, app: &App, area: Rect) {
         Constraint::Length(1),
         Constraint::Min(3),
         Constraint::Length(1),
-        Constraint::Length(composer_height(app)),
+        Constraint::Length(composer_height(app, area.width)),
     ])
     .split(area);
 
@@ -492,10 +492,18 @@ fn draw_typing(frame: &mut Frame, app: &App, area: Rect) {
     );
 }
 
-fn composer_height(app: &App) -> u16 {
-    let lines = app.composer.lines().count().max(1) as u16;
+fn composer_height(app: &App, width: u16) -> u16 {
+    // a line that wraps takes more than one row, so the box grows with what is
+    // actually drawn rather than with the newlines in the text
+    let width = (width as usize).max(1);
+    let lines: usize = app
+        .composer
+        .lines()
+        .map(|line| wrap(line, width).len())
+        .sum::<usize>()
+        .max(1);
     let banner = u16::from(composer_banner(app).is_some());
-    (lines + banner + 2).clamp(3, 10)
+    (lines as u16 + banner + 2).clamp(3, 10)
 }
 
 /// what the composer is doing, when it is doing more than sending
@@ -818,8 +826,44 @@ fn draw_composer(frame: &mut Frame, app: &App, area: Rect) {
             input,
         );
     } else {
+        // the cursor is a reversed cell, so where the next letter lands is visible
+        // rather than guessed at
+        let mut lines: Vec<Line> = Vec::new();
+        let at = app.composer_cursor_byte();
+        let before = &app.composer[..at];
+        let after = &app.composer[at..];
+        let mut head: Vec<&str> = before.split('\n').collect();
+        let tail: Vec<&str> = after.split('\n').collect();
+        let prefix = head.pop().unwrap_or("");
+        for line in head {
+            lines.push(Line::from(line.to_owned()));
+        }
+        let first = tail.first().copied().unwrap_or("");
+        let mut chars = first.chars();
+        let under = chars.next();
+        let rest: String = chars.collect();
+        let mut spans = vec![Span::raw(prefix.to_owned())];
+        match (focused, under) {
+            (true, Some(under)) => spans.push(Span::styled(
+                under.to_string(),
+                theme.style(Token::Text).add_modifier(Modifier::REVERSED),
+            )),
+            (true, None) => spans.push(Span::styled(
+                " ",
+                theme.style(Token::Text).add_modifier(Modifier::REVERSED),
+            )),
+            (false, Some(under)) => spans.push(Span::raw(under.to_string())),
+            (false, None) => {}
+        }
+        spans.push(Span::raw(rest));
+        lines.push(Line::from(spans));
+        for line in tail.iter().skip(1) {
+            lines.push(Line::from((*line).to_owned()));
+        }
         frame.render_widget(
-            Paragraph::new(app.composer.clone()).style(theme.style(Token::Text)),
+            Paragraph::new(lines)
+                .style(theme.style(Token::Text))
+                .wrap(ratatui::widgets::Wrap { trim: false }),
             input,
         );
     }
@@ -1411,6 +1455,25 @@ mod tests {
         let lines = wrap("the quick brown fox jumps over the lazy dog", 12);
         assert!(lines.iter().all(|line| line.len() <= 12), "{lines:?}");
         assert_eq!(lines.join(" "), "the quick brown fox jumps over the lazy dog");
+    }
+
+    #[test]
+    fn the_drawn_box_keeps_every_letter_wherever_the_cursor_is() {
+        let mut app = main_app();
+        app.focus = crate::app::Pane::Messages;
+        app.composer = "on it".to_owned();
+        for at in 0..=app.composer.chars().count() {
+            app.set_composer_cursor(at);
+            let frame = crate::dump_frame(&app, 100, 30);
+            assert!(
+                frame.contains("on it"),
+                "the whole line reads at cursor {at}:\n{frame}"
+            );
+        }
+        // and a cursor at the very end still has a cell to sit in
+        app.set_composer_cursor(5);
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("on it"), "{frame}");
     }
 
     fn main_app() -> crate::app::App {

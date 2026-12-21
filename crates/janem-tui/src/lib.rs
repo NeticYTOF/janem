@@ -72,6 +72,19 @@ pub fn dump_frame_ansi(app: &App, width: u16, height: u16) -> String {
             let cell = &buffer[(x, y)];
             let style = cell.style();
             let mut codes: Vec<String> = Vec::new();
+            // the modifiers come too, because a reversed cell is how the composer
+            // shows where the next letter lands and the dump has to be able to show it
+            for (modifier, code) in [
+                (ratatui::style::Modifier::REVERSED, "7"),
+                (ratatui::style::Modifier::BOLD, "1"),
+                (ratatui::style::Modifier::ITALIC, "3"),
+                (ratatui::style::Modifier::DIM, "2"),
+                (ratatui::style::Modifier::UNDERLINED, "4"),
+            ] {
+                if style.add_modifier.contains(modifier) {
+                    codes.push(code.to_owned());
+                }
+            }
             if let Some(fg) = style.fg {
                 if let ratatui::style::Color::Rgb(r, g, b) = fg {
                     codes.push(format!("38;2;{r};{g};{b}"));

@@ -327,6 +327,14 @@ fn draw_guilds(frame: &mut Frame, app: &App, area: Rect) {
                     format!(" {}", guild.mentions),
                     theme.bold(Token::Danger),
                 ));
+            } else if guild.id == "dm" && guild.unread > 0 {
+                // a dm is a person waiting, not a channel with chatter, so its count
+                // is worth a number: a coloured word does not say whether it is one
+                // person or four
+                spans.push(Span::styled(
+                    format!(" {}", guild.unread),
+                    theme.bold(Token::Unread),
+                ));
             }
             ListItem::new(Line::from(spans))
         })
@@ -1992,6 +2000,31 @@ mod tests {
         app.voice = None;
         let frame = crate::dump_frame(&app, 140, 40);
         assert!(!frame.contains("handshaking"), "{frame}");
+    }
+
+    #[test]
+    fn the_rail_says_how_many_dms_are_waiting() {
+        let mut app = main_app();
+        app.snapshot.guilds[0].unread = 2;
+        let frame = crate::dump_frame(&app, 100, 30);
+        let row = frame
+            .lines()
+            .find(|line| line.contains("dms"))
+            .expect("the dm row")
+            .to_owned();
+        assert!(row.contains("dms 2"), "the count is not beside the name: {row:?}");
+
+        // and a server keeps the quiet colour rather than a number, because a count of
+        // unread channels in a server is noise
+        app.snapshot.guilds[0].unread = 0;
+        app.snapshot.guilds[1].unread = 4;
+        let frame = crate::dump_frame(&app, 100, 30);
+        let row = frame
+            .lines()
+            .find(|line| line.contains("hack club"))
+            .expect("the server row")
+            .to_owned();
+        assert!(!row.contains('4'), "a server row grew a number: {row:?}");
     }
 
     #[test]

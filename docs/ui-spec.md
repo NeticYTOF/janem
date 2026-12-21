@@ -129,6 +129,7 @@ fields; adding a set is adding one struct.
 | list row | selection marker, primary text, right-aligned meta, selected and hover states |
 | toast | bottom right, 3s, one line, error toasts stay until dismissed |
 | status line | connection state, latency, rate limit state, unread total, mode hint, and in a call where the join has got to (`asking to join`, `opening the socket`, `handshaking`, then the count of people in it) beside whether the microphone is open |
+| slow mode | a channel with a slow mode says so in the line above the box (`slow mode: one message every 30s`, then `slow mode: 12s left before the next message` once a message has gone out). enter inside the wait refuses the send, keeps the words, and says how long is left. an edit is not held by it |
 | composer limit | past 1800 characters the composer's top border carries the count (`1850/2000`), in `warn` until the limit and `danger` past it. enter over the limit refuses the send, keeps the words in the box, and the notice says how far over it is and what to do about it |
 | terminal window title | `janem - #channel`, with ` (n)` when n channels are waiting, rewritten only when it changes, and cleared when janem exits. it is the one part of the interface visible while you are looking at another window |
 

@@ -979,6 +979,28 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                     app.editing = true;
                     return Action::None;
                 }
+                // a channel with a slow mode refuses a message sent too soon after the
+                // last one, so the box waits here rather than letting discord say no.
+                // an edit is not a new message and is not held by it
+                if app.edit_target.is_none() {
+                    let channel = app
+                        .selected_channel()
+                        .map(|row| row.id.clone())
+                        .unwrap_or_default();
+                    if let Some(wait) = crate::app::slow_mode_wait(app, &channel) {
+                        app.notice = Some(format!(
+                            "slow mode: {wait}s to wait in #{}",
+                            app.snapshot.channel_name
+                        ));
+                        app.composer = text;
+                        app.composer_at = None;
+                        app.editing = true;
+                        return Action::None;
+                    }
+                    if !channel.is_empty() {
+                        app.last_sent.insert(channel, std::time::Instant::now());
+                    }
+                }
                 // the composer either sends a new message or saves an old one, and
                 // the line above the box says which
                 match app.edit_target.take() {
@@ -5617,6 +5639,37 @@ mod tests {
         app.thread_open = Some(("900000000000000001".into(), "thread".into()));
         assert_eq!(handle_key(&mut app, key(KeyCode::Esc)), Action::None);
         assert!(app.thread_open.is_none());
+    }
+
+    #[test]
+    fn a_slow_mode_holds_the_next_message() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.editing = true;
+        app.channel_index = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| !row.is_category && !row.is_voice)
+            .expect("a text channel");
+        let channel = app.selected_channel().expect("a channel").id.clone();
+        app.snapshot.channels[app.channel_index].slow_mode = 30;
+        // the last message went out a moment ago
+        app.last_sent.insert(channel, std::time::Instant::now());
+        app.composer = "hello again".to_owned();
+
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        let said = app.notice.clone().unwrap_or_default();
+        assert!(said.contains("slow mode"), "{said:?}");
+        // the words stay, so waiting costs nothing but the wait
+        assert_eq!(app.composer, "hello again");
+
+        // once the wait is over the same message goes
+        app.last_sent.clear();
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Action::Send(text) => assert_eq!(text, "hello again"),
+            other => panic!("expected a send, got {other:?}"),
+        }
     }
 
     #[test]

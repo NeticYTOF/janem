@@ -105,6 +105,8 @@ pub struct ChannelRow {
     pub unread: bool,
     /// mentions
     pub mentions: u32,
+    /// seconds between messages, when the channel has a slow mode
+    pub slow_mode: u64,
 }
 
 /// one post in a forum, as the channel list draws it
@@ -534,6 +536,21 @@ pub struct PostPreview {
     pub filename: Option<String>,
     /// what the post's first message said, for a post with no picture in it
     pub text: String,
+}
+
+/// how many seconds a slow mode still has to run in a channel, if any
+///
+/// discord counts slow mode from the last message anyone sent, which this client
+/// cannot see, so the count is from the last one it sent itself: that is the one it
+/// knows about and the one that gets refused first
+pub fn slow_mode_wait(app: &App, channel: &str) -> Option<u64> {
+    let row = app.snapshot.channels.iter().find(|row| row.id == channel)?;
+    if row.slow_mode == 0 {
+        return None;
+    }
+    let last = app.last_sent.get(channel)?;
+    let spent = last.elapsed().as_secs();
+    (spent < row.slow_mode).then(|| row.slow_mode - spent)
 }
 
 /// how long a message can be. discord refuses more than this, so the box counts
@@ -1209,6 +1226,9 @@ pub struct App {
     /// the file a save asked for, by message id and file name, so the download that
     /// answers it is copied where a person looks instead of drawn as a picture
     pub saving: Option<(String, String)>,
+    /// when a message last went out of each channel, so a slow mode can be respected
+    /// here rather than learned from a refusal
+    pub last_sent: std::collections::HashMap<String, std::time::Instant>,
     /// where the call is written down for a stream overlay to read
     pub voice_overlay_path: Option<std::path::PathBuf>,
     /// the json last written there, so a frame that changed nothing writes nothing
@@ -1319,6 +1339,7 @@ impl App {
             notice_since: std::time::Instant::now(),
             notice_last: None,
             saving: None,
+            last_sent: std::collections::HashMap::new(),
             voice_overlay_path: None,
             voice_exported: None,
     voice_members: Vec::new(),
@@ -2130,13 +2151,13 @@ pub fn mock_snapshot() -> Snapshot {
     ];
 
     let channels = vec![
-        ChannelRow { id: "c0".into(), name: "TEXT CHANNELS".into(), is_category: true, is_voice: false, is_forum: false, unread: false, mentions: 0 },
-        ChannelRow { id: "c1".into(), name: "general".into(), is_category: false, is_voice: false, is_forum: false, unread: true, mentions: 0 },
-        ChannelRow { id: "c2".into(), name: "help".into(), is_category: false, is_voice: false, is_forum: false, unread: true, mentions: 2 },
-        ChannelRow { id: "c3".into(), name: "showcase".into(), is_category: false, is_voice: false, is_forum: true, unread: false, mentions: 0 },
-        ChannelRow { id: "c4".into(), name: "off-topic".into(), is_category: false, is_voice: false, is_forum: false, unread: false, mentions: 0 },
-        ChannelRow { id: "c5".into(), name: "VOICE".into(), is_category: true, is_voice: false, is_forum: false, unread: false, mentions: 0 },
-        ChannelRow { id: "c6".into(), name: "lounge".into(), is_category: false, is_voice: true, is_forum: false, unread: false, mentions: 0 },
+        ChannelRow { id: "c0".into(), name: "TEXT CHANNELS".into(), is_category: true, is_voice: false, is_forum: false, unread: false, mentions: 0, slow_mode: 0 },
+        ChannelRow { id: "c1".into(), name: "general".into(), is_category: false, is_voice: false, is_forum: false, unread: true, mentions: 0, slow_mode: 0 },
+        ChannelRow { id: "c2".into(), name: "help".into(), is_category: false, is_voice: false, is_forum: false, unread: true, mentions: 2, slow_mode: 0 },
+        ChannelRow { id: "c3".into(), name: "showcase".into(), is_category: false, is_voice: false, is_forum: true, unread: false, mentions: 0, slow_mode: 0 },
+        ChannelRow { id: "c4".into(), name: "off-topic".into(), is_category: false, is_voice: false, is_forum: false, unread: false, mentions: 0, slow_mode: 0 },
+        ChannelRow { id: "c5".into(), name: "VOICE".into(), is_category: true, is_voice: false, is_forum: false, unread: false, mentions: 0, slow_mode: 0 },
+        ChannelRow { id: "c6".into(), name: "lounge".into(), is_category: false, is_voice: true, is_forum: false, unread: false, mentions: 0, slow_mode: 0 },
     ];
 
     let messages = vec![
@@ -2334,6 +2355,26 @@ mod tests {
         app.notice = Some("pinned".to_owned());
         app.age_notices();
         assert_eq!(app.notice.as_deref(), Some("pinned"), "the new notice was cut short");
+    }
+
+    #[test]
+    fn a_slow_mode_holds_the_box_for_its_seconds() {
+        let mut app = App::new(Theme::default());
+        app.snapshot = mock_snapshot();
+        let channel = app.snapshot.channels[1].id.clone();
+        app.snapshot.channels[1].slow_mode = 30;
+
+        // nothing sent yet, so nothing to wait for
+        assert_eq!(slow_mode_wait(&app, &channel), None);
+
+        // a message just went out, so thirty seconds are on the clock
+        app.last_sent.insert(channel.clone(), std::time::Instant::now());
+        let wait = slow_mode_wait(&app, &channel).expect("a wait");
+        assert!(wait > 25 && wait <= 30, "the wait was {wait}");
+
+        // and a channel with no slow mode never holds anything
+        app.snapshot.channels[1].slow_mode = 0;
+        assert_eq!(slow_mode_wait(&app, &channel), None);
     }
 
     #[test]

@@ -246,6 +246,7 @@ fn channel_row(cache: &janem_discord::Cache, channel: &Channel) -> ChannelRow {
         is_voice: channel.kind == janem_discord::model::CHANNEL_VOICE,
         is_forum: channel.is_forum(),
         unread: cache.is_unread(channel.id),
+        slow_mode: channel.rate_limit_per_user.unwrap_or(0) as u64,
         mentions: cache
             .read_state(channel.id)
             .map(|state| state.mention_count)

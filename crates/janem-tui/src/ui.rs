@@ -829,6 +829,16 @@ fn composer_banner(app: &App) -> Option<String> {
     if app.edit_target.is_some() {
         return Some("editing this message - enter saves it, esc leaves it alone".to_owned());
     }
+    // a channel with a slow mode is worth knowing about before the send that waits,
+    // because a box that refuses for no visible reason looks broken
+    if let Some(row) = app.selected_channel() {
+        if row.slow_mode > 0 {
+            return Some(match crate::app::slow_mode_wait(app, &row.id) {
+                Some(wait) => format!("slow mode: {wait}s left before the next message"),
+                None => format!("slow mode: one message every {}s", row.slow_mode),
+            });
+        }
+    }
     if let Some(forum) = &app.posting {
         let name = app
             .snapshot
@@ -2022,6 +2032,30 @@ mod tests {
         app.voice = None;
         let frame = crate::dump_frame(&app, 140, 40);
         assert!(!frame.contains("handshaking"), "{frame}");
+    }
+
+    #[test]
+    fn a_slow_channel_says_so_above_the_box() {
+        let mut app = main_app();
+        app.channel_index = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| !row.is_category && !row.is_voice)
+            .expect("a text channel");
+        app.snapshot.channels[app.channel_index].slow_mode = 30;
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(
+            frame.contains("slow mode: one message every 30s"),
+            "the box does not say the channel is slow:\n{frame}"
+        );
+
+        // and with a message just sent, it counts the wait down
+        let channel = app.selected_channel().expect("a channel").id.clone();
+        app.last_sent.insert(channel, std::time::Instant::now());
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("slow mode: 30s left") || frame.contains("slow mode: 29s left"),
+            "the wait is not counted:\n{frame}");
     }
 
     #[test]

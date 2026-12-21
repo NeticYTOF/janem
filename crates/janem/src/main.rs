@@ -143,6 +143,7 @@ fn main() -> anyhow::Result<()> {
                         url: Some("https://cdn.discordapp.com/mock/fan.png".to_owned()),
                         path: None,
                         filename: Some("fan.png".to_owned()),
+                        text: "my fan is making a noise".to_owned(),
                     },
                 );
             }

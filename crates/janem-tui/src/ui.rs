@@ -470,6 +470,28 @@ fn draw_post_grid(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
                 _ => {}
             }
         }
+        // a post with no picture is not an empty frame: it gets the first of what it
+        // said, which is what tells one text post from another
+        if app
+            .post_previews
+            .get(&post.id)
+            .map(|preview| preview.url.is_none())
+            .unwrap_or(true)
+        {
+            let said = app
+                .post_previews
+                .get(&post.id)
+                .map(|preview| preview.text.clone())
+                .unwrap_or_default();
+            if !said.trim().is_empty() {
+                for line in wrap(&said, inside.width as usize) {
+                    if (text.len() as u16) >= inside.height {
+                        break;
+                    }
+                    text.push(Line::from(Span::styled(line, theme.dim(Token::Muted))));
+                }
+            }
+        }
         // the tags go on the last row the title and picture did not use, so a tile
         // with tags cannot push either out
         if !post.tags.is_empty() && (text.len() as u16) < inside.height {
@@ -2164,6 +2186,26 @@ mod tests {
     }
 
     #[test]
+    fn a_post_with_no_picture_shows_what_it_said() {
+        let mut app = main_app();
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        app.snapshot.messages.clear();
+        let post = app.snapshot.posts[1].id.clone();
+        app.post_previews.insert(
+            post.clone(),
+            crate::app::PostPreview {
+                message: "m9".to_owned(),
+                url: None,
+                path: None,
+                filename: None,
+                text: "i have a keychron k2 and it is fine, the switches are the thing".to_owned(),
+            },
+        );
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("keychron"), "a text post shows its words:\n{frame}");
+    }
+
+    #[test]
     fn a_post_tile_says_what_its_picture_is_doing() {
         let mut app = main_app();
         app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
@@ -2176,6 +2218,7 @@ mod tests {
                 url: Some("https://cdn.discordapp.com/x.png".to_owned()),
                 path: None,
                 filename: Some("x.png".to_owned()),
+                text: "which keyboard should i buy".to_owned(),
             },
         );
         let frame = crate::dump_frame(&app, 100, 30);
@@ -2191,6 +2234,7 @@ mod tests {
                 url: None,
                 path: Some("no/such/file.png".to_owned()),
                 filename: None,
+                text: String::new(),
             },
         );
         let frame = crate::dump_frame(&app, 100, 30);

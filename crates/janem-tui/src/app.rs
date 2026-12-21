@@ -532,6 +532,8 @@ pub struct PostPreview {
     pub path: Option<String>,
     /// the name to save it under
     pub filename: Option<String>,
+    /// what the post's first message said, for a post with no picture in it
+    pub text: String,
 }
 
 /// one row inside an overlay

@@ -301,6 +301,7 @@ impl Live {
                     message_id,
                     url,
                     filename,
+                    text,
                 } => {
                     app.post_previews.insert(
                         channel_id.to_string(),
@@ -309,6 +310,7 @@ impl Live {
                             url,
                             path: None,
                             filename,
+                            text,
                         },
                     );
                     self.dirty = true;
@@ -5512,6 +5514,7 @@ mod tests {
                 url: Some("https://cdn.discordapp.com/x.png".to_owned()),
                 path: None,
                 filename: Some("x.png".to_owned()),
+                text: "which keyboard should i buy".to_owned(),
             },
         );
         match wanted_post_image(&mut app) {

@@ -508,6 +508,9 @@ pub enum ClientEvent {
         url: Option<String>,
         /// the name to save that attachment under
         filename: Option<String>,
+        /// what the starter message said, so a post without a picture still reads as
+        /// a post rather than an empty frame
+        text: String,
     },
     /// a page of history arrived
     HistoryPage {
@@ -1560,6 +1563,9 @@ async fn handle_command(
                             filename: starter
                                 .and_then(|message| message.attachments.first())
                                 .map(|attachment| attachment.filename.clone()),
+                            text: starter
+                                .map(|message| message.content.clone())
+                                .unwrap_or_default(),
                         })
                         .await;
                     let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;

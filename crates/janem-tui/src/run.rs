@@ -1705,6 +1705,20 @@ pub fn suggest(app: &mut App) {
                     format!("{} ", emoji.glyph),
                 ));
             }
+            // the server's own emoji come after the unicode ones, and go into the
+            // message as <:name:id> so discord draws them rather than spelling them
+            for emoji in app
+                .snapshot
+                .emojis
+                .iter()
+                .filter(|emoji| emoji.name.to_lowercase().starts_with(&needle))
+                .take(8)
+            {
+                items.push((
+                    format!(":{}:  this server", emoji.name),
+                    format!("{} ", emoji.mention()),
+                ));
+            }
         }
         _ => {}
     }
@@ -2585,6 +2599,42 @@ mod tests {
             "these keys did nothing and said nothing:\n{}",
             silent.join("\n")
         );
+    }
+
+    #[test]
+    fn a_servers_own_emoji_are_offered_and_sent_by_their_id() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.editing = true;
+        for ch in ":cat".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        let suggestions = app.autocomplete.as_ref().expect("the picker opened");
+        assert!(
+            suggestions.items.iter().any(|(label, insert)| label.contains("catjam")
+                && insert == "<:catjam:1180000000000000009> "),
+            "{:?}",
+            suggestions.items
+        );
+        // and the reaction list offers the same emoji, sending the name:id form
+        app.autocomplete = None;
+        app.composer.clear();
+        app.open_overlay(OverlayKind::Reactions);
+        let rows = &app.overlay.as_ref().unwrap().items;
+        assert!(
+            rows.iter().any(|row| row.label.contains("catjam")
+                && row.description.as_deref() == Some("catjam:1180000000000000009")),
+            "{rows:?}"
+        );
+        let index = rows
+            .iter()
+            .position(|row| row.label.contains("catjam"))
+            .expect("the custom emoji is in the list");
+        app.overlay.as_mut().unwrap().selected = index;
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Action::React { emoji, .. } => assert_eq!(emoji, "catjam:1180000000000000009"),
+            other => panic!("expected a reaction, got {other:?}"),
+        }
     }
 
     #[test]

@@ -59,13 +59,13 @@ that is his call, but the file says so instead of implying it away.
 | reply | done (shift+r or the message menu, the target rides on the send) (account route) |
 | edit your own message | done (e or the message menu, body goes in the composer, enter saves) (account route) |
 | delete your own message, with confirm | done (d or the message menu opens a confirmation: the row that says yes deletes, the row that says no keeps it, and the message that was asked about is the one that goes) (account route) |
-| reactions, unicode and custom | partial (unicode reactions work from the picker, and the picker is the same table the composer completes from; custom server emoji still need the server's emoji list) (account route) |
+| reactions, unicode and custom | done (unicode reactions come from the picker, which is the same table the composer completes from; the server's own emoji are read from the guild, listed after the unicode ones as `:name:  this server`, and sent as `name:id`. in the composer `:name` completes to `<:name:id>`, or `<a:name:id>` when the emoji moves) (account route) |
 | message search in a channel | done (/ opens the box, two letters search the cache and the store, enter jumps; discord's own search endpoint is not used) (account route) |
 | pinned messages | done (shift+p lists them and jumps to one, and the message menu's `pin` row pins or unpins depending on whether the message is already in the list; the list is asked for again after a change. not pinned in a real channel yet) (account route) |
 | threads, readable | done (t opens the thread under the message, its messages load like any channel's, and esc goes back) (account route) |
 | threads, create and reply | partial (shift+m starts one named after the message and opens it; replying inside is the same send path, not live tested) (account route) |
 | mention autocomplete | done (type @, arrows pick, tab or enter takes the name) (account route) |
-| channel and emoji autocomplete in the composer | done (@ members, # channels, :emoji) (account route) |
+| channel and emoji autocomplete in the composer | done (@ members, # channels, :emoji from both the unicode table and the server's own emoji) (account route) |
 | emoji picker | done (48 shortcodes with meanings, the same table the composer completes from) (account route) |
 | gif picker | done (see the interface section: search and trending through the account's own tenor route, enter sends) (account route) |
 | attachments: show inline | done (an image draws under its message as half blocks, sized to the pane, with the name and size on the line above it, and one that will not decode leaves a placeholder line rather than breaking the frame) (account route) |

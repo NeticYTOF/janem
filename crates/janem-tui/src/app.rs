@@ -261,6 +261,36 @@ pub struct Snapshot {
     pub channel_topic: Option<String>,
     /// heartbeat round trip, when we have one
     pub latency_ms: Option<u128>,
+    /// this server's own emoji, the ones people actually use
+    pub emojis: Vec<EmojiRow>,
+}
+
+/// one of a server's custom emoji
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EmojiRow {
+    /// the snowflake, which is what makes it this emoji and not another with the
+    /// same name on another server
+    pub id: String,
+    /// what it is called
+    pub name: String,
+    /// whether it moves, which changes how it is written in a message
+    pub animated: bool,
+}
+
+impl EmojiRow {
+    /// the text a reaction sends: `name:id`, which is how discord names a custom emoji
+    pub fn reaction(&self) -> String {
+        format!("{}:{}", self.name, self.id)
+    }
+
+    /// the text that draws it inside a message
+    pub fn mention(&self) -> String {
+        if self.animated {
+            format!("<a:{}:{}>", self.name, self.id)
+        } else {
+            format!("<:{}:{}>", self.name, self.id)
+        }
+    }
 }
 
 /// which screen is up
@@ -1622,6 +1652,11 @@ pub fn mock_snapshot() -> Snapshot {
         connection: Connection::Ready,
         me: "aarav".into(),
         guilds,
+        // two of the server's own emoji, so the pickers show the custom path
+        emojis: vec![
+            EmojiRow { id: "1180000000000000009".into(), name: "catjam".into(), animated: false },
+            EmojiRow { id: "1180000000000000010".into(), name: "shipit".into(), animated: true },
+        ],
         channels,
         messages,
         search_results: vec![("m1".into(), "agneya: the homelab box is back up".into())],
@@ -1791,18 +1826,29 @@ pub(crate) fn overlay_for(
         ],
         // the same table the composer completes from, so a glyph you can type is a
         // glyph you can react with
-        OverlayKind::Reactions => crate::emoji::search("", 10)
-            .into_iter()
-            .map(|emoji| {
-                OverlayItem {
-                    // the glyph and its name, once each: the description carries the
-                    // glyph to send and is not drawn, so the row does not say it twice
-                    label: format!("{} {}", emoji.glyph, emoji.name),
+        OverlayKind::Reactions => {
+            let mut items: Vec<OverlayItem> = crate::emoji::search("", 10)
+                .into_iter()
+                .map(|emoji| {
+                    OverlayItem {
+                        // the glyph and its name, once each: the description carries the
+                        // glyph to send and is not drawn, so the row does not say it twice
+                        label: format!("{} {}", emoji.glyph, emoji.name),
+                        key: None,
+                        description: Some(emoji.glyph.to_owned()),
+                    }
+                })
+                .collect();
+            // this server's own emoji come after the unicode ones, and send as name:id
+            for emoji in snapshot.emojis.iter().take(10) {
+                items.push(OverlayItem {
+                    label: format!(":{}:  this server", emoji.name),
                     key: None,
-                    description: Some(emoji.glyph.to_owned()),
-                }
-            })
-            .collect(),
+                    description: Some(emoji.reaction()),
+                });
+            }
+            items
+        }
         // the profile card needs the selected member, so it is built in open_overlay
         OverlayKind::Profile => Vec::new(),
         // a gif row says what it is and how big it is: the url it came from is what

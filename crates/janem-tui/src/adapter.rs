@@ -10,7 +10,7 @@ use janem_discord::model::Message;
 use janem_discord::{CacheView, Channel, ConnectionState};
 
 use crate::app::{
-    ChannelRow, Connection, GuildRow, InboxRow, MemberRow, MessageRow, Snapshot,
+    ChannelRow, Connection, EmojiRow, GuildRow, InboxRow, MemberRow, MessageRow, Snapshot,
 };
 
 /// mentions and unread dms, newest first, for the inbox
@@ -106,6 +106,29 @@ pub fn snapshot(
             None => dms.iter().map(|channel| channel_row(cache, channel)).collect(),
         };
 
+        // the emoji of the server being read, so a picker can offer what people here
+        // actually use rather than only the unicode table
+        let emojis: Vec<EmojiRow> = match guild {
+            Some(guild_id) => cache
+                .guild(guild_id)
+                .map(|guild| {
+                    guild
+                        .emojis
+                        .iter()
+                        .filter_map(|emoji| {
+                            Some(EmojiRow {
+                                id: emoji.id.map(|id| id.to_string())?,
+                                name: emoji.name.clone().unwrap_or_default(),
+                                animated: emoji.animated.unwrap_or(false),
+                            })
+                        })
+                        .filter(|emoji| !emoji.name.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
+
         let inbox = inbox(cache, dms, 40);
 
         let messages = match channel {
@@ -191,6 +214,7 @@ pub fn snapshot(
             channel_name,
             channel_topic,
             latency_ms,
+            emojis,
         }
     })
 }

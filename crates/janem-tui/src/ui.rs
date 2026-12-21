@@ -359,11 +359,20 @@ fn draw_post_grid(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
         return;
     }
     let grid = rows[1];
-    let tile_width = 26u16;
-    // tall enough for a title and a thumbnail: a media channel is looked at
-    let tile_height = 8u16;
+    // the grid fills the width it was given rather than leaving a strip of nothing on
+    // the right of a wide terminal: as many tiles as fit at a readable size, at most
+    // four, and each one takes an equal share of the row
     let gap = 1u16;
-    let columns = ((grid.width + gap) / (tile_width + gap)).max(1);
+    let narrowest = 26u16;
+    // no more columns than there are posts, so two posts on a wide screen are two big
+    // tiles rather than two small ones and a strip of nothing
+    let columns = ((grid.width + gap) / (narrowest + gap))
+        .clamp(1, 4)
+        .min(app.snapshot.posts.len().max(1) as u16);
+    let tile_width = (grid.width.saturating_sub(gap * columns.saturating_sub(1))) / columns;
+    // a wider tile gets taller, because the picture is the point of a media channel and
+    // four rows of it on a big screen is a stamp rather than a thumbnail
+    let tile_height = if tile_width >= 34 { 11 } else { 8 };
     let visible = ((grid.height + gap) / (tile_height + gap)).max(1);
     // the grid scrolls with the selection, so walking a forum of thirty posts keeps
     // showing the one the keys are on rather than the first row forever
@@ -430,7 +439,7 @@ fn draw_post_grid(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
             .collect();
         // the picture the post carries, drawn in what is left of the tile
         if let Some(preview) = app.post_previews.get(&post.id) {
-            let picture_rows = inside.height.saturating_sub(title_rows).min(4);
+            let picture_rows = inside.height.saturating_sub(title_rows);
             match &preview.path {
                 Some(path) if picture_rows > 0 => {
                     let rendered = {

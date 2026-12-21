@@ -1294,6 +1294,12 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
             };
             Action::Camera { on }
         }
+        Binding::AttachFile => {
+            // the file picker, without typing /attach first: sending a file is a thing
+            // people do all day and a command is a thing to remember
+            app.open_overlay(OverlayKind::Files);
+            Action::None
+        }
         Binding::NoiseFilter => {
             // the filter is the one part of a call with nothing to look at, so it is
             // flipped from where the call is listed rather than from the settings list
@@ -5584,6 +5590,14 @@ mod tests {
         app.thread_open = Some(("900000000000000001".into(), "thread".into()));
         assert_eq!(handle_key(&mut app, key(KeyCode::Esc)), Action::None);
         assert!(app.thread_open.is_none());
+    }
+
+    #[test]
+    fn a_key_opens_the_file_picker() {
+        let mut app = main_app();
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('a'))), Action::None);
+        let overlay = app.overlay.as_ref().expect("no file picker");
+        assert_eq!(overlay.kind, OverlayKind::Files);
     }
 
     #[test]

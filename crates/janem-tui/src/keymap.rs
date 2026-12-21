@@ -73,6 +73,8 @@ pub enum Binding {
     Camera,
     /// turn the room filter on or off in a call
     NoiseFilter,
+    /// pick a file to send with the next message
+    AttachFile,
     /// filter a forum's posts by one of its tags
     ForumFilter,
     /// make a watched share big, or small again
@@ -120,7 +122,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 41] = [
+    pub const ALL: [Binding; 42] = [
         Binding::MoveDown,
         Binding::MoveUp,
         Binding::PaneNext,
@@ -150,6 +152,7 @@ impl Binding {
         Binding::ShareScreen,
         Binding::Camera,
         Binding::NoiseFilter,
+        Binding::AttachFile,
         Binding::ForumFilter,
         Binding::PreviewBig,
         Binding::Switcher,
@@ -195,6 +198,7 @@ impl Binding {
         Binding::ShareScreen => "share-screen",
         Binding::Camera => "camera",
         Binding::NoiseFilter => "noise",
+        Binding::AttachFile => "attach",
         Binding::ForumFilter => "forum-filter",
         Binding::PreviewBig => "preview-big",
             Binding::MembersMore => "members_more",
@@ -242,6 +246,7 @@ impl Binding {
         Binding::ShareScreen => "start or stop sharing your screen into the call",
         Binding::Camera => "start or stop sending your camera into the call",
         Binding::NoiseFilter => "turn the room filter on or off in a call",
+        Binding::AttachFile => "pick a file to send with the next message",
         Binding::ForumFilter => "filter a forum's posts by one of its tags",
         Binding::PreviewBig => "make a watched screen share big, or small again",
             Binding::MembersMore => "load more members",
@@ -507,6 +512,8 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         set(Binding::Camera, &[plain(KeyCode::Char('c'))]);
         // f for the filter, on the same side of the keyboard as the other call keys
         set(Binding::NoiseFilter, &[plain(KeyCode::Char('f'))]);
+        // a for attach, because sending a file should not need a command typed out
+        set(Binding::AttachFile, &[plain(KeyCode::Char('a'))]);
         set(Binding::ForumFilter, &[plain(KeyCode::Char('F'))]);
         set(Binding::PreviewBig, &[plain(KeyCode::Char('S'))]);
         set(Binding::Switcher, &[Key { code: KeyCode::Char('p'), ctrl: true, alt: false }]);

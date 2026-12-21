@@ -359,6 +359,12 @@ Quotes get the same bar in the faint colour, bullets get a dot. URLs are pulled 
 of the runs and drawn underlined in the link colour, with trailing punctuation left
 outside the link.
 
+A fenced code block keeps its own spacing and gets a bar down its left edge, and its
+words are coloured by the language the fence names: comments faint, strings in the ok
+colour, numbers in the info colour, keywords bold accent. A fence with no language, or
+a language janem does not know, is left in the plain code colour, because a wrong
+guess is harder to read than no colour.
+
 An image attachment is drawn under its message as coloured half blocks, two pixels
 per cell, at most ten rows and never wider than the pane, keeping its aspect. When
 the file cannot be read the line says so in words and the frame carries on. `o`

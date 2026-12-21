@@ -1566,7 +1566,7 @@ pub fn mock_snapshot() -> Snapshot {
             initials: "AG".into(),
             author_hue: 3,
             time: "9:44 pm".into(),
-            body: "yeah it is, uptime 14 days. ~~the backup job was failing~~ i fixed it:\n```\n0 4 * * * /opt/backup.sh\n```".into(),
+            body: "yeah it is, uptime 14 days. ~~the backup job was failing~~ i fixed it:\n```sh\n0 4 * * * /opt/backup.sh  # nightly\n```".into(),
             edited: true,
             mentions_me: true,
             pending: false,

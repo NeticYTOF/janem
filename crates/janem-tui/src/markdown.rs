@@ -74,7 +74,7 @@ enum Block {
     /// a normal line of runs
     Text(Vec<Run>),
     /// a line inside a fenced code block, kept exactly as typed
-    Code(String),
+    Code(String, String),
     /// a quote, which gets a bar down its left side
     Quote(Vec<Run>),
     /// a bullet
@@ -215,14 +215,22 @@ pub fn links(text: &str) -> Vec<String> {
 fn blocks(text: &str) -> Vec<Block> {
     let mut out = Vec::new();
     let mut in_fence = false;
+    // what the fence said it is, so a block of rust is coloured as rust and a block
+    // with no language is left plain
+    let mut language = String::new();
     for line in text.lines() {
         let trimmed = line.trim_start();
         if trimmed.starts_with("```") {
             in_fence = !in_fence;
+            language = if in_fence {
+                trimmed.trim_start_matches('`').trim().to_lowercase()
+            } else {
+                String::new()
+            };
             continue;
         }
         if in_fence {
-            out.push(Block::Code(line.to_owned()));
+            out.push(Block::Code(line.to_owned(), language.clone()));
             continue;
         }
         if let Some(rest) = trimmed.strip_prefix("> ") {
@@ -252,12 +260,12 @@ pub fn lines(text: &str, theme: &Theme, width: usize) -> Vec<Line<'static>> {
 
     for block in blocks(text) {
         match block {
-            Block::Code(code) => {
-                // code is never reflowed: the spaces are the meaning
-                out.push(Line::from(Span::styled(
-                    format!("▎{}", crate::ui::fit(&format!(" {code}"), width.saturating_sub(2))),
-                    theme.style(Token::Code),
-                )));
+            Block::Code(code, language) => {
+                // code is never reflowed: the spaces are the meaning, and the
+                // words are coloured by what the fence said the block is
+                let mut spans = vec![Span::styled("\u{258e}", theme.style(Token::Code))];
+                spans.extend(crate::syntax::line(&code, &language, theme, width));
+                out.push(Line::from(spans));
             }
             Block::Text(runs) => out.extend(wrap_runs(&runs, width, theme, "", "")),
             Block::Quote(runs) => out.extend(wrap_runs(&runs, width, theme, "▏", "▏")),
@@ -419,5 +427,43 @@ mod tests {
     #[test]
     fn an_empty_message_is_one_empty_line() {
         assert_eq!(lines("", &theme(), 20).len(), 1);
+    }
+
+    #[test]
+    fn a_fenced_block_is_coloured_by_the_language_it_names() {
+        let theme = theme();
+        let out = lines("```rust\nlet x = 42; // the answer\n```", &theme, 40);
+        let code = out.last().expect("the code line");
+        let accent = Some(theme.color(crate::theme::Token::Accent));
+        let info = Some(theme.color(crate::theme::Token::Info));
+        let faint = Some(theme.color(crate::theme::Token::Faint));
+        assert!(
+            code.spans.iter().any(|span| span.content.as_ref() == "let" && span.style.fg == accent),
+            "{:?}",
+            code.spans
+        );
+        assert!(
+            code.spans.iter().any(|span| span.content.as_ref() == "42" && span.style.fg == info),
+            "{:?}",
+            code.spans
+        );
+        assert!(
+            code.spans
+                .iter()
+                .any(|span| span.content.as_ref() == "// the answer" && span.style.fg == faint),
+            "{:?}",
+            code.spans
+        );
+        // and the bar is still there, in front of all of it
+        assert_eq!(code.spans[0].content.as_ref(), "\u{258e}");
+    }
+
+    #[test]
+    fn a_fence_with_no_language_is_left_plain() {
+        let theme = theme();
+        let out = lines("```\nlet x = 42;\n```", &theme, 40);
+        let code = out.last().expect("the code line");
+        assert_eq!(code.spans.len(), 2, "the bar and the line: {:?}", code.spans);
+        assert!(code.spans[1].content.contains("let x = 42;"));
     }
 }

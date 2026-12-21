@@ -16,6 +16,7 @@ pub mod markdown;
 pub mod media;
 pub mod notify;
 pub mod run;
+pub mod syntax;
 pub mod theme;
 pub mod ui;
 

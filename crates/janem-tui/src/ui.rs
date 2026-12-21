@@ -1148,7 +1148,19 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
             "[ ] pick  m mute  +/- vol  s share  {} talk  v leave",
             app.keymap.keys_label(crate::keymap::Binding::PushToTalk),
         ),
+        // a forum's keys are its own: the list is posts, and the two things a person
+        // wants from it are opening one and starting one
+        Pane::Channels if app.forum.is_some() => format!(
+            "j/k pick a post  enter opens it  {} new post  {} tag  esc back",
+            app.keymap.keys_label(crate::keymap::Binding::ThreadNew),
+            app.keymap.keys_label(crate::keymap::Binding::ForumFilter),
+        ),
         Pane::Channels => "j/k pick a channel  h/l move  i type".to_owned(),
+        // the grid is a view of the list beside it, so the hint says where the keys
+        // that walk it live rather than pretending the tiles are the thing
+        Pane::Messages if app.forum.is_some() && app.snapshot.messages.is_empty() => {
+            "the posts are in the list on the left, h moves there".to_owned()
+        }
         Pane::Messages => "j/k scroll  i type  ? keys".to_owned(),
         Pane::Members => "j/k pick a member  h/l move".to_owned(),
     };
@@ -1687,6 +1699,27 @@ mod tests {
                 "{width}x{height} keeps the tags:\n{frame}"
             );
         }
+    }
+
+    #[test]
+    fn a_forum_names_the_keys_that_belong_to_it() {
+        let mut app = main_app();
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        app.snapshot.messages.clear();
+        app.focus = crate::app::Pane::Channels;
+        let frame = crate::dump_frame(&app, 120, 30);
+        assert!(
+            frame.contains("j/k pick a post"),
+            "the status line talks about posts, not channels:\n{frame}"
+        );
+        assert!(frame.contains("new post"), "{frame}");
+        // and the tile side says where the keys are
+        app.focus = crate::app::Pane::Messages;
+        let frame = crate::dump_frame(&app, 120, 30);
+        assert!(
+            frame.contains("the posts are in the list on the left"),
+            "{frame}"
+        );
     }
 
     #[test]

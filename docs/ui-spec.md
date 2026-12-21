@@ -128,7 +128,7 @@ fields; adding a set is adding one struct.
 | popup frame | 1 cell border, title left, hint right, dimmed backdrop, centred |
 | list row | selection marker, primary text, right-aligned meta, selected and hover states |
 | toast | bottom right, 3s, one line, error toasts stay until dismissed |
-| status line | connection state, latency, rate limit state, unread total, mode hint |
+| status line | connection state, latency, rate limit state, unread total, mode hint, and in a call where the join has got to (`asking to join`, `opening the socket`, `handshaking`, then the count of people in it) beside whether the microphone is open |
 
 ## screens and overlays
 

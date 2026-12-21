@@ -1353,6 +1353,16 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
     // in a call, whether the microphone is open is worth a word: a shut one is
     // silent, and silence with no explanation is the worst way to find out
     if app.voice.is_some() {
+        // and so is where the join has got to, because asking to join, opening the
+        // socket and handshaking can each take a moment and none of them looks like
+        // anything on screen unless it is said
+        let where_it_is = app.voice_state.strip_prefix("voice: ").unwrap_or(&app.voice_state);
+        // once the call is up the count is the whole story, and "connected, 2 in the
+        // call" on a line that already shows the call is two words of nothing
+        let where_it_is = where_it_is.strip_prefix("connected, ").unwrap_or(where_it_is);
+        if !where_it_is.is_empty() && where_it_is != "not in a call" {
+            spans.push(Span::styled(format!("  {where_it_is}"), theme.dim(Token::Muted)));
+        }
         spans.push(Span::styled(
             if app.mic_open { "  mic open" } else { "  mic shut" },
             theme.style(if app.mic_open { Token::Ok } else { Token::Danger }),
@@ -1927,6 +1937,23 @@ mod tests {
         on.camera = true;
         let frame = crate::dump_frame(&on, 100, 30);
         assert!(frame.contains("camera on"), "{frame}");
+    }
+
+    #[test]
+    fn the_status_line_says_where_the_join_has_got_to() {
+        let mut app = main_app();
+        app.voice = Some("c6".to_owned());
+        app.voice_state = "voice: handshaking".to_owned();
+        let frame = crate::dump_frame(&app, 140, 40);
+        assert!(frame.contains("handshaking"), "{frame}");
+
+        // the "voice:" prefix is the state machine's own words, not the reader's
+        assert!(!frame.contains("voice: handshaking"), "{frame}");
+
+        // out of a call there is nothing to say, so the line stays as it was
+        app.voice = None;
+        let frame = crate::dump_frame(&app, 140, 40);
+        assert!(!frame.contains("handshaking"), "{frame}");
     }
 
     #[test]

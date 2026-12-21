@@ -29,10 +29,17 @@ pub enum Connection {
     Connecting,
     /// identified
     Ready,
-    /// dropped, retrying
-    Reconnecting,
-    /// stopped
-    Offline,
+    /// dropped and retrying; `resumable` says whether discord will replay what was
+    /// missed, which is the difference between a blip and a gap
+    Reconnecting {
+        /// will the next attempt pick the session back up
+        resumable: bool,
+    },
+    /// stopped, with the backend's reason when it has one
+    Offline {
+        /// why it stopped, in the backend's words
+        reason: String,
+    },
     /// the token is dead
     AuthFailed,
 }
@@ -43,8 +50,8 @@ impl Connection {
         match self {
             Self::Connecting => "connecting",
             Self::Ready => "ready",
-            Self::Reconnecting => "reconnecting",
-            Self::Offline => "offline",
+            Self::Reconnecting { .. } => "reconnecting",
+            Self::Offline { .. } => "offline",
             Self::AuthFailed => "auth failed",
         }
     }
@@ -1308,6 +1315,9 @@ pub struct App {
     pub read_marks_path: Option<std::path::PathBuf>,
     /// the folder the file picker is showing
     pub files_at: std::path::PathBuf,
+    /// when the connection started reconnecting, so the status line can say how long
+    /// it has been going: a blip and an outage look the same without it
+    pub reconnecting_since: Option<std::time::Instant>,
     /// the files picked and not yet sent: they wait here so the sentence that goes
     /// with them can be typed first, and they are dropped when the channel changes,
     /// because a file sent to the wrong channel is worse than picking it again
@@ -1418,6 +1428,7 @@ impl App {
     preview: None,
     read_marks: std::collections::HashMap::new(),
     read_marks_path: None,
+    reconnecting_since: None,
     pending_files: Vec::new(),
     sending_files: None,
     sending_text: None,

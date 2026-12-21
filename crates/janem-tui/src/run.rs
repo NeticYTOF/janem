@@ -439,7 +439,20 @@ impl Live {
                 .and_then(|row| row.id.parse::<u64>().ok())
                 .map(janem_discord::ChannelId),
         };
-        app.snapshot = crate::adapter::snapshot(
+        let was = std::mem::replace(
+            &mut app.snapshot.connection,
+            crate::adapter::connection_of(&self.connection),
+        );
+        // a reconnect is timed from the moment it starts, so the status line can say
+        // how long it has been going, and the clock stops the moment it is back
+        if matches!(app.snapshot.connection, crate::app::Connection::Reconnecting { .. }) {
+            if !matches!(was, crate::app::Connection::Reconnecting { .. }) {
+                app.reconnecting_since = Some(std::time::Instant::now());
+            }
+        } else {
+            app.reconnecting_since = None;
+        }
+        let next = crate::adapter::snapshot(
             &self.cache,
             &self.dms,
             guild,
@@ -447,6 +460,7 @@ impl Live {
             &self.connection,
             self.latency_ms,
         );
+        app.snapshot = next;
         // put back every picture that has already been fetched, so scrolling and
         // rebuilding the snapshot does not throw the images away
         for row in &mut app.snapshot.messages {
@@ -3538,7 +3552,9 @@ mod tests {
     #[test]
     fn a_send_while_the_connection_is_down_keeps_the_words() {
         let mut app = main_app();
-        app.snapshot.connection = crate::app::Connection::Offline;
+        app.snapshot.connection = crate::app::Connection::Offline {
+            reason: "the socket closed".to_owned(),
+        };
         app.focus = Pane::Messages;
         app.editing = true;
         app.composer = "are you there".to_owned();

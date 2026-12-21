@@ -228,12 +228,16 @@ pub fn snapshot(
     })
 }
 
-fn connection_of(state: &ConnectionState) -> Connection {
+pub fn connection_of(state: &ConnectionState) -> Connection {
     match state {
         ConnectionState::Connecting => Connection::Connecting,
         ConnectionState::Ready => Connection::Ready,
-        ConnectionState::Reconnecting { .. } => Connection::Reconnecting,
-        ConnectionState::Offline { .. } => Connection::Offline,
+        ConnectionState::Reconnecting { resumable } => {
+            Connection::Reconnecting { resumable: *resumable }
+        }
+        ConnectionState::Offline { reason } => Connection::Offline {
+            reason: reason.clone(),
+        },
         ConnectionState::AuthFailed { .. } => Connection::AuthFailed,
     }
 }

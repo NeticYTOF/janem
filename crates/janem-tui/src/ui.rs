@@ -1437,12 +1437,33 @@ fn draw_members(frame: &mut Frame, app: &App, area: Rect) {
 
 fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
     let theme = &app.theme;
-    let (label, color) = match app.snapshot.connection {
-        Connection::Ready => ("ready", Token::Ok),
-        Connection::Connecting => ("connecting", Token::Warn),
-        Connection::Reconnecting => ("reconnecting", Token::Warn),
-        Connection::Offline => ("offline", Token::Danger),
-        Connection::AuthFailed => ("auth failed", Token::Danger),
+    let (label, color) = match &app.snapshot.connection {
+        Connection::Ready => ("ready".to_owned(), Token::Ok),
+        Connection::Connecting => ("connecting".to_owned(), Token::Warn),
+        // a reconnect that cannot resume means the events in between are gone, and a
+        // count of how long it has been going is the difference between a blip and an
+        // outage. the count only appears once it is worth reading, so a two second
+        // hiccup does not flash a number
+        Connection::Reconnecting { resumable } => {
+            let waited = app
+                .reconnecting_since
+                .map(|since| since.elapsed().as_secs())
+                .unwrap_or(0);
+            let mut said = if waited >= 5 {
+                format!("reconnecting for {waited}s")
+            } else {
+                "reconnecting".to_owned()
+            };
+            if !resumable {
+                said.push_str(", some events were missed");
+            }
+            (said, Token::Warn)
+        }
+        Connection::Offline { reason } if !reason.is_empty() => {
+            (format!("offline: {reason}"), Token::Danger)
+        }
+        Connection::Offline { .. } => ("offline".to_owned(), Token::Danger),
+        Connection::AuthFailed => ("auth failed".to_owned(), Token::Danger),
     };
 
     let mut spans = vec![
@@ -2129,6 +2150,38 @@ mod tests {
         // and a narrow one keeps the short hint rather than a clipped long one
         let narrow = crate::dump_frame(&app, 100, 30);
         assert!(narrow.contains("j/k scroll  i type  ? keys"), "{narrow}");
+    }
+
+    #[test]
+    fn the_status_line_says_how_long_the_reconnect_has_been_going() {
+        let mut app = main_app();
+        app.snapshot.connection = Connection::Reconnecting { resumable: true };
+        // a blip gets no number, since a two second hiccup with a count on it reads
+        // like something that needs watching
+        app.reconnecting_since = Some(std::time::Instant::now());
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("reconnecting"), "{frame}");
+        assert!(!frame.contains("reconnecting for"), "{frame}");
+
+        // an outage counts, because that is the thing a person wants to know
+        app.reconnecting_since =
+            Some(std::time::Instant::now() - std::time::Duration::from_secs(42));
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("reconnecting for 42s"), "{frame}");
+        assert!(!frame.contains("missed"), "{frame}");
+
+        // and one that cannot resume says what that means, since the difference between
+        // a blip and a gap is exactly this flag
+        app.snapshot.connection = Connection::Reconnecting { resumable: false };
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("some events were missed"), "{frame}");
+
+        // the backend's own reason for stopping is on the line, not just the word
+        app.snapshot.connection = Connection::Offline {
+            reason: "the token expired".to_owned(),
+        };
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("offline: the token expired"), "{frame}");
     }
 
     #[test]

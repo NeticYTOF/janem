@@ -218,8 +218,16 @@ skipped:
 | disconnected | the status line turns `danger` and the message list keeps its content. the composer still takes what is typed, because a box that goes dead mid-sentence loses the sentence: `enter` refuses the send with `not connected - the message is kept, enter retries`, or `the files are kept` when files are held, and the words or the files stay where they are until the connection is back. a connection that drops mid-send reads the same way, `message back in the box - the connection dropped`, rather than handing back the transport's own url and rust error |
 
 The whole app has one connection state: `connecting`, `ready`, `reconnecting`,
-`resuming`, `offline`, `auth_failed`. It is always visible in the status line
-and it is the only thing that ever changes the status line's colour.
+`offline`, `auth_failed`. It is always visible in the status line and it is the
+only thing that ever changes the status line's colour.
+
+`reconnecting` counts how long it has been going once that is worth reading
+(`reconnecting for 42s`, nothing under five seconds, because a count on a two
+second hiccup reads like something that needs watching). The backend also says
+whether the session will be picked back up; when it will not, the label adds
+`some events were missed`, since that is the difference between a blip and a gap.
+`offline` carries the backend's own reason after it (`offline: the token
+expired`) rather than the bare word.
 
 ## keymap
 

@@ -35,12 +35,7 @@ pub fn inbox(cache: &janem_discord::Cache, dms: &[Channel], limit: usize) -> Vec
             if !for_me {
                 continue;
             }
-            let preview: String = message
-                .content
-                .replace('\n', " ")
-                .chars()
-                .take(70)
-                .collect();
+            let preview = inbox_preview(&message.content);
             rows.push(InboxRow {
                 channel: channel.id.to_string(),
                 channel_name: channel.display_name(),
@@ -66,6 +61,14 @@ pub fn inbox(cache: &janem_discord::Cache, dms: &[Channel], limit: usize) -> Vec
     consider(channel, true);
     }
     rows
+}
+
+/// one line of a message for the inbox list
+///
+/// an inbox row is a line on a narrow overlay, so it gets the words and not the
+/// markers: a row that says `**shipped**` is a row that looks like a bug
+fn inbox_preview(content: &str) -> String {
+    crate::markdown::plain(content).chars().take(70).collect()
 }
 
 /// build the whole snapshot for one guild and one channel
@@ -533,6 +536,17 @@ mod extras_tests {
 
     fn parse(raw: serde_json::Value) -> Message {
         serde_json::from_value(raw).expect("a message")
+    }
+
+    #[test]
+    fn an_inbox_line_says_the_words_without_the_markers() {
+        let said = inbox_preview("**shipped** `v2`\nand the second line too");
+        assert!(!said.contains('*'), "the markers reached the inbox: {said:?}");
+        assert!(!said.contains('`'), "a code marker reached the inbox: {said:?}");
+        assert!(said.starts_with("shipped v2 and the second line"), "{said:?}");
+
+        // a long one is cut at seventy characters rather than running on
+        assert!(inbox_preview(&"word ".repeat(40)).chars().count() <= 70);
     }
 
     #[test]

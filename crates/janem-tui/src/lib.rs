@@ -147,6 +147,26 @@ mod tests {
     }
 
     #[test]
+    fn a_list_longer_than_the_box_scrolls_to_the_selected_row() {
+        let mut app = App::new(Theme::default());
+        app.snapshot = app::mock_snapshot();
+        app.enter_main();
+        app.open_overlay(OverlayKind::Keymap);
+        // the top of the list, in a box too short for all of it
+        let top = dump_frame(&app, 100, 30);
+        assert!(top.contains("move: down"), "{top}");
+        assert!(!top.contains("keymap.toml"), "{top}");
+
+        // the last row, which is only on screen once the list has scrolled
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = overlay.items.len() - 1;
+        }
+        let bottom = dump_frame(&app, 100, 30);
+        assert!(bottom.contains("keymap.toml"), "{bottom}");
+        assert!(!bottom.contains("move: down"), "{bottom}");
+    }
+
+    #[test]
     fn a_tiny_terminal_gets_one_clear_message() {
         let app = App::new(Theme::default());
         let text = dump_frame(&app, 30, 8);

@@ -41,6 +41,8 @@ pub enum Binding {
     PanePrev,
     /// open what is selected
     Open,
+    /// open the row the cursor is on, in the rail or the list
+    OpenSelected,
     /// react to the selected message
     React,
     /// the pins in this channel
@@ -67,12 +69,13 @@ pub enum Binding {
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 23] = [
+    pub const ALL: [Binding; 24] = [
         Binding::MoveDown,
         Binding::MoveUp,
         Binding::PaneNext,
         Binding::PanePrev,
         Binding::Open,
+        Binding::OpenSelected,
         Binding::React,
         Binding::ThreadOpen,
         Binding::ThreadNew,
@@ -108,6 +111,7 @@ impl Binding {
             Binding::PaneNext => "pane_next",
             Binding::PanePrev => "pane_prev",
             Binding::Open => "open",
+            Binding::OpenSelected => "open_selected",
             Binding::React => "react",
             Binding::Pins => "pins",
             Binding::Search => "search",
@@ -136,7 +140,8 @@ impl Binding {
             Binding::MoveUp => "up",
             Binding::PaneNext => "next pane",
             Binding::PanePrev => "pane before",
-            Binding::Open => "open",
+            Binding::Open => "open what is selected",
+            Binding::OpenSelected => "open it",
             Binding::React => "react",
             Binding::Pins => "pins in this channel",
             Binding::Search => "search this channel",
@@ -154,18 +159,17 @@ impl Binding {
     /// the heading this binding is listed under
     pub const fn group(self) -> &'static str {
         match self {
-            Binding::MoveDown | Binding::MoveUp => "moving",
-            Binding::PaneNext | Binding::PanePrev => "panes",
-            Binding::Open
-            | Binding::React
+            Binding::MoveDown | Binding::MoveUp => "move",
+            Binding::PaneNext | Binding::PanePrev => "pane",
+            Binding::React
             | Binding::ThreadOpen
             | Binding::ThreadNew
             | Binding::MessageReply
             | Binding::MessageEdit
             | Binding::MessageDelete
-            | Binding::Pins => "the selected message",
-            Binding::Acknowledge | Binding::MembersMore => "the selected channel",
-            _ => "anywhere",
+            | Binding::Pins => "message",
+            Binding::Acknowledge | Binding::MembersMore => "channel",
+            _ => "any",
         }
     }
 
@@ -362,6 +366,7 @@ impl Keymap {
             &[plain(KeyCode::Char('h')), plain(KeyCode::Left), plain(KeyCode::BackTab)],
         );
         set(Binding::Open, &[plain(KeyCode::Enter)]);
+        set(Binding::OpenSelected, &[plain(KeyCode::Char('o'))]);
         set(Binding::React, &[plain(KeyCode::Char('r'))]);
         set(Binding::ThreadOpen, &[plain(KeyCode::Char('t'))]);
         set(Binding::ThreadNew, &[plain(KeyCode::Char('M'))]);

@@ -284,6 +284,25 @@ fn settings_items(app: &App) -> Vec<OverlayItem> {
             .clone()
             .unwrap_or_else(|| "the default location".to_owned()),
     ));
+    items.push(line(
+        "keys",
+        app.keymap_path
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| "the built in defaults".to_owned()),
+    ));
+    if app.keymap_warnings.is_empty() {
+        items.push(line("keymap problems", "none".to_owned()));
+    } else {
+        for warning in &app.keymap_warnings {
+            items.push(line("keymap problem", warning.clone()));
+        }
+    }
+    items.push(OverlayItem {
+        label: "reload keys".to_owned(),
+        key: Some("enter".to_owned()),
+        description: Some("after editing the file".to_owned()),
+    });
     items
 }
 
@@ -490,6 +509,12 @@ pub struct App {
     pub paths: (Option<String>, Option<String>),
     /// the channel whose history has been asked for, so it is asked once
     pub loaded_channel: Option<String>,
+    /// the keys that fire the shared bindings
+    pub keymap: crate::keymap::Keymap,
+    /// where the keymap file is, when there is one
+    pub keymap_path: Option<std::path::PathBuf>,
+    /// what was wrong with the keymap file, in words, for the settings screen
+    pub keymap_warnings: Vec<String>,
 }
 
 impl App {
@@ -518,7 +543,39 @@ impl App {
             acked: std::collections::HashSet::new(),
             paths: (None, None),
             loaded_channel: None,
+            keymap: crate::keymap::Keymap::defaults(),
+            keymap_path: None,
+            keymap_warnings: Vec::new(),
         }
+    }
+
+    /// read the keymap file, writing every default into it the first time
+    ///
+    /// this cannot fail the way a config can: whatever is wrong with the file is a
+    /// line in settings, and the keys stay usable either way
+    pub fn load_keymap(&mut self) {
+        match crate::keymap::default_path() {
+            Some(path) => {
+                let loaded = crate::keymap::Keymap::load(&path);
+                self.keymap = loaded.keymap;
+                self.keymap_warnings = loaded.warnings;
+                self.keymap_path = Some(loaded.path);
+            }
+            None => self.keymap_warnings.push(
+                "there is no config folder on this system, so the keys are the defaults and cannot be edited"
+                    .to_owned(),
+            ),
+        }
+    }
+
+    /// read the keymap file again, after it has been edited
+    pub fn reload_keymap(&mut self) {
+        self.load_keymap();
+        self.notice = Some(match self.keymap_warnings.len() {
+            0 => "keys reloaded".to_owned(),
+            1 => "keys reloaded, with one problem: settings says which".to_owned(),
+            count => format!("keys reloaded, with {count} problems: settings says which"),
+        });
     }
 
     /// switch to the client itself
@@ -531,7 +588,7 @@ impl App {
         self.overlay = Some(match kind {
             OverlayKind::Profile => Overlay::of(kind, profile_items(self)),
             OverlayKind::Settings => Overlay::of(kind, settings_items(self)),
-            _ => overlay_for(kind, &self.snapshot),
+            _ => overlay_for(kind, &self.snapshot, &self.keymap),
         });
     }
 
@@ -761,7 +818,11 @@ mod tests {
 }
 
 /// the rows an overlay shows, built from what is on screen
-pub(crate) fn overlay_for(kind: OverlayKind, snapshot: &Snapshot) -> Overlay {
+pub(crate) fn overlay_for(
+    kind: OverlayKind,
+    snapshot: &Snapshot,
+    keymap: &crate::keymap::Keymap,
+) -> Overlay {
     let item = |label: &str, key: Option<&str>, description: Option<&str>| OverlayItem {
         label: label.to_owned(),
         key: key.map(str::to_owned),
@@ -769,21 +830,28 @@ pub(crate) fn overlay_for(kind: OverlayKind, snapshot: &Snapshot) -> Overlay {
     };
 
     let items = match kind {
-        OverlayKind::Palette => vec![
-            item("go to a channel", Some("ctrl+p"), Some("switch")),
-            item("search this channel", Some("/"), Some("search")),
-            item("send a message", Some("i"), Some("compose")),
-            item("reply to a message", Some("shift+r"), Some("message")),
-            item("edit your message", Some("e"), Some("message")),
-            item("delete your message", Some("d d"), Some("message")),
-            item("react", Some("r"), Some("message")),
-            item("open the thread", Some("t"), Some("message")),
-            item("mark channel read", Some("shift+a"), Some("channel")),
-            item("notifications", Some("ctrl+i"), Some("inbox")),
-            item("settings", Some(","), Some("app")),
-            item("show keys", Some("?"), Some("help")),
-            item("quit", Some("q"), Some("app")),
-        ],
+        // every key here comes from the keymap, so a remapped key shows the key
+        // that actually fires it instead of the one it shipped with
+        OverlayKind::Palette => {
+            use crate::keymap::Binding;
+            let keys = |binding: Binding| keymap.keys_label(binding);
+            vec![
+                item("go to a channel", Some(&keys(Binding::Switcher)), Some("switch")),
+                item("search this channel", Some(&keys(Binding::Search)), Some("search")),
+                item("send a message", Some(&keys(Binding::Compose)), Some("compose")),
+                item("reply to a message", Some(&keys(Binding::MessageReply)), Some("message")),
+                item("edit your message", Some(&keys(Binding::MessageEdit)), Some("message")),
+                item("delete your message", Some(&keys(Binding::MessageDelete)), Some("message")),
+                item("react", Some(&keys(Binding::React)), Some("message")),
+                item("open the thread", Some(&keys(Binding::ThreadOpen)), Some("message")),
+                item("start a thread", Some(&keys(Binding::ThreadNew)), Some("message")),
+                item("mark channel read", Some(&keys(Binding::Acknowledge)), Some("channel")),
+                item("notifications", Some(&keys(Binding::Inbox)), Some("inbox")),
+                item("settings", Some(&keys(Binding::Settings)), Some("app")),
+                item("show keys", Some(&keys(Binding::Help)), Some("help")),
+                item("quit", Some(&keys(Binding::Quit)), Some("app")),
+            ]
+        }
         OverlayKind::Switcher => snapshot
             .channels
             .iter()
@@ -849,23 +917,36 @@ pub(crate) fn overlay_for(kind: OverlayKind, snapshot: &Snapshot) -> Overlay {
         OverlayKind::Profile => Vec::new(),
         // settings reads the app, so it is built in open_overlay
         OverlayKind::Settings => Vec::new(),
-        OverlayKind::Keymap => vec![
-            item("j / k", None, Some("move")),
-            item("h / l", None, Some("change pane")),
-            item("i", None, Some("type")),
-            item("esc", None, Some("back one step")),
-            item("enter", None, Some("open")),
-            item("ctrl+k", None, Some("commands")),
-            item("ctrl+p", None, Some("go to")),
-            item("/", None, Some("search")),
-            item("r", None, Some("react")),
-            item("shift+r", None, Some("reply")),
-            item("t", None, Some("thread")),
-            item("p", None, Some("profile")),
-            item("?", None, Some("this list")),
-            item("q", None, Some("quit")),
-            item("send a file", Some("/attach <path>"), None),
-        ],
+        // the list is the keymap itself, grouped the way the file is, so it cannot
+        // tell someone to press a key that no longer does anything
+        OverlayKind::Keymap => {
+            let mut rows = Vec::new();
+            let mut group = "";
+            for binding in crate::keymap::Binding::ALL {
+                let keys = keymap.keys_label(binding);
+                if keys.is_empty() {
+                    continue;
+                }
+                if binding.group() != group {
+                    group = binding.group();
+                }
+                rows.push(item(
+                    &keys,
+                    None,
+                    Some(&format!("{group}: {}", binding.label())),
+                ));
+            }
+            rows.push(item("ctrl+c", None, Some("quit, always")));
+            rows.push(item("alt+enter", None, Some("a new line in the composer")));
+            rows.push(item("enter / esc", None, Some("pick and close in any overlay")));
+            rows.push(item("/attach <path>", None, Some("send a file")));
+            rows.push(item(
+                "keymap.toml",
+                None,
+                Some("every key above can be changed there, or in settings"),
+            ));
+            rows
+        }
         OverlayKind::Confirm => vec![
             item("no, keep it", Some("esc"), None),
             item("yes, delete", Some("enter"), None),

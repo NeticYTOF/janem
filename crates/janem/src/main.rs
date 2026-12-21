@@ -139,6 +139,8 @@ fn main() -> anyhow::Result<()> {
 /// the interface, against mock state or against discord
 fn run_tui(theme: Theme, config: Config, mock: bool) -> anyhow::Result<()> {
     let mut app = App::new(theme);
+    // the keys are a file, so they are read before the first frame is drawn
+    app.load_keymap();
 
     if mock {
         app.snapshot = janem_tui::app::mock_snapshot();

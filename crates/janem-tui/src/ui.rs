@@ -740,7 +740,10 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
     // an overlay is as tall as its content, up to a share of the screen, so a
     // short list never opens a mostly empty box
     let content_height = (overlay.items.len() as u16).saturating_add(4);
-    let max_height = ((area.height as u32 * 6 / 10).max(8)) as u16;
+    // the key list is the one overlay that is long on purpose, so it gets more of
+    // the screen before it starts scrolling
+    let share = if matches!(overlay.kind, OverlayKind::Keymap) { 8 } else { 6 };
+    let max_height = ((area.height as u32 * share / 10).max(8)) as u16;
     let (width, height) = match overlay.kind {
         OverlayKind::Palette | OverlayKind::Switcher | OverlayKind::Keymap | OverlayKind::Settings => (
             ((area.width as u32 * 6 / 10).max(40)) as u16,
@@ -838,7 +841,16 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
         })
         .collect();
 
-    frame.render_widget(List::new(items), list_area);
+    // the list scrolls with the selection, so a list longer than the box still
+    // shows the row that is about to be picked
+    let mut state = ratatui::widgets::ListState::default();
+    let rows = list_area.height as usize;
+    let selected = overlay.selected.min(items.len().saturating_sub(1));
+    state.select(Some(selected));
+    if rows > 0 && selected + 1 > rows {
+        *state.offset_mut() = selected + 1 - rows;
+    }
+    frame.render_stateful_widget(List::new(items), list_area, &mut state);
 }
 
 /// cut a string to a width in cells, adding an ellipsis when it had to cut

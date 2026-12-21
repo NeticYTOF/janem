@@ -86,7 +86,7 @@ impl Live {
                         .as_ref()
                         .map(|overlay| overlay.query.clone())
                         .unwrap_or_default();
-                    let mut overlay = crate::app::overlay_for(OverlayKind::Search, &app.snapshot);
+                    let mut overlay = crate::app::overlay_for(OverlayKind::Search, &app.snapshot, &app.keymap);
                     overlay.query = query;
                     app.overlay = Some(overlay);
                 }
@@ -344,16 +344,19 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                     OverlayKind::Profile => pick_profile(app, picked.as_ref()),
                     OverlayKind::Search => pick_search(app, picked.as_ref()),
                     OverlayKind::Reactions => pick_reaction(app, picked.as_ref()),
+                    OverlayKind::Settings => pick_settings(app, picked.as_ref()),
                     _ => Action::None,
                 };
             }
-            KeyCode::Up | KeyCode::Char('k') if !ctrl => {
+            // the move keys come from the file here too, so remapping j does not
+            // leave someone stuck walking a list with a key they replaced
+            _ if app.keymap.lookup(&key) == Some(crate::keymap::Binding::MoveUp) => {
                 if let Some(overlay) = &mut app.overlay {
                     overlay.move_selection(-1);
                 }
                 return Action::None;
             }
-            KeyCode::Down | KeyCode::Char('j') if !ctrl => {
+            _ if app.keymap.lookup(&key) == Some(crate::keymap::Binding::MoveDown) => {
                 if let Some(overlay) = &mut app.overlay {
                     overlay.move_selection(1);
                 }
@@ -458,41 +461,51 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
         };
     }
 
-    match key.code {
-        KeyCode::Char('q') if !ctrl => Action::Quit,
-        KeyCode::Char('i') => {
+    // the shared keys come from the keymap, so every one of them can be changed in
+    // a file without touching this code
+    if let Some(binding) = app.keymap.lookup(&key) {
+        return dispatch(app, binding);
+    }
+    Action::None
+}
+
+/// do what a binding asks for, on whatever screen is up
+///
+/// every shared key arrives here, so the file, the key list and the palette all
+/// describe what actually happens
+fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
+    use crate::keymap::Binding;
+    match binding {
+        Binding::Quit => Action::Quit,
+        Binding::Compose => {
             app.editing = true;
             Action::None
         }
-        KeyCode::Char('?') => {
+        Binding::Help => {
             app.open_overlay(OverlayKind::Keymap);
             Action::None
         }
-        KeyCode::Char(',') => {
+        Binding::Settings => {
             app.open_overlay(OverlayKind::Settings);
             Action::None
         }
-        KeyCode::Char('k') if ctrl => {
+        Binding::Palette => {
             app.open_overlay(OverlayKind::Palette);
             Action::None
         }
-        KeyCode::Char('p') if ctrl => {
+        Binding::Switcher => {
             app.open_overlay(OverlayKind::Switcher);
             Action::None
         }
-        KeyCode::Char('i') if ctrl => {
+        Binding::Inbox => {
             app.open_overlay(OverlayKind::Inbox);
             Action::None
         }
-        KeyCode::Char('n') if ctrl => {
-            app.open_overlay(OverlayKind::Settings);
-            Action::None
-        }
-        KeyCode::Char('j') | KeyCode::Down => {
+        Binding::MoveDown => {
             app.move_selection(1);
             selected_channel_action(app)
         }
-        KeyCode::Char('k') | KeyCode::Up => {
+        Binding::MoveUp => {
             let older = load_older(app);
             app.move_selection(-1);
             match older {
@@ -500,15 +513,15 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 action => action,
             }
         }
-        KeyCode::Char('l') | KeyCode::Right | KeyCode::Tab => {
+        Binding::PaneNext => {
             app.focus_next(true);
             Action::None
         }
-        KeyCode::Char('h') | KeyCode::Left | KeyCode::BackTab => {
+        Binding::PanePrev => {
             app.focus_next(false);
             Action::None
         }
-        KeyCode::Enter => {
+        Binding::Open => {
             app.open_overlay(match app.focus {
                 Pane::Messages => OverlayKind::Actions,
                 Pane::Members => OverlayKind::Profile,
@@ -516,18 +529,22 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
             });
             Action::None
         }
-        KeyCode::Char('r') => {
+        Binding::React => {
             app.open_overlay(OverlayKind::Reactions);
             Action::None
         }
-        KeyCode::Char('P') => Action::FetchPins {
+        Binding::Pins => Action::FetchPins {
             channel: app.selected_channel().map(|c| c.id.clone()).unwrap_or_default(),
         },
-        KeyCode::Char('/') => {
+        Binding::Search => {
             app.open_overlay(OverlayKind::Search);
             Action::None
         }
-        KeyCode::Char('n') if app.focus == Pane::Members => {
+        Binding::MembersMore => {
+            // only the member list has more to load
+            if app.focus != Pane::Members {
+                return Action::None;
+            }
             let guild = app.snapshot.guilds.get(app.guild_index).map(|row| row.id.clone());
             let after = app.snapshot.members.last().map(|member| member.id.clone());
             match guild {
@@ -535,8 +552,8 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 _ => Action::None,
             }
         }
-        KeyCode::Char('o') => open_selected(app),
-        KeyCode::Char('A') => {
+        Binding::OpenSelected => open_selected(app),
+        Binding::Acknowledge => {
             let guild = app.snapshot.guilds.get(app.guild_index).map(|row| row.id.clone());
             match guild {
                 Some(guild) if guild != "dm" => {
@@ -554,26 +571,37 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 _ => Action::None,
             }
         }
-        KeyCode::Char('M') => create_thread(app),
-        KeyCode::Char('t') => open_thread(app),
-        KeyCode::Char('e') => edit_selected(app),
-        KeyCode::Char('d') => delete_selected(app),
-        KeyCode::Char('R') => {
+        Binding::ThreadNew => create_thread(app),
+        Binding::ThreadOpen => open_thread(app),
+        Binding::MessageEdit => edit_selected(app),
+        Binding::MessageDelete => delete_selected(app),
+        Binding::MessageReply => {
             if let Some(message) = app.snapshot.messages.get(app.message_index) {
                 app.reply_to = Some((message.id.clone(), message.author.clone()));
                 app.editing = true;
             }
             Action::None
         }
-        KeyCode::Esc => {
+        Binding::Dismiss => {
             if app.thread_open.take().is_some() {
                 return Action::None;
             }
             app.notice = None;
             Action::None
         }
-        _ => Action::None,
     }
+}
+
+/// a settings row that does something when it is picked
+fn pick_settings(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
+    let Some(item) = picked else {
+        return Action::None;
+    };
+    if item.label == "reload keys" {
+        app.reload_keymap();
+        app.open_overlay(OverlayKind::Settings);
+    }
+    Action::None
 }
 
 /// why the loop stopped
@@ -1176,6 +1204,70 @@ mod tests {
         handle_key(&mut app, key(KeyCode::Esc));
         assert!(app.overlay.is_none());
         assert!(matches!(app.screen, Screen::Main));
+    }
+
+    #[test]
+    fn a_remapped_key_does_what_the_file_says() {
+        let mut app = main_app();
+        // q quits until the file says something else
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('q'))), Action::Quit);
+
+        let (keymap, warnings) = crate::keymap::Keymap::from_toml("quit = [\"ctrl+q\"]\n");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        app.keymap = keymap;
+
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('q'))), Action::None);
+        let ctrl_q = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL);
+        assert_eq!(handle_key(&mut app, ctrl_q), Action::Quit);
+    }
+
+    #[test]
+    fn the_key_list_shows_the_keys_that_actually_fire() {
+        let mut app = main_app();
+        let (keymap, _) = crate::keymap::Keymap::from_toml("compose = [\"c\"]\n");
+        app.keymap = keymap;
+        app.open_overlay(OverlayKind::Keymap);
+        let rows = &app.overlay.as_ref().unwrap().items;
+        assert!(
+            rows.iter().any(|row| row.label == "c"
+                && row.description.as_deref() == Some("any: type a message")),
+            "{rows:?}"
+        );
+        // and the key it names is the key that starts typing
+        app.close_overlay();
+        handle_key(&mut app, key(KeyCode::Char('c')));
+        assert!(app.editing);
+    }
+
+    #[test]
+    fn settings_says_where_the_keys_live_and_how_to_reread_them() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Settings);
+        let rows = &app.overlay.as_ref().unwrap().items;
+        assert!(rows.iter().any(|row| row.label == "keys"), "{rows:?}");
+        assert!(rows.iter().any(|row| row.label == "reload keys"), "{rows:?}");
+        assert!(rows.iter().any(|row| row.label == "keymap problems"), "{rows:?}");
+    }
+
+    #[test]
+    fn picking_reload_keys_reads_the_file_again() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Settings);
+        let index = app
+            .overlay
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .position(|row| row.label == "reload keys")
+            .expect("the row is there");
+        app.overlay.as_mut().unwrap().selected = index;
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert!(
+            app.notice.as_deref().unwrap_or("").contains("keys reloaded"),
+            "{:?}",
+            app.notice
+        );
     }
 
     #[test]

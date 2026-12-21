@@ -365,6 +365,14 @@ Quotes get the same bar in the faint colour, bullets get a dot. URLs are pulled 
 of the runs and drawn underlined in the link colour, with trailing punctuation left
 outside the link.
 
+A message's pictures draw under it as half blocks. One picture takes the pane's width,
+up to 48 cells; two to four share it in a row with a one cell gap, so a post of four
+screenshots reads as four pictures rather than one. A picture that is shorter than its
+neighbours leaves its columns empty instead of pulling the row left, and one that has
+not arrived yet keeps its column with a placeholder naming the file, so nothing jumps
+about while the rest are fetched. Only the selected message's pictures are fetched, one
+at a time and in the order they were posted.
+
 A fenced code block keeps its own spacing and gets a bar down its left edge, and its
 words are coloured by the language the fence names: comments faint, strings in the ok
 colour, numbers in the info colour, keywords bold accent. A fence with no language, or

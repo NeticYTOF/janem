@@ -28,7 +28,7 @@ pub struct Live {
     /// set when something arrived and the snapshot needs rebuilding
     dirty: bool,
     /// attachment paths, keyed by message id
-    media: std::collections::HashMap<String, String>,
+    media: std::collections::HashMap<String, Vec<String>>,
     /// the direct messages, as the backend last sent them
     dms: Vec<janem_discord::model::Channel>,
 }
@@ -294,13 +294,28 @@ impl Live {
                     app.open_overlay(OverlayKind::Pins);
                 }
                 janem_discord::ClientEvent::AttachmentReady { message_id, path } => {
-                    self.media.insert(message_id.to_string(), path);
+                    // pictures arrive one at a time and are asked for in the order they
+                    // were posted, so appending keeps a four picture post in order
+                    self.media
+                        .entry(message_id.to_string())
+                        .or_default()
+                        .push(path);
                     self.dirty = true;
                 }
                 janem_discord::ClientEvent::AttachmentFailed { message_id, reason } => {
                     app.notice = Some(format!("could not fetch that file: {reason}"));
-                    // do not ask again for this one, or a broken file retries forever
-                    app.requested_media.insert(message_id.to_string());
+                    // do not ask again for any of this message's pictures, or a broken
+                    // one retries forever
+                    let count = app
+                        .snapshot
+                        .messages
+                        .iter()
+                        .find(|row| row.id == message_id.to_string())
+                        .map(|row| row.attachment_urls.len())
+                        .unwrap_or(0);
+                    for index in 0..count {
+                        app.requested_media.insert(format!("{message_id}:{index}"));
+                    }
                 }
                 _ => self.dirty = true,
             }
@@ -342,8 +357,8 @@ impl Live {
         // put back every picture that has already been fetched, so scrolling and
         // rebuilding the snapshot does not throw the images away
         for row in &mut app.snapshot.messages {
-            if let Some(path) = self.media.get(&row.id) {
-                row.media = Some(path.clone());
+            if let Some(paths) = self.media.get(&row.id) {
+                row.medias = paths.clone();
             }
         }
     }
@@ -1817,18 +1832,23 @@ fn wanted_attachment(app: &mut App) -> Action {
     let Some(message) = app.selected_message() else {
         return Action::None;
     };
-    if !message.attachment_is_image || message.media.is_some() {
+    if !message.attachment_is_image {
         return Action::None;
     }
-    let Some(url) = message.attachment_url.clone() else {
+    // one picture at a time, in the order they were posted: a message with four
+    // screenshots fills in as four pictures instead of only the first
+    let wanted = message
+        .attachment_urls
+        .iter()
+        .enumerate()
+        .find(|(index, _)| !app.requested_media.contains(&format!("{}:{index}", message.id)));
+    let Some((index, url)) = wanted else {
         return Action::None;
     };
-    if app.requested_media.contains(&message.id) {
-        return Action::None;
-    }
     let message_id = message.id.clone();
     let filename = message.attachment.clone().unwrap_or_else(|| "attachment".to_owned());
-    app.requested_media.insert(message_id.clone());
+    let url = url.clone();
+    app.requested_media.insert(format!("{message_id}:{index}"));
     Action::FetchAttachment { message_id, url, filename }
 }
 
@@ -1915,7 +1935,7 @@ fn open_selected(app: &mut App) -> Action {
     let Some(message) = app.selected_message() else {
         return Action::None;
     };
-    if let Some(path) = message.media.clone() {
+    if let Some(path) = message.medias.first().cloned() {
         return Action::OpenUrl { url: path };
     }
     match crate::markdown::links(&message.body).into_iter().next() {
@@ -4399,7 +4419,7 @@ mod tests {
     fn o_opens_the_first_link_on_a_message() {
         let mut app = main_app();
         app.message_index = 0;
-        app.snapshot.messages[0].media = None;
+        app.snapshot.messages[0].medias.clear();
         app.snapshot.messages[0].body = "the docs are at https://example.com/docs.".into();
         match handle_key(&mut app, key(KeyCode::Char('o'))) {
             Action::OpenUrl { url } => assert_eq!(url, "https://example.com/docs"),
@@ -4411,7 +4431,7 @@ mod tests {
     fn o_on_a_message_with_nothing_to_open_says_so() {
         let mut app = main_app();
         app.message_index = 1;
-        app.snapshot.messages[1].media = None;
+        app.snapshot.messages[1].medias.clear();
         app.snapshot.messages[1].body = "just words".into();
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('o'))), Action::None);
         assert!(app.notice.is_some());
@@ -4478,7 +4498,7 @@ mod tests {
         let mut app = main_app();
         app.message_index = 2;
         // the mock row already carries a local file; a fresh message does not
-        app.snapshot.messages[2].media = None;
+        app.snapshot.messages[2].medias.clear();
         let first = wanted_attachment(&mut app);
         assert!(matches!(first, Action::FetchAttachment { .. }), "got {first:?}");
         assert_eq!(wanted_attachment(&mut app), Action::None, "it asked twice");

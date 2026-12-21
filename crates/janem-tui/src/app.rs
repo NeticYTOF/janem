@@ -149,10 +149,13 @@ pub struct MessageRow {
     pub poll_answers: Vec<(u32, String)>,
     /// lines an embed, a sticker or a poll adds under the body
     pub extras: Vec<String>,
-    /// a local image file to draw under the message, when there is one
-    pub media: Option<String>,
-    /// where the cdn has the attachment, for fetching it
-    pub attachment_url: Option<String>,
+    /// the local image files to draw under the message, in the order they were sent
+    ///
+    /// a list rather than one, because a post with four screenshots is four pictures
+    /// and drawing only the first one is a quiet lie about what was posted
+    pub medias: Vec<String>,
+    /// where the cdn has the pictures, in the same order, for fetching them
+    pub attachment_urls: Vec<String>,
     /// is the attachment a picture, so it is worth fetching to draw
     pub attachment_is_image: bool,
     /// the thread hung off this message, when it has one
@@ -1598,8 +1601,8 @@ pub fn mock_snapshot() -> Snapshot {
             reactions: vec!["ok 2".into()],
             extras: Vec::new(),
             attachment: None,
-            media: None,
-            attachment_url: None,
+            medias: Vec::new(),
+            attachment_urls: Vec::new(),
             attachment_is_image: false,
             thread_id: None,
             poll_answers: Vec::new(),
@@ -1618,8 +1621,8 @@ pub fn mock_snapshot() -> Snapshot {
             reactions: vec![],
             extras: Vec::new(),
             attachment: None,
-            media: None,
-            attachment_url: None,
+            medias: Vec::new(),
+            attachment_urls: Vec::new(),
             attachment_is_image: false,
             thread_id: None,
             poll_answers: Vec::new(),
@@ -1645,8 +1648,8 @@ pub fn mock_snapshot() -> Snapshot {
                 "  2. later  1  \u{2588}\u{2588}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}  20%".into(),
             ],
             attachment: Some("cron.log".into()),
-            media: Some("mock/sample.png".into()),
-            attachment_url: Some("https://cdn.discordapp.com/mock/sample.png".into()),
+            medias: vec!["mock/sample.png".into()],
+            attachment_urls: vec!["https://cdn.discordapp.com/mock/sample.png".into()],
             attachment_is_image: true,
             thread_id: Some("900000000000000001".into()),
             poll_answers: Vec::new(),
@@ -1665,8 +1668,8 @@ pub fn mock_snapshot() -> Snapshot {
             reactions: vec![],
             extras: Vec::new(),
             attachment: None,
-            media: None,
-            attachment_url: None,
+            medias: Vec::new(),
+            attachment_urls: Vec::new(),
             attachment_is_image: false,
             thread_id: None,
             poll_answers: Vec::new(),

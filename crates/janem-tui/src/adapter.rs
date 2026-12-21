@@ -278,17 +278,18 @@ fn message_row(message: &Message, me: Option<UserId>) -> MessageRow {
             .attachments
             .first()
             .map(|attachment| attachment.filename.clone()),
-        // filled once the attachment has been fetched and cached locally
-        media: None,
+        // filled once the attachments have been fetched and cached locally
+        medias: Vec::new(),
         // a sticker is drawn the same way an image attachment is: the png comes off
         // discord's sticker route. a lottie sticker has no still picture to fetch, so
         // it keeps its name line and nothing pretends otherwise.
-        attachment_url: message
+        attachment_urls: message
             .attachments
-            .first()
-            .map(|a| a.url.clone())
-            .filter(|u| !u.is_empty())
-            .or_else(|| sticker_url(message)),
+            .iter()
+            .map(|attachment| attachment.url.clone())
+            .filter(|url| !url.is_empty())
+            .chain(sticker_url(message))
+            .collect(),
         // a thread hangs off the message in the raw payload; a client that ignored
         // it would hide half the conversation
         thread_id: message
@@ -567,7 +568,7 @@ mod extras_tests {
         let row = message_row(&png, None);
         assert!(row.attachment_is_image, "a png sticker is a picture");
         assert_eq!(
-            row.attachment_url.as_deref(),
+            row.attachment_urls.first().map(String::as_str),
             Some("https://media.discordapp.net/stickers/77.png?size=160")
         );
 
@@ -580,7 +581,7 @@ mod extras_tests {
         }));
         let row = message_row(&lottie, None);
         assert!(!row.attachment_is_image, "a lottie has no still picture to fetch");
-        assert!(row.attachment_url.is_none());
+        assert!(row.attachment_urls.is_empty());
         assert!(
             row.extras.iter().any(|line| line.contains("sticker: party")),
             "the name still shows: {:?}",

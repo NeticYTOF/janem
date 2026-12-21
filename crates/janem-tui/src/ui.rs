@@ -492,6 +492,50 @@ fn draw_typing(frame: &mut Frame, app: &App, area: Rect) {
     );
 }
 
+/// the rows that draw a message's pictures side by side
+///
+/// a picture that has not been drawn yet keeps its column, so the ones beside it do
+/// not jump about as they arrive
+fn picture_rows(
+    images: &[Option<crate::media::Rendered>],
+    names: &[String],
+    room: u16,
+    theme: &Theme,
+) -> Vec<Line<'static>> {
+    let rows = images
+        .iter()
+        .filter_map(|image| image.as_ref())
+        .map(|image| image.lines().len())
+        .max()
+        .unwrap_or(0);
+    let mut out = Vec::new();
+    for row in 0..rows {
+        let mut spans = vec![Span::raw("          ")];
+        for (index, image) in images.iter().enumerate() {
+            if index > 0 {
+                spans.push(Span::raw(" "));
+            }
+            match image {
+                Some(image) => match image.lines().get(row) {
+                    Some(line) => spans.extend(line.spans.iter().cloned()),
+                    // a shorter picture leaves its columns empty rather than pulling
+                    // the next one left and breaking the row
+                    None => spans.push(Span::raw(" ".repeat(image.width as usize))),
+                },
+                None => spans.push(Span::styled(
+                    fit(
+                        &format!("[{}]", names.get(index).cloned().unwrap_or_default()),
+                        room as usize,
+                    ),
+                    theme.dim(Token::Faint),
+                )),
+            }
+        }
+        out.push(Line::from(spans));
+    }
+    out
+}
+
 fn composer_height(app: &App, width: u16) -> u16 {
     // a line that wraps takes more than one row, so the box grows with what is
     // actually drawn rather than with the newlines in the text
@@ -663,31 +707,38 @@ fn message_lines<'a>(
             lines.push(Line::from(spans));
         }
     }
-    if let Some(path) = &message.media {
-        // the picture goes under the attachment line, sized to the pane but never
-        // taller than a third of the conversation
-        let room = body_width.min(48).max(8) as u16;
+    if !message.medias.is_empty() {
+        // the pictures go under the attachment line in a row, so a post of four
+        // screenshots reads as four pictures rather than one and a promise of more
+        let count = message.medias.len().min(4);
+        let gap = 1u16;
+        let room = ((body_width as u16)
+            .saturating_sub(gap * (count as u16).saturating_sub(1))
+            / count as u16)
+            .clamp(8, 48);
         // never more than ten rows: a picture should sit in the conversation, not be it
         let tall = 10.min((room / 2).max(3));
-        let rendered = {
+        let rendered: Vec<Option<crate::media::Rendered>> = {
             let mut cache = media.borrow_mut();
-            cache.get(path, room, tall).cloned()
+            message
+                .medias
+                .iter()
+                .take(count)
+                .map(|path| cache.get(path, room, tall).cloned())
+                .collect()
         };
-        match rendered {
-            Some(rendered) => {
-                for row in rendered.lines() {
-                    let mut spans = vec![Span::raw("          ")];
-                    spans.extend(row.spans);
-                    lines.push(Line::from(spans));
-                }
-            }
-            None => {
-                // the reason is a sentence, so it wraps instead of stopping mid word
-                // at the edge of the pane
-                let said = crate::media::placeholder(
-                    path.rsplit(['/', '\\']).next().unwrap_or(path),
-                    "could not be drawn, o opens it",
-                );
+        let name = |path: &str| path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned();
+        let rows = rendered
+            .iter()
+            .filter_map(|image| image.as_ref())
+            .map(|image| image.lines().len())
+            .max()
+            .unwrap_or(0);
+        if rows == 0 {
+            // nothing is drawn yet: say what each picture is and how to open it,
+            // rather than leaving the message looking like it carried no pictures
+            for path in message.medias.iter().take(count) {
+                let said = crate::media::placeholder(&name(path), "could not be drawn, o opens it");
                 for line in wrap(&said, body_width) {
                     lines.push(Line::from(vec![
                         Span::raw("          "),
@@ -695,6 +746,14 @@ fn message_lines<'a>(
                     ]));
                 }
             }
+        } else {
+            let names: Vec<String> = message
+                .medias
+                .iter()
+                .take(count)
+                .map(|path| name(path))
+                .collect();
+            lines.extend(picture_rows(&rendered, &names, room, theme));
         }
     }
     if !message.reactions.is_empty() {
@@ -1455,6 +1514,50 @@ mod tests {
         let lines = wrap("the quick brown fox jumps over the lazy dog", 12);
         assert!(lines.iter().all(|line| line.len() <= 12), "{lines:?}");
         assert_eq!(lines.join(" "), "the quick brown fox jumps over the lazy dog");
+    }
+
+    #[test]
+    fn two_pictures_sit_side_by_side_on_the_same_rows() {
+        let theme = crate::Theme::default();
+        let picture = |shade: u8| crate::media::Rendered {
+            rows: vec![
+                vec![
+                    (
+                        ratatui::style::Color::Rgb(shade, 0, 0),
+                        ratatui::style::Color::Rgb(shade, 0, 0),
+                    );
+                    4
+                ];
+                2
+            ],
+            width: 4,
+            height: 2,
+        };
+        let names = vec!["one.png".to_owned(), "two.png".to_owned()];
+        let lines = picture_rows(&[Some(picture(10)), Some(picture(20))], &names, 8, &theme);
+        assert_eq!(lines.len(), 2, "both pictures are two rows tall");
+        let text: String = lines[0].spans.iter().map(|span| span.content.to_string()).collect();
+        assert_eq!(
+            text.trim().chars().count(),
+            9,
+            "four blocks, a gap, four blocks: {text:?}"
+        );
+    }
+
+    #[test]
+    fn a_picture_that_is_not_drawn_yet_keeps_its_column() {
+        let theme = crate::Theme::default();
+        let ready = crate::media::Rendered {
+            rows: vec![vec![(ratatui::style::Color::Rgb(1, 2, 3), ratatui::style::Color::Rgb(1, 2, 3)); 4]; 2],
+            width: 4,
+            height: 2,
+        };
+        let names = vec!["one.png".to_owned(), "two.png".to_owned()];
+        let lines = picture_rows(&[Some(ready), None], &names, 12, &theme);
+        let text: String = lines[0].spans.iter().map(|span| span.content.to_string()).collect();
+        assert!(text.contains("[two.png]"), "the empty one says which: {text:?}");
+        // and the drawn one is still its own four cells wide
+        assert!(text.trim_start().chars().take(4).all(|ch| ch == '\u{2580}'), "{text:?}");
     }
 
     #[test]

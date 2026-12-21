@@ -837,7 +837,7 @@ fn files_items(app: &App) -> Vec<OverlayItem> {
         items.push(row("..".to_owned(), up.display().to_string()));
     }
     let mut folders: Vec<(String, String)> = Vec::new();
-    let mut files: Vec<(String, String)> = Vec::new();
+    let mut files: Vec<(String, String, Option<String>)> = Vec::new();
     if let Ok(entries) = std::fs::read_dir(&app.files_at) {
         for entry in entries.flatten() {
             let Ok(name) = entry.file_name().into_string() else {
@@ -848,7 +848,11 @@ fn files_items(app: &App) -> Vec<OverlayItem> {
             if is_folder {
                 folders.push((name, path));
             } else {
-                files.push((name, path));
+                // the size goes beside the name, because two files with the same name
+                // in one folder is rare and two with the same size is rarer, and a size
+                // is the fastest way to tell a screenshot from a log
+                let size = entry.metadata().ok().map(|meta| meta.len());
+                files.push((name, path, size.and_then(crate::adapter::human_size)));
             }
         }
     }
@@ -857,8 +861,12 @@ fn files_items(app: &App) -> Vec<OverlayItem> {
     for (name, path) in folders {
         items.push(row(format!("{name}/"), path));
     }
-    for (name, path) in files {
-        items.push(row(name, path));
+    for (name, path, size) in files {
+        let label = match size {
+            Some(size) => format!("{name}  {size}"),
+            None => name,
+        };
+        items.push(row(label, path));
     }
     items
 }

@@ -3185,7 +3185,12 @@ mod tests {
             .collect();
         assert_eq!(labels[0], "..", "the folder above comes first: {labels:?}");
         assert!(labels.contains(&"inner/".to_owned()), "folders before files: {labels:?}");
-        assert!(labels.contains(&"notes.txt".to_owned()), "{labels:?}");
+        // the file's row carries its size beside the name, so two files can be told
+        // apart without opening them
+        assert!(
+            labels.iter().any(|label| label.starts_with("notes.txt  ")),
+            "{labels:?}"
+        );
         let title = app.overlay.as_ref().and_then(|overlay| overlay.title.clone()).unwrap_or_default();
         assert!(title.contains("janem-pick"), "the box says where it is: {title}");
 
@@ -3207,7 +3212,7 @@ mod tests {
             .expect("the picker")
             .items
             .iter()
-            .position(|item| item.label == "notes.txt")
+            .position(|item| item.label.starts_with("notes.txt"))
             .expect("the file");
         if let Some(overlay) = &mut app.overlay {
             overlay.selected = at;
@@ -3279,7 +3284,8 @@ mod tests {
             .iter()
             .map(|item| item.label.clone())
             .collect();
-        assert_eq!(shown, vec!["notes.txt".to_owned()], "{shown:?}");
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert!(shown[0].starts_with("notes.txt"), "{shown:?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

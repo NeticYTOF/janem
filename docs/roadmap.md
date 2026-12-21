@@ -48,12 +48,16 @@ what janem does differently.
    picker are all in, and the honest gap is that none of it has been in a real call yet.
 
 8. screen share, which is what is left of voice. what it needs, in order: the gateway's
-   stream ops for creating, deleting and watching a stream, which have to be read out of
-   the docs before any of this is written rather than remembered; a video capture path
-   that pulls frames from a window or a screen on windows; a vp8 encoder and the rtp
-   packet shape video travels in, which is the same socket and the same transport
-   sealing the audio already uses; and the dave frame transform for video, which davey
-   already offers as a media type, so an encrypted call can carry a screen too.
+   stream ops for creating, deleting and watching a stream, which discord does not
+   document publicly, so they are read from a working client rather than remembered: the
+   `@xijulian/discord-video-stream` library on jsdelivr has the opcodes in one file and
+   the connection in another, and that is the reference for the wire shape the same way
+   the concord checkout is the reference for the interface. then a video capture path
+   that pulls frames from a window or a screen on windows; a vp8 or h264 encoder, which
+   is already proven to build here, and the rtp packet shape video travels in, which is
+   the same socket and the same transport sealing the audio uses; and the dave frame
+   transform for video, which davey already offers as a media type, so an encrypted call
+   can carry a screen too.
 
    the shape of the work is the same as audio was: a capture side, an encode side, a
    send loop on a frame clock, a receive side that decodes and draws, and a key to stop.

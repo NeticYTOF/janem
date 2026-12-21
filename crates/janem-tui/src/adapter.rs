@@ -252,6 +252,7 @@ fn message_row(message: &Message, me: Option<UserId>) -> MessageRow {
         initials: message.author.initials(),
         author_hue: hue,
         time: clock(&message.timestamp),
+        at: message.at(),
         body: message.content.clone(),
         edited: message.is_edited(),
         mentions_me: me.is_some_and(|id| message.mentions_user(id)),

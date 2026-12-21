@@ -542,6 +542,17 @@ pub struct Message {
 }
 
 impl Message {
+    /// when it was sent, in whole seconds since the epoch
+    ///
+    /// the timestamp discord sends is the only thing that can be compared between two
+    /// messages; the formatted clock is for reading, not for deciding whether two
+    /// messages came one after the other
+    pub fn at(&self) -> Option<i64> {
+        chrono::DateTime::parse_from_rfc3339(&self.timestamp)
+            .ok()
+            .map(|at| at.timestamp())
+    }
+
     /// was this edited after it was sent
     pub fn is_edited(&self) -> bool {
         self.edited_timestamp.is_some()

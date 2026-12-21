@@ -131,6 +131,9 @@ pub struct MessageRow {
     pub author_hue: u8,
     /// the time, already formatted
     pub time: String,
+    /// when it was sent, in whole seconds since the epoch, so two messages can be
+    /// compared rather than only shown
+    pub at: Option<i64>,
     /// the body
     pub body: String,
     /// was it edited
@@ -1760,6 +1763,7 @@ pub fn mock_snapshot() -> Snapshot {
             initials: "AG".into(),
             author_hue: 3,
             time: "9:41 pm".into(),
+            at: None,
             body: "the homelab box is back up, **finally**, moved to the other switch. `uptime` agrees, see https://example.com/uptime".into(),
             edited: false,
             mentions_me: false,
@@ -1780,6 +1784,7 @@ pub fn mock_snapshot() -> Snapshot {
             initials: "AA".into(),
             author_hue: 5,
             time: "9:42 pm".into(),
+            at: None,
             body: "nice. two things:\n- is orry alive\n- does the backup run again".into(),
             edited: false,
             mentions_me: false,
@@ -1800,6 +1805,7 @@ pub fn mock_snapshot() -> Snapshot {
             initials: "AG".into(),
             author_hue: 3,
             time: "9:44 pm".into(),
+            at: None,
             body: "yeah it is, uptime 14 days. ~~the backup job was failing~~ i fixed it:\n```sh\n0 4 * * * /opt/backup.sh  # nightly\n```".into(),
             edited: true,
             mentions_me: true,
@@ -1827,6 +1833,7 @@ pub fn mock_snapshot() -> Snapshot {
             initials: "AA".into(),
             author_hue: 5,
             time: "9:45 pm".into(),
+            at: None,
             body: "sending the new build in a sec".into(),
             edited: false,
             mentions_me: false,

@@ -806,10 +806,15 @@ fn draw_messages(frame: &mut Frame, app: &App, area: Rect) {
     let mut spans: Vec<(usize, usize)> = Vec::with_capacity(app.snapshot.messages.len());
     for (index, message) in app.snapshot.messages.iter().enumerate() {
         let selected = index == app.message_index && focused;
+        let together = grouped(index, app);
         let start = lines.len();
-        lines.extend(message_lines(theme, message, width, selected, &app.media));
+        lines.extend(message_lines(theme, message, width, selected, &app.media, together));
         spans.push((start, lines.len().saturating_sub(1)));
-        lines.push(Line::from(""));
+        // a gap is what makes a new message look new, so a message that belongs with the
+        // one above it does not get one
+        if !together {
+            lines.push(Line::from(""));
+        }
     }
 
     let height = inner.height as usize;
@@ -850,12 +855,41 @@ fn draw_messages(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_widget(Paragraph::new(visible), padded);
 }
 
+/// whether a message belongs to the one above it: same person, close in time, and
+/// neither of them the first in the channel
+///
+/// five minutes is the rule every chat client settled on. two messages with no clock
+/// to compare are never grouped, because guessing would put words under the wrong name
+fn grouped(index: usize, app: &App) -> bool {
+    let Some(message) = app.snapshot.messages.get(index) else {
+        return false;
+    };
+    let Some(before) = index.checked_sub(1).and_then(|at| app.snapshot.messages.get(at)) else {
+        return false;
+    };
+    if message.author != before.author {
+        return false;
+    }
+    // a message that starts a thread or carries a reply is its own thing even when the
+    // same person wrote it a moment ago
+    if message.thread_id.is_some() {
+        return false;
+    }
+    match (before.at, message.at) {
+        (Some(before), Some(now)) => now >= before && now - before <= 300,
+        _ => false,
+    }
+}
+
 fn message_lines<'a>(
     theme: &Theme,
     message: &MessageRow,
     width: usize,
     selected: bool,
     media: &std::cell::RefCell<crate::media::ImageCache>,
+    // true when the message above is the same person's, close in time: the name and
+    // the clock are already on screen, so only the body is drawn
+    grouped: bool,
 ) -> Vec<Line<'a>> {
     let avatar_color = AVATAR_HUES[(message.author_hue as usize) % AVATAR_HUES.len()];
     let background = if selected { Some(theme.color(Token::SurfaceAlt)) } else { None };
@@ -878,7 +912,9 @@ fn message_lines<'a>(
         header.push(Span::styled(format!(" {}", theme.icons.failed), theme.style(Token::Danger)));
     }
 
-    let mut lines = vec![Line::from(header)];
+    // a grouped message drops its own header, and the body keeps the same indent it
+    // would have had, so it lines up under the message it belongs to
+    let mut lines: Vec<Line> = if grouped { Vec::new() } else { vec![Line::from(header)] };
     for line in crate::markdown::lines(&message.body, theme, body_width) {
         let mut spans = vec![Span::raw("          ")];
         spans.extend(line.spans);
@@ -1776,6 +1812,36 @@ mod tests {
         on.camera = true;
         let frame = crate::dump_frame(&on, 100, 30);
         assert!(frame.contains("camera on"), "{frame}");
+    }
+
+    #[test]
+    fn two_messages_from_one_person_a_moment_apart_share_one_name() {
+        let mut app = main_app();
+        // two messages from the same person, three minutes apart
+        let mut first = app.snapshot.messages[1].clone();
+        first.id = "m8".into();
+        first.body = "the backup job was failing".into();
+        first.at = Some(1_000);
+        let mut second = app.snapshot.messages[1].clone();
+        second.id = "m9".into();
+        second.body = "and it ran again last night".into();
+        second.at = Some(1_180);
+        app.snapshot.messages = vec![first, second];
+        app.message_index = 1;
+
+        let frame = crate::dump_frame(&app, 100, 30);
+        let once = frame.matches("aarav").count();
+        assert!(frame.contains("and it ran again last night"), "{frame}");
+        assert!(frame.contains("the backup job was failing"), "{frame}");
+
+        // the same two, ten minutes apart, are two messages again
+        app.snapshot.messages[1].at = Some(1_000 + 601);
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert_eq!(
+            frame.matches("aarav").count(),
+            once + 1,
+            "a name belongs on the first message of a group only\n{frame}"
+        );
     }
 
     #[test]

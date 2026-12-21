@@ -894,6 +894,21 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
                 _ => Action::None,
             }
         }
+        Binding::PreviewBig => {
+            // S makes the watched share take most of the screen, and pressing it again
+            // puts it back in the corner
+            if app.preview.is_none() {
+                app.notice = Some("nothing is being shared, so there is nothing to enlarge".to_owned());
+                return Action::None;
+            }
+            app.preview_big = !app.preview_big;
+            app.notice = Some(if app.preview_big {
+                "the share fills the screen, S puts it back".to_owned()
+            } else {
+                "the share is small again".to_owned()
+            });
+            Action::None
+        }
         Binding::ForumFilter => {
             // F narrows a forum's posts to one of its tags, one press per tag, and a
             // press after the last one shows everything again
@@ -2683,6 +2698,30 @@ mod tests {
             .position(|channel| channel.id == "c2")
             .expect("the channel is in the list");
         assert_eq!(app.channel_index, row, "the remembered channel is selected");
+    }
+
+
+    #[test]
+    fn s_makes_a_shared_screen_big_and_small_again() {
+        let mut app = main_app();
+        // with nothing shared the key says so instead of pretending
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('S'))), Action::None);
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("nothing is being shared"),
+            "the notice says why"
+        );
+
+        app.preview = Some(crate::app::Preview {
+            name: "rohan".to_owned(),
+            columns: 34,
+            rows: 12,
+            blocks: vec![vec![50u8; 34]; 12],
+        });
+        handle_key(&mut app, key(KeyCode::Char('S')));
+        assert!(app.preview_big, "the share grows");
+        assert_eq!(app.notice.as_deref(), Some("the share fills the screen, S puts it back"));
+        handle_key(&mut app, key(KeyCode::Char('S')));
+        assert!(!app.preview_big, "and shrinks again");
     }
 
     #[test]

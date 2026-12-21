@@ -89,8 +89,17 @@ fn draw_preview(frame: &mut Frame, app: &App, area: Rect) {
     if preview.columns == 0 || preview.rows == 0 || preview.blocks.is_empty() {
         return;
     }
-    let width = (preview.columns as u16 + 2).min(area.width.saturating_sub(2));
-    let height = (preview.rows as u16 + 2).min(area.height.saturating_sub(2));
+    // big is most of the screen; small is the corner it normally lives in
+    let (want_width, want_height) = if app.preview_big {
+        (
+            preview.columns as u16 * 2,
+            (preview.rows as u16 * 2).max(area.height.saturating_sub(4)),
+        )
+    } else {
+        (preview.columns as u16 + 2, preview.rows as u16 + 2)
+    };
+    let width = want_width.min(area.width.saturating_sub(2));
+    let height = want_height.min(area.height.saturating_sub(2));
     if width < 12 || height < 5 {
         return;
     }

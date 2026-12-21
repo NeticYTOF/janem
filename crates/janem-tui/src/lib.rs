@@ -230,6 +230,34 @@ mod tests {
         );
     }
 
+
+    #[test]
+    fn a_big_share_takes_most_of_the_screen() {
+        let mut app = App::new(Theme::default());
+        app.snapshot = app::mock_snapshot();
+        app.enter_main();
+        app.voice = Some("c6".to_owned());
+        app.preview = Some(app::Preview {
+            name: "rohan".to_owned(),
+            columns: 34,
+            rows: 12,
+            blocks: (0..12u32)
+                .map(|_| (0..34u32).map(|x| ((x * 100) / 33).min(100) as u8).collect())
+                .collect(),
+        });
+        app.preview_big = true;
+        let text = dump_frame(&app, 140, 40);
+        println!("{text}");
+        let border = text
+            .lines()
+            .find(|line| line.contains("preview: rohan"))
+            .expect("the box is drawn");
+        assert!(
+            border.chars().filter(|ch| *ch == '─').count() > 40,
+            "a big share is wide: {border}"
+        );
+    }
+
     #[test]
     fn a_tiny_terminal_gets_one_clear_message() {
         let app = App::new(Theme::default());

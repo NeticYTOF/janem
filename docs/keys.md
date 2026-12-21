@@ -82,6 +82,7 @@ restart, no relaunch.
 | `search` | `/` | search the channel you are in |
 | `gifs` | `g` | the gif picker: type to search, arrows to walk, enter sends the one under the cursor |
 | `voice` | `v` | join the voice channel under the cursor, and leave the one you are in |
+| `preview-big` | `S` | make a watched screen share take most of the screen, and small again |
 | `forum-filter` | `F` | narrow a forum's post list to one of its tags, one press per tag, and a press after the last tag shows every post again |
 | `share-screen` | `s` | start sharing your screen into the call, and stop it again. outside a call the key says it needs one |
 

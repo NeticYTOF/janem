@@ -747,6 +747,8 @@ pub struct App {
     pub dragging: std::cell::Cell<bool>,
     /// true when signing out has been asked for once and wants a second press
     pub confirm_signout: bool,
+    /// true while a watched share is drawn big
+    pub preview_big: bool,
 }
 
 impl App {
@@ -802,6 +804,7 @@ impl App {
     channel_width: std::cell::Cell::new(22),
     dragging: std::cell::Cell::new(false),
     confirm_signout: false,
+    preview_big: false,
         }
     }
 

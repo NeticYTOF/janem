@@ -2131,10 +2131,13 @@ fn load_older(app: &App) -> Action {
 /// that, and a link is the same promise in words
 fn open_selected(app: &mut App) -> Action {
     let Some(message) = app.selected_message() else {
-        // in a forum's grid there is no message yet, and the honest answer is which
-        // key opens a post rather than nothing at all
+        // in a forum's grid there is no message yet, so enter opens the post under the
+        // cursor: the grid is a place to act from, not only one to look at
+        if let Some(post) = app.reading_channel() {
+            return Action::SelectChannel(post);
+        }
         app.notice = Some(if app.forum.is_some() {
-            "no message under the cursor, enter opens the post".to_owned()
+            "no post under the cursor yet".to_owned()
         } else {
             "there is no message under the cursor".to_owned()
         });
@@ -5463,6 +5466,26 @@ mod tests {
         app.thread_open = Some(("900000000000000001".into(), "thread".into()));
         assert_eq!(handle_key(&mut app, key(KeyCode::Esc)), Action::None);
         assert!(app.thread_open.is_none());
+    }
+
+    #[test]
+    fn a_post_in_the_grid_opens_from_the_grid() {
+        let mut app = main_app();
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        // the grid is what a forum shows when no post is open, so there are no messages
+        app.snapshot.messages.clear();
+        app.post_index = 1;
+        let post = app.snapshot.posts[1].id.clone();
+        assert_eq!(open_selected(&mut app), Action::SelectChannel(post));
+
+        // with no post under the cursor there is nothing to open, and it says so
+        app.snapshot.posts.clear();
+        assert_eq!(open_selected(&mut app), Action::None);
+        assert!(app
+            .notice
+            .as_deref()
+            .unwrap_or_default()
+            .contains("no post under the cursor"));
     }
 
     #[test]

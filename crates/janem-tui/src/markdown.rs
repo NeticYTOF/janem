@@ -255,7 +255,7 @@ pub fn lines(text: &str, theme: &Theme, width: usize) -> Vec<Line<'static>> {
             Block::Code(code) => {
                 // code is never reflowed: the spaces are the meaning
                 out.push(Line::from(Span::styled(
-                    format!("▎{}", crate::ui::fit(&code, width.saturating_sub(1))),
+                    format!("▎{}", crate::ui::fit(&format!(" {code}"), width.saturating_sub(2))),
                     theme.style(Token::Code),
                 )));
             }

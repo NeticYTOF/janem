@@ -629,16 +629,31 @@ fn message_lines<'a>(
     // an embed, a sticker or a poll sits under the body, dimmer than it, because it
     // is context for what was said rather than what was said
     for extra in &message.extras {
-        lines.push(Line::from(vec![
-            Span::raw("          "),
-            Span::styled(extra.clone(), theme.dim(Token::Muted)),
-        ]));
+        for line in wrap_kept(extra, body_width) {
+            lines.push(Line::from(vec![
+                Span::raw("          "),
+                Span::styled(line, theme.dim(Token::Muted)),
+            ]));
+        }
     }
     if let Some(attachment) = &message.attachment {
-        lines.push(Line::from(vec![
-            Span::raw("          "),
-            Span::styled(format!("{} {attachment}", theme.icons.attachment), theme.style(Token::Info)),
-        ]));
+        // a long file name wraps under its own icon rather than running off the edge
+        for (index, line) in wrap(attachment, body_width.saturating_sub(2))
+            .into_iter()
+            .enumerate()
+        {
+            let mut spans = vec![Span::raw("          ")];
+            if index == 0 {
+                spans.push(Span::styled(
+                    format!("{} ", theme.icons.attachment),
+                    theme.style(Token::Info),
+                ));
+            } else {
+                spans.push(Span::raw("  "));
+            }
+            spans.push(Span::styled(line, theme.style(Token::Info)));
+            lines.push(Line::from(spans));
+        }
     }
     if let Some(path) = &message.media {
         // the picture goes under the attachment line, sized to the pane but never
@@ -658,16 +673,20 @@ fn message_lines<'a>(
                     lines.push(Line::from(spans));
                 }
             }
-            None => lines.push(Line::from(vec![
-                Span::raw("          "),
-                Span::styled(
-                    crate::media::placeholder(
-                        path.rsplit(['/', '\\']).next().unwrap_or(path),
-                        "could not be drawn, o opens it",
-                    ),
-                    theme.dim(Token::Faint),
-                ),
-            ])),
+            None => {
+                // the reason is a sentence, so it wraps instead of stopping mid word
+                // at the edge of the pane
+                let said = crate::media::placeholder(
+                    path.rsplit(['/', '\\']).next().unwrap_or(path),
+                    "could not be drawn, o opens it",
+                );
+                for line in wrap(&said, body_width) {
+                    lines.push(Line::from(vec![
+                        Span::raw("          "),
+                        Span::styled(line, theme.dim(Token::Faint)),
+                    ]));
+                }
+            }
         }
     }
     if !message.reactions.is_empty() {
@@ -1007,7 +1026,23 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
     let theme = &app.theme;
     // an overlay is as tall as its content, up to a share of the screen, so a
     // short list never opens a mostly empty box
-    let content_height = (overlay.items.len() as u16).saturating_add(4);
+    // the filter row is part of the box, so it counts towards the height
+    let takes_filter = matches!(
+        overlay.kind,
+        OverlayKind::Palette
+            | OverlayKind::Switcher
+            | OverlayKind::Keymap
+            | OverlayKind::Prompt
+            | OverlayKind::Search
+    );
+    // the box is as tall as the rows it has, plus its two borders and the filter
+    // line when it has one, so a two row list is a four row box instead of a tall
+    // frame with the rows floating at the top
+    // an empty list still needs one row, because the sentence that says why it is
+    // empty is the point of the box
+    let content_height = (overlay.filtered().len().max(1) as u16)
+        .saturating_add(2)
+        .saturating_add(u16::from(takes_filter));
     // the key list is the one overlay that is long on purpose, so it gets more of
     // the screen before it starts scrolling
     let share = if matches!(overlay.kind, OverlayKind::Keymap) { 8 } else { 6 };
@@ -1041,6 +1076,13 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
         }
         OverlayKind::Confirm => (44, content_height.max(6).min(max_height)),
     };
+    // a prompt has no rows of its own, so it keeps enough height for the line being
+    // typed and the sentence under it
+    let height = if matches!(overlay.kind, OverlayKind::Prompt) {
+        height.max(4)
+    } else {
+        height
+    };
     let width = width.min(area.width.saturating_sub(2));
     let height = height.min(area.height.saturating_sub(2));
     let rect = Rect {
@@ -1070,16 +1112,14 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
     frame.render_widget(ratatui::widgets::Clear, rect);
     frame.render_widget(block, rect);
 
-    let takes_filter = matches!(
-        overlay.kind,
-        OverlayKind::Palette | OverlayKind::Switcher | OverlayKind::Keymap | OverlayKind::Prompt
-    );
     let list_area = if takes_filter {
         let rows = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).split(inner);
-        let hint = if matches!(overlay.kind, OverlayKind::Prompt) {
-            " type your status"
-        } else {
-            " type to filter"
+        let hint = match overlay.kind {
+            OverlayKind::Prompt => " type your status",
+            // search asks the server, so the box says what is being searched rather
+            // than offering to filter what came back
+            OverlayKind::Search => " type to search this channel",
+            _ => " type to filter",
         };
         let text = if overlay.query.is_empty() {
             Span::styled(hint, theme.dim(Token::Faint))
@@ -1114,8 +1154,20 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
             if let Some(key) = &item.key {
                 spans.push(Span::styled(format!("  {key}"), theme.dim(Token::Muted)));
             }
+            // five lists keep the thing they act on in the description: a message id
+            // to jump to, a url to send, a glyph to react with. it is read by the
+            // code when the row is picked, not by anyone looking at the list
+            let hidden = matches!(
+                overlay.kind,
+                OverlayKind::Search
+                    | OverlayKind::Pins
+                    | OverlayKind::Inbox
+                    | OverlayKind::Gifs
+                    | OverlayKind::Reactions
+            );
             if let Some(description) = &item.description
                 && !description.is_empty()
+                && !hidden
             {
                 // a description is cut with an ellipsis rather than by the edge of
                 // the box, so a long url ends in three dots instead of mid word
@@ -1193,7 +1245,7 @@ fn empty_line(kind: OverlayKind) -> String {
         OverlayKind::Keymap => "no keys match".to_owned(),
         OverlayKind::Reactions => "no emoji to react with".to_owned(),
         OverlayKind::Accounts => "no accounts saved, enter adds one".to_owned(),
-        OverlayKind::Colours => "no colours to pick from".to_owned(),
+        OverlayKind::Colours => "nothing to recolour yet, pick one in theme".to_owned(),
         OverlayKind::Theme => "no colours to change".to_owned(),
         OverlayKind::Leader => "no leader keys, they come from the keymap file".to_owned(),
         OverlayKind::Choice => "nothing to pick from".to_owned(),
@@ -1218,6 +1270,20 @@ pub fn fit(text: &str, width: usize) -> String {
         used += w;
     }
     out
+}
+
+/// wrap a line that has been laid out already, leaving it alone while it fits
+///
+/// a poll option is indented on purpose, and wrapping it would eat that
+fn wrap_kept(text: &str, width: usize) -> Vec<String> {
+    let used: usize = text
+        .chars()
+        .map(|c| unicode_width::UnicodeWidthChar::width(c).unwrap_or(0))
+        .sum();
+    if used <= width {
+        return vec![text.to_owned()];
+    }
+    wrap(text, width)
 }
 
 /// wrap a paragraph to a width in cells

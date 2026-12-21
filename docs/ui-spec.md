@@ -193,9 +193,11 @@ history.
 | image viewer | `o` on an attachment | fits the pane, half-block or graphics protocol |
 | confirm | any destructive action | yes/no, destructive action highlighted `danger` |
 
-Each overlay is a full-screen dim plus a centred box: 60% width and 60% height
-for lists, 40x12 for confirms, 70% for the image viewer. `esc` closes the
-topmost overlay and nothing else.
+Each overlay is a centred box over the conversation: 60% width for lists, 56 or
+44 cells for the narrow ones, and a height that is its rows plus its borders and
+its filter line, capped at 60% of the screen so a long list scrolls instead of
+filling the frame. A two row list is a four row box, never a tall frame with the
+rows at the top. `esc` closes the topmost overlay and nothing else.
 
 ## states
 
@@ -293,7 +295,10 @@ and `ctrl+shift+c` copies, so nothing is lost.
 Every overlay is the same widget: a title, an optional filter line, rows, and a hint
 on the right of the bottom border. `enter` picks, `esc` closes exactly one, `j`/`k`
 or the arrows move, typing filters. They are drawn over the conversation, never
-instead of it, and they never reflow the frame behind them.
+instead of it, and they never reflow the frame behind them. A row that carries a
+machine value to act on, a message id to jump to, a url to send, a glyph to react
+with, keeps it in the row and does not draw it: the id is for the code, not for
+reading.
 
 | overlay | opens with | rows are | picking a row |
 | --- | --- | --- | --- |

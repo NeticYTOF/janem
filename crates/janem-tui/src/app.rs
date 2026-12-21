@@ -353,7 +353,7 @@ fn settings_items(app: &App) -> Vec<OverlayItem> {
                 path.display()
             ),
             None => format!(
-                "{} colours, nowhere to save them on this system",
+                "{} colours, no file to save them in",
                 crate::theme::Token::ALL.len()
             ),
         }),
@@ -432,7 +432,9 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
         OverlayItem {
             label: member.name.clone(),
             key: Some(member.status.clone()),
-            description: member.roles.first().cloned(),
+            // every role the member has, in one place, rather than the first one here
+            // and the rest in a row of their own
+            description: (!member.roles.is_empty()).then(|| member.roles.join(", ")),
         },
         OverlayItem {
             label: "dm".to_owned(),
@@ -442,16 +444,11 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
         OverlayItem {
             label: "mention".to_owned(),
             key: Some("enter".to_owned()),
+            // this is the text that goes in the box, so it is shown as it will appear
             description: Some(member.name.clone()),
         },
     ];
-    if !member.roles.is_empty() {
-        items.push(OverlayItem {
-            label: format!("roles: {}", member.roles.join(", ")),
-            key: None,
-            description: None,
-        });
-    }
+
     if let Some(joined) = &member.joined {
         items.push(OverlayItem {
             label: format!("joined {joined}"),
@@ -545,7 +542,7 @@ impl OverlayKind {
             Self::Accounts => "accounts",
             Self::Choice => "pick one",
             Self::Prompt => "your custom status",
-            Self::Confirm => "are you sure",
+            Self::Confirm => "delete this message?",
         }
     }
 
@@ -630,7 +627,7 @@ fn choice_items(choice: Choice) -> Vec<OverlayItem> {
     };
     match choice {
         Choice::Status => vec![
-            row("online", "around, and shown as around"),
+            row("online", "shown as available to everyone"),
             row("idle", "away from the keyboard"),
             row("dnd", "do not disturb, shown as busy"),
             row("invisible", "appear offline to everyone else"),
@@ -745,7 +742,7 @@ fn account_items(app: &App) -> Vec<OverlayItem> {
     items.push(OverlayItem {
         label: "add an account".to_owned(),
         key: None,
-        description: Some("sign in to another account in a window of its own".to_owned()),
+        description: Some("sign in to another account".to_owned()),
     });
     items
 }
@@ -774,7 +771,12 @@ impl Overlay {
     /// a prompt and the gif picker are not filtering anything: what is typed there
     /// is the thing being made, not a needle for the list
     pub fn filtered(&self) -> Vec<&OverlayItem> {
-        if self.query.is_empty() || matches!(self.kind, OverlayKind::Prompt | OverlayKind::Gifs) {
+        if self.query.is_empty()
+            || matches!(
+                self.kind,
+                OverlayKind::Prompt | OverlayKind::Gifs | OverlayKind::Search
+            )
+        {
             return self.items.iter().collect();
         }
         let needle = self.query.to_lowercase();
@@ -1707,6 +1709,8 @@ pub(crate) fn overlay_for(
             .into_iter()
             .map(|emoji| {
                 OverlayItem {
+                    // the glyph and its name, once each: the description carries the
+                    // glyph to send and is not drawn, so the row does not say it twice
                     label: format!("{} {}", emoji.glyph, emoji.name),
                     key: None,
                     description: Some(emoji.glyph.to_owned()),
@@ -1715,6 +1719,8 @@ pub(crate) fn overlay_for(
             .collect(),
         // the profile card needs the selected member, so it is built in open_overlay
         OverlayKind::Profile => Vec::new(),
+        // a gif row says what it is and how big it is: the url it came from is what
+        // the row sends, so it rides along unseen
         OverlayKind::Gifs => snapshot
             .gifs
             .iter()
@@ -1767,8 +1773,8 @@ pub(crate) fn overlay_for(
             rows
         }
         OverlayKind::Confirm => vec![
-            item("no, keep it", Some("esc"), None),
-            item("yes, delete", Some("enter"), None),
+            item("no, keep it", Some("esc"), Some("nothing happens")),
+            item("yes, delete", Some("enter"), Some("it goes for everyone")),
         ],
     };
 

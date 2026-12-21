@@ -576,14 +576,16 @@ pub fn name_of(path: &str) -> String {
         .unwrap_or_else(|| path.to_owned())
 }
 
-/// what became of a file send that came back refused
+/// what became of a send that came back refused
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
     /// the refusal was for some other command, so nothing here changed
     NotMine,
-    /// the files are under the box again, waiting for the next enter
+    /// it is back where it was sent from, waiting for the next enter
     Back,
-    /// the files were dropped, because the channel changed while the send was out
+    /// it could not go back into this box, because the channel changed or the box has
+    /// something else in it now: the words are kept as a draft there, and files are
+    /// dropped rather than put under a box they were never sent from
     Gone,
 }
 
@@ -1302,6 +1304,9 @@ pub struct App {
     /// it was sent to, so a refusal puts them back under the box instead of making them
     /// be picked again, and never into a different channel's box
     pub sending_files: Option<(String, String, Vec<String>)>,
+    /// the words a send is carrying, with its nonce and channel, for the same reason:
+    /// a refusal that eats what was typed is worse than the refusal
+    pub sending_text: Option<(String, String, String)>,
     /// which messages were on screen in the last frame, in reading order, so their
     /// pictures can be asked for without waiting for the cursor to reach them
     pub visible_messages: std::cell::RefCell<Vec<usize>>,
@@ -1400,6 +1405,7 @@ impl App {
     read_marks_path: None,
     pending_files: Vec::new(),
     sending_files: None,
+    sending_text: None,
     files_at: std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")),
     visible_messages: std::cell::RefCell::new(Vec::new()),
     message_rows: std::cell::RefCell::new(Vec::new()),
@@ -2016,6 +2022,51 @@ impl App {
         self.focus = Pane::Messages;
         self.editing = true;
         Refusal::Back
+    }
+
+    /// put a refused message's words back in the box, and say what became of them
+    ///
+    /// the words go back only into the channel they were written for and only into an
+    /// empty box. otherwise they are kept as that channel's draft, because pushing them
+    /// in front of what is being typed now would lose the newer words instead
+    pub fn text_refused(&mut self, nonce: &str) -> Refusal {
+        let (channel, text) = match &self.sending_text {
+            Some((sent, channel, text)) if sent == nonce => (channel.clone(), text.clone()),
+            _ => return Refusal::NotMine,
+        };
+        self.sending_text = None;
+        let here = self
+            .selected_channel()
+            .map(|row| row.id == channel)
+            .unwrap_or(false);
+        if here && self.composer.trim().is_empty() {
+            self.composer = text;
+            self.composer_at = None;
+            self.focus = Pane::Messages;
+            self.editing = true;
+            return Refusal::Back;
+        }
+        let draft_free = self
+            .drafts
+            .get(&channel)
+            .map(|draft| draft.trim().is_empty())
+            .unwrap_or(true);
+        if draft_free {
+            self.drafts.insert(channel, text);
+        }
+        Refusal::Gone
+    }
+
+    /// the send landed, so its words are not waiting to be tried again
+    pub fn text_accepted(&mut self, nonce: &str) {
+        if self
+            .sending_text
+            .as_ref()
+            .map(|(sent, _, _)| sent == nonce)
+            .unwrap_or(false)
+        {
+            self.sending_text = None;
+        }
     }
 
     /// the send landed, so its files are no longer waiting to be tried again

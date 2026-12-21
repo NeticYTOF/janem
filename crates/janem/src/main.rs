@@ -341,6 +341,11 @@ fn run_tui(
                             .take()
                             .and_then(|(id, _)| id.parse::<u64>().ok())
                             .map(janem_discord::MessageId);
+                        // the words are remembered against the nonce until discord
+                        // answers, so a refusal can put them back in the box
+                        let sent = nonce.clone();
+                        app.sending_text =
+                            Some((sent.clone(), channel_id.0.to_string(), text.clone()));
                         let command = Command::SendMessage {
                             nonce,
                             channel_id,
@@ -349,7 +354,16 @@ fn run_tui(
                         };
                         match runtime_handle.block_on(sender.send(command)) {
                             Ok(()) => None,
-                            Err(err) => Some(format!("could not send: {}", err.message())),
+                            Err(err) => {
+                                let back = app.text_refused(&sent);
+                                Some(match back {
+                                    janem_tui::app::Refusal::Back => format!(
+                                        "could not send: {} - the message is back in the box",
+                                        err.message()
+                                    ),
+                                    _ => format!("could not send: {}", err.message()),
+                                })
+                            }
                         }
                     }
                     None => Some("pick a channel first".to_owned()),

@@ -74,7 +74,8 @@ impl Live {
                     // a refused file send puts its files back under the box, because the
                     // sentence on its own leaves walking the picker again as the only way
                     // to try once more
-                    let refused = app.files_refused(&nonce);
+                    let files = app.files_refused(&nonce);
+                    let words = app.text_refused(&nonce);
                     let said = match &error {
                         janem_discord::Error::RateLimit { retry_after_ms, .. } => format!(
                             "discord is holding this channel for {}s",
@@ -82,21 +83,32 @@ impl Live {
                         ),
                         other => other.message(),
                     };
-                    // what became of the files goes first, because the status line is
-                    // one line and it is the files a person is looking for, not the
-                    // reason they came back
-                    app.notice = Some(match refused {
-                        crate::app::Refusal::Back => {
-                            format!("files back under the box - {said}")
+                    // what became of the send goes first, because the status line is one
+                    // line and it is the words or the files a person is looking for, not
+                    // the reason they came back
+                    let what = match (words, files) {
+                        (crate::app::Refusal::Back, _) => {
+                            Some("message back in the box".to_owned())
                         }
-                        crate::app::Refusal::Gone => {
-                            format!("files dropped, the channel changed - {said}")
+                        (_, crate::app::Refusal::Back) => {
+                            Some("files back under the box".to_owned())
                         }
-                        crate::app::Refusal::NotMine => said,
+                        (crate::app::Refusal::Gone, _) => {
+                            Some("message saved as a draft there".to_owned())
+                        }
+                        (_, crate::app::Refusal::Gone) => {
+                            Some("files dropped, the channel changed".to_owned())
+                        }
+                        _ => None,
+                    };
+                    app.notice = Some(match what {
+                        Some(what) => format!("{what} - {said}"),
+                        None => said,
                     });
                 }
                 janem_discord::ClientEvent::CommandOk { nonce, .. } => {
                     app.files_accepted(&nonce);
+                    app.text_accepted(&nonce);
                 }
                 janem_discord::ClientEvent::Error(error) => {
                     app.notice = Some(error.message());
@@ -3494,6 +3506,49 @@ mod tests {
         app.files_accepted("nonce-4");
         assert!(app.sending_files.is_none());
         assert!(app.pending_files.is_empty(), "a send that landed is not put back");
+    }
+
+    #[test]
+    fn a_refused_message_puts_the_words_back() {
+        let mut app = main_app();
+        let channel = app.selected_channel().expect("a channel").id.clone();
+        app.sending_text = Some(("local-1".to_owned(), channel.clone(), "hello there".to_owned()));
+
+        // a refusal for another command leaves the box alone
+        assert_eq!(app.text_refused("local-2"), crate::app::Refusal::NotMine);
+        assert!(app.composer.is_empty());
+        assert!(app.sending_text.is_some(), "the send is still out");
+
+        // its own refusal puts the words back, and the box with them, so the next enter
+        // is the retry
+        assert_eq!(app.text_refused("local-1"), crate::app::Refusal::Back);
+        assert_eq!(app.composer, "hello there");
+        assert!(app.editing, "the box takes the cursor");
+        assert!(app.sending_text.is_none());
+
+        // words typed since are not pushed aside: the refused message is kept as that
+        // channel's draft instead
+        app.composer.clear();
+        app.editing = false;
+        app.sending_text = Some(("local-3".to_owned(), channel.clone(), "the lost words".to_owned()));
+        app.composer = "something newer".to_owned();
+        assert_eq!(app.text_refused("local-3"), crate::app::Refusal::Gone);
+        assert_eq!(app.composer, "something newer", "the newer words stay");
+        assert_eq!(app.drafts.get(&channel).map(String::as_str), Some("the lost words"));
+
+        // and a refusal that arrives after the channel changed is kept there too
+        app.drafts.clear();
+        app.composer.clear();
+        app.sending_text = Some(("local-4".to_owned(), "somewhere else".to_owned(), "elsewhere".to_owned()));
+        assert_eq!(app.text_refused("local-4"), crate::app::Refusal::Gone);
+        assert!(app.composer.is_empty());
+        assert_eq!(app.drafts.get("somewhere else").map(String::as_str), Some("elsewhere"));
+
+        // an answer that landed leaves nothing waiting
+        app.sending_text = Some(("local-5".to_owned(), channel, "sent".to_owned()));
+        app.text_accepted("local-5");
+        assert!(app.sending_text.is_none());
+        assert!(app.composer.is_empty(), "a send that landed is not put back");
     }
 
     #[test]

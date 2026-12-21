@@ -140,7 +140,12 @@ fn draw_main(frame: &mut Frame, app: &App, area: Rect) {
     let status = rows[1];
 
     let rail_width = if main.width >= 100 { 18 } else { 3 };
-    let channel_width = if main.width >= 60 { 22 } else { 0 };
+    // the channel list keeps the width it was dragged to, within reason
+    let channel_width = if main.width >= 60 {
+        app.channel_width.get().clamp(12, 40).min(main.width / 2)
+    } else {
+        0
+    };
     let member_width = if main.width >= 110 { 24 } else { 0 };
 
     let columns = Layout::horizontal([

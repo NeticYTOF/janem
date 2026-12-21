@@ -727,6 +727,10 @@ pub struct App {
     /// where and when the last left click landed, so a second one close in time and
     /// place counts as a double click
     pub last_click: std::cell::RefCell<Option<(std::time::Instant, u16, u16)>>,
+    /// how wide the channel list is, which a drag on its edge can change
+    pub channel_width: std::cell::Cell<u16>,
+    /// true while that edge is being dragged
+    pub dragging: std::cell::Cell<bool>,
 }
 
 impl App {
@@ -779,6 +783,8 @@ impl App {
     preview: None,
     message_rows: std::cell::RefCell::new(Vec::new()),
     last_click: std::cell::RefCell::new(None),
+    channel_width: std::cell::Cell::new(22),
+    dragging: std::cell::Cell::new(false),
         }
     }
 

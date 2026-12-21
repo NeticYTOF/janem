@@ -1084,7 +1084,19 @@ fn pick_prompt(app: &mut App, text: &str) -> Action {
 /// rather than guessing at a message.
 pub fn handle_mouse(app: &mut App, mouse: MouseEvent) -> Action {
     let under = app.pane_at(mouse.column, mouse.row);
+    let regions = app.regions.get();
     match mouse.kind {
+        // a drag that started on the channel list's right edge widens or narrows it,
+        // and the width stays where it was let go
+        MouseEventKind::Drag(MouseButton::Left) if app.dragging.get() => {
+            let wanted = mouse.column.saturating_sub(regions.channels.x);
+            app.channel_width.set(wanted.clamp(12, 40));
+            Action::None
+        }
+        MouseEventKind::Up(MouseButton::Left) if app.dragging.get() => {
+            app.dragging.set(false);
+            Action::None
+        }
         MouseEventKind::ScrollDown => {
             if let Some(pane) = under {
                 app.focus = pane;
@@ -1124,6 +1136,16 @@ pub fn handle_mouse(app: &mut App, mouse: MouseEvent) -> Action {
             Action::None
         }
         MouseEventKind::Down(MouseButton::Left) => {
+            // the edge itself belongs to no pane, so it is checked first: one column
+            // inside the channel list's right border
+            if regions.channels.width > 0
+                && mouse.column + 1 == regions.channels.x + regions.channels.width
+                && mouse.row >= regions.channels.y
+                && mouse.row < regions.channels.y + regions.channels.height
+            {
+                app.dragging.set(true);
+                return Action::None;
+            }
             let Some(pane) = under else {
                 return Action::None;
             };
@@ -2532,6 +2554,63 @@ mod tests {
             app.overlay.as_ref().map(|overlay| overlay.kind),
             Some(OverlayKind::Actions)
         ));
+    }
+
+
+    #[test]
+    fn dragging_the_channel_edge_widens_the_list() {
+        let mut app = main_app();
+        let _ = crate::dump_frame(&app, 140, 40);
+        let regions = app.regions.get();
+        let edge = regions.channels.x + regions.channels.width - 1;
+
+        // pressing on the edge starts a drag instead of selecting a channel
+        let down = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: edge,
+            row: regions.channels.y + 2,
+            modifiers: KeyModifiers::NONE,
+        };
+        assert_eq!(handle_mouse(&mut app, down), Action::None);
+        assert!(app.dragging.get(), "the edge is being dragged");
+
+        // dragging right widens the list, and the width sticks
+        let drag = MouseEvent {
+            kind: MouseEventKind::Drag(MouseButton::Left),
+            column: regions.channels.x + 30,
+            row: regions.channels.y + 2,
+            modifiers: KeyModifiers::NONE,
+        };
+        handle_mouse(&mut app, drag);
+        assert_eq!(app.channel_width.get(), 30);
+
+        let up = MouseEvent {
+            kind: MouseEventKind::Up(MouseButton::Left),
+            column: regions.channels.x + 30,
+            row: regions.channels.y + 2,
+            modifiers: KeyModifiers::NONE,
+        };
+        handle_mouse(&mut app, up);
+        assert!(!app.dragging.get());
+
+        // and the next frame is drawn at the new width
+        let _ = crate::dump_frame(&app, 140, 40);
+        assert_eq!(app.regions.get().channels.width, 30);
+    }
+
+    #[test]
+    fn dragging_far_past_the_edge_keeps_the_list_sane() {
+        let mut app = main_app();
+        let _ = crate::dump_frame(&app, 140, 40);
+        app.dragging.set(true);
+        let drag = MouseEvent {
+            kind: MouseEventKind::Drag(MouseButton::Left),
+            column: 120,
+            row: 4,
+            modifiers: KeyModifiers::NONE,
+        };
+        handle_mouse(&mut app, drag);
+        assert_eq!(app.channel_width.get(), 40, "a list cannot eat the conversation");
     }
 
     #[test]

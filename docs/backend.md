@@ -196,9 +196,18 @@ someone else, the transition the server names, and the seal and open around each
 opus frame. sealing before the exchange has finished is refused in words rather than
 sending plain sound into an encrypted call.
 
-the same module keeps the stream to person map that the server's client list gives,
-which is what per person volume, per person mute and a speaking ring driven by
-arriving sound all need. what is not wired yet is the socket side: the voice socket
-does not yet feed the client list, the proposals, the welcome, the commit or the
-transition into this module, so an encrypted call is refused rather than carried.
-that is the next commit.
+the same module keeps the stream to person map, which is what per person volume, per
+person mute and a speaking ring driven by arriving sound all need.
+
+the socket answers the exchange. identify now carries the highest dave version this
+client speaks, and when the session description names a version a session is made for
+the call. every encryption frame the server sends is read into one step and answered
+in one place: the server's external sender is taken and our key package goes out, the
+proposals come back as a commit and a welcome, a commit or a welcome is taken and
+answered with ready or invalid, a new epoch starts the group over, and a protocol
+change is prepared and answered with ready.
+
+what is still not wired: the sound itself. the sender and the receiver still seal and
+open with the call's shared key rather than the group key, so an encrypted call
+completes the exchange and then carries nothing. that is the next commit, and it is
+the last one before an encrypted call can actually be heard.

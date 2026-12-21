@@ -29,6 +29,9 @@ pub struct Client {
 pub struct Dave {
     session: DaveSession,
     users: HashMap<u32, u64>,
+    user_id: u64,
+    channel_id: u64,
+    protocol_version: u16,
 }
 
 impl Dave {
@@ -39,7 +42,20 @@ impl Dave {
         })?;
         let session = DaveSession::new(version, user_id, channel_id, None)
             .map_err(|e| Error::Protocol(format!("voice: dave would not start: {e}")))?;
-        Ok(Self { session, users: HashMap::new() })
+        Ok(Self { session, users: HashMap::new(), user_id, channel_id, protocol_version })
+    }
+
+    /// throw the group away and start again, which is what the server asks for when it
+    /// announces a new epoch. the keys stay until the next transition.
+    pub fn reinit(&mut self) -> Result<(), Error> {
+        let version = NonZeroU16::new(self.protocol_version).ok_or_else(|| {
+            Error::Protocol("voice: dave version zero is not a version".into())
+        })?;
+        self.session
+            .reinit(version, self.user_id, self.channel_id, None)
+            .map_err(|e| Error::Protocol(format!("voice: dave would not start over: {e}")))?;
+        self.users.clear();
+        Ok(())
     }
 
     /// the server's external sender package. it has to arrive before a key package is
@@ -161,6 +177,112 @@ impl Dave {
     }
 }
 
+/// what the voice socket says about encryption, read off the wire into one place, so
+/// the socket loop reads as a list of answers rather than a pile of json
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Op {
+    /// the server's external sender package
+    ExternalSender(Vec<u8>),
+    /// proposals to append or revoke, with the operation the server named
+    Proposals { operation: u8, proposals: Vec<u8> },
+    /// a commit someone made, and the transition it belongs to
+    Commit { transition_id: u16, commit: Vec<u8> },
+    /// the welcome that adds us to the group, and the transition it belongs to
+    Welcome { transition_id: u16, welcome: Vec<u8> },
+    /// the server starting a new epoch, which means a new key package
+    PrepareEpoch { epoch: u64, protocol_version: u16 },
+    /// the server moving to a new protocol version
+    PrepareTransition { transition_id: u16, protocol_version: u16 },
+    /// the server saying the new keys are live
+    ExecuteTransition { transition_id: u16 },
+}
+
+/// the opcodes the voice socket uses for encryption
+pub mod op {
+    pub const PREPARE_TRANSITION: u64 = 21;
+    pub const EXECUTE_TRANSITION: u64 = 22;
+    pub const READY_FOR_TRANSITION: u64 = 23;
+    pub const PREPARE_EPOCH: u64 = 24;
+    pub const EXTERNAL_SENDER: u64 = 25;
+    pub const KEY_PACKAGE: u64 = 26;
+    pub const PROPOSALS: u64 = 27;
+    pub const COMMIT_WELCOME: u64 = 28;
+    pub const ANNOUNCE_COMMIT: u64 = 29;
+    pub const WELCOME: u64 = 30;
+    pub const INVALID_COMMIT_WELCOME: u64 = 31;
+}
+
+fn bytes(data: &serde_json::Value, field: &str) -> Option<Vec<u8>> {
+    use base64::Engine;
+    let text = data.get(field)?.as_str()?;
+    base64::engine::general_purpose::STANDARD.decode(text).ok()
+}
+
+fn number(data: &serde_json::Value, field: &str) -> Option<u64> {
+    data.get(field)?.as_u64()
+}
+
+/// read one frame from the voice socket into an encryption step, or nothing when the
+/// frame is not about encryption at all
+pub fn parse_op(body: &serde_json::Value) -> Option<Op> {
+    let opcode = body.get("op").and_then(serde_json::Value::as_u64)?;
+    let data = body.get("d")?;
+    match opcode {
+        op::EXTERNAL_SENDER => Some(Op::ExternalSender(bytes(data, "external_sender")?)),
+        op::PROPOSALS => Some(Op::Proposals {
+            operation: number(data, "op_type")? as u8,
+            proposals: bytes(data, "proposals")?,
+        }),
+        op::ANNOUNCE_COMMIT => Some(Op::Commit {
+            transition_id: number(data, "transition_id")? as u16,
+            commit: bytes(data, "commit")?,
+        }),
+        op::WELCOME => Some(Op::Welcome {
+            transition_id: number(data, "transition_id")? as u16,
+            welcome: bytes(data, "welcome")?,
+        }),
+        op::PREPARE_EPOCH => Some(Op::PrepareEpoch {
+            epoch: number(data, "epoch")?,
+            protocol_version: number(data, "protocol_version")? as u16,
+        }),
+        op::PREPARE_TRANSITION => Some(Op::PrepareTransition {
+            transition_id: number(data, "transition_id")? as u16,
+            protocol_version: number(data, "protocol_version")? as u16,
+        }),
+        op::EXECUTE_TRANSITION => Some(Op::ExecuteTransition {
+            transition_id: number(data, "transition_id")? as u16,
+        }),
+        _ => None,
+    }
+}
+
+/// the messages a client sends back, in the shape the voice socket wants them
+pub fn key_package_message(package: &[u8]) -> serde_json::Value {
+    use base64::Engine;
+    serde_json::json!({
+        "op": op::KEY_PACKAGE,
+        "d": { "key_package": base64::engine::general_purpose::STANDARD.encode(package) },
+    })
+}
+
+pub fn commit_welcome_message(commit: &[u8], welcome: Option<&[u8]>) -> serde_json::Value {
+    use base64::Engine;
+    let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+    let mut data = serde_json::json!({ "commit": encode(commit) });
+    if let Some(welcome) = welcome {
+        data["welcome"] = serde_json::Value::String(encode(welcome));
+    }
+    serde_json::json!({ "op": op::COMMIT_WELCOME, "d": data })
+}
+
+pub fn ready_message(transition_id: u16) -> serde_json::Value {
+    serde_json::json!({ "op": op::READY_FOR_TRANSITION, "d": { "transition_id": transition_id } })
+}
+
+pub fn invalid_message(transition_id: u16) -> serde_json::Value {
+    serde_json::json!({ "op": op::INVALID_COMMIT_WELCOME, "d": { "transition_id": transition_id } })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,6 +320,48 @@ mod tests {
         dave.remove_client(7);
         assert_eq!(dave.user_for(1001), None);
         assert_eq!(dave.known(), 1);
+    }
+
+
+    #[test]
+    fn an_external_sender_frame_is_read_off_the_wire() {
+        use base64::Engine;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(b"the server key");
+        let body = serde_json::json!({ "op": 25, "d": { "external_sender": encoded } });
+        assert_eq!(parse_op(&body), Some(Op::ExternalSender(b"the server key".to_vec())));
+    }
+
+    #[test]
+    fn a_commit_frame_carries_its_transition_and_its_bytes() {
+        use base64::Engine;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(b"commit");
+        let body = serde_json::json!({ "op": 29, "d": { "transition_id": 3, "commit": encoded } });
+        assert_eq!(parse_op(&body), Some(Op::Commit { transition_id: 3, commit: b"commit".to_vec() }));
+    }
+
+    #[test]
+    fn a_frame_about_something_else_is_not_an_encryption_step() {
+        let body = serde_json::json!({ "op": 5, "d": { "speaking": 1 } });
+        assert_eq!(parse_op(&body), None);
+    }
+
+    #[test]
+    fn a_key_package_message_names_its_opcode_and_encodes_its_bytes() {
+        use base64::Engine;
+        let message = key_package_message(b"package");
+        assert_eq!(message["op"], 26);
+        let encoded = message["d"]["key_package"].as_str().expect("a string");
+        assert_eq!(
+            base64::engine::general_purpose::STANDARD.decode(encoded).unwrap(),
+            b"package".to_vec()
+        );
+    }
+
+    #[test]
+    fn a_ready_message_names_the_transition() {
+        let message = ready_message(7);
+        assert_eq!(message["op"], 23);
+        assert_eq!(message["d"]["transition_id"], 7);
     }
 
     #[test]

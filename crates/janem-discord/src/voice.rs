@@ -14,6 +14,11 @@ use serde_json::{json, Value};
 pub mod packet;
 #[cfg(feature = "audio")]
 pub mod audio;
+/// the shared encryption group of a call, or nothing in a build without dave
+#[cfg(feature = "dave")]
+pub type DaveSlot = std::sync::Arc<tokio::sync::Mutex<dave::Dave>>;
+#[cfg(not(feature = "dave"))]
+pub type DaveSlot = ();
 #[cfg(feature = "dave")]
 pub mod dave;
 #[cfg(feature = "audio")]
@@ -129,6 +134,9 @@ pub fn identify(server_id: &str, user_id: &str, session_id: &str, token: &str) -
             "session_id": session_id,
             "token": token,
             "video": false,
+            // the highest dave version this client speaks, so the server knows what it
+            // can be handed in a call
+            "max_dave_protocol_version": 1,
         }
     })
 }
@@ -393,8 +401,27 @@ pub async fn connect(
     // the socket keeps a task of its own from here. heartbeats go out on the
     // interval the hello gave, and anything the call wants to say, the speaking flag
     // above all, goes through this channel instead of a second connection
+    // encryption, when the server asked for it. a build without the dave feature keeps
+    // the call and says it cannot carry encrypted sound instead of pretending.
+    #[cfg(feature = "dave")]
+    let dave = if session.dave_version > 0 {
+        let user: u64 = user_id.parse().unwrap_or(0);
+        let channel: u64 = ticket.guild_id.parse().unwrap_or(0);
+        match crate::voice::dave::Dave::new(session.dave_version, user, channel) {
+            Ok(dave_session) => Some(std::sync::Arc::new(tokio::sync::Mutex::new(dave_session))),
+            Err(error) => {
+                let _ = signals.send(VoiceState::Closed(error.message().to_owned())).await;
+                None
+            }
+        }
+    } else {
+        None
+    };
+    #[cfg(not(feature = "dave"))]
+    let dave: Option<DaveSlot> = None;
+
     let (control, control_rx) = tokio::sync::mpsc::unbounded_channel();
-    tokio::spawn(control_loop(write, read, interval, control_rx));
+    tokio::spawn(control_loop(write, read, interval, control_rx, dave.clone()));
 
     // the socket, the address and the key stay with the caller now. this is the
     // handle a sender needs, and dropping it would mean opening the whole handshake
@@ -408,6 +435,8 @@ pub async fn connect(
         sequencer: packet::Sequencer::new(),
         heartbeat: std::time::Duration::from_millis(interval),
         control,
+        #[cfg(feature = "dave")]
+        dave,
     })
 }
 
@@ -428,6 +457,9 @@ pub struct VoiceConnection {
     pub heartbeat: std::time::Duration,
     /// everything else the socket has to be told, sent to the task that owns it
     control: tokio::sync::mpsc::UnboundedSender<Value>,
+    /// the group the call is encrypted with, when the server wanted one
+    #[cfg(feature = "dave")]
+    pub dave: Option<DaveSlot>,
 }
 
 impl VoiceConnection {
@@ -515,6 +547,7 @@ async fn control_loop<W, R>(
     mut read: R,
     interval_ms: u64,
     mut control: tokio::sync::mpsc::UnboundedReceiver<Value>,
+    dave: Option<DaveSlot>,
 ) where
     W: futures_util::Sink<tokio_tungstenite::tungstenite::Message> + Unpin,
     R: futures_util::Stream<
@@ -546,12 +579,83 @@ async fn control_loop<W, R>(
             }
             frame = read.next() => {
                 match frame {
+                    Some(Ok(Message::Text(text))) => {
+                        // every encryption step the server asks for is answered here,
+                        // so the socket has one place that knows the protocol
+                        #[cfg(feature = "dave")]
+                        if let Some(group) = &dave
+                            && let Some(reply) = dave_step(group, text.as_str()).await
+                            && write.send(Message::Text(reply.to_string().into())).await.is_err()
+                        {
+                            return;
+                        }
+                        #[cfg(not(feature = "dave"))]
+                        let _ = (&dave, &text);
+                    }
                     Some(Ok(Message::Close(_))) | None => return,
                     Some(Err(_)) => return,
                     _ => {}
                 }
             }
         }
+    }
+}
+
+
+/// one encryption step, answered with the message the server expects back, or nothing
+/// when the step needs no reply. a build without dave never gets here.
+#[cfg(feature = "dave")]
+async fn dave_step(group: &DaveSlot, text: &str) -> Option<Value> {
+    use crate::voice::dave::{self, Op};
+
+    let body: Value = serde_json::from_str(text).ok()?;
+    let step = dave::parse_op(&body)?;
+    let mut dave = group.lock().await;
+    match step {
+        // the server's package, then our key package: the order matters, because a key
+        // package is signed against the server's key
+        Op::ExternalSender(package) => {
+            dave.external_sender(&package).ok()?;
+            let package = dave.key_package().ok()?;
+            Some(dave::key_package_message(&package))
+        }
+        Op::Proposals { operation, proposals } => match dave.proposals(operation, &proposals) {
+            Ok(Some((commit, welcome))) => {
+                Some(dave::commit_welcome_message(&commit, welcome.as_deref()))
+            }
+            _ => None,
+        },
+        Op::Commit { transition_id, commit } => Some(if dave.commit(&commit).unwrap_or(false) {
+            dave::ready_message(transition_id)
+        } else {
+            dave::invalid_message(transition_id)
+        }),
+        Op::Welcome { transition_id, welcome } => {
+            Some(if dave.welcome(&welcome).is_ok() {
+                dave::ready_message(transition_id)
+            } else {
+                dave::invalid_message(transition_id)
+            })
+        }
+        // a new epoch means the old group is gone and a new key package has to go out
+        Op::PrepareEpoch { epoch, .. } => {
+            if epoch == 1 {
+                dave.reinit().ok()?;
+            }
+            None
+        }
+        Op::PrepareTransition { transition_id, protocol_version } => {
+            if protocol_version == 0 {
+                // a downgrade to plain sound: nothing to prepare, just say we are ready
+                Some(dave::ready_message(transition_id))
+            } else {
+                dave.prepare_transition(transition_id, protocol_version).ok()?;
+                Some(dave::ready_message(transition_id))
+            }
+        }
+        // the server saying the new keys are live. the sender and the receiver read the
+        // group themselves, so there is nothing to answer here
+        Op::ExecuteTransition { .. } => None,
     }
 }
 
@@ -604,6 +708,8 @@ mod tests {
             sequencer: packet::Sequencer::new(),
             heartbeat: std::time::Duration::from_secs(30),
             control,
+            #[cfg(feature = "dave")]
+            dave: None,
         };
 
         let frame = b"an opus frame would be here".to_vec();

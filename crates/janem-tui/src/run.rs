@@ -71,7 +71,9 @@ impl Live {
                     app.snapshot.search_results = messages
                         .iter()
                         .map(|message| {
-                            let body = message.content.replace('\n', " ");
+                            // the words, not the markers: a list row is one line on a
+                            // narrow overlay, the same as an inbox row
+                            let body = crate::markdown::plain(&message.content);
                             let line = if body.chars().count() > 60 {
                                 body.chars().take(59).collect::<String>() + "..."
                             } else {
@@ -282,7 +284,9 @@ impl Live {
                     app.snapshot.pins = messages
                         .iter()
                         .map(|message| {
-                            let body = message.content.replace('\n', " ");
+                            // the words, not the markers: a list row is one line on a
+                            // narrow overlay, the same as an inbox row
+                            let body = crate::markdown::plain(&message.content);
                             let line = if body.chars().count() > 60 {
                                 body.chars().take(59).collect::<String>() + "..."
                             } else {

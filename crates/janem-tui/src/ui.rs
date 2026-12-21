@@ -618,10 +618,15 @@ fn draw_channels(frame: &mut Frame, app: &App, area: Rect) {
 }
 
 fn draw_conversation(frame: &mut Frame, app: &App, area: Rect) {
+    // on a cramped screen the channel list takes half the width and the people in the
+    // call are squeezed into it, so the call gets a line of its own above the box:
+    // which call, who is in it, and how to get out
+    let call_strip = area.width < 40 && app.voice.is_some();
     let rows = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(3),
         Constraint::Length(1),
+        Constraint::Length(if call_strip { 1 } else { 0 }),
         Constraint::Length(composer_height(app, area.width)),
     ])
     .split(area);
@@ -629,8 +634,54 @@ fn draw_conversation(frame: &mut Frame, app: &App, area: Rect) {
     draw_header(frame, app, rows[0]);
     draw_messages(frame, app, rows[1]);
     draw_typing(frame, app, rows[2]);
-    draw_composer(frame, app, rows[3]);
+    if call_strip {
+        draw_call_strip(frame, app, rows[3]);
+    }
+    draw_composer(frame, app, rows[4]);
     draw_autocomplete(frame, app, rows[1]);
+}
+
+/// the one line a narrow screen gets about the call it is sitting in
+///
+/// the channel list holds this on a wide screen, and it is the only place the keys
+/// for leaving a call are written down, so a narrow screen needs its own copy
+fn draw_call_strip(frame: &mut Frame, app: &App, area: Rect) {
+    let theme = &app.theme;
+    let name = app
+        .voice
+        .as_ref()
+        .and_then(|id| app.snapshot.channels.iter().find(|channel| &channel.id == id))
+        .map(|channel| channel.name.clone())
+        .unwrap_or_else(|| "call".to_owned());
+    // the way out comes straight after the name, because a line this short can end up
+    // clipped and the thing it can least afford to lose is how to leave
+    let head = format!(" {}{name} ", theme.icons.voice_channel);
+    let keys = "m mute  v leave";
+    let mut spans = vec![
+        Span::styled(head.clone(), theme.style(Token::Ok)),
+        Span::styled(keys.to_owned(), theme.dim(Token::Muted)),
+    ];
+    let mut used = head.chars().count() + keys.chars().count();
+    let mut extras: Vec<(&str, Style)> = Vec::new();
+    if app.mic_open {
+        extras.push(("  mic open", theme.style(Token::Ok)));
+    }
+    if app.sharing {
+        extras.push(("  sharing", theme.dim(Token::Info)));
+    }
+    if app.camera {
+        extras.push(("  camera on", theme.dim(Token::Info)));
+    }
+    for (text, style) in extras {
+        if used + text.chars().count() <= area.width as usize {
+            used += text.chars().count();
+            spans.push(Span::styled(text, style));
+        }
+    }
+    frame.render_widget(
+        Paragraph::new(Line::from(spans)).style(Style::default().bg(theme.color(Token::SurfaceAlt))),
+        area,
+    );
 }
 
 fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
@@ -1866,6 +1917,23 @@ mod tests {
         on.camera = true;
         let frame = crate::dump_frame(&on, 100, 30);
         assert!(frame.contains("camera on"), "{frame}");
+    }
+
+    #[test]
+    fn a_narrow_screen_still_shows_the_call_it_is_in() {
+        let mut app = main_app();
+        app.voice = Some("c6".to_owned());
+        app.voice_members =
+            vec![crate::app::VoiceRow::new("1".into(), "aarav".into(), false, false)];
+        let narrow = crate::dump_frame(&app, 60, 24);
+        assert!(narrow.contains("lounge"), "{narrow}");
+        assert!(narrow.contains("mic open"), "{narrow}");
+        assert!(narrow.contains("m mute"), "{narrow}");
+        assert!(narrow.contains("v leave"), "{narrow}");
+
+        // a wide screen has the channel list to say this, so it is not said twice
+        let wide = crate::dump_frame(&app, 120, 30);
+        assert!(!wide.contains("m mute  v leave"), "{wide}");
     }
 
     #[test]

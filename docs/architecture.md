@@ -86,6 +86,29 @@ The auth module owns that flow and the storage. The rest of the backend only eve
 sees `Option<Token>`, so a test can run the whole backend with a fixture token
 and never open a window.
 
+## the interface's files, one job each
+
+`crates/janem-tui/src` is the whole screen side. Nothing here talks to discord; it
+draws a snapshot and answers keys with an `Action` the binary carries out.
+
+| file | what it owns |
+| --- | --- |
+| `app.rs` | the state the screen is made of: `App`, `Snapshot`, the overlay kinds and the rows each one lists, the composer's cursor, drafts per channel, the selection in every pane. No drawing. |
+| `ui.rs` | every frame: the panes, the message rows, the composer, the overlays, the post grid, the picture rows. Reads `App`, never changes it. |
+| `run.rs` | keys to `Action`, and the state changes a key makes before the action goes out: what `esc` closes, what `enter` picks, what a click on a row means. The key sweep test lives here. |
+| `keymap.rs` | the bindings, their labels, their groups, and reading them from `keymap.toml`. A binding that exists is a binding the help list and the palette both show. |
+| `markdown.rs` | a message body into styled lines: bold, italic, strike, code, quotes, bullets, headings, links, and fenced blocks handed to `syntax.rs`. |
+| `syntax.rs` | colour inside a fenced block, by the language the fence names. A tokeniser, not a parser; an unknown language stays plain. |
+| `media.rs` | fetching nothing, decoding everything: an image file into half blocks that fit a cell box, and the placeholder that says why one could not be drawn. |
+| `emoji.rs` | the unicode table with shortcodes and meanings, which the composer completes from and the reaction picker lists. |
+| `icons.rs` | every glyph the interface draws, in one place, so a font change is one struct. |
+| `theme.rs` | the colour tokens, the default palette, and reading and writing a theme file. |
+| `adapter.rs` | the backend's cache into a `Snapshot`: rows, formatted for the width they will be drawn at. |
+| `notify.rs` | desktop notifications, so a mention reaches a person who is not looking. |
+
+The rule that keeps these honest: `ui.rs` cannot change state, `run.rs` cannot draw,
+and anything either of them needs from discord is an `Action` for the binary.
+
 ## where state lives
 
 | state | owner | lifetime |

@@ -368,6 +368,19 @@ fn extras(message: &Message) -> Vec<String> {
             poll.question.text.as_str()
         };
         push(format!("poll: {question}"));
+        // how many votes there are in all, so each answer can show its share rather
+        // than only its count
+        let total: f64 = poll
+            .results
+            .as_ref()
+            .map(|results| {
+                results
+                    .answer_counts
+                    .iter()
+                    .map(|count| count.count as f64)
+                    .sum()
+            })
+            .unwrap_or(0.0);
         // the answers are numbered, because a number is what votes for one
         for (index, answer) in poll.answers.iter().enumerate() {
             let text = if answer.poll_media.text.is_empty() {
@@ -382,10 +395,18 @@ fn extras(message: &Message) -> Vec<String> {
                     .find(|count| count.id == answer.answer_id)
             });
             match count {
-                Some(count) if count.me_voted => {
-                    push(format!("  {}. {text}  {} - your vote", index + 1, count.count))
-                }
-                Some(count) => push(format!("  {}. {text}  {}", index + 1, count.count)),
+                Some(count) if count.me_voted => push(format!(
+                    "  {}. {text}  {}  {} - your vote",
+                    index + 1,
+                    count.count,
+                    poll_bar(count.count as f64, total)
+                )),
+                Some(count) => push(format!(
+                    "  {}. {text}  {}  {}",
+                    index + 1,
+                    count.count,
+                    poll_bar(count.count as f64, total)
+                )),
                 None => push(format!("  {}. {text}", index + 1)),
             }
         }
@@ -395,6 +416,21 @@ fn extras(message: &Message) -> Vec<String> {
     }
 
     lines
+}
+
+/// a small bar and a share, so a poll answer reads as a result and not only a count
+fn poll_bar(count: f64, total: f64) -> String {
+    if total <= 0.0 {
+        return String::new();
+    }
+    let share = (count / total).clamp(0.0, 1.0);
+    let filled = (share * 8.0).round() as usize;
+    let mut out = String::new();
+    for cell in 0..8 {
+        out.push(if cell < filled { '\u{2588}' } else { '\u{2591}' });
+    }
+    out.push_str(&format!(" {:>3}%", (share * 100.0).round() as i64));
+    out
 }
 
 /// one string on one line, cut with an ellipsis at `max`
@@ -470,8 +506,22 @@ mod extras_tests {
         let row = message_row(&message, None);
         assert!(row.extras.iter().any(|line| line.contains("sticker: catjam")), "{:?}", row.extras);
         assert!(row.extras.iter().any(|line| line.contains("poll: ship it?")), "{:?}", row.extras);
-        assert!(row.extras.iter().any(|line| line.as_str() == "  1. yes  3"), "{:?}", row.extras);
-        assert!(row.extras.iter().any(|line| line.as_str() == "  2. no  1"), "{:?}", row.extras);
+        // each answer carries its share as a bar and a percentage, so a poll reads as
+        // a result rather than a pair of counts
+        assert!(
+            row.extras
+                .iter()
+                .any(|line| line.as_str() == "  1. yes  3  \u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2591}\u{2591}  75%"),
+            "{:?}",
+            row.extras
+        );
+        assert!(
+            row.extras
+                .iter()
+                .any(|line| line.as_str() == "  2. no  1  \u{2588}\u{2588}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}  25%"),
+            "{:?}",
+            row.extras
+        );
         assert!(
             row.extras.iter().any(|line| line.as_str() == "  press 1-2 to vote"),
             "the answers say how to vote: {:?}",

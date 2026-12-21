@@ -938,14 +938,34 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
             Action::None
         }
         Binding::MoveDown => {
+            let was = focused_index(app);
             app.move_selection(1);
-            selected_channel_action(app)
+            let action = selected_channel_action(app);
+            if action == Action::None && focused_index(app) == was {
+                app.notice = Some(match app.focus {
+                    Pane::Messages => "that is the newest message here".to_owned(),
+                    _ => "that is the bottom of the list".to_owned(),
+                });
+            }
+            action
         }
         Binding::MoveUp => {
             let older = load_older(app);
+            let was = focused_index(app);
             app.move_selection(-1);
             match older {
-                Action::None => selected_channel_action(app),
+                Action::None => {
+                    let action = selected_channel_action(app);
+                    // a key that could not move says where the end is, rather than
+                    // looking like it was never pressed
+                    if action == Action::None && focused_index(app) == was {
+                        app.notice = Some(match app.focus {
+                            Pane::Messages => "that is the top of the loaded history".to_owned(),
+                            _ => "that is the top of the list".to_owned(),
+                        });
+                    }
+                    action
+                }
                 action => action,
             }
         }
@@ -1817,6 +1837,16 @@ fn search_action(app: &App) -> Action {
     Action::Search { channel, query: query.to_owned() }
 }
 
+/// the row index of the pane with the focus, so a key that could not move can say so
+fn focused_index(app: &App) -> usize {
+    match app.focus {
+        Pane::Channels => app.channel_index,
+        Pane::Members => app.member_index,
+        Pane::Messages => app.message_index,
+        Pane::Guilds => app.guild_index,
+    }
+}
+
 /// at the top of the loaded history, ask for the page before it
 ///
 /// the message list only holds what has been fetched, so the honest thing when
@@ -2388,6 +2418,146 @@ mod tests {
         app.snapshot = crate::app::mock_snapshot();
         app.enter_main();
         app
+    }
+
+    /// what a state looks like, so a key that changed nothing can be spotted
+    fn fingerprint(app: &App) -> String {
+        format!(
+            "{:?}|{:?}|{}/{}/{}/{}/{}|{}|{:?}|{}|{}|{:?}|{:?}|{:?}|{}|{}|{}|{}",
+            app.screen,
+            app.focus,
+            app.guild_index,
+            app.channel_index,
+            app.message_index,
+            app.member_index,
+            app.voice_index,
+            app.composer,
+            app.notice,
+            app.editing,
+            app.reply_to.is_some(),
+            app.edit_target,
+            app.overlay
+                .as_ref()
+                .map(|overlay| (overlay.kind, overlay.selected, overlay.query.clone())),
+            app.thread_open,
+            app.autocomplete.is_some(),
+            app.voice.is_some(),
+            app.sharing,
+            app.mic_open,
+        )
+    }
+
+    /// every key pressed in every state either does something or says why it cannot
+    ///
+    /// a key that changes nothing and says nothing is the worst kind of dead end: the
+    /// screen looks like it took the key and then nothing happens. this walks the keys
+    /// over the states the screen can be in and names every silent one.
+    #[test]
+    fn no_key_is_silent_in_any_state() {
+        fn fresh() -> App {
+            App::new(Theme::default())
+        }
+        fn in_a_channel() -> App {
+            let mut app = main_app();
+            app.focus = Pane::Messages;
+            app
+        }
+        fn in_a_voice_channel() -> App {
+            let mut app = main_app();
+            if let Some(index) = app.snapshot.channels.iter().position(|row| row.is_voice) {
+                app.channel_index = index;
+            }
+            app
+        }
+        fn in_a_forum() -> App {
+            let mut app = main_app();
+            if let Some(index) = app.snapshot.channels.iter().position(|row| row.is_forum) {
+                app.channel_index = index;
+            }
+            app
+        }
+        fn composing() -> App {
+            let mut app = main_app();
+            app.focus = Pane::Messages;
+            app.editing = true;
+            app
+        }
+        fn in_a_thread() -> App {
+            let mut app = main_app();
+            app.focus = Pane::Messages;
+            app.thread_open = Some(("c1".to_owned(), "the homelab box".to_owned()));
+            app
+        }
+        fn on_a_member() -> App {
+            let mut app = main_app();
+            app.focus = Pane::Members;
+            app
+        }
+        let states: [(&str, fn() -> App); 7] = [
+            ("nothing loaded", fresh),
+            ("a text channel", in_a_channel),
+            ("a voice channel", in_a_voice_channel),
+            ("a forum", in_a_forum),
+            ("composing", composing),
+            ("a thread open", in_a_thread),
+            ("the member list", on_a_member),
+        ];
+
+        // every key the keymap offers, which is the set that promises to do something
+        let mut keys: Vec<(String, KeyEvent)> = Vec::new();
+        for binding in crate::keymap::Binding::ALL {
+            for binding_key in crate::keymap::Keymap::defaults().keys(binding) {
+                let mut modifiers = KeyModifiers::NONE;
+                if binding_key.ctrl {
+                    modifiers |= KeyModifiers::CONTROL;
+                }
+                if binding_key.alt {
+                    modifiers |= KeyModifiers::ALT;
+                }
+                let event = KeyEvent::new(binding_key.code, modifiers);
+                let label = format!("{} ({:?})", binding_key.label(), binding);
+                keys.push((label, event));
+            }
+        }
+        assert!(keys.len() > 40, "the keymap is worth walking: {} keys", keys.len());
+
+        // three silences are on purpose: before sign in nothing but the login flow
+        // means anything, esc with nothing open has nothing to cancel, and while
+        // typing the keys that open a window stay off so a shortcut cannot throw away
+        // what is being typed. the arrows in the composer are on the list of work to
+        // come: the box has no cursor to move yet.
+        let intentional = |state: &str, label: &str| {
+            state == "nothing loaded"
+                || label.starts_with("esc (Dismiss)")
+                || (state == "composing"
+                    && (label.contains("ctrl+")
+                        || label.starts_with("up ")
+                        || label.starts_with("down ")
+                        || label.starts_with("left ")
+                        || label.starts_with("right ")
+                        || label.starts_with("tab ")
+                        || label.starts_with("shift+tab ")))
+        };
+
+        let mut silent = Vec::new();
+        for (state, make) in states {
+            for (label, event) in &keys {
+                if intentional(state, label) {
+                    continue;
+                }
+                let mut app = make();
+                let before = fingerprint(&app);
+                let action = handle_key(&mut app, *event);
+                if action == Action::None && fingerprint(&app) == before {
+                    silent.push(format!("{state}: {label}"));
+                }
+            }
+        }
+        assert!(
+            silent.is_empty(),
+            "these keys did nothing and said nothing:\n{}",
+            silent.join("\n")
+        );
     }
 
     #[test]

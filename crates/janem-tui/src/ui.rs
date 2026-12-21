@@ -749,6 +749,8 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
             ((area.width as u32 * 6 / 10).max(40)) as u16,
             content_height.min(max_height),
         ),
+        // a choice list has a value and a sentence about it, so it gets the room
+        OverlayKind::Choice => (56, content_height.min(max_height)),
         OverlayKind::Actions
         | OverlayKind::Reactions
         | OverlayKind::Profile

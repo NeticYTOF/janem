@@ -119,16 +119,16 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    let config = match &cli.config {
+    // the path is kept as well as the contents, because the settings screen writes
+    // back to the same file the next start will read
+    let config_path = cli.config.clone().or_else(Config::default_path);
+    let config = match &config_path {
         Some(path) => Config::load(path)?,
-        None => match Config::default_path() {
-            Some(path) => Config::load(&path)?,
-            None => Config::default(),
-        },
+        None => Config::default(),
     };
 
     match cli.command.unwrap_or(Cmd::Tui { mock: false }) {
-        Cmd::Tui { mock } => run_tui(theme, config, mock),
+        Cmd::Tui { mock } => run_tui(theme, config, config_path, mock),
         Cmd::Probe { token, seconds } => {
             let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
             runtime.block_on(probe(token, config, seconds))
@@ -137,10 +137,22 @@ fn main() -> anyhow::Result<()> {
 }
 
 /// the interface, against mock state or against discord
-fn run_tui(theme: Theme, config: Config, mock: bool) -> anyhow::Result<()> {
+fn run_tui(
+    theme: Theme,
+    config: Config,
+    config_path: Option<std::path::PathBuf>,
+    mock: bool,
+) -> anyhow::Result<()> {
     let mut app = App::new(theme);
     // the keys are a file, so they are read before the first frame is drawn
     app.load_keymap();
+    // and the settings screen edits the same config the backend was started from
+    app.config_path = config_path;
+    app.settings = janem_tui::app::Settings {
+        status: config.presence.status.clone(),
+        activity: config.presence.activity.clone(),
+        messages_per_channel: config.messages_per_channel,
+    };
 
     if mock {
         app.snapshot = janem_tui::app::mock_snapshot();
@@ -476,6 +488,15 @@ fn run_tui(theme: Theme, config: Config, mock: bool) -> anyhow::Result<()> {
                 let _ = runtime_handle.block_on(sender.send(command));
                 None
             }
+            Action::SetPresence { status } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet, so the new status waits".to_owned());
+                };
+                let command = Command::SetPresence { status, activity: None };
+                let _ = runtime_handle.block_on(sender.send(command));
+                None
+            }
             Action::AckGuild { guild } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {
@@ -632,6 +653,7 @@ fn overlay_kind(kind: &str) -> janem_tui::OverlayKind {
         "profile" => janem_tui::OverlayKind::Profile,
         "settings" => janem_tui::OverlayKind::Settings,
         "keymap" => janem_tui::OverlayKind::Keymap,
+    "choice" => janem_tui::OverlayKind::Choice,
         "confirm" => janem_tui::OverlayKind::Confirm,
         _ => janem_tui::OverlayKind::Palette,
     }

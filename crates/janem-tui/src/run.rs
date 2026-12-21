@@ -236,6 +236,11 @@ pub enum Action {
         /// what for
         query: String,
     },
+    /// change what janem appears as
+    SetPresence {
+        /// online, idle, dnd or invisible
+        status: String,
+    },
     /// ask for the page of messages before the oldest one loaded
     LoadOlder {
         /// where
@@ -345,6 +350,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                     OverlayKind::Search => pick_search(app, picked.as_ref()),
                     OverlayKind::Reactions => pick_reaction(app, picked.as_ref()),
                     OverlayKind::Settings => pick_settings(app, picked.as_ref()),
+                    OverlayKind::Choice => pick_choice(app, picked.as_ref()),
                     _ => Action::None,
                 };
             }
@@ -597,11 +603,28 @@ fn pick_settings(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
     let Some(item) = picked else {
         return Action::None;
     };
-    if item.label == "reload keys" {
-        app.reload_keymap();
-        app.open_overlay(OverlayKind::Settings);
+    match item.label.as_str() {
+        "reload keys" => {
+            app.reload_keymap();
+            app.open_overlay(OverlayKind::Settings);
+        }
+        "status" => app.choose(crate::app::Choice::Status),
+        "messages kept per channel" => app.choose(crate::app::Choice::Cache),
+        // every other row is a fact about the running client, not a setting
+        _ => {}
     }
     Action::None
+}
+
+/// take the value picked from a setting's list and put it to work
+fn pick_choice(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
+    let Some(item) = picked else {
+        return Action::None;
+    };
+    match app.apply_choice(&item.label) {
+        Some(status) => Action::SetPresence { status },
+        None => Action::None,
+    }
 }
 
 /// why the loop stopped
@@ -1268,6 +1291,91 @@ mod tests {
             "{:?}",
             app.notice
         );
+    }
+
+    #[test]
+    fn the_status_can_be_changed_from_the_settings_screen() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Settings);
+        let index = app
+            .overlay
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .position(|row| row.label == "status")
+            .expect("the row is there");
+        app.overlay.as_mut().unwrap().selected = index;
+        handle_key(&mut app, key(KeyCode::Enter));
+
+        // the list of statuses is up, and it says what each one means
+        let overlay = app.overlay.as_ref().unwrap();
+        assert_eq!(overlay.kind, OverlayKind::Choice);
+        assert!(overlay.items.iter().any(|row| row.label == "invisible"), "{overlay:?}");
+        assert!(
+            overlay
+                .items
+                .iter()
+                .any(|row| row.description.as_deref() == Some("away from the keyboard")),
+            "{overlay:?}"
+        );
+
+        let idle = app
+            .overlay
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .position(|row| row.label == "idle")
+            .unwrap();
+        app.overlay.as_mut().unwrap().selected = idle;
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::SetPresence { status: "idle".to_owned() }
+        );
+        assert_eq!(app.settings.status, "idle");
+        assert!(app.notice.as_deref().unwrap_or("").contains("idle"), "{:?}", app.notice);
+    }
+
+    #[test]
+    fn the_cache_size_is_written_to_the_config_and_says_when_it_applies() {
+        let mut app = main_app();
+        // a real file, so the save path is the one that runs on his laptop
+        let dir = std::env::temp_dir().join(format!("janem-settings-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        app.config_path = Some(dir.join("config.toml"));
+        app.open_overlay(OverlayKind::Settings);
+        let index = app
+            .overlay
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .position(|row| row.label == "messages kept per channel")
+            .expect("the row is there");
+        app.overlay.as_mut().unwrap().selected = index;
+        handle_key(&mut app, key(KeyCode::Enter));
+
+        let five_hundred = app
+            .overlay
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .position(|row| row.label == "500")
+            .unwrap();
+        app.overlay.as_mut().unwrap().selected = five_hundred;
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(app.settings.messages_per_channel, 500);
+        assert!(
+            app.notice.as_deref().unwrap_or("").contains("next start"),
+            "{:?}",
+            app.notice
+        );
+        // and the next start would read it back
+        let written = janem_discord::Config::load(&dir.join("config.toml")).unwrap();
+        assert_eq!(written.messages_per_channel, 500);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

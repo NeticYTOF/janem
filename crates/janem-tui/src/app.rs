@@ -270,6 +270,20 @@ fn settings_items(app: &App) -> Vec<OverlayItem> {
         line("channels here", app.snapshot.channels.iter().filter(|row| !row.is_category).count().to_string()),
         line("images", format!("{:?}", crate::media::detect()).to_lowercase()),
     ];
+    // the two that can be changed right here, with the value they have now
+    items.push(OverlayItem {
+        label: "status".to_owned(),
+        key: Some("enter".to_owned()),
+        description: Some(match app.settings.activity.as_deref() {
+            Some(activity) => format!("{} - {activity}", app.settings.status),
+            None => app.settings.status.clone(),
+        }),
+    });
+    items.push(OverlayItem {
+        label: "messages kept per channel".to_owned(),
+        key: Some("enter".to_owned()),
+        description: Some(app.settings.messages_per_channel.to_string()),
+    });
     items.push(line(
         "config",
         app.paths
@@ -390,6 +404,8 @@ pub enum OverlayKind {
     Search,
     /// every binding, grouped
     Keymap,
+    /// one setting's values, to pick from
+    Choice,
     /// yes or no, for anything destructive
     Confirm,
 }
@@ -408,6 +424,7 @@ impl OverlayKind {
             Self::Inbox => "inbox",
             Self::Search => "search",
             Self::Keymap => "keys",
+            Self::Choice => "pick one",
             Self::Confirm => "are you sure",
         }
     }
@@ -418,6 +435,59 @@ impl OverlayKind {
             Self::Confirm => "enter yes   esc no",
             _ => "enter pick   esc close",
         }
+    }
+}
+
+/// one setting whose values are a list to pick from
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    /// what janem appears as
+    Status,
+    /// how many messages a channel keeps
+    Cache,
+}
+
+/// the settings a person can change without opening a file
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settings {
+    /// what janem appears as: online, idle, dnd or invisible
+    pub status: String,
+    /// the line under the name, when there is one
+    pub activity: Option<String>,
+    /// how many messages a channel keeps
+    pub messages_per_channel: usize,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            status: "online".to_owned(),
+            activity: None,
+            messages_per_channel: janem_discord::Config::default().messages_per_channel,
+        }
+    }
+}
+
+/// the values one setting can take, and what each one means
+fn choice_items(choice: Choice) -> Vec<OverlayItem> {
+    let row = |value: &str, what: &str| OverlayItem {
+        label: value.to_owned(),
+        key: None,
+        description: Some(what.to_owned()),
+    };
+    match choice {
+        Choice::Status => vec![
+            row("online", "around, and shown as around"),
+            row("idle", "away from the keyboard"),
+            row("dnd", "do not disturb, shown as busy"),
+            row("invisible", "appear offline to everyone else"),
+        ],
+        Choice::Cache => vec![
+            row("100", "a short history per channel"),
+            row("250", "a few days of a busy channel"),
+            row("500", "the default"),
+            row("1000", "a long history, more memory"),
+        ],
     }
 }
 
@@ -515,6 +585,12 @@ pub struct App {
     pub keymap_path: Option<std::path::PathBuf>,
     /// what was wrong with the keymap file, in words, for the settings screen
     pub keymap_warnings: Vec<String>,
+    /// the settings that can be changed from the settings screen
+    pub settings: Settings,
+    /// where the config file is, so a change can be written down
+    pub config_path: Option<std::path::PathBuf>,
+    /// which setting a list of values is choosing for
+    pub choosing: Option<Choice>,
 }
 
 impl App {
@@ -546,6 +622,72 @@ impl App {
             keymap: crate::keymap::Keymap::defaults(),
             keymap_path: None,
             keymap_warnings: Vec::new(),
+            settings: Settings::default(),
+            config_path: None,
+            choosing: None,
+        }
+    }
+
+    /// open the list of values for one setting
+    pub fn choose(&mut self, choice: Choice) {
+        self.choosing = Some(choice);
+        self.open_overlay(OverlayKind::Choice);
+    }
+
+    /// take the picked value, write it into the config file, and say what happened
+    ///
+    /// returns the new status when the change is one only the gateway can carry,
+    /// so the caller can send it
+    pub fn apply_choice(&mut self, value: &str) -> Option<String> {
+        let choice = self.choosing.take();
+        match choice {
+            Some(Choice::Status) => {
+                let status = janem_discord::gateway::clean_status(value).to_owned();
+                self.settings.status = status.clone();
+                let saved = self.save_setting(
+                    "presence",
+                    "status",
+                    &janem_discord::config::toml_string(&status),
+                );
+                self.notice = Some(if saved {
+                    format!("status: {status}, saved")
+                } else {
+                    format!("status: {status}, for this run only")
+                });
+                Some(status)
+            }
+            Some(Choice::Cache) => {
+                match value.parse::<usize>() {
+                    Ok(count) if count > 0 => {
+                        self.settings.messages_per_channel = count;
+                        let saved = self.save_setting("", "messages_per_channel", &count.to_string());
+                        self.notice = Some(if saved {
+                            format!("messages kept per channel: {count}, from the next start")
+                        } else {
+                            format!("messages kept per channel: {count}, for this run only")
+                        });
+                    }
+                    _ => self.notice = Some(format!("{value} is not a number of messages")),
+                }
+                None
+            }
+            None => None,
+        }
+    }
+
+    /// write one key into the config file, and say whether it landed
+    fn save_setting(&mut self, section: &str, key: &str, value: &str) -> bool {
+        let Some(path) = self.config_path.clone() else {
+            self.notice =
+                Some("there is no config file on this system, so nothing was saved".to_owned());
+            return false;
+        };
+        match janem_discord::config::patch(&path, section, &[(key.to_owned(), value.to_owned())]) {
+            Ok(()) => true,
+            Err(err) => {
+                self.notice = Some(format!("could not write {}: {err}", path.display()));
+                false
+            }
         }
     }
 
@@ -588,6 +730,9 @@ impl App {
         self.overlay = Some(match kind {
             OverlayKind::Profile => Overlay::of(kind, profile_items(self)),
             OverlayKind::Settings => Overlay::of(kind, settings_items(self)),
+            OverlayKind::Choice => {
+                Overlay::of(kind, choice_items(self.choosing.unwrap_or(Choice::Status)))
+            }
             _ => overlay_for(kind, &self.snapshot, &self.keymap),
         });
     }
@@ -915,8 +1060,9 @@ pub(crate) fn overlay_for(
             .collect(),
         // the profile card needs the selected member, so it is built in open_overlay
         OverlayKind::Profile => Vec::new(),
-        // settings reads the app, so it is built in open_overlay
-        OverlayKind::Settings => Vec::new(),
+        // settings and the choice lists read the app, so they are built in
+        // open_overlay
+        OverlayKind::Settings | OverlayKind::Choice => Vec::new(),
         // the list is the keymap itself, grouped the way the file is, so it cannot
         // tell someone to press a key that no longer does anything
         OverlayKind::Keymap => {

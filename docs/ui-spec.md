@@ -269,7 +269,8 @@ instead of it, and they never reflow the frame behind them.
 | pinned | `shift+p` | author and first line of each pin | jumps to it when it is loaded |
 | inbox | `ctrl+i` | unread mentions and dms, newest first | jumps to it, or says it is in another server |
 | search | `/` | results, "author: first line" | jumps to it when it is loaded |
-| settings | `,` or `ctrl+n` | version, account, connection, latency, counts, image protocol, config and cache paths, the keymap path and any problem in it | `reload keys` rereads the keymap file; every other row is read only |
+| settings | `,` or `ctrl+n` | version, account, connection, latency, counts, image protocol, status, messages kept per channel, config and cache paths, the keymap path and any problem in it | `status` and `messages kept per channel` open a list of values and write the config file when picked; `reload keys` rereads the keymap file; the rest are facts about the running client |
+| pick one | from a settings row | the values that setting takes, each with a sentence saying what it means | applies it, saves it, and says in the status line whether it was saved |
 | keys | `?` | every binding, grouped, drawn from the keymap file | nothing |
 
 ## the composer, in detail

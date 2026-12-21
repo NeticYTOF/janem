@@ -1,0 +1,104 @@
+# keys
+
+janem's keys are a file, not a table buried in the code. The list `?` draws comes
+from the same file the client reads, so the help can never describe a key that does
+nothing.
+
+## where the file is
+
+`keymap.toml` sits beside `config.toml`: `%APPDATA%\janem\keymap.toml` on Windows,
+`~/.config/janem/keymap.toml` everywhere else. janem writes it with every default
+already in it the first time it starts, so there is something to edit instead of a
+blank page and a trip to the docs. The settings screen (`,`) shows the path it
+actually read, and says so in words if it could not read one.
+
+## what a line means
+
+One line per action, listing every key that fires it:
+
+```toml
+move_down = ["j", "down"]
+```
+
+A key is written the way you would say it: a character on its own, or `enter`,
+`tab`, `esc`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`,
+`space`, `backspace`, `delete`, `insert`, `f1` to `f12`, with `ctrl+` or `alt+` in
+front. Shift is folded into the character, the way the terminal reports it, so shift
+and `a` is written `A` and shift and tab is `shift+tab`.
+
+The rules, in the order you are likely to meet them:
+
+- a line you delete keeps its default, so a file with one line in it is a valid file
+- an empty list turns an action off: `help = []`
+- a name that is not an action is a warning in settings, and the rest of the file loads
+- a key that is not a key is a warning too, and only that key is dropped
+- two actions on one key is a warning naming both, and the first one in the list wins
+- broken toml falls back to the defaults with a warning, because a typo in a keymap
+  should never be a wall between someone and their messages
+
+Every warning lands on the settings screen with the name of the line it came from.
+Nothing about a bad keymap is silent, and nothing about it stops janem starting.
+
+## what can be changed and what cannot
+
+The file holds the bindings that mean the same thing on every screen: moving,
+panes, opening, the message actions, and the app keys. They are all in `?`, and the
+ones you are likely to want are in the palette, both drawn from the file.
+
+Keys that only mean something inside a text box or a filter stay fixed: `enter`
+sends, `alt+enter` and `ctrl+j` insert a newline, `backspace` deletes, typing
+filters a list, `enter` and `esc` pick and close in an overlay. Remapping those
+would make typing mean something other than typing.
+
+`ctrl+c` quits from anywhere, always. The file cannot take that away. It exists so
+that there is never a state you cannot leave.
+
+## reloading
+
+The file is read when janem starts. After editing it, open settings (`,`) and pick
+`reload keys`; the status line says whether it read cleanly or what was wrong. No
+restart, no relaunch.
+
+## the bindings
+
+| action | defaults | what it does |
+| --- | --- | --- |
+| `move_down` | `j`, `down` | one row down in the focused pane |
+| `move_up` | `k`, `up` | one row up, pulling older messages when the top is reached |
+| `pane_next` | `l`, `right`, `tab` | focus the next pane |
+| `pane_prev` | `h`, `left`, `shift+tab` | focus the pane before |
+| `open` | `enter` | open what is selected: message actions, a member card, or the channel switcher |
+| `open_selected` | `o` | open the row under the cursor in the server rail or the channel list |
+| `react` | `r` | the reaction picker for the selected message |
+| `thread_open` | `t` | read the thread hung off the selected message |
+| `thread_new` | `M` | start a thread on the selected message |
+| `message_reply` | `R` | reply to the selected message |
+| `message_edit` | `e` | edit one of your own messages |
+| `message_delete` | `d` | delete one of your own messages |
+| `pins` | `P` | the pinned messages in this channel |
+| `acknowledge` | `A` | mark this whole server read |
+| `members_more` | `n` | load more members, with the member list focused |
+| `compose` | `i` | focus the composer |
+| `search` | `/` | search the channel you are in |
+| `switcher` | `ctrl+p` | go to a channel |
+| `palette` | `ctrl+k` | every command, with its key |
+| `inbox` | `ctrl+i` | mentions and unreads |
+| `settings` | `,`, `ctrl+n` | settings, including this file's path |
+| `help` | `?` | this list, drawn from the file |
+| `dismiss` | `esc` | close the overlay, then the thread, then the notice |
+| `quit` | `q` | quit |
+
+## the composer, which is not in the file
+
+The composer's keys are fixed on purpose, and they are the ones a terminal user
+already has in their fingers: `enter` sends, `alt+enter` or `ctrl+j` inserts a new
+line, `up` and `down` walk the autocomplete and then your own messages, `@`, `#` and
+`:` open autocomplete, `tab` accepts a suggestion, `esc` closes the suggestion and
+then leaves the composer.
+
+## why a file and not a settings screen
+
+Both, eventually. The file is what makes every binding changeable today, and it is
+also what makes the settings screen possible later: a screen that edits a file is a
+screen that can be trusted, because the truth is visible when the screen is closed.
+Until then the settings screen shows the path, the problems, and the reload.

@@ -217,35 +217,36 @@ and it is the only thing that ever changes the status line's colour.
 
 ## keymap
 
-Defaults. Every binding is remappable in `keymap.toml` and every action appears
-in the command palette.
+Every binding below is a line in `keymap.toml` and can be changed there; `keys.md`
+owns that file, its format and its failure rules. The table is the set of defaults,
+and `?` draws the list from the file rather than from this table, so a remapped key
+shows its new key in the help, in the palette and in every hint.
 
 | key | action |
 | --- | --- |
 | `j` / `k`, arrows | move selection in the focused pane |
-| `h` / `l` | move focus left / right between panes |
-| `g g` / `G` | top / bottom of the list |
-| `ctrl+d` / `ctrl+u` | half page down / up |
-| `enter` | open the selected thing: channel, thread, message actions, member |
+| `h` / `l`, `tab` / `shift+tab` | move focus between panes |
+| `enter` | open what is selected: message actions, a member card, or the switcher |
+| `o` | open the row under the cursor in the server rail or the channel list |
 | `i` | focus the composer |
-| `esc` | leave the composer, then close the topmost overlay, then unfocus |
-| `tab` / `shift+tab` | next / previous pane |
+| `esc` | close the top overlay, then the thread, then the notice |
 | `ctrl+k` | command palette |
 | `ctrl+p` | channel switcher |
+| `ctrl+i` | notifications inbox |
 | `/` | search in this channel |
 | `r` | react to the selected message |
 | `R` | reply |
 | `e` | edit your own message |
-| `d d` | delete your own message, with confirm |
+| `d` | delete your own message |
 | `t` | open the thread on the selected message |
-| `p` | profile card |
-| `o` | open the selected attachment |
-| `y` | copy the selected message's text |
-| `ctrl+n` | notifications inbox |
-| `,` | settings |
+| `M` | start a thread on the selected message |
+| `P` | pinned messages in this channel |
+| `A` | mark this server read |
+| `n` | load more members, with the member list focused |
+| `,` / `ctrl+n` | settings |
 | `?` | keymap help |
-| `q` | quit from anywhere except the composer |
-| `ctrl+c` | quit always |
+| `q` | quit |
+| `ctrl+c` | quit always; the file cannot take it away |
 
 In the composer: `enter` sends, `shift+enter` and `alt+enter` insert a newline,
 `up`/`down` walk your own edit history, `@` and `#` and `:` open autocomplete,
@@ -268,8 +269,8 @@ instead of it, and they never reflow the frame behind them.
 | pinned | `shift+p` | author and first line of each pin | jumps to it when it is loaded |
 | inbox | `ctrl+i` | unread mentions and dms, newest first | jumps to it, or says it is in another server |
 | search | `/` | results, "author: first line" | jumps to it when it is loaded |
-| settings | `,` or `ctrl+n` | version, account, connection, latency, counts, image protocol, config and cache paths | nothing yet |
-| keys | `?` | every binding, grouped | nothing |
+| settings | `,` or `ctrl+n` | version, account, connection, latency, counts, image protocol, config and cache paths, the keymap path and any problem in it | `reload keys` rereads the keymap file; every other row is read only |
+| keys | `?` | every binding, grouped, drawn from the keymap file | nothing |
 
 ## the composer, in detail
 

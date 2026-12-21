@@ -14,29 +14,40 @@ what janem does differently.
 
 ## done
 
-- workspace, crate split, docs skeleton
-- readme in his voice
+- workspace, crate split, docs skeleton, readme in his voice
+- login: a window janem owns, on discord's own login page, the session taken out of
+  the page janem owns and written to windows credential manager, then the window
+  closes. no token box, no pasted secret, no reading another program's cookies, and
+  the session never appears in a file, a log or a frame.
+- backend: config, errors, ids, models, gateway with resume and heartbeat jitter,
+  rest with per route buckets, rate limits, cache, local store, search, probe,
+  attachment fetch.
+- interface: five region frame, message list with markdown, code, emoji, replies,
+  edits and images as half blocks, composer with autocomplete and multiline,
+  overlays for actions, reactions, members, pins, inbox, search, settings and keys,
+  member cards with dm and mention, direct messages, threads, uploads, store first
+  history and member paging.
+- keys are a file: `keymap.toml` written with every default on first start, read at
+  start, reloadable from settings, and drawn into the help and the palette from that
+  same file. `keys.md` owns it.
+- render harness: `janem --dump-frame WxH --overlay name` draws one frame into a
+  test backend and prints it, so every screen is checked at 100x30, 140x40 and
+  180x50 without a terminal.
 
 ## next
 
-1. login: a window janem owns, on discord's own login page, capturing the session
-   the page holds into the platform's secure storage, then closing itself. no
-   token box, no pasted secret, no reading another program's cookies.
-2. backend: config, errors, models, gateway, rest, rate limits, cache, events,
-   store, probe. Everything in `backend.md`.
-2. a live probe run against the real gateway with a real token, logging every
-   dispatch type for an hour, to prove the parser covers what actually arrives.
-3. the interface: frame, panes, message list, composer, status line, then the
-   overlays one at a time, each with its empty, loading and error state drawn.
-4. render harness: `janem --dump-frame 140x40` draws one frame into a test
-   backend and prints it, so every screen can be checked at several sizes
-   without a terminal.
-5. persistence, notifications, search, threads, profile cards, uploads.
+1. editable settings: theme, presence and notification choices changed from the
+   screen, with the file staying the truth behind it.
+2. gif picker, embeds, stickers, polls.
+3. message translation.
+4. forums.
+5. slash commands.
+6. mouse: click, double click, right click, drag to resize panes.
+7. voice and screen share, last. it is a second project's worth of cpal, opus and
+   h264, so it lands after everything that makes the client usable every day.
 
 ## deliberately out of scope for now
 
-- voice. Concord carries a whole cpal/opus/h264 stack for it; that is a second
-  project, not a feature.
 - the RPC bridge that lets other programs drive the client.
 - a token box. The window is the login; a field for a pasted session token is the
   thing this design exists to avoid.

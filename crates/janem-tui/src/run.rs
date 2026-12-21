@@ -293,7 +293,32 @@ impl Live {
                         .collect();
                     app.open_overlay(OverlayKind::Pins);
                 }
+                janem_discord::ClientEvent::PostPreview {
+                    channel_id,
+                    message_id,
+                    url,
+                    filename,
+                } => {
+                    app.post_previews.insert(
+                        channel_id.to_string(),
+                        crate::app::PostPreview {
+                            message: message_id.to_string(),
+                            url,
+                            path: None,
+                            filename,
+                        },
+                    );
+                    self.dirty = true;
+                }
                 janem_discord::ClientEvent::AttachmentReady { message_id, path } => {
+                    // a picture fetched for a post's tile lands in the same place as
+                    // one fetched for a message, and the tile reads it from there
+                    let id = message_id.to_string();
+                    for preview in app.post_previews.values_mut() {
+                        if preview.message == id {
+                            preview.path = Some(path.clone());
+                        }
+                    }
                     // pictures arrive one at a time and are asked for in the order they
                     // were posted, so appending keeps a four picture post in order
                     self.media
@@ -571,6 +596,11 @@ pub enum Action {
         id: String,
         /// its name, for the header
         name: String,
+    },
+    /// ask what a forum post's first message carries, so its tile can show it
+    FetchPostPreview {
+        /// the post, which is a thread and therefore a channel
+        post: String,
     },
     /// pull an attachment down so it can be drawn
     FetchAttachment {
@@ -1852,6 +1882,49 @@ fn wanted_attachment(app: &mut App) -> Action {
     Action::FetchAttachment { message_id, url, filename }
 }
 
+/// ask what the selected forum post's first message carries, once
+///
+/// one post at a time, on selection: opening a forum of fifty posts should not send
+/// fifty requests, and a tile only needs the picture of the post being looked at
+fn wanted_post_preview(app: &mut App) -> Action {
+    if app.forum.is_none() || !app.snapshot.messages.is_empty() {
+        return Action::None;
+    }
+    let Some(post) = app.snapshot.posts.get(app.post_index) else {
+        return Action::None;
+    };
+    if app.post_previews.contains_key(&post.id) || !app.post_asked.insert(post.id.clone()) {
+        return Action::None;
+    }
+    Action::FetchPostPreview { post: post.id.clone() }
+}
+
+/// fetch the picture a post's preview named, once
+fn wanted_post_image(app: &mut App) -> Action {
+    let Some(post) = app.snapshot.posts.get(app.post_index) else {
+        return Action::None;
+    };
+    let Some(preview) = app.post_previews.get(&post.id) else {
+        return Action::None;
+    };
+    if preview.path.is_some() || preview.message.is_empty() {
+        return Action::None;
+    }
+    let Some(url) = preview.url.clone() else {
+        return Action::None;
+    };
+    if app.requested_media.contains(&preview.message) {
+        return Action::None;
+    }
+    let message_id = preview.message.clone();
+    let filename = preview
+        .filename
+        .clone()
+        .unwrap_or_else(|| "picture".to_owned());
+    app.requested_media.insert(message_id.clone());
+    Action::FetchAttachment { message_id, url, filename }
+}
+
 /// read `/attach <path>` out of what was typed
 ///
 /// the rest of the line is the path, spaces and all, because windows paths have
@@ -2369,6 +2442,14 @@ pub fn run(
             app.notice = Some(notice);
         }
         let wanted = wanted_attachment(app);
+        if let Some(notice) = on_action(app, wanted) {
+            app.notice = Some(notice);
+        }
+        let wanted = wanted_post_preview(app);
+        if let Some(notice) = on_action(app, wanted) {
+            app.notice = Some(notice);
+        }
+        let wanted = wanted_post_image(app);
         if let Some(notice) = on_action(app, wanted) {
             app.notice = Some(notice);
         }
@@ -4514,6 +4595,46 @@ mod tests {
         app.thread_open = Some(("900000000000000001".into(), "thread".into()));
         assert_eq!(handle_key(&mut app, key(KeyCode::Esc)), Action::None);
         assert!(app.thread_open.is_none());
+    }
+
+    #[test]
+    fn a_post_is_asked_about_once_and_its_picture_fetched_once() {
+        let mut app = main_app();
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        app.snapshot.messages.clear();
+        app.post_index = 0;
+        let post = app.snapshot.posts[0].id.clone();
+        match wanted_post_preview(&mut app) {
+            Action::FetchPostPreview { post: asked } => assert_eq!(asked, post),
+            other => panic!("expected a post preview request, got {other:?}"),
+        }
+        assert_eq!(
+            wanted_post_preview(&mut app),
+            Action::None,
+            "the same post is not asked about twice"
+        );
+        // the answer names the starter message and its picture, which is then fetched
+        app.post_previews.insert(
+            post,
+            crate::app::PostPreview {
+                message: "m9".to_owned(),
+                url: Some("https://cdn.discordapp.com/x.png".to_owned()),
+                path: None,
+                filename: Some("x.png".to_owned()),
+            },
+        );
+        match wanted_post_image(&mut app) {
+            Action::FetchAttachment { message_id, url, .. } => {
+                assert_eq!(message_id, "m9");
+                assert_eq!(url, "https://cdn.discordapp.com/x.png");
+            }
+            other => panic!("expected an attachment fetch, got {other:?}"),
+        }
+        assert_eq!(
+            wanted_post_image(&mut app),
+            Action::None,
+            "and the picture is not fetched twice"
+        );
     }
 
     #[test]

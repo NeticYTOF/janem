@@ -152,6 +152,16 @@ pub enum Command {
         /// where
         channel_id: ChannelId,
     },
+    /// ask what a forum post's first message carries, so a tile can show its picture
+    ///
+    /// a thread's starter message is not in the cache: it is the one message a forum
+    /// tile needs and the only way to ask for it is from the beginning of the thread
+    FetchPostPreview {
+        /// correlation id
+        nonce: String,
+        /// the post's thread, which is a channel
+        channel_id: ChannelId,
+    },
     /// pull one attachment down to the local cache
     FetchAttachment {
         /// correlation id
@@ -470,6 +480,17 @@ pub enum ClientEvent {
         user_id: UserId,
         /// online, idle, dnd or offline
         status: String,
+    },
+    /// a forum post's first message, reduced to what a tile needs
+    PostPreview {
+        /// the post it belongs to
+        channel_id: ChannelId,
+        /// the starter message
+        message_id: MessageId,
+        /// its first attachment, when it has one
+        url: Option<String>,
+        /// the name to save that attachment under
+        filename: Option<String>,
     },
     /// a page of history arrived
     HistoryPage {
@@ -1438,6 +1459,33 @@ async fn handle_command(
                         .send(ClientEvent::Pins {
                             channel_id,
                             messages: messages.into_iter().map(Box::new).collect(),
+                        })
+                        .await;
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::FetchPostPreview { nonce, channel_id } => {
+            // from the beginning of the thread: the starter message is the one with
+            // the picture, and it is the oldest message the thread has
+            match rest
+                .channel_messages(channel_id, None, Some(crate::ids::MessageId(0)), 1)
+                .await
+            {
+                Ok(messages) => {
+                    let starter = messages.first();
+                    let _ = events
+                        .send(ClientEvent::PostPreview {
+                            channel_id,
+                            message_id: starter.map(|message| message.id).unwrap_or_default(),
+                            url: starter
+                                .and_then(|message| message.attachments.first())
+                                .map(|attachment| attachment.url.clone())
+                                .filter(|url| !url.is_empty()),
+                            filename: starter
+                                .and_then(|message| message.attachments.first())
+                                .map(|attachment| attachment.filename.clone()),
                         })
                         .await;
                     let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;

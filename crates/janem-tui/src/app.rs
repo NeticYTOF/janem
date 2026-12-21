@@ -499,6 +499,19 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
     items
 }
 
+/// what a forum post's first message carries
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PostPreview {
+    /// the starter message's id, which is what fetches its picture
+    pub message: String,
+    /// where the cdn has the picture
+    pub url: Option<String>,
+    /// the picture once it is on this machine
+    pub path: Option<String>,
+    /// the name to save it under
+    pub filename: Option<String>,
+}
+
 /// one row inside an overlay
 #[derive(Debug, Clone)]
 pub struct OverlayItem {
@@ -898,6 +911,12 @@ pub struct App {
     /// text that was being written for a channel, kept until it is sent, so moving
     /// to another channel and back does not throw away half a sentence
     pub drafts: std::collections::HashMap<String, String>,
+    /// what each forum post's first message carries, by post id, so a tile can
+    /// show the picture that was posted rather than only the title
+    pub post_previews: std::collections::HashMap<String, PostPreview>,
+    /// the posts whose first message has already been asked for, so one is
+    /// asked for once however often the cursor moves over it
+    pub post_asked: std::collections::HashSet<String>,
     /// the keys that fire the shared bindings
     pub keymap: crate::keymap::Keymap,
     /// where the keymap file is, when there is one
@@ -1005,6 +1024,8 @@ impl App {
             paths: (None, None),
             loaded_channel: None,
             drafts: std::collections::HashMap::new(),
+            post_previews: std::collections::HashMap::new(),
+            post_asked: std::collections::HashSet::new(),
             keymap: crate::keymap::Keymap::defaults(),
             keymap_path: None,
             keymap_warnings: Vec::new(),

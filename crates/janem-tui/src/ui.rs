@@ -360,7 +360,8 @@ fn draw_post_grid(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
     }
     let grid = rows[1];
     let tile_width = 26u16;
-    let tile_height = 4u16;
+    // tall enough for a title and a thumbnail: a media channel is looked at
+    let tile_height = 8u16;
     let gap = 1u16;
     let columns = ((grid.width + gap) / (tile_width + gap)).max(1);
     let visible = ((grid.height + gap) / (tile_height + gap)).max(1);
@@ -410,9 +411,12 @@ fn draw_post_grid(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
         if inside.width == 0 || inside.height == 0 {
             continue;
         }
+        // the title takes at most two rows, so the picture under it has somewhere to
+        // go whatever the title's length
+        let title_rows = 2u16.min(inside.height);
         let mut text: Vec<Line> = wrap(&post.title, inside.width as usize)
             .into_iter()
-            .take(inside.height as usize)
+            .take(title_rows as usize)
             .map(|line| {
                 Line::from(Span::styled(
                     line,
@@ -424,8 +428,32 @@ fn draw_post_grid(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
                 ))
             })
             .collect();
-        // the tags go on the last row the title did not use, so a tile with tags
-        // cannot push its title out
+        // the picture the post carries, drawn in what is left of the tile
+        if let Some(preview) = app.post_previews.get(&post.id) {
+            let picture_rows = inside.height.saturating_sub(title_rows).min(4);
+            match &preview.path {
+                Some(path) if picture_rows > 0 => {
+                    let rendered = {
+                        let mut cache = app.media.borrow_mut();
+                        cache.get(path, inside.width, picture_rows).cloned()
+                    };
+                    match rendered {
+                        Some(image) => text.extend(image.lines()),
+                        None => text.push(Line::from(Span::styled(
+                            fit("[picture]", inside.width as usize),
+                            theme.dim(Token::Faint),
+                        ))),
+                    }
+                }
+                None if preview.url.is_some() => text.push(Line::from(Span::styled(
+                    fit("loading the picture", inside.width as usize),
+                    theme.dim(Token::Faint),
+                ))),
+                _ => {}
+            }
+        }
+        // the tags go on the last row the title and picture did not use, so a tile
+        // with tags cannot push either out
         if !post.tags.is_empty() && (text.len() as u16) < inside.height {
             text.push(Line::from(Span::styled(
                 post.tags.join(", "),
@@ -1699,6 +1727,40 @@ mod tests {
                 "{width}x{height} keeps the tags:\n{frame}"
             );
         }
+    }
+
+    #[test]
+    fn a_post_tile_says_what_its_picture_is_doing() {
+        let mut app = main_app();
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        app.snapshot.messages.clear();
+        let post = app.snapshot.posts[0].id.clone();
+        app.post_previews.insert(
+            post.clone(),
+            crate::app::PostPreview {
+                message: "m9".to_owned(),
+                url: Some("https://cdn.discordapp.com/x.png".to_owned()),
+                path: None,
+                filename: Some("x.png".to_owned()),
+            },
+        );
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(
+            frame.contains("loading the picture"),
+            "a tile whose picture is on its way says so:\n{frame}"
+        );
+        // and one that cannot be drawn leaves a word rather than a gap
+        app.post_previews.insert(
+            post,
+            crate::app::PostPreview {
+                message: "m9".to_owned(),
+                url: None,
+                path: Some("no/such/file.png".to_owned()),
+                filename: None,
+            },
+        );
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("[picture]"), "{frame}");
     }
 
     #[test]

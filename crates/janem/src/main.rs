@@ -133,6 +133,19 @@ fn main() -> anyhow::Result<()> {
             app.forum = Some(("c3".to_owned(), name.clone()));
             app.snapshot.messages.clear();
             app.snapshot.channel_name = name.clone();
+            // the first post has a picture on its way, so the frame shows what a tile
+            // looks like before the picture lands as well as after
+            if let Some(post) = app.snapshot.posts.first() {
+                app.post_previews.insert(
+                    post.id.clone(),
+                    janem_tui::app::PostPreview {
+                        message: "m1".to_owned(),
+                        url: Some("https://cdn.discordapp.com/mock/fan.png".to_owned()),
+                        path: None,
+                        filename: Some("fan.png".to_owned()),
+                    },
+                );
+            }
         }
         if let Some(kind) = &cli.overlay {
             // the typed overlays open the way the app opens them, so the frame is
@@ -405,6 +418,23 @@ fn run_tui(
                 match runtime_handle.block_on(sender.send(command)) {
                     Ok(()) => None,
                     Err(err) => Some(format!("could not react: {}", err.message())),
+                }
+            }
+            Action::FetchPostPreview { post } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                let Ok(channel) = post.parse::<u64>() else {
+                    return Some("that post has no id to ask about".to_owned());
+                };
+                let command = Command::FetchPostPreview {
+                    nonce: nonce(),
+                    channel_id: janem_discord::ChannelId(channel),
+                };
+                match runtime_handle.block_on(sender.send(command)) {
+                    Ok(()) => None,
+                    Err(err) => Some(format!("could not ask about that post: {}", err.message())),
                 }
             }
             Action::FetchAttachment { message_id, url, filename } => {

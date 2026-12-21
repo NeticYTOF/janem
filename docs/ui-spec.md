@@ -367,11 +367,17 @@ outside the link.
 
 A forum or media channel with nothing open draws its posts as tiles in the main pane:
 a rounded box per post, the title wrapped inside it, the tags dim on the last row, and
-the selected one in the focus colour. Tiles are 26 cells wide and 4 tall with a one cell
+the selected one in the focus colour. Tiles are 26 cells wide and 8 tall with a one cell
 gap, so a 100 cell pane holds three across and a narrow one stacks them. The sidebar
 still lists the posts one per line and the keys still walk that list, so the grid cannot
-get out of step with what enter will open. A tile carries no picture yet: a post's
-attachments are not in the cache when the post list is built.
+get out of step with what enter will open.
+
+The eight rows are a title (two at most), then the picture the post's first message
+carries, drawn from the same image cache a message's picture uses. The picture is asked
+for one post at a time and only for the post under the cursor: the starter message is
+fetched from the beginning of the thread, then its attachment. Until it lands the tile
+says "loading the picture"; if it cannot be drawn it says "[picture]"; a post with no
+picture is just its title and tags.
 
 A message's pictures draw under it as half blocks. One picture takes the pane's width,
 up to 48 cells; two to four share it in a row with a one cell gap, so a post of four

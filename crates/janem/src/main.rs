@@ -768,6 +768,27 @@ fn run_tui(
                 let _ = runtime_handle.block_on(sender.send(command));
                 None
             }
+            Action::PinMessage { channel, message, pinned } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                let (Ok(channel_id), Ok(message_id)) =
+                    (channel.parse::<u64>(), message.parse::<u64>())
+                else {
+                    return Some("that message cannot be pinned".to_owned());
+                };
+                let command = Command::PinMessage {
+                    nonce: nonce(),
+                    channel_id: janem_discord::ChannelId(channel_id),
+                    message_id: janem_discord::MessageId(message_id),
+                    pinned,
+                };
+                match runtime_handle.block_on(sender.send(command)) {
+                    Ok(()) => None,
+                    Err(err) => Some(format!("could not pin that message: {}", err.message())),
+                }
+            }
             Action::FetchStickers { guild } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {

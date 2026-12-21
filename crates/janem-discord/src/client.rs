@@ -195,6 +195,17 @@ pub enum Command {
         /// where
         channel_id: ChannelId,
     },
+    /// pin a message in a channel, or unpin it
+    PinMessage {
+        /// correlation id
+        nonce: String,
+        /// where the message is
+        channel_id: ChannelId,
+        /// which message
+        message_id: MessageId,
+        /// true to pin, false to unpin
+        pinned: bool,
+    },
     /// the stickers this guild and discord's own packs offer
     FetchStickers {
         /// which guild, or none when no server is open
@@ -1024,6 +1035,34 @@ async fn run_loop(
                     let _ = events.send(ClientEvent::Voice { state }).await;
                     continue;
                 }
+                if let Command::PinMessage { nonce, channel_id, message_id, pinned } = &command {
+                    match rest.pin_message(*channel_id, *message_id, *pinned).await {
+                        Ok(()) => {
+                            // the pin list is what changed, so it is asked for again and
+                            // the picker is right the next time it opens
+                            if let Ok(messages) = rest.pins(*channel_id).await {
+                                let _ = events
+                                    .send(ClientEvent::Pins {
+                                        channel_id: *channel_id,
+                                        messages: messages.into_iter().map(Box::new).collect(),
+                                    })
+                                    .await;
+                            }
+                            let _ = events
+                                .send(ClientEvent::CommandOk {
+                                    nonce: nonce.clone(),
+                                    message: None,
+                                })
+                                .await;
+                        }
+                        Err(error) => {
+                            let _ = events
+                                .send(ClientEvent::CommandFailed { nonce: nonce.clone(), error })
+                                .await;
+                        }
+                    }
+                    continue;
+                }
                 if let Command::FetchStickers { guild_id } = &command {
                     // the guild's own stickers first, then the packs discord ships. a
                     // pack list that fails still leaves the guild's own on offer
@@ -1606,6 +1645,7 @@ async fn handle_command(
         Command::Talking { .. } => {}
         Command::FetchCommands { .. } | Command::RunCommand { .. } => {}
         Command::FetchStickers { .. } | Command::SendSticker { .. } => {}
+        Command::PinMessage { .. } => {}
         Command::SearchGifs { nonce, query } => {
             let wanted = query.trim();
             let result = if wanted.is_empty() {

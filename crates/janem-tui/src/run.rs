@@ -457,6 +457,15 @@ pub enum Action {
     },
     /// narrow a forum's post list to one tag, or clear the filter
     ForumFilter,
+    /// pin the message under the cursor, or unpin it when it already is
+    PinMessage {
+        /// which channel
+        channel: String,
+        /// which message
+        message: String,
+        /// true to pin, false to unpin
+        pinned: bool,
+    },
     /// the stickers this server and discord's packs offer
     FetchStickers {
         /// which server, when one is open
@@ -2022,6 +2031,25 @@ fn pick_message_action(app: &mut App, picked: Option<&crate::app::OverlayItem>) 
             Action::None
         }
         "open thread" => open_thread(app),
+        "pin" => {
+            let Some(message) = app.selected_message().map(|row| row.id.clone()) else {
+                app.notice = Some("there is no message under the cursor".to_owned());
+                return Action::None;
+            };
+            let Some(channel) = app.reading_channel() else {
+                app.notice = Some("pick a channel first, j and k walk the channel list".to_owned());
+                return Action::None;
+            };
+            // the same row pins and unpins: which one it is comes from the pin list,
+            // so nobody has to know a second key
+            let pinned = app.snapshot.pins.iter().any(|(id, _)| id == &message);
+            app.notice = Some(if pinned {
+                "unpinned".to_owned()
+            } else {
+                "pinned, shift+p lists the pins".to_owned()
+            });
+            Action::PinMessage { channel, message, pinned: !pinned }
+        }
         "open link" => open_selected(app),
         "edit" => edit_selected(app),
         "delete" => delete_selected(app),
@@ -2960,6 +2988,50 @@ mod tests {
             preview: preview.to_owned(),
             message_id: message_id.to_owned(),
         }
+    }
+
+    #[test]
+    fn the_pin_row_pins_and_the_same_row_unpins() {
+        let mut app = main_app();
+        app.channel_index = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| !row.is_category)
+            .expect("the mock has a channel");
+        app.message_index = 0;
+        let id = app.snapshot.messages[0].id.clone();
+        // the mock ships with pins, so start from none to test the pinning side
+        app.snapshot.pins.clear();
+        app.open_overlay(OverlayKind::Actions);
+        let row = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "pin"))
+            .expect("the actions list offers pin");
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = row;
+        }
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Action::PinMessage { pinned, message, .. } => {
+                assert!(pinned, "an unpinned message is pinned");
+                assert_eq!(message, id);
+            }
+            other => panic!("pin should ask discord to pin: {other:?}"),
+        }
+        assert!(app.notice.as_deref().unwrap_or_default().contains("pinned"));
+
+        // once it is in the pin list, the same row takes it back out
+        app.snapshot.pins = vec![(id, "a pin".to_owned())];
+        app.open_overlay(OverlayKind::Actions);
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = row;
+        }
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Action::PinMessage { pinned, .. } => assert!(!pinned, "a pinned message is unpinned"),
+            other => panic!("the same row should unpin: {other:?}"),
+        }
+        assert!(app.notice.as_deref().unwrap_or_default().contains("unpinned"));
     }
 
     #[test]

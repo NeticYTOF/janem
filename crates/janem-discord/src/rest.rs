@@ -861,6 +861,21 @@ impl Rest {
             .await
     }
 
+    /// pin a message in a channel, or unpin it
+    pub async fn pin_message(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+        pinned: bool,
+    ) -> Result<(), Error> {
+        let path = format!("/channels/{channel}/pins/{message}");
+        let method = if pinned { Method::Put } else { Method::Delete };
+        let _: Value = self
+            .request(method, Route::Pins, &path, Some(channel.0), None, None)
+            .await?;
+        Ok(())
+    }
+
     /// one user by id
     pub async fn user(&self, user: UserId) -> Result<crate::model::User, Error> {
         let path = format!("/users/{user}");

@@ -128,11 +128,17 @@ that is his call, but the file says so instead of implying it away.
 
 | feature | status |
 | --- | --- |
-| voice channels, join and leave | partial (the gateway is asked to join, the two dispatches that answer it are read, the voice socket is opened and the handshake runs to the key: hello, identify, ip discovery over udp, protocol selection, and the session description with the key. the packets are sealed the way discord seals them, xsalsa20-poly1305 over a twelve byte header, and any other mode is refused in words rather than left silent. with a build made with the audio flag, joining a call opens the microphone, sends twenty millisecond opus frames sealed the way discord seals them, and sets the speaking flag while he talks, so his voice is heard, and it plays back what everyone else sends, mixed into one stream. per person volume and mute, a jitter buffer, and dave are not there yet, and a server that requires dave will not carry the call) |
+| voice channels, join and leave | built (with the audio flag: the microphone goes out as twenty millisecond opus frames and everyone else's sound comes back and plays. the voice socket runs the whole handshake, the packets are sealed xsalsa20-poly1305 the way discord seals them, leaving stops the socket and the microphone together. proven against the wire shapes and the library, not yet in a real call) |
+| encrypted calls (dave) | built (with the dave flag: the key exchange is answered step by step, each opus frame is sealed with the group key before the packet is sealed with the call key, and a call that cannot encrypt holds the sound back rather than sending it plain. not yet proven in a real call) |
+| volume and mute per person | built (a mute and a gain from 0 to 200 percent for each person in the call, applied to their sound before it plays, with keys for it in the channel pane) |
+| who is talking | built (from the sound that is actually arriving, shown as a filled dot, not from the flag anyone sends) |
+| picking a microphone and a speaker | built (janem devices lists them, the voice section of the config names them, and a device that will not run at 48k is refused in words) |
 | push to talk | not started |
 | noise suppression | not started |
+| a jitter buffer | not started (a bursty network will sound like gaps) |
 | watch a screen share | not started |
 | broadcast a screen share | not started |
+| video calls | not started |
 | export voice state for overlays | not started |
 
 ## parity order

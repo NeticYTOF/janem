@@ -7,6 +7,8 @@
 //! rather than sent late, because late sound is worse than a small gap.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::error::Error;
@@ -25,7 +27,16 @@ const QUEUE_LIMIT: usize = 50;
 const TAIL: Duration = Duration::from_millis(250);
 
 /// open the microphone and send sound until the call ends or the device goes away
-pub async fn run(mut call: VoiceConnection, device: Option<String>) -> Result<(), Error> {
+///
+/// `open` is the microphone's gate. while it is shut the sound is thrown away instead
+/// of sent, and silence goes out in its place: discord expects a packet every twenty
+/// milliseconds for as long as the call lasts, so a shut microphone is quiet rather
+/// than absent. that is what push to talk needs.
+pub async fn run(
+    mut call: VoiceConnection,
+    device: Option<String>,
+    open: Arc<AtomicBool>,
+) -> Result<(), Error> {
     let (capture, mut sound) = audio::open(device.as_deref())?;
     tracing::info!("voice: sending from {}", capture.device_line());
 
@@ -36,6 +47,8 @@ pub async fn run(mut call: VoiceConnection, device: Option<String>) -> Result<()
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut talking = false;
     let mut last_frame = Instant::now();
+    // encoded once, since it never changes
+    let silence = encoder.encode(&[0i16; audio::FRAME_VALUES])?;
 
     loop {
         tokio::select! {
@@ -54,6 +67,17 @@ pub async fn run(mut call: VoiceConnection, device: Option<String>) -> Result<()
                 }
             }
             _ = ticker.tick() => {
+                if !open.load(Ordering::Relaxed) {
+                    // a shut microphone drops what it caught rather than sending it
+                    // late, and the ring around the name goes out
+                    queue.clear();
+                    if talking {
+                        call.speaking(false)?;
+                        talking = false;
+                    }
+                    call.send_frame(&silence).await?;
+                    continue;
+                }
                 if let Some(block) = queue.pop_front() {
                     let frame = encoder.encode(&block)?;
                     call.send_frame(&frame).await?;

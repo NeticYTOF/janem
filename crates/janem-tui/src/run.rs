@@ -398,6 +398,11 @@ pub enum Action {
         /// true to start, false to stop
         on: bool,
     },
+    /// open or shut the microphone in the call, which is what push to talk changes
+    Talking {
+        /// true to send sound, false to send silence
+        on: bool,
+    },
     /// join a voice channel, or leave the one that is joined
     JoinVoice {
         /// which channel, or none to leave
@@ -550,6 +555,15 @@ fn voice_volume(app: &mut crate::app::App, up: bool) -> Action {
 }
 
 pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
+    // a release is only ever the end of holding to talk, and only where the terminal
+    // reports one at all
+    if key.kind == KeyEventKind::Release {
+        if app.keymap.lookup(&key) == Some(crate::keymap::Binding::PushToTalk) {
+            app.mic_open = false;
+            return Action::Talking { on: false };
+        }
+        return Action::None;
+    }
     if key.kind != KeyEventKind::Press {
         return Action::None;
     }
@@ -1101,6 +1115,27 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
                 app.editing = true;
             }
             Action::None
+        }
+        Binding::PushToTalk => {
+            if app.voice.is_none() {
+                app.notice = Some("join a call first, v joins the channel under the cursor".to_owned());
+                return Action::None;
+            }
+            // holding is what the key is for, but only a terminal that reports the
+            // release can do it; otherwise one press is one toggle
+            if app.hold_to_talk {
+                app.mic_open = true;
+                app.notice = Some("microphone open, let go to stop".to_owned());
+                Action::Talking { on: true }
+            } else {
+                app.mic_open = !app.mic_open;
+                app.notice = Some(if app.mic_open {
+                    "microphone open".to_owned()
+                } else {
+                    "microphone shut, the call still hears silence".to_owned()
+                });
+                Action::Talking { on: app.mic_open }
+            }
         }
         Binding::Leader => {
             app.leader = true;
@@ -1919,6 +1954,14 @@ impl Restore {
             crossterm::event::EnableMouseCapture,
             crossterm::event::EnableFocusChange
         )?;
+        // releases are what holding to talk needs. a terminal that does not know the
+        // sequence ignores it, and the key falls back to a toggle
+        let _ = crossterm::execute!(
+            std::io::stdout(),
+            crossterm::event::PushKeyboardEnhancementFlags(
+                crossterm::event::KeyboardEnhancementFlags::REPORT_EVENT_TYPES
+            )
+        );
         Ok(Self)
     }
 }
@@ -1930,6 +1973,7 @@ impl Drop for Restore {
             crossterm::cursor::Show,
             crossterm::event::DisableMouseCapture,
             crossterm::event::DisableFocusChange,
+            crossterm::event::PopKeyboardEnhancementFlags,
             crossterm::terminal::LeaveAlternateScreen
         );
         let _ = crossterm::terminal::disable_raw_mode();
@@ -1946,6 +1990,8 @@ pub fn run(
     mut on_action: impl FnMut(&mut App, Action) -> Option<String>,
 ) -> std::io::Result<Outcome> {
     let _restore = Restore::enter()?;
+    // key releases are what holding to talk needs, and only some terminals send them
+    app.hold_to_talk = crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false);
     let backend = CrosstermBackend::new(std::io::stdout());
     let mut terminal = Terminal::new(backend)?;
     terminal.clear()?;
@@ -3162,6 +3208,40 @@ mod tests {
 
 
     #[test]
+    fn the_talk_key_toggles_the_microphone_where_a_release_cannot_be_seen() {
+        let mut app = main_app();
+        app.voice = Some("c6".to_owned());
+        app.hold_to_talk = false;
+        let talk = KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL);
+        assert_eq!(handle_key(&mut app, talk), Action::Talking { on: false });
+        assert!(!app.mic_open);
+        assert_eq!(handle_key(&mut app, talk), Action::Talking { on: true });
+        assert!(app.mic_open);
+    }
+
+    #[test]
+    fn holding_talks_and_letting_go_stops() {
+        let mut app = main_app();
+        app.voice = Some("c6".to_owned());
+        app.hold_to_talk = true;
+        let mut talk = KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL);
+        assert_eq!(handle_key(&mut app, talk), Action::Talking { on: true });
+        assert!(app.mic_open);
+        talk.kind = KeyEventKind::Release;
+        assert_eq!(handle_key(&mut app, talk), Action::Talking { on: false });
+        assert!(!app.mic_open);
+    }
+
+    #[test]
+    fn the_talk_key_outside_a_call_says_what_it_needs() {
+        let mut app = main_app();
+        app.voice = None;
+        let talk = KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL);
+        assert_eq!(handle_key(&mut app, talk), Action::None);
+        assert!(app.notice.as_deref().unwrap_or_default().contains("join a call"));
+    }
+
+    #[test]
     fn a_call_shows_the_share_key_in_the_hint_line() {
         let mut app = main_app();
         app.focus = Pane::Channels;
@@ -3179,10 +3259,14 @@ mod tests {
         let bottom = frame.lines().last().unwrap_or_default();
         println!("{frame}");
         assert!(
-            bottom.contains("s share screen"),
+            bottom.contains("s share"),
             "the hint line names the share key: {bottom}"
         );
         assert!(bottom.contains("v leave"), "and still names leaving: {bottom}");
+        // the microphone's state and its key are both on screen, since a shut one is
+        // silent with no other sign
+        assert!(bottom.contains("talk"), "the hint names the talk key: {bottom}");
+        assert!(bottom.contains("mic open"), "and says the microphone is open: {bottom}");
     }
 
     #[test]

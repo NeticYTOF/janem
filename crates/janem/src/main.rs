@@ -621,6 +621,16 @@ fn run_tui(
                 let _ = runtime_handle.block_on(sender.send(command));
                 None
             }
+            Action::Talking { on } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                match runtime_handle.block_on(sender.send(Command::Talking { on })) {
+                    Ok(()) => None,
+                    Err(err) => Some(format!("could not change the microphone: {}", err.message())),
+                }
+            }
             Action::SignOut => {
                 // the session lives in the platform's own store, and this is the only
                 // thing that ever removes it. the running connection stays up until

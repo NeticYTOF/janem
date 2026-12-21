@@ -139,6 +139,20 @@ account being left takes its guilds, its messages and its half-typed line along.
 - the store never blocks a command; a slow disk shows up as a late `HistoryPage`,
   never as a hung send
 
+## the microphone's gate
+
+`Command::Talking { on }` opens or shuts the microphone without leaving the call. the
+gate is one `AtomicBool` shared with the sender: while it is shut, the sender throws
+away what the microphone caught instead of sending it late, tells the server the person
+stopped talking, and sends encoded silence in its place. discord wants a packet every
+twenty milliseconds for as long as the call lasts, so a shut microphone is quiet rather
+than absent, and the call does not drop.
+
+push to talk is that gate with a key held down. the terminal reports a release only when
+it supports the keyboard enhancement protocol, which janem asks for at startup; where it
+is refused, one press of the same key toggles the gate instead, because a hold that never
+ends would leave the microphone open with no sign.
+
 ## voice, in layers
 
 voice is four layers, and each one is honest about what it does not do yet.

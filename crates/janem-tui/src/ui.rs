@@ -877,19 +877,30 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
     if !app.snapshot.me.is_empty() {
         spans.push(Span::styled(format!("  {}", app.snapshot.me), theme.dim(Token::Faint)));
     }
+    // in a call, whether the microphone is open is worth a word: a shut one is
+    // silent, and silence with no explanation is the worst way to find out
+    if app.voice.is_some() {
+        spans.push(Span::styled(
+            if app.mic_open { "  mic open" } else { "  mic shut" },
+            theme.style(if app.mic_open { Token::Ok } else { Token::Danger }),
+        ));
+    }
     if let Some(notice) = &app.notice {
         spans.push(Span::styled(format!("  {notice}"), theme.style(Token::Danger)));
     }
     let hint = match app.focus {
-        Pane::Guilds => "j/k pick a server  h/l move  i type",
+        Pane::Guilds => "j/k pick a server  h/l move  i type".to_owned(),
         // in a call the channel pane also drives the people in it, so the keys for
-        // that are named here rather than hidden in the help overlay
-        Pane::Channels if !app.voice_members.is_empty() => {
-            "[ ] pick a person  m mute  +/- volume  s share screen  v leave"
-        }
-        Pane::Channels => "j/k pick a channel  h/l move  i type",
-        Pane::Messages => "j/k scroll  i type  ? keys",
-        Pane::Members => "j/k pick a member  h/l move",
+        // that are named here rather than hidden in the help overlay. the microphone's
+        // state is here too, because a shut microphone that says nothing is the worst
+        // way to find out
+        Pane::Channels if !app.voice_members.is_empty() => format!(
+            "[ ] pick  m mute  +/- vol  s share  {} talk  v leave",
+            app.keymap.keys_label(crate::keymap::Binding::PushToTalk),
+        ),
+        Pane::Channels => "j/k pick a channel  h/l move  i type".to_owned(),
+        Pane::Messages => "j/k scroll  i type  ? keys".to_owned(),
+        Pane::Members => "j/k pick a member  h/l move".to_owned(),
     };
     let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
     let room = (area.width as usize).saturating_sub(used + 1);

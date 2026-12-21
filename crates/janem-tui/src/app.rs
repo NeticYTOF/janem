@@ -807,6 +807,10 @@ pub struct App {
     pub focused: bool,
     /// whether the next key belongs to the leader window rather than the screen
     pub leader: bool,
+    /// whether the microphone is open, which push to talk and a mute key both change
+    pub mic_open: bool,
+    /// whether this terminal reports key releases, which is what holding to talk needs
+    pub hold_to_talk: bool,
     /// whether the inbox that was already there when janem started has been taken as
     /// history rather than news
     pub notes_started: bool,
@@ -896,6 +900,8 @@ impl App {
             told: std::collections::HashSet::new(),
             focused: true,
             leader: false,
+            mic_open: true,
+            hold_to_talk: false,
             notes_started: false,
             choosing: None,
             gif_searched: None,

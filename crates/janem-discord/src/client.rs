@@ -220,6 +220,12 @@ pub enum Command {
         /// up when true
         louder: bool,
     },
+    /// open or shut the microphone without leaving the call, which is what push to
+    /// talk and a mute key both need
+    Talking {
+        /// true to send sound, false to send silence
+        on: bool,
+    },
     /// join a voice channel, or leave with no channel
     JoinVoice {
         /// which server
@@ -596,6 +602,7 @@ async fn join_call(
     #[allow(unused_variables)] microphone: Option<String>,
     #[allow(unused_variables)] speaker: Option<String>,
     #[allow(unused_variables)] events: mpsc::Sender<ClientEvent>,
+    #[allow(unused_variables)] gate: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> Result<(), crate::error::Error> {
     #[cfg(feature = "audio")]
     {
@@ -611,7 +618,7 @@ async fn join_call(
             call.callers.clone(),
             events.clone(),
         ));
-        let sent = crate::voice::sender::run(call, microphone).await;
+        let sent = crate::voice::sender::run(call, microphone, gate).await;
         listener.abort();
         sent
     }
@@ -711,6 +718,8 @@ async fn run_loop(
     // the map of who is in the call, kept here too so a key press can reach it while
     // the call is up
     let mut callers_now: Option<crate::voice::CallersHandle> = None;
+    // the microphone's gate, shared with the sender: shut means silence goes out
+    let mic_open = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
     loop {
         tokio::select! {
             _ = shutdown.changed() => {
@@ -876,6 +885,10 @@ async fn run_loop(
                             // everything it touches
                             let microphone = voice_devices.input.clone();
                             let speaker = voice_devices.output.clone();
+                            // a join starts with the microphone open, which is what a
+                            // fresh call means
+                            mic_open.store(true, std::sync::atomic::Ordering::Relaxed);
+                            let gate = mic_open.clone();
                             // the sound side needs the same event channel, because who is
                             // talking is learned from the sound and not from a flag
                             let voice_events = speaking.clone();
@@ -892,7 +905,7 @@ async fn run_loop(
                                 };
                                 let work = async move {
                                     let call = crate::voice::connect(&ticket, &user_id, tx, callers).await?;
-                                    join_call(call, microphone, speaker, voice_events).await
+                                    join_call(call, microphone, speaker, voice_events, gate).await
                                 };
                                 let (result, ()) = tokio::join!(work, forward);
                                 if let Err(error) = result {
@@ -960,6 +973,10 @@ async fn run_loop(
                     {
                         callers.louder(id, *louder);
                     }
+                    continue;
+                }
+                if let Command::Talking { on } = &command {
+                    mic_open.store(*on, std::sync::atomic::Ordering::Relaxed);
                     continue;
                 }
                 if let Command::JoinVoice { guild_id, channel_id, self_mute, self_deaf } = &command {
@@ -1544,6 +1561,7 @@ async fn handle_command(
         Command::ShareScreen { .. } => {}
         // both are handled above, because they touch the call's map rather than the rest
         Command::MutePerson { .. } | Command::PersonVolume { .. } => {}
+        Command::Talking { .. } => {}
         Command::FetchCommands { .. } | Command::RunCommand { .. } => {}
         Command::SearchGifs { nonce, query } => {
             let wanted = query.trim();

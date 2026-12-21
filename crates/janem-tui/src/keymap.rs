@@ -87,6 +87,9 @@ pub enum Binding {
     Dismiss,
     /// open the leader window, a short list of single keys
     Leader,
+    /// hold to talk: open the microphone while held, or toggle it where the terminal
+    /// cannot report a release
+    PushToTalk,
 }
 
 /// the keys the leader window starts with: one letter for the things a chat client is
@@ -107,7 +110,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 35] = [
+    pub const ALL: [Binding; 36] = [
         Binding::MoveDown,
         Binding::MoveUp,
         Binding::PaneNext,
@@ -142,6 +145,7 @@ impl Binding {
         Binding::Help,
         Binding::Dismiss,
         Binding::Leader,
+        Binding::PushToTalk,
         Binding::Quit,
     ];
 
@@ -183,6 +187,7 @@ impl Binding {
             Binding::MessageReply => "message_reply",
             Binding::Dismiss => "dismiss",
             Binding::Leader => "leader",
+            Binding::PushToTalk => "push_to_talk",
         }
     }
 
@@ -224,6 +229,7 @@ impl Binding {
             Binding::MessageReply => "reply",
             Binding::Dismiss => "back one step",
             Binding::Leader => "the leader window: one key, then one letter",
+            Binding::PushToTalk => "hold to talk in a call",
         }
     }
 
@@ -477,6 +483,12 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         set(Binding::Quit, &[plain(KeyCode::Char('q'))]);
         // space is free outside the composer, which is where the leader is used
         set(Binding::Leader, &[plain(KeyCode::Char(' '))]);
+        // holding needs the terminal to report key releases, which the run loop asks
+        // for; where that is refused the same key toggles the microphone instead
+        set(
+            Binding::PushToTalk,
+            &[Key { code: KeyCode::Char('t'), ctrl: true, alt: false }],
+        );
         let leader = DEFAULT_LEADER.iter().copied().collect();
         Self { bindings, leader }
     }

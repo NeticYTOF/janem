@@ -133,7 +133,7 @@ that is his call, but the file says so instead of implying it away.
 | volume and mute per person | built (a mute and a gain from 0 to 200 percent for each person in the call, applied to their sound before it plays, with keys for it in the channel pane) |
 | who is talking | built (from the sound that is actually arriving, shown as a filled dot, not from the flag anyone sends) |
 | picking a microphone and a speaker | built (janem devices lists them, the voice section of the config names them, and a device that will not run at 48k is refused in words) |
-| push to talk | not started |
+| push to talk | done (hold ctrl+t where the terminal reports key releases, one press toggles where it does not; while shut the sender throws the microphone's sound away and sends silence, so the call stays connected and nobody hears him. the status line says mic open or mic shut the whole time. not verified in a real call) |
 | noise suppression | not started |
 | a jitter buffer | not started (a bursty network will sound like gaps) |
 | broadcast a screen share | built (with the video flag: s in a call asks the gateway for a stream, opens the share socket on its own connection, grabs the screen, scales it, encodes h264 and sends it on a frame clock until s again or the call ends. discord documents none of this, so every shape was read from a working client. the encoder takes about a fifth of a second a frame at 640x360 on this machine, so a share runs at a few frames a second rather than thirty) |

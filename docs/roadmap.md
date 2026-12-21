@@ -46,6 +46,10 @@ what janem does differently.
 - the leader window: `space` opens a short list of single letters, each running an
   action, with the letters living in a `[leader_chords]` table in the keymap file so a
   bad name is reported rather than silently dead. `enter` runs the row under the cursor.
+- push to talk: `ctrl+t` holds the microphone open where the terminal reports key
+  releases, and toggles it where it does not. while shut, the sender throws the captured
+  sound away and sends encoded silence, so the call stays up and nobody hears him, and
+  the status line says which it is.
 - desktop notifications: a mention or a dm in a channel that is not the one being read,
   or anything at all while the terminal has lost focus, goes out as OSC 9 or OSC 777
   with the bell as the fallback, wrapped for tmux. the inbox that was already there on
@@ -54,11 +58,11 @@ what janem does differently.
 
 ## next
 
-1. push to talk and a jitter buffer for voice.
+1. a jitter buffer for voice.
 4. sticker images and poll voting. both are read today (a sticker's name, a poll's
    question and counts), and neither can be acted on yet.
-5. push to talk and a jitter buffer for voice. the microphone streams continuously and
-   arriving sound plays as it lands, which a bursty network will turn into gaps.
+4. a jitter buffer for voice. arriving sound plays as it lands, which a bursty network
+   turns into gaps.
 6. message translation, which is blocked on a provider: there is nothing honest to ship
    until there is one, and a dead button is worse than an absent one.
 7. an editable theme and notification settings from the settings screen, with the file

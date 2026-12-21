@@ -1942,6 +1942,8 @@ fn wanted_ack(app: &mut App) -> Action {
     {
         app.snapshot.channels[index].unread = false;
         app.snapshot.channels[index].mentions = 0;
+        // and if that was the last unread channel in the server, its rail row goes too
+        app.refresh_guild_badges();
     }
     Action::Ack { channel, message }
 }
@@ -5073,7 +5075,15 @@ mod tests {
             .position(|row| !row.is_category)
             .expect("the mock has a channel");
         app.channel_index = index;
+        // this one channel is the only unread thing in the server, so the rail's dot
+        // has nothing left to count once it is read
+        for row in &mut app.snapshot.channels {
+            row.unread = false;
+            row.mentions = 0;
+        }
         app.snapshot.channels[index].unread = true;
+        // the rail's first row is the dm list, which has no server row to keep tidy
+        app.guild_index = 1;
         let action = wanted_ack(&mut app);
         match action {
             Action::Ack { channel, message } => {
@@ -5084,6 +5094,8 @@ mod tests {
         }
         assert!(!app.snapshot.channels[index].unread, "the badge did not clear");
         assert_eq!(wanted_ack(&mut app), Action::None, "it acked twice");
+        // the server's rail row counted that channel, so it counts it no longer
+        assert_eq!(app.snapshot.guilds[app.guild_index].unread, 0, "the rail kept the dot");
     }
 
     #[test]

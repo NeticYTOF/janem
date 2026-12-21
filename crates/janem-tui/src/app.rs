@@ -1391,6 +1391,23 @@ impl App {
         });
     }
 
+    /// the dot on the server's rail row is the sum of its channels, so reading the
+    /// last unread one takes the dot with it instead of leaving the server looking
+    /// busy with nothing inside
+    pub fn refresh_guild_badges(&mut self) {
+        let unread = self.snapshot.channels.iter().filter(|channel| channel.unread).count() as u32;
+        let mentions: u32 = self.snapshot.channels.iter().map(|channel| channel.mentions).sum();
+        let Some(row) = self.snapshot.guilds.get_mut(self.guild_index) else {
+            return;
+        };
+        // the dm rail has no server row of its own to keep tidy
+        if row.id == "dm" {
+            return;
+        }
+        row.unread = unread;
+        row.mentions = mentions;
+    }
+
     /// turn the room filter on or off, remember it, and say what it is now
     ///
     /// the microphone is where it happens, so the caller sends this to the backend as

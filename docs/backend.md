@@ -267,6 +267,11 @@ about thirty seconds, behind a `video` feature that nothing uses yet. that was t
 most likely to be a wall, and it is not one. the rest of screen share is a capture path,
 a frame clock and a decoder, and none of it is started.
 
+the stream messages exist in code now, tested for their shape: asking to share, naming a
+share, holding it and stopping it, and the voice state that says this client is sending
+video. nothing sends them yet, because a share with no video behind it is a button that
+lies, so they wait for the capture path rather than shipping as a dead key.
+
 what is still not proven: none of this has been in a real call yet.
 
 ## screen share, what the reference says

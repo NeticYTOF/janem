@@ -881,8 +881,88 @@ pub fn member_from_state(body: &Value) -> Option<VoiceMember> {
     })
 }
 
+
+/// the stream key discord uses to name a share: server, channel and the person sharing
+pub fn stream_key(guild_id: &str, channel_id: &str, user_id: &str) -> String {
+    format!("guild:{guild_id}:{channel_id}:{user_id}")
+}
+
+/// ask to start sharing. the gateway answers with a server and a token, and the share
+/// runs on a second voice connection of its own.
+pub fn stream_create(guild_id: &str, channel_id: &str) -> Value {
+    json!({
+        "op": 18,
+        "d": {
+            "type": "guild",
+            "guild_id": guild_id,
+            "channel_id": channel_id,
+            "preferred_region": null,
+        }
+    })
+}
+
+/// say whether the share is running or held
+pub fn stream_set_paused(guild_id: &str, channel_id: &str, user_id: &str, paused: bool) -> Value {
+    json!({
+        "op": 22,
+        "d": { "stream_key": stream_key(guild_id, channel_id, user_id), "paused": paused }
+    })
+}
+
+/// stop sharing
+pub fn stream_delete(guild_id: &str, channel_id: &str, user_id: &str) -> Value {
+    json!({
+        "op": 19,
+        "d": { "stream_key": stream_key(guild_id, channel_id, user_id) }
+    })
+}
+
+/// the voice state that tells discord this client is sending video in a channel
+pub fn voice_state_video(guild_id: &str, channel_id: &str, video: bool) -> Value {
+    json!({
+        "op": 4,
+        "d": {
+            "guild_id": guild_id,
+            "channel_id": channel_id,
+            "self_mute": false,
+            "self_deaf": true,
+            "self_video": video,
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn starting_a_stream_names_the_server_and_the_channel() {
+        let message = stream_create("11", "22");
+        assert_eq!(message["op"], 18);
+        assert_eq!(message["d"]["type"], "guild");
+        assert_eq!(message["d"]["guild_id"], "11");
+        assert_eq!(message["d"]["channel_id"], "22");
+    }
+
+    #[test]
+    fn a_stream_is_named_by_server_channel_and_person() {
+        assert_eq!(stream_key("11", "22", "33"), "guild:11:22:33");
+        let paused = stream_set_paused("11", "22", "33", false);
+        assert_eq!(paused["op"], 22);
+        assert_eq!(paused["d"]["stream_key"], "guild:11:22:33");
+        assert_eq!(paused["d"]["paused"], false);
+        let stopped = stream_delete("11", "22", "33");
+        assert_eq!(stopped["op"], 19);
+        assert_eq!(stopped["d"]["stream_key"], "guild:11:22:33");
+    }
+
+    #[test]
+    fn the_voice_state_that_starts_video_says_so() {
+        let message = voice_state_video("11", "22", true);
+        assert_eq!(message["op"], 4);
+        assert_eq!(message["d"]["self_video"], true);
+        assert_eq!(message["d"]["channel_id"], "22");
+    }
+
 
     #[test]
     fn a_voice_state_names_the_person_and_the_channel() {

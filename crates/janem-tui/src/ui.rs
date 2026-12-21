@@ -155,10 +155,13 @@ fn draw_main(frame: &mut Frame, app: &App, area: Rect) {
     } else {
         0
     };
-    // the member list keeps the width it was set to, within reason, and only appears
-    // when there is room for a conversation beside it
+    // the member list keeps the width it was set to, within reason. on a narrow screen
+    // it is not worth a column of the conversation until someone asks for it, so there
+    // it appears only while the cursor is in it
     let member_width = if main.width >= 110 {
         app.member_width.get().clamp(14, 40).min(main.width / 3)
+    } else if app.focus == Pane::Members && main.width >= 60 {
+        16
     } else {
         0
     };
@@ -1773,6 +1776,24 @@ mod tests {
         on.camera = true;
         let frame = crate::dump_frame(&on, 100, 30);
         assert!(frame.contains("camera on"), "{frame}");
+    }
+
+    #[test]
+    fn a_narrow_screen_shows_the_member_list_when_the_cursor_is_in_it() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert_eq!(
+            app.regions.get().members.width,
+            0,
+            "a hundred columns is not enough for three panes\n{frame}"
+        );
+
+        // the cursor can still walk into it, and then it is there
+        app.focus = Pane::Members;
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(app.regions.get().members.width >= 14, "the member list should appear\n{frame}");
+        assert!(frame.contains("orry"), "and say who is in the channel\n{frame}");
     }
 
     #[test]

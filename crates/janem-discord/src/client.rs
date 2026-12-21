@@ -206,6 +206,26 @@ pub enum Command {
         /// how many results at most
         limit: u8,
     },
+    /// ask which slash commands a channel offers
+    FetchCommands {
+        /// correlation id
+        nonce: String,
+        /// where
+        channel_id: ChannelId,
+    },
+    /// run a slash command, with the words that were typed after its name
+    RunCommand {
+        /// correlation id
+        nonce: String,
+        /// where
+        channel_id: ChannelId,
+        /// which server, when the channel is in one
+        guild_id: Option<GuildId>,
+        /// the command's name, without the slash
+        name: String,
+        /// what was typed after it
+        args: Vec<String>,
+    },
     /// ask for gifs for what was typed, or what is trending when it is empty
     SearchGifs {
         /// correlation id
@@ -370,6 +390,13 @@ pub enum ClientEvent {
     },
     /// heartbeat round trip
     Latency(Duration),
+    /// the slash commands a channel offers
+    Commands {
+        /// the channel they were asked for
+        channel_id: ChannelId,
+        /// what came back
+        commands: Vec<crate::model::AppCommand>,
+    },
     /// gifs for the picker
     Gifs {
         /// the search these answer
@@ -485,6 +512,10 @@ async fn run_loop(
     mut presence: Value,
 ) {
     let mut connected_once = false;
+    // the slash commands each channel has offered, so a typed /name can be turned
+    // into the interaction discord wants without asking for the list again
+    let mut offered: std::collections::HashMap<ChannelId, Vec<crate::model::AppCommand>> =
+        std::collections::HashMap::new();
     loop {
         tokio::select! {
             _ = shutdown.changed() => {
@@ -544,6 +575,52 @@ async fn run_loop(
             Some(command) = commands.recv() => {
                 if matches!(command, Command::Shutdown) {
                     return;
+                }
+                // the command list and the commands themselves are answered here,
+                // because this loop is what remembers which channel has which
+                if let Command::FetchCommands { nonce, channel_id } = &command {
+                    let nonce = nonce.clone();
+                    let channel_id = *channel_id;
+                    match rest.channel_commands(channel_id).await {
+                        Ok(list) => {
+                            offered.insert(channel_id, list.clone());
+                            let _ = events
+                                .send(ClientEvent::Commands { channel_id, commands: list })
+                                .await;
+                        }
+                        Err(error) => {
+                            let _ = events.send(ClientEvent::CommandFailed { nonce, error }).await;
+                        }
+                    }
+                    continue;
+                }
+                if let Command::RunCommand { nonce, channel_id, guild_id, name, args } = &command {
+                    let nonce = nonce.clone();
+                    let channel_id = *channel_id;
+                    let guild_id = *guild_id;
+                    let found = offered
+                        .get(&channel_id)
+                        .and_then(|list| list.iter().find(|command| command.name == *name))
+                        .cloned();
+                    match found {
+                        Some(found) => match rest.run_command(channel_id, guild_id, &found, args).await {
+                            Ok(()) => {
+                                let _ = events
+                                    .send(ClientEvent::CommandOk { nonce, message: None })
+                                    .await;
+                            }
+                            Err(error) => {
+                                let _ = events.send(ClientEvent::CommandFailed { nonce, error }).await;
+                            }
+                        },
+                        None => {
+                            let error = Error::Internal(format!(
+                                "no command called /{name} in this channel. type / in the composer to see the ones it has"
+                            ));
+                            let _ = events.send(ClientEvent::CommandFailed { nonce, error }).await;
+                        }
+                    }
+                    continue;
                 }
                 // a status is a gateway frame, not a rest call, so it never reaches
                 // the command handler
@@ -974,6 +1051,7 @@ async fn handle_command(
                 .send(ClientEvent::SearchResults { nonce, channel_id, query, messages })
                 .await;
         }
+        Command::FetchCommands { .. } | Command::RunCommand { .. } => {}
         Command::SearchGifs { nonce, query } => {
             let wanted = query.trim();
             let result = if wanted.is_empty() {

@@ -108,6 +108,17 @@ impl Live {
                     self.dms = channels.into_iter().map(|channel| *channel).collect();
                     self.dirty = true;
                 }
+                janem_discord::ClientEvent::Commands { channel_id, commands } => {
+                    // only the channel being read keeps its list, so switching
+                    // channels asks again rather than showing the wrong commands
+                    let showing = app.selected_channel().map(|row| row.id.clone());
+                    if showing.as_deref() == Some(channel_id.to_string().as_str()) {
+                        app.snapshot.commands = commands
+                            .iter()
+                            .map(|command| (command.name.clone(), command.description.clone()))
+                            .collect();
+                    }
+                }
                 janem_discord::ClientEvent::Gifs { gifs, .. } => {
                     app.snapshot.gifs = gifs
                         .iter()
@@ -250,6 +261,18 @@ pub enum Action {
         guild: String,
         /// the last member of the page before this one
         after: Option<String>,
+    },
+    /// ask which slash commands this channel offers
+    FetchCommands {
+        /// where
+        channel: String,
+    },
+    /// run a slash command
+    RunCommand {
+        /// its name, without the slash
+        name: String,
+        /// what was typed after it
+        args: Vec<String>,
     },
     /// find a gif, with an empty query for what is trending
     SearchGifs {
@@ -480,6 +503,11 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 if text.trim().is_empty() {
                     app.cancel_edit();
                     return Action::None;
+                }
+                // a slash command is not a message: it goes to discord as an
+                // interaction, with the words after the name as its arguments
+                if let Some((name, args)) = split_command(&text) {
+                    return Action::RunCommand { name, args };
                 }
                 // a file goes up with the same enter, because remembering a second
                 // command for it is exactly the kind of friction this is meant to lose
@@ -760,6 +788,22 @@ pub fn handle_mouse(app: &mut App, mouse: MouseEvent) -> Action {
     }
 }
 
+/// ask for the channel's slash commands, once per channel
+fn wanted_commands(app: &mut App) -> Action {
+    let Some(channel) = app.selected_channel() else {
+        return Action::None;
+    };
+    if channel.is_category || channel.is_voice {
+        return Action::None;
+    }
+    if app.commands_for.as_deref() == Some(channel.id.as_str()) {
+        return Action::None;
+    }
+    let id = channel.id.clone();
+    app.commands_for = Some(id.clone());
+    Action::FetchCommands { channel: id }
+}
+
 /// why the loop stopped
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
@@ -782,6 +826,38 @@ pub fn suggest(app: &mut App) {
         .map(|(index, ch)| index + ch.len_utf8())
         .unwrap_or(0);
     let token = &text[start..];
+
+    // a slash at the very start is a command, and its name is one word
+    if let Some(rest) = text.strip_prefix('/')
+        && !rest.contains(' ')
+    {
+        let needle = rest.to_lowercase();
+        let items: Vec<(String, String)> = app
+            .snapshot
+            .commands
+            .iter()
+            .filter(|(name, description)| {
+                name.to_lowercase().starts_with(&needle)
+                    || description.to_lowercase().contains(&needle)
+            })
+            .take(8)
+            .map(|(name, description)| {
+                (format!("/{name}  {description}"), format!("/{name} "))
+            })
+            .collect();
+        app.autocomplete = if items.is_empty() {
+            None
+        } else {
+            Some(crate::app::Autocomplete {
+                trigger: '/',
+                query: rest.to_owned(),
+                start: 0,
+                items,
+                selected: 0,
+            })
+        };
+        return;
+    }
 
     let mut trigger = None;
     let mut query = String::new();
@@ -960,6 +1036,22 @@ fn split_attach(text: &str) -> Option<(String, String)> {
         return None;
     }
     Some((path.to_owned(), String::new()))
+}
+
+/// what a typed line asks for, when it starts with a slash
+///
+/// `/attach` is janem's own command and never leaves the client, so it is not one of
+/// these. everything else is a command an application offered, with the words after
+/// its name as its arguments.
+fn split_command(text: &str) -> Option<(String, Vec<String>)> {
+    let trimmed = text.trim();
+    let rest = trimmed.strip_prefix('/')?;
+    let mut words = rest.split_whitespace();
+    let name = words.next()?;
+    if name.is_empty() || name == "attach" {
+        return None;
+    }
+    Some((name.to_owned(), words.map(str::to_owned).collect()))
 }
 
 /// ask the backend for results when the search box has enough in it
@@ -1299,6 +1391,10 @@ pub fn run(
 
         if !event::poll(Duration::from_millis(80))? {
             continue;
+        }
+        let wanted = wanted_commands(app);
+        if let Some(notice) = on_action(app, wanted) {
+            app.notice = Some(notice);
         }
         let wanted = wanted_direct_messages(app);
         if let Some(notice) = on_action(app, wanted) {
@@ -1724,6 +1820,62 @@ mod tests {
             wheel(MouseEventKind::ScrollUp, regions.channels.x + 2, regions.channels.y + 2),
         );
         assert_eq!(app.channel_index, 0);
+    }
+
+    #[test]
+    fn a_slash_command_goes_to_discord_with_its_arguments() {
+        let mut app = main_app();
+        handle_key(&mut app, key(KeyCode::Char('i')));
+        for ch in "/ping hello there".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::RunCommand {
+                name: "ping".to_owned(),
+                args: vec!["hello".to_owned(), "there".to_owned()],
+            }
+        );
+    }
+
+    #[test]
+    fn the_composer_suggests_the_channels_commands() {
+        let mut app = main_app();
+        handle_key(&mut app, key(KeyCode::Char('i')));
+        for ch in "/pin".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        let suggestions = app.autocomplete.as_ref().expect("a suggestion");
+        assert!(
+            suggestions.items.iter().any(|(label, _)| label.starts_with("/ping")),
+            "{:?}",
+            suggestions.items
+        );
+        // tab finishes the name, and then the line is a command with an argument
+        handle_key(&mut app, key(KeyCode::Tab));
+        for ch in "now".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::RunCommand { name: "ping".to_owned(), args: vec!["now".to_owned()] }
+        );
+    }
+
+    #[test]
+    fn attach_stays_janem_own_command() {
+        let mut app = main_app();
+        handle_key(&mut app, key(KeyCode::Char('i')));
+        for ch in "/attach docs/shot.png".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::SendAttachment {
+                path: "docs/shot.png".to_owned(),
+                content: String::new(),
+            }
+        );
     }
 
     #[test]

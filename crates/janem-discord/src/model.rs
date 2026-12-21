@@ -166,6 +166,57 @@ pub struct Attachment {
     pub raw: Raw,
 }
 
+/// a slash command a channel offers
+///
+/// the client sees the commands it is allowed to run, with their options, so the
+/// composer can suggest them and the backend can turn typed words into the payload
+/// discord expects
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AppCommand {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub application_id: String,
+    #[serde(rename = "type", default)]
+    pub kind: u8,
+    #[serde(default)]
+    pub options: Vec<CommandOption>,
+}
+
+impl AppCommand {
+    /// the options a person has to give, in the order they are asked for
+    pub fn wanted(&self) -> Vec<&CommandOption> {
+        self.options.iter().filter(|option| option.required).collect()
+    }
+
+    /// how it is shown in a list
+    pub fn label(&self) -> String {
+        match self.description.trim() {
+            "" => format!("/{}", self.name),
+            description => format!("/{}  {}", self.name, description),
+        }
+    }
+}
+
+/// one option of a slash command
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CommandOption {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(rename = "type", default)]
+    pub kind: u8,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub options: Vec<CommandOption>,
+}
+
 /// a sticker on a message
 ///
 /// the picture itself is a cdn url built from the id; what a terminal can show

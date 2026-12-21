@@ -248,6 +248,11 @@ shows its new key in the help, in the palette and in every hint.
 | `q` | quit |
 | `ctrl+c` | quit always; the file cannot take it away |
 
+In the composer: a line starting with `/` is a slash command. The channel's command
+list is fetched when the channel is opened, the name is suggested as it is typed, and
+`enter` sends it to discord as an interaction with the words after the name as its
+arguments. `/attach` is janem's own and never leaves the client.
+
 In the composer: `enter` sends, `shift+enter` and `alt+enter` insert a newline,
 `up`/`down` walk your own edit history, `@` and `#` and `:` open autocomplete,
 `esc` leaves the composer, `ctrl+e` opens an editor for long messages.

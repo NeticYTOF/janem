@@ -55,6 +55,10 @@ pub enum Route {
     ReadAck,
     /// pinned messages in a channel
     Pins,
+    /// the slash commands a channel offers
+    ChannelCommands,
+    /// running one of them
+    Interaction,
     /// gif search, through the account's own session
     GifSearch,
     /// trending gifs, the same way
@@ -82,28 +86,12 @@ impl Route {
             Self::Typing => "POST /channels/{channel}/typing",
             Self::ReadAck => "POST /channels/{channel}/messages/{message}/ack",
             Self::Pins => "GET /channels/{channel}/pins",
+            Self::ChannelCommands => "GET /channels/{channel}/application-commands",
+            Self::Interaction => "POST /interactions",
             Self::GifSearch => "GET /tenor/search",
             Self::GifTrending => "GET /tenor/trending",
         }
     }
-}
-
-/// percent encode what goes in a query string
-///
-/// a gif search is a person typing, so it holds spaces, and sometimes emoji and
-/// quotes. anything outside the unreserved set is escaped as utf-8 bytes.
-pub fn encode(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for byte in text.as_bytes() {
-        match byte {
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(*byte as char);
-            }
-            b' ' => out.push('+'),
-            other => out.push_str(&format!("%{other:02X}")),
-        }
-    }
-    out
 }
 
 /// one http method, spelled out so the route key is stable
@@ -276,6 +264,74 @@ impl Rest {
         }
     }
 
+    /// the slash commands this channel offers
+    ///
+    /// the client route, which returns the global commands plus the ones this guild
+    /// registered, filtered to what this account may run
+    pub async fn channel_commands(&self, channel: ChannelId) -> Result<Vec<crate::model::AppCommand>, Error> {
+        let path = format!("/channels/{channel}/application-commands?with_applications=true");
+        let body: Value = self
+            .request(Method::Get, Route::ChannelCommands, &path, Some(channel.0), None, None)
+            .await?;
+        let list = body
+            .get("application_commands")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        Ok(list
+            .into_iter()
+            .filter_map(|command| serde_json::from_value(command).ok())
+            .collect())
+    }
+
+    /// run one, as an interaction
+    ///
+    /// the options are sent as the strings that were typed, which is what a text
+    /// command can honestly offer: a number option typed as a number still arrives
+    /// as text, and discord takes it for the common cases
+    pub async fn run_command(
+        &self,
+        channel: ChannelId,
+        guild: Option<GuildId>,
+        command: &crate::model::AppCommand,
+        args: &[String],
+    ) -> Result<(), Error> {
+        let mut options = Vec::new();
+        for (index, option) in command.options.iter().enumerate() {
+            let Some(value) = args.get(index) else { break };
+            options.push(serde_json::json!({
+                "type": option.kind.max(3),
+                "name": option.name,
+                "value": value,
+            }));
+        }
+        let mut data = serde_json::json!({
+            "id": command.id,
+            "name": command.name,
+            "type": 1,
+            "options": options,
+        });
+        if command.kind == 2 || command.kind == 3 {
+            // a user or message command takes its target as the only option
+            data["target_id"] = serde_json::json!(args.first().cloned().unwrap_or_default());
+        }
+        let mut payload = serde_json::json!({
+            "type": 2,
+            "application_id": command.application_id,
+            "channel_id": channel.to_string(),
+            "session_id": "",
+            "data": data,
+            "nonce": nonce(),
+        });
+        if let Some(guild) = guild {
+            payload["guild_id"] = serde_json::json!(guild.to_string());
+        }
+        let _: Value = self
+            .request(Method::Post, Route::Interaction, "/interactions", None, Some(payload), None)
+            .await?;
+        Ok(())
+    }
+
     /// gifs for what was typed
     ///
     /// this is discord's own tenor route, the one its clients use, so it needs the
@@ -284,7 +340,7 @@ impl Rest {
     pub async fn gif_search(&self, query: &str, limit: u8) -> Result<Vec<crate::Gif>, Error> {
         let path = format!(
             "/tenor/search?q={}&limit={}&locale=en-US",
-            encode(query),
+            urlencode(query),
             limit.clamp(1, 50)
         );
         let body: Value = self
@@ -656,6 +712,18 @@ impl Rest {
 }
 
 /// percent-encode an emoji for a path segment
+/// a snowflake-shaped number, for the nonce an interaction wants
+///
+/// discord only asks that it be unique per send, so the clock in milliseconds
+/// padded past the epoch is enough and needs no random source
+fn nonce() -> String {
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_millis())
+        .unwrap_or(0);
+    format!("{millis}")
+}
+
 fn urlencode(value: &str) -> String {
     let mut out = String::with_capacity(value.len() * 3);
     for byte in value.as_bytes() {
@@ -671,16 +739,16 @@ fn urlencode(value: &str) -> String {
 
 #[cfg(test)]
 mod encode_tests {
-    use super::encode;
+    use super::urlencode;
 
     #[test]
-    fn a_search_keeps_its_words_and_escapes_the_rest() {
-        assert_eq!(encode("cat jam"), "cat+jam");
-        assert_eq!(encode("a&b=c"), "a%26b%3Dc");
-        assert_eq!(encode("100%"), "100%25");
-        assert_eq!(encode("naive-cat_1.0~"), "naive-cat_1.0~");
+    fn a_query_keeps_its_words_and_escapes_the_rest() {
+        assert_eq!(urlencode("cat jam"), "cat%20jam");
+        assert_eq!(urlencode("a&b=c"), "a%26b%3Dc");
+        assert_eq!(urlencode("100%"), "100%25");
+        assert_eq!(urlencode("naive-cat_1.0~"), "naive-cat_1.0~");
         // emoji are bytes, not characters, and each byte is escaped
-        assert_eq!(encode("\u{1F408}"), "%F0%9F%90%88");
+        assert_eq!(urlencode("\u{1F408}"), "%F0%9F%90%88");
     }
 }
 

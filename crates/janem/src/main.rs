@@ -494,6 +494,48 @@ fn run_tui(
                 let _ = runtime_handle.block_on(sender.send(command));
                 None
             }
+            Action::FetchCommands { channel } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return None;
+                };
+                let Ok(channel_id) = channel.parse::<u64>() else {
+                    return None;
+                };
+                let command = Command::FetchCommands {
+                    nonce: nonce(),
+                    channel_id: janem_discord::ChannelId(channel_id),
+                };
+                let _ = runtime_handle.block_on(sender.send(command));
+                None
+            }
+            Action::RunCommand { name, args } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet, so the command did not run".to_owned());
+                };
+                let Some(channel) = app.selected_channel().map(|row| row.id.clone()) else {
+                    return Some("no channel is selected".to_owned());
+                };
+                let Ok(channel_id) = channel.parse::<u64>() else {
+                    return Some("this channel cannot run commands".to_owned());
+                };
+                let guild = app
+                    .selected_guild()
+                    .map(|row| row.id.clone())
+                    .filter(|id| id != "dm")
+                    .and_then(|id| id.parse::<u64>().ok())
+                    .map(janem_discord::GuildId);
+                let command = Command::RunCommand {
+                    nonce: nonce(),
+                    channel_id: janem_discord::ChannelId(channel_id),
+                    guild_id: guild,
+                    name,
+                    args,
+                };
+                let _ = runtime_handle.block_on(sender.send(command));
+                None
+            }
             Action::SearchGifs { query } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {

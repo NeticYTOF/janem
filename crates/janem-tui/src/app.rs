@@ -203,6 +203,8 @@ pub struct Snapshot {
     pub pins: Vec<(String, String)>,
     /// gifs for the picker, as (title, the url to send, how big it is)
     pub gifs: Vec<(String, String, String)>,
+    /// the slash commands this channel offers, as (name, description)
+    pub commands: Vec<(String, String)>,
     /// mentions and dms that want attention, newest first
     pub inbox: Vec<InboxRow>,
     /// what the last search found, as (message id, one line about it)
@@ -637,6 +639,8 @@ pub struct App {
     pub gif_searched: Option<String>,
     /// where the panes were drawn last frame, for the mouse
     pub regions: std::cell::Cell<Regions>,
+    /// the channel whose slash commands have been asked for
+    pub commands_for: Option<String>,
 }
 
 impl App {
@@ -673,6 +677,7 @@ impl App {
             choosing: None,
             gif_searched: None,
             regions: std::cell::Cell::new(Regions::default()),
+            commands_for: None,
         }
     }
 
@@ -1073,6 +1078,10 @@ pub fn mock_snapshot() -> Snapshot {
         pins: vec![
             ("m1".into(), "agneya: the homelab box is back up".into()),
             ("m3".into(), "agneya: yeah it is, uptime 14 days".into()),
+        ],
+        commands: vec![
+            ("ping".into(), "check the bot is alive".into()),
+            ("remind".into(), "set a reminder".into()),
         ],
         gifs: vec![
             (

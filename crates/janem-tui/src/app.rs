@@ -199,6 +199,8 @@ pub struct Snapshot {
     pub members: Vec<MemberRow>,
     /// the channel's pins, as (message id, one line about it)
     pub pins: Vec<(String, String)>,
+    /// gifs for the picker, as (title, the url to send, how big it is)
+    pub gifs: Vec<(String, String, String)>,
     /// mentions and dms that want attention, newest first
     pub inbox: Vec<InboxRow>,
     /// what the last search found, as (message id, one line about it)
@@ -414,6 +416,8 @@ pub enum OverlayKind {
     Search,
     /// every binding, grouped
     Keymap,
+    /// gifs to send
+    Gifs,
     /// one setting's values, to pick from
     Choice,
     /// one setting's value, typed
@@ -436,6 +440,7 @@ impl OverlayKind {
             Self::Inbox => "inbox",
             Self::Search => "search",
             Self::Keymap => "keys",
+            Self::Gifs => "gifs",
             Self::Choice => "pick one",
             Self::Prompt => "your custom status",
             Self::Confirm => "are you sure",
@@ -525,8 +530,11 @@ impl Overlay {
     }
 
     /// the rows that match the filter, in order
+    ///
+    /// a prompt and the gif picker are not filtering anything: what is typed there
+    /// is the thing being made, not a needle for the list
     pub fn filtered(&self) -> Vec<&OverlayItem> {
-        if self.query.is_empty() {
+        if self.query.is_empty() || matches!(self.kind, OverlayKind::Prompt | OverlayKind::Gifs) {
             return self.items.iter().collect();
         }
         let needle = self.query.to_lowercase();
@@ -605,6 +613,8 @@ pub struct App {
     pub config_path: Option<std::path::PathBuf>,
     /// which setting a list of values is choosing for
     pub choosing: Option<Choice>,
+    /// the gif search the picker is showing, so typing a new one searches again
+    pub gif_searched: Option<String>,
 }
 
 impl App {
@@ -639,6 +649,7 @@ impl App {
             settings: Settings::default(),
             config_path: None,
             choosing: None,
+            gif_searched: None,
         }
     }
 
@@ -985,6 +996,18 @@ pub fn mock_snapshot() -> Snapshot {
             ("m1".into(), "agneya: the homelab box is back up".into()),
             ("m3".into(), "agneya: yeah it is, uptime 14 days".into()),
         ],
+        gifs: vec![
+            (
+                "a cat typing very fast".into(),
+                "https://media.tenor.com/abc/cat.gif".into(),
+                "498x280".into(),
+            ),
+            (
+                "ship it".into(),
+                "https://media.tenor.com/def/ship.gif".into(),
+                "300x300".into(),
+            ),
+        ],
         members,
         typing: vec!["agneya is typing".into()],
         channel_name: "general".into(),
@@ -1118,6 +1141,11 @@ pub(crate) fn overlay_for(
             .collect(),
         // the profile card needs the selected member, so it is built in open_overlay
         OverlayKind::Profile => Vec::new(),
+        OverlayKind::Gifs => snapshot
+            .gifs
+            .iter()
+            .map(|(title, url, dims)| item(title, Some(dims), Some(url)))
+            .collect(),
         // settings and the choice lists read the app, so they are built in
         // open_overlay
         OverlayKind::Settings | OverlayKind::Choice | OverlayKind::Prompt => Vec::new(),

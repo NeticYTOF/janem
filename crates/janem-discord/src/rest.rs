@@ -55,6 +55,10 @@ pub enum Route {
     ReadAck,
     /// pinned messages in a channel
     Pins,
+    /// gif search, through the account's own session
+    GifSearch,
+    /// trending gifs, the same way
+    GifTrending,
 }
 
 impl Route {
@@ -78,8 +82,28 @@ impl Route {
             Self::Typing => "POST /channels/{channel}/typing",
             Self::ReadAck => "POST /channels/{channel}/messages/{message}/ack",
             Self::Pins => "GET /channels/{channel}/pins",
+            Self::GifSearch => "GET /tenor/search",
+            Self::GifTrending => "GET /tenor/trending",
         }
     }
+}
+
+/// percent encode what goes in a query string
+///
+/// a gif search is a person typing, so it holds spaces, and sometimes emoji and
+/// quotes. anything outside the unreserved set is escaped as utf-8 bytes.
+pub fn encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.as_bytes() {
+        match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*byte as char);
+            }
+            b' ' => out.push('+'),
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
 }
 
 /// one http method, spelled out so the route key is stable
@@ -250,6 +274,32 @@ impl Rest {
         if bucket.is_some() || limit.is_some() || remaining.is_some() {
             self.limiter.observe(route_key, major, bucket, limit, remaining, reset_after);
         }
+    }
+
+    /// gifs for what was typed
+    ///
+    /// this is discord's own tenor route, the one its clients use, so it needs the
+    /// account session rather than a key. a query with spaces or emoji is encoded
+    /// here rather than left to the caller.
+    pub async fn gif_search(&self, query: &str, limit: u8) -> Result<Vec<crate::Gif>, Error> {
+        let path = format!(
+            "/tenor/search?q={}&limit={}&locale=en-US",
+            encode(query),
+            limit.clamp(1, 50)
+        );
+        let body: Value = self
+            .request(Method::Get, Route::GifSearch, &path, None, None, None)
+            .await?;
+        Ok(crate::gifs::parse_results(&body))
+    }
+
+    /// what is worth showing before anything is typed
+    pub async fn gif_trending(&self, limit: u8) -> Result<Vec<crate::Gif>, Error> {
+        let path = format!("/tenor/trending?limit={}&locale=en-US", limit.clamp(1, 50));
+        let body: Value = self
+            .request(Method::Get, Route::GifTrending, &path, None, None, None)
+            .await?;
+        Ok(crate::gifs::parse_results(&body))
     }
 
     /// the account this token belongs to
@@ -617,6 +667,21 @@ fn urlencode(value: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod encode_tests {
+    use super::encode;
+
+    #[test]
+    fn a_search_keeps_its_words_and_escapes_the_rest() {
+        assert_eq!(encode("cat jam"), "cat+jam");
+        assert_eq!(encode("a&b=c"), "a%26b%3Dc");
+        assert_eq!(encode("100%"), "100%25");
+        assert_eq!(encode("naive-cat_1.0~"), "naive-cat_1.0~");
+        // emoji are bytes, not characters, and each byte is escaped
+        assert_eq!(encode("\u{1F408}"), "%F0%9F%90%88");
+    }
 }
 
 #[cfg(test)]

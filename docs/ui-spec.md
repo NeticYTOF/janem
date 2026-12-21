@@ -269,6 +269,7 @@ instead of it, and they never reflow the frame behind them.
 | pinned | `shift+p` | author and first line of each pin | jumps to it when it is loaded |
 | inbox | `ctrl+i` | unread mentions and dms, newest first | jumps to it, or says it is in another server |
 | search | `/` | results, "author: first line" | jumps to it when it is loaded |
+| gifs | `g` | tenor results, title, size and url; opens on trending | `enter` on a new search searches, `enter` on the search that is showing sends the gif under the cursor |
 | settings | `,` or `ctrl+n` | version, account, connection, latency, counts, image protocol, status, messages kept per channel, config and cache paths, the keymap path and any problem in it | `status` and `messages kept per channel` open a list of values, `custom status` opens a line to type, and all three write the config file when picked; `reload keys` rereads the keymap file; the rest are facts about the running client |
 | pick one | from a settings row | the values that setting takes, each with a sentence saying what it means | applies it, saves it, and says in the status line whether it was saved |
 | type it | `custom status` in settings | one line, starting with whatever the status is now | saves what is typed and sends it; an empty line clears it; `esc` cancels |

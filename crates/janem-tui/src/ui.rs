@@ -745,7 +745,11 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
     let share = if matches!(overlay.kind, OverlayKind::Keymap) { 8 } else { 6 };
     let max_height = ((area.height as u32 * share / 10).max(8)) as u16;
     let (width, height) = match overlay.kind {
-        OverlayKind::Palette | OverlayKind::Switcher | OverlayKind::Keymap | OverlayKind::Settings => (
+        OverlayKind::Palette
+        | OverlayKind::Switcher
+        | OverlayKind::Keymap
+        | OverlayKind::Settings
+        | OverlayKind::Gifs => (
             ((area.width as u32 * 6 / 10).max(40)) as u16,
             content_height.min(max_height),
         ),
@@ -837,7 +841,26 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
             if let Some(description) = &item.description
                 && !description.is_empty()
             {
-                spans.push(Span::styled(format!("  {description}"), theme.dim(Token::Faint)));
+                // a description is cut with an ellipsis rather than by the edge of
+                // the box, so a long url ends in three dots instead of mid word
+                // the row so far: the marker and a space, the label, the key, and the
+                // two spaces before this description
+                let used = 3
+                    + item
+                        .label
+                        .chars()
+                        .count()
+                        .min((inner.width as usize).saturating_sub(18))
+                    + item.key.as_ref().map(|key| key.chars().count() + 2).unwrap_or(0)
+                    + 2;
+                let room = (inner.width as usize)
+                    .saturating_sub(used)
+                    .saturating_sub(1)
+                    .max(8);
+                spans.push(Span::styled(
+                    format!("  {}", fit(description, room)),
+                    theme.dim(Token::Faint),
+                ));
             }
             let line = Line::from(spans);
             if selected {

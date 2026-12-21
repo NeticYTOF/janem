@@ -494,6 +494,15 @@ fn run_tui(
                 let _ = runtime_handle.block_on(sender.send(command));
                 None
             }
+            Action::SearchGifs { query } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet, so there are no gifs".to_owned());
+                };
+                let command = Command::SearchGifs { nonce: nonce(), query };
+                let _ = runtime_handle.block_on(sender.send(command));
+                None
+            }
             Action::SetPresence { status, activity } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {
@@ -661,6 +670,7 @@ fn overlay_kind(kind: &str) -> janem_tui::OverlayKind {
         "keymap" => janem_tui::OverlayKind::Keymap,
     "choice" => janem_tui::OverlayKind::Choice,
     "prompt" => janem_tui::OverlayKind::Prompt,
+    "gifs" => janem_tui::OverlayKind::Gifs,
         "confirm" => janem_tui::OverlayKind::Confirm,
         _ => janem_tui::OverlayKind::Palette,
     }

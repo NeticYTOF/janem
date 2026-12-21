@@ -80,6 +80,7 @@ restart, no relaunch.
 | `members_more` | `n` | load more members, with the member list focused |
 | `compose` | `i` | focus the composer |
 | `search` | `/` | search the channel you are in |
+| `gifs` | `g` | the gif picker: type to search, arrows to walk, enter sends the one under the cursor |
 | `switcher` | `ctrl+p` | go to a channel |
 | `palette` | `ctrl+k` | every command, with its key |
 | `inbox` | `ctrl+i` | mentions and unreads |

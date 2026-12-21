@@ -105,6 +105,25 @@ impl Live {
                     self.dms = channels.into_iter().map(|channel| *channel).collect();
                     self.dirty = true;
                 }
+                janem_discord::ClientEvent::Gifs { gifs, .. } => {
+                    app.snapshot.gifs = gifs
+                        .iter()
+                        .map(|gif| (gif.title.clone(), gif.url.clone(), gif.dims()))
+                        .collect();
+                    // the typed search stays in the box, so a second look does not
+                    // mean typing it again
+                    let query = app
+                        .overlay
+                        .as_ref()
+                        .filter(|overlay| overlay.kind == OverlayKind::Gifs)
+                        .map(|overlay| overlay.query.clone())
+                        .unwrap_or_default();
+                    let mut overlay =
+                        crate::app::overlay_for(OverlayKind::Gifs, &app.snapshot, &app.keymap);
+                    overlay.query = query.clone();
+                    app.overlay = Some(overlay);
+                    app.gif_searched = Some(query);
+                }
                 janem_discord::ClientEvent::Pins { messages, .. } => {
                     app.snapshot.pins = messages
                         .iter()
@@ -228,6 +247,11 @@ pub enum Action {
         guild: String,
         /// the last member of the page before this one
         after: Option<String>,
+    },
+    /// find a gif, with an empty query for what is trending
+    SearchGifs {
+        /// what to look for
+        query: String,
     },
     /// search the channel for what has been typed
     Search {
@@ -361,13 +385,15 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                     OverlayKind::Settings => pick_settings(app, picked.as_ref()),
                     OverlayKind::Choice => pick_choice(app, picked.as_ref()),
                     OverlayKind::Prompt => pick_prompt(app, &typed),
+                    OverlayKind::Gifs => gif_enter(app, picked.as_ref(), &typed),
                     _ => Action::None,
                 };
             }
             // the move keys come from the file here too, so remapping j does not
             // leave someone stuck walking a list with a key they replaced
-            // a typed line is text, not a list, so every letter types here
-            _ if !matches!(kind, OverlayKind::Prompt)
+            // a typed line is text, not a list, so every letter types here. the gif
+            // picker is the same: its line is a search, and the arrows walk the gifs
+            _ if !matches!(kind, OverlayKind::Prompt | OverlayKind::Gifs)
                 && app.keymap.lookup(&key) == Some(crate::keymap::Binding::MoveUp) =>
             {
                 if let Some(overlay) = &mut app.overlay {
@@ -375,7 +401,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 }
                 return Action::None;
             }
-            _ if !matches!(kind, OverlayKind::Prompt)
+            _ if !matches!(kind, OverlayKind::Prompt | OverlayKind::Gifs)
                 && app.keymap.lookup(&key) == Some(crate::keymap::Binding::MoveDown) =>
             {
                 if let Some(overlay) = &mut app.overlay {
@@ -561,6 +587,12 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
             app.open_overlay(OverlayKind::Search);
             Action::None
         }
+        Binding::Gifs => {
+            // the picker opens on what is trending, so it is never an empty box
+            app.gif_searched = Some(String::new());
+            app.open_overlay(OverlayKind::Gifs);
+            Action::SearchGifs { query: String::new() }
+        }
         Binding::MembersMore => {
             // only the member list has more to load
             if app.focus != Pane::Members {
@@ -640,6 +672,25 @@ fn pick_choice(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Actio
     match app.apply_choice(&item.label) {
         Some(status) => Action::SetPresence { status, activity: app.settings.activity.clone() },
         None => Action::None,
+    }
+}
+
+/// what enter does in the gif picker
+///
+/// typing a new search and pressing enter searches; pressing enter on the search
+/// that is already showing sends the gif under the cursor. one key for both jobs,
+/// with no hidden mode.
+fn gif_enter(app: &mut App, picked: Option<&crate::app::OverlayItem>, typed: &str) -> Action {
+    if app.gif_searched.as_deref() != Some(typed) {
+        app.gif_searched = Some(typed.to_owned());
+        return Action::SearchGifs { query: typed.to_owned() };
+    }
+    let Some(item) = picked else {
+        return Action::None;
+    };
+    match item.description.clone() {
+        Some(url) if url.starts_with("http") => Action::Send(url),
+        _ => Action::None,
     }
 }
 
@@ -1492,6 +1543,45 @@ mod tests {
             app.notice.as_deref().unwrap_or("").contains("cleared"),
             "{:?}",
             app.notice
+        );
+    }
+
+    #[test]
+    fn the_gif_picker_opens_on_trending_and_sends_what_is_picked() {
+        let mut app = main_app();
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Char('g'))),
+            Action::SearchGifs { query: String::new() }
+        );
+        assert_eq!(app.overlay.as_ref().unwrap().kind, OverlayKind::Gifs);
+        assert!(
+            app.overlay
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .any(|row| row.label.contains("cat typing")),
+            "the mock gifs are not in the picker"
+        );
+        // the search has not changed, so enter sends the gif under the cursor
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::Send("https://media.tenor.com/abc/cat.gif".to_owned())
+        );
+    }
+
+    #[test]
+    fn typing_in_the_gif_picker_searches_without_hiding_the_rows() {
+        let mut app = main_app();
+        handle_key(&mut app, key(KeyCode::Char('g')));
+        for ch in "cat jam".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        // the line is a search box, not a filter, so the rows stay
+        assert_eq!(app.overlay.as_ref().unwrap().items.len(), 2);
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::SearchGifs { query: "cat jam".to_owned() }
         );
     }
 

@@ -109,6 +109,7 @@ that is his call, but the file says so instead of implying it away.
 | settings screen | partial (every line is real: version, account, connection, latency, counts, image protocol, config and cache paths, the keymap path and its problems. editable: your status, and how many messages a channel keeps. not editable yet: theme, notifications, which is where the reference is further along) |
 | change your own status | done (online, idle, dnd, invisible, sent as a gateway presence update on op 3, saved to the config file, and put back on the socket after a reconnect) |
 | a custom status line | done (typed from settings, saved to the config, and sent with the status; an empty line clears it) |
+| gif picker | done (search and trending through the account's own tenor route, arrows walk the results, enter sends the gif as its url, which discord renders. no inline preview yet) |
 | keymap help | done (drawn from the keymap file, so it always shows the keys that actually fire) |
 | keymap file, every binding remappable | partial (the shared bindings are a file: written with every default on first start, read at start, reloadable from settings, tolerant the way the reference is tolerant - an unknown name or key is a warning and the rest of the file loads, and two actions on one key is named in a warning. missing: composer, popup and dashboard binding sets, chords and the leader key window, which the reference has and janem does not) |
 | leader key window | not started |

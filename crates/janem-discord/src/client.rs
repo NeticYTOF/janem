@@ -206,6 +206,13 @@ pub enum Command {
         /// how many results at most
         limit: u8,
     },
+    /// ask for gifs for what was typed, or what is trending when it is empty
+    SearchGifs {
+        /// correlation id
+        nonce: String,
+        /// what to look for
+        query: String,
+    },
     /// set what janem appears as. this goes over the gateway socket, not the rest
     /// api, so it is carried rather than requested
     SetPresence {
@@ -363,6 +370,15 @@ pub enum ClientEvent {
     },
     /// heartbeat round trip
     Latency(Duration),
+    /// gifs for the picker
+    Gifs {
+        /// the search these answer
+        nonce: String,
+        /// what was asked for, empty for trending
+        query: String,
+        /// what came back
+        gifs: Vec<crate::Gif>,
+    },
     /// search results, newest first
     SearchResults {
         /// the command's correlation id
@@ -957,6 +973,20 @@ async fn handle_command(
             let _ = events
                 .send(ClientEvent::SearchResults { nonce, channel_id, query, messages })
                 .await;
+        }
+        Command::SearchGifs { nonce, query } => {
+            let wanted = query.trim();
+            let result = if wanted.is_empty() {
+                rest.gif_trending(48).await
+            } else {
+                rest.gif_search(wanted, 48).await
+            };
+            match result {
+                Ok(gifs) => {
+                    let _ = events.send(ClientEvent::Gifs { nonce, query, gifs }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
         }
         Command::SetPresence { .. } => {}
         Command::Shutdown => {}

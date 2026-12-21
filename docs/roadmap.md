@@ -38,7 +38,7 @@ what janem does differently.
 
 1. editable settings: theme, presence and notification choices changed from the
    screen, with the file staying the truth behind it.
-2. gif picker, embeds, stickers, polls.
+2. embeds, stickers and polls. the gif picker is done.
 3. message translation.
 4. forums.
 5. slash commands.

@@ -33,33 +33,30 @@ what janem does differently.
 - render harness: `janem --dump-frame WxH --overlay name` draws one frame into a
   test backend and prints it, so every screen is checked at 100x30, 140x40 and
   180x50 without a terminal.
+- forums with tags: a forum lists its posts, `M` writes one, tab picks the forum's
+  tags, `F` narrows the list to one tag, and each post shows its tags after its title.
+- the mouse: a click lands on the message under the pointer even when it takes several
+  rows, a double click replies, a right click opens that message's actions, and a drag
+  on the channel list's edge resizes it.
+- sign out from settings, two presses, and the last channel read in each server kept in
+  the config so opening a server goes back to it.
 
 ## next
 
-1. editable settings: theme, presence and notification choices changed from the
-   screen, with the file staying the truth behind it.
-2. embeds, stickers and polls. the gif picker is done.
-3. message translation.
-4. forums.
-5. slash commands.
-6. mouse: click, double click, right click, drag to resize panes.
-7. voice: done, with the audio and dave flags. joining, sending, receiving, the
-   encrypted exchange, a mute and a volume per person, who is talking, and the device
-   picker are all in, and the honest gap is that none of it has been in a real call yet.
-
-8. screen share: done in code, with the video flag. what it took, in order: the
-   gateway's stream ops for creating and deleting a stream, which discord does not
-   document, read from a working client (`@xijulian/discord-video-stream` on jsdelivr)
-   rather than remembered; a second voice connection for the share, which speaks a later
-   protocol version and identifies with the call's own session id; a capture path that
-   grabs a screen and scales it; an h264 encoder; the rtp shape video travels in, sealed
-   with the counter nonce rather than the audio one; a frame clock; and on the other side
-   the inverse of all of it, ending in a small bordered preview in a cell grid.
-
-   what is left of it: a real call, since nothing here has met one; a faster encoder
-   preset, because a fifth of a second a frame is a few frames a second; a key to make
-   the preview big instead of small; and video calls, which are a camera rather than a
-   screen and share every wire the share already uses.
+1. multiple accounts: one session per account in the platform's store, and a picker at
+   start. sign out already forgets a session, so this is the other half of that.
+2. notifications: a mention while janem is not focused should reach the desktop, which
+   is the one thing a terminal client cannot do from inside the frame.
+3. the leader key window: the reference lets a leader key open a short window of single
+   keys; janem's keymap file has no chords yet.
+4. sticker images and poll voting. both are read today (a sticker's name, a poll's
+   question and counts), and neither can be acted on yet.
+5. push to talk and a jitter buffer for voice. the microphone streams continuously and
+   arriving sound plays as it lands, which a bursty network will turn into gaps.
+6. message translation, which is blocked on a provider: there is nothing honest to ship
+   until there is one, and a dead button is worse than an absent one.
+7. an editable theme and notification settings from the settings screen, with the file
+   staying the truth behind it.
 
 ## deliberately out of scope for now
 

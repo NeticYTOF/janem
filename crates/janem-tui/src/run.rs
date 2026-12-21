@@ -1884,7 +1884,7 @@ fn wanted_channel(app: &mut App) -> Action {
     // the new messages start above
     if let Some(left) = app.reading_channel() {
         if let Some(newest) = app.snapshot.messages.last().map(|row| row.id.clone()) {
-            app.read_marks.insert(left, newest);
+            app.remember_read_mark(&left, &newest);
         }
     }
     // half a sentence belongs to the channel it was being written for, so it is put
@@ -2882,6 +2882,32 @@ mod tests {
         assert!(text.contains("notifications = \"off\""), "{text}");
         janem_discord::config::Config::load(&path).expect("the config still loads after a toggle");
 
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn where_reading_got_to_survives_a_restart() {
+        let mut app = main_app();
+        let path = std::env::temp_dir().join(format!("janem-marks-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        app.read_marks_path = Some(path.clone());
+        app.remember_read_mark("c9", "m5");
+        let text = std::fs::read_to_string(&path).expect("the marks were written");
+        assert!(text.contains("\"c9\":\"m5\""), "{text}");
+
+        // a second app, as if janem had been started again, reads it back
+        let mut again = main_app();
+        assert!(again.read_marks.is_empty());
+        again.read_marks_path = Some(path.clone());
+        again.load_read_marks();
+        assert_eq!(again.read_marks.get("c9").map(String::as_str), Some("m5"));
+
+        // and no file at all is the first run, not an error
+        let mut fresh = main_app();
+        fresh.read_marks_path = Some(std::env::temp_dir().join("janem-marks-not-there.json"));
+        fresh.load_read_marks();
+        assert!(fresh.read_marks.is_empty());
+        assert!(fresh.notice.is_none(), "a missing file should say nothing: {:?}", fresh.notice);
         let _ = std::fs::remove_file(&path);
     }
 

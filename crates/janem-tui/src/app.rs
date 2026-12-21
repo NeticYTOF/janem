@@ -1085,6 +1085,8 @@ pub struct App {
     /// the newest message each channel had when it was last left, so coming back shows
     /// where the new ones start
     pub read_marks: std::collections::HashMap<String, String>,
+    /// where those marks are kept between runs, when there is somewhere to keep them
+    pub read_marks_path: Option<std::path::PathBuf>,
     /// which messages were on screen in the last frame, in reading order, so their
     /// pictures can be asked for without waiting for the cursor to reach them
     pub visible_messages: std::cell::RefCell<Vec<usize>>,
@@ -1173,6 +1175,7 @@ impl App {
     camera: false,
     preview: None,
     read_marks: std::collections::HashMap::new(),
+    read_marks_path: None,
     visible_messages: std::cell::RefCell::new(Vec::new()),
     message_rows: std::cell::RefCell::new(Vec::new()),
     last_click: std::cell::RefCell::new(None),
@@ -1241,6 +1244,36 @@ impl App {
     pub fn remember_channel_width(&mut self) -> bool {
         let width = self.channel_width.get();
         self.save_setting("ui", "channel_width", &width.to_string())
+    }
+
+    /// remember where reading got to in a channel, and write it down
+    ///
+    /// the file is small and written once per channel left, so it is written whole
+    /// rather than appended to: a half written line here would lose every mark
+    pub fn remember_read_mark(&mut self, channel: &str, message: &str) {
+        self.read_marks.insert(channel.to_owned(), message.to_owned());
+        let Some(path) = self.read_marks_path.clone() else {
+            return;
+        };
+        let Ok(text) = serde_json::to_string(&self.read_marks) else {
+            return;
+        };
+        if let Err(err) = std::fs::write(&path, text) {
+            self.notice = Some(format!("could not keep where you were reading: {err}"));
+        }
+    }
+
+    /// read the marks back, quietly: no file yet is the first run, not a problem
+    pub fn load_read_marks(&mut self) {
+        let Some(path) = self.read_marks_path.clone() else {
+            return;
+        };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return;
+        };
+        if let Ok(marks) = serde_json::from_str(&text) {
+            self.read_marks = marks;
+        }
     }
 
     /// put the cursor on the message the selected one answers

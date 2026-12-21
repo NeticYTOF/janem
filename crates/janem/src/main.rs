@@ -275,6 +275,10 @@ fn run_tui(
         Config::default_path().map(|path| path.to_string_lossy().into_owned()),
         config.cache_path().ok().map(|path| path.to_string_lossy().into_owned()),
     );
+    // where reading got to in each channel, kept beside the cache so a restart does not
+    // forget it
+    app.read_marks_path = config.cache_path().ok().map(|dir| dir.join("read-marks.json"));
+    app.load_read_marks();
 
     let mut runtime: Option<tokio::runtime::Runtime> = None;
     let mut handle: Option<janem_discord::Handle> = None;

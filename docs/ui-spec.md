@@ -262,6 +262,12 @@ the autocomplete, `@` and `#` and `:` open autocomplete, `esc` leaves the compos
 The cursor is drawn as a reversed cell, and a line longer than the box wraps inside it
 rather than running off the edge.
 
+A half written message belongs to the channel it is being written for: switching
+channel puts it away and brings it back when that channel is opened again, so a
+sentence is never lost by looking at something else. It is dropped once it is sent, and
+an edit or a forum post is not kept this way, because those belong to the message or
+the post they are about.
+
 Two things this paragraph used to promise are not built: `shift+enter` arrives as a
 plain enter in these terminals and so sends, and there is no external editor for long
 messages yet.

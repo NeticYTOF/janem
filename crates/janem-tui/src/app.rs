@@ -892,6 +892,9 @@ pub struct App {
     pub paths: (Option<String>, Option<String>),
     /// the channel whose history has been asked for, so it is asked once
     pub loaded_channel: Option<String>,
+    /// text that was being written for a channel, kept until it is sent, so moving
+    /// to another channel and back does not throw away half a sentence
+    pub drafts: std::collections::HashMap<String, String>,
     /// the keys that fire the shared bindings
     pub keymap: crate::keymap::Keymap,
     /// where the keymap file is, when there is one
@@ -998,6 +1001,7 @@ impl App {
             acked: std::collections::HashSet::new(),
             paths: (None, None),
             loaded_channel: None,
+            drafts: std::collections::HashMap::new(),
             keymap: crate::keymap::Keymap::defaults(),
             keymap_path: None,
             keymap_warnings: Vec::new(),
@@ -1366,6 +1370,36 @@ impl App {
     pub fn take_composer(&mut self) -> String {
         self.composer_at = None;
         std::mem::take(&mut self.composer)
+    }
+
+    /// put the box's text away under the channel it was being written for
+    ///
+    /// an edit or a forum post is not a draft: those belong to the message or the
+    /// post they are about, and are dropped when the channel changes, as they were
+    /// before this
+    pub fn stash_draft(&mut self) {
+        let Some(channel) = self.loaded_channel.clone() else {
+            return;
+        };
+        if self.edit_target.is_some() || self.posting.is_some() {
+            return;
+        }
+        if self.composer.trim().is_empty() {
+            self.drafts.remove(&channel);
+        } else {
+            self.drafts.insert(channel, self.composer.clone());
+        }
+        self.composer.clear();
+        self.composer_at = None;
+    }
+
+    /// bring back what was being written for the channel being opened
+    pub fn restore_draft(&mut self) {
+        let Some(channel) = self.loaded_channel.clone() else {
+            return;
+        };
+        self.composer = self.drafts.remove(&channel).unwrap_or_default();
+        self.composer_at = None;
     }
 
     /// switch to the client itself

@@ -1762,8 +1762,12 @@ fn wanted_channel(app: &mut App) -> Action {
     if app.loaded_channel.as_deref() == Some(channel.as_str()) {
         return Action::None;
     }
+    // half a sentence belongs to the channel it was being written for, so it is put
+    // away before the new channel's own draft is brought back
+    app.stash_draft();
     app.loaded_channel = Some(channel.clone());
     app.message_index = 0;
+    app.restore_draft();
     Action::SelectChannel(channel)
 }
 
@@ -2599,6 +2603,33 @@ mod tests {
             "these keys did nothing and said nothing:\n{}",
             silent.join("\n")
         );
+    }
+
+    #[test]
+    fn half_a_sentence_waits_for_the_channel_it_was_written_for() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.editing = true;
+        for ch in "half a thought".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        // move to another channel the way the rail does: the key picks the row, and
+        // the loop asks for that channel's history
+        app.focus = Pane::Channels;
+        app.loaded_channel = Some("c1".to_owned());
+        app.channel_index = 2;
+        assert!(matches!(wanted_channel(&mut app), Action::SelectChannel(_)));
+        assert_eq!(app.composer, "", "the new channel starts empty");
+        assert_eq!(
+            app.drafts.get("c1").map(String::as_str),
+            Some("half a thought"),
+            "the words were kept"
+        );
+        // and going back brings them back
+        app.channel_index = 1;
+        assert!(matches!(wanted_channel(&mut app), Action::SelectChannel(_)));
+        assert_eq!(app.composer, "half a thought");
+        assert!(app.drafts.is_empty(), "the draft moved into the box");
     }
 
     #[test]

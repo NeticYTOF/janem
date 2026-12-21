@@ -19,6 +19,8 @@ pub mod audio;
 pub mod capture;
 #[cfg(feature = "video")]
 pub mod share;
+/// the other direction of a share: datagrams back into pictures
+pub mod watch;
 /// the second connection a screen share runs on. the message shapes and the handshake
 /// need nothing native, so they build everywhere; sending a picture is what needs the
 /// video feature.

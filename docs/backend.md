@@ -283,6 +283,17 @@ it was run against the real screen on this machine: 640x360 in, 13 kilobytes of 
 in about two tenths of a second. that test is ignored by default because it reads the
 screen, and run by hand.
 
+the share has a wire now. `voice/share.rs` takes one encoded frame, splits the annex b
+stream into its nal units, cuts each unit into datagrams that fit, seals every one with
+the lite nonce, sets the marker on the last packet of each unit, and puts them on the
+socket in order while moving the clock forward one frame at the frame rate. a stream with
+no start code is one unit rather than nothing, which is a mistake the tests caught.
+
+proven on this machine end to end, by hand: a real screen at 640x360 encoded to 13111
+bytes and went out as 14 sealed packets. the suite also sends a frame over a real udp
+socket pair and opens every packet back, checking the small unit arrives whole, the big
+one arrives as fu-a fragments, and the start and end bits land where they should.
+
 what is still not proven: none of this has been in a real call yet.
 
 ## screen share, what the reference says

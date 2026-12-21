@@ -35,6 +35,13 @@ pub struct GuildSummary {
     pub mentions: u32,
 }
 
+/// how long a typing line is worth showing
+///
+/// discord sends one event when somebody starts typing and nothing at all when they
+/// stop or send, so the clock is the only honest way to know the line is over. ten
+/// seconds is the window every client settled on
+pub const TYPING_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// one member currently typing
 #[derive(Debug, Clone)]
 pub struct TypingEntry {
@@ -42,6 +49,8 @@ pub struct TypingEntry {
     pub user: UserId,
     /// their name at the time, so the interface does not have to look it up
     pub name: String,
+    /// when they were last seen typing, so the line can go when they stop
+    pub since: std::time::Instant,
 }
 
 /// everything the backend remembers about discord
@@ -155,8 +164,20 @@ impl Cache {
     }
 
     /// who is typing in a channel right now
-    pub fn typing(&self, channel: ChannelId) -> &[TypingEntry] {
-        self.typing.get(&channel).map(Vec::as_slice).unwrap_or_default()
+    ///
+    /// a typing event is a moment rather than a state: nothing arrives when the person
+    /// stops, so anything older than the window is left out instead of leaving the line
+    /// on screen until the next event, which may never come
+    pub fn typing(&self, channel: ChannelId) -> Vec<TypingEntry> {
+        self.typing
+            .get(&channel)
+            .map(|list| {
+                list.iter()
+                    .filter(|entry| entry.since.elapsed() < TYPING_WINDOW)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// does this channel have anything newer than its read marker
@@ -376,7 +397,11 @@ impl Cache {
             .unwrap_or_else(|| "someone".to_owned());
         let entry = self.typing.entry(channel_id).or_default();
         entry.retain(|t| t.user != user_id);
-        entry.push(TypingEntry { user: user_id, name });
+        entry.push(TypingEntry {
+            user: user_id,
+            name,
+            since: std::time::Instant::now(),
+        });
         Ok(())
     }
 
@@ -477,12 +502,6 @@ impl Cache {
         Ok(())
     }
 
-    /// forget a typing entry once it has expired
-    pub fn expire_typing(&mut self, channel: ChannelId, user: UserId) {
-        if let Some(list) = self.typing.get_mut(&channel) {
-            list.retain(|t| t.user != user);
-        }
-    }
 }
 
 /// a cheap, read-only handle the interface holds
@@ -522,6 +541,40 @@ mod tests {
             "content": content,
             "timestamp": "2026-12-20T17:00:00+00:00"
         })
+    }
+
+    #[test]
+    fn a_typing_line_goes_when_the_clock_runs_out() {
+        let mut cache = Cache::new();
+        let channel = ChannelId(200);
+        // a typing event is a moment, and nothing arrives when the person stops, so an
+        // entry older than the window is not somebody typing
+        cache.typing.entry(channel).or_default().push(TypingEntry {
+            user: UserId(1),
+            name: "agneya".to_owned(),
+            since: std::time::Instant::now() - TYPING_WINDOW - std::time::Duration::from_secs(1),
+        });
+        assert!(cache.typing(channel).is_empty(), "an old line is left out");
+
+        // a fresh one is shown
+        cache.typing.entry(channel).or_default().push(TypingEntry {
+            user: UserId(2),
+            name: "aarav".to_owned(),
+            since: std::time::Instant::now(),
+        });
+        let shown = cache.typing(channel);
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert_eq!(shown[0].name, "aarav");
+
+        // and a start event stamps the moment it arrived, which is what the window is
+        // measured from
+        let mut cache = Cache::new();
+        cache
+            .apply("TYPING_START", &json!({ "channel_id": "200", "user_id": "3" }))
+            .expect("a typing event");
+        let shown = cache.typing(channel);
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert!(shown[0].since.elapsed() < TYPING_WINDOW, "stamped now");
     }
 
     #[test]

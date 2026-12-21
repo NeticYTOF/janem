@@ -81,7 +81,7 @@ that is his call, but the file says so instead of implying it away.
 | link detection and opening | done (links are found, drawn underlined, and o opens the first one) (account route) |
 | translation | not started (account route) |
 | bot and slash commands in the composer | done for text commands (the channel's command list is suggested as you type and `/name args` runs it; see the slash commands row for what is still missing) (account route) |
-| typing indicators | done (TYPING_START from the gateway lands in the cache and the line under the composer names who is typing; the mock shows the same line) (account route) |
+| typing indicators | done (TYPING_START from the gateway lands in the cache with the moment it arrived and the line under the composer names who is typing; the mock shows the same line. the line goes on its own ten seconds later, because discord sends nothing when somebody stops, and a line that waited for an event would stay on screen for the rest of the session) (account route) |
 
 ## channels and people
 

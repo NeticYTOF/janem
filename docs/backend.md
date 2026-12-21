@@ -67,7 +67,7 @@ Events are the only way state changes reach the interface.
 | `MessageUpdated` | channel id, message | replaces that row |
 | `MessageDeleted` | channel id, message id | strikes the row or removes it |
 | `ReactionAdded` / `ReactionRemoved` | channel, message, emoji, user | updates the reaction bar on that row |
-| `TypingStarted` | channel, user, expires at | shows and expires the typing line |
+| typing in the cache | channel, user, name, the moment it arrived | the cache keeps the entry and `typing()` leaves out anything older than ten seconds, so the line goes on its own. discord sends nothing when somebody stops or sends, so no event and no timer can say it: the clock is the only honest source |
 | `PresenceUpdated` | guild, user, status | recolours a member row |
 | `MembersLoaded` | guild, members, whether it was a search | fills the member pane |
 | `HistoryPage` | channel, messages, whether more exist | prepends and keeps the scroll anchored |

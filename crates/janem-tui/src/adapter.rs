@@ -253,6 +253,12 @@ fn message_row(message: &Message, me: Option<UserId>) -> MessageRow {
         author_hue: hue,
         time: clock(&message.timestamp),
         at: message.at(),
+        // the reply target travels with the message, so the list can say who it answers
+        // and the keys can go there without asking discord again
+        reply_to: message
+            .referenced_message
+            .as_ref()
+            .map(|answered| (answered.id.to_string(), answered.author.display_name().to_owned())),
         body: message.content.clone(),
         edited: message.is_edited(),
         mentions_me: me.is_some_and(|id| message.mentions_user(id)),

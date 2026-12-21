@@ -870,9 +870,9 @@ fn grouped(index: usize, app: &App) -> bool {
     if message.author != before.author {
         return false;
     }
-    // a message that starts a thread or carries a reply is its own thing even when the
-    // same person wrote it a moment ago
-    if message.thread_id.is_some() {
+    // a message that starts a thread or answers another one is its own thing even when
+    // the same person wrote it a moment ago
+    if message.thread_id.is_some() || message.reply_to.is_some() {
         return false;
     }
     match (before.at, message.at) {
@@ -915,6 +915,14 @@ fn message_lines<'a>(
     // a grouped message drops its own header, and the body keeps the same indent it
     // would have had, so it lines up under the message it belongs to
     let mut lines: Vec<Line> = if grouped { Vec::new() } else { vec![Line::from(header)] };
+    // who a reply answers, above the body it belongs to: the message itself is one
+    // keypress away in the actions list, and this is what says there is one
+    if let Some((_, author)) = &message.reply_to {
+        lines.push(Line::from(vec![
+            Span::raw("          "),
+            Span::styled(format!("\u{21a9} replying to {author}"), theme.dim(Token::Faint)),
+        ]));
+    }
     for line in crate::markdown::lines(&message.body, theme, body_width) {
         let mut spans = vec![Span::raw("          ")];
         spans.extend(line.spans);

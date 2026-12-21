@@ -163,6 +163,8 @@ pub struct MessageRow {
     pub attachment_is_image: bool,
     /// the thread hung off this message, when it has one
     pub thread_id: Option<String>,
+    /// the message this one answers, as (its id, who wrote it), when it is a reply
+    pub reply_to: Option<(String, String)>,
 }
 
 /// what the composer is suggesting as you type
@@ -811,6 +813,32 @@ fn people_items(app: &App) -> Vec<OverlayItem> {
     items
 }
 
+/// what can be done to the message under the cursor
+///
+/// built here rather than in the table so it can offer to go to the message this one
+/// answers, which only exists when it is a reply
+fn action_items(app: &App) -> Vec<OverlayItem> {
+    let item = |label: String, key: Option<&str>, description: Option<&str>| OverlayItem {
+        label,
+        key: key.map(str::to_owned),
+        description: description.map(str::to_owned),
+    };
+    let mut items = vec![
+        item("reply".to_owned(), Some("shift+r"), None),
+        item("react".to_owned(), Some("r"), None),
+        item("open thread".to_owned(), Some("t"), None),
+        item("copy text".to_owned(), Some("y"), None),
+        item("edit".to_owned(), Some("e"), Some("yours only")),
+        item("delete".to_owned(), Some("d d"), Some("yours only")),
+        item("pin".to_owned(), Some("shift+p"), Some("needs manage messages")),
+        item("copy message id".to_owned(), Some("shift+i"), None),
+    ];
+    if let Some((_, author)) = app.selected_message().and_then(|row| row.reply_to.clone()) {
+        items.insert(0, item(format!("go to {author}'s message"), Some("enter"), Some("message")));
+    }
+    items
+}
+
 /// the leader window: every letter it answers to, and what that letter runs
 ///
 /// the letters come from the keymap file, so the window cannot offer a key that does
@@ -1211,6 +1239,27 @@ impl App {
         self.save_setting("ui", "channel_width", &width.to_string())
     }
 
+    /// put the cursor on the message the selected one answers
+    ///
+    /// a reply says who it answers and which message; this is how a person gets from one
+    /// to the other without scrolling by hand. it answers with a sentence either way,
+    /// because a message older than the loaded history cannot be jumped to and saying so
+    /// is better than a key that seems to do nothing
+    pub fn jump_to_reply(&mut self) -> Option<String> {
+        let Some((id, author)) = self.selected_message().and_then(|row| row.reply_to.clone())
+        else {
+            return Some("this message is not a reply to anything".to_owned());
+        };
+        match self.snapshot.messages.iter().position(|row| row.id == id) {
+            Some(index) => {
+                self.message_index = index;
+                self.focus = Pane::Messages;
+                Some(format!("jumped to {author}'s message"))
+            }
+            None => Some(format!("{author}'s message is older than what is loaded here")),
+        }
+    }
+
     /// widen or narrow the list the cursor is in by a couple of columns
     ///
     /// the same bounds a drag on the channel list's edge has, so the two ways of doing
@@ -1584,6 +1633,7 @@ impl App {
         self.overlay = Some(match kind {
             OverlayKind::Profile => Overlay::of(kind, profile_items(self)),
             OverlayKind::People => Overlay::of(kind, people_items(self)),
+            OverlayKind::Actions => Overlay::of(kind, action_items(self)),
             OverlayKind::Settings => Overlay::of(kind, settings_items(self)),
             OverlayKind::Accounts => Overlay::of(kind, account_items(self)),
             OverlayKind::Leader => Overlay::of(kind, leader_items(self)),
@@ -1764,6 +1814,7 @@ pub fn mock_snapshot() -> Snapshot {
             author_hue: 3,
             time: "9:41 pm".into(),
             at: None,
+            reply_to: None,
             body: "the homelab box is back up, **finally**, moved to the other switch. `uptime` agrees, see https://example.com/uptime".into(),
             edited: false,
             mentions_me: false,
@@ -1785,6 +1836,7 @@ pub fn mock_snapshot() -> Snapshot {
             author_hue: 5,
             time: "9:42 pm".into(),
             at: None,
+            reply_to: None,
             body: "nice. two things:\n- is orry alive\n- does the backup run again".into(),
             edited: false,
             mentions_me: false,
@@ -1806,6 +1858,7 @@ pub fn mock_snapshot() -> Snapshot {
             author_hue: 3,
             time: "9:44 pm".into(),
             at: None,
+            reply_to: None,
             body: "yeah it is, uptime 14 days. ~~the backup job was failing~~ i fixed it:\n```sh\n0 4 * * * /opt/backup.sh  # nightly\n```".into(),
             edited: true,
             mentions_me: true,
@@ -1834,6 +1887,7 @@ pub fn mock_snapshot() -> Snapshot {
             author_hue: 5,
             time: "9:45 pm".into(),
             at: None,
+            reply_to: None,
             body: "sending the new build in a sec".into(),
             edited: false,
             mentions_me: false,
@@ -2076,16 +2130,9 @@ pub(crate) fn overlay_for(
                 description: Some(id.clone()),
             })
             .collect(),
-        OverlayKind::Actions => vec![
-            item("reply", Some("shift+r"), None),
-            item("react", Some("r"), None),
-            item("open thread", Some("t"), None),
-            item("copy text", Some("y"), None),
-            item("edit", Some("e"), Some("yours only")),
-            item("delete", Some("d d"), Some("yours only")),
-            item("pin", Some("shift+p"), Some("needs manage messages")),
-            item("copy message id", Some("shift+i"), None),
-        ],
+        // the message actions are built in open_overlay, because they depend on the
+        // message under the cursor
+        OverlayKind::Actions => Vec::new(),
         // the same table the composer completes from, so a glyph you can type is a
         // glyph you can react with
         OverlayKind::Reactions => {

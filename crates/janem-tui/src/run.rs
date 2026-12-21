@@ -2340,6 +2340,13 @@ fn pick_message_action(app: &mut App, picked: Option<&crate::app::OverlayItem>) 
     let Some(item) = picked else {
         return Action::None;
     };
+    // a reply can send the cursor to the message it answers
+    if let Some(rest) = item.label.strip_prefix("go to ") {
+        if rest.ends_with("'s message") {
+            app.notice = app.jump_to_reply();
+            return Action::None;
+        }
+    }
     match item.label.as_str() {
         "reply" => {
             if let Some(message) = app.selected_message() {
@@ -2869,6 +2876,60 @@ mod tests {
         janem_discord::config::Config::load(&path).expect("the config still loads after a toggle");
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn the_actions_offer_to_go_to_the_message_a_reply_answers() {
+        let mut app = main_app();
+        // a message that answers the one before it
+        app.snapshot.messages[1].reply_to =
+            Some((app.snapshot.messages[0].id.clone(), app.snapshot.messages[0].author.clone()));
+        app.message_index = 1;
+        app.open_overlay(OverlayKind::Actions);
+        let first = app.overlay.as_ref().expect("no actions").items[0].label.clone();
+        assert!(first.starts_with("go to "), "the first row should go to the reply: {first}");
+
+        let action = handle_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(action, Action::None);
+        assert_eq!(app.message_index, 0, "the cursor lands on the message it answers");
+        assert!(app.overlay.is_none(), "and the list closes");
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("jumped to"),
+            "{:?}",
+            app.notice
+        );
+    }
+
+    #[test]
+    fn a_reply_whose_target_is_not_loaded_says_so_instead_of_moving() {
+        let mut app = main_app();
+        app.snapshot.messages[1].reply_to = Some(("gone".to_owned(), "orry".to_owned()));
+        app.message_index = 1;
+        app.open_overlay(OverlayKind::Actions);
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(app.message_index, 1, "the cursor stays where it was");
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("older than what is loaded"),
+            "{:?}",
+            app.notice
+        );
+    }
+
+    #[test]
+    fn a_message_that_is_not_a_reply_has_no_such_row() {
+        let mut app = main_app();
+        app.message_index = 1;
+        app.open_overlay(OverlayKind::Actions);
+        let labels: Vec<String> = app
+            .overlay
+            .as_ref()
+            .expect("no actions")
+            .items
+            .iter()
+            .map(|item| item.label.clone())
+            .collect();
+        assert_eq!(labels[0], "reply", "the plain list starts with reply: {labels:?}");
+        assert!(!labels.iter().any(|label| label.starts_with("go to ")), "{labels:?}");
     }
 
     #[test]

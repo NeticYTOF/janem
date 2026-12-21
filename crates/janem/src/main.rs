@@ -530,6 +530,23 @@ fn run_tui(
                 let _ = runtime_handle.block_on(sender.send(command));
                 None
             }
+            Action::MutePerson { user_id, muted } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return None;
+                };
+                let _ = runtime_handle.block_on(sender.send(Command::MutePerson { user_id, muted }));
+                None
+            }
+            Action::PersonVolume { user_id, louder } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return None;
+                };
+                let _ = runtime_handle
+                    .block_on(sender.send(Command::PersonVolume { user_id, louder }));
+                None
+            }
             Action::JoinVoice { channel } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {

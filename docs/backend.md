@@ -249,6 +249,12 @@ indented, with a dot and the word muted or deaf when the server says so, and not
 appears when he is not in a call. checked at 100x30, 140x40 and 180x50 by rendering the
 frame in a test and reading it back, which is how every screen here is checked.
 
+the keys are his. in a call the channel pane drives the people in it: `[` and `]` walk
+them, `m` silences the one picked, `+` and `-` turn them up and down by ten percent, and
+the hint line names all of it while a call is up. the picked row carries the selection
+marker, a silenced person says muted, and a changed volume shows as a percentage, so a
+key press is never a guess. what he sets stays set when the server speaks again.
+
 what is still not proven: none of this has been in a real call yet. every piece is
 tested against the wire shapes and the library, but a call with another person in it
 is the only thing that can prove the exchange finishes and sound comes back. the next

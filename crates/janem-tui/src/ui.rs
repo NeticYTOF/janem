@@ -285,20 +285,34 @@ fn draw_channels(frame: &mut Frame, app: &App, area: Rect) {
         // the people in the call sit under the channel they are in, indented, so a
         // voice channel with people in it looks occupied at a glance
         if channel.is_voice && app.voice.as_deref() == Some(channel.id.as_str()) {
-            for member in &app.voice_members {
+            for (position, member) in app.voice_members.iter().enumerate() {
+                // the person the keys act on is marked, so a key press is never a guess
+                let picked = position == app.voice_index;
+                let marker = if picked { theme.icons.selection } else { "  " };
                 let mut spans = vec![
-                    Span::styled("   ".to_owned(), theme.style(Token::Faint)),
+                    Span::styled(" ".to_owned(), theme.style(Token::Faint)),
+                    Span::styled(marker.to_owned(), theme.style(Token::Accent)),
                     Span::styled(format!("{} ", theme.icons.unread), theme.dim(Token::Faint)),
                     Span::styled(
                         fit(&member.name, (inner.width as usize).saturating_sub(6)),
-                        theme.style(Token::Muted),
+                        if picked {
+                            theme.bold(Token::TextStrong)
+                        } else {
+                            theme.style(Token::Muted)
+                        },
                     ),
                 ];
-                if member.muted {
+                if member.muted || member.local_muted {
                     spans.push(Span::styled(" muted".to_owned(), theme.dim(Token::Faint)));
                 }
                 if member.deaf {
                     spans.push(Span::styled(" deaf".to_owned(), theme.dim(Token::Faint)));
+                }
+                if member.gain != 100 {
+                    spans.push(Span::styled(
+                        format!(" {}%", member.gain),
+                        theme.dim(Token::Faint),
+                    ));
                 }
                 items.push(ListItem::new(Line::from(spans)));
             }
@@ -716,6 +730,11 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
     }
     let hint = match app.focus {
         Pane::Guilds => "j/k pick a server  h/l move  i type",
+        // in a call the channel pane also drives the people in it, so the keys for
+        // that are named here rather than hidden in the help overlay
+        Pane::Channels if !app.voice_members.is_empty() => {
+            "[ ] pick a person in the call  m mute  +/- volume  v leave"
+        }
         Pane::Channels => "j/k pick a channel  h/l move  i type",
         Pane::Messages => "j/k scroll  i type  ? keys",
         Pane::Members => "j/k pick a member  h/l move",
@@ -1029,17 +1048,10 @@ mod tests {
         let mut app = main_app();
         app.voice = Some("c6".to_owned());
         app.voice_members = vec![
+            crate::app::VoiceRow::new("1".into(), "aarav".into(), false, false),
             crate::app::VoiceRow {
-                user_id: "1".into(),
-                name: "aarav".into(),
-                muted: false,
-                deaf: false,
-            },
-            crate::app::VoiceRow {
-                user_id: "2".into(),
-                name: "sam".into(),
-                muted: true,
-                deaf: false,
+                gain: 60,
+                ..crate::app::VoiceRow::new("2".into(), "sam".into(), true, false)
             },
         ];
         // every size the interface is checked at, so the rows cannot be right at one
@@ -1049,6 +1061,7 @@ mod tests {
             println!("{width}x{height}\n{frame}");
             assert!(frame.contains("aarav"), "{width}x{height}\n{frame}");
             assert!(frame.contains("sam muted"), "{width}x{height}\n{frame}");
+            assert!(frame.contains("60%"), "{width}x{height}\n{frame}");
         }
         let frame = crate::dump_frame(&app, 100, 30);
         // they sit below the channel they are in, never above it

@@ -53,6 +53,16 @@ pub enum Binding {
     Gifs,
     /// join or leave a voice channel
     Voice,
+    /// mute or unmute the person picked in the call
+    VoiceMute,
+    /// turn the person picked in the call up
+    VoiceLouder,
+    /// turn the person picked in the call down
+    VoiceQuieter,
+    /// pick the next person in the call
+    VoiceNext,
+    /// pick the previous person in the call
+    VoicePrev,
     /// load more members
     MembersMore,
     /// mark this server read
@@ -73,7 +83,7 @@ pub enum Binding {
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 26] = [
+    pub const ALL: [Binding; 31] = [
         Binding::MoveDown,
         Binding::MoveUp,
         Binding::PaneNext,
@@ -93,6 +103,11 @@ impl Binding {
         Binding::Search,
         Binding::Gifs,
         Binding::Voice,
+        Binding::VoiceMute,
+        Binding::VoiceLouder,
+        Binding::VoiceQuieter,
+        Binding::VoiceNext,
+        Binding::VoicePrev,
         Binding::Switcher,
         Binding::Palette,
         Binding::Inbox,
@@ -123,6 +138,11 @@ impl Binding {
             Binding::Search => "search",
             Binding::Gifs => "gifs",
             Binding::Voice => "voice",
+        Binding::VoiceMute => "voice-mute",
+        Binding::VoiceLouder => "voice-louder",
+        Binding::VoiceQuieter => "voice-quieter",
+        Binding::VoiceNext => "voice-next",
+        Binding::VoicePrev => "voice-prev",
             Binding::MembersMore => "members_more",
             Binding::Acknowledge => "acknowledge",
             Binding::ThreadNew => "thread_new",
@@ -155,6 +175,11 @@ impl Binding {
             Binding::Search => "search this channel",
             Binding::Gifs => "find a gif",
             Binding::Voice => "join or leave voice",
+        Binding::VoiceMute => "mute or unmute the person picked in the call",
+        Binding::VoiceLouder => "turn the person picked in the call up",
+        Binding::VoiceQuieter => "turn the person picked in the call down",
+        Binding::VoiceNext => "pick the next person in the call",
+        Binding::VoicePrev => "pick the previous person in the call",
             Binding::MembersMore => "load more members",
             Binding::Acknowledge => "mark this server read",
             Binding::ThreadNew => "start a thread",
@@ -185,8 +210,12 @@ impl Binding {
 
     /// the binding a name refers to, for reading the file
     pub fn from_name(name: &str) -> Option<Self> {
+        // both sides are folded, so a name written with a dash or an underscore reads
+        // the same, which matters now that some names are two words
         let name = name.trim().to_ascii_lowercase().replace('-', "_");
-        Binding::ALL.into_iter().find(|binding| binding.name() == name)
+        Binding::ALL
+            .into_iter()
+            .find(|binding| binding.name().to_ascii_lowercase().replace('-', "_") == name)
     }
 }
 
@@ -390,6 +419,11 @@ impl Keymap {
         set(Binding::Search, &[plain(KeyCode::Char('/'))]);
         set(Binding::Gifs, &[plain(KeyCode::Char('g'))]);
         set(Binding::Voice, &[plain(KeyCode::Char('v'))]);
+set(Binding::VoiceMute, &[plain(KeyCode::Char('m'))]);
+set(Binding::VoiceLouder, &[plain(KeyCode::Char('+'))]);
+set(Binding::VoiceQuieter, &[plain(KeyCode::Char('-'))]);
+set(Binding::VoiceNext, &[plain(KeyCode::Char(']'))]);
+set(Binding::VoicePrev, &[plain(KeyCode::Char('['))]);
         set(Binding::Switcher, &[Key { code: KeyCode::Char('p'), ctrl: true, alt: false }]);
         set(Binding::Palette, &[Key { code: KeyCode::Char('k'), ctrl: true, alt: false }]);
         set(Binding::Inbox, &[Key { code: KeyCode::Char('i'), ctrl: true, alt: false }]);

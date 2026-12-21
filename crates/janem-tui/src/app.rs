@@ -69,8 +69,21 @@ pub struct GuildRow {
 pub struct VoiceRow {
     pub user_id: String,
     pub name: String,
+    /// muted on their end, which the server said
     pub muted: bool,
+    /// deafened on their end, which the server said
     pub deaf: bool,
+    /// silenced on this machine, which is ours to say
+    pub local_muted: bool,
+    /// how loud they are here, in percent
+    pub gain: u8,
+}
+
+impl VoiceRow {
+    /// a row from the server's word, with nothing changed locally yet
+    pub fn new(user_id: String, name: String, muted: bool, deaf: bool) -> Self {
+        Self { user_id, name, muted, deaf, local_muted: false, gain: 100 }
+    }
 }
 
 /// one row in the channel list
@@ -667,6 +680,8 @@ pub struct App {
     pub voice_state: String,
     /// everyone sitting in the voice channel joined, in the order the server said
     pub voice_members: Vec<VoiceRow>,
+    /// which of them the keys act on
+    pub voice_index: usize,
 }
 
 impl App {
@@ -710,6 +725,7 @@ impl App {
             voice: None,
             voice_state: String::new(),
     voice_members: Vec::new(),
+    voice_index: 0,
         }
     }
 

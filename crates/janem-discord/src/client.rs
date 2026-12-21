@@ -206,6 +206,20 @@ pub enum Command {
         /// how many results at most
         limit: u8,
     },
+    /// mute or unmute one person in the call, on this machine only
+    MutePerson {
+        /// who
+        user_id: String,
+        /// silence them or let them back
+        muted: bool,
+    },
+    /// turn one person up or down by ten percent, on this machine only
+    PersonVolume {
+        /// who
+        user_id: String,
+        /// up when true
+        louder: bool,
+    },
     /// join a voice channel, or leave with no channel
     JoinVoice {
         /// which server
@@ -609,6 +623,9 @@ async fn run_loop(
     // the task that owns a joined call, so leaving can stop it instead of leaving a
     // socket and a microphone running behind an idle screen
     let mut voice_task: Option<tokio::task::JoinHandle<()>> = None;
+    // the map of who is in the call, kept here too so a key press can reach it while
+    // the call is up
+    let mut callers_now: Option<crate::voice::CallersHandle> = None;
     loop {
         tokio::select! {
             _ = shutdown.changed() => {
@@ -702,6 +719,7 @@ async fn run_loop(
                                         if let Some(task) = voice_task.take() {
                                             task.abort();
                                         }
+                                        callers_now = None;
                                         let _ = events
                                             .send(ClientEvent::Voice {
                                                 state: crate::voice::VoiceState::Idle,
@@ -734,6 +752,10 @@ async fn run_loop(
                             // everything it touches
                             let microphone = voice_devices.input.clone();
                             let speaker = voice_devices.output.clone();
+                            let callers: crate::voice::CallersHandle = std::sync::Arc::new(
+                                std::sync::Mutex::new(crate::voice::Callers::new()),
+                            );
+                            callers_now = Some(callers.clone());
                             voice_task = Some(tokio::spawn(async move {
                                 let (tx, mut rx) = mpsc::channel(8);
                                 let forward = async move {
@@ -742,7 +764,7 @@ async fn run_loop(
                                     }
                                 };
                                 let work = async move {
-                                    let call = crate::voice::connect(&ticket, &user_id, tx).await?;
+                                    let call = crate::voice::connect(&ticket, &user_id, tx, callers).await?;
                                     join_call(call, microphone, speaker).await
                                 };
                                 let (result, ()) = tokio::join!(work, forward);
@@ -794,6 +816,25 @@ async fn run_loop(
                     }
                     continue;
                 }
+                // the two that only change what he hears, never what anyone else hears
+                if let Command::MutePerson { user_id, muted } = &command {
+                    if let Some(callers) = &callers_now
+                        && let Ok(mut callers) = callers.lock()
+                        && let Ok(id) = user_id.parse::<u64>()
+                    {
+                        callers.mute(id, *muted);
+                    }
+                    continue;
+                }
+                if let Command::PersonVolume { user_id, louder } = &command {
+                    if let Some(callers) = &callers_now
+                        && let Ok(mut callers) = callers.lock()
+                        && let Ok(id) = user_id.parse::<u64>()
+                    {
+                        callers.louder(id, *louder);
+                    }
+                    continue;
+                }
                 if let Command::JoinVoice { guild_id, channel_id, self_mute, self_deaf } = &command {
                     // joining is one frame on the gateway; the answer arrives as two
                     // dispatches, which the state machine below picks up
@@ -814,6 +855,7 @@ async fn run_loop(
                         if let Some(task) = voice_task.take() {
                             task.abort();
                         }
+                        callers_now = None;
                         crate::voice::VoiceState::Idle
                     };
                     let _ = events.send(ClientEvent::Voice { state }).await;
@@ -1302,6 +1344,8 @@ async fn handle_command(
             }
         }
         Command::JoinVoice { .. } => {}
+        // both are handled above, because they touch the call's map rather than the rest
+        Command::MutePerson { .. } | Command::PersonVolume { .. } => {}
         Command::FetchCommands { .. } | Command::RunCommand { .. } => {}
         Command::SearchGifs { nonce, query } => {
             let wanted = query.trim();

@@ -293,6 +293,7 @@ pub async fn connect(
     ticket: &VoiceTicket,
     user_id: &str,
     signals: tokio::sync::mpsc::Sender<VoiceState>,
+    callers: CallersHandle,
 ) -> Result<VoiceConnection, crate::error::Error> {
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message;
@@ -420,9 +421,8 @@ pub async fn connect(
     #[cfg(not(feature = "dave"))]
     let dave: Option<DaveSlot> = None;
 
-    // who is who is kept for every call, encrypted or not: a mute and a volume per
-    // person are useful in a call with no encryption at all
-    let callers: CallersHandle = std::sync::Arc::new(std::sync::Mutex::new(Callers::new()));
+    // who is who is kept for every call, encrypted or not. the handle comes from the
+    // caller so the interface can reach the same map while the call is up.
 
     let (control, control_rx) = tokio::sync::mpsc::unbounded_channel();
     tokio::spawn(control_loop(write, read, interval, control_rx, dave.clone(), callers.clone()));

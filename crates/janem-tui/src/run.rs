@@ -120,6 +120,19 @@ impl Live {
                         },
                         muted: member.self_mute,
                         deaf: member.self_deaf,
+                        // what he set here stays set, even when the server speaks again
+                        local_muted: app
+                            .voice_members
+                            .iter()
+                            .find(|row| row.user_id == member.user_id)
+                            .map(|row| row.local_muted)
+                            .unwrap_or(false),
+                        gain: app
+                            .voice_members
+                            .iter()
+                            .find(|row| row.user_id == member.user_id)
+                            .map(|row| row.gain)
+                            .unwrap_or(100),
                     })
                     .collect();
                 // the status line counts who is in the call, because a number is the
@@ -274,6 +287,20 @@ pub enum Action {
     None,
     /// leave
     Quit,
+    /// silence one person in the call, or let them back
+    MutePerson {
+        /// who
+        user_id: String,
+        /// silence them when true
+        muted: bool,
+    },
+    /// turn one person in the call up or down
+    PersonVolume {
+        /// who
+        user_id: String,
+        /// up when true
+        louder: bool,
+    },
     /// send this text to the selected channel
     Send(String),
     /// open the sign-in window
@@ -433,6 +460,21 @@ pub enum Action {
 }
 
 /// apply one key press to the app and say whether the caller needs to do anything
+/// turn the person picked in the call up or down by ten percent, and tell the backend,
+/// which is what actually changes the sound
+fn voice_volume(app: &mut crate::app::App, up: bool) -> Action {
+    let Some(row) = app.voice_members.get_mut(app.voice_index) else {
+        return Action::None;
+    };
+    row.gain = if up {
+        row.gain.saturating_add(10)
+    } else {
+        row.gain.saturating_sub(10)
+    }
+    .min(200);
+    Action::PersonVolume { user_id: row.user_id.clone(), louder: up }
+}
+
 pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
     if key.kind != KeyEventKind::Press {
         return Action::None;
@@ -731,6 +773,31 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
                 Some(guild) if guild != "dm" => Action::FetchMembers { guild, after },
                 _ => Action::None,
             }
+        }
+        Binding::VoiceMute => {
+            if let Some(row) = app.voice_members.get_mut(app.voice_index) {
+                row.local_muted = !row.local_muted;
+                let muted = row.local_muted;
+                let user_id = row.user_id.clone();
+                Action::MutePerson { user_id, muted }
+            } else {
+                Action::None
+            }
+        }
+        Binding::VoiceLouder => voice_volume(app, true),
+        Binding::VoiceQuieter => voice_volume(app, false),
+        Binding::VoiceNext => {
+            if !app.voice_members.is_empty() {
+                app.voice_index = (app.voice_index + 1) % app.voice_members.len();
+            }
+            Action::None
+        }
+        Binding::VoicePrev => {
+            if !app.voice_members.is_empty() {
+                app.voice_index =
+                    (app.voice_index + app.voice_members.len() - 1) % app.voice_members.len();
+            }
+            Action::None
         }
         Binding::OpenSelected => open_selected(app),
         Binding::Acknowledge => {
@@ -1564,6 +1631,85 @@ pub fn run(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn m_silences_the_person_picked_and_says_so_to_the_backend() {
+        let mut app = crate::app::App::new(crate::Theme::default());
+        app.snapshot = crate::app::mock_snapshot();
+        app.enter_main();
+        app.voice_members = vec![
+            crate::app::VoiceRow::new("7".into(), "sam".into(), false, false),
+            crate::app::VoiceRow::new("8".into(), "kim".into(), false, false),
+        ];
+        app.voice_index = 1;
+
+        let action = handle_key(
+            &mut app,
+            crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Char('m'),
+                crossterm::event::KeyModifiers::NONE,
+            ),
+        );
+        assert_eq!(action, Action::MutePerson { user_id: "8".into(), muted: true });
+        assert!(app.voice_members[1].local_muted);
+        assert!(!app.voice_members[0].local_muted);
+
+        // and the same key lets them back
+        let action = handle_key(
+            &mut app,
+            crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Char('m'),
+                crossterm::event::KeyModifiers::NONE,
+            ),
+        );
+        assert_eq!(action, Action::MutePerson { user_id: "8".into(), muted: false });
+    }
+
+    #[test]
+    fn the_volume_keys_turn_one_person_down_and_stop_at_silence() {
+        let mut app = crate::app::App::new(crate::Theme::default());
+        app.snapshot = crate::app::mock_snapshot();
+        app.enter_main();
+        app.voice_members = vec![crate::app::VoiceRow::new("7".into(), "sam".into(), false, false)];
+
+        for _ in 0..15 {
+            handle_key(
+                &mut app,
+                crossterm::event::KeyEvent::new(
+                    crossterm::event::KeyCode::Char('-'),
+                    crossterm::event::KeyModifiers::NONE,
+                ),
+            );
+        }
+        assert_eq!(app.voice_members[0].gain, 0);
+    }
+
+    #[test]
+    fn the_brackets_walk_the_people_in_the_call_and_come_back_around() {
+        let mut app = crate::app::App::new(crate::Theme::default());
+        app.snapshot = crate::app::mock_snapshot();
+        app.enter_main();
+        app.voice_members = vec![
+            crate::app::VoiceRow::new("7".into(), "sam".into(), false, false),
+            crate::app::VoiceRow::new("8".into(), "kim".into(), false, false),
+        ];
+
+        let next = crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char(']'),
+            crossterm::event::KeyModifiers::NONE,
+        );
+        let prev = crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char('['),
+            crossterm::event::KeyModifiers::NONE,
+        );
+        handle_key(&mut app, next.clone());
+        assert_eq!(app.voice_index, 1);
+        handle_key(&mut app, next);
+        assert_eq!(app.voice_index, 0, "the pick comes back around");
+        handle_key(&mut app, prev);
+        assert_eq!(app.voice_index, 1, "and goes back the other way");
+    }
+
     use super::*;
     use crate::theme::Theme;
 

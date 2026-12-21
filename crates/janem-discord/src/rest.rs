@@ -567,31 +567,23 @@ impl Rest {
     }
 
     /// send a message, optionally as a reply
-    /// send a file with a message, as multipart/form-data
+    /// send files with a message, as multipart/form-data
     ///
-    /// the payload and the file go in one request, which is how discord wants it: a
-    /// message with an attachment is one call, not an upload followed by a message.
+    /// the payload and the files go in one request, which is how discord wants it: a
+    /// message with attachments is one call, not an upload followed by a message. the
+    /// files are numbered from zero in the order they are given, which is the order
+    /// discord draws them in under the message
     pub async fn upload_message(
         &self,
         channel: ChannelId,
-        path: &std::path::Path,
+        paths: &[std::path::PathBuf],
         content: &str,
         reply_to: Option<MessageId>,
         nonce: &str,
     ) -> Result<crate::model::Message, Error> {
-        let bytes = std::fs::read(path)?;
-        if bytes.len() as u64 > MAX_DOWNLOAD {
-            return Err(Error::Internal(format!(
-                "that file is {} mib, discord will not take more than {} mib",
-                bytes.len() / (1024 * 1024),
-                MAX_DOWNLOAD / (1024 * 1024)
-            )));
+        if paths.is_empty() {
+            return Err(Error::Internal("there is no file to send".to_owned()));
         }
-        let name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("file")
-            .to_owned();
 
         let mut payload = serde_json::json!({ "content": content, "nonce": nonce });
         if let Some(reply) = reply_to {
@@ -602,13 +594,39 @@ impl Rest {
             });
         }
 
-        let part = reqwest::multipart::Part::bytes(bytes)
-            .file_name(name.clone())
-            .mime_str(mime_for(&name))
-            .map_err(|err| Error::Internal(format!("attachment type: {err}")))?;
-        let form = reqwest::multipart::Form::new()
-            .text("payload_json", payload.to_string())
-            .part("files[0]", part);
+        let mut form = reqwest::multipart::Form::new().text("payload_json", payload.to_string());
+        let mut total = 0u64;
+        for (at, path) in paths.iter().enumerate() {
+            let bytes = std::fs::read(path)?;
+            total += bytes.len() as u64;
+            // the limit is on the whole message, so it is counted across the files
+            // rather than per file
+            if total > MAX_DOWNLOAD {
+                return Err(Error::Internal(if paths.len() == 1 {
+                    format!(
+                        "that file is {} mib, discord will not take more than {} mib",
+                        bytes.len() / (1024 * 1024),
+                        MAX_DOWNLOAD / (1024 * 1024)
+                    )
+                } else {
+                    format!(
+                        "those files are {} mib together, discord will not take more than {} mib",
+                        total / (1024 * 1024),
+                        MAX_DOWNLOAD / (1024 * 1024)
+                    )
+                }));
+            }
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("file")
+                .to_owned();
+            let part = reqwest::multipart::Part::bytes(bytes)
+                .file_name(name.clone())
+                .mime_str(mime_for(&name))
+                .map_err(|err| Error::Internal(format!("attachment type: {err}")))?;
+            form = form.part(format!("files[{at}]"), part);
+        }
 
         let path_string = format!("/channels/{channel}/messages");
         let url = format!("{}{}", self.base, path_string);

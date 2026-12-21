@@ -600,11 +600,11 @@ pub enum Action {
         /// who
         user: String,
     },
-    /// send a file from this machine
+    /// send files from this machine
     SendAttachment {
-        /// the file
-        path: String,
-        /// the words that go with it
+        /// the files, in the order they were picked
+        paths: Vec<String>,
+        /// the words that go with them
         content: String,
     },
     /// open a link in the browser
@@ -876,7 +876,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 // it was holding
                 app.reply_to = None;
                 app.posting = None;
-                app.pending_file = None;
+                app.pending_files.clear();
                 app.cancel_edit();
                 app.editing = false;
                 Action::None
@@ -933,7 +933,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 app.editing = false;
                 // an empty box sends nothing, unless a file is waiting under it: then
                 // the file is the message
-                if text.trim().is_empty() && app.pending_file.is_none() {
+                if text.trim().is_empty() && app.pending_files.is_empty() {
                     app.cancel_edit();
                     return Action::None;
                 }
@@ -980,7 +980,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                     return Action::None;
                 }
                 if let Some((path, content)) = split_attach(&text) {
-                    return Action::SendAttachment { path, content };
+                    return Action::SendAttachment { paths: vec![path], content };
                 }
                 // discord refuses a message over its limit, so the box stops short of
                 // the refusal and says how far over it is, keeping the words in the box
@@ -1019,10 +1019,14 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                         app.last_sent.insert(channel, std::time::Instant::now());
                     }
                 }
-                // a file picked from the list goes out with whatever was typed above
-                // it, which is the whole reason it is held rather than sent at once
-                if let Some(path) = app.pending_file.take() {
-                    return Action::SendAttachment { path, content: text };
+                // files picked from the list go out with whatever was typed above
+                // them, which is the whole reason they are held rather than sent at
+                // once
+                if !app.pending_files.is_empty() {
+                    return Action::SendAttachment {
+                        paths: std::mem::take(&mut app.pending_files),
+                        content: text,
+                    };
                 }
                 // the composer either sends a new message or saves an old one, and
                 // the line above the box says which
@@ -2386,11 +2390,13 @@ fn pick_files(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
     // sending from a folder makes it the folder to open in next time
     app.remember_folder();
     // the file is held rather than sent on the spot, so the line that explains it can
-    // be typed first: the banner over the box says it is there, enter sends both, and
-    // enter on an empty box sends the file alone
-    app.pending_file = Some(path.display().to_string());
-    app.focus = Pane::Messages;
-    app.editing = true;
+    // be typed first, and a second pick adds to the message instead of replacing the
+    // first: five screenshots are one message, not five. picking one already held
+    // takes it back off, and the box's title counts what is waiting
+    if app.hold_file(path.display().to_string()) {
+        app.focus = Pane::Messages;
+        app.editing = true;
+    }
     Action::None
 }
 
@@ -3292,14 +3298,18 @@ mod tests {
         }
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
         assert!(
-            app.pending_file.as_deref().unwrap_or_default().ends_with("notes.txt"),
+            app.pending_files
+                .first()
+                .map(|path| path.ends_with("notes.txt"))
+                .unwrap_or(false),
             "{:?}",
-            app.pending_file
+            app.pending_files
         );
         // and enter on an empty box sends the file by itself
         match handle_key(&mut app, key(KeyCode::Enter)) {
-            Action::SendAttachment { path, content } => {
-                assert!(path.ends_with("notes.txt"), "{path}");
+            Action::SendAttachment { paths, content } => {
+                assert_eq!(paths.len(), 1, "{paths:?}");
+                assert!(paths[0].ends_with("notes.txt"), "{paths:?}");
                 assert!(content.is_empty(), "{content:?}");
             }
             other => panic!("expected the file to be sent, got {other:?}"),
@@ -3345,28 +3355,94 @@ mod tests {
             handle_key(&mut app, key(KeyCode::Char(ch)));
         }
         match handle_key(&mut app, key(KeyCode::Enter)) {
-            Action::SendAttachment { path, content } => {
-                assert!(path.ends_with("shot.png"), "{path}");
+            Action::SendAttachment { paths, content } => {
+                assert_eq!(paths.len(), 1, "{paths:?}");
+                assert!(paths[0].ends_with("shot.png"), "{paths:?}");
                 assert_eq!(content, "here it is");
             }
             other => panic!("expected the file and the line, got {other:?}"),
         }
-        assert!(app.pending_file.is_none(), "the file goes once");
+        assert!(app.pending_files.is_empty(), "the file goes once");
 
         // esc drops a held file rather than leaving it to go out later
         assert_eq!(pick(&mut app), Action::None);
-        assert!(app.pending_file.is_some());
+        assert!(!app.pending_files.is_empty());
         handle_key(&mut app, key(KeyCode::Esc));
-        assert!(app.pending_file.is_none(), "esc keeps the file off the channel");
+        assert!(app.pending_files.is_empty(), "esc keeps the file off the channel");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn picking_a_second_file_adds_it_to_the_message() {
+        let mut app = main_app();
+        let root = std::env::temp_dir().join(format!("janem-many-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("a folder");
+        for name in ["one.png", "two.png"] {
+            std::fs::write(root.join(name), b"x").expect("a file");
+        }
+        let pick = |app: &mut App, name: &str| {
+            app.files_at = root.clone();
+            app.open_overlay(OverlayKind::Files);
+            let at = app
+                .overlay
+                .as_ref()
+                .expect("the picker")
+                .items
+                .iter()
+                .position(|item| item.label.contains(name))
+                .expect("the file");
+            if let Some(overlay) = &mut app.overlay {
+                overlay.selected = at;
+            }
+            handle_key(app, key(KeyCode::Enter))
+        };
+        assert_eq!(pick(&mut app, "one.png"), Action::None);
+        assert_eq!(pick(&mut app, "two.png"), Action::None);
+        assert_eq!(app.pending_files.len(), 2, "{:?}", app.pending_files);
+
+        // the banner counts them and says they go together, and fits the box at 100
+        // columns rather than being cut off in the middle of a key
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("2 files picked"), "{frame}");
+        assert!(frame.contains("enter sends them, esc drops them"), "{frame}");
+
+        // and one enter sends both
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Action::SendAttachment { paths, content } => {
+                assert_eq!(paths.len(), 2, "{paths:?}");
+                assert!(paths[0].ends_with("one.png"), "{paths:?}");
+                assert!(paths[1].ends_with("two.png"), "{paths:?}");
+                assert!(content.is_empty(), "{content:?}");
+            }
+            other => panic!("expected both files, got {other:?}"),
+        }
+
+        // picking one already held takes it off again rather than adding it twice
+        assert_eq!(pick(&mut app, "one.png"), Action::None);
+        assert_eq!(pick(&mut app, "one.png"), Action::None);
+        assert!(app.pending_files.is_empty(), "{:?}", app.pending_files);
+
+        // a message carries ten files, and the eleventh is refused where it can be said
+        app.pending_files = (0..crate::app::MAX_ATTACHMENTS)
+            .map(|at| format!("f{at}.png"))
+            .collect();
+        assert_eq!(pick(&mut app, "one.png"), Action::None);
+        assert_eq!(app.pending_files.len(), crate::app::MAX_ATTACHMENTS);
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("10 files"),
+            "{:?}",
+            app.notice
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn a_file_picked_for_one_channel_does_not_follow_to_the_next() {
         let mut app = main_app();
-        app.pending_file = Some("C:\\shots\\shot.png".to_owned());
+        app.pending_files = vec!["C:\\shots\\shot.png".to_owned()];
         app.stash_draft();
-        assert!(app.pending_file.is_none(), "the file stays with its channel");
+        assert!(app.pending_files.is_empty(), "the file stays with its channel");
         assert!(
             app.notice.as_deref().unwrap_or_default().contains("dropped"),
             "{:?}",
@@ -4405,7 +4481,7 @@ mod tests {
         assert_eq!(
             handle_key(&mut app, key(KeyCode::Enter)),
             Action::SendAttachment {
-                path: "docs/shot.png".to_owned(),
+                paths: vec!["docs/shot.png".to_owned()],
                 content: String::new(),
             }
         );
@@ -5443,8 +5519,8 @@ mod tests {
             handle_key(&mut app, key(KeyCode::Char(ch)));
         }
         match handle_key(&mut app, key(KeyCode::Enter)) {
-            Action::SendAttachment { path, content } => {
-                assert_eq!(path, "C:\\Github Code etc v2\\shot.png");
+            Action::SendAttachment { paths, content } => {
+                assert_eq!(paths, vec!["C:\\Github Code etc v2\\shot.png".to_owned()]);
                 assert!(content.is_empty());
             }
             other => panic!("expected an attachment, got {other:?}"),

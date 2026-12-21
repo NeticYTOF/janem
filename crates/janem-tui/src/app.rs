@@ -564,6 +564,18 @@ pub fn slow_mode_wait(app: &App, channel: &str) -> Option<u64> {
 /// towards it and the send stops short of the refusal rather than finding out after
 pub const MESSAGE_LIMIT: usize = 2000;
 
+/// how many files one message carries. discord refuses the eleventh, so the picker
+/// stops at ten and says why rather than letting an upload find out
+pub const MAX_ATTACHMENTS: usize = 10;
+
+/// the last part of a path, for naming a file without the folder it sits in
+pub fn name_of(path: &str) -> String {
+    std::path::Path::new(path)
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.to_owned())
+}
+
 /// one row inside an overlay
 #[derive(Debug, Clone)]
 pub struct OverlayItem {
@@ -893,6 +905,13 @@ fn files_items(app: &App) -> Vec<OverlayItem> {
         let label = match size {
             Some(size) => format!("{name}  {size}"),
             None => name,
+        };
+        // a file already on the message is marked, so taking it off again is a thing
+        // that can be seen before it is pressed
+        let label = if app.pending_files.iter().any(|held| held == &path) {
+            format!("\u{2713} {label}")
+        } else {
+            label
         };
         items.push(row(label, path));
     }
@@ -1264,10 +1283,10 @@ pub struct App {
     pub read_marks_path: Option<std::path::PathBuf>,
     /// the folder the file picker is showing
     pub files_at: std::path::PathBuf,
-    /// the file picked and not yet sent: it waits here so the sentence that goes with
-    /// it can be typed first, and it is dropped when the channel changes, because a
-    /// file sent to the wrong channel is worse than picking it again
-    pub pending_file: Option<String>,
+    /// the files picked and not yet sent: they wait here so the sentence that goes
+    /// with them can be typed first, and they are dropped when the channel changes,
+    /// because a file sent to the wrong channel is worse than picking it again
+    pub pending_files: Vec<String>,
     /// which messages were on screen in the last frame, in reading order, so their
     /// pictures can be asked for without waiting for the cursor to reach them
     pub visible_messages: std::cell::RefCell<Vec<usize>>,
@@ -1364,7 +1383,7 @@ impl App {
     preview: None,
     read_marks: std::collections::HashMap::new(),
     read_marks_path: None,
-    pending_file: None,
+    pending_files: Vec::new(),
     files_at: std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")),
     visible_messages: std::cell::RefCell::new(Vec::new()),
     message_rows: std::cell::RefCell::new(Vec::new()),
@@ -1956,6 +1975,27 @@ impl App {
         self.set_composer_cursor(moved as usize);
     }
 
+    /// hold a file for the next message, or take it back off when it is already held
+    ///
+    /// picking is a toggle, because a list of files that only grows has to be emptied
+    /// by sending something. discord takes ten on one message, so the eleventh is
+    /// refused here, where it can be said, rather than after an upload
+    pub fn hold_file(&mut self, path: String) -> bool {
+        if let Some(at) = self.pending_files.iter().position(|held| held == &path) {
+            self.pending_files.remove(at);
+            self.notice = Some(format!("{} is off the message", name_of(&path)));
+            return false;
+        }
+        if self.pending_files.len() >= MAX_ATTACHMENTS {
+            self.notice = Some(format!(
+                "a message carries {MAX_ATTACHMENTS} files: send these before picking another"
+            ));
+            return false;
+        }
+        self.pending_files.push(path);
+        true
+    }
+
     /// take the text out of the composer, cursor and all
     pub fn take_composer(&mut self) -> String {
         self.composer_at = None;
@@ -1968,11 +2008,20 @@ impl App {
     /// post they are about, and are dropped when the channel changes, as they were
     /// before this
     pub fn stash_draft(&mut self) {
-        // a file picked for one channel does not follow the cursor to the next one:
-        // the banner says it was dropped rather than letting it go somewhere it was
-        // never meant for
-        if self.pending_file.take().is_some() {
-            self.notice = Some("the file picked for that channel was dropped".to_owned());
+        // files picked for one channel do not follow the cursor to the next one: the
+        // notice says they were dropped rather than letting them go somewhere they
+        // were never meant for
+        if !self.pending_files.is_empty() {
+            let many = self.pending_files.len() > 1;
+            self.pending_files.clear();
+            self.notice = Some(
+                if many {
+                    "the files picked for that channel were dropped"
+                } else {
+                    "the file picked for that channel was dropped"
+                }
+                .to_owned(),
+            );
         }
         let Some(channel) = self.loaded_channel.clone() else {
             return;
@@ -2013,7 +2062,14 @@ impl App {
                 // the box names the folder it is showing, because a list of names with no
                 // place attached to it is a list of names
                 let mut overlay = Overlay::of(kind, files_items(self));
-                overlay.title = Some(self.files_at.display().to_string());
+                // the box says how many files are already on the message, so a list
+                // being filled can be seen filling. the count goes first, because the
+                // folder path is long and a title is cut off at its end
+                overlay.title = Some(match self.pending_files.len() {
+                    0 => self.files_at.display().to_string(),
+                    1 => format!("1 picked  {}", self.files_at.display()),
+                    n => format!("{n} picked  {}", self.files_at.display()),
+                });
                 overlay
             }
             OverlayKind::Settings => Overlay::of(kind, settings_items(self)),

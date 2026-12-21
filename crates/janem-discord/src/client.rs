@@ -127,15 +127,15 @@ pub enum Command {
         /// who to talk to
         user_id: crate::ids::UserId,
     },
-    /// send a file, with the message text that goes with it
+    /// send files, with the message text that goes with them
     SendAttachment {
         /// correlation id
         nonce: String,
         /// where
         channel_id: ChannelId,
-        /// the file on this machine
-        path: String,
-        /// the text to send with it
+        /// the files on this machine, in the order they were picked
+        paths: Vec<String>,
+        /// the text to send with them
         content: String,
         /// the message this answers, when it is a reply
         reply_to: Option<MessageId>,
@@ -1498,9 +1498,10 @@ async fn handle_command(
                 Err(error) => fail(nonce, error).await,
             }
         }
-        Command::SendAttachment { nonce, channel_id, path, content, reply_to } => {
-            let path = std::path::PathBuf::from(path);
-            match rest.upload_message(channel_id, &path, &content, reply_to, &nonce).await {
+        Command::SendAttachment { nonce, channel_id, paths, content, reply_to } => {
+            let paths: Vec<std::path::PathBuf> =
+                paths.into_iter().map(std::path::PathBuf::from).collect();
+            match rest.upload_message(channel_id, &paths, &content, reply_to, &nonce).await {
                 Ok(message) => {
                     let _ = events
                         .send(ClientEvent::CommandOk { nonce, message: Some(Box::new(message)) })

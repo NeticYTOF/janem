@@ -604,7 +604,7 @@ fn run_tui(
                     Err(err) => Some(format!("could not open that: {err}")),
                 }
             }
-            Action::SendAttachment { path, content } => {
+            Action::SendAttachment { paths, content } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {
                     return Some("not connected yet".to_owned());
@@ -624,7 +624,7 @@ fn run_tui(
                 let command = Command::SendAttachment {
                     nonce: nonce(),
                     channel_id,
-                    path,
+                    paths,
                     content,
                     reply_to,
                 };

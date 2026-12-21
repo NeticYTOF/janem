@@ -350,7 +350,9 @@ reading.
   a message, replying to one, or holding a picked file, each with what `enter` and
   `esc` will do. a held file's banner is `<name> is picked - enter sends it, esc
   drops it`, and the placeholder under it reads `a line to go with the file, or
-  enter to send it alone`
+  enter to send it alone`. with more than one file the banner counts them
+  (`2 files picked - enter sends them, esc drops them`), because a list of names
+  would not fit one line beside the keys
 - `enter` sends, `ctrl+j` or `alt+enter` writes a newline, `esc` leaves and drops
   any reply or edit it was holding
 - `@` completes members, `#` completes channels, `:` completes emoji by shortcode
@@ -364,6 +366,10 @@ reading.
   than after. the file goes with whatever is in the box, and by itself when the box
   is empty. `esc` drops it, and changing channel drops it with a notice, because a
   file sent to the wrong channel cannot be taken back
+- several files ride on one message, up to discord's ten: picking another adds it
+  to the set rather than replacing the first, a picked file is marked `✓` in the
+  picker and counted in its title (`2 picked  C:\path`), picking it again takes it
+  off, and the eleventh is refused with the reason rather than by discord
 - the suggestion box is drawn above the composer, opaque, with its own border and
   a title showing what has been typed after the trigger
 

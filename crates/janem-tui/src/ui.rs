@@ -829,14 +829,21 @@ fn composer_banner(app: &App) -> Option<String> {
     if app.edit_target.is_some() {
         return Some("editing this message - enter saves it, esc leaves it alone".to_owned());
     }
-    // a held file is the one thing on screen that will go out on the next enter, so it
-    // is named with the key that drops it as well as the one that sends it
-    if let Some(path) = &app.pending_file {
-        let name = std::path::Path::new(path)
-            .file_name()
-            .map(|name| name.to_string_lossy().to_string())
-            .unwrap_or_else(|| path.clone());
-        return Some(format!("{name} is picked - enter sends it, esc drops it"));
+    // held files are the one thing on screen that will go out on the next enter, so
+    // they are named with the key that drops them as well as the one that sends them.
+    // one file is named; more than one is counted, because the banner is a single line
+    // and a list of names would push the keys off the end of it, and the picker marks
+    // the files themselves
+    if !app.pending_files.is_empty() {
+        return Some(if app.pending_files.len() == 1 {
+            let name = crate::app::name_of(&app.pending_files[0]);
+            format!("{name} is picked - enter sends it, esc drops it")
+        } else {
+            format!(
+                "{} files picked - enter sends them, esc drops them",
+                app.pending_files.len()
+            )
+        });
     }
     // a channel with a slow mode is worth knowing about before the send that waits,
     // because a box that refuses for no visible reason looks broken
@@ -1314,7 +1321,9 @@ fn draw_composer(frame: &mut Frame, app: &App, area: Rect) {
     }
 
     if app.composer.is_empty() {
-        let placeholder = if app.pending_file.is_some() {
+        let placeholder = if app.pending_files.len() > 1 {
+            "a line to go with the files, or enter to send them alone".to_owned()
+        } else if !app.pending_files.is_empty() {
             "a line to go with the file, or enter to send it alone".to_owned()
         } else if app.snapshot.channel_name.is_empty() {
             "i to type".to_owned()

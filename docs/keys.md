@@ -108,7 +108,7 @@ a letter out means the window does not offer it. The key that opens the window i
 | `share-screen` | `s` | start sharing your screen into the call, and stop it again. outside a call the key says it needs one |
 | `pane-wider` | `>` | make the list the cursor is in wider: the channel list, or the member list when the cursor is there. the same thing dragging the channel list's edge does |
 | `pane-narrower` | `<` | make that list narrower |
-| `attach` | `a` | open the file picker. the file it picks is held under the composer rather than sent on the spot, so a line can go with it: the banner names it, `enter` sends the file and the line, `enter` on an empty box sends the file alone, `esc` drops it. the same list `/attach` opens, for anyone who would rather press a key than remember a command |
+| `attach` | `a` | open the file picker. the files it picks are held under the composer rather than sent on the spot, so a line can go with them: a picked file is marked in the list and counted in its title, picking it again takes it off, `enter` sends the files with the line or alone on an empty box, `esc` drops them. one message carries ten files, because discord refuses the eleventh. the same list `/attach` opens, for anyone who would rather press a key than remember a command |
 | `noise filter` | `f` | turn the room filter on or off in a call. the line under the people in the channel list says which it is, and flips as you press it |
 | `camera` | `c` | start sending your camera into the call, and stop it again. the same stream a screen share uses, so a build without the camera feature says so instead of sending a black picture |
 

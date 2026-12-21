@@ -1538,16 +1538,32 @@ pub fn handle_mouse(app: &mut App, mouse: MouseEvent) -> Action {
     match mouse.kind {
         // a drag that started on the channel list's right edge widens or narrows it,
         // and the width stays where it was let go
-        MouseEventKind::Drag(MouseButton::Left) if app.dragging.get() => {
-            let wanted = mouse.column.saturating_sub(regions.channels.x);
-            app.channel_width.set(wanted.clamp(12, 40));
+        MouseEventKind::Drag(MouseButton::Left)
+            if app.dragging.get() || app.dragging_members.get() =>
+        {
+            if app.dragging_members.get() {
+                // the member list grows to the left, so its width is what is left
+                // between the cursor and its right edge
+                let wanted = regions.members.right().saturating_sub(mouse.column);
+                app.member_width.set(wanted.clamp(14, 40));
+            } else {
+                let wanted = mouse.column.saturating_sub(regions.channels.x);
+                app.channel_width.set(wanted.clamp(12, 40));
+            }
             Action::None
         }
-        MouseEventKind::Up(MouseButton::Left) if app.dragging.get() => {
-            app.dragging.set(false);
+        MouseEventKind::Up(MouseButton::Left)
+            if app.dragging.get() || app.dragging_members.get() =>
+        {
             // the width is kept, the same way the keyboard keeps it, so a hand on the
             // mouse is not a second class way of setting it
-            app.remember_channel_width();
+            if app.dragging_members.get() {
+                app.dragging_members.set(false);
+                app.remember_member_width();
+            } else {
+                app.dragging.set(false);
+                app.remember_channel_width();
+            }
             Action::None
         }
         MouseEventKind::ScrollDown => {
@@ -1597,6 +1613,16 @@ pub fn handle_mouse(app: &mut App, mouse: MouseEvent) -> Action {
                 && mouse.row < regions.channels.y + regions.channels.height
             {
                 app.dragging.set(true);
+                return Action::None;
+            }
+            // the member list's left edge is the other one worth dragging: the same
+            // gesture on the other side of the conversation
+            if regions.members.width > 0
+                && mouse.column == regions.members.x
+                && mouse.row >= regions.members.y
+                && mouse.row < regions.members.y + regions.members.height
+            {
+                app.dragging_members.set(true);
                 return Action::None;
             }
             let Some(pane) = under else {
@@ -2774,6 +2800,48 @@ mod tests {
         handle_mouse(&mut app, up);
         let text = std::fs::read_to_string(&path).expect("the config was written");
         assert!(text.contains("channel_width = 28"), "{text}");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn the_member_lists_edge_can_be_dragged_like_the_channel_lists() {
+        let mut app = main_app();
+        let path = std::env::temp_dir().join(format!("janem-member-{}.toml", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        app.config_path = Some(path.clone());
+        // a frame is needed first, because the regions are written by the draw pass
+        let _ = crate::dump_frame(&app, 140, 40);
+        let regions = app.regions.get();
+        assert!(regions.members.width > 0, "140 wide has room for the member list");
+
+        let down = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: regions.members.x,
+            row: regions.members.y + 2,
+            modifiers: KeyModifiers::NONE,
+        };
+        handle_mouse(&mut app, down);
+        assert!(app.dragging_members.get(), "the edge starts a member drag");
+        assert!(!app.dragging.get(), "and not a channel drag");
+
+        let drag = MouseEvent {
+            kind: MouseEventKind::Drag(MouseButton::Left),
+            column: regions.members.right().saturating_sub(30),
+            row: regions.members.y + 2,
+            modifiers: KeyModifiers::NONE,
+        };
+        handle_mouse(&mut app, drag);
+        assert_eq!(app.member_width.get(), 30);
+
+        let up = MouseEvent {
+            kind: MouseEventKind::Up(MouseButton::Left),
+            column: regions.members.right().saturating_sub(30),
+            row: regions.members.y + 2,
+            modifiers: KeyModifiers::NONE,
+        };
+        handle_mouse(&mut app, up);
+        let text = std::fs::read_to_string(&path).expect("the config was written");
+        assert!(text.contains("member_width = 30"), "{text}");
         let _ = std::fs::remove_file(&path);
     }
 

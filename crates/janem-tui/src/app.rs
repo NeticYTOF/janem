@@ -1067,6 +1067,8 @@ pub struct App {
     pub member_width: std::cell::Cell<u16>,
     /// true while that edge is being dragged
     pub dragging: std::cell::Cell<bool>,
+    /// true while the member list's own edge is being dragged
+    pub dragging_members: std::cell::Cell<bool>,
     /// true when signing out has been asked for once and wants a second press
     pub confirm_signout: bool,
     /// true while a watched share is drawn big
@@ -1142,6 +1144,7 @@ impl App {
     channel_width: std::cell::Cell::new(22),
     member_width: std::cell::Cell::new(24),
     dragging: std::cell::Cell::new(false),
+    dragging_members: std::cell::Cell::new(false),
     confirm_signout: false,
     preview_big: false,
         }
@@ -1190,6 +1193,12 @@ impl App {
     ///
     /// returns the new status when the change is one only the gateway can carry,
     /// so the caller can send it
+    /// write the member list's current width down, for a drag that just ended
+    pub fn remember_member_width(&mut self) -> bool {
+        let width = self.member_width.get();
+        self.save_setting("ui", "member_width", &width.to_string())
+    }
+
     /// write the channel list's current width down, for a drag that just ended
     ///
     /// a drag sets the width on every event it fires, so the file is written once, when

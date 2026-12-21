@@ -544,6 +544,13 @@ pub struct PostPreview {
 /// cannot see, so the count is from the last one it sent itself: that is the one it
 /// knows about and the one that gets refused first
 pub fn slow_mode_wait(app: &App, channel: &str) -> Option<u64> {
+    // discord's own number wins, because it is the one that will be enforced
+    if let Some(until) = app.retry_at.get(channel) {
+        let now = std::time::Instant::now();
+        if *until > now {
+            return Some((*until - now).as_secs().max(1));
+        }
+    }
     let row = app.snapshot.channels.iter().find(|row| row.id == channel)?;
     if row.slow_mode == 0 {
         return None;
@@ -1229,6 +1236,9 @@ pub struct App {
     /// when a message last went out of each channel, so a slow mode can be respected
     /// here rather than learned from a refusal
     pub last_sent: std::collections::HashMap<String, std::time::Instant>,
+    /// the moment discord itself said a channel can be spoken in again, when it has
+    /// said so: this beats any count made here, because it is the one enforced
+    pub retry_at: std::collections::HashMap<String, std::time::Instant>,
     /// where the call is written down for a stream overlay to read
     pub voice_overlay_path: Option<std::path::PathBuf>,
     /// the json last written there, so a frame that changed nothing writes nothing
@@ -1340,6 +1350,7 @@ impl App {
             notice_last: None,
             saving: None,
             last_sent: std::collections::HashMap::new(),
+            retry_at: std::collections::HashMap::new(),
             voice_overlay_path: None,
             voice_exported: None,
     voice_members: Vec::new(),
@@ -1580,6 +1591,12 @@ impl App {
         if std::fs::write(&path, &json).is_ok() {
             self.voice_exported = Some(json);
         }
+    }
+
+    /// hold a channel for the seconds discord asked for, from a rate limit
+    pub fn hold_channel(&mut self, channel: &str, seconds: u64) {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+        self.retry_at.insert(channel.to_owned(), until);
     }
 
     /// the dot on the server's rail row is the sum of its channels, so reading the
@@ -2355,6 +2372,21 @@ mod tests {
         app.notice = Some("pinned".to_owned());
         app.age_notices();
         assert_eq!(app.notice.as_deref(), Some("pinned"), "the new notice was cut short");
+    }
+
+    #[test]
+    fn a_rate_limit_holds_the_channel_for_discords_own_seconds() {
+        let mut app = App::new(Theme::default());
+        app.snapshot = mock_snapshot();
+        let channel = app.snapshot.channels[1].id.clone();
+
+        app.hold_channel(&channel, 7);
+        let wait = slow_mode_wait(&app, &channel).expect("a wait");
+        assert!(wait >= 6 && wait <= 7, "the wait was {wait}");
+
+        // and it holds even in a channel with no slow mode of its own, because discord
+        // is the one that said to wait
+        assert_eq!(app.snapshot.channels[1].slow_mode, 0);
     }
 
     #[test]

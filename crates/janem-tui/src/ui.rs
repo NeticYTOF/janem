@@ -832,11 +832,13 @@ fn composer_banner(app: &App) -> Option<String> {
     // a channel with a slow mode is worth knowing about before the send that waits,
     // because a box that refuses for no visible reason looks broken
     if let Some(row) = app.selected_channel() {
+        // a hold that came from discord's own rate limit counts down even in a channel
+        // with no slow mode of its own, because that is the wait that will be enforced
+        if let Some(wait) = crate::app::slow_mode_wait(app, &row.id) {
+            return Some(format!("slow mode: {wait}s left before the next message"));
+        }
         if row.slow_mode > 0 {
-            return Some(match crate::app::slow_mode_wait(app, &row.id) {
-                Some(wait) => format!("slow mode: {wait}s left before the next message"),
-                None => format!("slow mode: one message every {}s", row.slow_mode),
-            });
+            return Some(format!("slow mode: one message every {}s", row.slow_mode));
         }
     }
     if let Some(forum) = &app.posting {
@@ -2052,10 +2054,21 @@ mod tests {
 
         // and with a message just sent, it counts the wait down
         let channel = app.selected_channel().expect("a channel").id.clone();
-        app.last_sent.insert(channel, std::time::Instant::now());
+        app.last_sent.insert(channel.clone(), std::time::Instant::now());
         let frame = crate::dump_frame(&app, 100, 30);
         assert!(frame.contains("slow mode: 30s left") || frame.contains("slow mode: 29s left"),
             "the wait is not counted:\n{frame}");
+
+        // a hold that came from discord's own rate limit counts down even where the
+        // channel has no slow mode of its own
+        app.snapshot.channels[app.channel_index].slow_mode = 0;
+        app.last_sent.clear();
+        app.hold_channel(&channel, 5);
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(
+            frame.contains("slow mode: 5s left") || frame.contains("slow mode: 4s left"),
+            "a rate limit hold is not shown:\n{frame}"
+        );
     }
 
     #[test]

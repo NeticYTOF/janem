@@ -61,8 +61,23 @@ impl Live {
                 janem_discord::ClientEvent::Latency(duration) => {
                     self.latency_ms = Some(duration.as_millis());
                 }
-                janem_discord::ClientEvent::CommandFailed { nonce, error } => {
-                    app.notice = Some(format!("{nonce}: {}", error.message()));
+                janem_discord::ClientEvent::CommandFailed { nonce: _, error } => {
+                    // a rate limit is a wait with a number on it, so the number goes on
+                    // the channel rather than only into a sentence, and the sentence
+                    // stops being about a nonce, which means nothing to a person
+                    if let janem_discord::Error::RateLimit { retry_after_ms, .. } = &error {
+                        let seconds = retry_after_ms.div_ceil(1000);
+                        if let Some(channel) = app.selected_channel().map(|row| row.id.clone()) {
+                            app.hold_channel(&channel, seconds);
+                        }
+                    }
+                    app.notice = Some(match &error {
+                        janem_discord::Error::RateLimit { retry_after_ms, .. } => format!(
+                            "discord is holding this channel for {}s",
+                            retry_after_ms.div_ceil(1000)
+                        ),
+                        other => other.message(),
+                    });
                 }
                 janem_discord::ClientEvent::Error(error) => {
                     app.notice = Some(error.message());

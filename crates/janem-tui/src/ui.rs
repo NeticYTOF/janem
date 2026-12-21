@@ -1468,6 +1468,15 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
             app.keymap.keys_label(crate::keymap::Binding::ThreadNew),
             app.keymap.keys_label(crate::keymap::Binding::ForumFilter),
         ),
+        // the two things a channel list is for beyond walking it are sending a file
+        // to the channel and joining the call in it, and neither key was named here:
+        // on a wide screen they are, since picking the channel and then hunting the
+        // help overlay is two steps for one intention
+        Pane::Channels if area.width >= 120 => format!(
+            "j/k pick a channel  h/l move  i type  {} send a file  {} join voice",
+            app.keymap.keys_label(crate::keymap::Binding::AttachFile),
+            app.keymap.keys_label(crate::keymap::Binding::Voice),
+        ),
         Pane::Channels => "j/k pick a channel  h/l move  i type".to_owned(),
         // the grid is a view of the list beside it, so the hint says where the keys
         // that walk it live rather than pretending the tiles are the thing
@@ -2092,6 +2101,26 @@ mod tests {
         // and a narrow one keeps the short hint rather than a clipped long one
         let narrow = crate::dump_frame(&app, 100, 30);
         assert!(narrow.contains("j/k scroll  i type  ? keys"), "{narrow}");
+    }
+
+    #[test]
+    fn the_channel_list_names_the_file_and_the_call_on_a_wide_screen() {
+        let mut app = main_app();
+        app.focus = Pane::Channels;
+        let wide = crate::dump_frame(&app, 140, 40);
+        assert!(
+            wide.contains(" send a file"),
+            "the channel hint does not say a file can be sent from it:
+{wide}"
+        );
+        assert!(wide.contains(" join voice"), "{wide}");
+
+        // a narrow screen keeps the short hint, since the long one would be cut off
+        // before the keys that matter
+        let narrow = crate::dump_frame(&app, 100, 30);
+        assert!(narrow.contains("j/k pick a channel  h/l move  i type"), "{narrow}");
+        assert!(!narrow.contains("send a file"), "the long hint on a narrow screen:
+{narrow}");
     }
 
     #[test]

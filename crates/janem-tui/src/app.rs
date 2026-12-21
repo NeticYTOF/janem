@@ -721,6 +721,9 @@ pub struct App {
     pub sharing: bool,
     /// the share being watched, as brightness blocks
     pub preview: Option<Preview>,
+    /// the screen rows each message took in the last frame, so a click can land on the
+    /// message under the pointer rather than on whatever row it happened to be
+    pub message_rows: std::cell::RefCell<Vec<(u16, u16)>>,
 }
 
 impl App {
@@ -771,6 +774,7 @@ impl App {
     voice_index: 0,
     sharing: false,
     preview: None,
+    message_rows: std::cell::RefCell::new(Vec::new()),
         }
     }
 

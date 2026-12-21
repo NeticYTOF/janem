@@ -539,9 +539,14 @@ fn draw_messages(frame: &mut Frame, app: &App, area: Rect) {
 
     let width = inner.width as usize;
     let mut lines: Vec<Line> = Vec::new();
+    // where each message starts and ends in line space, so the rows it lands on can be
+    // worked out once the scroll is known
+    let mut spans: Vec<(usize, usize)> = Vec::with_capacity(app.snapshot.messages.len());
     for (index, message) in app.snapshot.messages.iter().enumerate() {
         let selected = index == app.message_index && focused;
+        let start = lines.len();
         lines.extend(message_lines(theme, message, width, selected, &app.media));
+        spans.push((start, lines.len().saturating_sub(1)));
         lines.push(Line::from(""));
     }
 
@@ -549,9 +554,21 @@ fn draw_messages(frame: &mut Frame, app: &App, area: Rect) {
     let skip = lines.len().saturating_sub(height);
     let mut visible: Vec<Line> = lines.into_iter().skip(skip).collect();
     // newest sits at the bottom, like every chat client ever
+    let pad = height.saturating_sub(visible.len());
     while visible.len() < height {
         visible.insert(0, Line::from(""));
     }
+
+    // the rows a click can land on, in the coordinates the mouse reports
+    let rows: Vec<(u16, u16)> = spans
+        .iter()
+        .map(|(start, end)| {
+            let top = inner.y as usize + pad + start.saturating_sub(skip);
+            let bottom = inner.y as usize + pad + end.saturating_sub(skip);
+            (top as u16, bottom as u16)
+        })
+        .collect();
+    *app.message_rows.borrow_mut() = rows;
     let padded = Rect {
         x: inner.x + 1,
         y: inner.y,

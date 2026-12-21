@@ -1108,19 +1108,46 @@ pub fn handle_mouse(app: &mut App, mouse: MouseEvent) -> Action {
                 return Action::None;
             };
             app.focus = pane;
+            // the messages pane has no fixed row height, so a click is resolved against
+            // the spans the last frame recorded rather than against a row number
+            if pane == Pane::Messages {
+                if let Some(found) = app
+                    .message_rows
+                    .borrow()
+                    .iter()
+                    .position(|(top, bottom)| mouse.row >= *top && mouse.row <= *bottom)
+                {
+                    app.message_index = found;
+                }
+                return selected_channel_action(app);
+            }
             if let Some(row) = app.row_at(pane, mouse.row) {
                 let len = match pane {
                     Pane::Guilds => app.snapshot.guilds.len(),
                     Pane::Channels => app.snapshot.channels.len(),
                     Pane::Members => app.snapshot.members.len(),
-                    Pane::Messages => 0,
+                    Pane::Messages => app.snapshot.messages.len(),
                 };
                 if row < len {
                     match pane {
                         Pane::Guilds => app.guild_index = row,
                         Pane::Channels => app.channel_index = row,
                         Pane::Members => app.member_index = row,
-                        Pane::Messages => {}
+                        Pane::Messages => {
+                            // a message can take several rows, so the row under the
+                            // pointer is looked up in the spans the last frame recorded
+                            // rather than treated as a message number
+                            if let Some(found) = app
+                                .message_rows
+                                .borrow()
+                                .iter()
+                                .position(|(top, bottom)| {
+                                    mouse.row >= *top && mouse.row <= *bottom
+                                })
+                            {
+                                app.message_index = found;
+                            }
+                        }
                     }
                 }
             }
@@ -2404,6 +2431,23 @@ mod tests {
         assert!(app.post_filter.is_none());
         assert_eq!(app.snapshot.posts.len(), 2);
         assert_eq!(app.notice.as_deref(), Some("showing every post"));
+    }
+
+
+    #[test]
+    fn clicking_a_message_selects_the_one_under_the_pointer() {
+        let mut app = main_app();
+        let _ = crate::dump_frame(&app, 100, 30);
+        let rows = app.message_rows.borrow().clone();
+        assert!(rows.len() > 2, "the mock has messages with rows");
+
+        let regions = app.regions.get();
+        // the second message's first row, which is not the second row of the pane
+        let (top, _) = rows[1];
+        let action = handle_mouse(&mut app, click(regions.messages.x + 4, top));
+        assert_eq!(action, Action::None);
+        assert_eq!(app.message_index, 1, "the click landed on the second message");
+        assert_eq!(app.focus, Pane::Messages);
     }
 
     #[test]

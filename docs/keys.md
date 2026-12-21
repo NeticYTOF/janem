@@ -59,6 +59,27 @@ The file is read when janem starts. After editing it, open settings (`,`) and pi
 `reload keys`; the status line says whether it read cleanly or what was wrong. No
 restart, no relaunch.
 
+## the leader window
+
+`space`, outside the composer, opens a short window of single letters. Each letter
+runs an action, so the things used all day do not need a chord of their own. The
+window lists every letter it answers to and, beside each one, the action's own key
+for anyone who would rather press that. `esc` closes it, and `enter` runs the row
+under the cursor, so it can be walked with the arrows instead.
+
+The letters are a table at the end of the same file:
+
+```toml
+[leader_chords]
+"g" = "switcher"
+"i" = "inbox"
+```
+
+A letter names one action, and a name that does not exist is reported in settings
+rather than silently doing nothing. The table in the file is the whole table: leaving
+a letter out means the window does not offer it. The key that opens the window is
+`leader` in the list below, so `space` is only the default.
+
 ## the bindings
 
 | action | defaults | what it does |
@@ -95,6 +116,7 @@ post with no way to take it off.
 | `inbox` | `ctrl+i` | mentions and unreads |
 | `settings` | `,`, `ctrl+n` | settings, including this file's path |
 | `help` | `?` | this list, drawn from the file |
+| `leader` | `space` | open the leader window, a short list of single letters |
 | `dismiss` | `esc` | close the overlay, then the thread, then the notice |
 | `quit` | `q` | quit |
 

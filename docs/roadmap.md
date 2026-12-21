@@ -43,6 +43,9 @@ what janem does differently.
 - multiple accounts: one session per account in the platform's store, a list in settings
   with the one in use marked, a switch that closes the connection before the other
   session is read, and a last row that signs in to a new account in its own window.
+- the leader window: `space` opens a short list of single letters, each running an
+  action, with the letters living in a `[leader_chords]` table in the keymap file so a
+  bad name is reported rather than silently dead. `enter` runs the row under the cursor.
 - desktop notifications: a mention or a dm in a channel that is not the one being read,
   or anything at all while the terminal has lost focus, goes out as OSC 9 or OSC 777
   with the bell as the fallback, wrapped for tmux. the inbox that was already there on
@@ -51,8 +54,7 @@ what janem does differently.
 
 ## next
 
-1. the leader key window: the reference lets a leader key open a short window of single
-   keys; janem's keymap file has no chords yet.
+1. push to talk and a jitter buffer for voice.
 4. sticker images and poll voting. both are read today (a sticker's name, a poll's
    question and counts), and neither can be acted on yet.
 5. push to talk and a jitter buffer for voice. the microphone streams continuously and

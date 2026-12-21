@@ -1011,7 +1011,10 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
             content_height.min(max_height),
         ),
         // a choice list and a typed line both need room for a sentence
-        OverlayKind::Choice | OverlayKind::Prompt | OverlayKind::Accounts => {
+        OverlayKind::Choice
+        | OverlayKind::Prompt
+        | OverlayKind::Accounts
+        | OverlayKind::Leader => {
             (56, content_height.min(max_height))
         }
         OverlayKind::Actions

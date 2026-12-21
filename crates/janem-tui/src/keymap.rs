@@ -85,11 +85,29 @@ pub enum Binding {
     MessageReply,
     /// back one step
     Dismiss,
+    /// open the leader window, a short list of single keys
+    Leader,
 }
+
+/// the keys the leader window starts with: one letter for the things a chat client is
+/// used for all day, so none of them needs a chord of its own
+const DEFAULT_LEADER: &[(char, Binding)] = &[
+    ('g', Binding::Switcher),
+    ('i', Binding::Inbox),
+    ('k', Binding::Palette),
+    ('s', Binding::Settings),
+    ('v', Binding::Voice),
+    ('p', Binding::Pins),
+    ('t', Binding::ThreadNew),
+    ('r', Binding::React),
+    ('/', Binding::Search),
+    ('?', Binding::Help),
+    ('q', Binding::Quit),
+];
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 34] = [
+    pub const ALL: [Binding; 35] = [
         Binding::MoveDown,
         Binding::MoveUp,
         Binding::PaneNext,
@@ -123,6 +141,7 @@ impl Binding {
         Binding::Settings,
         Binding::Help,
         Binding::Dismiss,
+        Binding::Leader,
         Binding::Quit,
     ];
 
@@ -163,6 +182,7 @@ impl Binding {
             Binding::MessageDelete => "message_delete",
             Binding::MessageReply => "message_reply",
             Binding::Dismiss => "dismiss",
+            Binding::Leader => "leader",
         }
     }
 
@@ -203,6 +223,7 @@ impl Binding {
             Binding::MessageDelete => "delete your message",
             Binding::MessageReply => "reply",
             Binding::Dismiss => "back one step",
+            Binding::Leader => "the leader window: one key, then one letter",
         }
     }
 
@@ -393,6 +414,8 @@ impl Key {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Keymap {
     bindings: BTreeMap<Binding, Vec<Key>>,
+    /// the letters the leader window answers to, and what each one does
+    leader: BTreeMap<char, Binding>,
 }
 
 impl Default for Keymap {
@@ -452,7 +475,10 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         set(Binding::Help, &[plain(KeyCode::Char('?'))]);
         set(Binding::Dismiss, &[plain(KeyCode::Esc)]);
         set(Binding::Quit, &[plain(KeyCode::Char('q'))]);
-        Self { bindings }
+        // space is free outside the composer, which is where the leader is used
+        set(Binding::Leader, &[plain(KeyCode::Char(' '))]);
+        let leader = DEFAULT_LEADER.iter().copied().collect();
+        Self { bindings, leader }
     }
 
     /// the keys that fire a binding, which may be none
@@ -464,6 +490,16 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
     pub fn keys_label(&self, binding: Binding) -> String {
         let labels: Vec<String> = self.keys(binding).iter().map(Key::label).collect();
         labels.join(" / ")
+    }
+
+    /// what the leader window answers to, by letter
+    pub fn leader(&self) -> &BTreeMap<char, Binding> {
+        &self.leader
+    }
+
+    /// the binding one letter of the leader window runs
+    pub fn leader_chord(&self, ch: char) -> Option<Binding> {
+        self.leader.get(&ch).copied()
     }
 
     /// change a binding
@@ -508,6 +544,37 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
             }
         };
         for (name, value) in table {
+            // the leader's letters are their own table, since each line is a letter
+            // rather than a list of keys
+            if name == "leader_chords" {
+                let Some(chords) = value.as_table() else {
+                    warnings.push(
+                        "leader_chords should be a table, like [leader_chords] then g = \"switcher\""
+                            .to_owned(),
+                    );
+                    continue;
+                };
+                let mut leader = BTreeMap::new();
+                for (key, target) in chords {
+                    let mut letters = key.chars();
+                    let (Some(ch), None) = (letters.next(), letters.next()) else {
+                        warnings.push(format!("leader_chords: {key} is not one character"));
+                        continue;
+                    };
+                    let Some(target) = target.as_str() else {
+                        warnings.push(format!("leader_chords: {key} should name a binding"));
+                        continue;
+                    };
+                    match Binding::from_name(target) {
+                        Some(binding) => {
+                            leader.insert(ch, binding);
+                        }
+                        None => warnings.push(format!("leader_chords: no such binding: {target}")),
+                    }
+                }
+                keymap.leader = leader;
+                continue;
+            }
             let Some(binding) = Binding::from_name(&name) else {
                 warnings.push(format!("no such binding: {name}"));
                 continue;
@@ -570,6 +637,15 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
                 .map(|key| format!("\"{}\"", key.label()))
                 .collect();
             out.push_str(&format!("{} = [{}]\n", binding.name(), keys.join(", ")));
+        }
+        out.push_str(
+            "\n# the leader window: press leader, then one of these letters\n\
+             # write a letter, then the action it runs. an empty table turns the\n\
+             # window into a list with nothing in it.\n\
+             [leader_chords]\n",
+        );
+        for (ch, binding) in &self.leader {
+            out.push_str(&format!("\"{ch}\" = \"{}\"\n", binding.name()));
         }
         out
     }
@@ -637,6 +713,34 @@ mod tests {
 
     fn press(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    #[test]
+    fn the_leader_letters_come_from_the_file() {
+        let (keymap, warnings) =
+            Keymap::from_toml("[leader_chords]\ng = \"voice\"\nz = \"nope\"\n");
+        assert_eq!(keymap.leader_chord('g'), Some(Binding::Voice));
+        // a table in the file is the whole table: no hidden defaults behind it
+        assert_eq!(keymap.leader_chord('i'), None);
+        assert!(
+            warnings.iter().any(|warning| warning.contains("no such binding")),
+            "{warnings:?}"
+        );
+    }
+
+    #[test]
+    fn the_written_file_carries_the_leader_letters_and_reads_back_the_same() {
+        let text = Keymap::defaults().to_toml();
+        assert!(text.contains("[leader_chords]"));
+        let (again, warnings) = Keymap::from_toml(&text);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(again.leader_chord('g'), Some(Binding::Switcher));
+        assert_eq!(again.leader_chord('q'), Some(Binding::Quit));
+        assert_eq!(
+            again.keys(Binding::Leader).len(),
+            Keymap::defaults().keys(Binding::Leader).len(),
+            "the leader key itself is written and read like any other"
+        );
     }
 
     fn press_ctrl(ch: char) -> KeyEvent {

@@ -1022,6 +1022,7 @@ fn start_backend(
 fn overlay_kind(kind: &str) -> janem_tui::OverlayKind {
     match kind {
         "switcher" => janem_tui::OverlayKind::Switcher,
+        "leader" => janem_tui::OverlayKind::Leader,
         "actions" => janem_tui::OverlayKind::Actions,
         "pins" => janem_tui::OverlayKind::Pins,
         "inbox" => janem_tui::OverlayKind::Inbox,

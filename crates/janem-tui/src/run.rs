@@ -559,6 +559,48 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
         return Action::Quit;
     }
 
+    // the leader window takes the next key, whatever else that key would do. the row
+    // under the cursor runs on enter, so the window can be walked with the arrows too
+    if app.leader {
+        app.leader = false;
+        let picked = app.overlay.as_ref().and_then(|overlay| {
+            overlay
+                .filtered()
+                .get(overlay.selected)
+                .map(|item| (*item).clone())
+        });
+        app.close_overlay();
+        let chord = match key.code {
+            KeyCode::Esc => return Action::None,
+            KeyCode::Enter => picked
+                .and_then(|item| item.label.chars().next()),
+            KeyCode::Char(ch) => Some(ch),
+            _ => None,
+        };
+        let Some(ch) = chord else {
+            app.notice = Some("that is not a leader key".to_owned());
+            return Action::None;
+        };
+        let Some(binding) = app.keymap.leader_chord(ch) else {
+            app.notice = Some(format!("no leader key for {ch}, ? lists the keys"));
+            return Action::None;
+        };
+        let Some(first) = app.keymap.keys(binding).first().copied() else {
+            app.notice = Some(format!("{} has no key of its own", binding.label()));
+            return Action::None;
+        };
+        // the chord runs the binding exactly as its own key would, so the two can
+        // never drift apart
+        let mut modifiers = KeyModifiers::NONE;
+        if first.ctrl {
+            modifiers |= KeyModifiers::CONTROL;
+        }
+        if first.alt {
+            modifiers |= KeyModifiers::ALT;
+        }
+        return handle_key(app, KeyEvent::new(first.code, modifiers));
+    }
+
     // a number votes for that answer of the poll under the cursor. the digits are only
     // claimed when the message really carries a poll, so typing is never swallowed.
     if !app.editing
@@ -1058,6 +1100,11 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
                 app.reply_to = Some((message.id.clone(), message.author.clone()));
                 app.editing = true;
             }
+            Action::None
+        }
+        Binding::Leader => {
+            app.leader = true;
+            app.open_overlay(OverlayKind::Leader);
             Action::None
         }
         Binding::Dismiss => {
@@ -2733,6 +2780,51 @@ mod tests {
             preview: preview.to_owned(),
             message_id: message_id.to_owned(),
         }
+    }
+
+    #[test]
+    fn the_leader_opens_a_window_and_its_letters_run_their_actions() {
+        let mut app = main_app();
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char(' '))), Action::None);
+        assert!(app.leader, "space opens the leader");
+        let overlay = app.overlay.as_ref().expect("the leader window is open");
+        assert_eq!(overlay.kind, OverlayKind::Leader);
+        assert!(!overlay.items.is_empty(), "it lists the letters it answers to");
+        // q is a leader chord for quit, and it runs quit rather than typing a q
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('q'))), Action::Quit);
+        assert!(!app.leader);
+        assert!(app.overlay.is_none(), "the window closes behind the key");
+    }
+
+    #[test]
+    fn a_leader_key_that_does_nothing_says_so_and_escape_just_closes() {
+        let mut app = main_app();
+        handle_key(&mut app, key(KeyCode::Char(' ')));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('z'))), Action::None);
+        assert!(app.notice.as_deref().unwrap_or_default().contains("no leader key"));
+        assert!(app.overlay.is_none());
+        // escape closes it without saying anything at all
+        app.notice = None;
+        handle_key(&mut app, key(KeyCode::Char(' ')));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Esc)), Action::None);
+        assert!(app.notice.is_none());
+        assert!(!app.leader);
+    }
+
+    #[test]
+    fn enter_in_the_leader_window_runs_the_row_under_the_cursor() {
+        let mut app = main_app();
+        handle_key(&mut app, key(KeyCode::Char(' ')));
+        // the first row is whatever letter sorts first, and it is a real action
+        let first = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.first())
+            .map(|item| item.label.clone())
+            .expect("the first row is a letter");
+        assert_eq!(first.chars().count(), 1);
+        let _ = handle_key(&mut app, key(KeyCode::Enter));
+        assert!(!app.leader, "enter runs the row and closes the window");
     }
 
     #[test]

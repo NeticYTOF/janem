@@ -488,6 +488,8 @@ pub enum OverlayKind {
     Keymap,
     /// gifs to send
     Gifs,
+    /// the leader window: one key, then one letter
+    Leader,
     /// the accounts janem holds a session for, to switch between
     Accounts,
     /// one setting's values, to pick from
@@ -513,6 +515,7 @@ impl OverlayKind {
             Self::Search => "search",
             Self::Keymap => "keys",
             Self::Gifs => "gifs",
+            Self::Leader => "leader",
             Self::Accounts => "accounts",
             Self::Choice => "pick one",
             Self::Prompt => "your custom status",
@@ -631,6 +634,31 @@ fn account_line(app: &App) -> String {
         1 => format!("{signed_in} - 1 account, enter to add one"),
         count => format!("{signed_in} - {count} accounts, enter to switch"),
     }
+}
+
+/// the leader window: every letter it answers to, and what that letter runs
+///
+/// the letters come from the keymap file, so the window cannot offer a key that does
+/// nothing, and it shows the action's own key beside it for anyone who would rather
+/// press that
+fn leader_items(app: &App) -> Vec<OverlayItem> {
+    app.keymap
+        .leader()
+        .iter()
+        .map(|(ch, binding)| OverlayItem {
+            label: ch.to_string(),
+            // the letter is the label, so it is not repeated in the key column
+            key: None,
+            description: Some(match app.keymap.keys(*binding).first() {
+                // the action's own key, when it is not the letter that just ran it
+                Some(key) if key.label() != ch.to_string() => {
+                    format!("{} ({})", binding.label(), key.label())
+                }
+                Some(_) => binding.label().to_owned(),
+                None => binding.label().to_owned(),
+            }),
+        })
+        .collect()
 }
 
 /// the accounts janem holds a session for, the one in use marked, and a way to add one
@@ -777,6 +805,8 @@ pub struct App {
     pub told: std::collections::HashSet<String>,
     /// whether the terminal has focus, which decides whether a mention is news
     pub focused: bool,
+    /// whether the next key belongs to the leader window rather than the screen
+    pub leader: bool,
     /// whether the inbox that was already there when janem started has been taken as
     /// history rather than news
     pub notes_started: bool,
@@ -865,6 +895,7 @@ impl App {
             config_path: None,
             told: std::collections::HashSet::new(),
             focused: true,
+            leader: false,
             notes_started: false,
             choosing: None,
             gif_searched: None,
@@ -1136,6 +1167,7 @@ impl App {
             OverlayKind::Profile => Overlay::of(kind, profile_items(self)),
             OverlayKind::Settings => Overlay::of(kind, settings_items(self)),
             OverlayKind::Accounts => Overlay::of(kind, account_items(self)),
+            OverlayKind::Leader => Overlay::of(kind, leader_items(self)),
             OverlayKind::Choice => {
                 Overlay::of(kind, choice_items(self.choosing.unwrap_or(Choice::Status)))
             }
@@ -1591,6 +1623,7 @@ pub(crate) fn overlay_for(
         // settings and the choice lists read the app, so they are built in
         // open_overlay
         OverlayKind::Settings
+        | OverlayKind::Leader
         | OverlayKind::Accounts
         | OverlayKind::Choice
         | OverlayKind::Prompt => Vec::new(),

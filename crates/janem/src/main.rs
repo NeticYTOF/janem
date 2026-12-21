@@ -587,7 +587,7 @@ fn run_tui(
                 let _ = runtime_handle.block_on(sender.send(command));
                 None
             }
-            Action::CreateForumPost { forum, title, body } => {
+            Action::CreateForumPost { forum, title, body, tags } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {
                     return Some("not connected yet, so the post was not sent".to_owned());
@@ -600,9 +600,7 @@ fn run_tui(
                     channel_id: janem_discord::ChannelId(forum_id),
                     title,
                     body,
-                    // the tag picker is not in the interface yet, so a post goes up
-                    // with no tags rather than with tags nobody chose
-                    tags: Vec::new(),
+                    tags,
                 };
                 let _ = runtime_handle.block_on(sender.send(command));
                 None

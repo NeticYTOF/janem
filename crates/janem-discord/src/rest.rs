@@ -292,6 +292,16 @@ impl Rest {
             .collect())
     }
 
+    /// one channel, which is how a forum's tags and its sort order are learned
+    pub async fn channel(&self, channel: ChannelId) -> Result<crate::model::Channel, Error> {
+        let path = format!("/channels/{channel}");
+        let body: Value = self
+            .request(Method::Get, Route::Channel, &path, Some(channel.0), None, None)
+            .await?;
+        serde_json::from_value(body)
+            .map_err(|e| Error::Protocol(format!("channel: the answer was not a channel: {e}")))
+    }
+
     /// start a post in a forum
     ///
     /// a forum post is a thread with a title, and the first message is what the

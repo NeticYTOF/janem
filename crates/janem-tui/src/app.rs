@@ -107,6 +107,17 @@ pub struct ChannelRow {
     pub mentions: u32,
 }
 
+/// one post in a forum, as the channel list draws it
+#[derive(Debug, Clone, Default)]
+pub struct PostRow {
+    /// the post's thread id
+    pub id: String,
+    /// its title
+    pub title: String,
+    /// the tags it carries, by name
+    pub tags: Vec<String>,
+}
+
 /// one message row, already formatted for the width it will be drawn at
 #[derive(Debug, Clone)]
 pub struct MessageRow {
@@ -232,8 +243,8 @@ pub struct Snapshot {
     pub gifs: Vec<(String, String, String)>,
     /// the slash commands this channel offers, as (name, description)
     pub commands: Vec<(String, String)>,
-    /// the posts of the forum being read, as (thread id, title)
-    pub posts: Vec<(String, String)>,
+    /// the posts of the forum being read
+    pub posts: Vec<PostRow>,
     /// mentions and dms that want attention, newest first
     pub inbox: Vec<InboxRow>,
     /// what the last search found, as (message id, one line about it)
@@ -688,6 +699,10 @@ pub struct App {
     pub forum: Option<(String, String)>,
     /// the post under the cursor inside that forum
     pub post_index: usize,
+    /// the tags that forum offers, as (id, name)
+    pub forum_tag_list: Vec<(String, String)>,
+    /// the tags the next post carries, by id
+    pub post_tags: Vec<String>,
     /// the forum a new post is being written into, when the composer is making one
     pub posting: Option<String>,
     /// the voice channel joined, when there is one
@@ -741,6 +756,8 @@ impl App {
             commands_for: None,
             forum: None,
             post_index: 0,
+    forum_tag_list: Vec::new(),
+    post_tags: Vec::new(),
             posting: None,
             voice: None,
             voice_state: String::new(),
@@ -973,7 +990,7 @@ impl App {
             return Some(id.clone());
         }
         if self.forum.is_some() {
-            return self.snapshot.posts.get(self.post_index).map(|(id, _)| id.clone());
+            return self.snapshot.posts.get(self.post_index).map(|post| post.id.clone());
         }
         match self.selected_channel() {
             Some(row) if !row.is_category => Some(row.id.clone()),
@@ -1181,8 +1198,16 @@ pub fn mock_snapshot() -> Snapshot {
             ("remind".into(), "set a reminder".into()),
         ],
         posts: vec![
-            ("700000000000000001".into(), "my fan is making a noise".into()),
-            ("700000000000000002".into(), "which keyboard should i buy".into()),
+            PostRow {
+                id: "700000000000000001".into(),
+                title: "my fan is making a noise".into(),
+                tags: vec!["help".into()],
+            },
+            PostRow {
+                id: "700000000000000002".into(),
+                title: "which keyboard should i buy".into(),
+                tags: Vec::new(),
+            },
         ],
         gifs: vec![
             (

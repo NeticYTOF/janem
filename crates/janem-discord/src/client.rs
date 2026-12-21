@@ -476,6 +476,10 @@ pub enum ClientEvent {
         channel_id: ChannelId,
         /// the posts
         posts: Vec<Box<crate::model::Channel>>,
+        /// the tags the forum offers, so a post can say which of them it carries
+        tags: Vec<crate::model::ForumTag>,
+        /// true when the forum reads newest activity first
+        by_activity: bool,
     },
     /// the slash commands a channel offers
     Commands {
@@ -1484,8 +1488,15 @@ async fn handle_command(
             match rest.forum_posts(channel_id).await {
                 Ok(posts) => {
                     let posts = posts.into_iter().map(Box::new).collect();
+                    // the forum itself carries the tags and the sort order. a forum
+                    // whose channel will not load still lists its posts, just without
+                    // tag names to show
+                    let (tags, by_activity) = match rest.channel(channel_id).await {
+                        Ok(channel) => (channel.available_tags.clone(), channel.sorts_by_activity()),
+                        Err(_) => (Vec::new(), true),
+                    };
                     let _ = events
-                        .send(ClientEvent::ForumPosts { channel_id, posts })
+                        .send(ClientEvent::ForumPosts { channel_id, posts, tags, by_activity })
                         .await;
                 }
                 Err(error) => fail(nonce, error).await,

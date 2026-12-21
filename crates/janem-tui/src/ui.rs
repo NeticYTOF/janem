@@ -187,14 +187,23 @@ fn draw_posts(frame: &mut Frame, app: &App, area: Rect) {
         fit(&format!("# {name}"), inner.width as usize),
         theme.dim(Token::Faint).add_modifier(Modifier::BOLD),
     ))));
-    for (index, (_, title)) in app.snapshot.posts.iter().enumerate() {
+    for (index, post) in app.snapshot.posts.iter().enumerate() {
         let selected = index == app.post_index && focused;
         let marker = if selected { theme.icons.selection } else { "  " };
+        // the tags go after the title, because a tag is what tells one post from
+        // another at a glance and a forum without them is just a list of titles
+        let tagged = if post.tags.is_empty() {
+            fit(&post.title, (inner.width as usize).saturating_sub(3))
+        } else {
+            let tags = post.tags.join(", ");
+            let room = (inner.width as usize).saturating_sub(3 + tags.chars().count() + 1);
+            format!("{} {tags}", fit(&post.title, room.max(4)))
+        };
         let spans = vec![
             Span::raw(" "),
             Span::styled(marker.to_owned(), theme.style(Token::Accent)),
             Span::styled(
-                fit(title, (inner.width as usize).saturating_sub(3)),
+                tagged,
                 if selected {
                     theme.bold(Token::TextStrong)
                 } else {
@@ -466,6 +475,34 @@ fn composer_height(app: &App) -> u16 {
 fn composer_banner(app: &App) -> Option<String> {
     if app.edit_target.is_some() {
         return Some("editing this message - enter saves it, esc leaves it alone".to_owned());
+    }
+    if let Some(forum) = &app.posting {
+        let name = app
+            .snapshot
+            .channels
+            .iter()
+            .find(|channel| &channel.id == forum)
+            .map(|channel| channel.name.clone())
+            .unwrap_or_else(|| "this forum".to_owned());
+        let chosen: Vec<String> = app
+            .post_tags
+            .iter()
+            .filter_map(|id| {
+                app.forum_tag_list
+                    .iter()
+                    .find(|(known, _)| known == id)
+                    .map(|(_, name)| name.clone())
+            })
+            .collect();
+        // the tags come first after the forum, because the banner is drawn at the
+        // composer's width and a long sentence would push the part that changes off the
+        // end. the title rule is in the notice that started the post.
+        let tagged = if chosen.is_empty() {
+            "tab picks tags".to_owned()
+        } else {
+            format!("tags: {}", chosen.join(", "))
+        };
+        return Some(format!("posting in {name} - {tagged}"));
     }
     app.reply_to
         .as_ref()

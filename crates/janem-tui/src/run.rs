@@ -184,7 +184,7 @@ impl Live {
                         app.voice = None;
                     }
                 }
-                janem_discord::ClientEvent::ForumPosts { channel_id, posts } => {
+                janem_discord::ClientEvent::ForumPosts { channel_id, posts, tags, by_activity } => {
                     let name = app
                         .snapshot
                         .channels
@@ -192,12 +192,29 @@ impl Live {
                         .find(|row| row.id == channel_id.to_string())
                         .map(|row| row.name.clone())
                         .unwrap_or_else(|| "forum".to_owned());
+                    // the tag names live on the forum and a post only carries ids, so
+                    // they are matched here once rather than looked up per row
+                    app.forum_tag_list = tags
+                        .iter()
+                        .map(|tag| (tag.id.clone(), tag.name.clone()))
+                        .collect();
                     app.snapshot.posts = posts
                         .iter()
-                        .map(|post| (post.id.to_string(), post.display_name()))
+                        .map(|post| crate::app::PostRow {
+                            id: post.id.to_string(),
+                            title: post.display_name(),
+                            tags: post
+                                .applied_tags
+                                .iter()
+                                .filter_map(|id| {
+                                    tags.iter().find(|tag| &tag.id == id).map(|tag| tag.name.clone())
+                                })
+                                .collect(),
+                        })
                         .collect();
                     app.forum = Some((channel_id.to_string(), name));
                     app.post_index = 0;
+                    app.post_tags.clear();
                     // the first post opens itself, so a forum is never an empty box
                     app.loaded_channel = None;
                 }
@@ -387,6 +404,8 @@ pub enum Action {
         title: String,
         /// the rest, which is the post
         body: String,
+        /// the tags it carries, by id
+        tags: Vec<String>,
     },
     /// ask for a forum's posts
     FetchForumPosts {
@@ -626,6 +645,22 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 }
                 Action::None
             }
+            // while posting in a forum, tab walks the forum's tags: each press adds the
+            // next one, and a press with every tag chosen clears them, so a tag is never
+            // stuck on a post with no way to take it off
+            KeyCode::Tab if app.posting.is_some() && app.autocomplete.is_none() => {
+                if app.forum_tag_list.is_empty() {
+                    app.notice = Some("this forum has no tags".to_owned());
+                } else if app.post_tags.len() >= app.forum_tag_list.len() {
+                    app.post_tags.clear();
+                    app.notice = Some("no tags on this post".to_owned());
+                } else {
+                    let next = app.forum_tag_list[app.post_tags.len()].clone();
+                    app.post_tags.push(next.0);
+                    app.notice = Some(format!("tagged {}", next.1));
+                }
+                Action::None
+            }
             KeyCode::Tab if app.autocomplete.is_some() => {
                 accept_autocomplete(app);
                 Action::None
@@ -670,7 +705,12 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                         return Action::None;
                     }
                     app.editing = false;
-                    return Action::CreateForumPost { forum, title, body };
+                    return Action::CreateForumPost {
+                        forum,
+                        title,
+                        body,
+                        tags: std::mem::take(&mut app.post_tags),
+                    };
                 }
                 // a slash command is not a message: it goes to discord as an
                 // interaction, with the words after the name as its arguments
@@ -2272,10 +2312,53 @@ mod tests {
                 forum: "c3".to_owned(),
                 title: "my fan is loud".to_owned(),
                 body: "it hums at night".to_owned(),
+                tags: Vec::new(),
             }
         );
         assert!(!app.editing);
         assert!(app.posting.is_none());
+    }
+
+
+    #[test]
+    fn tab_picks_forum_tags_and_a_post_carries_them() {
+        let mut app = main_app();
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        app.forum_tag_list = vec![
+            ("1".to_owned(), "art".to_owned()),
+            ("2".to_owned(), "music".to_owned()),
+        ];
+        handle_key(&mut app, key(KeyCode::Char('M')));
+        assert!(app.posting.is_some(), "M starts a post");
+
+        // each press adds the next tag, and the notice says which
+        assert_eq!(handle_key(&mut app, key(KeyCode::Tab)), Action::None);
+        assert_eq!(app.post_tags, vec!["1".to_owned()]);
+        assert_eq!(app.notice.as_deref(), Some("tagged art"));
+        handle_key(&mut app, key(KeyCode::Tab));
+        assert_eq!(app.post_tags, vec!["1".to_owned(), "2".to_owned()]);
+
+        // with every tag chosen, a press clears them rather than sticking
+        handle_key(&mut app, key(KeyCode::Tab));
+        assert!(app.post_tags.is_empty());
+        assert_eq!(app.notice.as_deref(), Some("no tags on this post"));
+
+        // one tag on the post, and the words go with it
+        handle_key(&mut app, key(KeyCode::Tab));
+        for ch in "my fan is loud".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        handle_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
+        for ch in "it hums at night".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Action::CreateForumPost { tags, title, .. } => {
+                assert_eq!(tags, vec!["1".to_owned()]);
+                assert_eq!(title, "my fan is loud");
+            }
+            _ => panic!("enter should have made a post"),
+        }
     }
 
     #[test]

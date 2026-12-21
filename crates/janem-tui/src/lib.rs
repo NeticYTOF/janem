@@ -178,11 +178,38 @@ mod tests {
         app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
         let text = dump_frame(&app, 140, 40);
         assert!(text.contains("# showcase"), "{text}");
-        // the pane is narrow, so a long title is cut with an ellipsis, not hidden
-        assert!(text.contains("my fan is making"), "{text}");
+        // the pane is narrow, so a long title is cut with an ellipsis, not hidden, and
+        // a post that carries a tag shows it after the title
+        assert!(text.contains("my fan is ma"), "{text}");
+        assert!(text.contains("help"), "{text}");
         assert!(text.contains("which keyboard sh"), "{text}");
         // the channel list it replaced is gone
         assert!(!text.contains("# off-topic"), "{text}");
+    }
+
+
+    #[test]
+    fn the_composer_says_which_tags_the_post_will_carry() {
+        let mut app = App::new(Theme::default());
+        app.snapshot = app::mock_snapshot();
+        app.enter_main();
+        app.focus = Pane::Channels;
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        app.posting = Some("c3".to_owned());
+        app.forum_tag_list = vec![
+            ("1".to_owned(), "art".to_owned()),
+            ("2".to_owned(), "music".to_owned()),
+        ];
+        app.post_tags = vec!["1".to_owned()];
+        app.composer = "my fan is loud".to_owned();
+
+        let text = dump_frame(&app, 100, 30);
+        println!("{text}");
+        assert!(
+            text.contains("posting in showcase"),
+            "the banner names the forum: {text}"
+        );
+        assert!(text.contains("tags: art"), "and the tags: {text}");
     }
 
     #[test]

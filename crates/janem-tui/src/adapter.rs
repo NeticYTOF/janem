@@ -281,10 +281,14 @@ fn message_row(message: &Message, me: Option<UserId>) -> MessageRow {
             })
             .unwrap_or_default(),
         extras: extras(message),
-        attachment: message
-            .attachments
-            .first()
-            .map(|attachment| attachment.filename.clone()),
+        // the name and the size, because a file's size is the thing a person wants
+        // before deciding whether to download it
+        attachment: message.attachments.first().map(|attachment| {
+            match human_size(attachment.size) {
+                Some(size) => format!("{} ({size})", attachment.filename),
+                None => attachment.filename.clone(),
+            }
+        }),
         // filled once the attachments have been fetched and cached locally
         medias: Vec::new(),
         // a sticker is drawn the same way an image attachment is: the png comes off
@@ -480,6 +484,37 @@ fn shorten(text: &str, max: usize) -> String {
 }
 
 /// an iso timestamp as a 12 hour clock time, in the machine's local zone
+/// a size in bytes, said the way a person says it: 9 bytes, 812 KB, 1.4 MB
+///
+/// rounded rather than exact, because nobody reads a byte count to decide anything, and
+/// a whole number of bytes is only worth saying while it is small enough to count
+pub fn human_size(bytes: u64) -> Option<String> {
+    Some(match bytes {
+        0 => return None,
+        _ if bytes < 1000 => format!("{bytes} bytes"),
+        _ if bytes < 1000 * 1000 => format!("{} KB", (bytes + 500) / 1000),
+        _ if bytes < 1000 * 1000 * 1000 => {
+            format!("{:.1} MB", bytes as f64 / (1000.0 * 1000.0))
+        }
+        _ => format!("{:.1} GB", bytes as f64 / (1000.0 * 1000.0 * 1000.0)),
+    })
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::human_size;
+
+    #[test]
+    fn a_size_is_said_the_way_a_person_says_it() {
+        assert_eq!(human_size(9).as_deref(), Some("9 bytes"));
+        assert_eq!(human_size(812_000).as_deref(), Some("812 KB"));
+        assert_eq!(human_size(1_400_000).as_deref(), Some("1.4 MB"));
+        assert_eq!(human_size(2_500_000_000).as_deref(), Some("2.5 GB"));
+        // a file of no size has no size worth saying
+        assert_eq!(human_size(0), None);
+    }
+}
+
 pub fn clock(timestamp: &str) -> String {
     use chrono::{DateTime, Local};
     match DateTime::parse_from_rfc3339(timestamp) {

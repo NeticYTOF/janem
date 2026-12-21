@@ -575,6 +575,27 @@ fn run_tui(
                 let _ = runtime_handle.block_on(sender.send(Command::ShareScreen { on }));
                 None
             }
+            Action::VotePoll { message, answer } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet, so the vote was not sent".to_owned());
+                };
+                let Some(channel) = app.selected_channel().map(|row| row.id.clone()) else {
+                    return Some("the vote needs a channel".to_owned());
+                };
+                let (Ok(channel_id), Ok(message_id)) = (channel.parse::<u64>(), message.parse::<u64>())
+                else {
+                    return None;
+                };
+                let command = Command::VotePoll {
+                    nonce: nonce(),
+                    channel_id: janem_discord::ChannelId(channel_id),
+                    message_id: janem_discord::MessageId(message_id),
+                    answer,
+                };
+                let _ = runtime_handle.block_on(sender.send(command));
+                None
+            }
             Action::SignOut => {
                 // the session lives in the platform's own store, and this is the only
                 // thing that ever removes it. the running connection stays up until

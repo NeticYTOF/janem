@@ -59,6 +59,8 @@ pub enum Route {
     ForumPosts,
     /// a new post in a forum
     ForumPost,
+    /// voting for one answer of a poll
+    PollVote,
     /// the slash commands a channel offers
     ChannelCommands,
     /// running one of them
@@ -92,6 +94,7 @@ impl Route {
             Self::Pins => "GET /channels/{channel}/pins",
             Self::ForumPosts => "GET /channels/{channel}/threads/archived/public",
             Self::ForumPost => "POST /channels/{channel}/threads",
+            Self::PollVote => "PUT /channels/{channel}/polls/{message}/answers/{answer}",
             Self::ChannelCommands => "GET /channels/{channel}/application-commands",
             Self::Interaction => "POST /interactions",
             Self::GifSearch => "GET /tenor/search",
@@ -290,6 +293,24 @@ impl Rest {
             .into_iter()
             .filter_map(|thread| serde_json::from_value(thread).ok())
             .collect())
+    }
+
+    /// vote for one answer of a poll on a message
+    ///
+    /// a poll's answers are numbered inside the message, and voting is a put to the
+    /// answer's own route. discord answers with the message, which is the same shape
+    /// the history carries, so the caller can replace what it shows.
+    pub async fn vote_poll(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+        answer: u32,
+    ) -> Result<(), Error> {
+        let path = format!("/channels/{channel}/polls/{message}/answers/{answer}");
+        let _: Value = self
+            .request(Method::Put, Route::PollVote, &path, Some(channel.0), None, None)
+            .await?;
+        Ok(())
     }
 
     /// one channel, which is how a forum's tags and its sort order are learned

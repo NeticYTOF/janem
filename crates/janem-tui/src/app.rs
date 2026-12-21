@@ -145,6 +145,8 @@ pub struct MessageRow {
     pub reactions: Vec<String>,
     /// an attachment summary line, when there is one
     pub attachment: Option<String>,
+    /// a poll's answers, by id, so a number key can vote for one
+    pub poll_answers: Vec<(u32, String)>,
     /// lines an embed, a sticker or a poll adds under the body
     pub extras: Vec<String>,
     /// a local image file to draw under the message, when there is one
@@ -1184,6 +1186,7 @@ pub fn mock_snapshot() -> Snapshot {
             attachment_url: None,
             attachment_is_image: false,
             thread_id: None,
+            poll_answers: Vec::new(),
         },
         MessageRow {
             id: "m2".into(),
@@ -1203,6 +1206,7 @@ pub fn mock_snapshot() -> Snapshot {
             attachment_url: None,
             attachment_is_image: false,
             thread_id: None,
+            poll_answers: Vec::new(),
         },
         MessageRow {
             id: "m3".into(),
@@ -1229,6 +1233,7 @@ pub fn mock_snapshot() -> Snapshot {
             attachment_url: Some("https://cdn.discordapp.com/mock/sample.png".into()),
             attachment_is_image: true,
             thread_id: Some("900000000000000001".into()),
+            poll_answers: Vec::new(),
         },
         MessageRow {
             id: "m4".into(),
@@ -1248,6 +1253,7 @@ pub fn mock_snapshot() -> Snapshot {
             attachment_url: None,
             attachment_is_image: false,
             thread_id: None,
+            poll_answers: Vec::new(),
         },
     ];
 

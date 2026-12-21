@@ -411,6 +411,13 @@ pub enum Action {
     },
     /// forget the stored session and go back to the login window
     SignOut,
+    /// vote for one answer of a poll on the message under the cursor
+    VotePoll {
+        /// which message
+        message: String,
+        /// which answer
+        answer: u32,
+    },
     /// narrow a forum's post list to one tag, or clear the filter
     ForumFilter,
     /// ask for a forum's posts
@@ -538,6 +545,28 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
 
     if ctrl && key.code == KeyCode::Char('c') {
         return Action::Quit;
+    }
+
+    // a number votes for that answer of the poll under the cursor. the digits are only
+    // claimed when the message really carries a poll, so typing is never swallowed.
+    if !app.editing
+        && app.overlay.is_none()
+        && let KeyCode::Char(digit @ '1'..='9') = key.code
+    {
+        let answers = app
+            .selected_message()
+            .map(|row| row.poll_answers.clone())
+            .unwrap_or_default();
+        let pressed = digit.to_digit(10).unwrap_or(0) as usize;
+        if pressed > 0 && pressed <= answers.len() {
+            let (answer, text) = answers[pressed - 1].clone();
+            app.notice = Some(format!("voted for {text}"));
+            let message = app
+                .selected_message()
+                .map(|row| row.id.clone())
+                .unwrap_or_default();
+            return Action::VotePoll { message, answer };
+        }
     }
 
     // the login screen has exactly two keys, and says so on the card
@@ -2722,6 +2751,44 @@ mod tests {
         assert_eq!(app.notice.as_deref(), Some("the share fills the screen, S puts it back"));
         handle_key(&mut app, key(KeyCode::Char('S')));
         assert!(!app.preview_big, "and shrinks again");
+    }
+
+
+    #[test]
+    fn a_number_votes_for_that_answer_of_the_poll() {
+        let mut app = main_app();
+        // a message with a poll under the cursor
+        if let Some(row) = app.snapshot.messages.get_mut(0) {
+            row.poll_answers = vec![(1, "yes".to_owned()), (2, "no".to_owned())];
+        }
+        app.message_index = 0;
+
+        match handle_key(&mut app, key(KeyCode::Char('2'))) {
+            Action::VotePoll { answer, message } => {
+                assert_eq!(answer, 2, "the second answer");
+                assert_eq!(message, app.snapshot.messages[0].id);
+            }
+            _ => panic!("a number should vote"),
+        }
+        assert_eq!(app.notice.as_deref(), Some("voted for no"));
+
+        // a number with no poll under the cursor does nothing at all
+        app.message_index = 1;
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('1'))), Action::None);
+        // and a number past the last answer does nothing either
+        app.message_index = 0;
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('9'))), Action::None);
+    }
+
+    #[test]
+    fn typing_a_number_in_the_composer_does_not_vote() {
+        let mut app = main_app();
+        if let Some(row) = app.snapshot.messages.get_mut(0) {
+            row.poll_answers = vec![(1, "yes".to_owned())];
+        }
+        app.message_index = 0;
+        app.editing = true;
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('1'))), Action::None);
     }
 
     #[test]

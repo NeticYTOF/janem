@@ -120,7 +120,7 @@ that is his call, but the file says so instead of implying it away.
 | image protocols: kitty, sixel, iterm2 | partial - detected from the environment, drawing still goes through half blocks |
 | embeds | done (author, title, description and fields under the message, behind a bar, capped at eight lines so a link preview cannot take the screen) |
 | stickers | partial (the sticker's name is shown under the message; the sticker image itself is not fetched yet) |
-| polls | partial (the question, each answer and its vote count are shown; voting from janem is not wired yet) |
+| polls | done (the question and each numbered answer with its vote count, a note when one of them is your own vote, and a number key votes for that answer; the composer is never swallowed by it) |
 | image fallback: half blocks, then a placeholder line | done - a broken or missing image never breaks the frame |
 | desktop notifications | not started |
 

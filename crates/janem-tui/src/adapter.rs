@@ -270,6 +270,17 @@ fn message_row(message: &Message, me: Option<UserId>) -> MessageRow {
             .first()
             .and_then(|a| a.content_type.as_deref())
             .is_some_and(|kind| kind.starts_with("image/")),
+        // the answers a poll offers, by id, so a number key can vote for one
+        poll_answers: message
+            .poll
+            .as_ref()
+            .map(|poll| {
+                poll.answers
+                    .iter()
+                    .map(|answer| (answer.answer_id, answer.poll_media.text.clone()))
+                    .collect()
+            })
+            .unwrap_or_default(),
     }
 }
 
@@ -335,7 +346,8 @@ fn extras(message: &Message) -> Vec<String> {
             poll.question.text.as_str()
         };
         push(format!("poll: {question}"));
-        for answer in &poll.answers {
+        // the answers are numbered, because a number is what votes for one
+        for (index, answer) in poll.answers.iter().enumerate() {
             let text = if answer.poll_media.text.is_empty() {
                 "an answer"
             } else {
@@ -348,9 +360,15 @@ fn extras(message: &Message) -> Vec<String> {
                     .find(|count| count.id == answer.answer_id)
             });
             match count {
-                Some(count) => push(format!("  {text}  {}", count.count)),
-                None => push(format!("  {text}")),
+                Some(count) if count.me_voted => {
+                    push(format!("  {}. {text}  {} - your vote", index + 1, count.count))
+                }
+                Some(count) => push(format!("  {}. {text}  {}", index + 1, count.count)),
+                None => push(format!("  {}. {text}", index + 1)),
             }
+        }
+        if !poll.answers.is_empty() {
+            push(format!("  press 1-{} to vote", poll.answers.len()));
         }
     }
 
@@ -430,8 +448,14 @@ mod extras_tests {
         let row = message_row(&message, None);
         assert!(row.extras.iter().any(|line| line.contains("sticker: catjam")), "{:?}", row.extras);
         assert!(row.extras.iter().any(|line| line.contains("poll: ship it?")), "{:?}", row.extras);
-        assert!(row.extras.iter().any(|line| line.as_str() == "  yes  3"), "{:?}", row.extras);
-        assert!(row.extras.iter().any(|line| line.as_str() == "  no  1"), "{:?}", row.extras);
+        assert!(row.extras.iter().any(|line| line.as_str() == "  1. yes  3"), "{:?}", row.extras);
+        assert!(row.extras.iter().any(|line| line.as_str() == "  2. no  1"), "{:?}", row.extras);
+        assert!(
+            row.extras.iter().any(|line| line.as_str() == "  press 1-2 to vote"),
+            "the answers say how to vote: {:?}",
+            row.extras
+        );
+        assert_eq!(row.poll_answers, vec![(1, "yes".to_owned()), (2, "no".to_owned())]);
     }
 
     #[test]

@@ -256,6 +256,17 @@ pub enum Command {
         /// the forum's tags the post carries, by id
         tags: Vec<String>,
     },
+    /// vote for one answer of a poll
+    VotePoll {
+        /// correlation id
+        nonce: String,
+        /// where the poll is
+        channel_id: ChannelId,
+        /// which message carries it
+        message_id: MessageId,
+        /// which answer, by the id the message gave
+        answer: u32,
+    },
     /// ask which slash commands a channel offers
     FetchCommands {
         /// correlation id
@@ -1484,6 +1495,12 @@ async fn handle_command(
             let _ = events
                 .send(ClientEvent::SearchResults { nonce, channel_id, query, messages })
                 .await;
+        }
+        Command::VotePoll { nonce, channel_id, message_id, answer } => {
+            match rest.vote_poll(channel_id, message_id, answer).await {
+                Ok(()) => {}
+                Err(error) => fail(nonce, error).await,
+            }
         }
         Command::FetchForumPosts { nonce, channel_id } => {
             match rest.forum_posts(channel_id).await {

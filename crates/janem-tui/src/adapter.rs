@@ -245,6 +245,7 @@ fn message_row(message: &Message, me: Option<UserId>) -> MessageRow {
                     .collect()
             })
             .unwrap_or_default(),
+        extras: extras(message),
         attachment: message
             .attachments
             .first()
@@ -269,12 +270,191 @@ fn message_row(message: &Message, me: Option<UserId>) -> MessageRow {
     }
 }
 
+/// the lines an embed, a sticker or a poll adds under a message
+///
+/// discord carries all three beside the content, so a client that reads only the
+/// content shows a blank message where a bot posted a card. these are the shapes a
+/// terminal can show honestly in a few lines: an embed's author, title, description
+/// and fields, a sticker's name, a poll's question and its counts. the whole set is
+/// capped so a link preview can never push a conversation off the screen.
+fn extras(message: &Message) -> Vec<String> {
+    const MOST: usize = 8;
+    let mut lines: Vec<String> = Vec::new();
+    let mut push = |line: String| {
+        if lines.len() < MOST {
+            lines.push(line);
+        }
+    };
+
+    for embed in &message.embeds {
+        if let Some(author) = embed
+            .author
+            .as_ref()
+            .and_then(|author| author.get("name"))
+            .and_then(|name| name.as_str())
+        {
+            push(format!("{} {author}", "\u{258e}"));
+        }
+        if let Some(title) = &embed.title {
+            push(format!("{} {title}", "\u{258e}"));
+        }
+        if let Some(description) = &embed.description {
+            // two lines is a preview, not the article
+            for line in shorten(description, 78).lines().take(2) {
+                push(format!("{} {line}", "\u{258e}"));
+            }
+        }
+        for field in &embed.fields {
+            push(format!(
+                "{} {}: {}",
+                "\u{258e}",
+                field.name,
+                shorten(&field.value, 60)
+            ));
+        }
+        if embed.title.is_none() && embed.description.is_none() {
+            if let Some(url) = &embed.url {
+                push(format!("{} {url}", "\u{258e}"));
+            }
+        }
+    }
+
+    for sticker in &message.sticker_items {
+        if !sticker.name.is_empty() {
+            push(format!("sticker: {}", sticker.name));
+        }
+    }
+
+    if let Some(poll) = &message.poll {
+        let question = if poll.question.text.is_empty() {
+            "a poll"
+        } else {
+            poll.question.text.as_str()
+        };
+        push(format!("poll: {question}"));
+        for answer in &poll.answers {
+            let text = if answer.poll_media.text.is_empty() {
+                "an answer"
+            } else {
+                answer.poll_media.text.as_str()
+            };
+            let count = poll.results.as_ref().and_then(|results| {
+                results
+                    .answer_counts
+                    .iter()
+                    .find(|count| count.id == answer.answer_id)
+            });
+            match count {
+                Some(count) => push(format!("  {text}  {}", count.count)),
+                None => push(format!("  {text}")),
+            }
+        }
+    }
+
+    lines
+}
+
+/// one string on one line, cut with an ellipsis at `max`
+fn shorten(text: &str, max: usize) -> String {
+    let flat = text.replace(['\r', '\n'], " ");
+    let mut out = String::with_capacity(flat.len().min(max));
+    for ch in flat.chars() {
+        if out.chars().count() >= max {
+            out.push('\u{2026}');
+            break;
+        }
+        out.push(ch);
+    }
+    out
+}
+
 /// an iso timestamp as a 12 hour clock time, in the machine's local zone
 pub fn clock(timestamp: &str) -> String {
     use chrono::{DateTime, Local};
     match DateTime::parse_from_rfc3339(timestamp) {
         Ok(parsed) => parsed.with_timezone(&Local).format("%-I:%M %p").to_string().to_lowercase(),
         Err(_) => String::new(),
+    }
+}
+
+
+#[cfg(test)]
+mod extras_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn parse(raw: serde_json::Value) -> Message {
+        serde_json::from_value(raw).expect("a message")
+    }
+
+    #[test]
+    fn an_embed_becomes_lines_under_the_body() {
+        let message = parse(json!({
+            "id": "1", "channel_id": "2",
+            "author": { "id": "9", "username": "webhook" },
+            "content": "",
+            "timestamp": "2026-12-21T02:00:00+00:00",
+            "embeds": [{
+                "title": "a release",
+                "description": "version 0.2 is out",
+                "author": { "name": "janem" },
+                "fields": [{ "name": "size", "value": "3 MB" }]
+            }]
+        }));
+        let row = message_row(&message, None);
+        assert_eq!(row.extras[0], "▎ janem");
+        assert!(row.extras.iter().any(|line| line.contains("a release")), "{:?}", row.extras);
+        assert!(row.extras.iter().any(|line| line.contains("size: 3 MB")), "{:?}", row.extras);
+    }
+
+    #[test]
+    fn a_sticker_and_a_poll_become_lines_too() {
+        let message = parse(json!({
+            "id": "1", "channel_id": "2",
+            "author": { "id": "9", "username": "aarav" },
+            "content": "vote",
+            "timestamp": "2026-12-21T02:00:00+00:00",
+            "sticker_items": [{ "id": "1", "name": "catjam", "format_type": 1 }],
+            "poll": {
+                "question": { "text": "ship it?" },
+                "answers": [
+                    { "answer_id": 1, "poll_media": { "text": "yes" } },
+                    { "answer_id": 2, "poll_media": { "text": "no" } }
+                ],
+                "results": { "answer_counts": [ { "id": 1, "count": 3 }, { "id": 2, "count": 1 } ] }
+            }
+        }));
+        let row = message_row(&message, None);
+        assert!(row.extras.iter().any(|line| line.contains("sticker: catjam")), "{:?}", row.extras);
+        assert!(row.extras.iter().any(|line| line.contains("poll: ship it?")), "{:?}", row.extras);
+        assert!(row.extras.iter().any(|line| line.as_str() == "  yes  3"), "{:?}", row.extras);
+        assert!(row.extras.iter().any(|line| line.as_str() == "  no  1"), "{:?}", row.extras);
+    }
+
+    #[test]
+    fn a_message_with_nothing_attached_has_no_extra_lines() {
+        let message = parse(json!({
+            "id": "1", "channel_id": "2",
+            "author": { "id": "9", "username": "aarav" },
+            "content": "just words",
+            "timestamp": "2026-12-21T02:00:00+00:00"
+        }));
+        assert!(message_row(&message, None).extras.is_empty());
+    }
+
+    #[test]
+    fn a_huge_embed_is_capped_so_it_cannot_take_the_screen() {
+        let fields: Vec<serde_json::Value> = (0..30)
+            .map(|index| json!({ "name": format!("field {index}"), "value": "x" }))
+            .collect();
+        let message = parse(json!({
+            "id": "1", "channel_id": "2",
+            "author": { "id": "9", "username": "webhook" },
+            "content": "",
+            "timestamp": "2026-12-21T02:00:00+00:00",
+            "embeds": [{ "title": "a long card", "fields": fields }]
+        }));
+        assert_eq!(message_row(&message, None).extras.len(), 8);
     }
 }
 

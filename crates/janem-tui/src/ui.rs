@@ -382,6 +382,14 @@ fn message_lines<'a>(
         spans.extend(line.spans);
         lines.push(Line::from(spans));
     }
+    // an embed, a sticker or a poll sits under the body, dimmer than it, because it
+    // is context for what was said rather than what was said
+    for extra in &message.extras {
+        lines.push(Line::from(vec![
+            Span::raw("          "),
+            Span::styled(extra.clone(), theme.dim(Token::Muted)),
+        ]));
+    }
     if let Some(attachment) = &message.attachment {
         lines.push(Line::from(vec![
             Span::raw("          "),

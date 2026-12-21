@@ -107,6 +107,8 @@ pub struct MessageRow {
     pub reactions: Vec<String>,
     /// an attachment summary line, when there is one
     pub attachment: Option<String>,
+    /// lines an embed, a sticker or a poll adds under the body
+    pub extras: Vec<String>,
     /// a local image file to draw under the message, when there is one
     pub media: Option<String>,
     /// where the cdn has the attachment, for fetching it
@@ -905,6 +907,7 @@ pub fn mock_snapshot() -> Snapshot {
             pending: false,
             failed: false,
             reactions: vec!["ok 2".into()],
+            extras: Vec::new(),
             attachment: None,
             media: None,
             attachment_url: None,
@@ -923,6 +926,7 @@ pub fn mock_snapshot() -> Snapshot {
             pending: false,
             failed: false,
             reactions: vec![],
+            extras: Vec::new(),
             attachment: None,
             media: None,
             attachment_url: None,
@@ -941,6 +945,14 @@ pub fn mock_snapshot() -> Snapshot {
             pending: false,
             failed: false,
             reactions: vec!["catjam 1".into(), "prayge 4".into()],
+            // an embed and a poll, so the frame shows what they look like
+            extras: vec![
+                "▎ a card from a bot".into(),
+                "▎ the line under it".into(),
+                "poll: ship it or ship it later".into(),
+                "  ship it  4".into(),
+                "  later  1".into(),
+            ],
             attachment: Some("cron.log".into()),
             media: Some("mock/sample.png".into()),
             attachment_url: Some("https://cdn.discordapp.com/mock/sample.png".into()),
@@ -959,6 +971,7 @@ pub fn mock_snapshot() -> Snapshot {
             pending: true,
             failed: false,
             reactions: vec![],
+            extras: Vec::new(),
             attachment: None,
             media: None,
             attachment_url: None,

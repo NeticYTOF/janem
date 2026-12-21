@@ -166,6 +166,74 @@ pub struct Attachment {
     pub raw: Raw,
 }
 
+/// a sticker on a message
+///
+/// the picture itself is a cdn url built from the id; what a terminal can show
+/// without another fetch is the name
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct StickerItem {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(rename = "format_type", default)]
+    pub format_type: u8,
+}
+
+/// a poll on a message
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Poll {
+    #[serde(default)]
+    pub question: PollQuestion,
+    #[serde(default)]
+    pub answers: Vec<PollAnswer>,
+    #[serde(default)]
+    pub results: Option<PollResults>,
+}
+
+/// what a poll asks
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PollQuestion {
+    #[serde(default)]
+    pub text: String,
+}
+
+/// one answer someone can pick
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PollAnswer {
+    #[serde(default)]
+    pub answer_id: u32,
+    #[serde(default)]
+    pub poll_media: PollMedia,
+}
+
+/// the text an answer shows
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PollMedia {
+    #[serde(default)]
+    pub text: String,
+}
+
+/// what the votes add up to
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PollResults {
+    #[serde(default)]
+    pub answer_counts: Vec<PollCount>,
+    #[serde(default)]
+    pub is_finalized: bool,
+}
+
+/// how many votes one answer has
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PollCount {
+    #[serde(default)]
+    pub id: u32,
+    #[serde(default)]
+    pub count: u64,
+    #[serde(default)]
+    pub me_voted: bool,
+}
+
 /// one field of an embed
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EmbedField {
@@ -314,6 +382,10 @@ pub struct Message {
     pub attachments: Vec<Attachment>,
     #[serde(default)]
     pub embeds: Vec<Embed>,
+    #[serde(default)]
+    pub sticker_items: Vec<StickerItem>,
+    #[serde(default)]
+    pub poll: Option<Poll>,
     #[serde(default)]
     pub reactions: Option<Vec<Reaction>>,
     #[serde(default)]

@@ -703,6 +703,10 @@ pub struct App {
     pub forum_tag_list: Vec<(String, String)>,
     /// the tags the next post carries, by id
     pub post_tags: Vec<String>,
+    /// every post in the forum, before a tag filter narrows the list
+    pub all_posts: Vec<PostRow>,
+    /// the tag the post list is narrowed to, by id
+    pub post_filter: Option<String>,
     /// the forum a new post is being written into, when the composer is making one
     pub posting: Option<String>,
     /// the voice channel joined, when there is one
@@ -758,6 +762,8 @@ impl App {
             post_index: 0,
     forum_tag_list: Vec::new(),
     post_tags: Vec::new(),
+    all_posts: Vec::new(),
+    post_filter: None,
             posting: None,
             voice: None,
             voice_state: String::new(),

@@ -212,6 +212,24 @@ mod tests {
         assert!(text.contains("tags: art"), "and the tags: {text}");
     }
 
+
+    #[test]
+    fn a_filtered_forum_says_which_tag_it_is_showing() {
+        let mut app = App::new(Theme::default());
+        app.snapshot = app::mock_snapshot();
+        app.enter_main();
+        app.focus = Pane::Channels;
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        app.forum_tag_list = vec![("1".to_owned(), "help".to_owned())];
+        app.post_filter = Some("1".to_owned());
+        let text = dump_frame(&app, 100, 30);
+        println!("{text}");
+        assert!(
+            text.contains("# showcase · help"),
+            "the heading names the filter: {text}"
+        );
+    }
+
     #[test]
     fn a_tiny_terminal_gets_one_clear_message() {
         let app = App::new(Theme::default());

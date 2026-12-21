@@ -82,6 +82,7 @@ restart, no relaunch.
 | `search` | `/` | search the channel you are in |
 | `gifs` | `g` | the gif picker: type to search, arrows to walk, enter sends the one under the cursor |
 | `voice` | `v` | join the voice channel under the cursor, and leave the one you are in |
+| `forum-filter` | `F` | narrow a forum's post list to one of its tags, one press per tag, and a press after the last tag shows every post again |
 | `share-screen` | `s` | start sharing your screen into the call, and stop it again. outside a call the key says it needs one |
 
 tab has one meaning that changes with what the composer is doing: it accepts an

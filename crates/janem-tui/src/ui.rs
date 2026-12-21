@@ -183,8 +183,21 @@ fn draw_posts(frame: &mut Frame, app: &App, area: Rect) {
         return;
     };
     let mut items: Vec<ListItem> = Vec::with_capacity(app.snapshot.posts.len() + 1);
+    // the heading says when the list is narrowed, so a short list is never a mystery
+    let filtered = app
+        .post_filter
+        .as_ref()
+        .and_then(|id| {
+            app.forum_tag_list
+                .iter()
+                .find(|(known, _)| known == id)
+                .map(|(_, name)| name.clone())
+        })
+        // a narrow pane has to hold the forum and the tag, so this stays short
+        .map(|tag| format!("# {name} · {tag}"))
+        .unwrap_or_else(|| format!("# {name}"));
     items.push(ListItem::new(Line::from(Span::styled(
-        fit(&format!("# {name}"), inner.width as usize),
+        fit(&filtered, inner.width as usize),
         theme.dim(Token::Faint).add_modifier(Modifier::BOLD),
     ))));
     for (index, post) in app.snapshot.posts.iter().enumerate() {

@@ -212,6 +212,8 @@ impl Live {
                                 .collect(),
                         })
                         .collect();
+                    app.all_posts = app.snapshot.posts.clone();
+                    app.post_filter = None;
                     app.forum = Some((channel_id.to_string(), name));
                     app.post_index = 0;
                     app.post_tags.clear();
@@ -407,6 +409,8 @@ pub enum Action {
         /// the tags it carries, by id
         tags: Vec<String>,
     },
+    /// narrow a forum's post list to one tag, or clear the filter
+    ForumFilter,
     /// ask for a forum's posts
     FetchForumPosts {
         /// which forum
@@ -887,6 +891,46 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
                 }
                 _ => Action::None,
             }
+        }
+        Binding::ForumFilter => {
+            // F narrows a forum's posts to one of its tags, one press per tag, and a
+            // press after the last one shows everything again
+            if app.forum.is_none() {
+                app.notice = Some("F filters a forum: open one first".to_owned());
+                return Action::None;
+            }
+            if app.forum_tag_list.is_empty() {
+                app.notice = Some("this forum has no tags".to_owned());
+                return Action::None;
+            }
+            let next = match &app.post_filter {
+                None => Some(app.forum_tag_list[0].clone()),
+                Some(current) => {
+                    let at = app
+                        .forum_tag_list
+                        .iter()
+                        .position(|(id, _)| id == current)
+                        .map(|index| index + 1)
+                        .unwrap_or(0);
+                    app.forum_tag_list.get(at).cloned()
+                }
+            };
+            app.post_filter = next.as_ref().map(|(id, _)| id.clone());
+            app.snapshot.posts = match &next {
+                None => app.all_posts.clone(),
+                Some((_, name)) => app
+                    .all_posts
+                    .iter()
+                    .filter(|post| post.tags.iter().any(|known| known == name))
+                    .cloned()
+                    .collect(),
+            };
+            app.post_index = 0;
+            app.notice = Some(match &next {
+                Some((_, name)) => format!("showing posts tagged {name}"),
+                None => "showing every post".to_owned(),
+            });
+            Action::None
         }
         Binding::ShareScreen => {
             // s shares the screen into the call and stops it again. one key, two
@@ -2319,6 +2363,58 @@ mod tests {
         assert!(app.posting.is_none());
     }
 
+
+
+    #[test]
+    fn f_narrows_a_forum_to_one_tag_and_then_shows_everything() {
+        let mut app = main_app();
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        app.forum_tag_list = vec![
+            ("1".to_owned(), "help".to_owned()),
+            ("2".to_owned(), "art".to_owned()),
+        ];
+        app.all_posts = vec![
+            crate::app::PostRow {
+                id: "p1".to_owned(),
+                title: "my fan is loud".to_owned(),
+                tags: vec!["help".to_owned()],
+            },
+            crate::app::PostRow {
+                id: "p2".to_owned(),
+                title: "a sketch".to_owned(),
+                tags: vec!["art".to_owned()],
+            },
+        ];
+        app.snapshot.posts = app.all_posts.clone();
+
+        // first press: the first tag
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('F'))), Action::None);
+        assert_eq!(app.post_filter.as_deref(), Some("1"));
+        assert_eq!(app.snapshot.posts.len(), 1);
+        assert_eq!(app.snapshot.posts[0].id, "p1");
+        assert_eq!(app.notice.as_deref(), Some("showing posts tagged help"));
+
+        // second press: the next tag
+        handle_key(&mut app, key(KeyCode::Char('F')));
+        assert_eq!(app.snapshot.posts.len(), 1);
+        assert_eq!(app.snapshot.posts[0].id, "p2");
+
+        // third press: everything again
+        handle_key(&mut app, key(KeyCode::Char('F')));
+        assert!(app.post_filter.is_none());
+        assert_eq!(app.snapshot.posts.len(), 2);
+        assert_eq!(app.notice.as_deref(), Some("showing every post"));
+    }
+
+    #[test]
+    fn f_outside_a_forum_says_what_it_needs() {
+        let mut app = main_app();
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('F'))), Action::None);
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("open one first"),
+            "the notice says what is missing"
+        );
+    }
 
     #[test]
     fn tab_picks_forum_tags_and_a_post_carries_them() {

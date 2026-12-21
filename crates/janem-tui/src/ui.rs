@@ -232,18 +232,16 @@ fn draw_channels(frame: &mut Frame, app: &App, area: Rect) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    let items: Vec<ListItem> = app
-        .snapshot
-        .channels
-        .iter()
-        .enumerate()
-        .map(|(index, channel)| {
+    let mut items: Vec<ListItem> = Vec::new();
+    for (index, channel) in app.snapshot.channels.iter().enumerate() {
+        {
             let selected = index == app.channel_index && focused;
             if channel.is_category {
-                return ListItem::new(Line::from(Span::styled(
+                items.push(ListItem::new(Line::from(Span::styled(
                     format!("{}", fit(&channel.name, inner.width as usize)),
                     theme.dim(Token::Faint).add_modifier(Modifier::BOLD),
-                )));
+                ))));
+                continue;
             }
             let glyph = if channel.is_voice {
                 theme.icons.voice_channel
@@ -276,12 +274,36 @@ fn draw_channels(frame: &mut Frame, app: &App, area: Rect) {
             }
             let line = Line::from(spans);
             if selected {
-                ListItem::new(line).style(Style::default().bg(theme.color(Token::SurfaceAlt)))
+                items.push(
+                    ListItem::new(line).style(Style::default().bg(theme.color(Token::SurfaceAlt))),
+                );
             } else {
-                ListItem::new(line)
+                items.push(ListItem::new(line));
             }
-        })
-        .collect();
+        }
+
+        // the people in the call sit under the channel they are in, indented, so a
+        // voice channel with people in it looks occupied at a glance
+        if channel.is_voice && app.voice.as_deref() == Some(channel.id.as_str()) {
+            for member in &app.voice_members {
+                let mut spans = vec![
+                    Span::styled("   ".to_owned(), theme.style(Token::Faint)),
+                    Span::styled(format!("{} ", theme.icons.unread), theme.dim(Token::Faint)),
+                    Span::styled(
+                        fit(&member.name, (inner.width as usize).saturating_sub(6)),
+                        theme.style(Token::Muted),
+                    ),
+                ];
+                if member.muted {
+                    spans.push(Span::styled(" muted".to_owned(), theme.dim(Token::Faint)));
+                }
+                if member.deaf {
+                    spans.push(Span::styled(" deaf".to_owned(), theme.dim(Token::Faint)));
+                }
+                items.push(ListItem::new(Line::from(spans)));
+            }
+        }
+    }
 
     frame.render_widget(List::new(items), inner);
 }
@@ -1001,6 +1023,48 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_people_in_the_call_sit_under_their_channel() {
+        let mut app = main_app();
+        app.voice = Some("c6".to_owned());
+        app.voice_members = vec![
+            crate::app::VoiceRow {
+                user_id: "1".into(),
+                name: "aarav".into(),
+                muted: false,
+                deaf: false,
+            },
+            crate::app::VoiceRow {
+                user_id: "2".into(),
+                name: "sam".into(),
+                muted: true,
+                deaf: false,
+            },
+        ];
+        // every size the interface is checked at, so the rows cannot be right at one
+        // width and wrong at another
+        for (width, height) in [(100u16, 30u16), (140, 40), (180, 50)] {
+            let frame = crate::dump_frame(&app, width, height);
+            println!("{width}x{height}\n{frame}");
+            assert!(frame.contains("aarav"), "{width}x{height}\n{frame}");
+            assert!(frame.contains("sam muted"), "{width}x{height}\n{frame}");
+        }
+        let frame = crate::dump_frame(&app, 100, 30);
+        // they sit below the channel they are in, never above it
+        let lounge = frame.lines().position(|line| line.contains("lounge")).expect("the channel");
+        // sam appears only in the sidebar, so his row is the one to measure
+        let member = frame.lines().position(|line| line.contains("sam muted")).expect("the member");
+        assert!(member > lounge, "{frame}");
+    }
+
+    #[test]
+    fn nobody_is_listed_when_he_is_not_in_a_call() {
+        let app = main_app();
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(!frame.contains("muted"), "{frame}");
+    }
+
 
     #[test]
     fn wrapping_breaks_on_words_and_keeps_every_word() {

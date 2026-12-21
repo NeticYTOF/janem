@@ -244,6 +244,11 @@ line counts them, so "voice: connected, 3 in the call" answers the first questio
 anyone has after joining. the name comes from the member the state carries, so no
 second lookup is needed and nobody shows as a number.
 
+the interface draws them. the people in the call sit under the channel they are in,
+indented, with a dot and the word muted or deaf when the server says so, and nothing
+appears when he is not in a call. checked at 100x30, 140x40 and 180x50 by rendering the
+frame in a test and reading it back, which is how every screen here is checked.
+
 what is still not proven: none of this has been in a real call yet. every piece is
 tested against the wire shapes and the library, but a call with another person in it
 is the only thing that can prove the exchange finishes and sound comes back. the next

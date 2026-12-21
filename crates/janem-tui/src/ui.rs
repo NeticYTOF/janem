@@ -1030,6 +1030,21 @@ fn message_lines<'a>(
                 .collect();
             lines.extend(picture_rows(&rendered, &names, room, theme));
         }
+        // the cap is four pictures, so a message with more says how many it did not
+        // draw rather than looking like it carried four
+        let left = message.medias.len().saturating_sub(count);
+        if left > 0 {
+            lines.push(Line::from(vec![
+                Span::raw("          "),
+                Span::styled(
+                    format!(
+                        "and {left} more {}, o opens the message",
+                        if left == 1 { "picture" } else { "pictures" }
+                    ),
+                    theme.dim(Token::Faint),
+                ),
+            ]));
+        }
     }
     if !message.reactions.is_empty() {
         let mut spans = vec![Span::raw("          ")];
@@ -1851,6 +1866,19 @@ mod tests {
         on.camera = true;
         let frame = crate::dump_frame(&on, 100, 30);
         assert!(frame.contains("camera on"), "{frame}");
+    }
+
+    #[test]
+    fn a_message_with_more_pictures_than_are_drawn_says_so() {
+        let mut app = main_app();
+        app.snapshot.messages[1].medias = (0..6).map(|at| format!("mock/{at}.png")).collect();
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("and 2 more pictures, o opens the message"), "{frame}");
+
+        // four or fewer says nothing, because nothing is missing
+        app.snapshot.messages[1].medias = (0..4).map(|at| format!("mock/{at}.png")).collect();
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(!frame.contains("more pictures"), "{frame}");
     }
 
     #[test]

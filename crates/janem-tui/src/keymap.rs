@@ -63,6 +63,10 @@ pub enum Binding {
     VoiceNext,
     /// pick the previous person in the call
     VoicePrev,
+    /// make the channel list wider
+    PaneWider,
+    /// make the channel list narrower
+    PaneNarrower,
     /// start or stop sharing the screen into the call
     ShareScreen,
     /// start or stop sending the camera into the call
@@ -114,11 +118,13 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 38] = [
+    pub const ALL: [Binding; 40] = [
         Binding::MoveDown,
         Binding::MoveUp,
         Binding::PaneNext,
         Binding::PanePrev,
+        Binding::PaneWider,
+        Binding::PaneNarrower,
         Binding::Open,
         Binding::OpenSelected,
         Binding::React,
@@ -181,6 +187,8 @@ impl Binding {
         Binding::VoiceQuieter => "voice-quieter",
         Binding::VoiceNext => "voice-next",
         Binding::VoicePrev => "voice-prev",
+        Binding::PaneWider => "pane-wider",
+        Binding::PaneNarrower => "pane-narrower",
         Binding::ShareScreen => "share-screen",
         Binding::Camera => "camera",
         Binding::ForumFilter => "forum-filter",
@@ -225,6 +233,8 @@ impl Binding {
         Binding::VoiceQuieter => "turn the person picked in the call down",
         Binding::VoiceNext => "pick the next person in the call",
         Binding::VoicePrev => "pick the previous person in the call",
+        Binding::PaneWider => "make the channel list wider",
+        Binding::PaneNarrower => "make the channel list narrower",
         Binding::ShareScreen => "start or stop sharing your screen into the call",
         Binding::Camera => "start or stop sending your camera into the call",
         Binding::ForumFilter => "filter a forum's posts by one of its tags",
@@ -247,7 +257,10 @@ impl Binding {
     pub const fn group(self) -> &'static str {
         match self {
             Binding::MoveDown | Binding::MoveUp => "move",
-            Binding::PaneNext | Binding::PanePrev => "pane",
+            Binding::PaneNext
+            | Binding::PanePrev
+            | Binding::PaneWider
+            | Binding::PaneNarrower => "pane",
             Binding::React
             | Binding::ThreadOpen
             | Binding::ThreadNew
@@ -481,6 +494,10 @@ set(Binding::VoiceQuieter, &[plain(KeyCode::Char('-'))]);
 set(Binding::VoiceNext, &[plain(KeyCode::Char(']'))]);
 set(Binding::VoicePrev, &[plain(KeyCode::Char('['))]);
 set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
+        // the two angle brackets resize the channel list, the same thing a drag on its
+        // edge does, for anyone without a mouse
+        set(Binding::PaneWider, &[plain(KeyCode::Char('>'))]);
+        set(Binding::PaneNarrower, &[plain(KeyCode::Char('<'))]);
         // c for the camera, one letter away from the screen share
         set(Binding::Camera, &[plain(KeyCode::Char('c'))]);
         set(Binding::ForumFilter, &[plain(KeyCode::Char('F'))]);

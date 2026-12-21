@@ -1242,6 +1242,14 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
             };
             Action::ShareScreen { on }
         }
+        Binding::PaneWider => {
+            app.resize_channels(true);
+            Action::None
+        }
+        Binding::PaneNarrower => {
+            app.resize_channels(false);
+            Action::None
+        }
         Binding::Camera => {
             // the camera is the screen share's twin: the same stream, the same three
             // gateway frames, a different place for the picture to come from
@@ -2721,6 +2729,40 @@ mod tests {
             .and_then(|item| item.description.clone())
             .unwrap_or_default();
         assert!(says.starts_with("off"), "the row should say off: {says}");
+    }
+
+    #[test]
+    fn the_angle_brackets_resize_the_channel_list_and_stop_at_its_bounds() {
+        let mut app = main_app();
+        let start = app.channel_width.get();
+        handle_key(&mut app, key(KeyCode::Char('>')));
+        assert_eq!(app.channel_width.get(), start + 2);
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("columns"),
+            "{:?}",
+            app.notice
+        );
+        handle_key(&mut app, key(KeyCode::Char('<')));
+        assert_eq!(app.channel_width.get(), start);
+
+        // it cannot eat the conversation, and it cannot vanish either: the same two
+        // bounds a drag on its edge has
+        for _ in 0..30 {
+            handle_key(&mut app, key(KeyCode::Char('>')));
+        }
+        assert_eq!(app.channel_width.get(), 40);
+        for _ in 0..30 {
+            handle_key(&mut app, key(KeyCode::Char('<')));
+        }
+        assert_eq!(app.channel_width.get(), 12);
+        // and at the bound it says so rather than pretending something happened
+        handle_key(&mut app, key(KeyCode::Char('<')));
+        assert_eq!(app.channel_width.get(), 12);
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("stays"),
+            "{:?}",
+            app.notice
+        );
     }
 
     #[test]

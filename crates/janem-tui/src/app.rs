@@ -1182,6 +1182,23 @@ impl App {
     ///
     /// returns the new status when the change is one only the gateway can carry,
     /// so the caller can send it
+    /// widen or narrow the channel list by a couple of columns
+    ///
+    /// the same bounds a drag on its edge has, so the two ways of doing this cannot
+    /// leave the list in a width the other one would refuse, and the notice says where
+    /// it landed because a width is a number nobody can check by eye
+    pub fn resize_channels(&mut self, wider: bool) {
+        let now = self.channel_width.get();
+        let next = if wider { now.saturating_add(2) } else { now.saturating_sub(2) };
+        let next = next.clamp(12, 40);
+        self.channel_width.set(next);
+        self.notice = Some(if next == now {
+            format!("the channel list stays at {next} columns")
+        } else {
+            format!("channel list: {next} columns")
+        });
+    }
+
     /// turn the room filter on or off, remember it, and say what it is now
     ///
     /// the microphone is where it happens, so the caller sends this to the backend as
@@ -1941,6 +1958,8 @@ pub(crate) fn overlay_for(
             let keys = |binding: Binding| keymap.keys_label(binding);
             vec![
                 item("go to a channel", Some(&keys(Binding::Switcher)), Some("switch")),
+                item("widen the channel list", Some(&keys(Binding::PaneWider)), Some("pane")),
+                item("narrow the channel list", Some(&keys(Binding::PaneNarrower)), Some("pane")),
                 item("search this channel", Some(&keys(Binding::Search)), Some("search")),
                 item("send a message", Some(&keys(Binding::Compose)), Some("compose")),
                 item("reply to a message", Some(&keys(Binding::MessageReply)), Some("message")),

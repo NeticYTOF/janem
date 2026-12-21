@@ -1690,6 +1690,31 @@ mod tests {
     }
 
     #[test]
+    fn a_wider_channel_list_pushes_the_conversation_to_the_right() {
+        let app = main_app();
+        let topic = |frame: &str| {
+            frame
+                .lines()
+                .next()
+                .and_then(|line| line.find("ship things"))
+                .expect("the channel topic")
+        };
+        app.channel_width.set(12);
+        let narrow = crate::dump_frame(&app, 100, 30);
+        app.channel_width.set(40);
+        let wide = crate::dump_frame(&app, 100, 30);
+        assert!(
+            topic(&wide) > topic(&narrow),
+            "a wider list should take more of the screen
+{narrow}
+{wide}"
+        );
+        // and the conversation still fits: the topic is on the first line at both
+        // widths rather than pushed off the edge
+        assert!(topic(&narrow) < 100 && topic(&wide) < 100);
+    }
+
+    #[test]
     fn the_people_in_the_call_sit_under_their_channel() {
         let mut app = main_app();
         app.voice = Some("c6".to_owned());

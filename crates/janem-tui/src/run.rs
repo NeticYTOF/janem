@@ -1088,6 +1088,7 @@ fn pick_settings(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
             app.open_overlay(OverlayKind::Settings);
         }
         "account" => app.open_overlay(OverlayKind::Accounts),
+        "notifications" => app.choose(crate::app::Choice::Notifications),
         "status" => app.choose(crate::app::Choice::Status),
         "custom status" => app.edit_activity(),
         "messages kept per channel" => app.choose(crate::app::Choice::Cache),
@@ -1868,7 +1869,8 @@ impl Restore {
             std::io::stdout(),
             crossterm::terminal::EnterAlternateScreen,
             crossterm::cursor::Hide,
-            crossterm::event::EnableMouseCapture
+            crossterm::event::EnableMouseCapture,
+            crossterm::event::EnableFocusChange
         )?;
         Ok(Self)
     }
@@ -1880,6 +1882,7 @@ impl Drop for Restore {
             std::io::stdout(),
             crossterm::cursor::Show,
             crossterm::event::DisableMouseCapture,
+            crossterm::event::DisableFocusChange,
             crossterm::terminal::LeaveAlternateScreen
         );
         let _ = crossterm::terminal::disable_raw_mode();
@@ -1905,6 +1908,8 @@ pub fn run(
             live.pump(app);
         }
         terminal.draw(|frame| crate::ui::draw(frame, app))?;
+        // a popup is written between frames, so it can never tear one
+        crate::notify::send(&app.take_notes());
 
         if !event::poll(Duration::from_millis(80))? {
             continue;
@@ -1933,6 +1938,16 @@ pub fn run(
         let action = match event::read()? {
             Event::Key(key) => handle_key(app, key),
             Event::Mouse(mouse) => handle_mouse(app, mouse),
+            // focus is what makes a mention news: reading the channel already means
+            // it is on screen, and a popup for something already visible is noise
+            Event::FocusGained => {
+                app.focused = true;
+                continue;
+            }
+            Event::FocusLost => {
+                app.focused = false;
+                continue;
+            }
             _ => continue,
         };
         match action {
@@ -2709,6 +2724,58 @@ mod tests {
         assert_eq!(app.channel_width.get(), 40, "a list cannot eat the conversation");
     }
 
+
+    fn inbox_row(channel: &str, message_id: &str, preview: &str) -> crate::app::InboxRow {
+        crate::app::InboxRow {
+            channel: channel.to_owned(),
+            channel_name: "general".to_owned(),
+            author: "agneya".to_owned(),
+            preview: preview.to_owned(),
+            message_id: message_id.to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_mention_pops_up_once_and_the_old_inbox_does_not() {
+        let mut app = main_app();
+        app.snapshot.inbox = vec![inbox_row("c9", "m1", "older")];
+        // what was already in the inbox when janem started is history, not news
+        assert!(app.take_notes().is_empty());
+        app.snapshot.inbox.insert(0, inbox_row("c9", "m2", "are you around"));
+        let notes = app.take_notes();
+        assert_eq!(notes.len(), 1, "one popup for the new mention");
+        assert_eq!(notes[0].title, "agneya in #general");
+        assert_eq!(notes[0].body, "are you around");
+        assert!(app.take_notes().is_empty(), "one popup per message, ever");
+    }
+
+    #[test]
+    fn the_channel_being_read_is_silent_until_the_terminal_loses_focus() {
+        let mut app = main_app();
+        app.take_notes();
+        // the mock starts on a category, which is not a channel anyone reads
+        app.channel_index = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| !row.is_category)
+            .expect("the mock has a channel");
+        let reading = app.reading_channel().expect("a channel is open");
+        app.snapshot.inbox = vec![inbox_row(&reading, "m3", "hello")];
+        assert!(app.take_notes().is_empty(), "it is already on screen");
+        app.snapshot.inbox = vec![inbox_row(&reading, "m4", "hello again")];
+        app.focused = false;
+        assert_eq!(app.take_notes().len(), 1, "unfocused, so it is news");
+    }
+
+    #[test]
+    fn notifications_off_says_nothing_at_all() {
+        let mut app = main_app();
+        app.settings.notifications = false;
+        app.notes_started = true;
+        app.snapshot.inbox = vec![inbox_row("c9", "m5", "ping")];
+        assert!(app.take_notes().is_empty());
+    }
 
     #[test]
     fn the_account_list_switches_to_the_row_that_was_picked() {

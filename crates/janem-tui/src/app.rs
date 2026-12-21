@@ -342,6 +342,15 @@ fn settings_items(app: &App) -> Vec<OverlayItem> {
         ),
     });
     items.push(OverlayItem {
+        label: "notifications".to_owned(),
+        key: Some("enter".to_owned()),
+        description: Some(if app.settings.notifications {
+            "on - a mention or a dm pops up on the desktop".to_owned()
+        } else {
+            "off - nothing pops up, the inbox still counts them".to_owned()
+        }),
+    });
+    items.push(OverlayItem {
         label: "messages kept per channel".to_owned(),
         key: Some("enter".to_owned()),
         description: Some(app.settings.messages_per_channel.to_string()),
@@ -546,6 +555,8 @@ pub enum Choice {
     Status,
     /// how many messages a channel keeps
     Cache,
+    /// whether a mention or a dm pops up on the desktop
+    Notifications,
 }
 
 /// the settings a person can change without opening a file
@@ -559,6 +570,8 @@ pub struct Settings {
     pub messages_per_channel: usize,
     /// the channel last read in each server, so opening a server goes back to it
     pub last_channels: std::collections::BTreeMap<String, String>,
+    /// whether a mention or a dm pops up on the desktop
+    pub notifications: bool,
     /// the accounts janem holds a session for, as (id, name), for the switch list
     pub accounts: Vec<(String, String)>,
     /// the id of the account in use, when it is one of them
@@ -572,6 +585,7 @@ impl Default for Settings {
             activity: None,
             messages_per_channel: janem_discord::Config::default().messages_per_channel,
             last_channels: std::collections::BTreeMap::new(),
+            notifications: true,
             accounts: Vec::new(),
             account: None,
         }
@@ -591,6 +605,10 @@ fn choice_items(choice: Choice) -> Vec<OverlayItem> {
             row("idle", "away from the keyboard"),
             row("dnd", "do not disturb, shown as busy"),
             row("invisible", "appear offline to everyone else"),
+        ],
+        Choice::Notifications => vec![
+            row("on", "a mention or a dm pops up on the desktop"),
+            row("off", "nothing pops up, the inbox still counts them"),
         ],
         Choice::Cache => vec![
             row("100", "a short history per channel"),
@@ -755,6 +773,13 @@ pub struct App {
     pub keymap_warnings: Vec<String>,
     /// the settings that can be changed from the settings screen
     pub settings: Settings,
+    /// messages already told to the desktop, so one message pops up once
+    pub told: std::collections::HashSet<String>,
+    /// whether the terminal has focus, which decides whether a mention is news
+    pub focused: bool,
+    /// whether the inbox that was already there when janem started has been taken as
+    /// history rather than news
+    pub notes_started: bool,
     /// where the config file is, so a change can be written down
     pub config_path: Option<std::path::PathBuf>,
     /// which setting a list of values is choosing for
@@ -838,6 +863,9 @@ impl App {
             keymap_warnings: Vec::new(),
             settings: Settings::default(),
             config_path: None,
+            told: std::collections::HashSet::new(),
+            focused: true,
+            notes_started: false,
             choosing: None,
             gif_searched: None,
             regions: std::cell::Cell::new(Regions::default()),
@@ -920,6 +948,16 @@ impl App {
                 );
                 self.notice = Some(self.presence_note(format!("status: {status}"), saved));
                 Some(status)
+            }
+            Some(Choice::Notifications) => {
+                self.settings.notifications = value == "on";
+                let saved = self.save_setting("ui", "notifications", value);
+                self.notice = Some(if self.settings.notifications {
+                    format!("notifications: on{}", if saved { "" } else { ", for this run only" })
+                } else {
+                    format!("notifications: off{}", if saved { "" } else { ", for this run only" })
+                });
+                None
             }
             Some(Choice::Cache) => {
                 match value.parse::<usize>() {
@@ -1042,6 +1080,43 @@ impl App {
             return None;
         }
         Some((row - rect.y) as usize)
+    }
+
+    /// the mentions and dms that deserve a popup right now
+    ///
+    /// one popup per message, never for the channel being read while the terminal has
+    /// focus, and never for the inbox that was already there when janem started: a
+    /// backlog is not news
+    pub fn take_notes(&mut self) -> Vec<crate::notify::Note> {
+        if !self.settings.notifications {
+            return Vec::new();
+        }
+        let reading = self.reading_channel();
+        let mut notes = Vec::new();
+        let mut fresh = Vec::new();
+        for row in &self.snapshot.inbox {
+            if self.told.contains(&row.message_id) {
+                continue;
+            }
+            fresh.push(row.message_id.clone());
+            if self.focused && reading.as_deref() == Some(row.channel.as_str()) {
+                continue;
+            }
+            notes.push(crate::notify::Note {
+                title: format!("{} in #{}", row.author, row.channel_name),
+                body: row.preview.clone(),
+            });
+        }
+        for id in fresh {
+            self.told.insert(id);
+        }
+        if !self.notes_started {
+            self.notes_started = true;
+            return Vec::new();
+        }
+        // a burst is a reconnect replaying, not four people talking at once
+        notes.truncate(3);
+        notes
     }
 
     /// the accounts janem holds a session for, and which one is in use

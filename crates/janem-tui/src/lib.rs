@@ -14,6 +14,7 @@ pub mod icons;
 pub mod keymap;
 pub mod markdown;
 pub mod media;
+pub mod notify;
 pub mod run;
 pub mod theme;
 pub mod ui;

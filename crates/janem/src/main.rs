@@ -209,6 +209,12 @@ fn run_tui(
                     .collect()
             })
             .unwrap_or_default(),
+        // whether a mention or a dm pops up on the desktop, from the ui table
+        notifications: config
+            .ui
+            .get("notifications")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(true),
         // filled in below, once the store has been read
         accounts: Vec::new(),
         account: None,

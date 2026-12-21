@@ -309,6 +309,7 @@ instead of it, and they never reflow the frame behind them.
 | settings | `,` or `ctrl+n` | version, account (press enter to switch or add), connection, latency, counts, image protocol, status, messages kept per channel, config and cache paths, the keymap path and any problem in it | `status` and `messages kept per channel` open a list of values, `custom status` opens a line to type, and all three write the config file when picked; `reload keys` rereads the keymap file; the rest are facts about the running client |
 | pick one | from a settings row | the values that setting takes, each with a sentence saying what it means | applies it, saves it, and says in the status line whether it was saved |
 | accounts | `account` in settings | every account janem holds a session for, the one in use marked `in use`, and a last row `add an account` | picking another closes the current connection, opens that account, and says `signed in as <name>` in the status line; picking the one in use says so and stays put; the last row runs the same window capture as a first sign in |
+| notifications | `notifications` in settings | on and off, each with a sentence saying what it does | writes the ui table and says in the status line whether it was saved; `off` leaves the inbox counting mentions, it only stops the desktop popup |
 | type it | `custom status` in settings | one line, starting with whatever the status is now | saves what is typed and sends it; an empty line clears it; `esc` cancels |
 | keys | `?` | every binding, grouped, drawn from the keymap file | nothing |
 

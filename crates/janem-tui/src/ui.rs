@@ -1474,6 +1474,15 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
         Pane::Messages if app.forum.is_some() && app.snapshot.messages.is_empty() => {
             "the posts are in the list on the left, h moves there".to_owned()
         }
+        // on a wide screen the three keys people reach for on a message are named,
+        // because a key nobody is told about is a key nobody uses. on a narrow one the
+        // short hint wins, since a clipped hint teaches nothing
+        Pane::Messages if area.width >= 120 => format!(
+            "j/k scroll  i type  {} open  {} reply  {} react  ? keys",
+            app.keymap.keys_label(crate::keymap::Binding::OpenSelected),
+            app.keymap.keys_label(crate::keymap::Binding::MessageReply),
+            app.keymap.keys_label(crate::keymap::Binding::React),
+        ),
         Pane::Messages => "j/k scroll  i type  ? keys".to_owned(),
         Pane::Members => "j/k pick a member  h/l move".to_owned(),
     };
@@ -2069,6 +2078,20 @@ mod tests {
             frame.contains("slow mode: 5s left") || frame.contains("slow mode: 4s left"),
             "a rate limit hold is not shown:\n{frame}"
         );
+    }
+
+    #[test]
+    fn a_wide_screen_names_the_keys_people_reach_for() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        let wide = crate::dump_frame(&app, 140, 40);
+        assert!(wide.contains(" open"), "the wide hint does not name open:\n{wide}");
+        assert!(wide.contains(" reply"), "{wide}");
+        assert!(wide.contains(" react"), "{wide}");
+
+        // and a narrow one keeps the short hint rather than a clipped long one
+        let narrow = crate::dump_frame(&app, 100, 30);
+        assert!(narrow.contains("j/k scroll  i type  ? keys"), "{narrow}");
     }
 
     #[test]

@@ -33,6 +33,19 @@ pub struct Config {
     pub presence: Presence,
     /// the interface's own settings; the backend never reads inside
     pub ui: toml::Value,
+    /// which microphone and speaker a call should use
+    pub voice: VoiceConfig,
+}
+
+/// the sound devices a call should use. empty means the system default, which is what
+/// most people want and what the machine will pick on its own.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VoiceConfig {
+    /// the microphone, by the name `janem devices` prints
+    pub input: Option<String>,
+    /// the speaker, by the name `janem devices` prints
+    pub output: Option<String>,
 }
 
 /// what to appear as
@@ -61,6 +74,7 @@ impl Default for Config {
             messages_per_channel: crate::state::MESSAGES_PER_CHANNEL,
             presence: Presence::default(),
             ui: toml::Value::Table(Default::default()),
+            voice: VoiceConfig::default(),
         }
     }
 }
@@ -196,6 +210,25 @@ pub fn patch_text(text: &str, section: &str, entries: &[(String, String)]) -> St
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn a_voice_section_names_the_devices_a_call_should_use() {
+        let config: Config = toml::from_str(
+            "[voice]\ninput = \"Microphone Array\"\noutput = \"Speakers\"\n",
+        )
+        .expect("the config reads");
+        assert_eq!(config.voice.input.as_deref(), Some("Microphone Array"));
+        assert_eq!(config.voice.output.as_deref(), Some("Speakers"));
+    }
+
+    #[test]
+    fn a_config_without_a_voice_section_uses_the_system_defaults() {
+        let config: Config = toml::from_str("log_level = \"info\"\n").expect("the config reads");
+        assert_eq!(config.voice.input, None);
+        assert_eq!(config.voice.output, None);
+    }
+
     use super::*;
 
     #[test]

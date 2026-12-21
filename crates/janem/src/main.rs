@@ -171,7 +171,10 @@ fn list_devices() -> anyhow::Result<()> {
         println!("  {}. {name}{mark}", index + 1);
     }
     println!();
-    println!("a call uses the default of each. naming another one is not built yet.");
+    println!("a call uses the default of each. to name another, put it in the config:");
+    println!("  [voice]");
+    println!("  input = \"the microphone name\"");
+    println!("  output = \"the speaker name\"");
     Ok(())
 }
 

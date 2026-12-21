@@ -231,6 +231,12 @@ with no encryption at all. what is not wired is the interface half: there are no
 yet to mute the person under the cursor or turn them up, so the settings exist and
 nothing sets them.
 
+the devices are his to choose. `janem devices` lists the microphones and speakers the
+machine has and marks the default of each, and a `[voice]` section in the config names
+another by that name: `input` for the microphone, `output` for the speaker. empty
+means the system default, which is what the machine picks on its own. on his machine
+that command prints one of each, the amd microphone array and the realtek speakers.
+
 what is still not proven: none of this has been in a real call yet. every piece is
 tested against the wire shapes and the library, but a call with another person in it
 is the only thing that can prove the exchange finishes and sound comes back. the next

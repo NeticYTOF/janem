@@ -494,10 +494,14 @@ impl Handle {
 /// what a joined call does with itself. with the audio feature it opens the
 /// microphone and sends sound; without it the call simply stays up, which keeps the
 /// state honest and the socket alive without pretending there is audio.
-async fn join_call(call: crate::voice::VoiceConnection) -> Result<(), crate::error::Error> {
+async fn join_call(
+    call: crate::voice::VoiceConnection,
+    microphone: Option<String>,
+    speaker: Option<String>,
+) -> Result<(), crate::error::Error> {
     #[cfg(feature = "audio")]
     {
-        let output = crate::voice::audio::open_output(None)?;
+        let output = crate::voice::audio::open_output(speaker.as_deref())?;
         tracing::info!("voice: playing to {}", output.device_line());
         // the same socket carries sound both ways, so the listener gets a handle to
         // it rather than a second socket the server does not know about
@@ -508,7 +512,7 @@ async fn join_call(call: crate::voice::VoiceConnection) -> Result<(), crate::err
             call.dave.clone(),
             call.callers.clone(),
         ));
-        let sent = crate::voice::sender::run(call, None).await;
+        let sent = crate::voice::sender::run(call, microphone).await;
         listener.abort();
         sent
     }
@@ -560,6 +564,7 @@ impl Client {
             shutdown_rx,
             outbound_tx,
             presence,
+            config.voice.clone(),
         ));
 
         Ok(Self {
@@ -579,6 +584,7 @@ async fn run_loop(
     mut shutdown: watch::Receiver<bool>,
     outbound: mpsc::UnboundedSender<Value>,
     mut presence: Value,
+    voice_devices: crate::config::VoiceConfig,
 ) {
     let mut connected_once = false;
     // the slash commands each channel has offered, so a typed /name can be turned
@@ -689,6 +695,10 @@ async fn run_loop(
                             let user_id = me.clone().unwrap_or_default();
                             let speaking = events.clone();
                             let report = events.clone();
+                            // the devices are cloned here because the task below owns
+                            // everything it touches
+                            let microphone = voice_devices.input.clone();
+                            let speaker = voice_devices.output.clone();
                             voice_task = Some(tokio::spawn(async move {
                                 let (tx, mut rx) = mpsc::channel(8);
                                 let forward = async move {
@@ -698,7 +708,7 @@ async fn run_loop(
                                 };
                                 let work = async move {
                                     let call = crate::voice::connect(&ticket, &user_id, tx).await?;
-                                    join_call(call).await
+                                    join_call(call, microphone, speaker).await
                                 };
                                 let (result, ()) = tokio::join!(work, forward);
                                 if let Err(error) = result {

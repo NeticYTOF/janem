@@ -1207,10 +1207,13 @@ impl App {
         let next = if wider { now.saturating_add(2) } else { now.saturating_sub(2) };
         let next = next.clamp(low, high);
         width.set(next);
-        self.notice = Some(if next == now {
-            format!("{which} stays at {next} columns")
-        } else {
-            format!("{which}: {next} columns")
+        // remembered in the file, so a width is set once rather than every start
+        let key = if which == "the member list" { "member_width" } else { "channel_width" };
+        let saved = self.save_setting("ui", key, &next.to_string());
+        self.notice = Some(match (next == now, saved) {
+            (true, _) => format!("{which} stays at {next} columns"),
+            (false, true) => format!("{which}: {next} columns"),
+            (false, false) => format!("{which}: {next} columns, for this run only"),
         });
     }
 
@@ -1246,7 +1249,10 @@ impl App {
             }
             Some(Choice::Notifications) => {
                 self.settings.notifications = value == "on";
-                let saved = self.save_setting("ui", "notifications", value);
+                // quoted, because `notifications = on` is not a toml value and a file
+                // that will not load loses every setting in it, not just this one
+                let quoted = janem_discord::config::toml_string(value);
+                let saved = self.save_setting("ui", "notifications", &quoted);
                 self.notice = Some(if self.settings.notifications {
                     format!("notifications: on{}", if saved { "" } else { ", for this run only" })
                 } else {

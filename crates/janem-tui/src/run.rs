@@ -2744,6 +2744,32 @@ mod tests {
     }
 
     #[test]
+    fn a_width_set_from_the_keyboard_is_written_where_the_next_start_reads_it() {
+        let mut app = main_app();
+        let path = std::env::temp_dir().join(format!("janem-width-{}.toml", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        app.config_path = Some(path.clone());
+
+        handle_key(&mut app, key(KeyCode::Char('>')));
+        let width = app.channel_width.get();
+        let text = std::fs::read_to_string(&path).expect("the config was written");
+        assert!(text.contains(&format!("channel_width = {width}")), "{text}");
+        // and the file still loads, which is the whole point of writing it
+        let loaded = janem_discord::config::Config::load(&path).expect("the config still loads");
+        assert_eq!(loaded.ui.get("channel_width").and_then(|value| value.as_integer()), Some(i64::from(width)));
+
+        // a toggle writes a quoted value: `notifications = on` is not toml, and a file
+        // that will not load loses every setting in it
+        app.choose(crate::app::Choice::Notifications);
+        app.apply_choice("off");
+        let text = std::fs::read_to_string(&path).expect("the config was written again");
+        assert!(text.contains("notifications = \"off\""), "{text}");
+        janem_discord::config::Config::load(&path).expect("the config still loads after a toggle");
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
     fn a_picture_on_screen_is_asked_for_even_when_the_cursor_is_somewhere_else() {
         let mut app = main_app();
         let with_picture = app

@@ -256,6 +256,11 @@ fn run_tui(
         account: None,
     };
 
+    // the widths a person set with the keyboard last time, so they do not have to set
+    // them again every start
+    app.channel_width.set(ui_number(&config, "channel_width", 22).clamp(12, 40));
+    app.member_width.set(ui_number(&config, "member_width", 24).clamp(14, 40));
+
     if mock {
         app.snapshot = janem_tui::app::mock_snapshot();
         app.enter_main();
@@ -1194,6 +1199,21 @@ fn ui_flag(config: &Config, key: &str, fallback: bool) -> bool {
             (Some(flag), _) => flag,
             (None, Some(text)) => !matches!(text, "off" | "no" | "false"),
             _ => fallback,
+        },
+        None => fallback,
+    }
+}
+
+/// a number out of the ui table, or the fallback when it is missing or is not one
+fn ui_number(config: &Config, key: &str, fallback: u16) -> u16 {
+    match config.ui.get(key) {
+        Some(value) => match value.as_integer() {
+            Some(number) => u16::try_from(number).unwrap_or(fallback),
+            // a number written in quotes is still a number
+            None => value
+                .as_str()
+                .and_then(|text| text.trim().parse::<u16>().ok())
+                .unwrap_or(fallback),
         },
         None => fallback,
     }

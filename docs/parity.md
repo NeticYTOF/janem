@@ -128,7 +128,7 @@ that is his call, but the file says so instead of implying it away.
 
 | feature | status |
 | --- | --- |
-| voice channels, join and leave | partial (the gateway is asked to join, the two dispatches that answer it are read, and the state is reported in words. the voice socket, the key exchange and audio are the next layer, and none of it is claimed yet) |
+| voice channels, join and leave | partial (the gateway is asked to join, the two dispatches that answer it are read, the voice socket is opened and the handshake runs to the key: hello, identify, ip discovery over udp, protocol selection, and the session description with the key. the packets are sealed the way discord seals them, xsalsa20-poly1305 over a twelve byte header, and any other mode is refused in words rather than left silent. no audio is captured or played yet, so a call connects and sits silent) |
 | push to talk | not started |
 | noise suppression | not started |
 | watch a screen share | not started |

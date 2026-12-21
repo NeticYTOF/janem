@@ -113,3 +113,34 @@ is dead: the backend emits `Connection(AuthFailed)` and stops trying.
   with `Permission` instead of silently doing nothing
 - the store never blocks a command; a slow disk shows up as a late `HistoryPage`,
   never as a hung send
+
+## voice, in layers
+
+voice is four layers, and each one is honest about what it does not do yet.
+
+the gateway layer asks to join a channel and reads the two dispatches that answer
+it: the voice state, which carries the session id and the channel, and the voice
+server, which carries the token and the endpoint. leaving clears both, so a second
+join never reuses an old server or an old token.
+
+the socket layer in `voice.rs` opens the voice websocket and walks the handshake:
+hello for the heartbeat interval, identify with the server, the user and the
+session, ip discovery over udp to learn the address the server sees us from,
+select protocol to choose the transport and the mode, and finally the session
+description, which carries the secret key and the ssrc we speak as.
+
+the packet layer in `voice/packet.rs` is the wire shape and nothing else. a voice
+packet is a twelve byte header, two of version and payload type, two of sequence,
+four of timestamp in samples at forty eight kilohertz, four of the ssrc, and then
+the sealed frame. the nonce is the header followed by twelve zero bytes, so both
+ends build it from the packet they already hold and it is never sent. sealing is
+xsalsa20-poly1305, which is the mode discord gives every client that does not ask
+for a newer one. a mode we cannot seal is refused by name, because a call that
+looks connected and stays silent is worse than a call that says why it will not
+start. `Sequencer` hands out the numbers: one sequence per packet, and the clock
+forward by the samples the packet carried, which is 960 for twenty milliseconds.
+
+the audio layer is not built yet. it needs a microphone through cpal, an opus
+encoder, and a loop that turns twenty millisecond blocks into packets, and it will
+land behind its own feature flag so a build without a codec still compiles and
+still says what is missing.

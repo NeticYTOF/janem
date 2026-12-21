@@ -11,6 +11,8 @@
 
 use serde_json::{json, Value};
 
+pub mod packet;
+
 /// where a voice connection is
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VoiceState {
@@ -372,6 +374,10 @@ pub async fn connect(
             break session;
         }
     };
+
+    // refuse a mode we cannot seal here, before the call looks connected and then
+    // turns out to be silent
+    packet::check_mode(&session.mode)?;
 
     let _ = signals
         .send(VoiceState::Ready { ssrc: ready.ssrc, mode: session.mode.clone() })

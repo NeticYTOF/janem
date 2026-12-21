@@ -943,7 +943,7 @@ async fn handle_command(
                     {
                         let writer = cache.writer();
                         let mut guard = writer.write().expect("cache lock poisoned");
-                        guard.apply(
+                        let _ = guard.apply(
                             "CHANNEL_CREATE",
                             &serde_json::to_value(&thread).unwrap_or(Value::Null),
                         );
@@ -966,7 +966,7 @@ async fn handle_command(
                     {
                         let writer = cache.writer();
                         let mut guard = writer.write().expect("cache lock poisoned");
-                        guard.apply(
+                        let _ = guard.apply(
                             "CHANNEL_CREATE",
                             &serde_json::to_value(&channel).unwrap_or(Value::Null),
                         );

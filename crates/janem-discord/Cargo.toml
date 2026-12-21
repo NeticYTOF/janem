@@ -12,8 +12,10 @@ keychain = ["dep:keyring"]
 login = ["dep:wry", "dep:tao"]
 
 [dependencies]
+aead = "0.5"
 base64.workspace = true
 chrono.workspace = true
+crypto_secretbox = "0.1"
 dirs.workspace = true
 flate2.workspace = true
 futures-util.workspace = true

@@ -104,6 +104,31 @@ millisecond later; the interface redraws on events, not on polling.
 switches on the class, never on the text. `Auth` on a rest call means the token
 is dead: the backend emits `Connection(AuthFailed)` and stops trying.
 
+## accounts
+
+one session per account, all in the platform's secure store. the first account a build
+ever stored lives under the plain entry `discord-session`; every account added after
+that lives under `discord-session:<user id>`, so a session stored before janem knew
+about accounts is still found.
+
+the list of accounts is its own entry, `discord-accounts`, holding a json array of
+`{id, name}`. nothing in it is secret: an id and a display name, which is what makes it
+safe to draw on the settings screen. a list that will not parse reads as empty rather
+than stopping a start.
+
+`TokenStore::load_for/save_for/clear_for(account: Option<&str>)` is the whole surface.
+`None` means the plain entry, which is the route for a session stored before accounts
+existed; an id means that account. `accounts()`, `remember(&account)` and
+`forget_account(id)` keep the list in step.
+
+who an account is takes one request to discord (`GET /users/@me`), made once, right
+after the session is captured. if that request fails the session is still kept under the
+plain entry and named on the next start, so a flaky network never throws away a sign in.
+
+switching closes the connection in use before the other account's session is read, so
+two accounts are never live at once, and the interface's state is dropped with it so the
+account being left takes its guilds, its messages and its half-typed line along.
+
 ## what the backend guarantees
 
 - no event is emitted for a channel before `Ready`

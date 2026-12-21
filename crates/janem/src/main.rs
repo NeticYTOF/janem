@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
+use janem_discord::auth::Account;
 use janem_discord::{Client, ClientEvent, Command, Config, TokenStore};
 use janem_tui::{Action, App, LoginState, Screen, Theme};
 use std::time::Duration;
@@ -208,6 +209,9 @@ fn run_tui(
                     .collect()
             })
             .unwrap_or_default(),
+        // filled in below, once the store has been read
+        accounts: Vec::new(),
+        account: None,
     };
 
     if mock {
@@ -227,15 +231,30 @@ fn run_tui(
     let mut handle: Option<janem_discord::Handle> = None;
     let mut live: Option<janem_tui::Live> = None;
 
-    match load_token()? {
+    // the accounts janem holds a session for, and the one to open with
+    let mut accounts = TokenStore::Secure.accounts().unwrap_or_default();
+    let mut current = accounts.first().map(|account| account.id.clone());
+    match load_token(current.as_deref())? {
         Some(token) => {
+            // a session stored before janem knew about accounts is filed under the
+            // account it belongs to, so the list and the store agree from now on
+            if accounts.is_empty()
+                && let Some(account) = adopt_session(&token)
+            {
+                current = Some(account.id.clone());
+                accounts.push(account);
+            }
+            app.set_accounts(account_rows(&accounts), current);
             let started = start_backend(&config, token)?;
             runtime = Some(started.0);
             handle = Some(started.1);
             live = Some(started.2);
             app.enter_main();
         }
-        None => app.screen = Screen::Login(LoginState::Idle),
+        None => {
+            app.set_accounts(account_rows(&accounts), current);
+            app.screen = Screen::Login(LoginState::Idle);
+        }
     }
 
     loop {
@@ -600,8 +619,21 @@ fn run_tui(
                 // the session lives in the platform's own store, and this is the only
                 // thing that ever removes it. the running connection stays up until
                 // janem is restarted, and the notice says so rather than pretending
-                match janem_discord::auth::TokenStore::default().clear() {
+                let account = app.settings.account.clone();
+                match janem_discord::auth::TokenStore::Secure.clear_for(account.as_deref()) {
                     Ok(()) => {
+                        // the account leaves the list with its session, so the next
+                        // start does not offer an account with nothing behind it
+                        if let Some(id) = account.as_deref() {
+                            let _ = janem_discord::auth::TokenStore::Secure.forget_account(id);
+                            app.set_accounts(
+                                janem_discord::auth::TokenStore::Secure
+                                    .accounts()
+                                    .map(|list| account_rows(&list))
+                                    .unwrap_or_default(),
+                                None,
+                            );
+                        }
                         app.notice = Some(
                             "signed out: the session was forgotten, restart janem and the login window opens"
                                 .to_owned(),
@@ -797,10 +829,33 @@ fn run_tui(
         match outcome {
             janem_tui::Outcome::Quit => break,
             janem_tui::Outcome::Login => {
+                // one account at a time: the connection for the account in use goes
+                // before another window opens, and its state goes with it
+                leave(&mut handle, &mut runtime, &mut live);
                 app.screen = Screen::Login(LoginState::Opening);
                 match sign_in() {
                     Ok(token) => {
                         app.screen = Screen::Login(LoginState::Capturing);
+                        let mut accounts = TokenStore::Secure.accounts().unwrap_or_default();
+                        match keep_session(&token) {
+                            Some(account) => {
+                                if !accounts.iter().any(|known| known.id == account.id) {
+                                    accounts.push(account.clone());
+                                }
+                                app.set_accounts(account_rows(&accounts), Some(account.id));
+                            }
+                            None => {
+                                // discord did not name the account, which is the only
+                                // thing that could fail here. the session is kept and
+                                // named on the next start rather than thrown away
+                                let _ = TokenStore::Secure.save_for(None, &token);
+                                app.set_accounts(account_rows(&accounts), None);
+                                app.notice = Some(
+                                    "signed in, but discord did not answer, so this account is named on the next start"
+                                        .to_owned(),
+                                );
+                            }
+                        }
                         let started = start_backend(&config, token)?;
                         runtime = Some(started.0);
                         handle = Some(started.1);
@@ -808,6 +863,34 @@ fn run_tui(
                         app.enter_main();
                     }
                     Err(step) => app.screen = Screen::Login(step),
+                }
+            }
+            janem_tui::Outcome::Switch { account } => {
+                // the account being left is closed before the other one is read, so
+                // two sessions are never live at once
+                leave(&mut handle, &mut runtime, &mut live);
+                let accounts = TokenStore::Secure.accounts().unwrap_or_default();
+                let name = accounts
+                    .iter()
+                    .find(|known| known.id == account)
+                    .map(|known| known.name.clone())
+                    .unwrap_or_else(|| "that account".to_owned());
+                match load_token(Some(&account))? {
+                    Some(token) => {
+                        let started = start_backend(&config, token)?;
+                        runtime = Some(started.0);
+                        handle = Some(started.1);
+                        live = Some(started.2);
+                        app.set_accounts(account_rows(&accounts), Some(account));
+                        app.enter_main();
+                        app.notice = Some(format!("signed in as {name}"));
+                    }
+                    None => {
+                        app.set_accounts(account_rows(&accounts), None);
+                        app.screen = Screen::Login(LoginState::Failed(format!(
+                            "the session for {name} is gone, sign in again"
+                        )));
+                    }
                 }
             }
         }
@@ -819,31 +902,65 @@ fn run_tui(
     Ok(())
 }
 
-/// the session, from the secure store or the per-user file
-/// the session, from the platform's store and nowhere else
+/// one account's session, from the platform's store and nowhere else
 ///
 /// no file, no environment variable, no argument: one place a session lives, so
-/// there is one place to look when it should be gone
-fn load_token() -> anyhow::Result<Option<String>> {
-    Ok(TokenStore::Secure.load()?)
+/// there is one place to look when it should be gone. `None` is the session stored
+/// before janem knew about accounts
+fn load_token(account: Option<&str>) -> anyhow::Result<Option<String>> {
+    Ok(TokenStore::Secure.load_for(account)?)
 }
 
-/// open the sign-in window and store what it captures
+/// the accounts as the interface lists them, as (id, name)
+fn account_rows(accounts: &[Account]) -> Vec<(String, String)> {
+    accounts
+        .iter()
+        .map(|account| (account.id.clone(), account.name.clone()))
+        .collect()
+}
+
+/// who a session belongs to, asked of discord once
+///
+/// a name for the list is all this is for, so a request that fails leaves the account
+/// unnamed rather than stopping anything
+fn who(token: &str) -> Option<Account> {
+    let runtime = tokio::runtime::Runtime::new().ok()?;
+    let rest = janem_discord::Rest::new(token.to_owned()).ok()?;
+    let user = runtime.block_on(rest.current_user()).ok()?;
+    let name = user
+        .global_name
+        .clone()
+        .unwrap_or_else(|| user.username.clone());
+    Some(Account { id: user.id.to_string(), name })
+}
+
+/// file a session under the account it belongs to, and write that account down
+fn keep_session(token: &str) -> Option<Account> {
+    let account = who(token)?;
+    TokenStore::Secure.save_for(Some(&account.id), token).ok()?;
+    TokenStore::Secure.remember(&account).ok()?;
+    Some(account)
+}
+
+/// the same, for a session stored before janem knew about accounts
+///
+/// the plain entry is only cleared once the account's own entry is written, so a
+/// failure here leaves the old session exactly where it was
+fn adopt_session(token: &str) -> Option<Account> {
+    let account = keep_session(token)?;
+    let _ = TokenStore::Secure.clear_for(None);
+    Some(account)
+}
+
+/// open the sign-in window and hand back what it captures
+///
+/// the caller files it under the account it belongs to: naming that account takes a
+/// request to discord, and the token is the one thing that must not outlive this call
 fn sign_in() -> Result<String, LoginState> {
     let ending = sign_in_window(Duration::from_secs(900))
         .map_err(|err| LoginState::Failed(err.message()))?;
     match ending {
-        janem_discord::LoginEnding::SignedIn(token) => {
-            // straight into the platform's store, then the value goes out of scope
-            // with the window: nothing prints it, nothing logs it, nothing returns it
-            TokenStore::Secure.save(&token).map_err(|err| {
-                LoginState::Failed(format!(
-                    "the session could not be stored securely, so it was not kept: {}",
-                    err.message()
-                ))
-            })?;
-            Ok(token)
-        }
+        janem_discord::LoginEnding::SignedIn(token) => Ok(token),
         janem_discord::LoginEnding::ClosedEarly => Err(LoginState::Failed(
             "the window was closed before sign in finished".to_owned(),
         )),
@@ -866,6 +983,22 @@ fn sign_in_window(_timeout: Duration) -> Result<janem_discord::LoginEnding, jane
 }
 
 /// start the backend and the pieces the interface reads from it
+/// close the connection in use, and the state that belonged to it
+///
+/// switching or signing in again starts a fresh client, so the account being left
+/// takes its guilds, its messages and its half-typed line with it
+fn leave(
+    handle: &mut Option<janem_discord::Handle>,
+    runtime: &mut Option<tokio::runtime::Runtime>,
+    live: &mut Option<janem_tui::Live>,
+) {
+    if let Some(handle) = handle.take() {
+        handle.shutdown();
+    }
+    *runtime = None;
+    *live = None;
+}
+
 fn start_backend(
     config: &Config,
     token: String,

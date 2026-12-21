@@ -305,7 +305,11 @@ fn settings_items(app: &App) -> Vec<OverlayItem> {
     };
     let mut items = vec![
         line("version", env!("CARGO_PKG_VERSION").to_owned()),
-        line("account", if app.snapshot.me.is_empty() { "not signed in".to_owned() } else { app.snapshot.me.clone() }),
+        OverlayItem {
+            label: "account".to_owned(),
+            key: Some("enter".to_owned()),
+            description: Some(account_line(app)),
+        },
         line("connection", format!("{:?}", app.snapshot.connection).to_lowercase()),
         line(
             "latency",
@@ -475,6 +479,8 @@ pub enum OverlayKind {
     Keymap,
     /// gifs to send
     Gifs,
+    /// the accounts janem holds a session for, to switch between
+    Accounts,
     /// one setting's values, to pick from
     Choice,
     /// one setting's value, typed
@@ -498,6 +504,7 @@ impl OverlayKind {
             Self::Search => "search",
             Self::Keymap => "keys",
             Self::Gifs => "gifs",
+            Self::Accounts => "accounts",
             Self::Choice => "pick one",
             Self::Prompt => "your custom status",
             Self::Confirm => "are you sure",
@@ -552,6 +559,10 @@ pub struct Settings {
     pub messages_per_channel: usize,
     /// the channel last read in each server, so opening a server goes back to it
     pub last_channels: std::collections::BTreeMap<String, String>,
+    /// the accounts janem holds a session for, as (id, name), for the switch list
+    pub accounts: Vec<(String, String)>,
+    /// the id of the account in use, when it is one of them
+    pub account: Option<String>,
 }
 
 impl Default for Settings {
@@ -561,6 +572,8 @@ impl Default for Settings {
             activity: None,
             messages_per_channel: janem_discord::Config::default().messages_per_channel,
             last_channels: std::collections::BTreeMap::new(),
+            accounts: Vec::new(),
+            account: None,
         }
     }
 }
@@ -586,6 +599,47 @@ fn choice_items(choice: Choice) -> Vec<OverlayItem> {
             row("1000", "a long history, more memory"),
         ],
     }
+}
+
+/// the account row: who is signed in, and what pressing enter there does
+fn account_line(app: &App) -> String {
+    let signed_in = if app.snapshot.me.is_empty() {
+        "not signed in".to_owned()
+    } else {
+        app.snapshot.me.clone()
+    };
+    match app.settings.accounts.len() {
+        0 => format!("{signed_in} - enter to add an account"),
+        1 => format!("{signed_in} - 1 account, enter to add one"),
+        count => format!("{signed_in} - {count} accounts, enter to switch"),
+    }
+}
+
+/// the accounts janem holds a session for, the one in use marked, and a way to add one
+///
+/// the id travels in the row's key rather than its label, so two accounts with the same
+/// name still switch to the right one
+fn account_items(app: &App) -> Vec<OverlayItem> {
+    let mut items: Vec<OverlayItem> = app
+        .settings
+        .accounts
+        .iter()
+        .map(|(id, name)| OverlayItem {
+            label: name.clone(),
+            key: Some(id.clone()),
+            description: Some(if app.settings.account.as_deref() == Some(id.as_str()) {
+                "in use".to_owned()
+            } else {
+                "enter to switch to it".to_owned()
+            }),
+        })
+        .collect();
+    items.push(OverlayItem {
+        label: "add an account".to_owned(),
+        key: None,
+        description: Some("sign in to another account in a window of its own".to_owned()),
+    });
+    items
 }
 
 /// an overlay: a title, a filter and a list
@@ -990,6 +1044,12 @@ impl App {
         Some((row - rect.y) as usize)
     }
 
+    /// the accounts janem holds a session for, and which one is in use
+    pub fn set_accounts(&mut self, accounts: Vec<(String, String)>, account: Option<String>) {
+        self.settings.accounts = accounts;
+        self.settings.account = account;
+    }
+
     /// switch to the client itself
     pub fn enter_main(&mut self) {
         self.screen = Screen::Main;
@@ -1000,6 +1060,7 @@ impl App {
         self.overlay = Some(match kind {
             OverlayKind::Profile => Overlay::of(kind, profile_items(self)),
             OverlayKind::Settings => Overlay::of(kind, settings_items(self)),
+            OverlayKind::Accounts => Overlay::of(kind, account_items(self)),
             OverlayKind::Choice => {
                 Overlay::of(kind, choice_items(self.choosing.unwrap_or(Choice::Status)))
             }
@@ -1454,7 +1515,10 @@ pub(crate) fn overlay_for(
             .collect(),
         // settings and the choice lists read the app, so they are built in
         // open_overlay
-        OverlayKind::Settings | OverlayKind::Choice | OverlayKind::Prompt => Vec::new(),
+        OverlayKind::Settings
+        | OverlayKind::Accounts
+        | OverlayKind::Choice
+        | OverlayKind::Prompt => Vec::new(),
         // the list is the keymap itself, grouped the way the file is, so it cannot
         // tell someone to press a key that no longer does anything
         OverlayKind::Keymap => {

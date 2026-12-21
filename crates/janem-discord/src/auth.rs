@@ -13,6 +13,8 @@
 //! builds and tests without a browser engine. [`store`] is always available: it is
 //! just the platform keychain.
 
+use serde::{Deserialize, Serialize};
+
 use crate::error::Error;
 
 /// the service name the token is filed under in the platform's secure storage
@@ -41,29 +43,128 @@ impl Default for TokenStore {
 impl TokenStore {
     /// read the stored token, if there is one
     pub fn load(self) -> Result<Option<String>, Error> {
-        match self {
-            Self::Secure => secure_load(),
-        }
+        self.load_for(None)
     }
 
     /// store a token
     pub fn save(self, token: &str) -> Result<(), Error> {
-        match self {
-            Self::Secure => secure_save(token),
-        }
+        self.save_for(None, token)
     }
 
     /// forget the token, for signing out
     pub fn clear(self) -> Result<(), Error> {
+        self.clear_for(None)
+    }
+
+    /// read the session of one account. `None` is the account janem was first signed
+    /// into, which keeps working for anyone who has only ever had one.
+    pub fn load_for(self, account: Option<&str>) -> Result<Option<String>, Error> {
         match self {
-            Self::Secure => secure_clear(),
+            Self::Secure => secure_load(&entry_for(account)),
+        }
+    }
+
+    /// store one account's session
+    pub fn save_for(self, account: Option<&str>, token: &str) -> Result<(), Error> {
+        match self {
+            Self::Secure => secure_save(&entry_for(account), token),
+        }
+    }
+
+    /// forget one account's session
+    pub fn clear_for(self, account: Option<&str>) -> Result<(), Error> {
+        match self {
+            Self::Secure => secure_clear(&entry_for(account)),
+        }
+    }
+
+    /// every account janem holds a session for, in the order they were added
+    pub fn accounts(self) -> Result<Vec<Account>, Error> {
+        match self {
+            Self::Secure => Ok(parse_accounts(secure_load(ACCOUNTS)?)),
+        }
+    }
+
+    /// add an account to the list, or bring the name of one already there up to date
+    pub fn remember(self, account: &Account) -> Result<(), Error> {
+        match self {
+            Self::Secure => {
+                let list = merge_account(parse_accounts(secure_load(ACCOUNTS)?), account);
+                secure_save(ACCOUNTS, &write_accounts(&list))
+            }
+        }
+    }
+
+    /// drop an account from the list
+    ///
+    /// the session is cleared separately, so a clear that fails never leaves a session
+    /// behind that nothing points at any more
+    pub fn forget_account(self, id: &str) -> Result<(), Error> {
+        match self {
+            Self::Secure => {
+                let list: Vec<Account> = parse_accounts(secure_load(ACCOUNTS)?)
+                    .into_iter()
+                    .filter(|account| account.id != id)
+                    .collect();
+                secure_save(ACCOUNTS, &write_accounts(&list))
+            }
         }
     }
 }
 
+/// one account janem holds a session for
+///
+/// only the id and the name: the session itself is never part of this, so the list can
+/// be shown on screen, written down or handed around without carrying anything secret
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Account {
+    /// the user id, which names the entry and never changes
+    pub id: String,
+    /// what to call the account on screen
+    pub name: String,
+}
+
+/// the entry the list of accounts lives under
+const ACCOUNTS: &str = "discord-accounts";
+
+/// the stored list, or nothing when there is none yet
+///
+/// a list that will not parse counts as empty: a broken list must never stop janem from
+/// starting, and the sessions it described are still where the store keeps them
+fn parse_accounts(text: Option<String>) -> Vec<Account> {
+    text.and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// the list with one account added, or its name brought up to date
+fn merge_account(mut list: Vec<Account>, account: &Account) -> Vec<Account> {
+    match list.iter_mut().find(|known| known.id == account.id) {
+        Some(known) => known.name = account.name.clone(),
+        None => list.push(account.clone()),
+    }
+    list
+}
+
+/// the list as it is stored
+fn write_accounts(list: &[Account]) -> String {
+    serde_json::to_string(list).unwrap_or_else(|_| "[]".to_owned())
+}
+
+/// the entry name one account's session lives under
+///
+/// the first account keeps the plain name so a session stored before janem knew about
+/// accounts is still found. every other account is named after its user id, which is
+/// the only thing about an account that never changes.
+pub fn entry_for(account: Option<&str>) -> String {
+    match account {
+        Some(id) if !id.is_empty() => format!("{ACCOUNT}:{id}"),
+        _ => ACCOUNT.to_owned(),
+    }
+}
+
 #[cfg(feature = "keychain")]
-fn secure_load() -> Result<Option<String>, Error> {
-    let entry = keyring::Entry::new(SERVICE, ACCOUNT)
+fn secure_load(name: &str) -> Result<Option<String>, Error> {
+    let entry = keyring::Entry::new(SERVICE, name)
         .map_err(|e| Error::Internal(format!("keychain: {e}")))?;
     match entry.get_password() {
         Ok(token) => Ok(Some(token)),
@@ -73,15 +174,15 @@ fn secure_load() -> Result<Option<String>, Error> {
 }
 
 #[cfg(not(feature = "keychain"))]
-fn secure_load() -> Result<Option<String>, Error> {
+fn secure_load(_name: &str) -> Result<Option<String>, Error> {
     Err(Error::Internal(
         "this build has no secure storage, rebuild with the keychain feature".into(),
     ))
 }
 
 #[cfg(feature = "keychain")]
-fn secure_save(token: &str) -> Result<(), Error> {
-    let entry = keyring::Entry::new(SERVICE, ACCOUNT)
+fn secure_save(name: &str, token: &str) -> Result<(), Error> {
+    let entry = keyring::Entry::new(SERVICE, name)
         .map_err(|e| Error::Internal(format!("keychain: {e}")))?;
     entry
         .set_password(token)
@@ -89,15 +190,15 @@ fn secure_save(token: &str) -> Result<(), Error> {
 }
 
 #[cfg(not(feature = "keychain"))]
-fn secure_save(_token: &str) -> Result<(), Error> {
+fn secure_save(_name: &str, _token: &str) -> Result<(), Error> {
     Err(Error::Internal(
         "this build has no secure storage, rebuild with the keychain feature".into(),
     ))
 }
 
 #[cfg(feature = "keychain")]
-fn secure_clear() -> Result<(), Error> {
-    let entry = keyring::Entry::new(SERVICE, ACCOUNT)
+fn secure_clear(name: &str) -> Result<(), Error> {
+    let entry = keyring::Entry::new(SERVICE, name)
         .map_err(|e| Error::Internal(format!("keychain: {e}")))?;
     match entry.delete_credential() {
         Ok(()) => Ok(()),
@@ -107,7 +208,7 @@ fn secure_clear() -> Result<(), Error> {
 }
 
 #[cfg(not(feature = "keychain"))]
-fn secure_clear() -> Result<(), Error> {
+fn secure_clear(_name: &str) -> Result<(), Error> {
     Ok(())
 }
 
@@ -184,6 +285,36 @@ mod tests {
     #[test]
     fn a_short_or_partial_value_is_not_a_session() {
         assert_eq!(parse_captured("\"abc\""), None);
+    }
+
+
+    #[test]
+    fn the_account_list_keeps_one_row_per_account() {
+        let one = Account { id: "1".to_owned(), name: "aarav".to_owned() };
+        let two = Account { id: "2".to_owned(), name: "work".to_owned() };
+        let list = merge_account(merge_account(Vec::new(), &one), &two);
+        assert_eq!(list, vec![one.clone(), two.clone()]);
+        // signing in again under the same id updates the name instead of adding a row
+        let renamed = Account { id: "1".to_owned(), name: "aarav singh".to_owned() };
+        let list = merge_account(list, &renamed);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].name, "aarav singh");
+    }
+
+    #[test]
+    fn a_broken_account_list_reads_as_empty() {
+        assert!(parse_accounts(None).is_empty());
+        assert!(parse_accounts(Some("not json".to_owned())).is_empty());
+        let written = write_accounts(&[Account { id: "1".to_owned(), name: "a".to_owned() }]);
+        assert_eq!(parse_accounts(Some(written)).len(), 1);
+    }
+
+    #[test]
+    fn an_account_gets_its_own_entry_and_the_first_keeps_the_plain_one() {
+        assert_eq!(entry_for(None), ACCOUNT);
+        assert_eq!(entry_for(Some("")), ACCOUNT);
+        assert_eq!(entry_for(Some("123")), "discord-session:123");
+        assert_ne!(entry_for(Some("123")), entry_for(Some("456")));
     }
 
     /// a dummy, not a session: this proves the store is the platform's own by

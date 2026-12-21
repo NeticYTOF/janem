@@ -416,6 +416,13 @@ pub enum Action {
     },
     /// forget the stored session and go back to the login window
     SignOut,
+    /// switch to another account janem holds a session for
+    SwitchAccount {
+        /// the account's user id
+        account: String,
+    },
+    /// sign in to another account, in a window of its own
+    AddAccount,
     /// vote for one answer of a poll on the message under the cursor
     VotePoll {
         /// which message
@@ -615,6 +622,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                     OverlayKind::Reactions => pick_reaction(app, picked.as_ref()),
                     OverlayKind::Settings => pick_settings(app, picked.as_ref()),
                     OverlayKind::Choice => pick_choice(app, picked.as_ref()),
+                    OverlayKind::Accounts => pick_account(app, picked.as_ref()),
                     OverlayKind::Prompt => pick_prompt(app, &typed),
                     OverlayKind::Gifs => gif_enter(app, picked.as_ref(), &typed),
                     _ => Action::None,
@@ -1079,6 +1087,7 @@ fn pick_settings(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
             app.reload_keymap();
             app.open_overlay(OverlayKind::Settings);
         }
+        "account" => app.open_overlay(OverlayKind::Accounts),
         "status" => app.choose(crate::app::Choice::Status),
         "custom status" => app.edit_activity(),
         "messages kept per channel" => app.choose(crate::app::Choice::Cache),
@@ -1095,6 +1104,27 @@ fn pick_settings(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
         _ => {}
     }
     Action::None
+}
+
+/// what enter does in the account list
+///
+/// the row's key is the account id, so picking a name switches to that account even
+/// when two of them are called the same thing
+fn pick_account(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
+    let Some(item) = picked else {
+        return Action::None;
+    };
+    match item.key.as_deref() {
+        Some(id) if app.settings.account.as_deref() != Some(id) => {
+            Action::SwitchAccount { account: id.to_owned() }
+        }
+        // the account already in use is not a dead end: it says so and stays put
+        Some(_) => {
+            app.notice = Some("that is the account you are signed in as".to_owned());
+            Action::None
+        }
+        None => Action::AddAccount,
+    }
 }
 
 /// take the value picked from a setting's list and put it to work
@@ -1297,12 +1327,17 @@ fn wanted_commands(app: &mut App) -> Action {
 }
 
 /// why the loop stopped
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     /// the person quit
     Quit,
     /// the person asked to sign in, so the caller owns the terminal again
     Login,
+    /// the person asked for another account, so the caller owns the connection again
+    Switch {
+        /// the account's user id
+        account: String,
+    },
 }
 
 /// work out what the composer should be suggesting, from what has been typed
@@ -1902,7 +1937,8 @@ pub fn run(
         };
         match action {
             Action::Quit => return Ok(Outcome::Quit),
-            Action::Login => return Ok(Outcome::Login),
+            Action::Login | Action::AddAccount => return Ok(Outcome::Login),
+            Action::SwitchAccount { account } => return Ok(Outcome::Switch { account }),
             _ => {}
         }
         if let Some(notice) = on_action(app, action) {
@@ -2675,6 +2711,42 @@ mod tests {
 
 
     #[test]
+    fn the_account_list_switches_to_the_row_that_was_picked() {
+        let mut app = main_app();
+        app.set_accounts(
+            vec![
+                ("1".to_owned(), "aarav".to_owned()),
+                ("2".to_owned(), "work".to_owned()),
+            ],
+            Some("1".to_owned()),
+        );
+        app.open_overlay(OverlayKind::Accounts);
+        // the account in use says so, and picking it changes nothing
+        let rows = app.overlay.as_ref().map(|overlay| overlay.items.clone()).unwrap_or_default();
+        assert_eq!(rows.len(), 3, "two accounts and a way to add one");
+        assert_eq!(rows[0].description.as_deref(), Some("in use"));
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = 0;
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        // the other account is a switch, carrying its id rather than its name
+        app.open_overlay(OverlayKind::Accounts);
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = 1;
+        }
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::SwitchAccount { account: "2".to_owned() }
+        );
+        // and the last row opens another window
+        app.open_overlay(OverlayKind::Accounts);
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = 2;
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::AddAccount);
+    }
+
+    #[test]
     fn signing_out_takes_two_presses() {
         let mut app = main_app();
         app.open_overlay(OverlayKind::Settings);
@@ -3208,7 +3280,12 @@ mod tests {
             assert!(labels.iter().any(|label| label == expected), "{expected} is missing");
         }
         let account = overlay.items.iter().find(|item| item.label == "account").unwrap();
-        assert_eq!(account.description.as_deref(), Some("aarav"));
+        // the row names who is signed in and says what pressing it does
+        assert_eq!(
+            account.description.as_deref(),
+            Some("aarav - enter to add an account")
+        );
+        assert_eq!(account.key.as_deref(), Some("enter"));
     }
 
     #[test]

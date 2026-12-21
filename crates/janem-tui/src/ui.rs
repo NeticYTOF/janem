@@ -1995,6 +1995,19 @@ mod tests {
     }
 
     #[test]
+    fn the_rail_says_when_a_dm_is_waiting() {
+        let mut app = main_app();
+        // the adapter counts the unread dms into this row; the rail has to draw it
+        app.snapshot.guilds[0].unread = 2;
+        let frame = crate::dump_frame(&app, 100, 30);
+        let rail: Vec<&str> = frame.lines().filter(|line| line.contains("dms")).collect();
+        assert!(
+            rail.iter().any(|line| line.contains('2')),
+            "the dm row does not show its count:\n{frame}"
+        );
+    }
+
+    #[test]
     fn a_narrow_screen_still_shows_the_call_it_is_in() {
         let mut app = main_app();
         app.voice = Some("c6".to_owned());

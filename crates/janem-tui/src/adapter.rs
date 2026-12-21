@@ -86,7 +86,13 @@ pub fn snapshot(
         let mut guilds: Vec<GuildRow> = vec![GuildRow {
             id: "dm".to_owned(),
             name: "dms".to_owned(),
-            unread: 0,
+            // a dm has no server row of its own to count it, so the count is made here:
+            // without this, a dm arriving is invisible on the rail and the only way to
+            // find it is to open the list
+            unread: dms
+                .iter()
+                .filter(|channel| cache.is_unread(channel.id))
+                .count() as u32,
             mentions: 0,
         }];
         guilds.extend(cache.guilds().iter().map(|guild| {

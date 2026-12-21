@@ -23,7 +23,7 @@ pub use app::{
     Snapshot,
 };
 pub use keymap::{Binding, Key, Keymap, Loaded};
-pub use run::{Action, Live, Outcome, handle_key, run, suggest};
+pub use run::{Action, Live, Outcome, handle_key, handle_mouse, run, suggest};
 pub use theme::{Theme, Token};
 
 /// render one frame into an offscreen buffer and return it as text.

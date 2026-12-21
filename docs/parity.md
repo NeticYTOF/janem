@@ -113,7 +113,7 @@ that is his call, but the file says so instead of implying it away.
 | keymap help | done (drawn from the keymap file, so it always shows the keys that actually fire) |
 | keymap file, every binding remappable | partial (the shared bindings are a file: written with every default on first start, read at start, reloadable from settings, tolerant the way the reference is tolerant - an unknown name or key is a warning and the rest of the file loads, and two actions on one key is named in a warning. missing: composer, popup and dashboard binding sets, chords and the leader key window, which the reference has and janem does not) |
 | leader key window | not started |
-| mouse: click, double click, right click | not started |
+| mouse: click, double click, right click | partial (a click focuses a pane and selects the row under it, the wheel walks the list under the cursor and focuses it; double click and right click are not wired) |
 | resize panes | not started |
 | image protocols: kitty, sixel, iterm2 | partial - detected from the environment, drawing still goes through half blocks |
 | embeds | done (author, title, description and fields under the message, behind a bar, capped at eight lines so a link preview cannot take the screen) |

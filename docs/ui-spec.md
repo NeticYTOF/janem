@@ -252,6 +252,22 @@ In the composer: `enter` sends, `shift+enter` and `alt+enter` insert a newline,
 `up`/`down` walk your own edit history, `@` and `#` and `:` open autocomplete,
 `esc` leaves the composer, `ctrl+e` opens an editor for long messages.
 
+## mouse
+
+The app captures the mouse, which means a click and a wheel do the obvious thing and
+a plain drag no longer selects text. Most terminals still select with `shift` held,
+and `ctrl+shift+c` copies, so nothing is lost.
+
+- a click focuses the pane it lands in and picks the row under it, in the rail, the
+  channel list and the member list
+- the wheel walks whatever list the cursor is over and focuses it, so a hand on the
+  mouse never has to find the right pane first. over the conversation it does what
+  `j` and `k` do there, including pulling older messages at the top
+- the conversation is the exception to clicking: its rows are as tall as their text,
+  so a click there focuses the pane and leaves the message selection alone rather
+  than guessing at which message was meant
+- double click and right click are not wired yet
+
 ## overlays, as built
 
 Every overlay is the same widget: a title, an optional filter line, rows, and a hint

@@ -89,6 +89,14 @@ fn draw_main(frame: &mut Frame, app: &App, area: Rect) {
     ])
     .split(main);
 
+    // the mouse needs to know where these went, so the draw pass writes them down
+    app.regions.set(crate::app::Regions {
+        rail: columns[0],
+        channels: columns[1],
+        messages: columns[2],
+        members: columns[3],
+    });
+
     draw_guilds(frame, app, columns[0]);
     draw_channels(frame, app, columns[1]);
     draw_conversation(frame, app, columns[2]);

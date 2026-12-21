@@ -6,7 +6,10 @@
 
 use std::time::Duration;
 
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{
+    self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
+    MouseEventKind,
+};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 
@@ -702,6 +705,61 @@ fn pick_prompt(app: &mut App, text: &str) -> Action {
     }
 }
 
+/// apply one mouse event to the app
+///
+/// the wheel walks whatever list the cursor is over, so a hand on the mouse never
+/// has to find the right pane first. a click focuses the pane it lands in and picks
+/// the row under it. the conversation is the exception: its rows are as tall as
+/// their text, so a click there focuses the pane and leaves the selection alone
+/// rather than guessing at a message.
+pub fn handle_mouse(app: &mut App, mouse: MouseEvent) -> Action {
+    let under = app.pane_at(mouse.column, mouse.row);
+    match mouse.kind {
+        MouseEventKind::ScrollDown => {
+            if let Some(pane) = under {
+                app.focus = pane;
+            }
+            app.move_selection(1);
+            selected_channel_action(app)
+        }
+        MouseEventKind::ScrollUp => {
+            if let Some(pane) = under {
+                app.focus = pane;
+            }
+            let older = load_older(app);
+            app.move_selection(-1);
+            match older {
+                Action::None => selected_channel_action(app),
+                action => action,
+            }
+        }
+        MouseEventKind::Down(MouseButton::Left) => {
+            let Some(pane) = under else {
+                return Action::None;
+            };
+            app.focus = pane;
+            if let Some(row) = app.row_at(pane, mouse.row) {
+                let len = match pane {
+                    Pane::Guilds => app.snapshot.guilds.len(),
+                    Pane::Channels => app.snapshot.channels.len(),
+                    Pane::Members => app.snapshot.members.len(),
+                    Pane::Messages => 0,
+                };
+                if row < len {
+                    match pane {
+                        Pane::Guilds => app.guild_index = row,
+                        Pane::Channels => app.channel_index = row,
+                        Pane::Members => app.member_index = row,
+                        Pane::Messages => {}
+                    }
+                }
+            }
+            selected_channel_action(app)
+        }
+        _ => Action::None,
+    }
+}
+
 /// why the loop stopped
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
@@ -1200,7 +1258,8 @@ impl Restore {
         crossterm::execute!(
             std::io::stdout(),
             crossterm::terminal::EnterAlternateScreen,
-            crossterm::cursor::Hide
+            crossterm::cursor::Hide,
+            crossterm::event::EnableMouseCapture
         )?;
         Ok(Self)
     }
@@ -1211,6 +1270,7 @@ impl Drop for Restore {
         let _ = crossterm::execute!(
             std::io::stdout(),
             crossterm::cursor::Show,
+            crossterm::event::DisableMouseCapture,
             crossterm::terminal::LeaveAlternateScreen
         );
         let _ = crossterm::terminal::disable_raw_mode();
@@ -1257,8 +1317,11 @@ pub fn run(
             app.notice = Some(notice);
         }
 
-        let Event::Key(key) = event::read()? else { continue };
-        let action = handle_key(app, key);
+        let action = match event::read()? {
+            Event::Key(key) => handle_key(app, key),
+            Event::Mouse(mouse) => handle_mouse(app, mouse),
+            _ => continue,
+        };
         match action {
             Action::Quit => return Ok(Outcome::Quit),
             Action::Login => return Ok(Outcome::Login),
@@ -1583,6 +1646,84 @@ mod tests {
             handle_key(&mut app, key(KeyCode::Enter)),
             Action::SearchGifs { query: "cat jam".to_owned() }
         );
+    }
+
+    fn click(column: u16, row: u16) -> MouseEvent {
+        MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        }
+    }
+
+    fn wheel(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
+        MouseEvent { kind, column, row, modifiers: KeyModifiers::NONE }
+    }
+
+    #[test]
+    fn a_click_in_the_channel_list_selects_that_channel() {
+        let mut app = main_app();
+        // draw one frame so the panes know where they went
+        let _ = crate::dump_frame(&app, 140, 40);
+        let regions = app.regions.get();
+        assert!(regions.channels.width > 0, "no channel pane at this size");
+
+        handle_mouse(&mut app, click(regions.channels.x + 2, regions.channels.y + 3));
+        assert_eq!(app.focus, Pane::Channels);
+        assert_eq!(app.channel_index, 3);
+    }
+
+    #[test]
+    fn a_click_in_the_rail_picks_a_server() {
+        let mut app = main_app();
+        let _ = crate::dump_frame(&app, 140, 40);
+        let regions = app.regions.get();
+        handle_mouse(&mut app, click(regions.rail.x + 1, regions.rail.y + 2));
+        assert_eq!(app.focus, Pane::Guilds);
+        assert_eq!(app.guild_index, 2);
+    }
+
+    #[test]
+    fn a_click_below_the_last_row_does_not_move_the_selection() {
+        let mut app = main_app();
+        let _ = crate::dump_frame(&app, 140, 40);
+        let regions = app.regions.get();
+        let before = app.guild_index;
+        // far down the rail, past the servers that exist
+        handle_mouse(&mut app, click(regions.rail.x + 1, regions.rail.y + 20));
+        assert_eq!(app.guild_index, before);
+    }
+
+    #[test]
+    fn a_click_outside_every_pane_does_nothing() {
+        let mut app = main_app();
+        let _ = crate::dump_frame(&app, 140, 40);
+        let before = (app.focus, app.channel_index);
+        handle_mouse(&mut app, click(139, 39));
+        assert_eq!((app.focus, app.channel_index), before);
+    }
+
+    #[test]
+    fn the_wheel_walks_the_list_under_the_cursor() {
+        let mut app = main_app();
+        let _ = crate::dump_frame(&app, 140, 40);
+        let regions = app.regions.get();
+        app.channel_index = 0;
+        app.focus = Pane::Guilds;
+
+        // the wheel over the channel list moves the channel selection, not the rail
+        handle_mouse(
+            &mut app,
+            wheel(MouseEventKind::ScrollDown, regions.channels.x + 2, regions.channels.y + 2),
+        );
+        assert_eq!(app.focus, Pane::Channels);
+        assert_eq!(app.channel_index, 1);
+        handle_mouse(
+            &mut app,
+            wheel(MouseEventKind::ScrollUp, regions.channels.x + 2, regions.channels.y + 2),
+        );
+        assert_eq!(app.channel_index, 0);
     }
 
     #[test]

@@ -459,6 +459,24 @@ impl OverlayKind {
     }
 }
 
+/// where each pane was drawn last frame
+///
+/// a click arrives as a column and a row and nothing else, so the interface has to
+/// remember where it put things. this is written by the draw pass and read by the
+/// mouse, which is why it is a cell: drawing borrows the app, and a click needs the
+/// same numbers back.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Regions {
+    /// the server rail
+    pub rail: ratatui::layout::Rect,
+    /// the channel list
+    pub channels: ratatui::layout::Rect,
+    /// the conversation
+    pub messages: ratatui::layout::Rect,
+    /// the member list
+    pub members: ratatui::layout::Rect,
+}
+
 /// one setting whose values are a list to pick from
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Choice {
@@ -617,6 +635,8 @@ pub struct App {
     pub choosing: Option<Choice>,
     /// the gif search the picker is showing, so typing a new one searches again
     pub gif_searched: Option<String>,
+    /// where the panes were drawn last frame, for the mouse
+    pub regions: std::cell::Cell<Regions>,
 }
 
 impl App {
@@ -652,6 +672,7 @@ impl App {
             config_path: None,
             choosing: None,
             gif_searched: None,
+            regions: std::cell::Cell::new(Regions::default()),
         }
     }
 
@@ -789,6 +810,50 @@ impl App {
             1 => "keys reloaded, with one problem: settings says which".to_owned(),
             count => format!("keys reloaded, with {count} problems: settings says which"),
         });
+    }
+
+    /// which pane is under a point, if any
+    pub fn pane_at(&self, column: u16, row: u16) -> Option<Pane> {
+        let regions = self.regions.get();
+        let inside = |rect: ratatui::layout::Rect| {
+            rect.width > 0
+                && rect.height > 0
+                && column >= rect.x
+                && column < rect.x + rect.width
+                && row >= rect.y
+                && row < rect.y + rect.height
+        };
+        if inside(regions.rail) {
+            Some(Pane::Guilds)
+        } else if inside(regions.channels) {
+            Some(Pane::Channels)
+        } else if inside(regions.messages) {
+            Some(Pane::Messages)
+        } else if inside(regions.members) {
+            Some(Pane::Members)
+        } else {
+            None
+        }
+    }
+
+    /// which row of a pane a point is on
+    ///
+    /// the rail, the channel list and the member list are one line per row from the
+    /// top of their box, so the row is the distance from the top. the conversation
+    /// is not: its rows are as tall as their text, so a click there focuses the pane
+    /// rather than guessing at a message.
+    pub fn row_at(&self, pane: Pane, row: u16) -> Option<usize> {
+        let regions = self.regions.get();
+        let rect = match pane {
+            Pane::Guilds => regions.rail,
+            Pane::Channels => regions.channels,
+            Pane::Members => regions.members,
+            Pane::Messages => return None,
+        };
+        if row < rect.y || row >= rect.y + rect.height {
+            return None;
+        }
+        Some((row - rect.y) as usize)
     }
 
     /// switch to the client itself

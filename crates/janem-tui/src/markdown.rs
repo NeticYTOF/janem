@@ -202,6 +202,9 @@ fn url_end(text: &str) -> usize {
 /// what they mean. a tile is too small to draw them, and a tile that says `**bold**`
 /// is a tile that looks like a bug
 pub fn plain(text: &str) -> String {
+    // a link becomes its label first: the label is what the writer meant, and the url
+    // in the middle of a sentence is not
+    let text = labels_only(text);
     let mut words: Vec<String> = Vec::new();
     for line in text.lines() {
         let trimmed = line.trim();
@@ -223,6 +226,29 @@ pub fn plain(text: &str) -> String {
         }
     }
     words.join(" ")
+}
+
+/// `[a label](a url)` becomes `a label`
+fn labels_only(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        out.push_str(&rest[..open]);
+        let tail = &rest[open..];
+        match (tail.find("]("), tail.find(')')) {
+            (Some(middle), Some(close)) if close > middle + 1 => {
+                out.push_str(&tail[1..middle]);
+                rest = &tail[close + 1..];
+            }
+            _ => {
+                // a bracket that is not a link is a bracket
+                out.push('[');
+                rest = &tail[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// every url in a message, in the order they appear
@@ -382,6 +408,8 @@ mod tests {
         // a fence is punctuation, but the code inside it is worth keeping
         assert_eq!(plain("```\nlet x = 1;\n```\nship it"), "let x = 1; ship it");
         assert_eq!(plain(""), "");
+        // a link keeps its label, because the label is what was meant
+        assert_eq!(plain("see [the docs](https://example.com/docs)"), "see the docs");
     }
 
     #[test]

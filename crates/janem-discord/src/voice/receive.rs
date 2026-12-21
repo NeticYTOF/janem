@@ -42,7 +42,12 @@ impl Player {
 }
 
 /// read the socket until it closes, opening each packet and playing what is inside
-pub async fn run(socket: Arc<UdpSocket>, key: Vec<u8>, output: Output) -> Result<(), Error> {
+pub async fn run(
+    socket: Arc<UdpSocket>,
+    key: Vec<u8>,
+    output: Output,
+    dave: Option<super::DaveSlot>,
+) -> Result<(), Error> {
     let mut player = Player::new()?;
     let mut buffer = vec![0u8; 2048];
     let mut played = 0u64;
@@ -57,6 +62,26 @@ pub async fn run(socket: Arc<UdpSocket>, key: Vec<u8>, output: Output) -> Result
         let Ok((_, _, frame)) = packet::open(&key, &buffer[..length]) else {
             continue;
         };
+
+        // in an encrypted call the frame inside the packet is sealed with the group
+        // key as well, and opening it needs to know who sent it. a stream nobody has
+        // claimed yet is skipped rather than guessed at.
+        #[cfg(feature = "dave")]
+        let frame = match (&dave, packet::ssrc_of(&buffer[..length])) {
+            (Some(group), Some(ssrc)) => {
+                let mut group = group.lock().await;
+                match group.user_for(ssrc) {
+                    Some(user_id) => match group.decrypt_opus(user_id, &frame) {
+                        Ok(opened) => opened,
+                        Err(_) => continue,
+                    },
+                    None => continue,
+                }
+            }
+            _ => frame,
+        };
+        #[cfg(not(feature = "dave"))]
+        let _ = &dave;
         match player.decode(&frame) {
             Ok(samples) => {
                 output.push(samples);

@@ -80,6 +80,15 @@ pub fn seal(key: &[u8], sequence: u16, timestamp: u32, ssrc: u32, frame: &[u8]) 
     Ok(packet)
 }
 
+/// the stream a packet came from, which is how the receiving side knows who is
+/// speaking before it can open an encrypted frame
+pub fn ssrc_of(packet: &[u8]) -> Option<u32> {
+    if packet.len() < HEADER_LEN {
+        return None;
+    }
+    Some(u32::from_be_bytes([packet[8], packet[9], packet[10], packet[11]]))
+}
+
 /// open a packet back into the frame it carries, and the numbers that came with it
 pub fn open(key: &[u8], packet: &[u8]) -> Result<(u16, u32, Vec<u8>), Error> {
     if packet.len() < HEADER_LEN + TAG_LEN {
@@ -139,6 +148,13 @@ mod tests {
         assert_eq!(&h[2..4], &[1, 2]);
         assert_eq!(&h[4..8], &[0, 1, 2, 3]);
         assert_eq!(&h[8..12], &[0xDE, 0xAD, 0xBE, 0xEF]);
+    }
+
+    #[test]
+    fn a_packet_says_which_stream_it_came_from() {
+        let packet = seal(&key(), 1, 0, 4242, b"sound").unwrap();
+        assert_eq!(ssrc_of(&packet), Some(4242));
+        assert_eq!(ssrc_of(&[0u8; 4]), None);
     }
 
     #[test]

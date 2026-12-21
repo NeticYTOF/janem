@@ -435,7 +435,6 @@ pub async fn connect(
         sequencer: packet::Sequencer::new(),
         heartbeat: std::time::Duration::from_millis(interval),
         control,
-        #[cfg(feature = "dave")]
         dave,
     })
 }
@@ -458,7 +457,6 @@ pub struct VoiceConnection {
     /// everything else the socket has to be told, sent to the task that owns it
     control: tokio::sync::mpsc::UnboundedSender<Value>,
     /// the group the call is encrypted with, when the server wanted one
-    #[cfg(feature = "dave")]
     pub dave: Option<DaveSlot>,
 }
 
@@ -498,7 +496,26 @@ impl VoiceConnection {
     /// the speaking flag and any later retransmit work both need them.
     pub async fn send_frame(&mut self, frame: &[u8]) -> Result<(u16, u32), crate::error::Error> {
         let (sequence, timestamp) = self.sequencer.next(packet::FRAME_SAMPLES);
-        let bytes = packet::seal(&self.key, sequence, timestamp, self.ssrc, frame)?;
+
+        // in an encrypted call the frame is sealed with the group key first, and the
+        // packet around it is sealed again as it always was. until the exchange has
+        // finished there is no group key, and plain sound in an encrypted call is the
+        // one thing this must never send, so the frame waits.
+        #[cfg(feature = "dave")]
+        let frame = match &self.dave {
+            Some(group) => {
+                let mut group = group.lock().await;
+                if !group.ready() {
+                    return Ok((sequence, timestamp));
+                }
+                group.encrypt_opus(frame)?
+            }
+            None => frame.to_vec(),
+        };
+        #[cfg(not(feature = "dave"))]
+        let frame = frame.to_vec();
+
+        let bytes = packet::seal(&self.key, sequence, timestamp, self.ssrc, &frame)?;
         self.socket
             .send_to(&bytes, &self.target)
             .await
@@ -708,7 +725,6 @@ mod tests {
             sequencer: packet::Sequencer::new(),
             heartbeat: std::time::Duration::from_secs(30),
             control,
-            #[cfg(feature = "dave")]
             dave: None,
         };
 

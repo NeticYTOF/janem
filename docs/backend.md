@@ -207,7 +207,15 @@ proposals come back as a commit and a welcome, a commit or a welcome is taken an
 answered with ready or invalid, a new epoch starts the group over, and a protocol
 change is prepared and answered with ready.
 
-what is still not wired: the sound itself. the sender and the receiver still seal and
-open with the call's shared key rather than the group key, so an encrypted call
-completes the exchange and then carries nothing. that is the next commit, and it is
-the last one before an encrypted call can actually be heard.
+the sound goes through the group too. in an encrypted call the opus frame is sealed
+with the group key before the packet is sealed with the call's key, which is the order
+the protocol wants: encryption sits above transport, not instead of it. until the
+exchange has finished there is no group key, and the sender holds the frame back
+rather than sending plain sound into an encrypted call. the receiving side reads the
+stream a packet came from, asks the group who that is, and opens the frame as that
+person; a stream nobody has claimed yet is skipped rather than guessed at.
+
+what is still missing in dave: the group is not told who is in the call, because the
+client list the server sends is not fed in yet, so a real encrypted call will have the
+exchange finish and then skip every frame it cannot attribute. that is the next
+commit, and it is small: the socket already reads every frame.

@@ -231,6 +231,11 @@ pub enum Command {
         /// keep the speakers shut
         self_deaf: bool,
     },
+    /// share the screen in the voice channel we are already in, or stop sharing
+    ShareScreen {
+        /// true to start, false to stop
+        on: bool,
+    },
     /// ask for a forum's posts
     FetchForumPosts {
         /// correlation id
@@ -518,6 +523,39 @@ impl Handle {
     }
 }
 
+/// run a screen share until it is stopped: open the share socket, take one encoder and
+/// one screen for the life of the share, and let the frame clock call them.
+///
+/// the clock waits for a frame rather than dropping one, so a slow encode makes the share
+/// run at whatever this machine can manage instead of at the rate it asked for.
+#[cfg(feature = "video")]
+async fn share_screen(
+    ticket: crate::voice::stream::StreamTicket,
+    user_id: String,
+) -> Result<(), crate::error::Error> {
+    /// the size a share is sent at. a laptop screen scaled to this is readable at the
+    /// other end and cheap enough to encode on a cpu.
+    const WIDTH: u32 = 640;
+    /// the height that goes with the width
+    const HEIGHT: u32 = 360;
+    /// how many frames a second the share asks for
+    const FPS: u32 = 10;
+    /// the bitrate ceiling told to the server, in kbps
+    const KBPS: u32 = 1000;
+
+    let share =
+        crate::voice::stream::connect(&ticket, &user_id, WIDTH, HEIGHT, FPS, KBPS).await?;
+    let sender = share.share(FPS);
+    let mut encoder = crate::voice::capture::Encoder::new()?;
+    // held for the life of the share: dropping it would tell the clock to stop
+    let (_stop, stop_rx) = tokio::sync::watch::channel(false);
+    let source = move || {
+        let frame = crate::voice::capture::grab(0, WIDTH)?;
+        encoder.encode(&frame)
+    };
+    crate::voice::share::run(sender, source, FPS, stop_rx).await
+}
+
 /// the backend, before it is split into a handle and an event stream
 /// what a joined call does with itself. with the audio feature it opens the
 /// microphone and sends sound; without it the call simply stays up, which keeps the
@@ -631,6 +669,10 @@ async fn run_loop(
     // the task that owns a joined call, so leaving can stop it instead of leaving a
     // socket and a microphone running behind an idle screen
     let mut voice_task: Option<tokio::task::JoinHandle<()>> = None;
+    // a screen share is its own connection, its own ticket and its own task
+    let mut share_ticket = crate::voice::stream::StreamTicket::default();
+    let mut share_task: Option<tokio::task::JoinHandle<()>> = None;
+    let mut share_wanted = false;
     // the map of who is in the call, kept here too so a key press can reach it while
     // the call is up
     let mut callers_now: Option<crate::voice::CallersHandle> = None;
@@ -749,6 +791,45 @@ async fn run_loop(
                                     .unwrap_or_default()
                                     .to_owned();
                             }
+                        }
+                        // a share names itself with the stream key, so both answers are
+                        // taken only when the key ends with our own id
+                        if name == "STREAM_CREATE"
+                            && let Some((key, server)) = crate::voice::stream::from_create(&body)
+                            && me.as_deref().map(|me| key.ends_with(&format!(":{me}"))).unwrap_or(false)
+                        {
+                            share_ticket.key = key;
+                            share_ticket.server_id = server;
+                            share_ticket.session_id = ticket.session_id.clone();
+                        }
+                        if name == "STREAM_SERVER_UPDATE"
+                            && let Some((key, endpoint, token)) =
+                                crate::voice::stream::from_server_update(&body)
+                            && (share_ticket.key.is_empty() || key == share_ticket.key)
+                        {
+                            share_ticket.key = key;
+                            share_ticket.endpoint = endpoint;
+                            share_ticket.token = token;
+                            if share_ticket.session_id.is_empty() {
+                                share_ticket.session_id = ticket.session_id.clone();
+                            }
+                        }
+                        #[cfg(feature = "video")]
+                        if share_wanted && share_task.is_none() && share_ticket.complete() {
+                            let share = share_ticket.clone();
+                            let user_id = me.clone().unwrap_or_default();
+                            let report = events.clone();
+                            share_task = Some(tokio::spawn(async move {
+                                if let Err(error) = share_screen(share, user_id).await {
+                                    let _ = report
+                                        .send(ClientEvent::Voice {
+                                            state: crate::voice::VoiceState::Closed(
+                                                error.message().to_owned(),
+                                            ),
+                                        })
+                                        .await;
+                                }
+                            }));
                         }
                         if ticket.complete() && !voice_open {
                             voice_open = true;
@@ -870,6 +951,63 @@ async fn run_loop(
                         crate::voice::VoiceState::Idle
                     };
                     let _ = events.send(ClientEvent::Voice { state }).await;
+                    continue;
+                }
+                if let Command::ShareScreen { on } = &command {
+                    // sharing is three gateway frames: the state that says this client
+                    // sends video, the create that asks for a stream server, and the
+                    // delete that stops it. the answers come back as dispatches below.
+                    let me_now = cache.read(|cache| cache.me().map(|user| user.id.to_string()));
+                    #[cfg(feature = "video")]
+                    {
+                        let guild = ticket.guild_id.clone();
+                        let channel = ticket.channel_id.clone();
+                        if guild.is_empty() || channel.is_empty() {
+                            let _ = events
+                                .send(ClientEvent::Voice {
+                                    state: crate::voice::VoiceState::Closed(
+                                        "screen share needs a call: join a voice channel first"
+                                            .to_owned(),
+                                    ),
+                                })
+                                .await;
+                            continue;
+                        }
+                        if *on {
+                            if share_task.is_some() {
+                                continue;
+                            }
+                            // a new share starts from nothing, so an old server and an
+                            // old token can never be used for a new stream
+                            share_ticket = crate::voice::stream::StreamTicket::default();
+                            share_wanted = true;
+                            let _ = outbound.send(crate::voice::voice_state_video(&guild, &channel, true));
+                            let _ = outbound.send(crate::voice::stream_create(&guild, &channel));
+                        } else {
+                            share_wanted = false;
+                            if let Some(task) = share_task.take() {
+                                task.abort();
+                            }
+                            let user_id = me_now.clone().unwrap_or_default();
+                            let _ = outbound.send(crate::voice::stream_delete(
+                                &guild, &channel, &user_id,
+                            ));
+                            let _ = outbound.send(crate::voice::voice_state_video(&guild, &channel, false));
+                            share_ticket = crate::voice::stream::StreamTicket::default();
+                        }
+                    }
+                    #[cfg(not(feature = "video"))]
+                    {
+                        let _ = (on, &me_now);
+                        let _ = events
+                            .send(ClientEvent::Voice {
+                                state: crate::voice::VoiceState::Closed(
+                                    "this build cannot share a screen: it was built without the video feature"
+                                        .to_owned(),
+                                ),
+                            })
+                            .await;
+                    }
                     continue;
                 }
                 if let Command::RunCommand { nonce, channel_id, guild_id, name, args } = &command {
@@ -1355,6 +1493,7 @@ async fn handle_command(
             }
         }
         Command::JoinVoice { .. } => {}
+        Command::ShareScreen { .. } => {}
         // both are handled above, because they touch the call's map rather than the rest
         Command::MutePerson { .. } | Command::PersonVolume { .. } => {}
         Command::FetchCommands { .. } | Command::RunCommand { .. } => {}

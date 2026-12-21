@@ -19,7 +19,9 @@ pub mod audio;
 pub mod capture;
 #[cfg(feature = "video")]
 pub mod share;
-#[cfg(feature = "video")]
+/// the second connection a screen share runs on. the message shapes and the handshake
+/// need nothing native, so they build everywhere; sending a picture is what needs the
+/// video feature.
 pub mod stream;
 /// the shared encryption group of a call, or nothing in a build without dave
 #[cfg(feature = "dave")]

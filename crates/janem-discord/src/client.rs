@@ -557,6 +557,10 @@ async fn run_loop(
     // into the interaction discord wants without asking for the list again
     let mut offered: std::collections::HashMap<ChannelId, Vec<crate::model::AppCommand>> =
         std::collections::HashMap::new();
+    // the two halves of a voice ticket arrive as separate dispatches, and the socket
+    // opens once both are here
+    let mut ticket = crate::voice::VoiceTicket::default();
+    let mut voice_open = false;
     loop {
         tokio::select! {
             _ = shutdown.changed() => {
@@ -598,29 +602,78 @@ async fn run_loop(
                         return;
                     }
                     GatewaySignal::Dispatch { name, body, .. } => {
-                        // the two voice dispatches are the join's answer: a session id
-                        // and then a server with a token
+                        // the two voice dispatches are the join's answer: a session
+                        // id and then a server with a token. both are kept, and the
+                        // socket opens once there is enough to open it with.
                         let me = cache.read(|cache| cache.me().map(|user| user.id.to_string()));
-                        if name == "VOICE_STATE_UPDATE"
-                            && let Some(session) = crate::voice::session_from_state(&body)
-                            && me == body.get("user_id").and_then(|id| id.as_str()).map(str::to_owned)
-                        {
-                            let _ = events
-                                .send(ClientEvent::Voice {
-                                    state: crate::voice::VoiceState::Connecting,
-                                })
-                                .await;
-                            let _ = session;
+                        if name == "VOICE_STATE_UPDATE" {
+                            let mine = body.get("user_id").and_then(|id| id.as_str()).map(str::to_owned);
+                            if mine == me {
+                                match crate::voice::session_from_state(&body) {
+                                    Some(session) => {
+                                        ticket.session_id = session;
+                                        ticket.guild_id = body
+                                            .get("guild_id")
+                                            .and_then(|id| id.as_str())
+                                            .unwrap_or_default()
+                                            .to_owned();
+                                        ticket.channel_id = body
+                                            .get("channel_id")
+                                            .and_then(|id| id.as_str())
+                                            .unwrap_or_default()
+                                            .to_owned();
+                                    }
+                                    // a state update with no channel is us leaving
+                                    None => {
+                                        ticket = crate::voice::VoiceTicket::default();
+                                        voice_open = false;
+                                        let _ = events
+                                            .send(ClientEvent::Voice {
+                                                state: crate::voice::VoiceState::Idle,
+                                            })
+                                            .await;
+                                    }
+                                }
+                            }
                         }
                         if name == "VOICE_SERVER_UPDATE"
                             && let Some((endpoint, token)) = crate::voice::server_from_update(&body)
                         {
-                            let _ = (endpoint, token);
-                            let _ = events
-                                .send(ClientEvent::Voice {
-                                    state: crate::voice::VoiceState::Handshaking,
-                                })
-                                .await;
+                            ticket.endpoint = endpoint;
+                            ticket.token = token;
+                            if ticket.guild_id.is_empty() {
+                                ticket.guild_id = body
+                                    .get("guild_id")
+                                    .and_then(|id| id.as_str())
+                                    .unwrap_or_default()
+                                    .to_owned();
+                            }
+                        }
+                        if ticket.complete() && !voice_open {
+                            voice_open = true;
+                            let ticket = ticket.clone();
+                            let user_id = me.clone().unwrap_or_default();
+                            let speaking = events.clone();
+                            let report = events.clone();
+                            tokio::spawn(async move {
+                                let (tx, mut rx) = mpsc::channel(8);
+                                let forward = async move {
+                                    while let Some(state) = rx.recv().await {
+                                        let _ = speaking.send(ClientEvent::Voice { state }).await;
+                                    }
+                                };
+                                let work = crate::voice::connect(&ticket, &user_id, tx);
+                                let (result, ()) = tokio::join!(work, forward);
+                                if let Err(error) = result {
+                                    let _ = report
+                                        .send(ClientEvent::Voice {
+                                            state: crate::voice::VoiceState::Closed(
+                                                error.message().to_owned(),
+                                            ),
+                                        })
+                                        .await;
+                                }
+                            });
                         }
                         if name == "MESSAGE_CREATE"
                             && let Some(store) = &store
@@ -672,6 +725,10 @@ async fn run_loop(
                     let state = if channel_id.is_some() {
                         crate::voice::VoiceState::Requesting
                     } else {
+                        // leaving throws the ticket away, so the next join starts from
+                        // nothing instead of an old server and an old token
+                        ticket = crate::voice::VoiceTicket::default();
+                        voice_open = false;
                         crate::voice::VoiceState::Idle
                     };
                     let _ = events.send(ClientEvent::Voice { state }).await;

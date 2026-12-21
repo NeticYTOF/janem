@@ -237,6 +237,181 @@ pub fn hello_interval(body: &Value) -> Option<u64> {
     body.get("d")?.get("heartbeat_interval")?.as_u64()
 }
 
+
+/// the packet that asks the voice server what address it sees us coming from
+///
+/// voice is udp, and the server will not accept sound until it knows which address
+/// and port to send to. this is the question: a fixed header, our ssrc, and a blank
+/// space the answer fills in. 74 bytes, exactly.
+pub fn ip_discovery_packet(ssrc: u32) -> [u8; 74] {
+    let mut packet = [0u8; 74];
+    packet[0..2].copy_from_slice(&0x0001u16.to_be_bytes());
+    packet[2..4].copy_from_slice(&70u16.to_be_bytes());
+    packet[4..8].copy_from_slice(&ssrc.to_be_bytes());
+    packet
+}
+
+/// read the answer: the address the server sees, and the port it will send to
+pub fn parse_ip_discovery(response: &[u8]) -> Option<(String, u16)> {
+    if response.len() < 74 {
+        return None;
+    }
+    let address = &response[8..72];
+    let end = address.iter().position(|byte| *byte == 0).unwrap_or(address.len());
+    let address = std::str::from_utf8(&address[..end]).ok()?.to_owned();
+    let port = u16::from_be_bytes([response[72], response[73]]);
+    if address.is_empty() || port == 0 {
+        return None;
+    }
+    Some((address, port))
+}
+
+/// open the voice socket, handshake, and come back with a session
+///
+/// the whole control plane in one place: hello, identify, the udp question, the
+/// protocol selection, and the description that carries the key. what comes back is
+/// everything audio would need, and nothing here plays or captures sound.
+pub async fn connect(
+    ticket: &VoiceTicket,
+    user_id: &str,
+    signals: tokio::sync::mpsc::Sender<VoiceState>,
+) -> Result<Session, crate::error::Error> {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+
+    let _ = signals.send(VoiceState::Connecting).await;
+    let (ws, _) = tokio_tungstenite::connect_async(ticket.url())
+        .await
+        .map_err(|e| crate::error::Error::Network(format!("voice connect: {e}")))?;
+    let (mut write, mut read) = ws.split();
+
+    // hello first, so the interval is known before anything else is sent
+    let interval = loop {
+        let frame = read
+            .next()
+            .await
+            .ok_or_else(|| crate::error::Error::Protocol("voice closed before hello".into()))?
+            .map_err(|e| crate::error::Error::Network(e.to_string()))?;
+        let Message::Text(text) = frame else { continue };
+        let body: Value = serde_json::from_str(text.as_str())
+            .map_err(|e| crate::error::Error::Protocol(format!("voice frame: {e}")))?;
+        if let Some(interval) = hello_interval(&body) {
+            break interval;
+        }
+    };
+
+    let _ = signals.send(VoiceState::Handshaking).await;
+    write
+        .send(Message::Text(
+            identify(
+                ticket.guild_id.as_str(),
+                user_id,
+                ticket.session_id.as_str(),
+                ticket.token.as_str(),
+            )
+            .to_string()
+            .into(),
+        ))
+        .await
+        .map_err(|e| crate::error::Error::Network(e.to_string()))?;
+
+    // ready carries the ssrc and the udp port to ask
+    let ready = loop {
+        let frame = read
+            .next()
+            .await
+            .ok_or_else(|| crate::error::Error::Protocol("voice closed before ready".into()))?
+            .map_err(|e| crate::error::Error::Network(e.to_string()))?;
+        let Message::Text(text) = frame else { continue };
+        let body: Value = serde_json::from_str(text.as_str())
+            .map_err(|e| crate::error::Error::Protocol(format!("voice frame: {e}")))?;
+        if body.get("op").and_then(Value::as_u64) == Some(op::READY as u64)
+            && let Some(ready) = ready_from(&body)
+        {
+            break ready;
+        }
+    };
+
+    // the udp question: what address does the server see us on
+    let socket = tokio::net::UdpSocket::bind("0.0.0.0:0")
+        .await
+        .map_err(|e| crate::error::Error::Network(format!("voice udp: {e}")))?;
+    let target = format!("{}:{}", ready.address, ready.port);
+    socket
+        .send_to(&ip_discovery_packet(ready.ssrc), &target)
+        .await
+        .map_err(|e| crate::error::Error::Network(format!("voice udp send: {e}")))?;
+    let mut buffer = [0u8; 74];
+    let (length, _) =
+        tokio::time::timeout(std::time::Duration::from_secs(5), socket.recv_from(&mut buffer))
+            .await
+            .map_err(|_| crate::error::Error::Network("voice udp: no answer from the server".into()))?
+            .map_err(|e| crate::error::Error::Network(format!("voice udp recv: {e}")))?;
+    let (address, port) = parse_ip_discovery(&buffer[..length]).ok_or_else(|| {
+        crate::error::Error::Protocol("voice udp: the answer was not an address".into())
+    })?;
+
+    write
+        .send(Message::Text(select_protocol(&address, port).to_string().into()))
+        .await
+        .map_err(|e| crate::error::Error::Network(e.to_string()))?;
+
+    // and the key
+    let session = loop {
+        let frame = read
+            .next()
+            .await
+            .ok_or_else(|| crate::error::Error::Protocol("voice closed before the key".into()))?
+            .map_err(|e| crate::error::Error::Network(e.to_string()))?;
+        let Message::Text(text) = frame else { continue };
+        let body: Value = serde_json::from_str(text.as_str())
+            .map_err(|e| crate::error::Error::Protocol(format!("voice frame: {e}")))?;
+        if body.get("op").and_then(Value::as_u64) == Some(op::SESSION_DESCRIPTION as u64)
+            && let Some(session) = session_from(&body)
+        {
+            break session;
+        }
+    };
+
+    let _ = signals
+        .send(VoiceState::Ready { ssrc: ready.ssrc, mode: session.mode.clone() })
+        .await;
+    // the interval is what audio will use to keep the socket alive; it is known now
+    let _ = interval;
+    Ok(session)
+}
+
+#[cfg(test)]
+mod socket_tests {
+    use super::*;
+
+    #[test]
+    fn the_ip_question_is_seventy_four_bytes_with_our_ssrc_in_it() {
+        let packet = ip_discovery_packet(1234);
+        assert_eq!(packet.len(), 74);
+        assert_eq!(&packet[0..2], &[0, 1]);
+        assert_eq!(&packet[2..4], &[0, 70]);
+        assert_eq!(&packet[4..8], &1234u32.to_be_bytes());
+        assert!(packet[8..].iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
+    fn the_answer_is_read_back_as_an_address_and_a_port() {
+        let mut response = [0u8; 74];
+        response[0..2].copy_from_slice(&[0, 2]);
+        let address = b"203.0.113.5";
+        response[8..8 + address.len()].copy_from_slice(address);
+        response[72..74].copy_from_slice(&50000u16.to_be_bytes());
+        assert_eq!(parse_ip_discovery(&response), Some(("203.0.113.5".to_owned(), 50000)));
+    }
+
+    #[test]
+    fn a_short_or_empty_answer_is_not_an_address() {
+        assert!(parse_ip_discovery(&[0u8; 10]).is_none());
+        assert!(parse_ip_discovery(&[0u8; 74]).is_none());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

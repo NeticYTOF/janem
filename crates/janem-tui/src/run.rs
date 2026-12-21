@@ -180,8 +180,11 @@ impl Live {
                         janem_discord::VoiceState::Ready { .. } => "voice: connected".to_owned(),
                         janem_discord::VoiceState::Closed(reason) => format!("voice: {reason}"),
                     };
-                    if matches!(state, janem_discord::VoiceState::Closed(_)) {
-                        app.voice = None;
+                    if let janem_discord::VoiceState::Closed(reason) = &state {
+                        // the call is gone from this side too, and the status line only
+                        // says anything about a call while there is one, so the reason
+                        // goes to the notice or it is never read
+                        app.voice_closed(reason);
                     }
                 }
                 janem_discord::ClientEvent::ForumPosts {

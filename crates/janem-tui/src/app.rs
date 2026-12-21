@@ -1417,6 +1417,18 @@ impl App {
         row.mentions = mentions;
     }
 
+    /// a call that ended, whether it never started or it dropped, with the reason on
+    /// the notice line where it survives the call it was about
+    pub fn voice_closed(&mut self, reason: &str) {
+        self.voice = None;
+        self.sharing = false;
+        self.camera = false;
+        self.voice_members.clear();
+        self.voice_index = 0;
+        self.voice_state = format!("voice: {reason}");
+        self.notice = Some(format!("voice: {reason}"));
+    }
+
     /// turn the room filter on or off, remember it, and say what it is now
     ///
     /// the microphone is where it happens, so the caller sends this to the backend as
@@ -2118,6 +2130,27 @@ pub fn mock_snapshot() -> Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_call_that_ends_says_why_on_the_notice_line() {
+        let mut app = App::new(Theme::default());
+        app.snapshot = mock_snapshot();
+        app.voice = Some("c6".to_owned());
+        app.sharing = true;
+        app.camera = true;
+        app.voice_members =
+            vec![VoiceRow::new("1".into(), "aarav".into(), false, false)];
+        app.voice_closed("the voice socket closed: 4006 session no longer valid");
+
+        // nothing is left pretending the call is still up
+        assert!(app.voice.is_none());
+        assert!(!app.sharing);
+        assert!(!app.camera);
+        assert!(app.voice_members.is_empty());
+        // and the reason is on the line that stays on screen after the call is gone
+        let notice = app.notice.clone().unwrap_or_default();
+        assert!(notice.contains("session no longer valid"), "the notice was {notice:?}");
+    }
 
     #[test]
     fn a_message_with_a_picture_offers_to_try_it_again() {

@@ -261,6 +261,12 @@ interface when that set changes; a person talking gets a filled dot in an accent
 a quiet one a hollow dot. nothing in that path touches the sound itself, and a call with
 the speakers off still shows who is talking.
 
+screen share has its first unknown cleared. discord wants vp8 or h264 for video, and the
+h264 encoder that ships as a rust crate builds its own c++ source on this machine in
+about thirty seconds, behind a `video` feature that nothing uses yet. that was the piece
+most likely to be a wall, and it is not one. the rest of screen share is a capture path,
+a frame clock and a decoder, and none of it is started.
+
 what is still not proven: none of this has been in a real call yet. every piece is
 tested against the wire shapes and the library, but a call with another person in it
 is the only thing that can prove the exchange finishes and sound comes back. the next

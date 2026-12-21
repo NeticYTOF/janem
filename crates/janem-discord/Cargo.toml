@@ -13,6 +13,8 @@ login = ["dep:wry", "dep:tao"]
 # the microphone, the codec and the sender. off by default so a build without
 # native code still works and still says what is missing
 audio = ["dep:cpal", "dep:audiopus"]
+# screen share: the h264 encoder discord accepts, built from source
+video = ["dep:openh264"]
 # discord's end to end encryption for calls. pure rust, no native code.
 dave = ["dep:davey"]
 
@@ -22,6 +24,7 @@ audiopus = { version = "0.2", optional = true, default-features = false, feature
 base64.workspace = true
 cpal = { version = "0.15", optional = true }
 davey = { version = "0.2", optional = true }
+openh264 = { version = "0.9", optional = true }
 chrono.workspace = true
 crypto_secretbox = "0.1"
 dirs.workspace = true

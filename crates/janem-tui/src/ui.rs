@@ -483,9 +483,13 @@ fn draw_post_grid(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
                 .get(&post.id)
                 .map(|preview| preview.text.clone())
                 .unwrap_or_default();
+            // a tag row is worth keeping, so the words stop one row short of the
+            // bottom when the post has tags: the tag is how a post is found again
+            let keep_for_tags = if post.tags.is_empty() { 0 } else { 1 };
+            let room = inside.height.saturating_sub(keep_for_tags);
             if !said.trim().is_empty() {
                 for line in wrap(&said, inside.width as usize) {
-                    if (text.len() as u16) >= inside.height {
+                    if (text.len() as u16) >= room {
                         break;
                     }
                     text.push(Line::from(Span::styled(line, theme.dim(Token::Muted))));
@@ -2203,6 +2207,22 @@ mod tests {
         );
         let frame = crate::dump_frame(&app, 100, 30);
         assert!(frame.contains("keychron"), "a text post shows its words:\n{frame}");
+
+        // a long post fills the tile but not the tag row: the tag is how the post is
+        // found again, so it keeps its row
+        app.snapshot.posts[1].tags = vec!["help".to_owned()];
+        app.post_previews.insert(
+            post,
+            crate::app::PostPreview {
+                message: "m9".to_owned(),
+                url: None,
+                path: None,
+                filename: None,
+                text: "i have a keychron k2 and it is fine ".repeat(40),
+            },
+        );
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("help"), "the tag row was eaten by the text:\n{frame}");
     }
 
     #[test]

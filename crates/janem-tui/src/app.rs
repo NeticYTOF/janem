@@ -1133,6 +1133,10 @@ pub struct App {
     pub voice: Option<String>,
     /// where the voice connection is, in words, for the status line
     pub voice_state: String,
+    /// when the notice on screen was first said, so it can go after a few seconds
+    pub notice_since: std::time::Instant,
+    /// the notice that clock belongs to
+    pub notice_last: Option<String>,
     /// everyone sitting in the voice channel joined, in the order the server said
     pub voice_members: Vec<VoiceRow>,
     /// which of them the keys act on
@@ -1232,6 +1236,8 @@ impl App {
             posting: None,
             voice: None,
             voice_state: String::new(),
+            notice_since: std::time::Instant::now(),
+            notice_last: None,
     voice_members: Vec::new(),
     voice_index: 0,
     sharing: false,
@@ -1415,6 +1421,27 @@ impl App {
         }
         row.unread = unread;
         row.mentions = mentions;
+    }
+
+    /// a notice is a sentence about something that just happened, so it gets a few
+    /// seconds and then goes. a sentence that stays forever stops being read, and the
+    /// status line is where the things that matter are supposed to be
+    pub fn age_notices(&mut self) {
+        const LIFE: std::time::Duration = std::time::Duration::from_secs(9);
+        match self.notice.clone() {
+            None => self.notice_last = None,
+            Some(text) => {
+                if self.notice_last.as_deref() != Some(text.as_str()) {
+                    // a new sentence starts its own clock, so a quick second notice is
+                    // not cut short by the one before it
+                    self.notice_last = Some(text);
+                    self.notice_since = std::time::Instant::now();
+                } else if self.notice_since.elapsed() >= LIFE {
+                    self.notice = None;
+                    self.notice_last = None;
+                }
+            }
+        }
     }
 
     /// a call that ended, whether it never started or it dropped, with the reason on
@@ -2130,6 +2157,27 @@ pub fn mock_snapshot() -> Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_notice_goes_after_a_few_seconds_and_a_new_one_starts_its_own_clock() {
+        let mut app = App::new(Theme::default());
+        app.notice = Some("copied the text".to_owned());
+        app.age_notices();
+        assert_eq!(app.notice.as_deref(), Some("copied the text"), "it went at once");
+
+        // nine seconds later it is gone
+        app.notice_since = std::time::Instant::now() - std::time::Duration::from_secs(10);
+        app.age_notices();
+        assert!(app.notice.is_none(), "a notice outlived its nine seconds");
+
+        // and a second notice does not inherit the first one's age
+        app.notice = Some("copied the message id".to_owned());
+        app.age_notices();
+        app.notice_since = std::time::Instant::now() - std::time::Duration::from_secs(5);
+        app.notice = Some("pinned".to_owned());
+        app.age_notices();
+        assert_eq!(app.notice.as_deref(), Some("pinned"), "the new notice was cut short");
+    }
 
     #[test]
     fn a_call_that_ends_says_why_on_the_notice_line() {

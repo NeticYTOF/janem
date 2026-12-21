@@ -2689,6 +2689,9 @@ pub fn run(
         if let Some(live) = live.as_deref_mut() {
             live.pump(app);
         }
+        // a notice is about something that just happened, so it is aged before the
+        // frame that would otherwise show it for the rest of the session
+        app.age_notices();
         terminal.draw(|frame| crate::ui::draw(frame, app))?;
         // a popup is written between frames, so it can never tear one
         crate::notify::send(&app.take_notes());

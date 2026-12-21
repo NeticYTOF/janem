@@ -894,6 +894,13 @@ fn action_items(app: &App) -> Vec<OverlayItem> {
         ));
         items.push(item("save the picture".to_owned(), None, Some("to your downloads")));
     }
+    // a file that is not a picture is fetched first, then copied where a person looks
+    if app
+        .selected_message()
+        .is_some_and(|row| !row.attachment_urls.is_empty())
+    {
+        items.push(item("save the file".to_owned(), None, Some("to your downloads")));
+    }
     if let Some((_, author)) = app.selected_message().and_then(|row| row.reply_to.clone()) {
         items.insert(0, item(format!("go to {author}'s message"), Some("enter"), Some("message")));
     }
@@ -1136,6 +1143,9 @@ pub struct App {
     pub voice: Option<String>,
     /// where the voice connection is, in words, for the status line
     pub voice_state: String,
+    /// the file a save asked for, by message id and file name, so the download that
+    /// answers it is copied where a person looks instead of drawn as a picture
+    pub saving: Option<(String, String)>,
     /// when the notice on screen was first said, so it can go after a few seconds
     pub notice_since: std::time::Instant,
     /// the notice that clock belongs to
@@ -1241,6 +1251,7 @@ impl App {
             voice_state: String::new(),
             notice_since: std::time::Instant::now(),
             notice_last: None,
+            saving: None,
     voice_members: Vec::new(),
     voice_index: 0,
     sharing: false,

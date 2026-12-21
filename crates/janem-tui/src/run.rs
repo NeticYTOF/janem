@@ -320,20 +320,28 @@ impl Live {
                     self.dirty = true;
                 }
                 janem_discord::ClientEvent::AttachmentReady { message_id, path } => {
-                    // a picture fetched for a post's tile lands in the same place as
-                    // one fetched for a message, and the tile reads it from there
                     let id = message_id.to_string();
-                    for preview in app.post_previews.values_mut() {
-                        if preview.message == id {
-                            preview.path = Some(path.clone());
+                    // a file asked for by a save is copied where a person looks rather
+                    // than drawn: it is a log or a zip, not a picture
+                    if app.saving.as_ref().is_some_and(|(wanted, _)| *wanted == id) {
+                        let (_, name) = app.saving.take().unwrap_or_default();
+                        app.notice = Some(save_downloaded(&path, &name));
+                    } else {
+                        // a picture fetched for a post's tile lands in the same place as
+                        // one fetched for a message, and the tile reads it from there
+                        for preview in app.post_previews.values_mut() {
+                            if preview.message == id {
+                                preview.path = Some(path.clone());
+                            }
                         }
+                        // pictures arrive one at a time and are asked for in the order
+                        // they were posted, so appending keeps a four picture post in
+                        // order
+                        self.media
+                            .entry(message_id.to_string())
+                            .or_default()
+                            .push(path);
                     }
-                    // pictures arrive one at a time and are asked for in the order they
-                    // were posted, so appending keeps a four picture post in order
-                    self.media
-                        .entry(message_id.to_string())
-                        .or_default()
-                        .push(path);
                     self.dirty = true;
                 }
                 janem_discord::ClientEvent::AttachmentFailed { message_id, reason } => {
@@ -2479,6 +2487,7 @@ fn pick_message_action(app: &mut App, picked: Option<&crate::app::OverlayItem>) 
         }
         "copy link" => copy_and_say(app, message_link(app), "a link to the message"),
         "save the picture" => save_picture(app),
+        "save the file" => save_file(app),
         "try the picture again" => {
             // a picture that did not draw is usually a download that had not finished,
             // so this forgets what was known about it and the next frame reads the file
@@ -2512,6 +2521,39 @@ fn pick_message_action(app: &mut App, picked: Option<&crate::app::OverlayItem>) 
             app.notice = Some(format!("{other} is not wired to discord yet"));
             Action::None
         }
+    }
+}
+
+/// ask for a file on the selected message, so it can be copied into downloads when it
+/// lands. a file that is not a picture has no local copy until something asks for one
+fn save_file(app: &mut App) -> Action {
+    let Some(message) = app.selected_message() else {
+        app.notice = Some("there is no message under the cursor".to_owned());
+        return Action::None;
+    };
+    let Some(url) = message.attachment_urls.first().cloned() else {
+        app.notice = Some("that message has no file on it".to_owned());
+        return Action::None;
+    };
+    // the name comes from the url itself, which is where discord puts the file name
+    let name = url
+        .rsplit('/')
+        .next()
+        .filter(|name| !name.is_empty())
+        .unwrap_or("attachment")
+        .to_owned();
+    let id = message.id.clone();
+    app.notice = Some(format!("fetching {name}"));
+    app.saving = Some((id.clone(), name.clone()));
+    Action::FetchAttachment { message_id: id, url, filename: name }
+}
+
+/// copy a file that has just landed where a person looks for it, and say where it went
+fn save_downloaded(path: &str, name: &str) -> String {
+    let folder = App::save_folder();
+    match std::fs::copy(path, folder.join(name)) {
+        Ok(_) => format!("saved {name} to {}", folder.display()),
+        Err(error) => format!("{name} came down but could not be copied: {error}"),
     }
 }
 
@@ -5542,6 +5584,41 @@ mod tests {
         app.thread_open = Some(("900000000000000001".into(), "thread".into()));
         assert_eq!(handle_key(&mut app, key(KeyCode::Esc)), Action::None);
         assert!(app.thread_open.is_none());
+    }
+
+    #[test]
+    fn a_file_on_a_message_can_be_saved_to_downloads() {
+        let mut app = main_app();
+        let index = app
+            .snapshot
+            .messages
+            .iter()
+            .position(|row| !row.attachment_urls.is_empty())
+            .expect("the mock has a message with an attachment");
+        app.message_index = index;
+        let url = app.snapshot.messages[index].attachment_urls[0].clone();
+        let name = url.rsplit('/').next().unwrap_or_default().to_owned();
+        let id = app.snapshot.messages[index].id.clone();
+        match save_file(&mut app) {
+            Action::FetchAttachment { message_id, url: asked, filename } => {
+                assert_eq!(message_id, id);
+                assert_eq!(asked, url);
+                assert_eq!(filename, name);
+            }
+            other => panic!("expected a fetch, got {other:?}"),
+        }
+        // the fetch is remembered, so the file that lands is copied rather than drawn
+        assert_eq!(app.saving, Some((id, name)));
+
+        // a message with no file says so instead of asking for nothing
+        app.saving = None;
+        app.snapshot.messages[index].attachment_urls.clear();
+        assert_eq!(save_file(&mut app), Action::None);
+        assert!(app
+            .notice
+            .as_deref()
+            .unwrap_or_default()
+            .contains("no file on it"));
     }
 
     #[test]

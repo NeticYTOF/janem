@@ -146,8 +146,9 @@ pub struct MessageRow {
     pub failed: bool,
     /// reaction summary, like `catjam 3`
     pub reactions: Vec<String>,
-    /// an attachment summary line, when there is one
-    pub attachment: Option<String>,
+    /// every file the message carries, each as a name and a size, in the order they
+    /// were sent
+    pub attachments: Vec<String>,
     /// a poll's answers, by id, so a number key can vote for one
     pub poll_answers: Vec<(u32, String)>,
     /// lines an embed, a sticker or a poll adds under the body
@@ -1932,7 +1933,7 @@ pub fn mock_snapshot() -> Snapshot {
             failed: false,
             reactions: vec!["ok 2".into()],
             extras: Vec::new(),
-            attachment: None,
+            attachments: Vec::new(),
             medias: Vec::new(),
             attachment_urls: Vec::new(),
             attachment_is_image: false,
@@ -1954,7 +1955,7 @@ pub fn mock_snapshot() -> Snapshot {
             failed: false,
             reactions: vec![],
             extras: Vec::new(),
-            attachment: None,
+            attachments: Vec::new(),
             medias: Vec::new(),
             attachment_urls: Vec::new(),
             attachment_is_image: false,
@@ -1983,7 +1984,7 @@ pub fn mock_snapshot() -> Snapshot {
                 "  1. ship it  4  \u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2591}\u{2591}  80%".into(),
                 "  2. later  1  \u{2588}\u{2588}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}  20%".into(),
             ],
-            attachment: Some("cron.log".into()),
+            attachments: vec!["cron.log (1.2 KB)".into()],
             medias: vec!["mock/sample.png".into()],
             attachment_urls: vec!["https://cdn.discordapp.com/mock/sample.png".into()],
             attachment_is_image: true,
@@ -2005,7 +2006,7 @@ pub fn mock_snapshot() -> Snapshot {
             failed: false,
             reactions: vec![],
             extras: Vec::new(),
-            attachment: None,
+            attachments: Vec::new(),
             medias: Vec::new(),
             attachment_urls: Vec::new(),
             attachment_is_image: false,

@@ -281,14 +281,16 @@ fn message_row(message: &Message, me: Option<UserId>) -> MessageRow {
             })
             .unwrap_or_default(),
         extras: extras(message),
-        // the name and the size, because a file's size is the thing a person wants
-        // before deciding whether to download it
-        attachment: message.attachments.first().map(|attachment| {
-            match human_size(attachment.size) {
+        // every file, each with its size, because a file's size is the thing a person
+        // wants before deciding whether to download it
+        attachments: message
+            .attachments
+            .iter()
+            .map(|attachment| match human_size(attachment.size) {
                 Some(size) => format!("{} ({size})", attachment.filename),
                 None => attachment.filename.clone(),
-            }
-        }),
+            })
+            .collect(),
         // filled once the attachments have been fetched and cached locally
         medias: Vec::new(),
         // a sticker is drawn the same way an image attachment is: the png comes off

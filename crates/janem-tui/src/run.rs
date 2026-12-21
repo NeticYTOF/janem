@@ -1976,7 +1976,14 @@ fn wanted_attachment(app: &mut App) -> Action {
             continue;
         };
         let message_id = message.id.clone();
-        let filename = message.attachment.clone().unwrap_or_else(|| "attachment".to_owned());
+        // the name to save it under comes from the url itself, because the line drawn on
+        // screen carries a size now and a size is not a file name
+        let filename = url
+            .rsplit('/')
+            .next()
+            .filter(|name| !name.is_empty())
+            .unwrap_or("attachment")
+            .to_owned();
         let url = url.clone();
         app.requested_media.insert(format!("{message_id}:{at}"));
         return Action::FetchAttachment { message_id, url, filename };

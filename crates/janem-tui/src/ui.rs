@@ -963,7 +963,7 @@ fn message_lines<'a>(
             ]));
         }
     }
-    if let Some(attachment) = &message.attachment {
+    for attachment in &message.attachments {
         // a long file name wraps under its own icon rather than running off the edge
         for (index, line) in wrap(attachment, body_width.saturating_sub(2))
             .into_iter()
@@ -1851,6 +1851,20 @@ mod tests {
         on.camera = true;
         let frame = crate::dump_frame(&on, 100, 30);
         assert!(frame.contains("camera on"), "{frame}");
+    }
+
+    #[test]
+    fn every_file_on_a_message_is_named() {
+        let mut app = main_app();
+        app.snapshot.messages[1].attachments =
+            vec!["first.png (1.4 MB)".to_owned(), "second.zip (812 KB)".to_owned()];
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("first.png (1.4 MB)"), "{frame}");
+        assert!(frame.contains("second.zip (812 KB)"), "{frame}");
+        // one line each, in the order they were sent
+        let first = frame.lines().position(|line| line.contains("first.png")).expect("first");
+        let second = frame.lines().position(|line| line.contains("second.zip")).expect("second");
+        assert!(first < second, "{frame}");
     }
 
     #[test]

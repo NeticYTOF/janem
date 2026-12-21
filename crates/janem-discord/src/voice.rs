@@ -279,7 +279,7 @@ pub async fn connect(
     ticket: &VoiceTicket,
     user_id: &str,
     signals: tokio::sync::mpsc::Sender<VoiceState>,
-) -> Result<Session, crate::error::Error> {
+) -> Result<VoiceConnection, crate::error::Error> {
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message;
 
@@ -384,9 +384,53 @@ pub async fn connect(
     let _ = signals
         .send(VoiceState::Ready { ssrc: ready.ssrc, mode: session.mode.clone() })
         .await;
-    // the interval is what audio will use to keep the socket alive; it is known now
-    let _ = interval;
-    Ok(session)
+    // the socket, the address and the key stay with the caller now. this is the
+    // handle a sender needs, and dropping it would mean opening the whole handshake
+    // again just to send a frame.
+    Ok(VoiceConnection {
+        key: session.key.clone(),
+        session,
+        socket,
+        target,
+        ssrc: ready.ssrc,
+        sequencer: packet::Sequencer::new(),
+        heartbeat: std::time::Duration::from_millis(interval),
+    })
+}
+
+/// a call that is ready to carry sound: the socket the server answered on, the
+/// address to send to, the key the session description carried, the ssrc we speak
+/// as, and the counter that numbers the frames.
+pub struct VoiceConnection {
+    /// what the session description said, kept so the caller can see the mode and
+    /// whether discord wants end to end encryption
+    pub session: Session,
+    socket: tokio::net::UdpSocket,
+    target: String,
+    key: Vec<u8>,
+    pub ssrc: u32,
+    sequencer: packet::Sequencer,
+    /// how often the voice socket wants a heartbeat, from the hello
+    pub heartbeat: std::time::Duration,
+}
+
+impl VoiceConnection {
+    /// the address sound goes to, for a status line that can be believed
+    pub fn target(&self) -> &str {
+        &self.target
+    }
+
+    /// seal one opus frame and put it on the wire. the numbers are returned because
+    /// the speaking flag and any later retransmit work both need them.
+    pub async fn send_frame(&mut self, frame: &[u8]) -> Result<(u16, u32), crate::error::Error> {
+        let (sequence, timestamp) = self.sequencer.next(packet::FRAME_SAMPLES);
+        let bytes = packet::seal(&self.key, sequence, timestamp, self.ssrc, frame)?;
+        self.socket
+            .send_to(&bytes, &self.target)
+            .await
+            .map_err(|e| crate::error::Error::Network(format!("voice udp send: {e}")))?;
+        Ok((sequence, timestamp))
+    }
 }
 
 #[cfg(test)]
@@ -449,6 +493,47 @@ mod tests {
         assert_eq!(payload["d"]["session_id"], "abc");
         assert_eq!(payload["d"]["token"], "tok");
         assert_eq!(payload["d"]["video"], false);
+    }
+
+    #[tokio::test]
+    async fn a_frame_sent_over_the_socket_opens_back_to_the_same_sound() {
+        // a stand in for the voice server: a socket that only listens
+        let server = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let target = server.local_addr().unwrap().to_string();
+        let client = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+
+        let key: Vec<u8> = (0..32u8).collect();
+        let mut call = VoiceConnection {
+            session: Session { mode: packet::MODE.to_owned(), key: key.clone(), dave_version: 0 },
+            socket: client,
+            target,
+            key,
+            ssrc: 4242,
+            sequencer: packet::Sequencer::new(),
+            heartbeat: std::time::Duration::from_secs(30),
+        };
+
+        let frame = b"an opus frame would be here".to_vec();
+        let (sequence, timestamp) = call.send_frame(&frame).await.unwrap();
+        assert_eq!((sequence, timestamp), (0, 0));
+
+        let mut buffer = [0u8; 512];
+        let (length, _) = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            server.recv_from(&mut buffer),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let (got_sequence, got_timestamp, opened) =
+            packet::open(&call.key, &buffer[..length]).unwrap();
+        assert_eq!(got_sequence, 0);
+        assert_eq!(got_timestamp, 0);
+        assert_eq!(opened, frame);
+
+        // the second frame moves both numbers on by one frame's worth
+        let (sequence, timestamp) = call.send_frame(&frame).await.unwrap();
+        assert_eq!((sequence, timestamp), (1, packet::FRAME_SAMPLES));
     }
 
     #[test]

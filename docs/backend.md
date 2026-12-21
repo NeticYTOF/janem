@@ -152,7 +152,14 @@ resampled, because resampling in the client is a second project and a place for
 sound to drift. opus builds from source on the same toolchain in about twenty
 seconds, so the flag costs nothing but the dependency.
 
-what is still missing above this layer is the sender: taking a block, encoding it,
-sealing it with `packet::seal`, and putting it on the udp socket the handshake
-opened, on a timer, with the speaking flag turned on and off. that is the next
-commit, and it is why the handshake keeps the socket rather than dropping it.
+the handshake now hands back a `VoiceConnection` instead of a description: the udp
+socket the server answered on, the address sound goes to, the key, the ssrc and the
+sequencer, with `send_frame` taking one opus frame, sealing it and putting it on the
+wire. that is proven end to end in a test that binds a stand in server socket, sends
+a frame, receives it, and opens it back to the same bytes with the same numbers, and
+then checks the second frame moves both numbers on by one frame's worth.
+
+what is still missing is the loop that joins the two: drain the microphone channel,
+collect a block, encode it, send it every twenty milliseconds, and set the speaking
+flag while sound is flowing and clear it when it stops. after that, the receiving
+side: open incoming packets, decode them, and play them. neither is claimed yet.

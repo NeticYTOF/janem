@@ -2423,6 +2423,14 @@ fn pick_message_action(app: &mut App, picked: Option<&crate::app::OverlayItem>) 
             });
             Action::PinMessage { channel, message, pinned: !pinned }
         }
+        // copying is the one thing a chat client is used for every day, so it goes to
+        // the clipboard through the terminal rather than being a row that says it is not
+        // wired up yet
+        "copy text" => copy_and_say(app, app.selected_message().map(|row| row.body.clone()), "the text"),
+        "copy message id" => {
+            copy_and_say(app, app.selected_message().map(|row| row.id.clone()), "the message id")
+        }
+        "copy link" => copy_and_say(app, message_link(app), "a link to the message"),
         "open link" => open_selected(app),
         "edit" => edit_selected(app),
         "delete" => delete_selected(app),
@@ -2431,6 +2439,39 @@ fn pick_message_action(app: &mut App, picked: Option<&crate::app::OverlayItem>) 
             Action::None
         }
     }
+}
+
+/// put something on the clipboard and say what went there
+///
+/// the sentence names what was copied rather than saying "copied", because a clipboard
+/// is invisible and the only proof a person gets is the words
+fn copy_and_say(app: &mut App, text: Option<String>, what: &str) -> Action {
+    let Some(text) = text else {
+        app.notice = Some("there is no message under the cursor".to_owned());
+        return Action::None;
+    };
+    app.notice = Some(match crate::clipboard::copy(&text) {
+        Ok(()) => format!("copied {what}"),
+        Err(err) => format!("could not reach the clipboard: {err}"),
+    });
+    Action::None
+}
+
+/// a discord link to the message under the cursor
+///
+/// the shape is the one discord itself uses: server, channel, message, or @me for a
+/// direct message, which has no server
+fn message_link(app: &App) -> Option<String> {
+    let message = app.selected_message()?;
+    let channel = app.reading_channel()?;
+    let guild = app
+        .snapshot
+        .guilds
+        .get(app.guild_index)
+        .map(|guild| guild.id.clone())
+        .filter(|id| !id.is_empty())
+        .unwrap_or_else(|| "@me".to_owned());
+    Some(format!("https://discord.com/channels/{guild}/{channel}/{}", message.id))
 }
 
 /// what enter does in the channel switcher: goes to the channel the row names
@@ -3066,6 +3107,35 @@ mod tests {
         assert!(fresh.read_marks.is_empty());
         assert!(fresh.notice.is_none(), "a missing file should say nothing: {:?}", fresh.notice);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn copying_a_message_has_a_link_to_put_on_the_clipboard() {
+        let mut app = main_app();
+        app.channel_index = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| !row.is_category && !row.is_voice)
+            .expect("a text channel");
+        app.message_index = 1;
+        let link = message_link(&app).expect("a link");
+        assert!(link.starts_with("https://discord.com/channels/"), "{link}");
+        assert!(link.ends_with(&app.snapshot.messages[1].id), "{link}");
+        assert!(link.contains(&app.reading_channel().expect("a channel")), "{link}");
+
+        // and the row that copies it is in the list
+        app.open_overlay(OverlayKind::Actions);
+        let labels: Vec<String> = app
+            .overlay
+            .as_ref()
+            .expect("the actions")
+            .items
+            .iter()
+            .map(|item| item.label.clone())
+            .collect();
+        assert!(labels.contains(&"copy link".to_owned()), "{labels:?}");
+        assert!(labels.contains(&"copy text".to_owned()), "{labels:?}");
     }
 
     #[test]

@@ -875,6 +875,7 @@ fn action_items(app: &App) -> Vec<OverlayItem> {
         item("react".to_owned(), Some("r"), None),
         item("open thread".to_owned(), Some("t"), None),
         item("copy text".to_owned(), Some("y"), None),
+        item("copy link".to_owned(), None, None),
         item("edit".to_owned(), Some("e"), Some("yours only")),
         item("delete".to_owned(), Some("d d"), Some("yours only")),
         item("pin".to_owned(), Some("shift+p"), Some("needs manage messages")),

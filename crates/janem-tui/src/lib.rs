@@ -9,6 +9,7 @@
 
 pub mod adapter;
 pub mod app;
+pub mod clipboard;
 pub mod emoji;
 pub mod icons;
 pub mod keymap;

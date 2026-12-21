@@ -804,7 +804,17 @@ fn draw_messages(frame: &mut Frame, app: &App, area: Rect) {
     }
 
     let height = inner.height as usize;
-    let skip = lines.len().saturating_sub(height);
+    let total = lines.len();
+    let skip = total.saturating_sub(height);
+    // which messages are on screen: the window starts at the skip, so a message is
+    // visible when its own lines reach past it
+    let on_screen: Vec<usize> = spans
+        .iter()
+        .enumerate()
+        .filter(|(_, (start, end))| *end >= skip && *start < total)
+        .map(|(index, _)| index)
+        .collect();
+    *app.visible_messages.borrow_mut() = on_screen;
     let mut visible: Vec<Line> = lines.into_iter().skip(skip).collect();
     // newest sits at the bottom, like every chat client ever
     let pad = height.saturating_sub(visible.len());

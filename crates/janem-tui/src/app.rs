@@ -1051,6 +1051,9 @@ pub struct App {
     pub camera: bool,
     /// the share being watched, as brightness blocks
     pub preview: Option<Preview>,
+    /// which messages were on screen in the last frame, in reading order, so their
+    /// pictures can be asked for without waiting for the cursor to reach them
+    pub visible_messages: std::cell::RefCell<Vec<usize>>,
     /// the screen rows each message took in the last frame, so a click can land on the
     /// message under the pointer rather than on whatever row it happened to be
     pub message_rows: std::cell::RefCell<Vec<(u16, u16)>>,
@@ -1130,6 +1133,7 @@ impl App {
     sharing: false,
     camera: false,
     preview: None,
+    visible_messages: std::cell::RefCell::new(Vec::new()),
     message_rows: std::cell::RefCell::new(Vec::new()),
     last_click: std::cell::RefCell::new(None),
     channel_width: std::cell::Cell::new(22),

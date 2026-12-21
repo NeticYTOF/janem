@@ -1898,32 +1898,44 @@ fn wanted_direct_messages(app: &mut App) -> Action {
     Action::FetchDirectMessages
 }
 
-/// the picture under the cursor, if it has one that has not been fetched yet
+/// the next picture that is on screen and has not been fetched yet
 ///
-/// this is what makes images appear without a keypress: moving onto a message with
-/// a picture asks for it once, and the row remembers the answer
+/// this is what makes images appear without a keypress. every message the last frame
+/// drew is looked at, so a channel of screenshots fills in as it is read rather than
+/// only where the cursor happens to sit. one picture a frame, because a burst of
+/// twenty requests for a busy channel is not a thing to do to a rate limit
 fn wanted_attachment(app: &mut App) -> Action {
-    let Some(message) = app.selected_message() else {
-        return Action::None;
-    };
-    if !message.attachment_is_image {
-        return Action::None;
+    // the cursor's message goes first, so what a person is looking at arrives before
+    // what is merely nearby
+    let mut order = app.visible_messages.borrow().clone();
+    if !order.contains(&app.message_index) {
+        order.push(app.message_index);
     }
-    // one picture at a time, in the order they were posted: a message with four
-    // screenshots fills in as four pictures instead of only the first
-    let wanted = message
-        .attachment_urls
-        .iter()
-        .enumerate()
-        .find(|(index, _)| !app.requested_media.contains(&format!("{}:{index}", message.id)));
-    let Some((index, url)) = wanted else {
-        return Action::None;
-    };
-    let message_id = message.id.clone();
-    let filename = message.attachment.clone().unwrap_or_else(|| "attachment".to_owned());
-    let url = url.clone();
-    app.requested_media.insert(format!("{message_id}:{index}"));
-    Action::FetchAttachment { message_id, url, filename }
+    order.sort_by_key(|index| u8::from(*index != app.message_index));
+    for index in order {
+        let Some(message) = app.snapshot.messages.get(index) else {
+            continue;
+        };
+        if !message.attachment_is_image {
+            continue;
+        }
+        // one picture at a time, in the order they were posted: a message with four
+        // screenshots fills in as four pictures instead of only the first
+        let wanted = message
+            .attachment_urls
+            .iter()
+            .enumerate()
+            .find(|(at, _)| !app.requested_media.contains(&format!("{}:{at}", message.id)));
+        let Some((at, url)) = wanted else {
+            continue;
+        };
+        let message_id = message.id.clone();
+        let filename = message.attachment.clone().unwrap_or_else(|| "attachment".to_owned());
+        let url = url.clone();
+        app.requested_media.insert(format!("{message_id}:{at}"));
+        return Action::FetchAttachment { message_id, url, filename };
+    }
+    Action::None
 }
 
 /// ask what the selected forum post's first message carries, once
@@ -2729,6 +2741,47 @@ mod tests {
             .and_then(|item| item.description.clone())
             .unwrap_or_default();
         assert!(says.starts_with("off"), "the row should say off: {says}");
+    }
+
+    #[test]
+    fn a_picture_on_screen_is_asked_for_even_when_the_cursor_is_somewhere_else() {
+        let mut app = main_app();
+        let with_picture = app
+            .snapshot
+            .messages
+            .iter()
+            .position(|row| row.attachment_is_image)
+            .expect("the mock channel has a picture in it");
+        let elsewhere = usize::from(with_picture == 0);
+        app.message_index = elsewhere;
+        // the last frame drew the picture's message, which is all the list needs to
+        // know to ask for it
+        *app.visible_messages.borrow_mut() = vec![with_picture];
+
+        match wanted_attachment(&mut app) {
+            Action::FetchAttachment { message_id, .. } => assert_eq!(
+                message_id, app.snapshot.messages[with_picture].id,
+                "the picture on screen is the one to ask for"
+            ),
+            other => panic!("expected the picture on screen, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_picture_off_screen_waits_until_it_is_read() {
+        let mut app = main_app();
+        let with_picture = app
+            .snapshot
+            .messages
+            .iter()
+            .position(|row| row.attachment_is_image)
+            .expect("the mock channel has a picture in it");
+        let elsewhere = usize::from(with_picture == 0);
+        app.message_index = elsewhere;
+        *app.visible_messages.borrow_mut() = vec![elsewhere];
+
+        // nothing on screen carries a picture, so nothing is asked for
+        assert_eq!(wanted_attachment(&mut app), Action::None);
     }
 
     #[test]

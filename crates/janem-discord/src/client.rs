@@ -140,6 +140,13 @@ pub enum Command {
         /// the message this answers, when it is a reply
         reply_to: Option<MessageId>,
     },
+    /// open a group dm with a set of people
+    CreateGroupDm {
+        /// correlation id
+        nonce: String,
+        /// who is in it, as their user ids
+        users: Vec<crate::ids::UserId>,
+    },
     /// ask for the direct message list
     FetchDirectMessages {
         /// correlation id
@@ -1388,6 +1395,31 @@ async fn handle_command(
                             parent_id: channel_id,
                         })
                         .await;
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::CreateGroupDm { nonce, users } => {
+            match rest.create_group_dm(&users).await {
+                Ok(channel) => {
+                    {
+                        let writer = cache.writer();
+                        let mut guard = writer.write().expect("cache lock poisoned");
+                        let _ = guard.apply(
+                            "CHANNEL_CREATE",
+                            &serde_json::to_value(&channel).unwrap_or(Value::Null),
+                        );
+                    }
+                    // the dm list is what the rail shows, so it is refreshed rather
+                    // than guessed at
+                    if let Ok(channels) = rest.direct_messages().await {
+                        let _ = events
+                            .send(ClientEvent::DirectMessages {
+                                channels: channels.into_iter().map(Box::new).collect(),
+                            })
+                            .await;
+                    }
                     let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
                 }
                 Err(error) => fail(nonce, error).await,

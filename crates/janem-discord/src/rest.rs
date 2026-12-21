@@ -723,6 +723,27 @@ impl Rest {
         .await
     }
 
+    /// open a group dm with these people
+    ///
+    /// the same endpoint as a one to one dm, with a list of recipients instead of one:
+    /// discord decides from the count whether the channel is a dm or a group, so there
+    /// is nothing else to say here
+    pub async fn create_group_dm(
+        &self,
+        users: &[crate::ids::UserId],
+    ) -> Result<crate::model::Channel, Error> {
+        let recipients: Vec<String> = users.iter().map(|user| user.to_string()).collect();
+        self.request(
+            Method::Post,
+            Route::CreateDm,
+            "/users/@me/channels",
+            None,
+            Some(serde_json::json!({ "recipients": recipients })),
+            None,
+        )
+        .await
+    }
+
     /// one page of a guild's members, starting after `after`
     ///
     /// discord pages members by user id, not by an offset, so the cursor is the last

@@ -206,6 +206,24 @@ pub enum Command {
         /// how many results at most
         limit: u8,
     },
+    /// ask for a forum's posts
+    FetchForumPosts {
+        /// correlation id
+        nonce: String,
+        /// which forum
+        channel_id: ChannelId,
+    },
+    /// start a post in a forum
+    CreateForumPost {
+        /// correlation id
+        nonce: String,
+        /// which forum
+        channel_id: ChannelId,
+        /// the title, which is also the post's name in the list
+        title: String,
+        /// the first message
+        body: String,
+    },
     /// ask which slash commands a channel offers
     FetchCommands {
         /// correlation id
@@ -390,6 +408,13 @@ pub enum ClientEvent {
     },
     /// heartbeat round trip
     Latency(Duration),
+    /// a forum's posts, newest first
+    ForumPosts {
+        /// which forum
+        channel_id: ChannelId,
+        /// the posts
+        posts: Vec<Box<crate::model::Channel>>,
+    },
     /// the slash commands a channel offers
     Commands {
         /// the channel they were asked for
@@ -1050,6 +1075,31 @@ async fn handle_command(
             let _ = events
                 .send(ClientEvent::SearchResults { nonce, channel_id, query, messages })
                 .await;
+        }
+        Command::FetchForumPosts { nonce, channel_id } => {
+            match rest.forum_posts(channel_id).await {
+                Ok(posts) => {
+                    let posts = posts.into_iter().map(Box::new).collect();
+                    let _ = events
+                        .send(ClientEvent::ForumPosts { channel_id, posts })
+                        .await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::CreateForumPost { nonce, channel_id, title, body } => {
+            match rest.create_forum_post(channel_id, &title, &body).await {
+                Ok(post) => {
+                    let _ = events
+                        .send(ClientEvent::ThreadCreated {
+                            thread_id: post.id,
+                            name: post.display_name(),
+                            parent_id: channel_id,
+                        })
+                        .await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
         }
         Command::FetchCommands { .. } | Command::RunCommand { .. } => {}
         Command::SearchGifs { nonce, query } => {

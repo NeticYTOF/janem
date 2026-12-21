@@ -55,6 +55,10 @@ pub enum Route {
     ReadAck,
     /// pinned messages in a channel
     Pins,
+    /// a forum's posts
+    ForumPosts,
+    /// a new post in a forum
+    ForumPost,
     /// the slash commands a channel offers
     ChannelCommands,
     /// running one of them
@@ -86,6 +90,8 @@ impl Route {
             Self::Typing => "POST /channels/{channel}/typing",
             Self::ReadAck => "POST /channels/{channel}/messages/{message}/ack",
             Self::Pins => "GET /channels/{channel}/pins",
+            Self::ForumPosts => "GET /channels/{channel}/threads/archived/public",
+            Self::ForumPost => "POST /channels/{channel}/threads",
             Self::ChannelCommands => "GET /channels/{channel}/application-commands",
             Self::Interaction => "POST /interactions",
             Self::GifSearch => "GET /tenor/search",
@@ -262,6 +268,54 @@ impl Rest {
         if bucket.is_some() || limit.is_some() || remaining.is_some() {
             self.limiter.observe(route_key, major, bucket, limit, remaining, reset_after);
         }
+    }
+
+    /// a forum's posts
+    ///
+    /// every post in a forum is a thread, so this is the channel's public thread
+    /// list. the page is the newest first, which is the order a forum reads in.
+    /// a post created in this session arrives through the gateway instead, so it is
+    /// on screen before discord has archived it.
+    pub async fn forum_posts(&self, channel: ChannelId) -> Result<Vec<crate::model::Channel>, Error> {
+        let path = format!("/channels/{channel}/threads/archived/public?limit=50");
+        let body: Value = self
+            .request(Method::Get, Route::ForumPosts, &path, Some(channel.0), None, None)
+            .await?;
+        let threads = body
+            .get("threads")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        Ok(threads
+            .into_iter()
+            .filter_map(|thread| serde_json::from_value(thread).ok())
+            .collect())
+    }
+
+    /// start a post in a forum
+    ///
+    /// a forum post is a thread with a title, and the first message is what the
+    /// title sits above. both are required by discord, so a post with no body is
+    /// refused here rather than at the other end.
+    pub async fn create_forum_post(
+        &self,
+        channel: ChannelId,
+        title: &str,
+        body: &str,
+    ) -> Result<crate::model::Channel, Error> {
+        if title.trim().is_empty() {
+            return Err(Error::Internal("a post needs a title".into()));
+        }
+        if body.trim().is_empty() {
+            return Err(Error::Internal("a post needs something in it".into()));
+        }
+        let path = format!("/channels/{channel}/threads");
+        let payload = serde_json::json!({
+            "name": title.trim(),
+            "message": { "content": body },
+        });
+        self.request(Method::Post, Route::ForumPost, &path, Some(channel.0), Some(payload), None)
+            .await
     }
 
     /// the slash commands this channel offers

@@ -390,6 +390,14 @@ impl Channel {
     }
 
     /// the name to draw, with a fallback for dms that have no name
+    /// a forum, where the conversation is a list of posts rather than a stream
+    ///
+    /// a forum channel and a media channel are the same thing to a client: the
+    /// messages live in threads hung off it, one per post
+    pub fn is_forum(&self) -> bool {
+        matches!(self.kind, 15 | 16)
+    }
+
     pub fn display_name(&self) -> String {
         if let Some(name) = &self.name {
             return name.clone();

@@ -247,11 +247,10 @@ fn run_tui(
             })
             .unwrap_or_default(),
         // whether a mention or a dm pops up on the desktop, from the ui table
-        notifications: config
-            .ui
-            .get("notifications")
-            .and_then(|value| value.as_bool())
-            .unwrap_or(true),
+        notifications: ui_flag(&config, "notifications", true),
+        // whether the room comes out of the microphone, which is on unless it was
+        // turned off
+        noise_suppression: ui_flag(&config, "noise_suppression", true),
         // filled in below, once the store has been read
         accounts: Vec::new(),
         account: None,
@@ -418,6 +417,17 @@ fn run_tui(
                 match runtime_handle.block_on(sender.send(command)) {
                     Ok(()) => None,
                     Err(err) => Some(format!("could not react: {}", err.message())),
+                }
+            }
+            Action::SetNoiseSuppression { on } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                let command = Command::NoiseSuppression { on };
+                match runtime_handle.block_on(sender.send(command)) {
+                    Ok(()) => None,
+                    Err(err) => Some(format!("could not set the noise filter: {}", err.message())),
                 }
             }
             Action::CreateGroupDm { users } => {
@@ -1160,6 +1170,22 @@ fn start_backend(
     let janem_discord::Client { handle, events } = Client::spawn(config.clone(), token)?;
     let live = janem_tui::Live::new(handle.cache().clone(), events);
     Ok((runtime, handle, live))
+}
+
+/// a yes or no out of the ui table, however it was written there
+///
+/// a person editing the file by hand writes `notifications = true`, and the settings
+/// screen writes `notifications = "on"`, because that is what reads well in the file.
+/// both have to mean the same thing on the next start
+fn ui_flag(config: &Config, key: &str, fallback: bool) -> bool {
+    match config.ui.get(key) {
+        Some(value) => match (value.as_bool(), value.as_str()) {
+            (Some(flag), _) => flag,
+            (None, Some(text)) => !matches!(text, "off" | "no" | "false"),
+            _ => fallback,
+        },
+        None => fallback,
+    }
 }
 
 fn overlay_kind(kind: &str) -> janem_tui::OverlayKind {

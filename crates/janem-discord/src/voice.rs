@@ -11,6 +11,7 @@
 
 use serde_json::{json, Value};
 
+pub mod noise;
 pub mod packet;
 pub mod video;
 #[cfg(feature = "audio")]

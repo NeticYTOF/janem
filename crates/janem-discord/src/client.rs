@@ -271,6 +271,11 @@ pub enum Command {
         /// true to send sound, false to send silence
         on: bool,
     },
+    /// take the room out of the microphone before it is encoded, or stop
+    NoiseSuppression {
+        /// true to filter
+        on: bool,
+    },
     /// join a voice channel, or leave with no channel
     JoinVoice {
         /// which server
@@ -664,6 +669,7 @@ async fn join_call(
     #[allow(unused_variables)] speaker: Option<String>,
     #[allow(unused_variables)] events: mpsc::Sender<ClientEvent>,
     #[allow(unused_variables)] gate: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    #[allow(unused_variables)] noise: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> Result<(), crate::error::Error> {
     #[cfg(feature = "audio")]
     {
@@ -679,7 +685,7 @@ async fn join_call(
             call.callers.clone(),
             events.clone(),
         ));
-        let sent = crate::voice::sender::run(call, microphone, gate).await;
+        let sent = crate::voice::sender::run(call, microphone, gate, noise).await;
         listener.abort();
         sent
     }
@@ -781,6 +787,9 @@ async fn run_loop(
     let mut callers_now: Option<crate::voice::CallersHandle> = None;
     // the microphone's gate, shared with the sender: shut means silence goes out
     let mic_open = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    // the room filter, shared with the sender the same way: a setting changed mid call
+    // takes effect on the next block
+    let noise_on = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
     loop {
         tokio::select! {
             _ = shutdown.changed() => {
@@ -950,6 +959,7 @@ async fn run_loop(
                             // fresh call means
                             mic_open.store(true, std::sync::atomic::Ordering::Relaxed);
                             let gate = mic_open.clone();
+                            let noise = noise_on.clone();
                             // the sound side needs the same event channel, because who is
                             // talking is learned from the sound and not from a flag
                             let voice_events = speaking.clone();
@@ -966,7 +976,7 @@ async fn run_loop(
                                 };
                                 let work = async move {
                                     let call = crate::voice::connect(&ticket, &user_id, tx, callers).await?;
-                                    join_call(call, microphone, speaker, voice_events, gate).await
+                                    join_call(call, microphone, speaker, voice_events, gate, noise).await
                                 };
                                 let (result, ()) = tokio::join!(work, forward);
                                 if let Err(error) = result {
@@ -1038,6 +1048,10 @@ async fn run_loop(
                 }
                 if let Command::Talking { on } = &command {
                     mic_open.store(*on, std::sync::atomic::Ordering::Relaxed);
+                    continue;
+                }
+                if let Command::NoiseSuppression { on } = &command {
+                    noise_on.store(*on, std::sync::atomic::Ordering::Relaxed);
                     continue;
                 }
                 if let Command::JoinVoice { guild_id, channel_id, self_mute, self_deaf } = &command {
@@ -1726,6 +1740,7 @@ async fn handle_command(
         // both are handled above, because they touch the call's map rather than the rest
         Command::MutePerson { .. } | Command::PersonVolume { .. } => {}
         Command::Talking { .. } => {}
+        Command::NoiseSuppression { .. } => {}
         Command::FetchCommands { .. } | Command::RunCommand { .. } => {}
         Command::FetchStickers { .. } | Command::SendSticker { .. } => {}
         Command::PinMessage { .. } => {}

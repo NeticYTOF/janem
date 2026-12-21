@@ -597,6 +597,11 @@ pub enum Action {
         /// its name, for the header
         name: String,
     },
+    /// turn the room filter on or off, for the microphone and for the next call
+    SetNoiseSuppression {
+        /// true to filter
+        on: bool,
+    },
     /// start a group dm with these people
     CreateGroupDm {
         /// their user ids
@@ -1348,6 +1353,10 @@ fn pick_settings(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
         "account" => app.open_overlay(OverlayKind::Accounts),
         "theme" => app.open_overlay(OverlayKind::Theme),
         "notifications" => app.choose(crate::app::Choice::Notifications),
+        "noise filter" => {
+            let on = app.toggle_noise();
+            return Action::SetNoiseSuppression { on };
+        }
         "status" => app.choose(crate::app::Choice::Status),
         "custom status" => app.edit_activity(),
         "messages kept per channel" => app.choose(crate::app::Choice::Cache),
@@ -2642,6 +2651,42 @@ mod tests {
         assert_eq!(action, Action::None);
         assert!(app.overlay.is_some());
         assert!(app.notice.as_deref().unwrap_or_default().contains("pick someone"));
+    }
+
+    #[test]
+    fn the_noise_filter_toggles_from_the_settings_screen_and_tells_the_backend() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Settings);
+        // walk to the row by name, so another setting added above it cannot move this
+        // test's finger onto the wrong one
+        for _ in 0..20 {
+            let at = app
+                .overlay
+                .as_ref()
+                .and_then(|overlay| overlay.filtered().get(overlay.selected).cloned())
+                .map(|item| item.label.clone())
+                .unwrap_or_default();
+            if at == "noise filter" {
+                break;
+            }
+            handle_key(&mut app, key(KeyCode::Char('j')));
+        }
+        // it starts on, because a call that sounds like a room is the thing worth
+        // fixing without anyone asking
+        assert!(app.settings.noise_suppression);
+        let action = handle_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(action, Action::SetNoiseSuppression { on: false });
+        assert!(!app.settings.noise_suppression);
+        // the box closes on a pick, so the row is read again the way a person would
+        // read it: open the list and look at what it says now
+        app.open_overlay(OverlayKind::Settings);
+        let says = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().find(|item| item.label == "noise filter"))
+            .and_then(|item| item.description.clone())
+            .unwrap_or_default();
+        assert!(says.starts_with("off"), "the row should say off: {says}");
     }
 
     #[test]

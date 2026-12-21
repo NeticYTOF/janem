@@ -571,6 +571,20 @@ fn draw_channels(frame: &mut Frame, app: &App, area: Rect) {
                 }
                 items.push(ListItem::new(Line::from(spans)));
             }
+            // the filter is the one part of a call with no sound of its own, so the
+            // channel says whether it is on rather than leaving it to be guessed
+            items.push(ListItem::new(Line::from(vec![
+                Span::styled("     ".to_owned(), theme.style(Token::Faint)),
+                Span::styled(
+                    if app.settings.noise_suppression {
+                        "noise filter on"
+                    } else {
+                        "noise filter off"
+                    }
+                    .to_owned(),
+                    theme.dim(Token::Faint),
+                ),
+            ])));
         }
     }
 
@@ -1690,6 +1704,9 @@ mod tests {
         // sam appears only in the sidebar, so his row is the one to measure
         let member = frame.lines().position(|line| line.contains("sam muted")).expect("the member");
         assert!(member > lounge, "{frame}");
+        // and the filter the microphone runs is said out loud under them, because it
+        // is the one part of a call with no sound of its own
+        assert!(frame.contains("noise filter on"), "{frame}");
     }
 
     #[test]

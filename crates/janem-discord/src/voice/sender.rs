@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use crate::error::Error;
 
 use super::audio::{self, Block, Collector, Encoder};
+use super::noise::Noise;
 use super::VoiceConnection;
 
 /// one packet every twenty milliseconds
@@ -36,11 +37,13 @@ pub async fn run(
     mut call: VoiceConnection,
     device: Option<String>,
     open: Arc<AtomicBool>,
+    noise_on: Arc<AtomicBool>,
 ) -> Result<(), Error> {
     let (capture, mut sound) = audio::open(device.as_deref())?;
     tracing::info!("voice: sending from {}", capture.device_line());
 
     let mut encoder = Encoder::new()?;
+    let mut noise = Noise::new();
     let mut collector = Collector::new();
     let mut queue: VecDeque<Block> = VecDeque::new();
     let mut ticker = tokio::time::interval(TICK);
@@ -78,7 +81,12 @@ pub async fn run(
                     call.send_frame(&silence).await?;
                     continue;
                 }
-                if let Some(block) = queue.pop_front() {
+                if let Some(mut block) = queue.pop_front() {
+                    // the room is taken out here rather than in the capture callback,
+                    // so the work happens on one thread and the setting can change
+                    // between blocks
+                    noise.set_on(noise_on.load(Ordering::Relaxed));
+                    noise.apply(&mut block);
                     let frame = encoder.encode(&block)?;
                     call.send_frame(&frame).await?;
                     last_frame = Instant::now();

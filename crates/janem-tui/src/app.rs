@@ -400,6 +400,17 @@ fn settings_items(app: &App) -> Vec<OverlayItem> {
             "off - nothing pops up, the inbox still counts them".to_owned()
         }),
     });
+    // a filter you cannot hear is worth a line that says it is on, because the
+    // alternative is wondering whether the microphone is the reason a call sounds bad
+    items.push(OverlayItem {
+        label: "noise filter".to_owned(),
+        key: Some("enter".to_owned()),
+        description: Some(if app.settings.noise_suppression {
+            "on - the room is taken out of the microphone".to_owned()
+        } else {
+            "off - the microphone sends what it hears".to_owned()
+        }),
+    });
     items.push(OverlayItem {
         label: "messages kept per channel".to_owned(),
         key: Some("enter".to_owned()),
@@ -652,6 +663,8 @@ pub struct Settings {
     pub last_channels: std::collections::BTreeMap<String, String>,
     /// whether a mention or a dm pops up on the desktop
     pub notifications: bool,
+    /// whether the room is taken out of the microphone before it is sent
+    pub noise_suppression: bool,
     /// the accounts janem holds a session for, as (id, name), for the switch list
     pub accounts: Vec<(String, String)>,
     /// the id of the account in use, when it is one of them
@@ -666,6 +679,7 @@ impl Default for Settings {
             messages_per_channel: janem_discord::Config::default().messages_per_channel,
             last_channels: std::collections::BTreeMap::new(),
             notifications: true,
+            noise_suppression: true,
             accounts: Vec::new(),
             account: None,
         }
@@ -1153,6 +1167,22 @@ impl App {
     ///
     /// returns the new status when the change is one only the gateway can carry,
     /// so the caller can send it
+    /// turn the room filter on or off, remember it, and say what it is now
+    ///
+    /// the microphone is where it happens, so the caller sends this to the backend as
+    /// well: a setting that only changed a line on screen would be a lie
+    pub fn toggle_noise(&mut self) -> bool {
+        let on = !self.settings.noise_suppression;
+        self.settings.noise_suppression = on;
+        let saved = self.save_setting("ui", "noise_suppression", if on { "on" } else { "off" });
+        self.notice = Some(format!(
+            "noise filter: {}{}",
+            if on { "on, the room comes out of the microphone" } else { "off, it sends what it hears" },
+            if saved { "" } else { ", for this run only" }
+        ));
+        on
+    }
+
     pub fn apply_choice(&mut self, value: &str) -> Option<String> {
         let choice = self.choosing.take();
         match choice {

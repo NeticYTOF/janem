@@ -220,6 +220,14 @@ wire. that is proven end to end in a test that binds a stand in server socket, s
 a frame, receives it, and opens it back to the same bytes with the same numbers, and
 then checks the second frame moves both numbers on by one frame's worth.
 
+`voice/noise.rs` sits between the collector and the encoder and is not behind a
+feature, because it is arithmetic on a block of numbers rather than a device. it does
+two things: a steep high pass, two one pole stages at 90 hz, and a gate whose floor is
+learned from the quiet blocks rather than set to a number, falling fast and rising
+slowly so a voice does not become the floor it is measured against. the gate ramps
+rather than switching, and holds open for a quarter of a second after the last loud
+block, because a gate that shuts between words is worse to listen to than a room.
+
 the sending loop in `voice/sender.rs` joins the two: it opens the microphone, pulls
 whole blocks out of the collector, encodes each one, seals it and sends it on a
 twenty millisecond timer, sets the speaking flag when sound starts flowing and

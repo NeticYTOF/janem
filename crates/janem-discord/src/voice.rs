@@ -300,12 +300,45 @@ pub fn parse_ip_discovery(response: &[u8]) -> Option<(String, u16)> {
     Some((address, port))
 }
 
+/// how long the control plane gets before a join is called a failure
+///
+/// a voice socket that goes quiet mid-handshake leaves the status line saying
+/// "handshaking" for the rest of the session, which is worse than saying the join
+/// failed and letting the person try again
+pub const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
 /// open the voice socket, handshake, and come back with a session
 ///
-/// the whole control plane in one place: hello, identify, the udp question, the
-/// protocol selection, and the description that carries the key. what comes back is
-/// everything audio would need, and nothing here plays or captures sound.
+/// everything the handshake does happens inside one deadline: the tcp connect, the
+/// hello, the identify, the udp question and the key. the udp step keeps its own
+/// shorter deadline inside this one, because a datagram that never comes back is a
+/// different silence than a socket that never answered at all
 pub async fn connect(
+    ticket: &VoiceTicket,
+    user_id: &str,
+    signals: tokio::sync::mpsc::Sender<VoiceState>,
+    callers: CallersHandle,
+) -> Result<VoiceConnection, crate::error::Error> {
+    match tokio::time::timeout(
+        HANDSHAKE_TIMEOUT,
+        handshake(ticket, user_id, signals, callers),
+    )
+    .await
+    {
+        Ok(result) => result,
+        Err(_) => Err(crate::error::Error::Network(format!(
+            "the voice server did not answer in {}s",
+            HANDSHAKE_TIMEOUT.as_secs()
+        ))),
+    }
+}
+
+/// the handshake itself: hello, identify, the udp question, the protocol selection, and
+/// the description that carries the key
+///
+/// what comes back is everything audio would need, and nothing here plays or captures
+/// sound
+async fn handshake(
     ticket: &VoiceTicket,
     user_id: &str,
     signals: tokio::sync::mpsc::Sender<VoiceState>,
@@ -949,6 +982,15 @@ pub fn voice_state_video(guild_id: &str, channel_id: &str, video: bool) -> Value
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_join_that_hangs_gives_up_instead_of_handshaking_for_ever() {
+        // the number is in the sentence a person reads, so it is worth pinning: a
+        // longer deadline would leave the status line saying "handshaking" long after
+        // anyone would still believe it
+        assert_eq!(super::HANDSHAKE_TIMEOUT.as_secs(), 15);
+        assert!(super::HANDSHAKE_TIMEOUT.as_secs() <= 30, "a wait nobody would sit through");
+    }
+
 
     #[test]
     fn starting_a_stream_names_the_server_and_the_channel() {

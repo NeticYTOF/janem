@@ -304,8 +304,15 @@ is new is the codec, the rtp payload type for video, the frame clock, and the fa
 frames are drawn rather than played.
 
 what is not read yet: the rtp shape the frames travel in and the codec parameters discord
-will accept, which are in the same library's `MediaUdp`. that is the last piece to read
-before any of this is written into janem. every piece is
+will accept. the media side lives in `MediaUdp.ts` and a packetizer beside it, and what
+has been read so far is only this: the socket is opened the same way as the voice one and
+the handshake answer has to start with the number two, and there is a counter nonce
+builder in that file which is not the audio nonce janem already implements, so video is
+sealed differently from sound and that has to be read properly rather than assumed. the
+packetizer file itself was not at the path guessed, so it is found next time by listing
+the package rather than guessing again.
+
+that is the last piece to read before any of this is written into janem. every piece is
 tested against the wire shapes and the library, but a call with another person in it
 is the only thing that can prove the exchange finishes and sound comes back. the next
 time he joins a call with the audio and dave flags on, that is the test.

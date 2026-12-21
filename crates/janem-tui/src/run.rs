@@ -1933,6 +1933,13 @@ fn load_older(app: &App) -> Action {
 /// that, and a link is the same promise in words
 fn open_selected(app: &mut App) -> Action {
     let Some(message) = app.selected_message() else {
+        // in a forum's grid there is no message yet, and the honest answer is which
+        // key opens a post rather than nothing at all
+        app.notice = Some(if app.forum.is_some() {
+            "no message under the cursor, enter opens the post".to_owned()
+        } else {
+            "there is no message under the cursor".to_owned()
+        });
         return Action::None;
     };
     if let Some(path) = message.medias.first().cloned() {
@@ -1972,6 +1979,11 @@ fn create_thread(app: &mut App) -> Action {
 /// open the thread hanging off the selected message, if it has one
 fn open_thread(app: &mut App) -> Action {
     let Some(message) = app.selected_message() else {
+        app.notice = Some(if app.forum.is_some() {
+            "no message under the cursor, enter opens the post".to_owned()
+        } else {
+            "there is no message under the cursor".to_owned()
+        });
         return Action::None;
     };
     let Some(id) = message.thread_id.clone() else {
@@ -2540,6 +2552,16 @@ mod tests {
             }
             app
         }
+        fn in_a_forum_grid() -> App {
+            let mut app = main_app();
+            if let Some(index) = app.snapshot.channels.iter().position(|row| row.is_forum) {
+                app.channel_index = index;
+            }
+            // the grid is what a forum shows with nothing open
+            app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+            app.snapshot.messages.clear();
+            app
+        }
         fn composing() -> App {
             let mut app = main_app();
             app.focus = Pane::Messages;
@@ -2560,11 +2582,12 @@ mod tests {
             app.focus = Pane::Members;
             app
         }
-        let states: [(&str, fn() -> App); 7] = [
+        let states: [(&str, fn() -> App); 8] = [
             ("nothing loaded", fresh),
             ("a text channel", in_a_channel),
             ("a voice channel", in_a_voice_channel),
             ("a forum", in_a_forum),
+            ("a forum grid", in_a_forum_grid),
             ("composing", composing),
             ("a thread open", in_a_thread),
             ("the member list", on_a_member),

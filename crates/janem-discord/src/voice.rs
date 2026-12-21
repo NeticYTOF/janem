@@ -19,6 +19,8 @@ pub mod audio;
 pub mod capture;
 #[cfg(feature = "video")]
 pub mod share;
+#[cfg(feature = "video")]
+pub mod stream;
 /// the shared encryption group of a call, or nothing in a build without dave
 #[cfg(feature = "dave")]
 pub type DaveSlot = std::sync::Arc<tokio::sync::Mutex<dave::Dave>>;
@@ -127,6 +129,8 @@ pub mod op {
     pub const CLIENTS_CONNECT: u8 = 11;
     /// a client left
     pub const CLIENTS_DISCONNECT: u8 = 13;
+    /// which ssrc carries video, and what the picture is worth sending
+    pub const VIDEO: u8 = 12;
 }
 
 /// the identify payload for the voice socket

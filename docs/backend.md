@@ -299,6 +299,20 @@ frame, sends it at the frame rate, and stops when it is told to, which is a flag
 whoever started it. the source is a closure rather than a screen, so the clock is tested
 without a screen and without an encoder, and the loop is the same code a real share uses.
 
+the share socket is open now. `voice/stream.rs` holds the whole second connection: the
+two gateway answers that name it (a create answer with the stream key and the media
+server, a server answer with the host and the token), the identify that asks for video
+and a screen stream, the protocol selection that offers h264 beside opus and asks for
+the counter nonce, and the video status that tells the server the picture sits one ssrc
+above the audio one. the share identifies with the call's own session id, which is the
+detail that took reading a working client to find, and it speaks version seven of the
+voice protocol rather than the audio side's four.
+
+a share socket that picks any mode other than the counter nonce is refused before a
+packet goes out, the same way the audio side refuses a mode it cannot seal. a fake server
+in the tests runs the whole handshake: hello, identify, the udp question, the protocol
+selection, the key, and the video status, and it checks the status names ssrc plus one.
+
 what is still not proven: none of this has been in a real call yet.
 
 ## screen share, what the reference says

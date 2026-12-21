@@ -892,6 +892,7 @@ fn action_items(app: &App) -> Vec<OverlayItem> {
             None,
             Some("when it did not draw"),
         ));
+        items.push(item("save the picture".to_owned(), None, Some("to your downloads")));
     }
     if let Some((_, author)) = app.selected_message().and_then(|row| row.reply_to.clone()) {
         items.insert(0, item(format!("go to {author}'s message"), Some("enter"), Some("message")));
@@ -1406,6 +1407,21 @@ impl App {
             (false, true) => format!("{which}: {next} columns"),
             (false, false) => format!("{which}: {next} columns, for this run only"),
         });
+    }
+
+    /// where a saved picture goes: the folder a person looks in for the things they
+    /// saved, and their home folder when there is no such folder
+    pub fn save_folder() -> std::path::PathBuf {
+        let home = std::env::var_os("USERPROFILE")
+            .or_else(|| std::env::var_os("HOME"))
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::PathBuf::from("."));
+        let downloads = home.join("Downloads");
+        if downloads.is_dir() {
+            downloads
+        } else {
+            home
+        }
     }
 
     /// the dot on the server's rail row is the sum of its channels, so reading the
@@ -2217,6 +2233,11 @@ mod tests {
         assert!(
             items.iter().any(|item| item.label == "try the picture again"),
             "no retry row on a message with a picture"
+        );
+        // and the picture can leave the client, which is the whole point of having it
+        assert!(
+            items.iter().any(|item| item.label == "save the picture"),
+            "no save row on a message with a picture"
         );
 
         // and a message with nothing to draw does not offer to draw it again

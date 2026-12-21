@@ -2473,6 +2473,7 @@ fn pick_message_action(app: &mut App, picked: Option<&crate::app::OverlayItem>) 
             copy_and_say(app, app.selected_message().map(|row| row.id.clone()), "the message id")
         }
         "copy link" => copy_and_say(app, message_link(app), "a link to the message"),
+        "save the picture" => save_picture(app),
         "try the picture again" => {
             // a picture that did not draw is usually a download that had not finished,
             // so this forgets what was known about it and the next frame reads the file
@@ -2507,6 +2508,50 @@ fn pick_message_action(app: &mut App, picked: Option<&crate::app::OverlayItem>) 
             Action::None
         }
     }
+}
+
+/// copy the pictures on the selected message into the folder a person looks in
+///
+/// a picture you cannot get out of the client is a picture you have to screenshot, so
+/// this is the one action that takes something out of janem and puts it where the rest
+/// of the machine can see it
+fn save_picture(app: &mut App) -> Action {
+    save_picture_into(app, &App::save_folder())
+}
+
+/// the same, into a folder named here, so a test does not write to a real downloads
+fn save_picture_into(app: &mut App, folder: &std::path::Path) -> Action {
+    let pictures: Vec<String> = app
+        .selected_message()
+        .map(|row| row.medias.clone())
+        .unwrap_or_default();
+    if pictures.is_empty() {
+        app.notice = Some("that message has no picture on it".to_owned());
+        return Action::None;
+    }
+    let mut saved = 0;
+    let mut missed = 0;
+    for path in &pictures {
+        let Some(name) = std::path::Path::new(path).file_name() else {
+            missed += 1;
+            continue;
+        };
+        if std::fs::copy(path, folder.join(name)).is_ok() {
+            saved += 1;
+        } else {
+            missed += 1;
+        }
+    }
+    app.notice = Some(match (saved, missed) {
+        (0, _) => format!("nothing could be saved to {}", folder.display()),
+        (1, 0) => format!("saved the picture to {}", folder.display()),
+        (many, 0) => format!("saved {many} pictures to {}", folder.display()),
+        (many, missed) => format!(
+            "saved {many} pictures to {}, {missed} could not be copied",
+            folder.display()
+        ),
+    });
+    Action::None
 }
 
 /// put something on the clipboard and say what went there
@@ -5492,6 +5537,47 @@ mod tests {
         app.thread_open = Some(("900000000000000001".into(), "thread".into()));
         assert_eq!(handle_key(&mut app, key(KeyCode::Esc)), Action::None);
         assert!(app.thread_open.is_none());
+    }
+
+    #[test]
+    fn a_picture_can_be_saved_out_of_the_client() {
+        let mut app = main_app();
+        let folder = std::env::temp_dir().join("janem-saved-pictures");
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).expect("make the folder");
+
+        // a picture the client already has on disk
+        let source = std::env::temp_dir().join("janem-to-save.png");
+        std::fs::write(&source, b"pretend this is a picture").expect("write the picture");
+        let index = app
+            .snapshot
+            .messages
+            .iter()
+            .position(|row| !row.medias.is_empty())
+            .expect("the mock has a message with a picture");
+        app.message_index = index;
+        app.snapshot.messages[index].medias = vec![source.to_string_lossy().to_string()];
+
+        assert_eq!(save_picture_into(&mut app, &folder), Action::None);
+        assert!(
+            folder.join("janem-to-save.png").is_file(),
+            "the picture was not saved: {:?}",
+            app.notice
+        );
+        let said = app.notice.clone().unwrap_or_default();
+        assert!(said.contains("saved the picture"), "{said:?}");
+
+        // a message with nothing on it says so rather than doing nothing
+        app.snapshot.messages[index].medias.clear();
+        assert_eq!(save_picture_into(&mut app, &folder), Action::None);
+        assert!(app
+            .notice
+            .as_deref()
+            .unwrap_or_default()
+            .contains("no picture"));
+
+        let _ = std::fs::remove_dir_all(&folder);
+        let _ = std::fs::remove_file(&source);
     }
 
     #[test]

@@ -15,6 +15,8 @@ pub mod packet;
 pub mod video;
 #[cfg(feature = "audio")]
 pub mod audio;
+#[cfg(feature = "video")]
+pub mod capture;
 /// the shared encryption group of a call, or nothing in a build without dave
 #[cfg(feature = "dave")]
 pub type DaveSlot = std::sync::Arc<tokio::sync::Mutex<dave::Dave>>;

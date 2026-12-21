@@ -14,7 +14,7 @@ login = ["dep:wry", "dep:tao"]
 # native code still works and still says what is missing
 audio = ["dep:cpal", "dep:audiopus"]
 # screen share: the h264 encoder discord accepts, built from source
-video = ["dep:openh264"]
+video = ["dep:openh264", "dep:xcap"]
 # discord's end to end encryption for calls. pure rust, no native code.
 dave = ["dep:davey"]
 
@@ -25,6 +25,7 @@ base64.workspace = true
 cpal = { version = "0.15", optional = true }
 davey = { version = "0.2", optional = true }
 openh264 = { version = "0.9", optional = true }
+xcap = { version = "0.10", optional = true }
 chrono.workspace = true
 crypto_secretbox = "0.1"
 dirs.workspace = true

@@ -272,6 +272,17 @@ share, holding it and stopping it, and the voice state that says this client is 
 video. nothing sends them yet, because a share with no video behind it is a button that
 lies, so they wait for the capture path rather than shipping as a dead key.
 
+screen share can take a picture now. `voice/capture.rs`, behind the `video` feature,
+grabs a screen, shrinks it to a size worth sending, turns it into the colour planes h264
+wants, and encodes a frame to annex b. the shrinking and the colour conversion are
+written here rather than taken from a dependency, because that is what decides whether a
+share looks like the screen or like noise, and they are tested without a screen: black is
+16 and white is 235 in the limited range h264 expects.
+
+it was run against the real screen on this machine: 640x360 in, 13 kilobytes of h264 out,
+in about two tenths of a second. that test is ignored by default because it reads the
+screen, and run by hand.
+
 what is still not proven: none of this has been in a real call yet.
 
 ## screen share, what the reference says

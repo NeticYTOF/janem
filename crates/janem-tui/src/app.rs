@@ -1566,11 +1566,13 @@ impl App {
         let Some(row) = self.snapshot.guilds.get_mut(self.guild_index) else {
             return;
         };
-        // the dm rail has no server row of its own to keep tidy
+        // the dm rail has no server row of its own, so its count is the unread dms, and
+        // it follows the same local clear as the dots rather than waiting for the next
+        // rebuild from the cache
+        row.unread = unread;
         if row.id == "dm" {
             return;
         }
-        row.unread = unread;
         row.mentions = mentions;
     }
 
@@ -2328,6 +2330,25 @@ mod tests {
         app.notice = Some("pinned".to_owned());
         app.age_notices();
         assert_eq!(app.notice.as_deref(), Some("pinned"), "the new notice was cut short");
+    }
+
+    #[test]
+    fn the_dm_rail_counts_the_dms_that_are_waiting() {
+        let mut app = App::new(Theme::default());
+        app.snapshot = mock_snapshot();
+        // the first row of the rail is the dm list, and its channels are the dms
+        app.guild_index = 0;
+        assert_eq!(app.snapshot.guilds[0].id, "dm");
+        for (at, row) in app.snapshot.channels.iter_mut().enumerate() {
+            row.unread = at < 2;
+        }
+        app.refresh_guild_badges();
+        assert_eq!(app.snapshot.guilds[0].unread, 2);
+
+        // reading one of them takes it off the rail without waiting for a rebuild
+        app.snapshot.channels[0].unread = false;
+        app.refresh_guild_badges();
+        assert_eq!(app.snapshot.guilds[0].unread, 1);
     }
 
     #[test]

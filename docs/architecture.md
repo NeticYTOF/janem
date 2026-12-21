@@ -103,6 +103,21 @@ Discord data that could drift. Where it needs speed (the message list it is
 currently drawing) it holds a *borrowed view* built from a snapshot, rebuilt
 whenever the backend says that channel changed.
 
+## where the session lives
+
+The Discord session is stored in exactly one place: the Windows Credential Manager
+entry `janem` / `discord-session`. There is no file store and no fallback - if the
+platform store refuses a write, sign-in fails with a message saying so and nothing
+is kept. The value is never printed, never logged, never returned in a command's
+output and never drawn: the type that carries it out of the sign-in window has a
+hand-written `Debug` that prints `<session redacted>`, and the progress state the
+interface draws does not carry it at all. Verification is by use - the probe
+connects and prints the username it comes back as, never the credential.
+
+The sign-in window runs inside the process that stores the session, on Discord's own
+login page, so the session never crosses a process boundary and there is no child
+process whose stdout could become a tool result.
+
 ## the store
 
 On-disk caching is append-only NDJSON per channel plus a small index file per

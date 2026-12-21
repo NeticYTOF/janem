@@ -294,6 +294,11 @@ bytes and went out as 14 sealed packets. the suite also sends a frame over a rea
 socket pair and opens every packet back, checking the small unit arrives whole, the big
 one arrives as fu-a fragments, and the start and end bits land where they should.
 
+the share runs on a clock now: `share::run` takes a source that hands over one encoded
+frame, sends it at the frame rate, and stops when it is told to, which is a flag from
+whoever started it. the source is a closure rather than a screen, so the clock is tested
+without a screen and without an encoder, and the loop is the same code a real share uses.
+
 what is still not proven: none of this has been in a real call yet.
 
 ## screen share, what the reference says

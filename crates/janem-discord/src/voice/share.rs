@@ -134,6 +134,41 @@ impl Share {
     }
 }
 
+
+/// run a share on a frame clock until it is told to stop. the source hands over one
+/// encoded frame each time it is called, so the clock can be tested without a screen
+/// and without an encoder.
+pub async fn run<S>(
+    mut share: Share,
+    mut source: S,
+    fps: u32,
+    mut stop: tokio::sync::watch::Receiver<bool>,
+) -> Result<(), Error>
+where
+    S: FnMut() -> Result<Vec<u8>, Error>,
+{
+    let step = std::time::Duration::from_millis(1000 / u64::from(fps.max(1)));
+    let mut clock = tokio::time::interval(step);
+    clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            _ = clock.tick() => {
+                let encoded = source()?;
+                if encoded.is_empty() {
+                    continue;
+                }
+                share.send_frame(&encoded).await?;
+            }
+            changed = stop.changed() => {
+                // the flag going true, or the other end going away, both mean stop
+                if changed.is_err() || *stop.borrow() {
+                    return Ok(());
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -228,6 +263,31 @@ mod tests {
             sent
         );
         assert!(sent > 0);
+    }
+
+
+    #[tokio::test]
+    async fn the_clock_sends_frames_and_stops_when_told() {
+        let server = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let target = server.local_addr().unwrap().to_string();
+        let client = Arc::new(tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap());
+        let share = Share::new(client, target, key(), 3, 30);
+
+        let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+        let mut made = 0;
+        let source = move || {
+            made += 1;
+            Ok(vec![0, 0, 0, 1, 0x65, made as u8])
+        };
+
+        let running = tokio::spawn(run(share, source, 30, stop_rx));
+        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+        stop_tx.send(true).unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(2), running)
+            .await
+            .expect("the loop stops when told")
+            .expect("no panic")
+            .expect("no error");
     }
 
     #[tokio::test]

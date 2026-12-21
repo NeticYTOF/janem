@@ -140,12 +140,141 @@ impl Assembler {
     }
 }
 
+
+/// a decoded picture, in rgb, at whatever size the share was sent at
+#[cfg(feature = "video")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picture {
+    /// pixels across
+    pub width: usize,
+    /// pixels down
+    pub height: usize,
+    /// three bytes a pixel, row by row
+    pub rgb: Vec<u8>,
+}
+
+#[cfg(feature = "video")]
+impl Picture {
+    /// the colour of one pixel, clamped to the picture
+    pub fn pixel(&self, x: usize, y: usize) -> (u8, u8, u8) {
+        if self.width == 0 || self.height == 0 {
+            return (0, 0, 0);
+        }
+        let x = x.min(self.width - 1);
+        let y = y.min(self.height - 1);
+        let at = (y * self.width + x) * 3;
+        (self.rgb[at], self.rgb[at + 1], self.rgb[at + 2])
+    }
+
+    /// how bright each block of the picture is, on a scale of zero to a hundred, which
+    /// is what a terminal cell can show
+    pub fn blocks(&self, columns: usize, rows: usize) -> Vec<Vec<u8>> {
+        if columns == 0 || rows == 0 || self.width == 0 || self.height == 0 {
+            return Vec::new();
+        }
+        let mut out = vec![vec![0u8; columns]; rows];
+        for (row, line) in out.iter_mut().enumerate() {
+            for (column, cell) in line.iter_mut().enumerate() {
+                let x0 = column * self.width / columns;
+                let x1 = ((column + 1) * self.width / columns).max(x0 + 1);
+                let y0 = row * self.height / rows;
+                let y1 = ((row + 1) * self.height / rows).max(y0 + 1);
+                let mut total = 0u32;
+                let mut count = 0u32;
+                for y in y0..y1.min(self.height) {
+                    for x in x0..x1.min(self.width) {
+                        let (r, g, b) = self.pixel(x, y);
+                        // the same weights a terminal uses for brightness
+                        total += (u32::from(r) * 30 + u32::from(g) * 59 + u32::from(b) * 11) / 100;
+                        count += 1;
+                    }
+                }
+                *cell = if count == 0 { 0 } else { (total / count).min(100) as u8 };
+            }
+        }
+        out
+    }
+}
+
+/// the decoder a watched share runs on: whole frames in, rgb pictures out
+#[cfg(feature = "video")]
+pub struct Player {
+    decoder: openh264::decoder::Decoder,
+}
+
+#[cfg(feature = "video")]
+impl Player {
+    /// a decoder ready for the first keyframe
+    pub fn new() -> Result<Self, Error> {
+        let decoder = openh264::decoder::Decoder::new()
+            .map_err(|e| Error::Protocol(format!("video: no decoder: {e}")))?;
+        Ok(Self { decoder })
+    }
+
+    /// decode one whole frame. `None` means the decoder wanted more before it could
+    /// produce a picture, which happens for the frames before the first keyframe.
+    pub fn picture(&mut self, frame: &[u8]) -> Result<Option<Picture>, Error> {
+        use openh264::formats::YUVSource;
+        let decoded = self
+            .decoder
+            .decode(frame)
+            .map_err(|e| Error::Protocol(format!("video: a frame would not decode: {e}")))?;
+        let Some(decoded) = decoded else { return Ok(None) };
+        let (width, height) = decoded.dimensions();
+        let mut rgb = vec![0u8; width * height * 3];
+        decoded.write_rgb8(&mut rgb);
+        Ok(Some(Picture { width, height, rgb }))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn key() -> Vec<u8> {
         (0..32u8).collect()
+    }
+
+
+    #[cfg(feature = "video")]
+    #[test]
+    fn a_picture_comes_out_of_the_decoder_at_its_own_size() {
+        // a frame with a left-to-right gradient, so a picture that is all one colour
+        // would be caught
+        let (width, height) = (64u32, 48u32);
+        let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+        for _y in 0..height {
+            for x in 0..width {
+                let shade = (x * 255 / width.max(1)) as u8;
+                rgba.extend_from_slice(&[shade, shade, shade, 255]);
+            }
+        }
+        let frame = crate::voice::capture::frame_from_rgba(&rgba, width, height, width)
+            .expect("a frame from pixels");
+        let mut encoder = crate::voice::capture::Encoder::new().expect("an encoder");
+        let encoded = encoder.encode(&frame).expect("an encoded frame");
+        assert!(!encoded.is_empty());
+
+        let mut player = Player::new().expect("a decoder");
+        let picture = player.picture(&encoded).expect("decodes").expect("a picture");
+        assert_eq!(picture.width, width as usize);
+        assert_eq!(picture.height, height as usize);
+
+        // the left side is dark and the right side is light, as the gradient was
+        let left = picture.pixel(1, picture.height / 2);
+        let right = picture.pixel(picture.width - 2, picture.height / 2);
+        assert!(
+            right.0 > left.0 + 40,
+            "the gradient survives the codec: {left:?} to {right:?}"
+        );
+
+        let blocks = picture.blocks(20, 10);
+        assert_eq!(blocks.len(), 10);
+        assert_eq!(blocks[0].len(), 20);
+        assert!(
+            blocks[5][19] > blocks[5][0],
+            "the right of the picture is brighter than the left"
+        );
     }
 
     #[cfg(feature = "video")]

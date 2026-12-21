@@ -47,6 +47,7 @@ pub async fn run(
     key: Vec<u8>,
     output: Output,
     dave: Option<super::DaveSlot>,
+    callers: super::CallersHandle,
 ) -> Result<(), Error> {
     let mut player = Player::new()?;
     let mut buffer = vec![0u8; 2048];
@@ -59,6 +60,7 @@ pub async fn run(
         if length <= packet::HEADER_LEN + packet::TAG_LEN {
             continue;
         }
+        let ssrc = packet::ssrc_of(&buffer[..length]);
         let Ok((_, _, frame)) = packet::open(&key, &buffer[..length]) else {
             continue;
         };
@@ -84,7 +86,18 @@ pub async fn run(
         let _ = &dave;
         match player.decode(&frame) {
             Ok(samples) => {
-                output.push(samples);
+                // how loud this person should be, and silence when they are muted. a
+                // stream nobody has claimed plays as sent rather than being dropped.
+                let mut shaped = samples.to_vec();
+                let user = ssrc.and_then(|ssrc| {
+                    callers.lock().ok().and_then(|callers| callers.user_for(ssrc))
+                });
+                if let Some(user) = user
+                    && let Ok(callers) = callers.lock()
+                {
+                    callers.shape(user, &mut shaped);
+                }
+                output.push(&shaped);
                 played += 1;
                 if played == 1 {
                     tracing::info!("voice: first packet decoded");

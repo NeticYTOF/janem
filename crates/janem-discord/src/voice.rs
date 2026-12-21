@@ -420,8 +420,12 @@ pub async fn connect(
     #[cfg(not(feature = "dave"))]
     let dave: Option<DaveSlot> = None;
 
+    // who is who is kept for every call, encrypted or not: a mute and a volume per
+    // person are useful in a call with no encryption at all
+    let callers: CallersHandle = std::sync::Arc::new(std::sync::Mutex::new(Callers::new()));
+
     let (control, control_rx) = tokio::sync::mpsc::unbounded_channel();
-    tokio::spawn(control_loop(write, read, interval, control_rx, dave.clone()));
+    tokio::spawn(control_loop(write, read, interval, control_rx, dave.clone(), callers.clone()));
 
     // the socket, the address and the key stay with the caller now. this is the
     // handle a sender needs, and dropping it would mean opening the whole handshake
@@ -436,6 +440,7 @@ pub async fn connect(
         heartbeat: std::time::Duration::from_millis(interval),
         control,
         dave,
+        callers,
     })
 }
 
@@ -458,6 +463,8 @@ pub struct VoiceConnection {
     control: tokio::sync::mpsc::UnboundedSender<Value>,
     /// the group the call is encrypted with, when the server wanted one
     pub dave: Option<DaveSlot>,
+    /// who is who in the call, and how loud each of them is
+    pub callers: CallersHandle,
 }
 
 impl VoiceConnection {
@@ -565,6 +572,7 @@ async fn control_loop<W, R>(
     interval_ms: u64,
     mut control: tokio::sync::mpsc::UnboundedReceiver<Value>,
     dave: Option<DaveSlot>,
+    callers: CallersHandle,
 ) where
     W: futures_util::Sink<tokio_tungstenite::tungstenite::Message> + Unpin,
     R: futures_util::Stream<
@@ -597,17 +605,13 @@ async fn control_loop<W, R>(
             frame = read.next() => {
                 match frame {
                     Some(Ok(Message::Text(text))) => {
-                        // every encryption step the server asks for is answered here,
-                        // so the socket has one place that knows the protocol
-                        #[cfg(feature = "dave")]
-                        if let Some(group) = &dave
-                            && let Some(reply) = dave_step(group, text.as_str()).await
+                        // every frame that matters is answered in one place: who is in
+                        // the call, and every encryption step the server asks for
+                        if let Some(reply) = handle_frame(text.as_str(), &dave, &callers).await
                             && write.send(Message::Text(reply.to_string().into())).await.is_err()
                         {
                             return;
                         }
-                        #[cfg(not(feature = "dave"))]
-                        let _ = (&dave, &text);
                     }
                     Some(Ok(Message::Close(_))) | None => return,
                     Some(Err(_)) => return,
@@ -621,12 +625,37 @@ async fn control_loop<W, R>(
 
 /// one encryption step, answered with the message the server expects back, or nothing
 /// when the step needs no reply. a build without dave never gets here.
+
+/// everything a voice frame can mean to this client: who is in the call, and the
+/// encryption steps. returns the message to send back when the frame expects one.
+async fn handle_frame(text: &str, dave: &Option<DaveSlot>, callers: &CallersHandle) -> Option<Value> {
+    let body: Value = serde_json::from_str(text).ok()?;
+
+    // who is who, which every call needs whether or not it is encrypted
+    if let Some(who) = who_is_who(&body)
+        && let Ok(mut callers) = callers.lock()
+    {
+        match who {
+            Who::Heard { ssrc, user_id } => callers.heard(ssrc, user_id),
+            Who::Left { user_id } => callers.left(user_id),
+        }
+    }
+
+    #[cfg(feature = "dave")]
+    if let Some(group) = dave {
+        return dave_step(group, &body).await;
+    }
+    #[cfg(not(feature = "dave"))]
+    let _ = dave;
+
+    None
+}
+
 #[cfg(feature = "dave")]
-async fn dave_step(group: &DaveSlot, text: &str) -> Option<Value> {
+async fn dave_step(group: &DaveSlot, body: &Value) -> Option<Value> {
     use crate::voice::dave::{self, Op};
 
-    let body: Value = serde_json::from_str(text).ok()?;
-    let step = dave::parse_op(&body)?;
+    let step = dave::parse_op(body)?;
     let mut dave = group.lock().await;
     match step {
         // the server's package, then our key package: the order matters, because a key
@@ -690,8 +719,189 @@ async fn dave_step(group: &DaveSlot, text: &str) -> Option<Value> {
     }
 }
 
+
+/// who is who in a call, and what the person watching wants done with them.
+///
+/// the streams come from the server's speaking message, which names the person and
+/// the stream in one frame. the settings are local: a mute and a gain per person,
+/// which is the thing a call without them cannot do, because one loud person makes
+/// everyone else inaudible.
+#[derive(Debug, Default)]
+pub struct Callers {
+    streams: std::collections::HashMap<u32, u64>,
+    settings: std::collections::HashMap<u64, Person>,
+}
+
+/// what one person in the call sounds like to us
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Person {
+    pub muted: bool,
+    /// volume in percent, so 100 is as sent and 0 is silence
+    pub gain: u8,
+}
+
+impl Default for Person {
+    fn default() -> Self {
+        Self { muted: false, gain: 100 }
+    }
+}
+
+impl Callers {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// the server said who is speaking on which stream
+    pub fn heard(&mut self, ssrc: u32, user_id: u64) {
+        self.streams.insert(ssrc, user_id);
+    }
+
+    pub fn left(&mut self, user_id: u64) {
+        self.streams.retain(|_, known| *known != user_id);
+        self.settings.remove(&user_id);
+    }
+
+    pub fn user_for(&self, ssrc: u32) -> Option<u64> {
+        self.streams.get(&ssrc).copied()
+    }
+
+    pub fn known(&self) -> usize {
+        self.streams.len()
+    }
+
+    pub fn mute(&mut self, user_id: u64, muted: bool) {
+        self.settings.entry(user_id).or_default().muted = muted;
+    }
+
+    pub fn set_gain(&mut self, user_id: u64, gain: u8) {
+        self.settings.entry(user_id).or_default().gain = gain.min(200);
+    }
+
+    /// nudge the volume up or down by ten, which is what a key press does
+    pub fn louder(&mut self, user_id: u64, up: bool) {
+        let current = self.settings.entry(user_id).or_default().gain;
+        let next = if up { current.saturating_add(10) } else { current.saturating_sub(10) };
+        self.settings.entry(user_id).or_default().gain = next.min(200);
+    }
+
+    pub fn person(&self, user_id: u64) -> Person {
+        self.settings.get(&user_id).copied().unwrap_or_default()
+    }
+
+    /// the sound as this person should be heard: muted is silence, and the gain is
+    /// applied with saturation so a loud voice cannot wrap around into a crackle
+    pub fn shape(&self, user_id: u64, samples: &mut [i16]) {
+        let person = self.person(user_id);
+        if person.muted {
+            samples.fill(0);
+            return;
+        }
+        if person.gain == 100 {
+            return;
+        }
+        for sample in samples.iter_mut() {
+            let scaled = (*sample as i32) * (person.gain as i32) / 100;
+            *sample = scaled.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+        }
+    }
+}
+
+/// the shared handle a call uses for who is who
+pub type CallersHandle = std::sync::Arc<std::sync::Mutex<Callers>>;
+
+/// one frame from the voice socket that says something about who is in the call
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Who {
+    Heard { ssrc: u32, user_id: u64 },
+    Left { user_id: u64 },
+}
+
+fn snowflake(data: &Value, field: &str) -> Option<u64> {
+    match data.get(field)? {
+        Value::String(text) => text.parse().ok(),
+        other => other.as_u64(),
+    }
+}
+
+/// read the frames that say who is in the call. this runs in every call, encrypted or
+/// not, because a mute per person is useful in a call that has no encryption at all.
+pub fn who_is_who(body: &Value) -> Option<Who> {
+    let opcode = body.get("op").and_then(Value::as_u64)?;
+    let data = body.get("d")?;
+    match opcode {
+        // the server's version of speaking carries a user; the client's version about
+        // itself carries none, and must not be read as somebody else
+        5 => Some(Who::Heard {
+            ssrc: data.get("ssrc")?.as_u64()? as u32,
+            user_id: snowflake(data, "user_id")?,
+        }),
+        13 => Some(Who::Left { user_id: snowflake(data, "user_id")? }),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_server_speaking_frame_names_who_is_on_a_stream() {
+        let body = serde_json::json!({ "op": 5, "d": { "speaking": 1, "ssrc": 77, "user_id": "1234" } });
+        assert_eq!(who_is_who(&body), Some(Who::Heard { ssrc: 77, user_id: 1234 }));
+    }
+
+    #[test]
+    fn our_own_speaking_frame_is_not_someone_else() {
+        let body = serde_json::json!({ "op": 5, "d": { "speaking": 1, "delay": 0, "ssrc": 77 } });
+        assert_eq!(who_is_who(&body), None);
+    }
+
+    #[test]
+    fn a_muted_person_is_silence() {
+        let mut callers = Callers::new();
+        callers.heard(5, 9);
+        callers.mute(9, true);
+        let mut sound = vec![1000i16, -2000, 3000];
+        callers.shape(9, &mut sound);
+        assert_eq!(sound, vec![0, 0, 0]);
+    }
+
+    #[test]
+    fn the_gain_scales_and_never_wraps_around() {
+        let mut callers = Callers::new();
+        callers.set_gain(9, 50);
+        let mut sound = vec![1000i16, -2000];
+        callers.shape(9, &mut sound);
+        assert_eq!(sound, vec![500, -1000]);
+
+        callers.set_gain(9, 200);
+        let mut loud = vec![20_000i16, -20_000];
+        callers.shape(9, &mut loud);
+        assert_eq!(loud, vec![i16::MAX, i16::MIN]);
+    }
+
+    #[test]
+    fn the_volume_keys_stop_at_the_ends() {
+        let mut callers = Callers::new();
+        for _ in 0..40 {
+            callers.louder(9, true);
+        }
+        assert_eq!(callers.person(9).gain, 200);
+        for _ in 0..40 {
+            callers.louder(9, false);
+        }
+        assert_eq!(callers.person(9).gain, 0);
+    }
+
+    #[test]
+    fn someone_leaving_takes_their_stream_and_their_volume_with_them() {
+        let mut callers = Callers::new();
+        callers.heard(5, 9);
+        callers.set_gain(9, 40);
+        callers.left(9);
+        assert_eq!(callers.user_for(5), None);
+        assert_eq!(callers.person(9).gain, 100);
+    }
+
     use super::*;
 
     #[test]
@@ -740,6 +950,7 @@ mod tests {
             heartbeat: std::time::Duration::from_secs(30),
             control,
             dave: None,
+            callers: std::sync::Arc::new(std::sync::Mutex::new(Callers::new())),
         };
 
         let frame = b"an opus frame would be here".to_vec();

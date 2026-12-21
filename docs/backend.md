@@ -222,6 +222,15 @@ person map. that message is also the reason a frame without a user is ignored: t
 client sends the same opcode about itself, and reading that as a map entry would put
 the wrong person on a stream.
 
+a call also knows how loud each person is. `Callers` keeps the stream to person map
+and a mute and a gain per person, and the receiving side shapes each person's sound
+before it reaches the speaker: muted is silence, and a gain is applied with
+saturation so a loud voice cannot wrap around into a crackle. the map is built in
+every call, encrypted or not, because a mute per person is worth having in a call
+with no encryption at all. what is not wired is the interface half: there are no keys
+yet to mute the person under the cursor or turn them up, so the settings exist and
+nothing sets them.
+
 what is still not proven: none of this has been in a real call yet. every piece is
 tested against the wire shapes and the library, but a call with another person in it
 is the only thing that can prove the exchange finishes and sound comes back. the next

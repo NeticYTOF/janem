@@ -506,6 +506,7 @@ async fn join_call(call: crate::voice::VoiceConnection) -> Result<(), crate::err
             call.key_bytes(),
             output,
             call.dave.clone(),
+            call.callers.clone(),
         ));
         let sent = crate::voice::sender::run(call, None).await;
         listener.abort();

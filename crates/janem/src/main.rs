@@ -1084,6 +1084,8 @@ fn overlay_kind(kind: &str) -> janem_tui::OverlayKind {
     "prompt" => janem_tui::OverlayKind::Prompt,
     "gifs" => janem_tui::OverlayKind::Gifs,
     "stickers" => janem_tui::OverlayKind::Stickers,
+    "accounts" => janem_tui::OverlayKind::Accounts,
+    "colours" => janem_tui::OverlayKind::Colours,
         "confirm" => janem_tui::OverlayKind::Confirm,
         _ => janem_tui::OverlayKind::Palette,
     }

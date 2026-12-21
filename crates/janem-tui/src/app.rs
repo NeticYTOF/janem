@@ -1717,10 +1717,6 @@ pub(crate) fn overlay_for(
             .iter()
             .map(|(title, url, dims)| item(title, Some(dims), Some(url)))
             .collect(),
-        // a picker that has not been filled yet says so rather than opening blank
-        OverlayKind::Stickers if snapshot.stickers.is_empty() => {
-            vec![item("no stickers yet, they load in a moment", None, None)]
-        }
         // the line is all a row needs: the id is looked up by it when one is picked,
         // because a column of numbers is noise on a screen
         OverlayKind::Stickers => snapshot

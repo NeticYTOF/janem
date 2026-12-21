@@ -1147,6 +1147,27 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
         })
         .collect();
 
+    // a list with nothing in it says why rather than leaving an empty box, because an
+    // empty frame reads as a broken screen
+    if items.is_empty() {
+        let said = if overlay.query.is_empty()
+            || matches!(overlay.kind, OverlayKind::Gifs | OverlayKind::Stickers)
+        {
+            empty_line(overlay.kind)
+        } else {
+            format!("nothing matches {}", overlay.query)
+        };
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                format!(" {said}"),
+                theme.dim(Token::Faint),
+            )))
+            .wrap(ratatui::widgets::Wrap { trim: false }),
+            list_area,
+        );
+        return;
+    }
+
     // the list scrolls with the selection, so a list longer than the box still
     // shows the row that is about to be picked
     let mut state = ratatui::widgets::ListState::default();
@@ -1157,6 +1178,27 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
         *state.offset_mut() = selected + 1 - rows;
     }
     frame.render_stateful_widget(List::new(items), list_area, &mut state);
+}
+
+/// what an empty list says, so a screen with nothing in it is never a blank box
+fn empty_line(kind: OverlayKind) -> String {
+    match kind {
+        OverlayKind::Inbox => "nothing waiting: mentions and dms land here".to_owned(),
+        OverlayKind::Pins => "nothing pinned in this channel".to_owned(),
+        OverlayKind::Search => "nothing found yet, type to search this channel".to_owned(),
+        OverlayKind::Gifs => "no gifs came back, type to search".to_owned(),
+        OverlayKind::Stickers => "no stickers yet, they load in a moment".to_owned(),
+        OverlayKind::Switcher => "no channels to go to yet".to_owned(),
+        OverlayKind::Palette => "no commands match".to_owned(),
+        OverlayKind::Keymap => "no keys match".to_owned(),
+        OverlayKind::Reactions => "no emoji to react with".to_owned(),
+        OverlayKind::Accounts => "no accounts saved, enter adds one".to_owned(),
+        OverlayKind::Colours => "no colours to pick from".to_owned(),
+        OverlayKind::Theme => "no colours to change".to_owned(),
+        OverlayKind::Leader => "no leader keys, they come from the keymap file".to_owned(),
+        OverlayKind::Choice => "nothing to pick from".to_owned(),
+        _ => "nothing here yet, esc closes this".to_owned(),
+    }
 }
 
 /// cut a string to a width in cells, adding an ellipsis when it had to cut
@@ -1213,6 +1255,48 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_list_with_nothing_in_it_says_why() {
+        let mut app = main_app();
+        // every list that can be empty at some point, at every size it is checked at
+        let empty = [
+            OverlayKind::Inbox,
+            OverlayKind::Pins,
+            OverlayKind::Search,
+            OverlayKind::Switcher,
+            OverlayKind::Accounts,
+            OverlayKind::Theme,
+            OverlayKind::Leader,
+        ];
+        for kind in empty {
+            app.snapshot.inbox.clear();
+            app.snapshot.pins.clear();
+            app.snapshot.search_results.clear();
+            app.snapshot.channels.clear();
+            app.snapshot.guilds.clear();
+            app.settings.accounts.clear();
+            app.open_overlay(kind);
+            if let Some(overlay) = &mut app.overlay {
+                overlay.items.clear();
+            }
+            for (width, height) in [(100u16, 30u16), (140, 40), (180, 50)] {
+                let frame = crate::dump_frame(&app, width, height);
+                if kind == OverlayKind::Inbox && width == 100 {
+                    println!("{frame}");
+                }
+                // the sentence wraps inside a narrow box, so the first two words are
+                // what can be looked for on one line
+                let said = empty_line(kind);
+                let fragment: Vec<&str> = said.split_whitespace().take(2).collect();
+                let fragment = fragment.join(" ");
+                assert!(
+                    frame.contains(&fragment),
+                    "{kind:?} at {width}x{height} should say {said:?}:\n{frame}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn the_people_in_the_call_sit_under_their_channel() {

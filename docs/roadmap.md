@@ -46,6 +46,9 @@ what janem does differently.
 - the leader window: `space` opens a short list of single letters, each running an
   action, with the letters living in a `[leader_chords]` table in the keymap file so a
   bad name is reported rather than silently dead. `enter` runs the row under the cursor.
+- a dead-end pass, first half: every list that can be empty now says why in one line
+  instead of drawing an empty box, including when a filter is what emptied it. checked
+  across seven lists at 100x30, 140x40 and 180x50.
 - sending a sticker: `G` opens the picker with the server's own stickers first and then
   discord's packs, and `enter` sends the one under the cursor. the picker says it is
   loading rather than opening blank, and an id is never shown on screen: the row carries

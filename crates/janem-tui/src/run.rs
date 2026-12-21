@@ -2940,20 +2940,17 @@ mod tests {
             Action::FetchStickers { guild: app.selected_guild().map(|row| row.id.clone()) }
         );
         assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::Stickers));
+        // the picker has no rows yet, and the frame says so instead of showing a blank box
         assert!(
             app.overlay
                 .as_ref()
-                .and_then(|overlay| overlay.items.first())
-                .map(|item| item.label.contains("load in a moment"))
-                .unwrap_or(false),
-            "the empty picker says it is loading"
+                .map(|overlay| overlay.items.is_empty())
+                .unwrap_or(false)
         );
-        // picking that row says it is not a sticker yet, rather than sending nothing
-        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        let frame = crate::dump_frame(&app, 100, 30);
         assert!(
-            app.notice.as_deref().unwrap_or_default().contains("not loaded"),
-            "the placeholder row is not a sticker: {:?}",
-            app.notice
+            frame.contains("no stickers yet"),
+            "the empty picker says it is loading: {frame}"
         );
 
         app.snapshot.stickers = vec![

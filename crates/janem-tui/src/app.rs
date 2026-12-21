@@ -1190,6 +1190,15 @@ impl App {
     ///
     /// returns the new status when the change is one only the gateway can carry,
     /// so the caller can send it
+    /// write the channel list's current width down, for a drag that just ended
+    ///
+    /// a drag sets the width on every event it fires, so the file is written once, when
+    /// the hand lets go, rather than a hundred times on the way across the screen
+    pub fn remember_channel_width(&mut self) -> bool {
+        let width = self.channel_width.get();
+        self.save_setting("ui", "channel_width", &width.to_string())
+    }
+
     /// widen or narrow the list the cursor is in by a couple of columns
     ///
     /// the same bounds a drag on the channel list's edge has, so the two ways of doing

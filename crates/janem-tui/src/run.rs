@@ -1545,6 +1545,9 @@ pub fn handle_mouse(app: &mut App, mouse: MouseEvent) -> Action {
         }
         MouseEventKind::Up(MouseButton::Left) if app.dragging.get() => {
             app.dragging.set(false);
+            // the width is kept, the same way the keyboard keeps it, so a hand on the
+            // mouse is not a second class way of setting it
+            app.remember_channel_width();
             Action::None
         }
         MouseEventKind::ScrollDown => {
@@ -2741,6 +2744,37 @@ mod tests {
             .and_then(|item| item.description.clone())
             .unwrap_or_default();
         assert!(says.starts_with("off"), "the row should say off: {says}");
+    }
+
+    #[test]
+    fn a_width_set_by_dragging_is_kept_too() {
+        let mut app = main_app();
+        let path = std::env::temp_dir().join(format!("janem-drag-{}.toml", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        app.config_path = Some(path.clone());
+        let regions = app.regions.get();
+        app.dragging.set(true);
+
+        let drag = MouseEvent {
+            kind: MouseEventKind::Drag(MouseButton::Left),
+            column: regions.channels.x + 28,
+            row: regions.channels.y + 2,
+            modifiers: KeyModifiers::NONE,
+        };
+        handle_mouse(&mut app, drag);
+        // nothing is written while the hand is still moving
+        assert!(!path.exists(), "the file should wait for the drag to end");
+
+        let up = MouseEvent {
+            kind: MouseEventKind::Up(MouseButton::Left),
+            column: regions.channels.x + 28,
+            row: regions.channels.y + 2,
+            modifiers: KeyModifiers::NONE,
+        };
+        handle_mouse(&mut app, up);
+        let text = std::fs::read_to_string(&path).expect("the config was written");
+        assert!(text.contains("channel_width = 28"), "{text}");
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

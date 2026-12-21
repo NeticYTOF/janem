@@ -621,8 +621,16 @@ fn run_tui(
                     .take()
                     .and_then(|(id, _)| id.parse::<u64>().ok())
                     .map(janem_discord::MessageId);
+                // the files are remembered against the nonce until discord answers, so
+                // a refusal can put them back where they were
+                let sent = nonce();
+                app.sending_files = Some((
+                    sent.clone(),
+                    channel_id.0.to_string(),
+                    paths.clone(),
+                ));
                 let command = Command::SendAttachment {
-                    nonce: nonce(),
+                    nonce: sent.clone(),
                     channel_id,
                     paths,
                     content,
@@ -630,7 +638,17 @@ fn run_tui(
                 };
                 match runtime_handle.block_on(sender.send(command)) {
                     Ok(()) => None,
-                    Err(err) => Some(format!("could not send that file: {}", err.message())),
+                    Err(err) => {
+                        // the send never left, so the files go straight back under the box
+                        let back = app.files_refused(&sent);
+                        Some(match back {
+                            janem_tui::app::Refusal::Back => format!(
+                                "could not send those files: {} - they are back under the box",
+                                err.message()
+                            ),
+                            _ => format!("could not send those files: {}", err.message()),
+                        })
+                    }
                 }
             }
             Action::LoadOlder { channel, before } => {

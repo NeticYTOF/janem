@@ -370,6 +370,12 @@ reading.
   to the set rather than replacing the first, a picked file is marked `✓` in the
   picker and counted in its title (`2 picked  C:\path`), picking it again takes it
   off, and the eleventh is refused with the reason rather than by discord
+- a file send that comes back refused puts its files back under the box and the
+  cursor with them, so the next `enter` is the retry. the notice leads with what
+  became of them (`files back under the box - discord is holding this channel for
+  3s`) because the status line is one line. a refusal that arrives after the
+  channel changed drops them instead, with `files dropped, the channel changed`,
+  since a file put under the wrong channel's box is worse than one to pick again
 - the suggestion box is drawn above the composer, opaque, with its own border and
   a title showing what has been typed after the trigger
 

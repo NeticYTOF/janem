@@ -576,6 +576,17 @@ pub fn name_of(path: &str) -> String {
         .unwrap_or_else(|| path.to_owned())
 }
 
+/// what became of a file send that came back refused
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// the refusal was for some other command, so nothing here changed
+    NotMine,
+    /// the files are under the box again, waiting for the next enter
+    Back,
+    /// the files were dropped, because the channel changed while the send was out
+    Gone,
+}
+
 /// one row inside an overlay
 #[derive(Debug, Clone)]
 pub struct OverlayItem {
@@ -1287,6 +1298,10 @@ pub struct App {
     /// with them can be typed first, and they are dropped when the channel changes,
     /// because a file sent to the wrong channel is worse than picking it again
     pub pending_files: Vec<String>,
+    /// the files a send is carrying, with the nonce it went out under and the channel
+    /// it was sent to, so a refusal puts them back under the box instead of making them
+    /// be picked again, and never into a different channel's box
+    pub sending_files: Option<(String, String, Vec<String>)>,
     /// which messages were on screen in the last frame, in reading order, so their
     /// pictures can be asked for without waiting for the cursor to reach them
     pub visible_messages: std::cell::RefCell<Vec<usize>>,
@@ -1384,6 +1399,7 @@ impl App {
     read_marks: std::collections::HashMap::new(),
     read_marks_path: None,
     pending_files: Vec::new(),
+    sending_files: None,
     files_at: std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")),
     visible_messages: std::cell::RefCell::new(Vec::new()),
     message_rows: std::cell::RefCell::new(Vec::new()),
@@ -1973,6 +1989,45 @@ impl App {
         let end = self.composer.chars().count() as isize;
         let moved = (at + delta).clamp(0, end);
         self.set_composer_cursor(moved as usize);
+    }
+
+    /// put a refused send's files back under the box, and say what became of them
+    ///
+    /// the nonce is checked, so a refusal for some other command does not bring back a
+    /// set of files that are already gone. the channel is checked too: a refusal that
+    /// arrives after the cursor has moved on drops the files rather than putting them
+    /// under a box they were never sent from
+    pub fn files_refused(&mut self, nonce: &str) -> Refusal {
+        let (channel, files) = match &self.sending_files {
+            Some((sent, channel, files)) if sent == nonce => (channel.clone(), files.clone()),
+            _ => return Refusal::NotMine,
+        };
+        self.sending_files = None;
+        let here = self
+            .selected_channel()
+            .map(|row| row.id == channel)
+            .unwrap_or(false);
+        if !here {
+            return Refusal::Gone;
+        }
+        self.pending_files = files;
+        // the box takes the cursor as well, so the next key can be the enter that the
+        // sentence promises
+        self.focus = Pane::Messages;
+        self.editing = true;
+        Refusal::Back
+    }
+
+    /// the send landed, so its files are no longer waiting to be tried again
+    pub fn files_accepted(&mut self, nonce: &str) {
+        if self
+            .sending_files
+            .as_ref()
+            .map(|(sent, _, _)| sent == nonce)
+            .unwrap_or(false)
+        {
+            self.sending_files = None;
+        }
     }
 
     /// hold a file for the next message, or take it back off when it is already held

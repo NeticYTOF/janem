@@ -61,7 +61,7 @@ impl Live {
                 janem_discord::ClientEvent::Latency(duration) => {
                     self.latency_ms = Some(duration.as_millis());
                 }
-                janem_discord::ClientEvent::CommandFailed { nonce: _, error } => {
+                janem_discord::ClientEvent::CommandFailed { nonce, error } => {
                     // a rate limit is a wait with a number on it, so the number goes on
                     // the channel rather than only into a sentence, and the sentence
                     // stops being about a nonce, which means nothing to a person
@@ -71,13 +71,32 @@ impl Live {
                             app.hold_channel(&channel, seconds);
                         }
                     }
-                    app.notice = Some(match &error {
+                    // a refused file send puts its files back under the box, because the
+                    // sentence on its own leaves walking the picker again as the only way
+                    // to try once more
+                    let refused = app.files_refused(&nonce);
+                    let said = match &error {
                         janem_discord::Error::RateLimit { retry_after_ms, .. } => format!(
                             "discord is holding this channel for {}s",
                             retry_after_ms.div_ceil(1000)
                         ),
                         other => other.message(),
+                    };
+                    // what became of the files goes first, because the status line is
+                    // one line and it is the files a person is looking for, not the
+                    // reason they came back
+                    app.notice = Some(match refused {
+                        crate::app::Refusal::Back => {
+                            format!("files back under the box - {said}")
+                        }
+                        crate::app::Refusal::Gone => {
+                            format!("files dropped, the channel changed - {said}")
+                        }
+                        crate::app::Refusal::NotMine => said,
                     });
+                }
+                janem_discord::ClientEvent::CommandOk { nonce, .. } => {
+                    app.files_accepted(&nonce);
                 }
                 janem_discord::ClientEvent::Error(error) => {
                     app.notice = Some(error.message());
@@ -3435,6 +3454,46 @@ mod tests {
             app.notice
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_refused_file_send_puts_the_files_back() {
+        let mut app = main_app();
+        let channel = app.selected_channel().expect("a channel").id.clone();
+        let files = vec![
+            "C:\\shots\\one.png".to_owned(),
+            "C:\\shots\\two.png".to_owned(),
+        ];
+        app.sending_files = Some(("nonce-1".to_owned(), channel.clone(), files.clone()));
+
+        // a refusal for another command leaves them alone
+        assert_eq!(app.files_refused("nonce-2"), crate::app::Refusal::NotMine);
+        assert!(app.pending_files.is_empty());
+        assert!(app.sending_files.is_some(), "the send is still out");
+
+        // the send's own refusal brings the files back, and the box with them, so the
+        // enter the sentence promises is the next key
+        assert_eq!(app.files_refused("nonce-1"), crate::app::Refusal::Back);
+        assert_eq!(app.pending_files, files);
+        assert!(app.sending_files.is_none(), "the send is answered");
+        assert!(app.editing, "the box takes the cursor");
+
+        // and the banner says they are waiting again
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("2 files picked"), "{frame}");
+
+        // a refusal that arrives after the channel changed drops them rather than
+        // putting them under a box they were never sent from
+        app.pending_files.clear();
+        app.sending_files = Some(("nonce-3".to_owned(), "somewhere else".to_owned(), files.clone()));
+        assert_eq!(app.files_refused("nonce-3"), crate::app::Refusal::Gone);
+        assert!(app.pending_files.is_empty(), "{:?}", app.pending_files);
+
+        // an answer that landed takes the files out of the waiting state for good
+        app.sending_files = Some(("nonce-4".to_owned(), channel, files));
+        app.files_accepted("nonce-4");
+        assert!(app.sending_files.is_none());
+        assert!(app.pending_files.is_empty(), "a send that landed is not put back");
     }
 
     #[test]

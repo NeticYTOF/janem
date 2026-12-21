@@ -286,10 +286,21 @@ a stream is three gateway messages on the ordinary socket, not the voice one:
 and one voice state: `VOICE_STATE_UPDATE` (4) with `self_video: true` in the same
 channel, which is what tells discord this client is sending video.
 
-what is not read yet: the rtp shape the frames travel in, the handshake that turns the
-stream into a video connection on the voice socket, and the codec parameters discord
-will accept. those are in the same library's `StreamConnection` and `MediaUdp`, and they
-are the next thing to read before any of this is written into janem. every piece is
+the stream is a second voice connection, not a mode of the first one. `STREAM_CREATE` is
+answered with a server and a token, and the client opens another voice socket to it,
+identifies with the same handshake janem already implements, and speaks there with its
+own ssrc. the voice opcodes that matter for it are `VIDEO` (12), `MEDIA_SINK_WANTS` (15),
+which is how a client says it wants video, `SESSION_UPDATE` (14) and `SPEAKING` (5), with
+`speaking: 2` rather than 1 for video rather than sound.
+
+so screen share reuses almost everything voice already has: the same identify, the same
+key exchange, the same packet sealing, and a second connection alongside the first. what
+is new is the codec, the rtp payload type for video, the frame clock, and the fact that
+frames are drawn rather than played.
+
+what is not read yet: the rtp shape the frames travel in and the codec parameters discord
+will accept, which are in the same library's `MediaUdp`. that is the last piece to read
+before any of this is written into janem. every piece is
 tested against the wire shapes and the library, but a call with another person in it
 is the only thing that can prove the exchange finishes and sound comes back. the next
 time he joins a call with the audio and dave flags on, that is the test.

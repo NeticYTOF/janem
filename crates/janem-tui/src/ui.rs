@@ -1044,14 +1044,23 @@ fn message_lines<'a>(
             .clamp(8, 48);
         // never more than ten rows: a picture should sit in the conversation, not be it
         let tall = 10.min((room / 2).max(3));
-        let rendered: Vec<Option<crate::media::Rendered>> = {
+        let (rendered, why): (Vec<Option<crate::media::Rendered>>, Vec<String>) = {
             let mut cache = media.borrow_mut();
-            message
+            let rendered = message
                 .medias
                 .iter()
                 .take(count)
                 .map(|path| cache.get(path, room, tall).cloned())
-                .collect()
+                .collect();
+            // the reason is read in the same breath as the miss, so a picture that is
+            // not on screen can say why rather than shrugging at the reader
+            let why = message
+                .medias
+                .iter()
+                .take(count)
+                .map(|path| cache.why(path).unwrap_or("not drawn yet").to_owned())
+                .collect();
+            (rendered, why)
         };
         let name = |path: &str| path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned();
         let rows = rendered
@@ -1063,8 +1072,9 @@ fn message_lines<'a>(
         if rows == 0 {
             // nothing is drawn yet: say what each picture is and how to open it,
             // rather than leaving the message looking like it carried no pictures
-            for path in message.medias.iter().take(count) {
-                let said = crate::media::placeholder(&name(path), "could not be drawn, o opens it");
+            for (path, why) in message.medias.iter().take(count).zip(why.iter()) {
+                let said =
+                    crate::media::placeholder(&name(path), &format!("{why}, o opens it"));
                 for line in wrap(&said, body_width) {
                     lines.push(Line::from(vec![
                         Span::raw("          "),

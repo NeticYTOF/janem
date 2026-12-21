@@ -882,6 +882,15 @@ fn action_items(app: &App) -> Vec<OverlayItem> {
         item("pin".to_owned(), Some("shift+p"), Some("needs manage messages")),
         item("copy message id".to_owned(), Some("shift+i"), None),
     ];
+    // a picture that is not on screen can be tried again from here, which is where a
+    // person looks when a message is not what they expected
+    if app.selected_message().is_some_and(|row| !row.medias.is_empty()) {
+        items.push(item(
+            "try the picture again".to_owned(),
+            None,
+            Some("when it did not draw"),
+        ));
+    }
     if let Some((_, author)) = app.selected_message().and_then(|row| row.reply_to.clone()) {
         items.insert(0, item(format!("go to {author}'s message"), Some("enter"), Some("message")));
     }
@@ -2109,6 +2118,36 @@ pub fn mock_snapshot() -> Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_with_a_picture_offers_to_try_it_again() {
+        let mut app = App::new(Theme::default());
+        app.snapshot = mock_snapshot();
+        let with = app
+            .snapshot
+            .messages
+            .iter()
+            .position(|row| !row.medias.is_empty())
+            .expect("the mock has a message with a picture");
+        app.message_index = with;
+        let items = action_items(&app);
+        assert!(
+            items.iter().any(|item| item.label == "try the picture again"),
+            "no retry row on a message with a picture"
+        );
+
+        // and a message with nothing to draw does not offer to draw it again
+        let without = app
+            .snapshot
+            .messages
+            .iter()
+            .position(|row| row.medias.is_empty())
+            .expect("the mock has a message without one");
+        app.message_index = without;
+        assert!(!action_items(&app)
+            .iter()
+            .any(|item| item.label == "try the picture again"));
+    }
 
     #[test]
     fn the_palette_lists_every_action_the_keymap_offers() {

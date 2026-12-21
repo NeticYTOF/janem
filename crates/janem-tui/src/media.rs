@@ -79,8 +79,28 @@ impl Rendered {
 
 /// decode an image file into half blocks that fit `width` by `height` cells
 pub fn half_blocks(path: &std::path::Path, width: u16, height: u16) -> Option<Rendered> {
-    let image = image::ImageReader::open(path).ok()?.decode().ok()?;
-    Some(half_blocks_of(&image, width, height))
+    half_blocks_or_why(path, width, height).ok()
+}
+
+/// the same decode, but saying what went wrong in words a person can act on
+///
+/// a picture that is not on screen is a question, and "could not be drawn" answers
+/// none of it: a download that is still running, a file that is gone and a format
+/// this build cannot read all look the same and none of them is the same fix
+pub fn half_blocks_or_why(
+    path: &std::path::Path,
+    width: u16,
+    height: u16,
+) -> Result<Rendered, String> {
+    let file = image::ImageReader::open(path).map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => "the file is not on disk, it is still downloading".to_owned(),
+        std::io::ErrorKind::PermissionDenied => "the file cannot be read".to_owned(),
+        _ => format!("the file would not open: {error}"),
+    })?;
+    let image = file
+        .decode()
+        .map_err(|error| format!("not a picture this build can read ({error})"))?;
+    Ok(half_blocks_of(&image, width, height))
 }
 
 /// the pure part: any image into half blocks
@@ -129,6 +149,8 @@ pub fn placeholder(name: &str, reason: &str) -> String {
 #[derive(Debug, Default)]
 pub struct ImageCache {
     entries: HashMap<String, Option<Rendered>>,
+    /// why a picture is not on screen, by path, so the line that says so can say why
+    reasons: HashMap<String, String>,
 }
 
 impl ImageCache {
@@ -141,10 +163,29 @@ impl ImageCache {
     pub fn get(&mut self, path: &str, width: u16, height: u16) -> Option<&Rendered> {
         let key = format!("{path}@{width}x{height}");
         if !self.entries.contains_key(&key) {
-            let rendered = half_blocks(std::path::Path::new(path), width, height);
-            self.entries.insert(key.clone(), rendered);
+            match half_blocks_or_why(std::path::Path::new(path), width, height) {
+                Ok(rendered) => {
+                    self.reasons.remove(path);
+                    self.entries.insert(key.clone(), Some(rendered));
+                }
+                Err(why) => {
+                    self.reasons.insert(path.to_owned(), why);
+                    self.entries.insert(key.clone(), None);
+                }
+            }
         }
         self.entries.get(&key).and_then(|entry| entry.as_ref())
+    }
+
+    /// why a picture is not on screen, when it is not
+    pub fn why(&self, path: &str) -> Option<&str> {
+        self.reasons.get(path).map(String::as_str)
+    }
+
+    /// forget a picture, so the next frame reads the file again
+    pub fn forget(&mut self, path: &str) {
+        self.reasons.remove(path);
+        self.entries.retain(|key, _| !key.starts_with(path));
     }
 
     /// forget everything, when the theme or size changes
@@ -164,6 +205,42 @@ mod tests {
             *pixel = if x < 2 { Rgb([255, 0, 0]) } else { Rgb([0, 0, 255]) };
         }
         image::DynamicImage::ImageRgb8(image)
+    }
+
+    #[test]
+    fn a_picture_that_is_not_there_says_so_and_can_be_tried_again() {
+        let mut cache = ImageCache::new();
+        let missing = std::env::temp_dir().join("janem-not-a-real-picture.png");
+        let _ = std::fs::remove_file(&missing);
+        let path = missing.to_string_lossy().to_string();
+        assert!(cache.get(&path, 4, 2).is_none(), "a missing file drew something");
+        let why = cache.why(&path).unwrap_or_default().to_owned();
+        assert!(why.contains("still downloading"), "the reason was {why:?}");
+
+        // the retry forgets what was known, and a picture that is there afterwards draws
+        let file = std::env::temp_dir().join("janem-retried-picture.png");
+        stripe().save(&file).expect("write the picture");
+        cache.forget(&path);
+        assert!(cache.why(&path).is_none(), "the reason survived the retry");
+        let good = file.to_string_lossy().to_string();
+        assert!(cache.get(&good, 4, 2).is_some(), "a real picture did not draw");
+        assert!(cache.why(&good).is_none(), "a drawn picture kept a reason");
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_picture_says_which_part_failed() {
+        let mut cache = ImageCache::new();
+        let file = std::env::temp_dir().join("janem-junk-picture.png");
+        std::fs::write(&file, b"this is not a picture").expect("write the junk");
+        let path = file.to_string_lossy().to_string();
+        assert!(cache.get(&path, 4, 2).is_none(), "junk bytes drew something");
+        let why = cache.why(&path).unwrap_or_default().to_owned();
+        assert!(
+            why.contains("not a picture this build can read"),
+            "the reason was {why:?}"
+        );
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]

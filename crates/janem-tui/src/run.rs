@@ -2451,6 +2451,32 @@ fn pick_message_action(app: &mut App, picked: Option<&crate::app::OverlayItem>) 
             copy_and_say(app, app.selected_message().map(|row| row.id.clone()), "the message id")
         }
         "copy link" => copy_and_say(app, message_link(app), "a link to the message"),
+        "try the picture again" => {
+            // a picture that did not draw is usually a download that had not finished,
+            // so this forgets what was known about it and the next frame reads the file
+            let pictures: Vec<String> = app
+                .selected_message()
+                .map(|row| row.medias.clone())
+                .unwrap_or_default();
+            if pictures.is_empty() {
+                app.notice = Some("that message has no picture on it".to_owned());
+                return Action::None;
+            }
+            let mut cache = app.media.borrow_mut();
+            for path in &pictures {
+                cache.forget(path);
+            }
+            drop(cache);
+            app.notice = Some(format!(
+                "reading {} again",
+                if pictures.len() == 1 {
+                    "the picture".to_owned()
+                } else {
+                    format!("{} pictures", pictures.len())
+                }
+            ));
+            Action::None
+        }
         "open link" => open_selected(app),
         "edit" => edit_selected(app),
         "delete" => delete_selected(app),

@@ -267,7 +267,29 @@ about thirty seconds, behind a `video` feature that nothing uses yet. that was t
 most likely to be a wall, and it is not one. the rest of screen share is a capture path,
 a frame clock and a decoder, and none of it is started.
 
-what is still not proven: none of this has been in a real call yet. every piece is
+what is still not proven: none of this has been in a real call yet.
+
+## screen share, what the reference says
+
+discord does not document screen sharing, so these are read from a working client,
+`@xijulian/discord-video-stream` version 3.2.4, whose source is readable on jsdelivr.
+the opcodes are in `src/client/GatewayOpCodes.ts` and the payloads in
+`src/client/Streamer.ts`.
+
+a stream is three gateway messages on the ordinary socket, not the voice one:
+
+- `STREAM_CREATE` (18) with `{ type: "guild", guild_id, channel_id, preferred_region }`
+- `STREAM_SET_PAUSED` (22) with `{ stream_key, paused: false }` where the key is
+  `guild:<guild_id>:<channel_id>:<user_id>`
+- `STREAM_DELETE` (19) with `{ stream_key }` to stop
+
+and one voice state: `VOICE_STATE_UPDATE` (4) with `self_video: true` in the same
+channel, which is what tells discord this client is sending video.
+
+what is not read yet: the rtp shape the frames travel in, the handshake that turns the
+stream into a video connection on the voice socket, and the codec parameters discord
+will accept. those are in the same library's `StreamConnection` and `MediaUdp`, and they
+are the next thing to read before any of this is written into janem. every piece is
 tested against the wire shapes and the library, but a call with another person in it
 is the only thing that can prove the exchange finishes and sound comes back. the next
 time he joins a call with the audio and dave flags on, that is the test.

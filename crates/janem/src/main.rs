@@ -419,6 +419,17 @@ fn run_tui(
                     Err(err) => Some(format!("could not react: {}", err.message())),
                 }
             }
+            Action::Camera { on } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                let command = Command::Camera { on };
+                match runtime_handle.block_on(sender.send(command)) {
+                    Ok(()) => None,
+                    Err(err) => Some(format!("could not change the camera: {}", err.message())),
+                }
+            }
             Action::SetNoiseSuppression { on } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {

@@ -106,6 +106,7 @@ a letter out means the window does not offer it. The key that opens the window i
 | `preview-big` | `S` | make a watched screen share take most of the screen, and small again |
 | `forum-filter` | `F` | narrow a forum's post list to one of its tags, one press per tag, and a press after the last tag shows every post again |
 | `share-screen` | `s` | start sharing your screen into the call, and stop it again. outside a call the key says it needs one |
+| `camera` | `c` | start sending your camera into the call, and stop it again. the same stream a screen share uses, so a build without the camera feature says so instead of sending a black picture |
 
 tab has one meaning that changes with what the composer is doing: it accepts an
 autocomplete, and while a forum post is being written it walks that forum's tags, adding

@@ -13,6 +13,8 @@ use serde_json::{json, Value};
 
 pub mod noise;
 pub mod packet;
+#[cfg(feature = "camera")]
+pub mod camera;
 pub mod video;
 #[cfg(feature = "audio")]
 pub mod audio;

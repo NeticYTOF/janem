@@ -292,6 +292,11 @@ pub enum Command {
         /// true to start, false to stop
         on: bool,
     },
+    /// send the camera into the voice channel we are already in, or stop
+    Camera {
+        /// true to start, false to stop
+        on: bool,
+    },
     /// ask for a forum's posts
     FetchForumPosts {
         /// correlation id
@@ -632,6 +637,9 @@ impl Handle {
 async fn share_screen(
     ticket: crate::voice::stream::StreamTicket,
     user_id: String,
+    // the camera goes out the same way the screen does, on the same stream, so the
+    // only thing that differs is where the picture comes from
+    #[allow(unused_variables)] camera: bool,
 ) -> Result<(), crate::error::Error> {
     /// the size a share is sent at. a laptop screen scaled to this is readable at the
     /// other end and cheap enough to encode on a cpu.
@@ -650,7 +658,22 @@ async fn share_screen(
     let mut encoder = crate::voice::capture::Encoder::new()?;
     // held for the life of the share: dropping it would tell the clock to stop
     let (_stop, stop_rx) = tokio::sync::watch::channel(false);
+    // the camera is opened once, for the life of the stream, and a machine with no
+    // camera says so in words rather than sharing a black picture
+    #[cfg(feature = "camera")]
+    let mut device = if camera {
+        Some(crate::voice::camera::Frames::open(0)?)
+    } else {
+        None
+    };
     let source = move || {
+        #[cfg(feature = "camera")]
+        if let Some(device) = device.as_mut() {
+            let frame = device.latest().ok_or_else(|| {
+                crate::error::Error::Protocol("camera: it stopped sending pictures".into())
+            })?;
+            return encoder.encode(&frame);
+        }
         let frame = crate::voice::capture::grab(0, WIDTH)?;
         encoder.encode(&frame)
     };
@@ -782,6 +805,9 @@ async fn run_loop(
     let mut share_task: Option<tokio::task::JoinHandle<()>> = None;
     #[allow(unused_mut, unused_variables)]
     let mut share_wanted = false;
+    // whether the stream being started is the camera rather than the screen
+    #[allow(unused_mut, unused_variables)]
+    let mut camera_wanted = false;
     // the map of who is in the call, kept here too so a key press can reach it while
     // the call is up
     let mut callers_now: Option<crate::voice::CallersHandle> = None;
@@ -933,8 +959,9 @@ async fn run_loop(
                             let share = share_ticket.clone();
                             let user_id = me.clone().unwrap_or_default();
                             let report = events.clone();
+                            let camera = camera_wanted;
                             share_task = Some(tokio::spawn(async move {
-                                if let Err(error) = share_screen(share, user_id).await {
+                                if let Err(error) = share_screen(share, user_id, camera).await {
                                     let _ = report
                                         .send(ClientEvent::Voice {
                                             state: crate::voice::VoiceState::Closed(
@@ -1131,7 +1158,7 @@ async fn run_loop(
                     }
                     continue;
                 }
-                if let Command::ShareScreen { on } = &command {
+                if let Command::ShareScreen { on } | Command::Camera { on } = &command {
                     // sharing is three gateway frames: the state that says this client
                     // sends video, the create that asks for a stream server, and the
                     // delete that stops it. the answers come back as dispatches below.
@@ -1159,6 +1186,7 @@ async fn run_loop(
                             // old token can never be used for a new stream
                             share_ticket = crate::voice::stream::StreamTicket::default();
                             share_wanted = true;
+                            camera_wanted = matches!(&command, Command::Camera { .. });
                             let _ = outbound.send(crate::voice::voice_state_video(&guild, &channel, true));
                             let _ = outbound.send(crate::voice::stream_create(&guild, &channel));
                         } else {
@@ -1737,6 +1765,7 @@ async fn handle_command(
         }
         Command::JoinVoice { .. } => {}
         Command::ShareScreen { .. } => {}
+        Command::Camera { .. } => {}
         // both are handled above, because they touch the call's map rather than the rest
         Command::MutePerson { .. } | Command::PersonVolume { .. } => {}
         Command::Talking { .. } => {}

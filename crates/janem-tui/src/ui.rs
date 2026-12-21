@@ -585,6 +585,14 @@ fn draw_channels(frame: &mut Frame, app: &App, area: Rect) {
                     theme.dim(Token::Faint),
                 ),
             ])));
+            // the camera gets its own line rather than riding along: the sidebar is
+            // narrow, and a second thing on the same line is a thing that gets clipped
+            if app.camera {
+                items.push(ListItem::new(Line::from(vec![
+                    Span::styled("     ".to_owned(), theme.style(Token::Faint)),
+                    Span::styled("camera on".to_owned(), theme.dim(Token::Faint)),
+                ])));
+            }
         }
     }
 
@@ -1707,6 +1715,14 @@ mod tests {
         // and the filter the microphone runs is said out loud under them, because it
         // is the one part of a call with no sound of its own
         assert!(frame.contains("noise filter on"), "{frame}");
+        // the camera is the other thing nobody can check by listening, so it says when
+        // it is on and says nothing when it is not
+        assert!(!frame.contains("camera on"), "{frame}");
+        let mut on = main_app();
+        on.voice = Some("c6".to_owned());
+        on.camera = true;
+        let frame = crate::dump_frame(&on, 100, 30);
+        assert!(frame.contains("camera on"), "{frame}");
     }
 
     #[test]

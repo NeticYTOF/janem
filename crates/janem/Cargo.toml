@@ -11,6 +11,8 @@ default = ["login"]
 login = ["janem-discord/login"]
 # the microphone and the opus codec, for a build that can actually speak
 audio = ["janem-discord/audio"]
+# the camera as a picture source, on top of the video path a screen share needs
+camera = ["janem-discord/camera"]
 
 [[bin]]
 name = "janem"

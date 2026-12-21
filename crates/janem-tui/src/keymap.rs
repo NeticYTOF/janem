@@ -65,6 +65,8 @@ pub enum Binding {
     VoicePrev,
     /// start or stop sharing the screen into the call
     ShareScreen,
+    /// start or stop sending the camera into the call
+    Camera,
     /// filter a forum's posts by one of its tags
     ForumFilter,
     /// make a watched share big, or small again
@@ -112,7 +114,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 37] = [
+    pub const ALL: [Binding; 38] = [
         Binding::MoveDown,
         Binding::MoveUp,
         Binding::PaneNext,
@@ -138,6 +140,7 @@ impl Binding {
         Binding::VoiceNext,
         Binding::VoicePrev,
         Binding::ShareScreen,
+        Binding::Camera,
         Binding::ForumFilter,
         Binding::PreviewBig,
         Binding::Switcher,
@@ -179,6 +182,7 @@ impl Binding {
         Binding::VoiceNext => "voice-next",
         Binding::VoicePrev => "voice-prev",
         Binding::ShareScreen => "share-screen",
+        Binding::Camera => "camera",
         Binding::ForumFilter => "forum-filter",
         Binding::PreviewBig => "preview-big",
             Binding::MembersMore => "members_more",
@@ -222,6 +226,7 @@ impl Binding {
         Binding::VoiceNext => "pick the next person in the call",
         Binding::VoicePrev => "pick the previous person in the call",
         Binding::ShareScreen => "start or stop sharing your screen into the call",
+        Binding::Camera => "start or stop sending your camera into the call",
         Binding::ForumFilter => "filter a forum's posts by one of its tags",
         Binding::PreviewBig => "make a watched screen share big, or small again",
             Binding::MembersMore => "load more members",
@@ -476,6 +481,8 @@ set(Binding::VoiceQuieter, &[plain(KeyCode::Char('-'))]);
 set(Binding::VoiceNext, &[plain(KeyCode::Char(']'))]);
 set(Binding::VoicePrev, &[plain(KeyCode::Char('['))]);
 set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
+        // c for the camera, one letter away from the screen share
+        set(Binding::Camera, &[plain(KeyCode::Char('c'))]);
         set(Binding::ForumFilter, &[plain(KeyCode::Char('F'))]);
         set(Binding::PreviewBig, &[plain(KeyCode::Char('S'))]);
         set(Binding::Switcher, &[Key { code: KeyCode::Char('p'), ctrl: true, alt: false }]);

@@ -1035,6 +1035,8 @@ pub struct App {
     pub voice_index: usize,
     /// true while the screen is being shared into the call
     pub sharing: bool,
+    /// true while the camera is being sent into the call
+    pub camera: bool,
     /// the share being watched, as brightness blocks
     pub preview: Option<Preview>,
     /// the screen rows each message took in the last frame, so a click can land on the
@@ -1114,6 +1116,7 @@ impl App {
     voice_members: Vec::new(),
     voice_index: 0,
     sharing: false,
+    camera: false,
     preview: None,
     message_rows: std::cell::RefCell::new(Vec::new()),
     last_click: std::cell::RefCell::new(None),
@@ -1942,6 +1945,7 @@ pub(crate) fn overlay_for(
                 item("join or leave voice", Some(&keys(Binding::Voice)), Some("voice")),
                 item("hold to talk", Some(&keys(Binding::PushToTalk)), Some("voice")),
                 item("share your screen", Some(&keys(Binding::ShareScreen)), Some("voice")),
+                item("send your camera", Some(&keys(Binding::Camera)), Some("voice")),
                 item("pick the next person in the call", Some(&keys(Binding::VoiceNext)), Some("voice")),
                 item("pick the previous person", Some(&keys(Binding::VoicePrev)), Some("voice")),
                 item("mute or unmute that person", Some(&keys(Binding::VoiceMute)), Some("voice")),

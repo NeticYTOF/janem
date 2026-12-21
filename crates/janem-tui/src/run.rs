@@ -597,6 +597,8 @@ pub enum Action {
         /// its name, for the header
         name: String,
     },
+    /// start or stop sending the camera into the call
+    Camera { on: bool },
     /// turn the room filter on or off, for the microphone and for the next call
     SetNoiseSuppression {
         /// true to filter
@@ -1239,6 +1241,23 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
                 "stopped sharing".to_owned()
             };
             Action::ShareScreen { on }
+        }
+        Binding::Camera => {
+            // the camera is the screen share's twin: the same stream, the same three
+            // gateway frames, a different place for the picture to come from
+            if app.voice.is_none() {
+                app.notice =
+                    Some("c sends your camera: join a voice channel first".to_owned());
+                return Action::None;
+            }
+            let on = !app.camera;
+            app.camera = on;
+            app.voice_state = if on {
+                "camera on".to_owned()
+            } else {
+                "camera off".to_owned()
+            };
+            Action::Camera { on }
         }
         Binding::Voice => {
             // v joins the voice channel under the cursor, and leaves when there is
@@ -2687,6 +2706,31 @@ mod tests {
             .and_then(|item| item.description.clone())
             .unwrap_or_default();
         assert!(says.starts_with("off"), "the row should say off: {says}");
+    }
+
+    #[test]
+    fn c_turns_the_camera_on_and_off_and_says_what_it_needs_outside_a_call() {
+        let mut app = main_app();
+        // outside a call the key says what it needs rather than turning something on
+        // that has nowhere to go
+        let action = handle_key(&mut app, key(KeyCode::Char('c')));
+        assert_eq!(action, Action::None);
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("join a voice channel"),
+            "{:?}",
+            app.notice
+        );
+        assert!(!app.camera);
+
+        app.voice = Some("c6".to_owned());
+        let action = handle_key(&mut app, key(KeyCode::Char('c')));
+        assert_eq!(action, Action::Camera { on: true });
+        assert!(app.camera);
+        assert_eq!(app.voice_state, "camera on");
+
+        let action = handle_key(&mut app, key(KeyCode::Char('c')));
+        assert_eq!(action, Action::Camera { on: false });
+        assert!(!app.camera);
     }
 
     #[test]

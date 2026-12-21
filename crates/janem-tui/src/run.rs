@@ -90,6 +90,9 @@ impl Live {
                     overlay.query = query;
                     app.overlay = Some(overlay);
                 }
+                janem_discord::ClientEvent::GuildAcked { .. } => {
+                    self.dirty = true;
+                }
                 janem_discord::ClientEvent::ThreadCreated { thread_id, name, .. } => {
                     app.thread_open = Some((thread_id.to_string(), name));
                     app.loaded_channel = None;
@@ -204,6 +207,11 @@ pub enum Action {
         channel: String,
         /// which
         message: String,
+    },
+    /// mark every channel in a server read
+    AckGuild {
+        /// which server
+        guild: String,
     },
     /// start a thread on a message
     CreateThread {
@@ -528,6 +536,24 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
             }
         }
         KeyCode::Char('o') => open_selected(app),
+        KeyCode::Char('A') => {
+            let guild = app.snapshot.guilds.get(app.guild_index).map(|row| row.id.clone());
+            match guild {
+                Some(guild) if guild != "dm" => {
+                    // the badges go now, the same way a single channel's does
+                    for row in &mut app.snapshot.channels {
+                        row.unread = false;
+                        row.mentions = 0;
+                    }
+                    if let Some(row) = app.snapshot.guilds.get_mut(app.guild_index) {
+                        row.unread = 0;
+                        row.mentions = 0;
+                    }
+                    Action::AckGuild { guild }
+                }
+                _ => Action::None,
+            }
+        }
         KeyCode::Char('M') => create_thread(app),
         KeyCode::Char('t') => open_thread(app),
         KeyCode::Char('e') => edit_selected(app),
@@ -1314,6 +1340,24 @@ mod tests {
         assert!(split_attach("attached the log").is_none());
         assert!(split_attach("/attach").is_none());
         assert!(split_attach("/attach   ").is_none());
+    }
+
+    #[test]
+    fn shift_a_marks_the_whole_server_read() {
+        let mut app = main_app();
+        app.guild_index = 1;
+        for row in &mut app.snapshot.channels {
+            row.unread = true;
+            row.mentions = 2;
+        }
+        match handle_key(&mut app, key(KeyCode::Char('A'))) {
+            Action::AckGuild { guild } => assert_eq!(guild, app.snapshot.guilds[1].id),
+            other => panic!("expected a guild ack, got {other:?}"),
+        }
+        assert!(
+            app.snapshot.channels.iter().all(|row| !row.unread && row.mentions == 0),
+            "the badges did not clear"
+        );
     }
 
     #[test]

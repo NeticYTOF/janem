@@ -94,7 +94,7 @@ that is his call, but the file says so instead of implying it away.
 | member list with presence and role colours | done (render verified) (account route) |
 | member actions: profile, dm, mention | done (the card shows name, status, roles and join date; dm opens the channel through /users/@me/channels and refreshes the dm list; mention arms the composer) (account route) |
 | notification inbox | partial (ctrl+i lists unread mentions and dms from the cache; picking one jumps if it is in the open server) (account route) |
-| per server mentions only | not started (the rail counts mentions per server; the inbox does not filter by it yet) (account route) |
+| per server mentions only | partial (shift+a marks a whole server read and clears its badges) (the rail counts mentions per server; the inbox does not filter by it yet) (account route) |
 
 ## interface
 

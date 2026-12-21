@@ -31,6 +31,8 @@ pub enum Route {
     CreateDm,
     /// start a thread on a message
     CreateThread,
+    /// mark a whole guild read
+    GuildAck,
     /// one guild
     Guild,
     /// a guild's channels
@@ -64,6 +66,7 @@ impl Route {
             Self::UserChannels => "GET /users/@me/channels",
             Self::CreateDm => "POST /users/@me/channels",
             Self::CreateThread => "POST /channels/{channel}/messages/{message}/threads",
+            Self::GuildAck => "POST /guilds/{guild}/ack",
             Self::Guild => "GET /guilds/{guild}",
             Self::GuildChannels => "GET /guilds/{guild}/channels",
             Self::GuildMembers => "GET /guilds/{guild}/members",
@@ -389,6 +392,17 @@ impl Rest {
             return Err(Error::Internal("that file is larger than janem will keep".into()));
         }
         Ok(bytes.to_vec())
+    }
+
+    /// mark every channel in a guild read
+    ///
+    /// discord answers with the read states it changed, and the ones it did not
+    /// mention are the ones that were already read, so the body is worth reading
+    /// rather than throwing away
+    pub async fn ack_guild(&self, guild: GuildId) -> Result<serde_json::Value, Error> {
+        let path = format!("/guilds/{guild}/ack");
+        self.request(Method::Post, Route::GuildAck, &path, Some(guild.0), Some(serde_json::json!({})), None)
+            .await
     }
 
     /// start a thread on a message

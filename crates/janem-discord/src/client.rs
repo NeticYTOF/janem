@@ -102,6 +102,13 @@ pub enum Command {
         /// the emoji
         emoji: String,
     },
+    /// mark a whole guild read
+    AckGuild {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+    },
     /// start a thread on a message
     CreateThread {
         /// correlation id
@@ -243,6 +250,11 @@ pub enum ClientEvent {
         channel_id: ChannelId,
         /// which
         message_id: MessageId,
+    },
+    /// a whole guild was marked read
+    GuildAcked {
+        /// which one
+        guild_id: GuildId,
     },
     /// a thread was created, and here it is
     ThreadCreated {
@@ -645,6 +657,20 @@ async fn handle_command(
         Command::RemoveReaction { nonce, channel_id, message_id, emoji } => {
             match rest.remove_reaction(channel_id, message_id, &emoji).await {
                 Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::AckGuild { nonce, guild_id } => {
+            match rest.ack_guild(guild_id).await {
+                Ok(body) => {
+                    {
+                        let writer = cache.writer();
+                        let mut guard = writer.write().expect("cache lock poisoned");
+                        let _ = guard.apply("MESSAGE_ACK", &body);
+                    }
+                    let _ = events.send(ClientEvent::GuildAcked { guild_id }).await;
                     let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
                 }
                 Err(error) => fail(nonce, error).await,

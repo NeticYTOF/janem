@@ -474,6 +474,23 @@ fn run_tui(theme: Theme, config: Config, mock: bool) -> anyhow::Result<()> {
                 let _ = runtime_handle.block_on(sender.send(command));
                 None
             }
+            Action::AckGuild { guild } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                match guild.parse::<u64>() {
+                    Ok(id) => {
+                        let command = Command::AckGuild {
+                            nonce: nonce(),
+                            guild_id: janem_discord::GuildId(id),
+                        };
+                        let _ = runtime_handle.block_on(sender.send(command));
+                        None
+                    }
+                    Err(_) => None,
+                }
+            }
             Action::CreateThread { channel, message, name } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {

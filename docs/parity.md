@@ -45,7 +45,7 @@ that is his call, but the file says so instead of implying it away.
 | sign in in a window janem owns, on discord's own page | done |
 | capture the session the page holds, never read another program's cookies | done (window verified loading discord.com) |
 | store the session in the platform's secure storage | done |
-| sign out | not started |
+| sign out | done (settings offers it: one press asks, a second forgets the session from the platform's secure store, and the notice says to restart for the login window. the running connection stays up until then, which the notice also says) |
 | multiple accounts | not started |
 | email and password login inside the client | not started |
 | qr code login | not started |

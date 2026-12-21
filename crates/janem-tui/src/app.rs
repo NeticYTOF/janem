@@ -340,6 +340,17 @@ fn settings_items(app: &App) -> Vec<OverlayItem> {
         key: Some("enter".to_owned()),
         description: Some(app.settings.messages_per_channel.to_string()),
     });
+    // signing out is one press to ask and a second to do it, so a stray enter in this
+    // list cannot throw the session away
+    items.push(OverlayItem {
+        label: "sign out".to_owned(),
+        key: Some("enter".to_owned()),
+        description: Some(if app.confirm_signout {
+            "press enter again and the session is forgotten".to_owned()
+        } else {
+            "forget the session and go back to the login window".to_owned()
+        }),
+    });
     items.push(line(
         "config",
         app.paths
@@ -731,6 +742,8 @@ pub struct App {
     pub channel_width: std::cell::Cell<u16>,
     /// true while that edge is being dragged
     pub dragging: std::cell::Cell<bool>,
+    /// true when signing out has been asked for once and wants a second press
+    pub confirm_signout: bool,
 }
 
 impl App {
@@ -785,6 +798,7 @@ impl App {
     last_click: std::cell::RefCell::new(None),
     channel_width: std::cell::Cell::new(22),
     dragging: std::cell::Cell::new(false),
+    confirm_signout: false,
         }
     }
 

@@ -409,6 +409,8 @@ pub enum Action {
         /// the tags it carries, by id
         tags: Vec<String>,
     },
+    /// forget the stored session and go back to the login window
+    SignOut,
     /// narrow a forum's post list to one tag, or clear the filter
     ForumFilter,
     /// ask for a forum's posts
@@ -1031,6 +1033,15 @@ fn pick_settings(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
         "status" => app.choose(crate::app::Choice::Status),
         "custom status" => app.edit_activity(),
         "messages kept per channel" => app.choose(crate::app::Choice::Cache),
+        "sign out" => {
+            if app.confirm_signout {
+                app.confirm_signout = false;
+                app.close_overlay();
+                return Action::SignOut;
+            }
+            app.confirm_signout = true;
+            app.open_overlay(OverlayKind::Settings);
+        }
         // every other row is a fact about the running client, not a setting
         _ => {}
     }
@@ -2611,6 +2622,39 @@ mod tests {
         };
         handle_mouse(&mut app, drag);
         assert_eq!(app.channel_width.get(), 40, "a list cannot eat the conversation");
+    }
+
+
+    #[test]
+    fn signing_out_takes_two_presses() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Settings);
+        let sign_out = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "sign out"))
+            .expect("the settings list offers sign out");
+
+        // the first press asks, and says what the second one will do
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = sign_out;
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.confirm_signout, "the first press only asks");
+        let said = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().find(|item| item.label == "sign out"))
+            .and_then(|item| item.description.clone())
+            .unwrap_or_default();
+        assert!(said.contains("press enter again"), "the row says what is next: {said}");
+
+        // the second one signs out
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = sign_out;
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::SignOut);
+        assert!(!app.confirm_signout);
     }
 
     #[test]

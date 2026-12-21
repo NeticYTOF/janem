@@ -558,6 +558,23 @@ fn run_tui(
                 let _ = runtime_handle.block_on(sender.send(Command::ShareScreen { on }));
                 None
             }
+            Action::SignOut => {
+                // the session lives in the platform's own store, and this is the only
+                // thing that ever removes it. the running connection stays up until
+                // janem is restarted, and the notice says so rather than pretending
+                match janem_discord::auth::TokenStore::default().clear() {
+                    Ok(()) => {
+                        app.notice = Some(
+                            "signed out: the session was forgotten, restart janem and the login window opens"
+                                .to_owned(),
+                        );
+                    }
+                    Err(error) => {
+                        return Some(format!("could not sign out: {}", error.message()));
+                    }
+                }
+                None
+            }
             Action::JoinVoice { channel } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {

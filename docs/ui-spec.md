@@ -266,6 +266,12 @@ immediately, because that is what clicking a post does in discord's own client, 
 `esc` goes back to the channel list. A post is a thread, and a thread id is a channel
 id, so the conversation, the composer and the history all work on it unchanged.
 
+Starting a post is `M` inside the forum: the composer opens with the notice saying
+that the first line is the title and the rest is the post, since a forum post needs
+both and one box is a better trade than two. `alt+enter` makes the second line. A
+post with no body is refused with the words kept in the composer rather than thrown
+away.
+
 ## mouse
 
 The app captures the mouse, which means a click and a wheel do the obvious thing and

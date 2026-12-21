@@ -649,6 +649,8 @@ pub struct App {
     pub forum: Option<(String, String)>,
     /// the post under the cursor inside that forum
     pub post_index: usize,
+    /// the forum a new post is being written into, when the composer is making one
+    pub posting: Option<String>,
 }
 
 impl App {
@@ -688,6 +690,7 @@ impl App {
             commands_for: None,
             forum: None,
             post_index: 0,
+            posting: None,
         }
     }
 

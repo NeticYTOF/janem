@@ -109,7 +109,7 @@ that is his call, but the file says so instead of implying it away.
 | settings screen | partial (every line is real: version, account, connection, latency, counts, image protocol, config and cache paths, the keymap path and its problems. editable: your status, and how many messages a channel keeps. not editable yet: theme, notifications, which is where the reference is further along) |
 | change your own status | done (online, idle, dnd, invisible, sent as a gateway presence update on op 3, saved to the config file, and put back on the socket after a reconnect) |
 | a custom status line | done (typed from settings, saved to the config, and sent with the status; an empty line clears it) |
-| forums | partial (selecting a forum lists its posts, moving reads them, esc goes back; starting a post from the composer is not wired yet, though the backend call for it exists) |
+| forums | done for reading and posting (selecting a forum lists its posts, moving reads them, esc goes back, and `M` starts a post: first line the title, the rest the post). not yet: tags, sorting, and the post filters a forum can have |
 | slash commands | partial (the channel's command list is fetched when the channel opens and suggested in the composer; typing `/name args` runs it as an interaction with the words as options. not yet: option types other than text, choices, option autocomplete, subcommands) |
 | gif picker | done (search and trending through the account's own tenor route, arrows walk the results, enter sends the gif as its url, which discord renders. no inline preview yet) |
 | keymap help | done (drawn from the keymap file, so it always shows the keys that actually fire) |

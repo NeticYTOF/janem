@@ -279,6 +279,15 @@ pub enum Action {
         /// the last member of the page before this one
         after: Option<String>,
     },
+    /// start a post in a forum
+    CreateForumPost {
+        /// which forum
+        forum: String,
+        /// the first line, which is the title
+        title: String,
+        /// the rest, which is the post
+        body: String,
+    },
     /// ask for a forum's posts
     FetchForumPosts {
         /// which forum
@@ -482,8 +491,10 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 if app.autocomplete.take().is_some() {
                     return Action::None;
                 }
-                // leaving the composer also drops a reply or an edit it was holding
+                // leaving the composer also drops a reply, an edit or a post it was
+                // holding
                 app.reply_to = None;
+                app.posting = None;
                 app.cancel_edit();
                 app.editing = false;
                 Action::None
@@ -525,6 +536,26 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 if text.trim().is_empty() {
                     app.cancel_edit();
                     return Action::None;
+                }
+                // a post in a forum is a title and a body, and the title is the
+                // first line, because asking for two boxes would be a worse trade
+                if let Some(forum) = app.posting.take() {
+                    let (title, body) = match text.split_once('\n') {
+                        Some((title, body)) => (title.trim().to_owned(), body.trim().to_owned()),
+                        None => (text.trim().to_owned(), String::new()),
+                    };
+                    if title.is_empty() || body.is_empty() {
+                        // the words are not lost: the composer keeps them and the
+                        // notice says what is missing
+                        app.posting = Some(forum);
+                        app.editing = true;
+                        app.composer = text;
+                        app.notice =
+                            Some("a post needs a title line and the post under it".to_owned());
+                        return Action::None;
+                    }
+                    app.editing = false;
+                    return Action::CreateForumPost { forum, title, body };
                 }
                 // a slash command is not a message: it goes to discord as an
                 // interaction, with the words after the name as its arguments
@@ -677,7 +708,20 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
                 _ => Action::None,
             }
         }
-        Binding::ThreadNew => create_thread(app),
+        Binding::ThreadNew => {
+            // in a forum the new thing is a post, and a post needs a title, so the
+            // composer asks for one before it sends anything
+            if let Some((forum, name)) = app.forum.clone() {
+                app.posting = Some(forum);
+                app.editing = true;
+                app.composer.clear();
+                app.notice = Some(format!(
+                    "a post in {name}: the first line is the title, alt+enter for a new line, the rest is the post"
+                ));
+                return Action::None;
+            }
+            create_thread(app)
+        }
         Binding::ThreadOpen => open_thread(app),
         Binding::MessageEdit => edit_selected(app),
         Binding::MessageDelete => delete_selected(app),
@@ -1936,6 +1980,52 @@ mod tests {
         assert!(app.snapshot.posts.is_empty());
         // the notice is a step further back than the forum
         assert!(app.notice.is_some());
+    }
+
+    #[test]
+    fn a_post_in_a_forum_is_a_title_line_and_a_body() {
+        let mut app = main_app();
+        app.focus = Pane::Channels;
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+
+        // m starts a post, and says how one is written
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('M'))), Action::None);
+        assert!(app.editing);
+        assert_eq!(app.posting.as_deref(), Some("c3"));
+        assert!(app.notice.as_deref().unwrap_or("").contains("first line is the title"));
+
+        for ch in "my fan is loud".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        // a newline is alt+enter in the composer
+        handle_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
+        for ch in "it hums at night".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::CreateForumPost {
+                forum: "c3".to_owned(),
+                title: "my fan is loud".to_owned(),
+                body: "it hums at night".to_owned(),
+            }
+        );
+        assert!(!app.editing);
+        assert!(app.posting.is_none());
+    }
+
+    #[test]
+    fn a_post_with_no_body_is_refused_and_the_words_are_kept() {
+        let mut app = main_app();
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        handle_key(&mut app, key(KeyCode::Char('M')));
+        for ch in "just a title".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(app.composer, "just a title");
+        assert!(app.editing);
+        assert!(app.notice.as_deref().unwrap_or("").contains("needs a title line"));
     }
 
     #[test]

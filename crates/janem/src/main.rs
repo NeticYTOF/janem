@@ -494,6 +494,23 @@ fn run_tui(
                 let _ = runtime_handle.block_on(sender.send(command));
                 None
             }
+            Action::CreateForumPost { forum, title, body } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet, so the post was not sent".to_owned());
+                };
+                let Ok(forum_id) = forum.parse::<u64>() else {
+                    return None;
+                };
+                let command = Command::CreateForumPost {
+                    nonce: nonce(),
+                    channel_id: janem_discord::ChannelId(forum_id),
+                    title,
+                    body,
+                };
+                let _ = runtime_handle.block_on(sender.send(command));
+                None
+            }
             Action::FetchForumPosts { channel } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {

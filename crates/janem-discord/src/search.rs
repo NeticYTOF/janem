@@ -18,26 +18,57 @@ pub struct Query {
     needle: String,
     /// only this author, when set
     from: Option<String>,
+    /// only messages with these things: image, file, link
+    has: Vec<String>,
+    /// only messages on or after this date, as yyyy-mm-dd
+    after: Option<String>,
+    /// only messages on or before this date, as yyyy-mm-dd
+    before: Option<String>,
 }
 
 impl Query {
-    /// parse a query: plain words match anywhere, `from:name` narrows to an author
+    /// parse a query: plain words match anywhere, and the `name:value` filters narrow
+    /// it - `from:name`, `has:image`, `has:file`, `has:link`, `after:2026-01-31`,
+    /// `before:2026-02-01`. anything unrecognised is searched for as words, so a
+    /// half-typed filter never throws the query away
     pub fn parse(input: &str) -> Self {
         let mut needle = String::new();
         let mut from = None;
+        let mut has = Vec::new();
+        let mut after = None;
+        let mut before = None;
         for word in input.split_whitespace() {
-            if let Some(name) = word.strip_prefix("from:") {
+            let lower = word.to_lowercase();
+            if let Some(name) = lower.strip_prefix("from:") {
                 if !name.is_empty() {
-                    from = Some(name.to_lowercase());
+                    from = Some(name.to_owned());
+                    continue;
                 }
-            } else {
-                if !needle.is_empty() {
-                    needle.push(' ');
-                }
-                needle.push_str(&word.to_lowercase());
             }
+            if let Some(what) = lower.strip_prefix("has:") {
+                if matches!(what, "image" | "file" | "link") {
+                    has.push(what.to_owned());
+                    continue;
+                }
+            }
+            if let Some(date) = lower.strip_prefix("after:") {
+                if looks_like_a_date(date) {
+                    after = Some(date.to_owned());
+                    continue;
+                }
+            }
+            if let Some(date) = lower.strip_prefix("before:") {
+                if looks_like_a_date(date) {
+                    before = Some(date.to_owned());
+                    continue;
+                }
+            }
+            if !needle.is_empty() {
+                needle.push(' ');
+            }
+            needle.push_str(&lower);
         }
-        Self { needle, from }
+        Self { needle, from, has, after, before }
     }
 
     /// does this message match
@@ -49,11 +80,47 @@ impl Query {
                 return false;
             }
         }
+        // the timestamp is an iso string, so a date prefix compares correctly
+        if let Some(after) = &self.after {
+            if message.timestamp.get(..10).unwrap_or_default() < after.as_str() {
+                return false;
+            }
+        }
+        if let Some(before) = &self.before {
+            if message.timestamp.get(..10).unwrap_or_default() > before.as_str() {
+                return false;
+            }
+        }
+        for what in &self.has {
+            let matched = match what.as_str() {
+                "image" => message.attachments.iter().any(|attachment| {
+                    attachment
+                        .content_type
+                        .as_deref()
+                        .is_some_and(|kind| kind.starts_with("image/"))
+                }),
+                "file" => !message.attachments.is_empty(),
+                "link" => message.content.contains("http://") || message.content.contains("https://"),
+                _ => true,
+            };
+            if !matched {
+                return false;
+            }
+        }
         if self.needle.is_empty() {
             return true;
         }
         message.content.to_lowercase().contains(&self.needle)
     }
+}
+
+/// a date filter only counts when it looks like one, so `before:tomorrow` is words
+fn looks_like_a_date(value: &str) -> bool {
+    value.len() == 10
+        && value.chars().enumerate().all(|(index, ch)| match index {
+            4 | 7 => ch == '-',
+            _ => ch.is_ascii_digit(),
+        })
 }
 
 /// search two sources of messages and merge them, newest first
@@ -77,6 +144,55 @@ pub fn search<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn msg_at(content: &str, timestamp: &str) -> Message {
+        let json = serde_json::json!({
+            "id": "1",
+            "channel_id": "2",
+            "author": { "id": "3", "username": "agneya", "global_name": "agneya" },
+            "content": content,
+            "timestamp": timestamp,
+        });
+        serde_json::from_value(json).expect("a message")
+    }
+
+    #[test]
+    fn a_date_filter_only_counts_when_it_is_a_date() {
+        assert!(looks_like_a_date("2026-01-31"));
+        assert!(!looks_like_a_date("tomorrow"));
+        assert!(!looks_like_a_date("2026-1-31"));
+        let query = Query::parse("before:tomorrow");
+        assert!(query.before.is_none(), "a word became a date");
+    }
+
+    #[test]
+    fn after_and_before_narrow_by_day() {
+        let query = Query::parse("after:2026-02-01 before:2026-02-03");
+        assert!(query.matches(&msg_at("x", "2026-02-02T10:00:00+00:00")));
+        assert!(!query.matches(&msg_at("x", "2026-01-31T23:00:00+00:00")));
+        assert!(!query.matches(&msg_at("x", "2026-02-04T00:00:00+00:00")));
+    }
+
+    #[test]
+    fn has_link_looks_for_a_url() {
+        let query = Query::parse("has:link");
+        assert!(query.matches(&msg_at("see https://example.com", "2026-02-02T10:00:00+00:00")));
+        assert!(!query.matches(&msg_at("no links here", "2026-02-02T10:00:00+00:00")));
+    }
+
+    #[test]
+    fn has_file_needs_an_attachment() {
+        let query = Query::parse("has:file");
+        assert!(!query.matches(&msg_at("just words", "2026-02-02T10:00:00+00:00")));
+    }
+
+    #[test]
+    fn an_unknown_filter_is_searched_as_words() {
+        let query = Query::parse("has:unicorn");
+        assert!(query.has.is_empty());
+        assert!(query.matches(&msg_at("a has:unicorn moment", "2026-02-02T10:00:00+00:00")));
+    }
+
     use serde_json::json;
 
     fn message(id: u64, author: &str, content: &str) -> Message {

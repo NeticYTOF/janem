@@ -673,6 +673,20 @@ async fn dave_step(group: &DaveSlot, text: &str) -> Option<Value> {
         // the server saying the new keys are live. the sender and the receiver read the
         // group themselves, so there is nothing to answer here
         Op::ExecuteTransition { .. } => None,
+        // who is who: the server names the person and the stream they speak on, which is
+        // what the receiving side needs before it can open a frame
+        Op::Speaking { ssrc, user_id } => {
+            dave.add_clients(&[crate::voice::dave::Client { user_id, ssrc }]);
+            None
+        }
+        Op::Clients { user_ids } => {
+            dave.expect_users(&user_ids);
+            None
+        }
+        Op::ClientLeft { user_id } => {
+            dave.remove_client(user_id);
+            None
+        }
     }
 }
 

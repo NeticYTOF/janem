@@ -29,6 +29,7 @@ pub struct Client {
 pub struct Dave {
     session: DaveSession,
     users: HashMap<u32, u64>,
+    expected: std::collections::HashSet<u64>,
     user_id: u64,
     channel_id: u64,
     protocol_version: u16,
@@ -42,7 +43,14 @@ impl Dave {
         })?;
         let session = DaveSession::new(version, user_id, channel_id, None)
             .map_err(|e| Error::Protocol(format!("voice: dave would not start: {e}")))?;
-        Ok(Self { session, users: HashMap::new(), user_id, channel_id, protocol_version })
+        Ok(Self {
+            session,
+            users: HashMap::new(),
+            expected: std::collections::HashSet::new(),
+            user_id,
+            channel_id,
+            protocol_version,
+        })
     }
 
     /// throw the group away and start again, which is what the server asks for when it
@@ -127,6 +135,17 @@ impl Dave {
         }
     }
 
+    /// everyone the server says is in the call, which is what makes an add proposal
+    /// expected rather than a surprise
+    pub fn expect_users(&mut self, user_ids: &[u64]) {
+        self.expected = user_ids.iter().copied().collect();
+    }
+
+    /// whether the server has said this person is in the call
+    pub fn is_expected(&self, user_id: u64) -> bool {
+        self.expected.contains(&user_id)
+    }
+
     pub fn remove_client(&mut self, user_id: u64) {
         self.users.retain(|_, known| *known != user_id);
     }
@@ -195,6 +214,13 @@ pub enum Op {
     PrepareTransition { transition_id: u16, protocol_version: u16 },
     /// the server saying the new keys are live
     ExecuteTransition { transition_id: u16 },
+    /// the server saying who is speaking on which stream. this is where the stream to
+    /// person map comes from: the voice socket names both in one message.
+    Speaking { ssrc: u32, user_id: u64 },
+    /// clients that have joined the call
+    Clients { user_ids: Vec<u64> },
+    /// a client that left
+    ClientLeft { user_id: u64 },
 }
 
 /// the opcodes the voice socket uses for encryption
@@ -203,6 +229,9 @@ pub mod op {
     pub const EXECUTE_TRANSITION: u64 = 22;
     pub const READY_FOR_TRANSITION: u64 = 23;
     pub const PREPARE_EPOCH: u64 = 24;
+    pub const CLIENTS_CONNECT: u64 = 11;
+    pub const CLIENT_DISCONNECT: u64 = 13;
+    pub const SPEAKING: u64 = 5;
     pub const EXTERNAL_SENDER: u64 = 25;
     pub const KEY_PACKAGE: u64 = 26;
     pub const PROPOSALS: u64 = 27;
@@ -220,6 +249,15 @@ fn bytes(data: &serde_json::Value, field: &str) -> Option<Vec<u8>> {
 
 fn number(data: &serde_json::Value, field: &str) -> Option<u64> {
     data.get(field)?.as_u64()
+}
+
+/// a snowflake is a string on the wire, but tolerate a number so a hand written test
+/// or an older server does not read as nobody
+fn snowflake(data: &serde_json::Value, field: &str) -> Option<u64> {
+    match data.get(field)? {
+        serde_json::Value::String(text) => text.parse().ok(),
+        other => other.as_u64(),
+    }
 }
 
 /// read one frame from the voice socket into an encryption step, or nothing when the
@@ -252,6 +290,21 @@ pub fn parse_op(body: &serde_json::Value) -> Option<Op> {
         op::EXECUTE_TRANSITION => Some(Op::ExecuteTransition {
             transition_id: number(data, "transition_id")? as u16,
         }),
+        // the server's version of the speaking message carries both numbers; the
+        // client's version carries only the flag, so a frame without a user is not one
+        op::SPEAKING => Some(Op::Speaking {
+            ssrc: number(data, "ssrc")? as u32,
+            user_id: snowflake(data, "user_id")?,
+        }),
+        op::CLIENTS_CONNECT => Some(Op::Clients {
+            user_ids: data
+                .get("user_ids")?
+                .as_array()?
+                .iter()
+                .filter_map(|id| id.as_str().and_then(|text| text.parse::<u64>().ok()))
+                .collect(),
+        }),
+        op::CLIENT_DISCONNECT => Some(Op::ClientLeft { user_id: snowflake(data, "user_id")? }),
         _ => None,
     }
 }
@@ -362,6 +415,40 @@ mod tests {
         let message = ready_message(7);
         assert_eq!(message["op"], 23);
         assert_eq!(message["d"]["transition_id"], 7);
+    }
+
+
+    #[test]
+    fn the_server_speaking_message_is_where_the_stream_to_person_map_comes_from() {
+        let body = serde_json::json!({ "op": 5, "d": { "speaking": 1, "ssrc": 4242, "user_id": "123456789012345678" } });
+        assert_eq!(
+            parse_op(&body),
+            Some(Op::Speaking { ssrc: 4242, user_id: 123456789012345678 })
+        );
+    }
+
+    #[test]
+    fn our_own_speaking_message_is_not_a_map_entry() {
+        // the client sends this one, and it carries no user, so it must not be read as
+        // a server message about somebody
+        let body = serde_json::json!({ "op": 5, "d": { "speaking": 1, "delay": 0, "ssrc": 4242 } });
+        assert_eq!(parse_op(&body), None);
+    }
+
+    #[test]
+    fn the_client_list_names_everyone_in_the_call() {
+        let body = serde_json::json!({ "op": 11, "d": { "user_ids": ["111", "222"] } });
+        assert_eq!(parse_op(&body), Some(Op::Clients { user_ids: vec![111, 222] }));
+        let left = serde_json::json!({ "op": 13, "d": { "user_id": "111" } });
+        assert_eq!(parse_op(&left), Some(Op::ClientLeft { user_id: 111 }));
+    }
+
+    #[test]
+    fn the_expected_list_is_what_the_server_said() {
+        let mut dave = Dave::new(1, 42, 99).expect("a session starts");
+        dave.expect_users(&[7, 8]);
+        assert!(dave.is_expected(7));
+        assert!(!dave.is_expected(9));
     }
 
     #[test]

@@ -215,7 +215,14 @@ rather than sending plain sound into an encrypted call. the receiving side reads
 stream a packet came from, asks the group who that is, and opens the frame as that
 person; a stream nobody has claimed yet is skipped rather than guessed at.
 
-what is still missing in dave: the group is not told who is in the call, because the
-client list the server sends is not fed in yet, so a real encrypted call will have the
-exchange finish and then skip every frame it cannot attribute. that is the next
-commit, and it is small: the socket already reads every frame.
+the group is told who is in the call. the client list the server sends sets the
+expected members, a client disconnect removes one, and the server's speaking message,
+which carries both the user and the stream they speak on, is what fills the stream to
+person map. that message is also the reason a frame without a user is ignored: the
+client sends the same opcode about itself, and reading that as a map entry would put
+the wrong person on a stream.
+
+what is still not proven: none of this has been in a real call yet. every piece is
+tested against the wire shapes and the library, but a call with another person in it
+is the only thing that can prove the exchange finishes and sound comes back. the next
+time he joins a call with the audio and dave flags on, that is the test.

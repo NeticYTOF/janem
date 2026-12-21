@@ -279,6 +279,14 @@ pub enum Command {
 pub enum ClientEvent {
     /// the connection state changed
     Connection(ConnectionState),
+    /// who is sitting in a voice channel, so the interface can show them and offer to
+    /// turn each of them down
+    VoiceMembers {
+        /// the channel
+        channel_id: String,
+        /// everyone in it
+        members: Vec<crate::voice::VoiceMember>,
+    },
     /// the first ready: who we are and which guilds exist
     Ready {
         /// the signed-in account
@@ -595,6 +603,9 @@ async fn run_loop(
     // opens once both are here
     let mut ticket = crate::voice::VoiceTicket::default();
     let mut voice_open = false;
+    // who is in each voice channel, from the gateway's voice states
+    let mut voice_members: std::collections::HashMap<String, Vec<crate::voice::VoiceMember>> =
+        std::collections::HashMap::new();
     // the task that owns a joined call, so leaving can stop it instead of leaving a
     // socket and a microphone running behind an idle screen
     let mut voice_task: Option<tokio::task::JoinHandle<()>> = None;
@@ -644,6 +655,30 @@ async fn run_loop(
                         // socket opens once there is enough to open it with.
                         let me = cache.read(|cache| cache.me().map(|user| user.id.to_string()));
                         if name == "VOICE_STATE_UPDATE" {
+                            // who is where, kept for the interface. a state with no
+                            // channel is somebody leaving voice, and their row goes.
+                            if let Some(member) = crate::voice::member_from_state(&body) {
+                                for list in voice_members.values_mut() {
+                                    list.retain(|known| known.user_id != member.user_id);
+                                }
+                                if !member.channel_id.is_empty() {
+                                    voice_members
+                                        .entry(member.channel_id.clone())
+                                        .or_default()
+                                        .push(member.clone());
+                                }
+                                let joined = ticket.channel_id.clone();
+                                if !joined.is_empty() {
+                                    let list =
+                                        voice_members.get(&joined).cloned().unwrap_or_default();
+                                    let _ = events
+                                        .send(ClientEvent::VoiceMembers {
+                                            channel_id: joined,
+                                            members: list,
+                                        })
+                                        .await;
+                                }
+                            }
                             let mine = body.get("user_id").and_then(|id| id.as_str()).map(str::to_owned);
                             if mine == me {
                                 match crate::voice::session_from_state(&body) {

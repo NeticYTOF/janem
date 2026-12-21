@@ -237,6 +237,13 @@ another by that name: `input` for the microphone, `output` for the speaker. empt
 means the system default, which is what the machine picks on its own. on his machine
 that command prints one of each, the amd microphone array and the realtek speakers.
 
+the interface hears who is in the call. every voice state the gateway sends is kept per
+channel, a state with no channel removes that person, and the channel joined is sent to
+the interface with the name, the mute and the deafen of each person in it. the status
+line counts them, so "voice: connected, 3 in the call" answers the first question
+anyone has after joining. the name comes from the member the state carries, so no
+second lookup is needed and nobody shows as a number.
+
 what is still not proven: none of this has been in a real call yet. every piece is
 tested against the wire shapes and the library, but a call with another person in it
 is the only thing that can prove the exchange finishes and sound comes back. the next

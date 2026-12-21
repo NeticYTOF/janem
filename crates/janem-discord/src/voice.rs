@@ -840,8 +840,81 @@ pub fn who_is_who(body: &Value) -> Option<Who> {
     }
 }
 
+
+/// one person sitting in a voice channel, as the gateway announces them
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceMember {
+    /// who
+    pub user_id: String,
+    /// what to call them, from the member the state carries when it has one
+    pub name: String,
+    /// which channel, empty when they left voice altogether
+    pub channel_id: String,
+    /// muted on their end
+    pub self_mute: bool,
+    /// deafened on their end
+    pub self_deaf: bool,
+}
+
+/// read a voice state dispatch. a state with no channel is somebody leaving voice, and
+/// that is how the list is kept honest rather than growing forever.
+pub fn member_from_state(body: &Value) -> Option<VoiceMember> {
+    // a guild voice state carries the member, so the name comes with it rather than
+    // needing a second lookup
+    let user = body.get("member").and_then(|member| member.get("user"));
+    let name = user
+        .and_then(|user| user.get("global_name").and_then(Value::as_str))
+        .or_else(|| user.and_then(|user| user.get("username").and_then(Value::as_str)))
+        .unwrap_or_default()
+        .to_owned();
+
+    Some(VoiceMember {
+        user_id: body.get("user_id")?.as_str()?.to_owned(),
+        name,
+        channel_id: body
+            .get("channel_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        self_mute: body.get("self_mute").and_then(Value::as_bool).unwrap_or(false),
+        self_deaf: body.get("self_deaf").and_then(Value::as_bool).unwrap_or(false),
+    })
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_voice_state_names_the_person_and_the_channel() {
+        let body = serde_json::json!({
+            "user_id": "42", "channel_id": "99", "self_mute": true, "self_deaf": false
+        });
+        let member = member_from_state(&body).expect("a member");
+        assert_eq!(member.user_id, "42");
+        assert_eq!(member.channel_id, "99");
+        assert_eq!(member.name, "");
+        assert!(member.self_mute);
+        assert!(!member.self_deaf);
+    }
+
+    #[test]
+    fn a_voice_state_carries_the_name_to_show_for_the_person() {
+        let body = serde_json::json!({
+            "user_id": "42",
+            "channel_id": "99",
+            "member": { "user": { "username": "aarav", "global_name": "aarav singh" } }
+        });
+        let member = member_from_state(&body).expect("a member");
+        assert_eq!(member.name, "aarav singh");
+    }
+
+    #[test]
+    fn a_voice_state_with_no_channel_is_somebody_leaving() {
+        let body = serde_json::json!({ "user_id": "42", "channel_id": null });
+        let member = member_from_state(&body).expect("a member");
+        assert_eq!(member.channel_id, "");
+    }
+
 
     #[test]
     fn the_server_speaking_frame_names_who_is_on_a_stream() {

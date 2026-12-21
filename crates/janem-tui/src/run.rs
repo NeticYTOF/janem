@@ -108,7 +108,30 @@ impl Live {
                     self.dms = channels.into_iter().map(|channel| *channel).collect();
                     self.dirty = true;
                 }
-                janem_discord::ClientEvent::Voice { state } => {
+                janem_discord::ClientEvent::VoiceMembers { channel_id, members } => {
+                app.voice_members = members
+                    .iter()
+                    .map(|member| crate::app::VoiceRow {
+                        user_id: member.user_id.clone(),
+                        name: if member.name.is_empty() {
+                            member.user_id.clone()
+                        } else {
+                            member.name.clone()
+                        },
+                        muted: member.self_mute,
+                        deaf: member.self_deaf,
+                    })
+                    .collect();
+                // the status line counts who is in the call, because a number is the
+                // fastest way to know whether the call is the one you meant to join
+                if app.voice.as_deref() == Some(channel_id.as_str())
+                    && app.voice_state.starts_with("voice: connected")
+                {
+                    app.voice_state =
+                        format!("voice: connected, {} in the call", app.voice_members.len());
+                }
+            }
+            janem_discord::ClientEvent::Voice { state } => {
                     app.voice_state = match &state {
                         janem_discord::VoiceState::Idle => "voice: not in a call".to_owned(),
                         janem_discord::VoiceState::Requesting => "voice: asking to join".to_owned(),

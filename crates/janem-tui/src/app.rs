@@ -63,6 +63,16 @@ pub struct GuildRow {
     pub mentions: u32,
 }
 
+/// one person sitting in a voice channel: who they are, and whether they are muted or
+/// deafened on their own end, which is what the row has to show
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceRow {
+    pub user_id: String,
+    pub name: String,
+    pub muted: bool,
+    pub deaf: bool,
+}
+
 /// one row in the channel list
 #[derive(Debug, Clone)]
 pub struct ChannelRow {
@@ -655,6 +665,8 @@ pub struct App {
     pub voice: Option<String>,
     /// where the voice connection is, in words, for the status line
     pub voice_state: String,
+    /// everyone sitting in the voice channel joined, in the order the server said
+    pub voice_members: Vec<VoiceRow>,
 }
 
 impl App {
@@ -697,6 +709,7 @@ impl App {
             posting: None,
             voice: None,
             voice_state: String::new(),
+    voice_members: Vec::new(),
         }
     }
 

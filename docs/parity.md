@@ -90,7 +90,7 @@ that is his call, but the file says so instead of implying it away.
 | group dms | partial (they come back in the same list with their names joined; reading one is the same as a dm) (account route) |
 | fuzzy channel switcher | partial (overlay drawn, filtering works, not wired to navigation) (account route) |
 | forums and media channels | not started (account route) |
-| last channel per server remembered | not started (account route) |
+| last channel per server remembered | done (reading a channel writes it into the config's ui table under last_channels, one entry per server, and moving onto a server puts the cursor back on it. the dms are not remembered, since they are not a server) |
 | member list with presence and role colours | done (render verified) (account route) |
 | member actions: profile, dm, mention | done (the card shows name, status, roles and join date; dm opens the channel through /users/@me/channels and refreshes the dm list; mention arms the composer) (account route) |
 | notification inbox | partial (ctrl+i lists unread mentions and dms from the cache; picking one jumps if it is in the open server) (account route) |

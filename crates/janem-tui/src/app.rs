@@ -548,6 +548,8 @@ pub struct Settings {
     pub activity: Option<String>,
     /// how many messages a channel keeps
     pub messages_per_channel: usize,
+    /// the channel last read in each server, so opening a server goes back to it
+    pub last_channels: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for Settings {
@@ -556,6 +558,7 @@ impl Default for Settings {
             status: "online".to_owned(),
             activity: None,
             messages_per_channel: janem_discord::Config::default().messages_per_channel,
+            last_channels: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -1076,6 +1079,53 @@ impl App {
         }
         let next = (*index as isize + delta).clamp(0, len as isize - 1);
         *index = next as usize;
+        // moving onto another server puts the cursor back where it was left there
+        if self.focus == Pane::Guilds {
+            self.restore_remembered_channel();
+        }
+    }
+
+    /// remember the channel being read in this server, and write it to the config
+    pub fn remember_channel(&mut self, channel: &str) {
+        let Some(guild) = self.selected_guild().map(|row| row.id.clone()) else {
+            return;
+        };
+        if guild == "dm" || channel.is_empty() {
+            return;
+        }
+        if self.settings.last_channels.get(&guild).map(String::as_str) == Some(channel) {
+            return;
+        }
+        self.settings
+            .last_channels
+            .insert(guild, channel.to_owned());
+        // one line in the ui table, an inline table of guild to channel
+        let pairs: Vec<String> = self
+            .settings
+            .last_channels
+            .iter()
+            .map(|(guild, channel)| format!("\"{guild}\" = \"{channel}\""))
+            .collect();
+        let value = format!("{{ {} }}", pairs.join(", "));
+        self.save_setting("ui", "last_channels", &value);
+    }
+
+    /// put the cursor on the channel last read in this server, when there is one
+    pub fn restore_remembered_channel(&mut self) {
+        let Some(guild) = self.selected_guild().map(|row| row.id.clone()) else {
+            return;
+        };
+        let Some(channel) = self.settings.last_channels.get(&guild).cloned() else {
+            return;
+        };
+        if let Some(index) = self
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| row.id == channel && !row.is_category)
+        {
+            self.channel_index = index;
+        }
     }
 
     /// move focus one pane left or right

@@ -2657,6 +2657,34 @@ mod tests {
         assert!(!app.confirm_signout);
     }
 
+
+    #[test]
+    fn the_channel_last_read_in_a_server_is_remembered_and_restored() {
+        let mut app = main_app();
+        app.focus = Pane::Channels;
+        // the first row is the dms, so the test works in a real server
+        app.guild_index = 1;
+        let guild = app.selected_guild().map(|row| row.id.clone()).expect("a server");
+        assert_ne!(guild, "dm");
+        app.remember_channel("c2");
+        assert_eq!(
+            app.settings.last_channels.get(&guild).map(String::as_str),
+            Some("c2")
+        );
+
+        // after moving away, coming back to the server puts the cursor on it again
+        app.channel_index = 0;
+        app.focus = Pane::Guilds;
+        app.move_selection(0);
+        let row = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|channel| channel.id == "c2")
+            .expect("the channel is in the list");
+        assert_eq!(app.channel_index, row, "the remembered channel is selected");
+    }
+
     #[test]
     fn f_outside_a_forum_says_what_it_needs() {
         let mut app = main_app();

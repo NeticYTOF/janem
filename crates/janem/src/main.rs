@@ -194,6 +194,20 @@ fn run_tui(
         status: config.presence.status.clone(),
         activity: config.presence.activity.clone(),
         messages_per_channel: config.messages_per_channel,
+        // which channel was last read in each server, straight out of the ui table
+        last_channels: config
+            .ui
+            .get("last_channels")
+            .and_then(|value| value.as_table())
+            .map(|table| {
+                table
+                    .iter()
+                    .filter_map(|(guild, channel)| {
+                        Some((guild.clone(), channel.as_str()?.to_owned()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
     };
 
     if mock {
@@ -260,6 +274,9 @@ fn run_tui(
                 }
             }
             Action::SelectChannel(id) => {
+                // the channel being read is remembered per server, so opening a server
+                // later goes back to it
+                app.remember_channel(&id);
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {
                     return Some("not connected yet".to_owned());

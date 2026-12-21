@@ -14,6 +14,8 @@ use serde_json::{json, Value};
 pub mod packet;
 #[cfg(feature = "audio")]
 pub mod audio;
+#[cfg(feature = "dave")]
+pub mod dave;
 #[cfg(feature = "audio")]
 pub mod receive;
 #[cfg(feature = "audio")]

@@ -189,9 +189,16 @@ implemented, which a server can require before it will carry a call at all.
 
 dave has a way in. `davey` is a pure rust implementation of the protocol published
 in december, and it compiles on this machine against the same toolchain with no
-native code at all, behind the `dave` feature. what it needs before it can carry a
-call: a session made per voice connection, the client list the server sends when
-someone joins, the proposals and commits passed between the two ends, and the
-encrypt and decrypt calls put where `packet::seal` and `packet::open` are now. the
-ssrc to user map that per person volume needs comes out of the same messages, so
-both land together.
+native code at all, behind the `dave` feature. `voice/dave.rs` wraps one session and
+answers what the socket asks: the server's external sender, a key package, proposals
+that turn into a commit and a welcome, a welcome that joins the group, a commit from
+someone else, the transition the server names, and the seal and open around each
+opus frame. sealing before the exchange has finished is refused in words rather than
+sending plain sound into an encrypted call.
+
+the same module keeps the stream to person map that the server's client list gives,
+which is what per person volume, per person mute and a speaking ring driven by
+arriving sound all need. what is not wired yet is the socket side: the voice socket
+does not yet feed the client list, the proposals, the welcome, the commit or the
+transition into this module, so an encrypted call is refused rather than carried.
+that is the next commit.

@@ -304,6 +304,17 @@ pub enum ClientEvent {
         /// who
         user_ids: Vec<String>,
     },
+    /// a picture from a share being watched, already reduced to brightness blocks
+    Share {
+        /// who is sharing, when the call knows which person that ssrc belongs to
+        user_id: Option<String>,
+        /// blocks across
+        columns: usize,
+        /// blocks down
+        rows: usize,
+        /// brightness per block, zero to a hundred
+        blocks: Vec<Vec<u8>>,
+    },
     /// who is sitting in a voice channel, so the interface can show them and offer to
     /// turn each of them down
     VoiceMembers {

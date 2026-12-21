@@ -113,6 +113,20 @@ impl Live {
                     row.speaking = user_ids.iter().any(|id| *id == row.user_id);
                 }
             }
+            janem_discord::ClientEvent::Share { user_id, columns, rows, blocks } => {
+                // the name comes from the call roster, and a share from somebody the
+                // roster does not know still draws rather than vanishing
+                let name = user_id
+                    .and_then(|id| {
+                        app.voice_members
+                            .iter()
+                            .find(|row| row.user_id == id)
+                            .map(|row| row.name.clone())
+                    })
+                    .unwrap_or_else(|| "someone".to_owned());
+                app.preview = Some(crate::app::Preview { name, columns, rows, blocks });
+                self.dirty = true;
+            }
             janem_discord::ClientEvent::VoiceMembers { channel_id, members } => {
                 app.voice_members = members
                     .iter()

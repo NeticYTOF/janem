@@ -333,6 +333,13 @@ a terminal cell is not a pixel, and a preview that pretended to be the real thin
 a worse lie than a small honest one. the box clears what is under it, so no message text
 bleeds through the picture.
 
+the last wire is in: a share arriving on the voice socket becomes the preview. the sound
+path and the picture share one socket, so a packet is looked at once and either it is a
+video packet, in which case it goes to the assembler and the decoder, or it is sound and
+goes to the codec. pictures are handed to the interface at most four times a second,
+which is more than a terminal can show and far less than a share sends, and the box is
+titled with whoever the call roster says owns that ssrc.
+
 what is still not proven: none of this has been in a real call yet.
 
 ## screen share, what the reference says

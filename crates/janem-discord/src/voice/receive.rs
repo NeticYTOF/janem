@@ -59,12 +59,47 @@ pub async fn run(
         std::collections::HashMap::new();
     let mut announced: Vec<u64> = Vec::new();
     let mut last_sweep = std::time::Instant::now();
+    // a watched share is decoded on this same socket: video packets carry a different
+    // payload type, so they are picked out before the sound path ever sees them
+    #[cfg(feature = "video")]
+    let mut assembler = super::watch::Assembler::new();
+    #[cfg(feature = "video")]
+    let mut watcher = super::watch::Player::new().ok();
+    #[cfg(feature = "video")]
+    let mut last_picture = std::time::Instant::now() - std::time::Duration::from_secs(1);
     loop {
         let (length, _from) = socket
             .recv_from(&mut buffer)
             .await
             .map_err(|e| Error::Network(format!("voice udp recv: {e}")))?;
         if length <= packet::HEADER_LEN + packet::TAG_LEN {
+            continue;
+        }
+        #[cfg(feature = "video")]
+        if let Some(incoming) = super::watch::parse(&buffer[..length]) {
+            if let (Some(watcher), Ok(payload)) = (watcher.as_mut(), super::watch::open(&key, &incoming))
+                && let Some(frame) = assembler.push(&payload, incoming.last)
+                && let Ok(Some(picture)) = watcher.picture(&frame)
+            {
+                // four pictures a second is more than the interface can show and far
+                // less than a share sends
+                if last_picture.elapsed() >= std::time::Duration::from_millis(250) {
+                    last_picture = std::time::Instant::now();
+                    let user_id = callers
+                        .lock()
+                        .ok()
+                        .and_then(|callers| callers.user_for(incoming.ssrc))
+                        .map(|id| id.to_string());
+                    let _ = events
+                        .send(crate::client::ClientEvent::Share {
+                            user_id,
+                            columns: 34,
+                            rows: 12,
+                            blocks: picture.blocks(34, 12),
+                        })
+                        .await;
+                }
+            }
             continue;
         }
         let ssrc = packet::ssrc_of(&buffer[..length]);

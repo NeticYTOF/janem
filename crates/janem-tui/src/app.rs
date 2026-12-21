@@ -1082,6 +1082,9 @@ pub struct App {
     pub camera: bool,
     /// the share being watched, as brightness blocks
     pub preview: Option<Preview>,
+    /// the newest message each channel had when it was last left, so coming back shows
+    /// where the new ones start
+    pub read_marks: std::collections::HashMap<String, String>,
     /// which messages were on screen in the last frame, in reading order, so their
     /// pictures can be asked for without waiting for the cursor to reach them
     pub visible_messages: std::cell::RefCell<Vec<usize>>,
@@ -1169,6 +1172,7 @@ impl App {
     sharing: false,
     camera: false,
     preview: None,
+    read_marks: std::collections::HashMap::new(),
     visible_messages: std::cell::RefCell::new(Vec::new()),
     message_rows: std::cell::RefCell::new(Vec::new()),
     last_click: std::cell::RefCell::new(None),

@@ -800,11 +800,25 @@ fn draw_messages(frame: &mut Frame, app: &App, area: Rect) {
     }
 
     let width = inner.width as usize;
+    // where the divider goes: the message just after the newest one this channel had
+    // when it was last left, when that message is still in the list
+    let mark_at = app.reading_channel().and_then(|channel| {
+        let mark = app.read_marks.get(&channel)?;
+        let at = app.snapshot.messages.iter().position(|row| &row.id == mark)?;
+        (at + 1 < app.snapshot.messages.len()).then_some(at + 1)
+    });
     let mut lines: Vec<Line> = Vec::new();
     // where each message starts and ends in line space, so the rows it lands on can be
     // worked out once the scroll is known
     let mut spans: Vec<(usize, usize)> = Vec::with_capacity(app.snapshot.messages.len());
     for (index, message) in app.snapshot.messages.iter().enumerate() {
+        // the line where what arrived since the last visit starts, drawn once
+        if mark_at == Some(index) {
+            lines.push(Line::from(Span::styled(
+                "\u{2500}\u{2500} new since you were last here ".to_owned(),
+                theme.style(Token::Accent),
+            )));
+        }
         let selected = index == app.message_index && focused;
         let together = grouped(index, app);
         let start = lines.len();
@@ -1820,6 +1834,54 @@ mod tests {
         on.camera = true;
         let frame = crate::dump_frame(&on, 100, 30);
         assert!(frame.contains("camera on"), "{frame}");
+    }
+
+    #[test]
+    fn a_divider_says_where_the_new_messages_start() {
+        let mut app = main_app();
+        // the cursor starts on a category, which is not a channel with messages
+        app.channel_index = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| !row.is_category && !row.is_voice)
+            .expect("a text channel");
+        let channel = app.reading_channel().expect("a channel is being read");
+        // reading got as far as the second message last time
+        app.read_marks.insert(channel, app.snapshot.messages[1].id.clone());
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert_eq!(
+            frame.matches("new since you were last here").count(),
+            1,
+            "one divider, drawn once\n{frame}"
+        );
+        // and it sits above the newest message rather than at the top
+        let divider = frame.lines().position(|line| line.contains("new since")).expect("the divider");
+        let newest = frame
+            .lines()
+            .position(|line| line.contains("sending the new build"))
+            .expect("the newest message");
+        assert!(divider < newest, "the divider should come before what is new\n{frame}");
+    }
+
+    #[test]
+    fn a_channel_with_nothing_new_has_no_divider() {
+        let mut app = main_app();
+        app.channel_index = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| !row.is_category && !row.is_voice)
+            .expect("a text channel");
+        let channel = app.reading_channel().expect("a channel is being read");
+        app.read_marks.insert(channel, app.snapshot.messages.last().expect("messages").id.clone());
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(!frame.contains("new since"), "{frame}");
+
+        // and nothing at all for a channel never visited
+        app.read_marks.clear();
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(!frame.contains("new since"), "{frame}");
     }
 
     #[test]

@@ -1880,6 +1880,13 @@ fn wanted_channel(app: &mut App) -> Action {
     if app.loaded_channel.as_deref() == Some(channel.as_str()) {
         return Action::None;
     }
+    // where reading got to in the channel being left, so coming back shows the line
+    // the new messages start above
+    if let Some(left) = app.reading_channel() {
+        if let Some(newest) = app.snapshot.messages.last().map(|row| row.id.clone()) {
+            app.read_marks.insert(left, newest);
+        }
+    }
     // half a sentence belongs to the channel it was being written for, so it is put
     // away before the new channel's own draft is brought back
     app.stash_draft();

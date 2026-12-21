@@ -64,7 +64,11 @@ pub fn method_for(term: Option<&str>, program: Option<&str>, windows_terminal: b
 /// a message is someone else's text and can hold anything, including the escape that
 /// would end the sequence early, so everything a terminal treats as a control goes
 fn one_line(text: &str) -> String {
-    let cleaned: String = text
+    // a popup is a sentence on a desktop, not a document: the markers are stripped
+    // here for the same reason the tiles strip them, because a popup that says
+    // `**shipped**` looks like a bug rather than a message
+    let plain = crate::markdown::plain(text);
+    let cleaned: String = plain
         .chars()
         .map(|ch| if ch.is_control() { ' ' } else { ch })
         .collect();
@@ -125,6 +129,15 @@ mod tests {
 
     fn note(title: &str, body: &str) -> Note {
         Note { title: title.to_owned(), body: body.to_owned() }
+    }
+
+    #[test]
+    fn a_popup_says_the_words_without_the_markers() {
+        let note = note("**aarav** in #general", "shipped `v2` at **9pm**");
+        let said = sequence(&note, Method::Osc777, false);
+        assert!(!said.contains('*'), "the markers reached the popup: {said:?}");
+        assert!(!said.contains('`'), "a code marker reached the popup: {said:?}");
+        assert!(said.contains("shipped v2 at 9pm"), "{said:?}");
     }
 
     #[test]

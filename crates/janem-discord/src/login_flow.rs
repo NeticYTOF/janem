@@ -64,7 +64,6 @@ pub fn capture_session<W: LoginWindow>(
     report(LoginStep::Waiting);
 
     let started = Instant::now();
-    let mut capturing = false;
     loop {
         if !window.is_open() {
             return Ok(LoginEnding::ClosedEarly);
@@ -72,10 +71,7 @@ pub fn capture_session<W: LoginWindow>(
         match window.capture()? {
             Some(raw) => match parse_captured(&raw) {
                 Some(token) => {
-                    if !capturing {
-                        capturing = true;
-                        report(LoginStep::Capturing);
-                    }
+                    report(LoginStep::Capturing);
                     window.close();
                     return Ok(LoginEnding::SignedIn(token));
                 }

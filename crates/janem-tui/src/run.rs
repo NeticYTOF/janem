@@ -184,7 +184,12 @@ impl Live {
                         app.voice = None;
                     }
                 }
-                janem_discord::ClientEvent::ForumPosts { channel_id, posts, tags, by_activity } => {
+                janem_discord::ClientEvent::ForumPosts {
+                    channel_id,
+                    posts,
+                    tags,
+                    by_activity: _,
+                } => {
                     let name = app
                         .snapshot
                         .channels

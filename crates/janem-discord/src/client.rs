@@ -591,9 +591,11 @@ async fn share_screen(
 /// state honest and the socket alive without pretending there is audio.
 async fn join_call(
     call: crate::voice::VoiceConnection,
-    microphone: Option<String>,
-    speaker: Option<String>,
-    events: mpsc::Sender<ClientEvent>,
+    // a build without the audio feature keeps the call open and uses none of these,
+    // which is the honest state for a build that cannot carry sound
+    #[allow(unused_variables)] microphone: Option<String>,
+    #[allow(unused_variables)] speaker: Option<String>,
+    #[allow(unused_variables)] events: mpsc::Sender<ClientEvent>,
 ) -> Result<(), crate::error::Error> {
     #[cfg(feature = "audio")]
     {
@@ -700,7 +702,11 @@ async fn run_loop(
     let mut voice_task: Option<tokio::task::JoinHandle<()>> = None;
     // a screen share is its own connection, its own ticket and its own task
     let mut share_ticket = crate::voice::stream::StreamTicket::default();
+    // a build without the video feature has nothing to put in these, so they are
+    // allowed to sit unused rather than being hidden behind a cfg
+    #[allow(unused_mut, unused_variables)]
     let mut share_task: Option<tokio::task::JoinHandle<()>> = None;
+    #[allow(unused_mut, unused_variables)]
     let mut share_wanted = false;
     // the map of who is in the call, kept here too so a key press can reach it while
     // the call is up

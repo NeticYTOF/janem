@@ -79,7 +79,8 @@ pub fn run_window(timeout: Duration) -> Result<(), Error> {
         .map_err(|e| Error::Internal(format!("sign-in window: {e}")))?;
 
     let sink = Arc::clone(&captured);
-    let webview = WebViewBuilder::new()
+    // kept alive for the life of the window, which is why it is bound and not dropped
+    let _webview = WebViewBuilder::new()
         .with_url(LOGIN_URL)
         .with_initialization_script(POLL_JS)
         .with_ipc_handler(move |request| {
@@ -132,7 +133,7 @@ fn finish(raw: Option<String>, code: i32) -> ! {
 }
 
 /// open the sign-in window in its own process and wait for it
-pub fn capture(timeout: Duration) -> Result<LoginEnding, Error> {
+pub fn capture(_timeout: Duration) -> Result<LoginEnding, Error> {
     let exe = std::env::current_exe()
         .map_err(|e| Error::Internal(format!("cannot find this program: {e}")))?;
     let child = Command::new(exe)

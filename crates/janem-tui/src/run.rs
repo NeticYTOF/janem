@@ -1243,11 +1243,11 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
             Action::ShareScreen { on }
         }
         Binding::PaneWider => {
-            app.resize_channels(true);
+            app.resize_pane(true);
             Action::None
         }
         Binding::PaneNarrower => {
-            app.resize_channels(false);
+            app.resize_pane(false);
             Action::None
         }
         Binding::Camera => {
@@ -2808,8 +2808,26 @@ mod tests {
             handle_key(&mut app, key(KeyCode::Char('<')));
         }
         assert_eq!(app.channel_width.get(), 12);
+        // the member list has its own width, and the key acts on the list the cursor
+        // is in rather than always on the channel list
+        let members = app.member_width.get();
+        app.focus = Pane::Members;
+        handle_key(&mut app, key(KeyCode::Char('>')));
+        assert_eq!(app.member_width.get(), members + 2);
+        assert_eq!(app.channel_width.get(), 12, "the other list is left alone");
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("member list"),
+            "{:?}",
+            app.notice
+        );
+        app.focus = Pane::Channels;
+        handle_key(&mut app, key(KeyCode::Char('>')));
+
         // and at the bound it says so rather than pretending something happened
-        handle_key(&mut app, key(KeyCode::Char('<')));
+        app.focus = Pane::Messages;
+        for _ in 0..30 {
+            handle_key(&mut app, key(KeyCode::Char('<')));
+        }
         assert_eq!(app.channel_width.get(), 12);
         assert!(
             app.notice.as_deref().unwrap_or_default().contains("stays"),

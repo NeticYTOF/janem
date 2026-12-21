@@ -155,7 +155,13 @@ fn draw_main(frame: &mut Frame, app: &App, area: Rect) {
     } else {
         0
     };
-    let member_width = if main.width >= 110 { 24 } else { 0 };
+    // the member list keeps the width it was set to, within reason, and only appears
+    // when there is room for a conversation beside it
+    let member_width = if main.width >= 110 {
+        app.member_width.get().clamp(14, 40).min(main.width / 3)
+    } else {
+        0
+    };
 
     let columns = Layout::horizontal([
         Constraint::Length(rail_width),

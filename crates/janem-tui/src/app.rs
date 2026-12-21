@@ -1062,6 +1062,9 @@ pub struct App {
     pub last_click: std::cell::RefCell<Option<(std::time::Instant, u16, u16)>>,
     /// how wide the channel list is, which a drag on its edge can change
     pub channel_width: std::cell::Cell<u16>,
+    /// how wide the member list is, which the keyboard can change the way a drag
+    /// changes the channel list
+    pub member_width: std::cell::Cell<u16>,
     /// true while that edge is being dragged
     pub dragging: std::cell::Cell<bool>,
     /// true when signing out has been asked for once and wants a second press
@@ -1137,6 +1140,7 @@ impl App {
     message_rows: std::cell::RefCell::new(Vec::new()),
     last_click: std::cell::RefCell::new(None),
     channel_width: std::cell::Cell::new(22),
+    member_width: std::cell::Cell::new(24),
     dragging: std::cell::Cell::new(false),
     confirm_signout: false,
     preview_big: false,
@@ -1186,20 +1190,27 @@ impl App {
     ///
     /// returns the new status when the change is one only the gateway can carry,
     /// so the caller can send it
-    /// widen or narrow the channel list by a couple of columns
+    /// widen or narrow the list the cursor is in by a couple of columns
     ///
-    /// the same bounds a drag on its edge has, so the two ways of doing this cannot
-    /// leave the list in a width the other one would refuse, and the notice says where
-    /// it landed because a width is a number nobody can check by eye
-    pub fn resize_channels(&mut self, wider: bool) {
-        let now = self.channel_width.get();
+    /// the same bounds a drag on the channel list's edge has, so the two ways of doing
+    /// this cannot leave a list in a width the other one would refuse, and the notice
+    /// says which list and where it landed, because a width is a number nobody can
+    /// check by eye
+    pub fn resize_pane(&mut self, wider: bool) {
+        let (which, width, low, high) = match self.focus {
+            Pane::Members => ("the member list", &self.member_width, 14, 40),
+            // the message list takes what is left, so its key acts on the list beside
+            // it rather than pretending to resize something that has no width of its own
+            _ => ("the channel list", &self.channel_width, 12, 40),
+        };
+        let now = width.get();
         let next = if wider { now.saturating_add(2) } else { now.saturating_sub(2) };
-        let next = next.clamp(12, 40);
-        self.channel_width.set(next);
+        let next = next.clamp(low, high);
+        width.set(next);
         self.notice = Some(if next == now {
-            format!("the channel list stays at {next} columns")
+            format!("{which} stays at {next} columns")
         } else {
-            format!("channel list: {next} columns")
+            format!("{which}: {next} columns")
         });
     }
 
@@ -1962,8 +1973,8 @@ pub(crate) fn overlay_for(
             let keys = |binding: Binding| keymap.keys_label(binding);
             vec![
                 item("go to a channel", Some(&keys(Binding::Switcher)), Some("switch")),
-                item("widen the channel list", Some(&keys(Binding::PaneWider)), Some("pane")),
-                item("narrow the channel list", Some(&keys(Binding::PaneNarrower)), Some("pane")),
+                item("widen the list you are in", Some(&keys(Binding::PaneWider)), Some("pane")),
+                item("narrow the list you are in", Some(&keys(Binding::PaneNarrower)), Some("pane")),
                 item("search this channel", Some(&keys(Binding::Search)), Some("search")),
                 item("send a message", Some(&keys(Binding::Compose)), Some("compose")),
                 item("reply to a message", Some(&keys(Binding::MessageReply)), Some("message")),

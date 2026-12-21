@@ -63,9 +63,9 @@ pub enum Binding {
     VoiceNext,
     /// pick the previous person in the call
     VoicePrev,
-    /// make the channel list wider
+    /// make the list the cursor is in wider
     PaneWider,
-    /// make the channel list narrower
+    /// make the list the cursor is in narrower
     PaneNarrower,
     /// start or stop sharing the screen into the call
     ShareScreen,
@@ -233,8 +233,8 @@ impl Binding {
         Binding::VoiceQuieter => "turn the person picked in the call down",
         Binding::VoiceNext => "pick the next person in the call",
         Binding::VoicePrev => "pick the previous person in the call",
-        Binding::PaneWider => "make the channel list wider",
-        Binding::PaneNarrower => "make the channel list narrower",
+        Binding::PaneWider => "make the list the cursor is in wider",
+        Binding::PaneNarrower => "make the list the cursor is in narrower",
         Binding::ShareScreen => "start or stop sharing your screen into the call",
         Binding::Camera => "start or stop sending your camera into the call",
         Binding::ForumFilter => "filter a forum's posts by one of its tags",

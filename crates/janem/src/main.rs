@@ -53,6 +53,11 @@ struct Cli {
     #[arg(long, global = true)]
     composer_at: Option<usize>,
 
+    /// draw the frame as if this forum or media channel were open, for checking the
+    /// grid of its posts
+    #[arg(long, global = true)]
+    forum: Option<String>,
+
     #[command(subcommand)]
     command: Option<Cmd>,
 }
@@ -121,6 +126,13 @@ fn main() -> anyhow::Result<()> {
         }
         if let Some(at) = cli.composer_at {
             app.set_composer_cursor(at);
+        }
+        if let Some(name) = &cli.forum {
+            // a forum with nothing open is the grid of its posts, so the messages are
+            // cleared to draw the state a person actually sees
+            app.forum = Some(("c3".to_owned(), name.clone()));
+            app.snapshot.messages.clear();
+            app.snapshot.channel_name = name.clone();
         }
         if let Some(kind) = &cli.overlay {
             // the typed overlays open the way the app opens them, so the frame is

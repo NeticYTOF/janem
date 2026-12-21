@@ -316,6 +316,103 @@ fn draw_guilds(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_widget(List::new(items), inner);
 }
 
+/// a forum's posts as tiles, in the main pane
+///
+/// each tile is a title and its tags, the selected one in the focus colour. the list
+/// in the sidebar stays the thing the keys walk, so this cannot get out of step with
+/// what enter will open
+fn draw_post_grid(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
+    let theme = &app.theme;
+    let name = app
+        .forum
+        .as_ref()
+        .map(|(_, name)| name.clone())
+        .unwrap_or_else(|| "posts".to_owned());
+    let rows = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).split(area);
+    frame.render_widget(
+        Paragraph::new(Line::from(vec![
+            Span::styled(format!("# {name}"), theme.bold(Token::TextStrong)),
+            Span::styled(
+                format!("  {} posts", app.snapshot.posts.len()),
+                theme.dim(Token::Faint),
+            ),
+        ])),
+        rows[0],
+    );
+    if app.snapshot.posts.is_empty() {
+        frame.render_widget(
+            Paragraph::new("no posts yet, M starts one")
+                .style(theme.dim(Token::Faint))
+                .centered(),
+            rows[1],
+        );
+        return;
+    }
+    let grid = rows[1];
+    let tile_width = 26u16;
+    let tile_height = 4u16;
+    let gap = 1u16;
+    let columns = ((grid.width + gap) / (tile_width + gap)).max(1);
+    for (index, post) in app.snapshot.posts.iter().enumerate() {
+        let column = index as u16 % columns;
+        let row = index as u16 / columns;
+        let x = grid.x + column * (tile_width + gap);
+        let y = grid.y + row * (tile_height + gap);
+        if y + tile_height > grid.bottom() || x >= grid.right() {
+            break;
+        }
+        let tile = Rect {
+            x,
+            y,
+            width: tile_width.min(grid.right().saturating_sub(x)),
+            height: tile_height,
+        };
+        let selected = index == app.post_index && focused;
+        let border = if selected {
+            theme.color(Token::BorderFocus)
+        } else {
+            theme.color(Token::Border)
+        };
+        let box_block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(border))
+            .style(Style::default().bg(if selected {
+                theme.color(Token::SurfaceAlt)
+            } else {
+                theme.color(Token::Surface)
+            }));
+        let inside = box_block.inner(tile);
+        frame.render_widget(box_block, tile);
+        if inside.width == 0 || inside.height == 0 {
+            continue;
+        }
+        let mut text: Vec<Line> = wrap(&post.title, inside.width as usize)
+            .into_iter()
+            .take(inside.height as usize)
+            .map(|line| {
+                Line::from(Span::styled(
+                    line,
+                    if selected {
+                        theme.bold(Token::TextStrong)
+                    } else {
+                        theme.style(Token::Text)
+                    },
+                ))
+            })
+            .collect();
+        // the tags go on the last row the title did not use, so a tile with tags
+        // cannot push its title out
+        if !post.tags.is_empty() && (text.len() as u16) < inside.height {
+            text.push(Line::from(Span::styled(
+                post.tags.join(", "),
+                theme.dim(Token::Faint),
+            )));
+        }
+        frame.render_widget(Paragraph::new(text), inside);
+    }
+}
+
 fn draw_channels(frame: &mut Frame, app: &App, area: Rect) {
     if area.width == 0 {
         return;
@@ -594,6 +691,14 @@ fn draw_messages(frame: &mut Frame, app: &App, area: Rect) {
     let block = Block::default().style(Style::default().bg(theme.color(Token::Surface)));
     let inner = block.inner(area);
     frame.render_widget(block, area);
+
+    // a forum or media channel with nothing open shows its posts as tiles: a channel
+    // of pictures is looked at rather than read down a list, and the sidebar keeps the
+    // one line per post that the keys already walk
+    if app.forum.is_some() && app.snapshot.messages.is_empty() {
+        draw_post_grid(frame, app, inner, focused);
+        return;
+    }
 
     if app.snapshot.messages.is_empty() {
         frame.render_widget(
@@ -1514,6 +1619,29 @@ mod tests {
         let lines = wrap("the quick brown fox jumps over the lazy dog", 12);
         assert!(lines.iter().all(|line| line.len() <= 12), "{lines:?}");
         assert_eq!(lines.join(" "), "the quick brown fox jumps over the lazy dog");
+    }
+
+    #[test]
+    fn a_forum_with_nothing_open_shows_its_posts_as_tiles() {
+        let mut app = main_app();
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        app.snapshot.messages.clear();
+        for (width, height) in [(100u16, 30u16), (140, 40), (180, 50)] {
+            let frame = crate::dump_frame(&app, width, height);
+            assert!(
+                frame.contains("# showcase  2 posts"),
+                "{width}x{height} says how many posts there are:\n{frame}"
+            );
+            // the first post's title is in the sidebar row and again in its tile
+            assert!(
+                frame.matches("my fan").count() >= 2,
+                "{width}x{height} draws the title in a tile as well:\n{frame}"
+            );
+            assert!(
+                frame.contains("help"),
+                "{width}x{height} keeps the tags:\n{frame}"
+            );
+        }
     }
 
     #[test]

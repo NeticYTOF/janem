@@ -11,7 +11,7 @@
 //! tuned for speech. `open` finds an input device that will run at forty eight
 //! kilohertz and pushes its sound into a channel the sender drains.
 
-use std::sync::mpsc::{channel, Receiver};
+use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 
 use audiopus::coder::Encoder as Opus;
 use audiopus::{Application, Channels, SampleRate};
@@ -96,12 +96,16 @@ impl Encoder {
     }
 }
 
-/// a microphone that is running, and the sound it is handing over
+/// a microphone that is running, and the sound it is handing over.
+///
+/// the device stream lives on a thread of its own, because cpal's stream is not
+/// sendable and a call is driven by a tokio task. the thread parks while the call
+/// is up, and the stream stops when this handle is dropped.
 pub struct Capture {
-    _stream: cpal::Stream,
     pub device: String,
     pub sample_rate: u32,
     pub channels: u16,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Capture {
@@ -110,9 +114,59 @@ impl Capture {
     }
 }
 
+impl Drop for Capture {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// pick an input device and start it. the name is a hint: when it is given and no
 /// device matches, the error names the one that was asked for.
-pub fn open(wanted: Option<&str>) -> Result<(Capture, Receiver<Vec<i16>>), Error> {
+pub fn open(wanted: Option<&str>) -> Result<(Capture, UnboundedReceiver<Vec<i16>>), Error> {
+    // an unbounded channel so the device thread never blocks and never waits on the
+    // sender. sound that piles up is dropped by the sender on purpose, not here.
+    let (sender, receiver) = unbounded_channel();
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(String, u16), String>>();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let thread_stop = stop.clone();
+    let wanted = wanted.map(str::to_owned);
+
+    std::thread::Builder::new()
+        .name("janem-voice-in".into())
+        .spawn(move || {
+            match start(wanted.as_deref(), sender) {
+                Ok((device, channels, stream)) => {
+                    let _ = ready_tx.send(Ok((device, channels)));
+                    // hold the stream open until the call ends
+                    while !thread_stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        std::thread::park_timeout(std::time::Duration::from_millis(200));
+                    }
+                    drop(stream);
+                }
+                Err(e) => {
+                    let _ = ready_tx.send(Err(e.message().to_owned()));
+                }
+            }
+        })
+        .map_err(|e| Error::Protocol(format!("voice: could not start the microphone thread: {e}")))?;
+
+    let (device, channels) = match ready_rx.recv() {
+        Ok(Ok(pair)) => pair,
+        Ok(Err(message)) => return Err(Error::Protocol(message)),
+        Err(_) => {
+            return Err(Error::Protocol("voice: the microphone thread stopped at once".into()))
+        }
+    };
+
+    Ok((Capture { device, sample_rate: RATE, channels, stop }, receiver))
+}
+
+/// build the device and its stream. this runs on the microphone thread and does not
+/// return until the stream is playing, so the caller learns whether it worked.
+fn start(
+    wanted: Option<&str>,
+    sender: tokio::sync::mpsc::UnboundedSender<Vec<i16>>,
+) -> Result<(String, u16, cpal::Stream), Error> {
     let host = cpal::default_host();
     let device = match wanted {
         Some(name) => host
@@ -145,7 +199,6 @@ pub fn open(wanted: Option<&str>) -> Result<(Capture, Receiver<Vec<i16>>), Error
     let config = chosen.with_sample_rate(cpal::SampleRate(RATE));
     let channels = config.channels();
 
-    let (sender, receiver) = channel();
     let stream = device
         .build_input_stream(
             &config.into(),
@@ -162,10 +215,7 @@ pub fn open(wanted: Option<&str>) -> Result<(Capture, Receiver<Vec<i16>>), Error
         .play()
         .map_err(|e| Error::Protocol(format!("voice: {device_name} would not play: {e}")))?;
 
-    Ok((
-        Capture { _stream: stream, device: device_name, sample_rate: RATE, channels },
-        receiver,
-    ))
+    Ok((device_name, channels, stream))
 }
 
 #[cfg(test)]

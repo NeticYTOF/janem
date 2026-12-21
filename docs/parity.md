@@ -128,7 +128,7 @@ that is his call, but the file says so instead of implying it away.
 
 | feature | status |
 | --- | --- |
-| voice channels, join and leave | partial (the gateway is asked to join, the two dispatches that answer it are read, the voice socket is opened and the handshake runs to the key: hello, identify, ip discovery over udp, protocol selection, and the session description with the key. the packets are sealed the way discord seals them, xsalsa20-poly1305 over a twelve byte header, and any other mode is refused in words rather than left silent. the microphone and the opus codec exist behind a build flag and turn sound into frames, but nothing is sent or played yet, so a call connects and sits silent) |
+| voice channels, join and leave | partial (the gateway is asked to join, the two dispatches that answer it are read, the voice socket is opened and the handshake runs to the key: hello, identify, ip discovery over udp, protocol selection, and the session description with the key. the packets are sealed the way discord seals them, xsalsa20-poly1305 over a twelve byte header, and any other mode is refused in words rather than left silent. with a build made with the audio flag, joining a call opens the microphone, sends twenty millisecond opus frames sealed the way discord seals them, and sets the speaking flag while he talks, so his voice is heard. the receiving side does not exist yet, so other people are still silent, and dave is not implemented, which a server can require) |
 | push to talk | not started |
 | noise suppression | not started |
 | watch a screen share | not started |

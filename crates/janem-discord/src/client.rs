@@ -491,6 +491,21 @@ impl Handle {
 }
 
 /// the backend, before it is split into a handle and an event stream
+/// what a joined call does with itself. with the audio feature it opens the
+/// microphone and sends sound; without it the call simply stays up, which keeps the
+/// state honest and the socket alive without pretending there is audio.
+async fn join_call(call: crate::voice::VoiceConnection) -> Result<(), crate::error::Error> {
+    #[cfg(feature = "audio")]
+    {
+        crate::voice::sender::run(call, None).await
+    }
+    #[cfg(not(feature = "audio"))]
+    {
+        call.idle().await;
+        Ok(())
+    }
+}
+
 pub struct Client {
     /// the handle the interface keeps
     pub handle: Handle,
@@ -561,6 +576,9 @@ async fn run_loop(
     // opens once both are here
     let mut ticket = crate::voice::VoiceTicket::default();
     let mut voice_open = false;
+    // the task that owns a joined call, so leaving can stop it instead of leaving a
+    // socket and a microphone running behind an idle screen
+    let mut voice_task: Option<tokio::task::JoinHandle<()>> = None;
     loop {
         tokio::select! {
             _ = shutdown.changed() => {
@@ -627,6 +645,9 @@ async fn run_loop(
                                     None => {
                                         ticket = crate::voice::VoiceTicket::default();
                                         voice_open = false;
+                                        if let Some(task) = voice_task.take() {
+                                            task.abort();
+                                        }
                                         let _ = events
                                             .send(ClientEvent::Voice {
                                                 state: crate::voice::VoiceState::Idle,
@@ -655,14 +676,17 @@ async fn run_loop(
                             let user_id = me.clone().unwrap_or_default();
                             let speaking = events.clone();
                             let report = events.clone();
-                            tokio::spawn(async move {
+                            voice_task = Some(tokio::spawn(async move {
                                 let (tx, mut rx) = mpsc::channel(8);
                                 let forward = async move {
                                     while let Some(state) = rx.recv().await {
                                         let _ = speaking.send(ClientEvent::Voice { state }).await;
                                     }
                                 };
-                                let work = crate::voice::connect(&ticket, &user_id, tx);
+                                let work = async move {
+                                    let call = crate::voice::connect(&ticket, &user_id, tx).await?;
+                                    join_call(call).await
+                                };
                                 let (result, ()) = tokio::join!(work, forward);
                                 if let Err(error) = result {
                                     let _ = report
@@ -673,7 +697,7 @@ async fn run_loop(
                                         })
                                         .await;
                                 }
-                            });
+                            }));
                         }
                         if name == "MESSAGE_CREATE"
                             && let Some(store) = &store
@@ -729,6 +753,9 @@ async fn run_loop(
                         // nothing instead of an old server and an old token
                         ticket = crate::voice::VoiceTicket::default();
                         voice_open = false;
+                        if let Some(task) = voice_task.take() {
+                            task.abort();
+                        }
                         crate::voice::VoiceState::Idle
                     };
                     let _ = events.send(ClientEvent::Voice { state }).await;
@@ -1006,7 +1033,7 @@ async fn handle_command(
                         let writer = cache.writer();
                         let mut guard = writer.write().expect("cache lock poisoned");
                         for channel in &channels {
-                            guard.apply("CHANNEL_CREATE", &serde_json::to_value(channel).unwrap_or(Value::Null));
+                            let _ = guard.apply("CHANNEL_CREATE", &serde_json::to_value(channel).unwrap_or(Value::Null));
                         }
                     }
                     let _ = events

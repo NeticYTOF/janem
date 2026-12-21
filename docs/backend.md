@@ -159,7 +159,20 @@ wire. that is proven end to end in a test that binds a stand in server socket, s
 a frame, receives it, and opens it back to the same bytes with the same numbers, and
 then checks the second frame moves both numbers on by one frame's worth.
 
-what is still missing is the loop that joins the two: drain the microphone channel,
-collect a block, encode it, send it every twenty milliseconds, and set the speaking
-flag while sound is flowing and clear it when it stops. after that, the receiving
-side: open incoming packets, decode them, and play them. neither is claimed yet.
+the sending loop in `voice/sender.rs` joins the two: it opens the microphone, pulls
+whole blocks out of the collector, encodes each one, seals it and sends it on a
+twenty millisecond timer, sets the speaking flag when sound starts flowing and
+clears it a quarter of a second after it stops. the queue is capped at one second of
+sound and the oldest block goes when it is full, because late sound is worse than a
+short gap. the device stream runs on its own thread, since cpal's stream is not
+sendable and a call is a tokio task; dropping the handle stops it.
+
+the socket has a task of its own after the handshake: it beats on the interval the
+hello gave, sends whatever the call asks it to send through a channel, and ends when
+the socket closes. leaving a channel aborts that task, which drops the connection,
+the socket and the microphone together instead of leaving them running behind an
+idle screen.
+
+what is still missing is the receiving side: opening incoming packets, decoding them
+and playing them, which is what makes other people audible, and dave, which discord
+may insist on before it will carry a call at all. neither is claimed yet.

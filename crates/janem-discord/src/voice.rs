@@ -14,6 +14,8 @@ use serde_json::{json, Value};
 pub mod packet;
 #[cfg(feature = "audio")]
 pub mod audio;
+#[cfg(feature = "audio")]
+pub mod sender;
 
 /// where a voice connection is
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -384,6 +386,12 @@ pub async fn connect(
     let _ = signals
         .send(VoiceState::Ready { ssrc: ready.ssrc, mode: session.mode.clone() })
         .await;
+    // the socket keeps a task of its own from here. heartbeats go out on the
+    // interval the hello gave, and anything the call wants to say, the speaking flag
+    // above all, goes through this channel instead of a second connection
+    let (control, control_rx) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(control_loop(write, read, interval, control_rx));
+
     // the socket, the address and the key stay with the caller now. this is the
     // handle a sender needs, and dropping it would mean opening the whole handshake
     // again just to send a frame.
@@ -395,6 +403,7 @@ pub async fn connect(
         ssrc: ready.ssrc,
         sequencer: packet::Sequencer::new(),
         heartbeat: std::time::Duration::from_millis(interval),
+        control,
     })
 }
 
@@ -412,12 +421,30 @@ pub struct VoiceConnection {
     sequencer: packet::Sequencer,
     /// how often the voice socket wants a heartbeat, from the hello
     pub heartbeat: std::time::Duration,
+    /// everything else the socket has to be told, sent to the task that owns it
+    control: tokio::sync::mpsc::UnboundedSender<Value>,
 }
 
 impl VoiceConnection {
     /// the address sound goes to, for a status line that can be believed
     pub fn target(&self) -> &str {
         &self.target
+    }
+
+    /// tell the server whether he is talking, so the ring around his name is honest
+    /// in everyone else's client
+    pub fn speaking(&self, talking: bool) -> Result<(), crate::error::Error> {
+        self.control.send(speaking(self.ssrc, talking)).map_err(|_| {
+            crate::error::Error::Protocol("voice: the call has already ended".into())
+        })
+    }
+
+    /// hold the call open without sending anything. a build without the audio
+    /// feature does this: the socket stays up, the call stays joined, and the
+    /// interface says voice has no sound yet instead of pretending
+    pub async fn idle(self) {
+        let _kept = self;
+        std::future::pending::<()>().await;
     }
 
     /// seal one opus frame and put it on the wire. the numbers are returned because
@@ -464,6 +491,55 @@ mod socket_tests {
     }
 }
 
+/// the task that owns the voice socket once the handshake is done: it beats on the
+/// interval the hello gave, sends whatever the call asks it to send, and ends when
+/// the socket closes or the call drops its handle. keeping it here means the socket
+/// type never has to appear in a public struct.
+async fn control_loop<W, R>(
+    mut write: W,
+    mut read: R,
+    interval_ms: u64,
+    mut control: tokio::sync::mpsc::UnboundedReceiver<Value>,
+) where
+    W: futures_util::Sink<tokio_tungstenite::tungstenite::Message> + Unpin,
+    R: futures_util::Stream<
+            Item = Result<tokio_tungstenite::tungstenite::Message, tokio_tungstenite::tungstenite::Error>,
+        > + Unpin,
+{
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+
+    let mut beat = tokio::time::interval(std::time::Duration::from_millis(interval_ms.max(1)));
+    beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // the first tick of a fresh interval is immediate, and the hello has already
+    // arrived, so the first real beat waits its turn
+    beat.tick().await;
+    let mut nonce = 0u64;
+    loop {
+        tokio::select! {
+            wanted = control.recv() => {
+                let Some(message) = wanted else { return };
+                if write.send(Message::Text(message.to_string().into())).await.is_err() {
+                    return;
+                }
+            }
+            _ = beat.tick() => {
+                nonce += 1;
+                if write.send(Message::Text(heartbeat(nonce).to_string().into())).await.is_err() {
+                    return;
+                }
+            }
+            frame = read.next() => {
+                match frame {
+                    Some(Ok(Message::Close(_))) | None => return,
+                    Some(Err(_)) => return,
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -503,6 +579,7 @@ mod tests {
         let client = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
 
         let key: Vec<u8> = (0..32u8).collect();
+        let (control, _control_rx) = tokio::sync::mpsc::unbounded_channel();
         let mut call = VoiceConnection {
             session: Session { mode: packet::MODE.to_owned(), key: key.clone(), dave_version: 0 },
             socket: client,
@@ -511,6 +588,7 @@ mod tests {
             ssrc: 4242,
             sequencer: packet::Sequencer::new(),
             heartbeat: std::time::Duration::from_secs(30),
+            control,
         };
 
         let frame = b"an opus frame would be here".to_vec();

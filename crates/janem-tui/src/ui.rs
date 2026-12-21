@@ -929,6 +929,13 @@ fn message_lines<'a>(
     // a grouped message drops its own header, and the body keeps the same indent it
     // would have had, so it lines up under the message it belongs to
     let mut lines: Vec<Line> = if grouped { Vec::new() } else { vec![Line::from(header)] };
+    // a grouped message has no header of its own, so its clock goes in the gutter where
+    // the avatar would be: the time a thing was said is worth keeping even when the name
+    // is not repeated
+    let mut gutter = "          ".to_owned();
+    if grouped {
+        gutter = format!("{:>9} ", message.time);
+    }
     // who a reply answers, above the body it belongs to: the message itself is one
     // keypress away in the actions list, and this is what says there is one
     if let Some((_, author)) = &message.reply_to {
@@ -937,8 +944,12 @@ fn message_lines<'a>(
             Span::styled(format!("\u{21a9} replying to {author}"), theme.dim(Token::Faint)),
         ]));
     }
-    for line in crate::markdown::lines(&message.body, theme, body_width) {
-        let mut spans = vec![Span::raw("          ")];
+    for (at, line) in crate::markdown::lines(&message.body, theme, body_width).into_iter().enumerate() {
+        let mut spans = if at == 0 && grouped {
+            vec![Span::styled(gutter.clone(), theme.dim(Token::Faint))]
+        } else {
+            vec![Span::raw("          ")]
+        };
         spans.extend(line.spans);
         lines.push(Line::from(spans));
     }
@@ -1834,6 +1845,35 @@ mod tests {
         on.camera = true;
         let frame = crate::dump_frame(&on, 100, 30);
         assert!(frame.contains("camera on"), "{frame}");
+    }
+
+    #[test]
+    fn a_grouped_message_keeps_its_clock_in_the_gutter() {
+        let mut app = main_app();
+        let mut first = app.snapshot.messages[1].clone();
+        first.id = "m8".into();
+        first.body = "the backup job was failing".into();
+        first.at = Some(1_000);
+        let mut second = app.snapshot.messages[1].clone();
+        second.id = "m9".into();
+        second.body = "and it ran again last night".into();
+        second.time = "9:43 pm".into();
+        second.at = Some(1_180);
+        app.snapshot.messages = vec![first, second];
+        app.message_index = 1;
+
+        let frame = crate::dump_frame(&app, 100, 30);
+        // the name is not repeated, but the time is, on the line the message starts on
+        let line = frame
+            .lines()
+            .find(|line| line.contains("and it ran again last night"))
+            .expect("the grouped message");
+        assert!(line.contains("9:43 pm"), "the clock should be in the gutter: {line}");
+        assert!(
+            line.find("9:43 pm") < line.find("and it ran"),
+            "the clock comes before the words: {line}"
+        );
+        assert!(!line.contains("aarav"), "and the name is still not repeated: {line}");
     }
 
     #[test]

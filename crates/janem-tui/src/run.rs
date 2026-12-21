@@ -597,6 +597,11 @@ pub enum Action {
         /// its name, for the header
         name: String,
     },
+    /// start a group dm with these people
+    CreateGroupDm {
+        /// their user ids
+        users: Vec<String>,
+    },
     /// ask what a forum post's first message carries, so its tile can show it
     FetchPostPreview {
         /// the post, which is a thread and therefore a channel
@@ -742,6 +747,9 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 app.cancel_edit();
                 return Action::None;
             }
+            // the people list is the one overlay where enter adds a person instead of
+            // closing, because picking several is the whole point of it
+            KeyCode::Enter if kind == OverlayKind::People => return pick_people(app),
             KeyCode::Enter => {
                 let picked = app.overlay.as_ref().and_then(|overlay| {
                     overlay.filtered().get(overlay.selected).map(|item| (*item).clone())
@@ -2147,12 +2155,57 @@ fn pick_profile(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
             None => Action::None,
         };
     }
+    if item.label == "start a group dm" {
+        app.group_picks.clear();
+        app.open_overlay(OverlayKind::People);
+        return Action::None;
+    }
     if item.label != "mention" {
         return Action::None;
     }
     if let Some(name) = &item.description {
         app.composer_insert(&format!("@{name} "));
         app.editing = true;
+    }
+    Action::None
+}
+
+/// add or remove a person from the group dm being started, or start it
+fn pick_people(app: &mut App) -> Action {
+    let Some(overlay) = app.overlay.as_ref() else {
+        return Action::None;
+    };
+    let index = overlay.selected;
+    let starting = overlay
+        .filtered()
+        .get(index)
+        .map(|item| item.label == "start the group dm")
+        .unwrap_or(false);
+    if starting {
+        if app.group_picks.is_empty() {
+            app.notice = Some("pick someone first: enter adds a person to it".to_owned());
+            return Action::None;
+        }
+        let users = std::mem::take(&mut app.group_picks);
+        app.close_overlay();
+        return Action::CreateGroupDm { users };
+    }
+    // the rows are the member list in order, so the row is the person
+    let Some(member) = app.snapshot.members.get(index) else {
+        return Action::None;
+    };
+    let id = member.id.clone();
+    match app.group_picks.iter().position(|picked| picked == &id) {
+        Some(at) => {
+            app.group_picks.remove(at);
+        }
+        None => app.group_picks.push(id),
+    }
+    // the list is rebuilt so the row shows it is added, and the cursor stays where it
+    // was so a second person is one press down
+    app.open_overlay(OverlayKind::People);
+    if let Some(overlay) = &mut app.overlay {
+        overlay.selected = index.min(overlay.items.len().saturating_sub(1));
     }
     Action::None
 }
@@ -2534,6 +2587,61 @@ mod tests {
             );
         }
         assert_eq!(app.voice_members[0].gain, 0);
+    }
+
+    #[test]
+    fn enter_on_a_person_adds_them_to_the_group_dm_and_the_last_row_starts_it() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::People);
+        let people = app.snapshot.members.len();
+        assert!(people > 1, "the mock server has members to pick from");
+
+        // enter on a person adds them and keeps the list open, because picking
+        // several is what the list is for
+        let action = handle_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(action, Action::None);
+        assert_eq!(app.group_picks, vec![app.snapshot.members[0].id.clone()]);
+        assert!(app.overlay.is_some(), "the list stays open");
+        assert_eq!(
+            app.overlay.as_ref().unwrap().items[0].description.as_deref(),
+            Some("added")
+        );
+
+        // the cursor stayed on the row, so one press down is the next person
+        handle_key(&mut app, key(KeyCode::Down));
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(app.group_picks.len(), 2);
+
+        // and pressing the same person again takes them back out
+        handle_key(&mut app, key(KeyCode::Up));
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(app.group_picks, vec![app.snapshot.members[1].id.clone()]);
+
+        // the last row starts it with whoever is left picked
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = people;
+        }
+        let action = handle_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(
+            action,
+            Action::CreateGroupDm { users: vec![app.snapshot.members[1].id.clone()] }
+        );
+        assert!(app.overlay.is_none(), "it closes once the group is on its way");
+        assert!(app.group_picks.is_empty(), "and the picks do not linger");
+    }
+
+    #[test]
+    fn starting_a_group_dm_with_nobody_picked_says_so_instead_of_sending_it() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::People);
+        let people = app.snapshot.members.len();
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = people;
+        }
+        let action = handle_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(action, Action::None);
+        assert!(app.overlay.is_some());
+        assert!(app.notice.as_deref().unwrap_or_default().contains("pick someone"));
     }
 
     #[test]
@@ -4454,9 +4562,20 @@ mod tests {
         let mut app = main_app();
         app.member_index = 1;
         app.open_overlay(OverlayKind::Profile);
-        // rows are the member, "dm", then "mention"
-        handle_key(&mut app, key(KeyCode::Char('j')));
-        handle_key(&mut app, key(KeyCode::Char('j')));
+        // walk to the "mention" row by name, so adding a row to the card does not
+        // move this test's finger onto the wrong one
+        for _ in 0..6 {
+            let at = app
+                .overlay
+                .as_ref()
+                .and_then(|overlay| overlay.filtered().get(overlay.selected).cloned())
+                .map(|item| item.label.clone())
+                .unwrap_or_default();
+            if at == "mention" {
+                break;
+            }
+            handle_key(&mut app, key(KeyCode::Char('j')));
+        }
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
         assert_eq!(app.composer, "@aarav ");
         assert!(app.editing);

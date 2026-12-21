@@ -186,7 +186,8 @@ history.
 | search | `/` | query box, filters (from, in, has, before, after), result list |
 | message actions | `enter` on a message | reply, edit, delete, react, thread, copy, pin, open link |
 | reaction picker | `r` | recent, guild emoji, unicode, search |
-| profile card | `p` on a member | avatar, roles, joined, mutuals, actions |
+| profile card | `p` on a member | avatar, roles, joined, mutuals, actions, and a "start a group dm" row |
+| people picker | from the member card | the server's members in order, "added" on the ones picked, and a last row that starts the group dm with the count |
 | settings | `,` | theme, keymap, notifications, cache, about |
 | keymap help | `?` | every binding, grouped, searchable |
 | notifications inbox | `ctrl+n` | mentions and unreads, jump on enter |
@@ -231,6 +232,7 @@ shows its new key in the help, in the palette and in every hint.
 | `enter` | open what is selected: message actions, a member card, or the switcher |
 | `o` | open the row under the cursor in the server rail or the channel list |
 | `i` | focus the composer |
+| `enter` | in the people picker, add the person under the cursor, or start the group dm on the last row |
 | `esc` | close the top overlay, then the thread, then the notice |
 | `ctrl+k` | command palette |
 | `ctrl+p` | channel switcher |

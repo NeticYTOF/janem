@@ -1333,6 +1333,7 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
         | OverlayKind::Prompt
         | OverlayKind::Accounts
         | OverlayKind::Colours
+        | OverlayKind::People
         | OverlayKind::Leader => {
             (56, content_height.min(max_height))
         }

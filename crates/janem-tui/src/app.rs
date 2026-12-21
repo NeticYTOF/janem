@@ -475,6 +475,11 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
             description: None,
         },
         OverlayItem {
+            label: "start a group dm".to_owned(),
+            key: Some("enter".to_owned()),
+            description: Some("pick people, then start it".to_owned()),
+        },
+        OverlayItem {
             label: "mention".to_owned(),
             key: Some("enter".to_owned()),
             // this is the text that goes in the box, so it is shown as it will appear
@@ -564,6 +569,8 @@ pub enum OverlayKind {
     Prompt,
     /// yes or no, for anything destructive
     Confirm,
+    /// who goes in a group dm being started
+    People,
 }
 
 impl OverlayKind {
@@ -589,6 +596,7 @@ impl OverlayKind {
             Self::Choice => "pick one",
             Self::Prompt => "your custom status",
             Self::Confirm => "delete this message?",
+            Self::People => "who is in it",
         }
     }
 
@@ -739,6 +747,39 @@ fn colour_items(app: &App) -> Vec<OverlayItem> {
             }),
         })
         .collect()
+}
+
+/// the people to put in a group dm, with the ones already picked marked, and a last
+/// row that starts it
+///
+/// the rows are the member list in order, so the person a row means is the member at
+/// that index: nothing raw is drawn, and two people with the same name are still two
+/// different rows
+fn people_items(app: &App) -> Vec<OverlayItem> {
+    let mut items: Vec<OverlayItem> = app
+        .snapshot
+        .members
+        .iter()
+        .map(|member| OverlayItem {
+            label: member.name.clone(),
+            key: None,
+            description: if app.group_picks.contains(&member.id) {
+                Some("added".to_owned())
+            } else {
+                None
+            },
+        })
+        .collect();
+    items.push(OverlayItem {
+        label: "start the group dm".to_owned(),
+        key: None,
+        description: Some(match app.group_picks.len() {
+            0 => "nobody picked yet".to_owned(),
+            1 => "with 1 person".to_owned(),
+            count => format!("with {count} people"),
+        }),
+    });
+    items
 }
 
 /// the leader window: every letter it answers to, and what that letter runs
@@ -917,6 +958,8 @@ pub struct App {
     /// the posts whose first message has already been asked for, so one is
     /// asked for once however often the cursor moves over it
     pub post_asked: std::collections::HashSet<String>,
+    /// the people picked for the group dm being started, by user id
+    pub group_picks: Vec<String>,
     /// the keys that fire the shared bindings
     pub keymap: crate::keymap::Keymap,
     /// where the keymap file is, when there is one
@@ -1026,6 +1069,7 @@ impl App {
             drafts: std::collections::HashMap::new(),
             post_previews: std::collections::HashMap::new(),
             post_asked: std::collections::HashSet::new(),
+            group_picks: Vec::new(),
             keymap: crate::keymap::Keymap::defaults(),
             keymap_path: None,
             keymap_warnings: Vec::new(),
@@ -1435,6 +1479,7 @@ impl App {
     pub fn open_overlay(&mut self, kind: OverlayKind) {
         self.overlay = Some(match kind {
             OverlayKind::Profile => Overlay::of(kind, profile_items(self)),
+            OverlayKind::People => Overlay::of(kind, people_items(self)),
             OverlayKind::Settings => Overlay::of(kind, settings_items(self)),
             OverlayKind::Accounts => Overlay::of(kind, account_items(self)),
             OverlayKind::Leader => Overlay::of(kind, leader_items(self)),
@@ -1957,6 +2002,8 @@ pub(crate) fn overlay_for(
         }
         // the profile card needs the selected member, so it is built in open_overlay
         OverlayKind::Profile => Vec::new(),
+        // so does the people list, because it shows who is already added
+        OverlayKind::People => Vec::new(),
         // a gif row says what it is and how big it is: the url it came from is what
         // the row sends, so it rides along unseen
         OverlayKind::Gifs => snapshot

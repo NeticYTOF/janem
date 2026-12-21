@@ -420,6 +420,24 @@ fn run_tui(
                     Err(err) => Some(format!("could not react: {}", err.message())),
                 }
             }
+            Action::CreateGroupDm { users } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                let mut ids = Vec::new();
+                for user in &users {
+                    match user.parse::<u64>() {
+                        Ok(raw) => ids.push(janem_discord::UserId(raw)),
+                        Err(_) => return Some("one of those people has no id".to_owned()),
+                    }
+                }
+                let command = Command::CreateGroupDm { nonce: nonce(), users: ids };
+                match runtime_handle.block_on(sender.send(command)) {
+                    Ok(()) => None,
+                    Err(err) => Some(format!("could not start that group dm: {}", err.message())),
+                }
+            }
             Action::FetchPostPreview { post } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {
@@ -1163,6 +1181,7 @@ fn overlay_kind(kind: &str) -> janem_tui::OverlayKind {
     "stickers" => janem_tui::OverlayKind::Stickers,
     "accounts" => janem_tui::OverlayKind::Accounts,
     "colours" => janem_tui::OverlayKind::Colours,
+    "people" => janem_tui::OverlayKind::People,
         "confirm" => janem_tui::OverlayKind::Confirm,
         _ => janem_tui::OverlayKind::Palette,
     }

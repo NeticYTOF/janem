@@ -673,12 +673,11 @@ impl App {
             None => "\"\"".to_owned(),
         };
         let saved = self.save_setting("presence", "activity", &value);
-        self.notice = Some(match (&self.settings.activity, saved) {
-            (Some(activity), true) => format!("custom status: {activity}, saved"),
-            (Some(activity), false) => format!("custom status: {activity}, for this run only"),
-            (None, true) => "custom status cleared".to_owned(),
-            (None, false) => "custom status cleared for this run".to_owned(),
-        });
+        let base = match &self.settings.activity {
+            Some(activity) => format!("custom status: {activity}"),
+            None => "custom status cleared".to_owned(),
+        };
+        self.notice = Some(self.presence_note(base, saved));
         Some(self.settings.status.clone())
     }
 
@@ -697,11 +696,7 @@ impl App {
                     "status",
                     &janem_discord::config::toml_string(&status),
                 );
-                self.notice = Some(if saved {
-                    format!("status: {status}, saved")
-                } else {
-                    format!("status: {status}, for this run only")
-                });
+                self.notice = Some(self.presence_note(format!("status: {status}"), saved));
                 Some(status)
             }
             Some(Choice::Cache) => {
@@ -720,6 +715,21 @@ impl App {
                 None
             }
             None => None,
+        }
+    }
+
+    /// finish a presence change's notice, saying whether it is on the wire yet
+    ///
+    /// a status set while the socket is down is saved and sent later, and saying
+    /// "saved" alone would leave someone wondering why discord still shows the old
+    /// one
+    fn presence_note(&self, base: String, saved: bool) -> String {
+        let connected = matches!(self.snapshot.connection, Connection::Ready);
+        match (saved, connected) {
+            (true, true) => format!("{base}, saved and sent"),
+            (true, false) => format!("{base}, saved, and sent when janem reconnects"),
+            (false, true) => format!("{base}, sent, but not saved"),
+            (false, false) => format!("{base}, for this run only"),
         }
     }
 

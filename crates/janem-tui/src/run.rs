@@ -1362,6 +1362,35 @@ mod tests {
     }
 
     #[test]
+    fn a_status_set_while_offline_says_it_waits_for_the_socket() {
+        let dir = std::env::temp_dir().join(format!("janem-presence-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // saved, but the socket is not up yet, so the notice says it waits
+        let mut app = main_app();
+        app.config_path = Some(dir.join("config.toml"));
+        app.snapshot.connection = crate::app::Connection::Connecting;
+        app.choosing = Some(crate::app::Choice::Status);
+        assert_eq!(app.apply_choice("idle").as_deref(), Some("idle"));
+        assert!(
+            app.notice.as_deref().unwrap_or("").contains("sent when janem reconnects"),
+            "{:?}",
+            app.notice
+        );
+
+        // connected, so it went out with the change
+        app.snapshot.connection = crate::app::Connection::Ready;
+        app.choosing = Some(crate::app::Choice::Status);
+        app.apply_choice("dnd");
+        assert!(
+            app.notice.as_deref().unwrap_or("").contains("saved and sent"),
+            "{:?}",
+            app.notice
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn the_cache_size_is_written_to_the_config_and_says_when_it_applies() {
         let mut app = main_app();
         // a real file, so the save path is the one that runs on his laptop

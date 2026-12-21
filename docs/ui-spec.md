@@ -347,7 +347,10 @@ reading.
 - one line of input that grows to ten as the text wraps; the conversation shrinks,
   nothing else moves
 - a banner line above the box when the composer is doing more than sending: editing
-  a message, or replying to one, each with what `enter` and `esc` will do
+  a message, replying to one, or holding a picked file, each with what `enter` and
+  `esc` will do. a held file's banner is `<name> is picked - enter sends it, esc
+  drops it`, and the placeholder under it reads `a line to go with the file, or
+  enter to send it alone`
 - `enter` sends, `ctrl+j` or `alt+enter` writes a newline, `esc` leaves and drops
   any reply or edit it was holding
 - `@` completes members, `#` completes channels, `:` completes emoji by shortcode
@@ -356,6 +359,11 @@ reading.
   keeps the message
 - `/attach <path>` sends a file with the message in one request; the path may
   contain spaces
+- picking a file from `a` or a bare `/attach` does not send it: it is held until
+  `enter`, so the sentence that explains the file is typed before it goes rather
+  than after. the file goes with whatever is in the box, and by itself when the box
+  is empty. `esc` drops it, and changing channel drops it with a notice, because a
+  file sent to the wrong channel cannot be taken back
 - the suggestion box is drawn above the composer, opaque, with its own border and
   a title showing what has been typed after the trigger
 

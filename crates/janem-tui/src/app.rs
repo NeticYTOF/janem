@@ -1264,6 +1264,10 @@ pub struct App {
     pub read_marks_path: Option<std::path::PathBuf>,
     /// the folder the file picker is showing
     pub files_at: std::path::PathBuf,
+    /// the file picked and not yet sent: it waits here so the sentence that goes with
+    /// it can be typed first, and it is dropped when the channel changes, because a
+    /// file sent to the wrong channel is worse than picking it again
+    pub pending_file: Option<String>,
     /// which messages were on screen in the last frame, in reading order, so their
     /// pictures can be asked for without waiting for the cursor to reach them
     pub visible_messages: std::cell::RefCell<Vec<usize>>,
@@ -1360,6 +1364,7 @@ impl App {
     preview: None,
     read_marks: std::collections::HashMap::new(),
     read_marks_path: None,
+    pending_file: None,
     files_at: std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")),
     visible_messages: std::cell::RefCell::new(Vec::new()),
     message_rows: std::cell::RefCell::new(Vec::new()),
@@ -1963,6 +1968,12 @@ impl App {
     /// post they are about, and are dropped when the channel changes, as they were
     /// before this
     pub fn stash_draft(&mut self) {
+        // a file picked for one channel does not follow the cursor to the next one:
+        // the banner says it was dropped rather than letting it go somewhere it was
+        // never meant for
+        if self.pending_file.take().is_some() {
+            self.notice = Some("the file picked for that channel was dropped".to_owned());
+        }
         let Some(channel) = self.loaded_channel.clone() else {
             return;
         };

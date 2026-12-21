@@ -872,10 +872,11 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 if app.autocomplete.take().is_some() {
                     return Action::None;
                 }
-                // leaving the composer also drops a reply, an edit or a post it was
-                // holding
+                // leaving the composer also drops a reply, an edit, a post or a file
+                // it was holding
                 app.reply_to = None;
                 app.posting = None;
+                app.pending_file = None;
                 app.cancel_edit();
                 app.editing = false;
                 Action::None
@@ -930,7 +931,9 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 let text = app.take_composer();
                 app.autocomplete = None;
                 app.editing = false;
-                if text.trim().is_empty() {
+                // an empty box sends nothing, unless a file is waiting under it: then
+                // the file is the message
+                if text.trim().is_empty() && app.pending_file.is_none() {
                     app.cancel_edit();
                     return Action::None;
                 }
@@ -1015,6 +1018,11 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                     if !channel.is_empty() {
                         app.last_sent.insert(channel, std::time::Instant::now());
                     }
+                }
+                // a file picked from the list goes out with whatever was typed above
+                // it, which is the whole reason it is held rather than sent at once
+                if let Some(path) = app.pending_file.take() {
+                    return Action::SendAttachment { path, content: text };
                 }
                 // the composer either sends a new message or saves an old one, and
                 // the line above the box says which
@@ -2377,7 +2385,13 @@ fn pick_files(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
     }
     // sending from a folder makes it the folder to open in next time
     app.remember_folder();
-    Action::SendAttachment { path: path.display().to_string(), content: String::new() }
+    // the file is held rather than sent on the spot, so the line that explains it can
+    // be typed first: the banner over the box says it is there, enter sends both, and
+    // enter on an empty box sends the file alone
+    app.pending_file = Some(path.display().to_string());
+    app.focus = Pane::Messages;
+    app.editing = true;
+    Action::None
 }
 
 /// the only thing on a member card that does something: mention them
@@ -3261,7 +3275,8 @@ mod tests {
         assert_eq!(app.files_at, root.join("inner"));
         assert!(app.overlay.is_some(), "the list stays open");
 
-        // and picking a file hands the path to the backend
+        // and picking a file holds it rather than sending it on the spot, so the line
+        // that goes with it can be typed first
         app.files_at = root.clone();
         app.open_overlay(OverlayKind::Files);
         let at = app
@@ -3275,13 +3290,88 @@ mod tests {
         if let Some(overlay) = &mut app.overlay {
             overlay.selected = at;
         }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(
+            app.pending_file.as_deref().unwrap_or_default().ends_with("notes.txt"),
+            "{:?}",
+            app.pending_file
+        );
+        // and enter on an empty box sends the file by itself
         match handle_key(&mut app, key(KeyCode::Enter)) {
-            Action::SendAttachment { path, .. } => {
+            Action::SendAttachment { path, content } => {
                 assert!(path.ends_with("notes.txt"), "{path}");
+                assert!(content.is_empty(), "{content:?}");
             }
             other => panic!("expected the file to be sent, got {other:?}"),
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_picked_file_waits_for_the_line_that_goes_with_it() {
+        let mut app = main_app();
+        let root = std::env::temp_dir().join(format!("janem-hold-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("a folder");
+        std::fs::write(root.join("shot.png"), b"x").expect("a file");
+        let pick = |app: &mut App| {
+            app.files_at = root.clone();
+            app.open_overlay(OverlayKind::Files);
+            let at = app
+                .overlay
+                .as_ref()
+                .expect("the picker")
+                .items
+                .iter()
+                .position(|item| item.label.starts_with("shot.png"))
+                .expect("the file");
+            if let Some(overlay) = &mut app.overlay {
+                overlay.selected = at;
+            }
+            handle_key(app, key(KeyCode::Enter))
+        };
+        assert_eq!(pick(&mut app), Action::None);
+        assert!(app.editing, "the box is ready for the line");
+
+        // the banner over the box names the file and both keys, because a file waiting
+        // under a box that says nothing looks like it went already
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("shot.png is picked"), "{frame}");
+        assert!(frame.contains("enter sends it"), "{frame}");
+        assert!(frame.contains("esc drops it"), "{frame}");
+
+        // typing a line and pressing enter sends the file with the line
+        for ch in "here it is".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Action::SendAttachment { path, content } => {
+                assert!(path.ends_with("shot.png"), "{path}");
+                assert_eq!(content, "here it is");
+            }
+            other => panic!("expected the file and the line, got {other:?}"),
+        }
+        assert!(app.pending_file.is_none(), "the file goes once");
+
+        // esc drops a held file rather than leaving it to go out later
+        assert_eq!(pick(&mut app), Action::None);
+        assert!(app.pending_file.is_some());
+        handle_key(&mut app, key(KeyCode::Esc));
+        assert!(app.pending_file.is_none(), "esc keeps the file off the channel");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_file_picked_for_one_channel_does_not_follow_to_the_next() {
+        let mut app = main_app();
+        app.pending_file = Some("C:\\shots\\shot.png".to_owned());
+        app.stash_draft();
+        assert!(app.pending_file.is_none(), "the file stays with its channel");
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("dropped"),
+            "{:?}",
+            app.notice
+        );
     }
 
     #[test]

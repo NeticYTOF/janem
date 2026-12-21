@@ -251,6 +251,59 @@ In the composer: `enter` sends, `shift+enter` and `alt+enter` insert a newline,
 `up`/`down` walk your own edit history, `@` and `#` and `:` open autocomplete,
 `esc` leaves the composer, `ctrl+e` opens an editor for long messages.
 
+## overlays, as built
+
+Every overlay is the same widget: a title, an optional filter line, rows, and a hint
+on the right of the bottom border. `enter` picks, `esc` closes exactly one, `j`/`k`
+or the arrows move, typing filters. They are drawn over the conversation, never
+instead of it, and they never reflow the frame behind them.
+
+| overlay | opens with | rows are | picking a row |
+| --- | --- | --- | --- |
+| commands (palette) | `ctrl+k` | every action, with its key | runs it |
+| go to (switcher) | `ctrl+p` | channels and dms, fuzzy filtered | opens that channel |
+| message | `enter` on a message | reply, react, open thread, edit, delete, pin, copy | does it, or says it is not wired |
+| react | `r` | emoji glyph, shortcode and meaning, from the same table the composer completes from | reacts |
+| member | `enter` on a member | name, presence, dm, mention, roles, join date, bot tag | opens a dm, or arms the composer with a mention |
+| pinned | `shift+p` | author and first line of each pin | jumps to it when it is loaded |
+| inbox | `ctrl+i` | unread mentions and dms, newest first | jumps to it, or says it is in another server |
+| search | `/` | results, "author: first line" | jumps to it when it is loaded |
+| settings | `,` or `ctrl+n` | version, account, connection, latency, counts, image protocol, config and cache paths | nothing yet |
+| keys | `?` | every binding, grouped | nothing |
+
+## the composer, in detail
+
+- one line of input that grows to ten as the text wraps; the conversation shrinks,
+  nothing else moves
+- a banner line above the box when the composer is doing more than sending: editing
+  a message, or replying to one, each with what `enter` and `esc` will do
+- `enter` sends, `ctrl+j` or `alt+enter` writes a newline, `esc` leaves and drops
+  any reply or edit it was holding
+- `@` completes members, `#` completes channels, `:` completes emoji by shortcode
+  or by meaning ("shipped" finds the rocket). Two arrows move, `tab` or `enter`
+  takes the suggestion and replaces exactly the token, `esc` closes the box and
+  keeps the message
+- `/attach <path>` sends a file with the message in one request; the path may
+  contain spaces
+- the suggestion box is drawn above the composer, opaque, with its own border and
+  a title showing what has been typed after the trigger
+
+## how a message body is drawn
+
+Message text is markdown, parsed into styled runs before it reaches the frame:
+`**bold**`, `*italic*` and `_italic_`, `__underline__`, `~~strike~~`, `` `code` ``,
+fenced blocks, `>` quotes, `-` bullets and `#` headings. A marker only counts when
+it can close, so "2 * 3" keeps its asterisk. Fenced code is never reflowed, keeps
+its indentation, and gets a bar down the left and its own colour token (`code`).
+Quotes get the same bar in the faint colour, bullets get a dot. URLs are pulled out
+of the runs and drawn underlined in the link colour, with trailing punctuation left
+outside the link.
+
+An image attachment is drawn under its message as coloured half blocks, two pixels
+per cell, at most ten rows and never wider than the pane, keeping its aspect. When
+the file cannot be read the line says so in words and the frame carries on. `o`
+opens the first link on a message, or the picture when one has been fetched.
+
 ## what the interface never does
 
 - it never guesses an id, a name or a permission; anything it does not have it

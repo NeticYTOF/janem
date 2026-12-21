@@ -279,6 +279,13 @@ fn run_tui(
     // forget it
     app.read_marks_path = config.cache_path().ok().map(|dir| dir.join("read-marks.json"));
     app.load_read_marks();
+    // the file picker opens where it was last used, when that folder is still there
+    if let Some(folder) = ui_text(&config, "last_folder") {
+        let path = std::path::PathBuf::from(folder);
+        if path.is_dir() {
+            app.files_at = path;
+        }
+    }
 
     let mut runtime: Option<tokio::runtime::Runtime> = None;
     let mut handle: Option<janem_discord::Handle> = None;
@@ -1206,6 +1213,11 @@ fn ui_flag(config: &Config, key: &str, fallback: bool) -> bool {
         },
         None => fallback,
     }
+}
+
+/// a string out of the ui table, when it is one
+fn ui_text(config: &Config, key: &str) -> Option<String> {
+    config.ui.get(key).and_then(|value| value.as_str()).map(str::to_owned)
 }
 
 /// a number out of the ui table, or the fallback when it is missing or is not one

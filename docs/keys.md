@@ -141,7 +141,7 @@ running off the edge.
 
 a line that starts with `/` is a slash command: the channel's commands are suggested
 as the name is typed, and `enter` sends it to discord as an interaction with the
-words after the name as its arguments. `/attach` is janem's own and stays here.
+words after the name as its arguments. `/attach` is janem's own and stays here: with a path it sends that file, and on its own it opens a file list you can walk and filter.
 
 ## why a file and not a settings screen
 

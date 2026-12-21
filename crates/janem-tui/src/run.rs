@@ -2251,12 +2251,15 @@ fn pick_files(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
     // a folder goes into the list, a file goes to the channel
     if item.label.ends_with('/') || item.label == ".." {
         app.files_at = path;
+        app.remember_folder();
         app.open_overlay(OverlayKind::Files);
         if let Some(overlay) = &mut app.overlay {
             overlay.selected = 0;
         }
         return Action::None;
     }
+    // sending from a folder makes it the folder to open in next time
+    app.remember_folder();
     Action::SendAttachment { path: path.display().to_string(), content: String::new() }
 }
 
@@ -2974,6 +2977,68 @@ mod tests {
             }
             other => panic!("expected the file to be sent, got {other:?}"),
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_folder_a_file_came_from_is_the_one_the_picker_opens_in() {
+        let mut app = main_app();
+        let path = std::env::temp_dir().join(format!("janem-folder-{}.toml", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        app.config_path = Some(path.clone());
+        let root = std::env::temp_dir().join(format!("janem-folder-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("inner")).expect("a folder");
+        app.files_at = root.clone();
+
+        app.open_overlay(OverlayKind::Files);
+        let at = app
+            .overlay
+            .as_ref()
+            .expect("the picker")
+            .items
+            .iter()
+            .position(|item| item.label == "inner/")
+            .expect("the folder");
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = at;
+        }
+        handle_key(&mut app, key(KeyCode::Enter));
+
+        let text = std::fs::read_to_string(&path).expect("the config was written");
+        assert!(text.contains("last_folder"), "{text}");
+        assert!(text.contains("janem-folder-"), "{text}");
+        janem_discord::config::Config::load(&path).expect("the config still loads");
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_file_list_filters_as_you_type() {
+        let mut app = main_app();
+        let root = std::env::temp_dir().join(format!("janem-filter-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("a folder");
+        std::fs::write(root.join("notes.txt"), b"hello").expect("a file");
+        std::fs::write(root.join("other.log"), b"hello").expect("another");
+        app.files_at = root.clone();
+        app.open_overlay(OverlayKind::Files);
+        let all = app.overlay.as_ref().expect("the picker").filtered().len();
+        assert!(all >= 3, "the folder above and both files: {all}");
+
+        // typing narrows it the way every other list narrows
+        for letter in "not".chars() {
+            handle_key(&mut app, key(KeyCode::Char(letter)));
+        }
+        let shown: Vec<String> = app
+            .overlay
+            .as_ref()
+            .expect("the picker")
+            .filtered()
+            .iter()
+            .map(|item| item.label.clone())
+            .collect();
+        assert_eq!(shown, vec!["notes.txt".to_owned()], "{shown:?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

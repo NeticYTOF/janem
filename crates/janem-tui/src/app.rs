@@ -1300,6 +1300,17 @@ impl App {
         self.save_setting("ui", "channel_width", &width.to_string())
     }
 
+    /// write the folder the file picker was in, so it opens there next time
+    ///
+    /// a person who sends files from one folder sends them from that folder every time,
+    /// and walking back to it every session is exactly the friction this list exists to
+    /// remove
+    pub fn remember_folder(&mut self) {
+        let path = self.files_at.display().to_string();
+        let quoted = janem_discord::config::toml_string(&path);
+        self.save_setting("ui", "last_folder", &quoted);
+    }
+
     /// remember where reading got to in a channel, and write it down
     ///
     /// the file is small and written once per channel left, so it is written whole

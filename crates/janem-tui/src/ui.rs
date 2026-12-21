@@ -1427,6 +1427,7 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
             | OverlayKind::Keymap
             | OverlayKind::Prompt
             | OverlayKind::Search
+            | OverlayKind::Files
     );
     // the box is as tall as the rows it has, plus its two borders and the filter
     // line when it has one, so a two row list is a four row box instead of a tall

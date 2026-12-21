@@ -1039,10 +1039,17 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                         .map(|row| row.id.clone())
                         .unwrap_or_default();
                     if let Some(wait) = crate::app::slow_mode_wait(app, &channel) {
-                        app.notice = Some(format!(
-                            "slow mode: {wait}s to wait in #{}",
-                            app.snapshot.channel_name
-                        ));
+                        app.notice = Some(if crate::app::rate_limited(app, &channel) {
+                            format!(
+                                "discord is holding #{} for {wait}s",
+                                app.snapshot.channel_name
+                            )
+                        } else {
+                            format!(
+                                "slow mode: {wait}s to wait in #{}",
+                                app.snapshot.channel_name
+                            )
+                        });
                         app.composer = text;
                         app.composer_at = None;
                         app.editing = true;
@@ -5998,12 +6005,25 @@ mod tests {
         let channel = app.selected_channel().expect("a channel").id.clone();
         app.snapshot.channels[app.channel_index].slow_mode = 30;
         // the last message went out a moment ago
-        app.last_sent.insert(channel, std::time::Instant::now());
+        app.last_sent.insert(channel.clone(), std::time::Instant::now());
         app.composer = "hello again".to_owned();
 
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
         let said = app.notice.clone().unwrap_or_default();
         assert!(said.contains("slow mode"), "{said:?}");
+
+        // a hold from discord's own rate limit is not called a slow mode, because the
+        // channel may have none
+        app.snapshot.channels[app.channel_index].slow_mode = 0;
+        app.last_sent.clear();
+        app.hold_channel(&channel, 7);
+        app.composer = "hello again".to_owned();
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        let said = app.notice.clone().unwrap_or_default();
+        assert!(said.contains("discord is holding"), "{said:?}");
+        assert!(!said.contains("slow mode"), "the wrong cause: {said:?}");
+        app.retry_at.clear();
+        app.composer = "hello again".to_owned();
         // the words stay, so waiting costs nothing but the wait
         assert_eq!(app.composer, "hello again");
 

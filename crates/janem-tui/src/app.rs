@@ -560,6 +560,18 @@ pub fn slow_mode_wait(app: &App, channel: &str) -> Option<u64> {
     (spent < row.slow_mode).then(|| row.slow_mode - spent)
 }
 
+/// whether the wait on a channel came from discord's own rate limit rather than from
+/// the channel's slow mode, so the sentence about it can name the right cause
+///
+/// the two are counted the same way and refused the same way, but a channel with no
+/// slow mode of its own that says "slow mode" is a sentence about the wrong thing
+pub fn rate_limited(app: &App, channel: &str) -> bool {
+    app.retry_at
+        .get(channel)
+        .map(|until| *until > std::time::Instant::now())
+        .unwrap_or(false)
+}
+
 /// how long a message can be. discord refuses more than this, so the box counts
 /// towards it and the send stops short of the refusal rather than finding out after
 pub const MESSAGE_LIMIT: usize = 2000;

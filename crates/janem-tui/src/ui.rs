@@ -851,7 +851,13 @@ fn composer_banner(app: &App) -> Option<String> {
         // a hold that came from discord's own rate limit counts down even in a channel
         // with no slow mode of its own, because that is the wait that will be enforced
         if let Some(wait) = crate::app::slow_mode_wait(app, &row.id) {
-            return Some(format!("slow mode: {wait}s left before the next message"));
+            // the wait is named for what caused it: a channel with no slow mode of its
+            // own that says "slow mode" is a sentence about the wrong thing
+            return Some(if crate::app::rate_limited(app, &row.id) {
+                format!("discord is holding this channel for {wait}s")
+            } else {
+                format!("slow mode: {wait}s left before the next message")
+            });
         }
         if row.slow_mode > 0 {
             return Some(format!("slow mode: one message every {}s", row.slow_mode));
@@ -2098,13 +2104,15 @@ mod tests {
             "the wait is not counted:\n{frame}");
 
         // a hold that came from discord's own rate limit counts down even where the
-        // channel has no slow mode of its own
+        // channel has no slow mode of its own, and it is named for what it is rather
+        // than called a slow mode the channel does not have
         app.snapshot.channels[app.channel_index].slow_mode = 0;
         app.last_sent.clear();
         app.hold_channel(&channel, 5);
         let frame = crate::dump_frame(&app, 100, 30);
         assert!(
-            frame.contains("slow mode: 5s left") || frame.contains("slow mode: 4s left"),
+            frame.contains("discord is holding this channel for 5s")
+                || frame.contains("discord is holding this channel for 4s"),
             "a rate limit hold is not shown:\n{frame}"
         );
     }

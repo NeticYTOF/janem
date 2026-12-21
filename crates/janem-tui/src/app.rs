@@ -2188,6 +2188,7 @@ pub(crate) fn overlay_for(
                 item("hold to talk", Some(&keys(Binding::PushToTalk)), Some("voice")),
                 item("share your screen", Some(&keys(Binding::ShareScreen)), Some("voice")),
                 item("send your camera", Some(&keys(Binding::Camera)), Some("voice")),
+                item("turn the noise filter on or off", Some(&keys(Binding::NoiseFilter)), Some("voice")),
                 item("pick the next person in the call", Some(&keys(Binding::VoiceNext)), Some("voice")),
                 item("pick the previous person", Some(&keys(Binding::VoicePrev)), Some("voice")),
                 item("mute or unmute that person", Some(&keys(Binding::VoiceMute)), Some("voice")),

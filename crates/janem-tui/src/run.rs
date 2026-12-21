@@ -1277,6 +1277,17 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
             };
             Action::Camera { on }
         }
+        Binding::NoiseFilter => {
+            // the filter is the one part of a call with nothing to look at, so it is
+            // flipped from where the call is listed rather than from the settings list
+            if app.voice.is_none() {
+                app.notice =
+                    Some("f flips the noise filter: join a voice channel first".to_owned());
+                return Action::None;
+            }
+            let on = app.toggle_noise();
+            Action::SetNoiseSuppression { on }
+        }
         Binding::Voice => {
             // v joins the voice channel under the cursor, and leaves when there is
             // already a call going: one key, two directions, whichever makes sense
@@ -2833,6 +2844,27 @@ mod tests {
         assert_eq!(action, Action::None);
         assert!(app.overlay.is_some());
         assert!(app.notice.as_deref().unwrap_or_default().contains("pick someone"));
+    }
+
+    #[test]
+    fn the_noise_filter_flips_from_the_channel_list_while_in_a_call() {
+        let mut app = main_app();
+        // outside a call there is nothing to filter, so the key says why it did nothing
+        let action = handle_key(&mut app, key(KeyCode::Char('f')));
+        assert_eq!(action, Action::None);
+        assert!(app.notice.as_deref().unwrap_or_default().contains("join a voice channel"));
+        assert!(app.settings.noise_suppression);
+
+        // in a call the key flips it and the backend hears about it
+        app.voice = Some("c6".to_owned());
+        let action = handle_key(&mut app, key(KeyCode::Char('f')));
+        assert_eq!(action, Action::SetNoiseSuppression { on: false });
+        assert!(!app.settings.noise_suppression);
+        assert!(app
+            .notice
+            .as_deref()
+            .unwrap_or_default()
+            .contains("noise filter: off"));
     }
 
     #[test]

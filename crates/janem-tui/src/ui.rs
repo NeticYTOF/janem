@@ -595,9 +595,9 @@ fn draw_channels(frame: &mut Frame, app: &App, area: Rect) {
                 Span::styled("     ".to_owned(), theme.style(Token::Faint)),
                 Span::styled(
                     if app.settings.noise_suppression {
-                        "noise filter on"
+                        "f filter on"
                     } else {
-                        "noise filter off"
+                        "f filter off"
                     }
                     .to_owned(),
                     theme.dim(Token::Faint),
@@ -1908,7 +1908,7 @@ mod tests {
         assert!(member > lounge, "{frame}");
         // and the filter the microphone runs is said out loud under them, because it
         // is the one part of a call with no sound of its own
-        assert!(frame.contains("noise filter on"), "{frame}");
+        assert!(frame.contains("f filter on"), "{frame}");
         // the camera is the other thing nobody can check by listening, so it says when
         // it is on and says nothing when it is not
         assert!(!frame.contains("camera on"), "{frame}");

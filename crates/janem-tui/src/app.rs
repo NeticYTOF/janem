@@ -1424,6 +1424,38 @@ impl App {
         }
     }
 
+    /// bring a mark up to the newest message when the server says the channel is read
+    ///
+    /// the mark is kept here and the dot comes from discord, so the two can disagree
+    /// after the same channel is read somewhere else. when they do, the server wins: a
+    /// "3 new" line above messages that were already read is worse than no line
+    pub fn sync_read_mark(&mut self) {
+        let Some(channel) = self.reading_channel() else {
+            return;
+        };
+        let unread = self
+            .snapshot
+            .channels
+            .iter()
+            .find(|row| row.id == channel)
+            .map(|row| row.unread)
+            .unwrap_or(false);
+        if unread {
+            return;
+        }
+        let Some(newest) = self.snapshot.messages.last().map(|row| row.id.clone()) else {
+            return;
+        };
+        // only a mark that exists is moved: a channel with no mark has no line to fix
+        let behind = self
+            .read_marks
+            .get(&channel)
+            .is_some_and(|mark| mark != &newest);
+        if behind {
+            self.remember_read_mark(&channel, &newest);
+        }
+    }
+
     /// read the marks back, quietly: no file yet is the first run, not a problem
     pub fn load_read_marks(&mut self) {
         let Some(path) = self.read_marks_path.clone() else {
@@ -2296,6 +2328,43 @@ mod tests {
         app.notice = Some("pinned".to_owned());
         app.age_notices();
         assert_eq!(app.notice.as_deref(), Some("pinned"), "the new notice was cut short");
+    }
+
+    #[test]
+    fn a_mark_catches_up_when_the_server_says_the_channel_is_read() {
+        let mut app = App::new(Theme::default());
+        app.snapshot = mock_snapshot();
+        app.channel_index = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| !row.is_category && !row.is_voice)
+            .expect("a text channel");
+        let channel = app.reading_channel().expect("a channel");
+        let first = app.snapshot.messages[0].id.clone();
+        let newest = app.snapshot.messages.last().unwrap().id.clone();
+        app.read_marks.insert(channel.clone(), first.clone());
+
+        // the server says this channel is read, so the mark catches up and the line
+        // above the new messages goes
+        for row in &mut app.snapshot.channels {
+            if row.id == channel {
+                row.unread = false;
+            }
+        }
+        app.sync_read_mark();
+        assert_eq!(app.read_marks.get(&channel), Some(&newest));
+
+        // but while something is unread the mark is left where it was, because the
+        // line above those messages is the point
+        app.read_marks.insert(channel.clone(), first.clone());
+        for row in &mut app.snapshot.channels {
+            if row.id == channel {
+                row.unread = true;
+            }
+        }
+        app.sync_read_mark();
+        assert_eq!(app.read_marks.get(&channel), Some(&first));
     }
 
     #[test]

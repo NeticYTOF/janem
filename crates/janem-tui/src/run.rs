@@ -403,6 +403,10 @@ impl Live {
                 row.medias = paths.clone();
             }
         }
+        // the server is the authority on what has been read, so a mark that is behind
+        // a channel the server calls read catches up: reading on a phone would
+        // otherwise leave a "3 new" line here for messages already seen
+        app.sync_read_mark();
     }
 }
 

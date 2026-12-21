@@ -163,12 +163,15 @@ pub enum Command {
         /// the name to save it under
         filename: String,
     },
-    /// page backwards through a channel
+    /// page through a channel, backwards or forwards
     FetchHistory {
         /// where
         channel_id: ChannelId,
         /// page before this message, or from the newest when empty
         before: Option<MessageId>,
+        /// page after this message instead, which is how a thread's first message is
+        /// asked for: zero means from the beginning
+        after: Option<MessageId>,
         /// how many, 1 to 100
         limit: u8,
     },
@@ -1487,7 +1490,7 @@ async fn handle_command(
                 }
             }
         }
-        Command::FetchHistory { channel_id, before, limit } => {
+        Command::FetchHistory { channel_id, before, after, limit } => {
             // what the store already has goes on screen first: a restart, or a slow
             // network, should not mean an empty channel for a second
             if before.is_none() {
@@ -1515,7 +1518,7 @@ async fn handle_command(
                 }
             }
 
-            match rest.channel_messages(channel_id, before, limit).await {
+            match rest.channel_messages(channel_id, before, after, limit).await {
                 Ok(mut messages) => {
                     let more = messages.len() as u8 >= limit;
                     messages.reverse();

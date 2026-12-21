@@ -535,17 +535,33 @@ impl Rest {
             .await
     }
 
+    /// the query for a page of messages: a limit, and one direction at most
+    ///
+    /// both directions at once is not a page discord will answer, so the one that was
+    /// asked for last wins rather than sending something it will refuse
+    fn message_page(before: Option<MessageId>, after: Option<MessageId>, limit: u8) -> String {
+        let mut query = format!("limit={}", limit.clamp(1, 100));
+        if let Some(after) = after {
+            query.push_str(&format!("&after={after}"));
+        } else if let Some(before) = before {
+            query.push_str(&format!("&before={before}"));
+        }
+        query
+    }
+
     /// a page of messages, newest first, before the given id when one is passed
+    ///
+    /// `after` pages the other way, which is how a thread's first message is asked
+    /// for: a post's starter message is the one message a forum tile needs, and
+    /// discord only hands it out from the beginning of the thread
     pub async fn channel_messages(
         &self,
         channel: ChannelId,
         before: Option<MessageId>,
+        after: Option<MessageId>,
         limit: u8,
     ) -> Result<Vec<crate::model::Message>, Error> {
-        let mut path = format!("/channels/{channel}/messages?limit={}", limit.clamp(1, 100));
-        if let Some(before) = before {
-            path.push_str(&format!("&before={before}"));
-        }
+        let path = format!("/channels/{channel}/messages?{}", Rest::message_page(before, after, limit));
         self.request(Method::Get, Route::ChannelMessages, &path, Some(channel.0), None, None)
             .await
     }
@@ -937,6 +953,20 @@ mod tests {
     #[test]
     fn a_custom_emoji_keeps_its_colon() {
         assert_eq!(urlencode("catjam:118"), "catjam%3A118");
+    }
+
+    #[test]
+    fn a_page_goes_one_way_and_says_which() {
+        let before = Some(MessageId(10));
+        let after = Some(MessageId(0));
+        assert_eq!(Rest::message_page(None, None, 50), "limit=50");
+        assert_eq!(Rest::message_page(before, None, 50), "limit=50&before=10");
+        // after wins when both are set, because discord refuses both at once and the
+        // forward page is the one a post's first message needs
+        assert_eq!(Rest::message_page(before, after, 1), "limit=1&after=0");
+        // and the limit is what discord accepts
+        assert_eq!(Rest::message_page(None, None, 0), "limit=1");
+        assert_eq!(Rest::message_page(None, None, 200), "limit=100");
     }
 
     #[test]

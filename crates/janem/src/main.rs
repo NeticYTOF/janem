@@ -337,6 +337,7 @@ fn run_tui(
                         let command = Command::FetchHistory {
                             channel_id: janem_discord::ChannelId(raw),
                             before: None,
+                            after: None,
                             limit: 50,
                         };
                         match runtime_handle.block_on(sender.send(command)) {
@@ -435,6 +436,7 @@ fn run_tui(
                         let command = Command::FetchHistory {
                             channel_id: janem_discord::ChannelId(raw),
                             before: None,
+                            after: None,
                             limit: 50,
                         };
                         match runtime_handle.block_on(sender.send(command)) {
@@ -555,6 +557,7 @@ fn run_tui(
                 let command = Command::FetchHistory {
                     channel_id: janem_discord::ChannelId(channel_id),
                     before: Some(janem_discord::MessageId(before_id)),
+                    after: None,
                     limit: 50,
                 };
                 match runtime_handle.block_on(sender.send(command)) {

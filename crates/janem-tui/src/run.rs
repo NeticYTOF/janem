@@ -240,6 +240,8 @@ pub enum Action {
     SetPresence {
         /// online, idle, dnd or invisible
         status: String,
+        /// the line under the name, when there is one
+        activity: Option<String>,
     },
     /// ask for the page of messages before the oldest one loaded
     LoadOlder {
@@ -341,6 +343,13 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 let picked = app.overlay.as_ref().and_then(|overlay| {
                     overlay.filtered().get(overlay.selected).map(|item| (*item).clone())
                 });
+                // the typed line is taken before the overlay closes, since closing
+                // it takes the text with it
+                let typed = app
+                    .overlay
+                    .as_ref()
+                    .map(|overlay| overlay.query.clone())
+                    .unwrap_or_default();
                 app.close_overlay();
                 return match kind {
                     OverlayKind::Actions => pick_message_action(app, picked.as_ref()),
@@ -351,18 +360,24 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                     OverlayKind::Reactions => pick_reaction(app, picked.as_ref()),
                     OverlayKind::Settings => pick_settings(app, picked.as_ref()),
                     OverlayKind::Choice => pick_choice(app, picked.as_ref()),
+                    OverlayKind::Prompt => pick_prompt(app, &typed),
                     _ => Action::None,
                 };
             }
             // the move keys come from the file here too, so remapping j does not
             // leave someone stuck walking a list with a key they replaced
-            _ if app.keymap.lookup(&key) == Some(crate::keymap::Binding::MoveUp) => {
+            // a typed line is text, not a list, so every letter types here
+            _ if !matches!(kind, OverlayKind::Prompt)
+                && app.keymap.lookup(&key) == Some(crate::keymap::Binding::MoveUp) =>
+            {
                 if let Some(overlay) = &mut app.overlay {
                     overlay.move_selection(-1);
                 }
                 return Action::None;
             }
-            _ if app.keymap.lookup(&key) == Some(crate::keymap::Binding::MoveDown) => {
+            _ if !matches!(kind, OverlayKind::Prompt)
+                && app.keymap.lookup(&key) == Some(crate::keymap::Binding::MoveDown) =>
+            {
                 if let Some(overlay) = &mut app.overlay {
                     overlay.move_selection(1);
                 }
@@ -609,6 +624,7 @@ fn pick_settings(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
             app.open_overlay(OverlayKind::Settings);
         }
         "status" => app.choose(crate::app::Choice::Status),
+        "custom status" => app.edit_activity(),
         "messages kept per channel" => app.choose(crate::app::Choice::Cache),
         // every other row is a fact about the running client, not a setting
         _ => {}
@@ -622,7 +638,15 @@ fn pick_choice(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Actio
         return Action::None;
     };
     match app.apply_choice(&item.label) {
-        Some(status) => Action::SetPresence { status },
+        Some(status) => Action::SetPresence { status, activity: app.settings.activity.clone() },
+        None => Action::None,
+    }
+}
+
+/// take the typed custom status and put it to work
+fn pick_prompt(app: &mut App, text: &str) -> Action {
+    match app.apply_activity(text) {
+        Some(status) => Action::SetPresence { status, activity: app.settings.activity.clone() },
         None => Action::None,
     }
 }
@@ -1331,7 +1355,7 @@ mod tests {
         app.overlay.as_mut().unwrap().selected = idle;
         assert_eq!(
             handle_key(&mut app, key(KeyCode::Enter)),
-            Action::SetPresence { status: "idle".to_owned() }
+            Action::SetPresence { status: "idle".to_owned(), activity: None }
         );
         assert_eq!(app.settings.status, "idle");
         assert!(app.notice.as_deref().unwrap_or("").contains("idle"), "{:?}", app.notice);
@@ -1376,6 +1400,70 @@ mod tests {
         let written = janem_discord::Config::load(&dir.join("config.toml")).unwrap();
         assert_eq!(written.messages_per_channel, 500);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_custom_status_is_typed_and_saved() {
+        let mut app = main_app();
+        let dir = std::env::temp_dir().join(format!("janem-activity-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        app.config_path = Some(dir.join("config.toml"));
+
+        app.open_overlay(OverlayKind::Settings);
+        let index = app
+            .overlay
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .position(|row| row.label == "custom status")
+            .expect("the row is there");
+        app.overlay.as_mut().unwrap().selected = index;
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(app.overlay.as_ref().unwrap().kind, OverlayKind::Prompt);
+
+        for ch in "shipping janem".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::SetPresence {
+                status: "online".to_owned(),
+                activity: Some("shipping janem".to_owned()),
+            }
+        );
+        // and it is on disk for the next start
+        let written = janem_discord::Config::load(&dir.join("config.toml")).unwrap();
+        assert_eq!(written.presence.activity.as_deref(), Some("shipping janem"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_empty_custom_status_clears_it() {
+        let mut app = main_app();
+        app.settings.activity = Some("shipping janem".to_owned());
+        app.open_overlay(OverlayKind::Settings);
+        let index = app
+            .overlay
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .position(|row| row.label == "custom status")
+            .unwrap();
+        app.overlay.as_mut().unwrap().selected = index;
+        handle_key(&mut app, key(KeyCode::Enter));
+        // the box starts with the current line in it, so backspacing clears it
+        for _ in 0.."shipping janem".len() {
+            handle_key(&mut app, key(KeyCode::Backspace));
+        }
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(app.settings.activity, None);
+        assert!(
+            app.notice.as_deref().unwrap_or("").contains("cleared"),
+            "{:?}",
+            app.notice
+        );
     }
 
     #[test]

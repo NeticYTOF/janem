@@ -749,8 +749,8 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
             ((area.width as u32 * 6 / 10).max(40)) as u16,
             content_height.min(max_height),
         ),
-        // a choice list has a value and a sentence about it, so it gets the room
-        OverlayKind::Choice => (56, content_height.min(max_height)),
+        // a choice list and a typed line both need room for a sentence
+        OverlayKind::Choice | OverlayKind::Prompt => (56, content_height.min(max_height)),
         OverlayKind::Actions
         | OverlayKind::Reactions
         | OverlayKind::Profile
@@ -792,12 +792,17 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
 
     let takes_filter = matches!(
         overlay.kind,
-        OverlayKind::Palette | OverlayKind::Switcher | OverlayKind::Keymap
+        OverlayKind::Palette | OverlayKind::Switcher | OverlayKind::Keymap | OverlayKind::Prompt
     );
     let list_area = if takes_filter {
         let rows = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).split(inner);
+        let hint = if matches!(overlay.kind, OverlayKind::Prompt) {
+            " type your status"
+        } else {
+            " type to filter"
+        };
         let text = if overlay.query.is_empty() {
-            Span::styled(" type to filter", theme.dim(Token::Faint))
+            Span::styled(hint, theme.dim(Token::Faint))
         } else {
             Span::styled(format!(" {}", overlay.query), theme.style(Token::Text))
         };

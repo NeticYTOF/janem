@@ -280,6 +280,16 @@ fn settings_items(app: &App) -> Vec<OverlayItem> {
         }),
     });
     items.push(OverlayItem {
+        label: "custom status".to_owned(),
+        key: Some("enter".to_owned()),
+        description: Some(
+            app.settings
+                .activity
+                .clone()
+                .unwrap_or_else(|| "none, enter to set one".to_owned()),
+        ),
+    });
+    items.push(OverlayItem {
         label: "messages kept per channel".to_owned(),
         key: Some("enter".to_owned()),
         description: Some(app.settings.messages_per_channel.to_string()),
@@ -406,6 +416,8 @@ pub enum OverlayKind {
     Keymap,
     /// one setting's values, to pick from
     Choice,
+    /// one setting's value, typed
+    Prompt,
     /// yes or no, for anything destructive
     Confirm,
 }
@@ -425,6 +437,7 @@ impl OverlayKind {
             Self::Search => "search",
             Self::Keymap => "keys",
             Self::Choice => "pick one",
+            Self::Prompt => "your custom status",
             Self::Confirm => "are you sure",
         }
     }
@@ -433,6 +446,7 @@ impl OverlayKind {
     pub const fn hint(self) -> &'static str {
         match self {
             Self::Confirm => "enter yes   esc no",
+            Self::Prompt => "enter saves   esc cancels   an empty line clears it",
             _ => "enter pick   esc close",
         }
     }
@@ -632,6 +646,40 @@ impl App {
     pub fn choose(&mut self, choice: Choice) {
         self.choosing = Some(choice);
         self.open_overlay(OverlayKind::Choice);
+    }
+
+    /// open the custom status for typing, with what is there now already in it
+    ///
+    /// the text starts in the box rather than empty, so changing one word does not
+    /// mean typing the whole line again
+    pub fn edit_activity(&mut self) {
+        let current = self.settings.activity.clone().unwrap_or_default();
+        self.overlay = Some(Overlay {
+            kind: OverlayKind::Prompt,
+            // the line itself is the only thing to see, so there are no rows
+            items: Vec::new(),
+            query: current,
+            selected: 0,
+        });
+    }
+
+    /// take the typed custom status, save it, and hand back the status to send
+    pub fn apply_activity(&mut self, text: &str) -> Option<String> {
+        let trimmed = text.trim();
+        self.settings.activity =
+            if trimmed.is_empty() { None } else { Some(trimmed.to_owned()) };
+        let value = match &self.settings.activity {
+            Some(activity) => janem_discord::config::toml_string(activity),
+            None => "\"\"".to_owned(),
+        };
+        let saved = self.save_setting("presence", "activity", &value);
+        self.notice = Some(match (&self.settings.activity, saved) {
+            (Some(activity), true) => format!("custom status: {activity}, saved"),
+            (Some(activity), false) => format!("custom status: {activity}, for this run only"),
+            (None, true) => "custom status cleared".to_owned(),
+            (None, false) => "custom status cleared for this run".to_owned(),
+        });
+        Some(self.settings.status.clone())
     }
 
     /// take the picked value, write it into the config file, and say what happened
@@ -1062,7 +1110,7 @@ pub(crate) fn overlay_for(
         OverlayKind::Profile => Vec::new(),
         // settings and the choice lists read the app, so they are built in
         // open_overlay
-        OverlayKind::Settings | OverlayKind::Choice => Vec::new(),
+        OverlayKind::Settings | OverlayKind::Choice | OverlayKind::Prompt => Vec::new(),
         // the list is the keymap itself, grouped the way the file is, so it cannot
         // tell someone to press a key that no longer does anything
         OverlayKind::Keymap => {

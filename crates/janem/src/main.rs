@@ -108,7 +108,13 @@ fn main() -> anyhow::Result<()> {
             janem_tui::suggest(&mut app);
         }
         if let Some(kind) = &cli.overlay {
-            app.open_overlay(overlay_kind(kind));
+            // the typed overlays open the way the app opens them, so the frame is
+            // the one a person actually sees
+            if kind == "prompt" {
+                app.edit_activity();
+            } else {
+                app.open_overlay(overlay_kind(kind));
+            }
         }
         let text = if cli.ansi {
             janem_tui::dump_frame_ansi(&app, width, height)
@@ -488,12 +494,12 @@ fn run_tui(
                 let _ = runtime_handle.block_on(sender.send(command));
                 None
             }
-            Action::SetPresence { status } => {
+            Action::SetPresence { status, activity } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {
                     return Some("not connected yet, so the new status waits".to_owned());
                 };
-                let command = Command::SetPresence { status, activity: None };
+                let command = Command::SetPresence { status, activity };
                 let _ = runtime_handle.block_on(sender.send(command));
                 None
             }
@@ -654,6 +660,7 @@ fn overlay_kind(kind: &str) -> janem_tui::OverlayKind {
         "settings" => janem_tui::OverlayKind::Settings,
         "keymap" => janem_tui::OverlayKind::Keymap,
     "choice" => janem_tui::OverlayKind::Choice,
+    "prompt" => janem_tui::OverlayKind::Prompt,
         "confirm" => janem_tui::OverlayKind::Confirm,
         _ => janem_tui::OverlayKind::Palette,
     }

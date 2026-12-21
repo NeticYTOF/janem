@@ -892,10 +892,21 @@ fn draw_messages(frame: &mut Frame, app: &App, area: Rect) {
     for (index, message) in app.snapshot.messages.iter().enumerate() {
         // the line where what arrived since the last visit starts, drawn once
         if mark_at == Some(index) {
-            lines.push(Line::from(Span::styled(
-                "\u{2500}\u{2500} new since you were last here ".to_owned(),
-                theme.style(Token::Accent),
-            )));
+            // how much is new and who said the newest of it, because "something new"
+            // and "three things from agneya" are different reasons to read up
+            let fresh = app.snapshot.messages.len().saturating_sub(index);
+            let last = app
+                .snapshot
+                .messages
+                .last()
+                .map(|row| row.author.clone())
+                .unwrap_or_default();
+            let said = if fresh == 1 {
+                format!("\u{2500}\u{2500} one new message from {last} ")
+            } else {
+                format!("\u{2500}\u{2500} {fresh} new since you were last here, {last} last ")
+            };
+            lines.push(Line::from(Span::styled(said, theme.style(Token::Accent))));
         }
         let selected = index == app.message_index && focused;
         let together = grouped(index, app);
@@ -2076,6 +2087,10 @@ mod tests {
             "one divider, drawn once\n{frame}"
         );
         // and it sits above the newest message rather than at the top
+        // it says how many arrived and who said the newest of them, because "three
+        // things from agneya" is a different reason to read up than "something new"
+        assert!(frame.contains("2 new since you were last here"), "{frame}");
+        assert!(frame.contains("aarav last"), "the newest author is named:\n{frame}");
         let divider = frame.lines().position(|line| line.contains("new since")).expect("the divider");
         let newest = frame
             .lines()

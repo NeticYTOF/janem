@@ -1414,6 +1414,9 @@ fn draw_login(frame: &mut Frame, app: &App, state: &LoginState, area: Rect) {
 /// an overlay above whatever is behind it
 fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
     let theme = &app.theme;
+    // a list that knows where it is says so in its title, which is how the file picker
+    // names the folder it is showing
+    let name = overlay.title.clone().unwrap_or_else(|| overlay.kind.title().to_owned());
     // an overlay is as tall as its content, up to a share of the screen, so a
     // short list never opens a mostly empty box
     // the filter row is part of the box, so it counts towards the height
@@ -1465,6 +1468,8 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
         | OverlayKind::Search => {
             (44, content_height.min(max_height))
         }
+        // the file list needs room for names, which are longer than a sentence
+        OverlayKind::Files => (60, content_height.min(max_height)),
         OverlayKind::Confirm => (44, content_height.max(6).min(max_height)),
     };
     // a prompt has no rows of its own, so it keeps enough height for the line being
@@ -1502,9 +1507,9 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
         } else {
             0
         };
-        format!("{}  {}-{} of {total}", overlay.kind.title(), offset + 1, offset + list_rows)
+        format!("{name}  {}-{} of {total}", offset + 1, offset + list_rows)
     } else {
-        overlay.kind.title().to_owned()
+        name.clone()
     };
     let block = Block::default()
         .borders(Borders::ALL)

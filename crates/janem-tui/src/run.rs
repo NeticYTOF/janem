@@ -780,6 +780,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                     OverlayKind::Search => pick_search(app, picked.as_ref()),
                     OverlayKind::Reactions => pick_reaction(app, picked.as_ref()),
                     OverlayKind::Settings => pick_settings(app, picked.as_ref()),
+                    OverlayKind::Files => pick_files(app, picked.as_ref()),
                     OverlayKind::Choice => pick_choice(app, picked.as_ref()),
                     OverlayKind::Accounts => pick_account(app, picked.as_ref()),
                     OverlayKind::Theme => pick_theme(app, picked.as_ref()),
@@ -930,6 +931,15 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 }
                 // a file goes up with the same enter, because remembering a second
                 // command for it is exactly the kind of friction this is meant to lose
+                // a bare /attach opens the file list, because remembering a path is
+                // the friction this is meant to lose
+                if text.trim() == "/attach" {
+                    app.composer.clear();
+                    app.composer_at = None;
+                    app.editing = false;
+                    app.open_overlay(OverlayKind::Files);
+                    return Action::None;
+                }
                 if let Some((path, content)) = split_attach(&text) {
                     return Action::SendAttachment { path, content };
                 }
@@ -2226,6 +2236,30 @@ fn pick_search(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Actio
     }
 }
 
+/// walking the file picker: a folder opens, a file is sent
+///
+/// the row's description is the full path, so the list never has to guess where it is:
+/// what is shown is a name, and what is acted on is a path
+fn pick_files(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
+    let Some(item) = picked else {
+        return Action::None;
+    };
+    let Some(path) = item.description.clone() else {
+        return Action::None;
+    };
+    let path = std::path::PathBuf::from(path);
+    // a folder goes into the list, a file goes to the channel
+    if item.label.ends_with('/') || item.label == ".." {
+        app.files_at = path;
+        app.open_overlay(OverlayKind::Files);
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = 0;
+        }
+        return Action::None;
+    }
+    Action::SendAttachment { path: path.display().to_string(), content: String::new() }
+}
+
 /// the only thing on a member card that does something: mention them
 fn pick_profile(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
     let Some(item) = picked else {
@@ -2883,6 +2917,64 @@ mod tests {
         janem_discord::config::Config::load(&path).expect("the config still loads after a toggle");
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn the_file_picker_walks_folders_and_sends_the_file_that_is_picked() {
+        let mut app = main_app();
+        // a folder of our own to walk, so the test does not depend on what is on this
+        // machine
+        let root = std::env::temp_dir().join(format!("janem-pick-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("inner")).expect("a folder");
+        std::fs::write(root.join("notes.txt"), b"hello").expect("a file");
+        app.files_at = root.clone();
+        app.open_overlay(OverlayKind::Files);
+
+        let labels: Vec<String> = app
+            .overlay
+            .as_ref()
+            .expect("the picker")
+            .items
+            .iter()
+            .map(|item| item.label.clone())
+            .collect();
+        assert_eq!(labels[0], "..", "the folder above comes first: {labels:?}");
+        assert!(labels.contains(&"inner/".to_owned()), "folders before files: {labels:?}");
+        assert!(labels.contains(&"notes.txt".to_owned()), "{labels:?}");
+        let title = app.overlay.as_ref().and_then(|overlay| overlay.title.clone()).unwrap_or_default();
+        assert!(title.contains("janem-pick"), "the box says where it is: {title}");
+
+        // walking into the folder keeps the list open and moves it
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = labels.iter().position(|label| label == "inner/").expect("inner");
+        }
+        let action = handle_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(action, Action::None);
+        assert_eq!(app.files_at, root.join("inner"));
+        assert!(app.overlay.is_some(), "the list stays open");
+
+        // and picking a file hands the path to the backend
+        app.files_at = root.clone();
+        app.open_overlay(OverlayKind::Files);
+        let at = app
+            .overlay
+            .as_ref()
+            .expect("the picker")
+            .items
+            .iter()
+            .position(|item| item.label == "notes.txt")
+            .expect("the file");
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = at;
+        }
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Action::SendAttachment { path, .. } => {
+                assert!(path.ends_with("notes.txt"), "{path}");
+            }
+            other => panic!("expected the file to be sent, got {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

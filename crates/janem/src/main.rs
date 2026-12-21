@@ -1243,6 +1243,7 @@ fn overlay_kind(kind: &str) -> janem_tui::OverlayKind {
     "accounts" => janem_tui::OverlayKind::Accounts,
     "colours" => janem_tui::OverlayKind::Colours,
     "people" => janem_tui::OverlayKind::People,
+    "files" => janem_tui::OverlayKind::Files,
         "confirm" => janem_tui::OverlayKind::Confirm,
         _ => janem_tui::OverlayKind::Palette,
     }

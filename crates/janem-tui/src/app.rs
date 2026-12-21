@@ -587,6 +587,8 @@ pub enum OverlayKind {
     Confirm,
     /// who goes in a group dm being started
     People,
+    /// the files in a folder, for picking one to send
+    Files,
 }
 
 impl OverlayKind {
@@ -613,6 +615,7 @@ impl OverlayKind {
             Self::Prompt => "your custom status",
             Self::Confirm => "delete this message?",
             Self::People => "who is in it",
+            Self::Files => "send a file",
         }
     }
 
@@ -813,6 +816,50 @@ fn people_items(app: &App) -> Vec<OverlayItem> {
     items
 }
 
+/// the rows of the file picker: the folder above, then this folder's own folders, then
+/// its files
+///
+/// folders come first because that is how a person looks for something: they walk to
+/// where it is before they look at what is there. a name that cannot be read is left out
+/// rather than shown as a question mark, because a row that cannot be picked is a row
+/// that wastes a press
+fn files_items(app: &App) -> Vec<OverlayItem> {
+    let row = |label: String, description: String| OverlayItem {
+        label,
+        key: None,
+        description: Some(description),
+    };
+    let mut items = Vec::new();
+    if let Some(up) = app.files_at.parent() {
+        items.push(row("..".to_owned(), up.display().to_string()));
+    }
+    let mut folders: Vec<(String, String)> = Vec::new();
+    let mut files: Vec<(String, String)> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&app.files_at) {
+        for entry in entries.flatten() {
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            let path = entry.path().display().to_string();
+            let is_folder = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
+            if is_folder {
+                folders.push((name, path));
+            } else {
+                files.push((name, path));
+            }
+        }
+    }
+    folders.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+    files.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+    for (name, path) in folders {
+        items.push(row(format!("{name}/"), path));
+    }
+    for (name, path) in files {
+        items.push(row(name, path));
+    }
+    items
+}
+
 /// what can be done to the message under the cursor
 ///
 /// built here rather than in the table so it can offer to go to the message this one
@@ -896,6 +943,9 @@ fn account_items(app: &App) -> Vec<OverlayItem> {
 pub struct Overlay {
     /// what kind it is, which decides its size and its content
     pub kind: OverlayKind,
+    /// what the box calls itself, when the kind's own name is not enough: the file
+    /// picker names the folder it is showing here
+    pub title: Option<String>,
     /// the rows
     pub items: Vec<OverlayItem>,
     /// what has been typed into the filter
@@ -907,7 +957,7 @@ pub struct Overlay {
 impl Overlay {
     /// build an overlay of a kind with its rows already filled
     pub fn of(kind: OverlayKind, items: Vec<OverlayItem>) -> Self {
-        Self { kind, items, query: String::new(), selected: 0 }
+        Self { kind, items, query: String::new(), selected: 0, title: None }
     }
 
     /// the rows that match the filter, in order
@@ -1087,6 +1137,8 @@ pub struct App {
     pub read_marks: std::collections::HashMap<String, String>,
     /// where those marks are kept between runs, when there is somewhere to keep them
     pub read_marks_path: Option<std::path::PathBuf>,
+    /// the folder the file picker is showing
+    pub files_at: std::path::PathBuf,
     /// which messages were on screen in the last frame, in reading order, so their
     /// pictures can be asked for without waiting for the cursor to reach them
     pub visible_messages: std::cell::RefCell<Vec<usize>>,
@@ -1176,6 +1228,7 @@ impl App {
     preview: None,
     read_marks: std::collections::HashMap::new(),
     read_marks_path: None,
+    files_at: std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")),
     visible_messages: std::cell::RefCell::new(Vec::new()),
     message_rows: std::cell::RefCell::new(Vec::new()),
     last_click: std::cell::RefCell::new(None),
@@ -1202,6 +1255,7 @@ impl App {
         let current = self.settings.activity.clone().unwrap_or_default();
         self.overlay = Some(Overlay {
             kind: OverlayKind::Prompt,
+            title: None,
             // the line itself is the only thing to see, so there are no rows
             items: Vec::new(),
             query: current,
@@ -1671,6 +1725,13 @@ impl App {
             OverlayKind::Profile => Overlay::of(kind, profile_items(self)),
             OverlayKind::People => Overlay::of(kind, people_items(self)),
             OverlayKind::Actions => Overlay::of(kind, action_items(self)),
+            OverlayKind::Files => {
+                // the box names the folder it is showing, because a list of names with no
+                // place attached to it is a list of names
+                let mut overlay = Overlay::of(kind, files_items(self));
+                overlay.title = Some(self.files_at.display().to_string());
+                overlay
+            }
             OverlayKind::Settings => Overlay::of(kind, settings_items(self)),
             OverlayKind::Accounts => Overlay::of(kind, account_items(self)),
             OverlayKind::Leader => Overlay::of(kind, leader_items(self)),
@@ -2170,6 +2231,8 @@ pub(crate) fn overlay_for(
         // the message actions are built in open_overlay, because they depend on the
         // message under the cursor
         OverlayKind::Actions => Vec::new(),
+        // so is the file list, because it depends on the folder being looked at
+        OverlayKind::Files => Vec::new(),
         // the same table the composer completes from, so a glyph you can type is a
         // glyph you can react with
         OverlayKind::Reactions => {
@@ -2244,7 +2307,7 @@ pub(crate) fn overlay_for(
             rows.push(item("ctrl+c", None, Some("quit, always")));
             rows.push(item("alt+enter", None, Some("a new line in the composer")));
             rows.push(item("enter / esc", None, Some("pick and close in any overlay")));
-            rows.push(item("/attach <path>", None, Some("send a file")));
+            rows.push(item("/attach", None, Some("send a file: the path, or nothing for a file list")));
             rows.push(item(
                 "keymap.toml",
                 None,

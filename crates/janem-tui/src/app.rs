@@ -882,6 +882,8 @@ pub struct App {
     pub theme_path: Option<std::path::PathBuf>,
     /// the token a colour is being picked for
     pub choosing_token: Option<crate::theme::Token>,
+    /// the message a delete is waiting to be sure about, as (channel, message)
+    pub confirming: Option<(String, String)>,
     /// which setting a list of values is choosing for
     pub choosing: Option<Choice>,
     /// the gif search the picker is showing, so typing a new one searches again
@@ -965,6 +967,7 @@ impl App {
             config_path: None,
             theme_path: None,
             choosing_token: None,
+            confirming: None,
             told: std::collections::HashSet::new(),
             focused: true,
             leader: false,

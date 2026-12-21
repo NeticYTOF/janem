@@ -711,6 +711,9 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 app.close_overlay();
                 return match kind {
                     OverlayKind::Actions => pick_message_action(app, picked.as_ref()),
+                    OverlayKind::Switcher => pick_switcher(app, picked.as_ref()),
+                    OverlayKind::Palette => pick_palette(app, picked.as_ref()),
+                    OverlayKind::Confirm => pick_confirm(app, picked.as_ref()),
                     OverlayKind::Pins => pick_pin(app, picked.as_ref()),
                     OverlayKind::Inbox => pick_inbox(app, picked.as_ref()),
                     OverlayKind::Profile => pick_profile(app, picked.as_ref()),
@@ -1905,16 +1908,27 @@ fn edit_selected(app: &mut App) -> Action {
 /// delete the selected message, if it is yours
 fn delete_selected(app: &mut App) -> Action {
     let Some(message) = app.selected_message() else {
+        app.notice = Some("there is no message under the cursor".to_owned());
         return Action::None;
     };
     if !is_mine(app, message) {
         app.notice = Some("you can only delete your own messages".into());
         return Action::None;
     }
-    Action::Delete {
-        channel: app.selected_channel().map(|channel| channel.id.clone()).unwrap_or_default(),
-        message: message.id.clone(),
-    }
+    let message = message.id.clone();
+    let channel = app
+        .reading_channel()
+        .or_else(|| app.selected_channel().map(|channel| channel.id.clone()));
+    let Some(channel) = channel else {
+        app.notice = Some("pick a channel first, j and k walk the channel list".to_owned());
+        return Action::None;
+    };
+    // deleting cannot be taken back, so it asks first. the answer is held here, and
+    // the confirmation runs the delete only when the row that says yes is picked
+    app.confirming = Some((channel, message));
+    app.open_overlay(OverlayKind::Confirm);
+    app.notice = Some("delete that message? enter says yes, esc keeps it".to_owned());
+    Action::None
 }
 
 /// whether a message was written by the signed-in account
@@ -2057,6 +2071,70 @@ fn pick_message_action(app: &mut App, picked: Option<&crate::app::OverlayItem>) 
             app.notice = Some(format!("{other} is not wired to discord yet"));
             Action::None
         }
+    }
+}
+
+/// what enter does in the channel switcher: goes to the channel the row names
+///
+/// the rows carry the name because that is what is worth reading, so the id is looked
+/// up from it here
+fn pick_switcher(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
+    let Some(item) = picked else {
+        return Action::None;
+    };
+    let found = app
+        .snapshot
+        .channels
+        .iter()
+        .find(|row| !row.is_category && row.name == item.label)
+        .map(|row| row.id.clone());
+    match found {
+        Some(id) => {
+            app.remember_channel(&id);
+            Action::SelectChannel(id)
+        }
+        None => {
+            app.notice = Some("that channel is not in this list any more".to_owned());
+            Action::None
+        }
+    }
+}
+
+/// what enter does in the command palette: runs the action the row names
+fn pick_palette(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
+    use crate::keymap::Binding;
+    let Some(item) = picked else {
+        return Action::None;
+    };
+    let binding = match item.label.as_str() {
+        "go to a channel" => Binding::Switcher,
+        "search this channel" => Binding::Search,
+        "send a message" => Binding::Compose,
+        "reply to a message" => Binding::MessageReply,
+        "edit your message" => Binding::MessageEdit,
+        "delete your message" => Binding::MessageDelete,
+        "react" => Binding::React,
+        "open the thread" => Binding::ThreadOpen,
+        "start a thread" => Binding::ThreadNew,
+        "mark channel read" => Binding::Acknowledge,
+        "notifications" => Binding::Inbox,
+        "settings" => Binding::Settings,
+        "show keys" => Binding::Help,
+        "quit" => Binding::Quit,
+        _ => return Action::None,
+    };
+    // the row runs the same code its key runs, so the two can never disagree
+    dispatch(app, binding)
+}
+
+/// what enter does in the delete confirmation
+fn pick_confirm(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
+    let Some((channel, message)) = app.confirming.take() else {
+        return Action::None;
+    };
+    match picked.map(|item| item.label.as_str()) {
+        Some(label) if label.starts_with("yes") => Action::Delete { channel, message },
+        _ => Action::None,
     }
 }
 
@@ -4113,12 +4191,77 @@ mod tests {
     }
 
     #[test]
-    fn deleting_your_own_message_asks_the_backend() {
+    fn deleting_your_own_message_asks_first_and_then_the_backend() {
         let mut app = main_app();
         app.snapshot.me = "aarav".into();
         app.message_index = 1;
-        let action = handle_key(&mut app, key(KeyCode::Char('d')));
+        // the first press asks, and says what the answer will do
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('d'))), Action::None);
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::Confirm));
+        assert!(app.confirming.is_some(), "the message waits for the answer");
+        assert!(app.notice.as_deref().unwrap_or_default().contains("delete that message"));
+
+        // keeping it takes the question away and deletes nothing
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = 0;
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.confirming.is_none());
+
+        // saying yes deletes exactly the message that was asked about
+        handle_key(&mut app, key(KeyCode::Char('d')));
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = 1;
+        }
+        let action = handle_key(&mut app, key(KeyCode::Enter));
         assert!(matches!(action, Action::Delete { .. }), "got {action:?}");
+        assert!(app.confirming.is_none(), "the question is answered once");
+    }
+
+    #[test]
+    fn the_switcher_goes_to_the_channel_that_was_picked() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Switcher);
+        let id = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.get(1))
+            .and_then(|row| {
+                app.snapshot
+                    .channels
+                    .iter()
+                    .find(|channel| channel.name == row.label)
+                    .map(|channel| channel.id.clone())
+            })
+            .expect("the switcher lists a channel");
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = 1;
+        }
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::SelectChannel(id),
+            "picking a row goes to that channel"
+        );
+    }
+
+    #[test]
+    fn the_palette_runs_the_action_that_was_picked() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Palette);
+        let row = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "show keys"))
+            .expect("the palette lists the key list");
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = row;
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Keymap),
+            "picking show keys opens the key list, the same as pressing its key"
+        );
     }
 
     #[test]

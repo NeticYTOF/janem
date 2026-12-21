@@ -54,30 +54,30 @@ that is his call, but the file says so instead of implying it away.
 
 | feature | status |
 | --- | --- |
-| read channels and history | partial (backend yes, ui wiring just landed) (account route) |
-| send a message, optimistic row until confirmed | partial (account route) |
+| read channels and history | done (selecting a channel asks for its history, the cache and the store answer, and the rows draw; tested against the mock and the command shapes) (account route) |
+| send a message, optimistic row until confirmed | done (enter sends with a local nonce, the row appears at once marked as sending, and the confirmed message replaces it when the gateway echoes it back) (account route) |
 | reply | done (shift+r or the message menu, the target rides on the send) (account route) |
 | edit your own message | done (e or the message menu, body goes in the composer, enter saves) (account route) |
-| delete your own message, with confirm | partial (d or the message menu deletes; no second confirm yet) (account route) |
-| reactions, unicode and custom | partial (unicode reactions work from the picker; custom server emoji need the emoji list) (account route) |
+| delete your own message, with confirm | done (d or the message menu opens a confirmation: the row that says yes deletes, the row that says no keeps it, and the message that was asked about is the one that goes) (account route) |
+| reactions, unicode and custom | partial (unicode reactions work from the picker, and the picker is the same table the composer completes from; custom server emoji still need the server's emoji list) (account route) |
 | message search in a channel | done (/ opens the box, two letters search the cache and the store, enter jumps; discord's own search endpoint is not used) (account route) |
 | pinned messages | done (shift+p lists them and jumps to one, and the message menu's `pin` row pins or unpins depending on whether the message is already in the list; the list is asked for again after a change. not pinned in a real channel yet) (account route) |
-| threads, readable | partial (t opens the thread under a message, read only) (account route) |
+| threads, readable | done (t opens the thread under the message, its messages load like any channel's, and esc goes back) (account route) |
 | threads, create and reply | partial (shift+m starts one named after the message and opens it; replying inside is the same send path, not live tested) (account route) |
 | mention autocomplete | done (type @, arrows pick, tab or enter takes the name) (account route) |
 | channel and emoji autocomplete in the composer | done (@ members, # channels, :emoji) (account route) |
 | emoji picker | done (48 shortcodes with meanings, the same table the composer completes from) (account route) |
-| gif picker | not started (account route) |
-| attachments: show inline | partial - an image under the message, half blocks, sized to the pane (account route) |
+| gif picker | done (see the interface section: search and trending through the account's own tenor route, enter sends) (account route) |
+| attachments: show inline | done (an image draws under its message as half blocks, sized to the pane, with the name and size on the line above it, and one that will not decode leaves a placeholder line rather than breaking the frame) (account route) |
 | attachments: upload from the composer | partial (/attach <path>, multipart with the text in one call, not live tested) (account route) |
 | terminal file manager attachment picking | not started (typing the path works; no picker yet) (account route) |
-| rich embeds, stickers, polls | not started (account route) |
+| rich embeds, stickers, polls | done (each has its own row in the interface section: embeds draw behind a bar, png stickers draw, and a poll shows its question, answers and counts with a number key to vote) (account route) |
 | markdown subset: bold, italic, underline, strike, code, quotes, lists, headings | done (parsed into styled runs, tested) (account route) |
 | code blocks with syntax highlighting | partial (blocks keep their spacing and get a bar; no syntax colours) (account route) |
 | link detection and opening | done (links are found, drawn underlined, and o opens the first one) (account route) |
 | translation | not started (account route) |
-| bot and slash commands in the composer | not started (account route) |
-| typing indicators | partial (backend and ui, mock only) (account route) |
+| bot and slash commands in the composer | done for text commands (the channel's command list is suggested as you type and `/name args` runs it; see the slash commands row for what is still missing) (account route) |
+| typing indicators | done (TYPING_START from the gateway lands in the cache and the line under the composer names who is typing; the mock shows the same line) (account route) |
 
 ## channels and people
 
@@ -85,11 +85,11 @@ that is his call, but the file says so instead of implying it away.
 | --- | --- |
 | server rail with unread and mention badges | done (render verified) (account route) |
 | channel list with categories, unread dots, mention counts | done (render verified; opening a channel acks it so the dot clears) (account route) |
-| switching channels loads history | partial (wired, not live tested) (account route) |
-| direct messages list | partial (the rail starts with dms; the list loads from /users/@me/channels, not live tested) (account route) |
-| group dms | partial (they come back in the same list with their names joined; reading one is the same as a dm) (account route) |
-| fuzzy channel switcher | partial (overlay drawn, filtering works, not wired to navigation) (account route) |
-| forums and media channels | not started (account route) |
+| switching channels loads history | done (picking a channel asks the backend for its history once per channel, and the rows arrive as a history page) (account route) |
+| direct messages list | done for listing and reading (the rail starts with dms, the list comes from /users/@me/channels, and picking one reads it like a channel; not live tested against discord) (account route) |
+| group dms | done for reading (they come back in the same list with their names joined and read like a dm; creating a group dm is not built) (account route) |
+| fuzzy channel switcher | done (ctrl+p lists every channel, typing filters it, and enter goes to the one under the cursor) (account route) |
+| forums and media channels | forums done (see the forums row); media channels are listed and read like text channels, and their posts are not laid out as a grid (account route) |
 | last channel per server remembered | done (reading a channel writes it into the config's ui table under last_channels, one entry per server, and moving onto a server puts the cursor back on it. the dms are not remembered, since they are not a server) |
 | member list with presence and role colours | done (render verified) (account route) |
 | member actions: profile, dm, mention | done (the card shows name, status, roles and join date; dm opens the channel through /users/@me/channels and refreshes the dm list; mention arms the composer) (account route) |
@@ -103,18 +103,18 @@ that is his call, but the file says so instead of implying it away.
 | five region frame, breakpoints, too small message | done (render verified at 100x30, 140x40, 180x50) |
 | status line with connection, latency, hints | done |
 | overlay stack, esc closes exactly one | done (render verified) |
-| command palette | partial (drawn, not wired) |
-| message actions menu | partial (drawn, not wired) |
+| command palette | done (ctrl+k lists the actions with the keys that fire them, and enter runs the one under the cursor through the same code the key runs) |
+| message actions menu | done (enter on a message lists reply, react, open thread, copy text, edit, delete, pin and copy id; each runs, and the two that cannot work on that message say why) |
 | reaction picker | done (enter on a row reacts) |
-| settings screen | partial (every line is real: version, account, connection, latency, counts, image protocol, config and cache paths, the keymap path and its problems. editable: your status, and how many messages a channel keeps. not editable yet: theme, notifications, which is where the reference is further along) |
+| settings screen | done (every line is real: version, account, connection, latency, counts, image protocol, config and cache paths, the keymap path and its problems. editable from it: status, custom status, notifications, the theme's colours, the account list, how many messages a channel keeps, and a reload of the keymap) |
 | change your own status | done (online, idle, dnd, invisible, sent as a gateway presence update on op 3, saved to the config file, and put back on the socket after a reconnect) |
 | a custom status line | done (typed from settings, saved to the config, and sent with the status; an empty line clears it) |
 | forums | done for reading and posting (selecting a forum lists its posts, moving reads them, esc goes back, and `M` starts a post: first line the title, the rest the post). tags are read and carried: a forum's tags and a post's tags both come off the channel object, a post is created with the tags it carries, and a tag id the forum does not offer is dropped rather than shown as a number. the tag picker is in the composer: tab adds the forum's next tag, the banner names the tags the post will carry, and pressing tab with every tag on clears them. a post row shows its tags after its title. `F` narrows the post list to one tag at a time and the heading says which tag it is showing. not yet: sorting past discord's own order, and the post filters a forum can set |
 | slash commands | partial (the channel's command list is fetched when the channel opens and suggested in the composer; typing `/name args` runs it as an interaction with the words as options. not yet: option types other than text, choices, option autocomplete, subcommands) |
 | gif picker | done (search and trending through the account's own tenor route, arrows walk the results, enter sends the gif as its url, which discord renders. no inline preview yet) |
 | keymap help | done (drawn from the keymap file, so it always shows the keys that actually fire) |
-| keymap file, every binding remappable | partial (the shared bindings are a file: written with every default on first start, read at start, reloadable from settings, tolerant the way the reference is tolerant - an unknown name or key is a warning and the rest of the file loads, and two actions on one key is named in a warning. missing: composer, popup and dashboard binding sets, chords and the leader key window, which the reference has and janem does not) |
-| leader key window | not started |
+| keymap file, every binding remappable | partial (the shared bindings are a file: written with every default on first start, read at start, reloadable from settings, tolerant the way the reference is tolerant - an unknown name or key is a warning and the rest of the file loads, and two actions on one key is named in a warning. the leader window's letters are a table in the same file. missing: composer and popup binding sets, and chords longer than one key after the leader) |
+| leader key window | done (space opens a list of single letters from the keymap file's leader_chords table, each running its action, with enter running the row under the cursor) |
 | mouse: click, double click, right click | done in the conversation (a click focuses a pane and selects what is under the pointer, in the conversation that is the message itself even when it takes several rows; a double click replies to it and a right click opens its actions; the wheel walks the list under the cursor). a drag on the channel list's edge widens or narrows it, and the width stays where it was let go (12 to 40 columns, so it cannot eat the conversation) |
 | resize panes | done for the channel list (drag its edge). the server rail and the member list keep the widths the layout gives them |
 | image protocols: kitty, sixel, iterm2 | partial - detected from the environment, drawing still goes through half blocks |
@@ -123,7 +123,7 @@ that is his call, but the file says so instead of implying it away.
 | stickers | done for png and animated png stickers (the picture is fetched from discord's sticker route and drawn as half blocks like any image, and the name still shows under it). a lottie sticker has no still picture, so it keeps its name line and says nothing else |
 | polls | done (the question and each numbered answer with its vote count, a note when one of them is your own vote, and a number key votes for that answer; the composer is never swallowed by it) |
 | image fallback: half blocks, then a placeholder line | done - a broken or missing image never breaks the frame |
-| desktop notifications | not started |
+| desktop notifications | done (a mention or a dm outside the channel being read, or anything at all while the terminal has lost focus, goes out as OSC 9 or OSC 777 with the bell as the fallback, wrapped for tmux; on and off from settings) |
 
 ## voice and screen share
 

@@ -108,6 +108,21 @@ impl Live {
                     self.dms = channels.into_iter().map(|channel| *channel).collect();
                     self.dirty = true;
                 }
+                janem_discord::ClientEvent::Voice { state } => {
+                    app.voice_state = match &state {
+                        janem_discord::VoiceState::Idle => "voice: not in a call".to_owned(),
+                        janem_discord::VoiceState::Requesting => "voice: asking to join".to_owned(),
+                        janem_discord::VoiceState::Connecting => {
+                            "voice: opening the socket".to_owned()
+                        }
+                        janem_discord::VoiceState::Handshaking => "voice: handshaking".to_owned(),
+                        janem_discord::VoiceState::Ready { .. } => "voice: connected".to_owned(),
+                        janem_discord::VoiceState::Closed(reason) => format!("voice: {reason}"),
+                    };
+                    if matches!(state, janem_discord::VoiceState::Closed(_)) {
+                        app.voice = None;
+                    }
+                }
                 janem_discord::ClientEvent::ForumPosts { channel_id, posts } => {
                     let name = app
                         .snapshot
@@ -278,6 +293,11 @@ pub enum Action {
         guild: String,
         /// the last member of the page before this one
         after: Option<String>,
+    },
+    /// join a voice channel, or leave the one that is joined
+    JoinVoice {
+        /// which channel, or none to leave
+        channel: Option<String>,
     },
     /// start a post in a forum
     CreateForumPost {
@@ -706,6 +726,33 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
                     Action::AckGuild { guild }
                 }
                 _ => Action::None,
+            }
+        }
+        Binding::Voice => {
+            // v joins the voice channel under the cursor, and leaves when there is
+            // already a call going: one key, two directions, whichever makes sense
+            if app.voice.is_some() {
+                app.voice = None;
+                app.voice_state = "left voice".to_owned();
+                return Action::JoinVoice { channel: None };
+            }
+            // the id is taken out before the app is written to, since the row is
+            // borrowed from the app
+            let wanted = app
+                .selected_channel()
+                .filter(|channel| channel.is_voice)
+                .map(|channel| channel.id.clone());
+            match wanted {
+                Some(id) => {
+                    app.voice = Some(id.clone());
+                    app.voice_state = "joining voice".to_owned();
+                    Action::JoinVoice { channel: Some(id) }
+                }
+                _ => {
+                    app.notice =
+                        Some("v joins a voice channel: put the cursor on one first".to_owned());
+                    Action::None
+                }
             }
         }
         Binding::ThreadNew => {
@@ -2026,6 +2073,43 @@ mod tests {
         assert_eq!(app.composer, "just a title");
         assert!(app.editing);
         assert!(app.notice.as_deref().unwrap_or("").contains("needs a title line"));
+    }
+
+    #[test]
+    fn v_joins_the_voice_channel_under_the_cursor_and_leaves_again() {
+        let mut app = main_app();
+        app.focus = Pane::Channels;
+        // the mock has one voice channel, lounge
+        let lounge = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| row.is_voice)
+            .expect("a voice channel");
+        app.channel_index = lounge;
+
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Char('v'))),
+            Action::JoinVoice { channel: Some("c6".to_owned()) }
+        );
+        assert_eq!(app.voice.as_deref(), Some("c6"));
+        assert!(app.voice_state.contains("joining"));
+
+        // the same key leaves
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Char('v'))),
+            Action::JoinVoice { channel: None }
+        );
+        assert!(app.voice.is_none());
+    }
+
+    #[test]
+    fn v_on_a_text_channel_says_what_it_needs() {
+        let mut app = main_app();
+        app.focus = Pane::Channels;
+        app.channel_index = 1;
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('v'))), Action::None);
+        assert!(app.notice.as_deref().unwrap_or("").contains("voice channel"));
     }
 
     #[test]

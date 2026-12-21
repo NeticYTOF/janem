@@ -494,6 +494,35 @@ fn run_tui(
                 let _ = runtime_handle.block_on(sender.send(command));
                 None
             }
+            Action::JoinVoice { channel } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet, so voice cannot join".to_owned());
+                };
+                let Some(guild) = app
+                    .selected_guild()
+                    .map(|row| row.id.clone())
+                    .filter(|id| id != "dm")
+                    .and_then(|id| id.parse::<u64>().ok())
+                else {
+                    return Some("voice needs a server channel".to_owned());
+                };
+                let channel_id = match &channel {
+                    Some(id) => match id.parse::<u64>() {
+                        Ok(id) => Some(janem_discord::ChannelId(id)),
+                        Err(_) => return Some("that channel cannot be joined".to_owned()),
+                    },
+                    None => None,
+                };
+                let command = Command::JoinVoice {
+                    guild_id: janem_discord::GuildId(guild),
+                    channel_id,
+                    self_mute: false,
+                    self_deaf: false,
+                };
+                let _ = runtime_handle.block_on(sender.send(command));
+                None
+            }
             Action::CreateForumPost { forum, title, body } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {

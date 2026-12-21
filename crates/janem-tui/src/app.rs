@@ -651,6 +651,10 @@ pub struct App {
     pub post_index: usize,
     /// the forum a new post is being written into, when the composer is making one
     pub posting: Option<String>,
+    /// the voice channel joined, when there is one
+    pub voice: Option<String>,
+    /// where the voice connection is, in words, for the status line
+    pub voice_state: String,
 }
 
 impl App {
@@ -691,6 +695,8 @@ impl App {
             forum: None,
             post_index: 0,
             posting: None,
+            voice: None,
+            voice_state: String::new(),
         }
     }
 

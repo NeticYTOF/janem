@@ -81,6 +81,7 @@ restart, no relaunch.
 | `compose` | `i` | focus the composer |
 | `search` | `/` | search the channel you are in |
 | `gifs` | `g` | the gif picker: type to search, arrows to walk, enter sends the one under the cursor |
+| `voice` | `v` | join the voice channel under the cursor, and leave the one you are in |
 | `switcher` | `ctrl+p` | go to a channel |
 | `palette` | `ctrl+k` | every command, with its key |
 | `inbox` | `ctrl+i` | mentions and unreads |

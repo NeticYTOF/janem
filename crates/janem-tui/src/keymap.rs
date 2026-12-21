@@ -51,6 +51,8 @@ pub enum Binding {
     Search,
     /// find a gif to send
     Gifs,
+    /// join or leave a voice channel
+    Voice,
     /// load more members
     MembersMore,
     /// mark this server read
@@ -71,7 +73,7 @@ pub enum Binding {
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 25] = [
+    pub const ALL: [Binding; 26] = [
         Binding::MoveDown,
         Binding::MoveUp,
         Binding::PaneNext,
@@ -90,6 +92,7 @@ impl Binding {
         Binding::Compose,
         Binding::Search,
         Binding::Gifs,
+        Binding::Voice,
         Binding::Switcher,
         Binding::Palette,
         Binding::Inbox,
@@ -119,6 +122,7 @@ impl Binding {
             Binding::Pins => "pins",
             Binding::Search => "search",
             Binding::Gifs => "gifs",
+            Binding::Voice => "voice",
             Binding::MembersMore => "members_more",
             Binding::Acknowledge => "acknowledge",
             Binding::ThreadNew => "thread_new",
@@ -150,6 +154,7 @@ impl Binding {
             Binding::Pins => "pins in this channel",
             Binding::Search => "search this channel",
             Binding::Gifs => "find a gif",
+            Binding::Voice => "join or leave voice",
             Binding::MembersMore => "load more members",
             Binding::Acknowledge => "mark this server read",
             Binding::ThreadNew => "start a thread",
@@ -384,6 +389,7 @@ impl Keymap {
         set(Binding::Compose, &[plain(KeyCode::Char('i'))]);
         set(Binding::Search, &[plain(KeyCode::Char('/'))]);
         set(Binding::Gifs, &[plain(KeyCode::Char('g'))]);
+        set(Binding::Voice, &[plain(KeyCode::Char('v'))]);
         set(Binding::Switcher, &[Key { code: KeyCode::Char('p'), ctrl: true, alt: false }]);
         set(Binding::Palette, &[Key { code: KeyCode::Char('k'), ctrl: true, alt: false }]);
         set(Binding::Inbox, &[Key { code: KeyCode::Char('i'), ctrl: true, alt: false }]);

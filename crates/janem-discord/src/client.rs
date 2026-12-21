@@ -206,6 +206,17 @@ pub enum Command {
         /// how many results at most
         limit: u8,
     },
+    /// join a voice channel, or leave with no channel
+    JoinVoice {
+        /// which server
+        guild_id: GuildId,
+        /// which channel, or none to leave
+        channel_id: Option<ChannelId>,
+        /// keep the microphone shut
+        self_mute: bool,
+        /// keep the speakers shut
+        self_deaf: bool,
+    },
     /// ask for a forum's posts
     FetchForumPosts {
         /// correlation id
@@ -408,6 +419,11 @@ pub enum ClientEvent {
     },
     /// heartbeat round trip
     Latency(Duration),
+    /// where the voice connection is, and the words for it
+    Voice {
+        /// what it is doing
+        state: crate::voice::VoiceState,
+    },
     /// a forum's posts, newest first
     ForumPosts {
         /// which forum
@@ -582,6 +598,30 @@ async fn run_loop(
                         return;
                     }
                     GatewaySignal::Dispatch { name, body, .. } => {
+                        // the two voice dispatches are the join's answer: a session id
+                        // and then a server with a token
+                        let me = cache.read(|cache| cache.me().map(|user| user.id.to_string()));
+                        if name == "VOICE_STATE_UPDATE"
+                            && let Some(session) = crate::voice::session_from_state(&body)
+                            && me == body.get("user_id").and_then(|id| id.as_str()).map(str::to_owned)
+                        {
+                            let _ = events
+                                .send(ClientEvent::Voice {
+                                    state: crate::voice::VoiceState::Connecting,
+                                })
+                                .await;
+                            let _ = session;
+                        }
+                        if name == "VOICE_SERVER_UPDATE"
+                            && let Some((endpoint, token)) = crate::voice::server_from_update(&body)
+                        {
+                            let _ = (endpoint, token);
+                            let _ = events
+                                .send(ClientEvent::Voice {
+                                    state: crate::voice::VoiceState::Handshaking,
+                                })
+                                .await;
+                        }
                         if name == "MESSAGE_CREATE"
                             && let Some(store) = &store
                             && let Ok(message) = serde_json::from_value::<Message>(body.clone())
@@ -617,6 +657,24 @@ async fn run_loop(
                             let _ = events.send(ClientEvent::CommandFailed { nonce, error }).await;
                         }
                     }
+                    continue;
+                }
+                if let Command::JoinVoice { guild_id, channel_id, self_mute, self_deaf } = &command {
+                    // joining is one frame on the gateway; the answer arrives as two
+                    // dispatches, which the state machine below picks up
+                    let payload = crate::voice::join(
+                        &guild_id.to_string(),
+                        channel_id.map(|channel| channel.to_string()).as_deref(),
+                        *self_mute,
+                        *self_deaf,
+                    );
+                    let _ = outbound.send(payload);
+                    let state = if channel_id.is_some() {
+                        crate::voice::VoiceState::Requesting
+                    } else {
+                        crate::voice::VoiceState::Idle
+                    };
+                    let _ = events.send(ClientEvent::Voice { state }).await;
                     continue;
                 }
                 if let Command::RunCommand { nonce, channel_id, guild_id, name, args } = &command {
@@ -1101,6 +1159,7 @@ async fn handle_command(
                 Err(error) => fail(nonce, error).await,
             }
         }
+        Command::JoinVoice { .. } => {}
         Command::FetchCommands { .. } | Command::RunCommand { .. } => {}
         Command::SearchGifs { nonce, query } => {
             let wanted = query.trim();

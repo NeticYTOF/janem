@@ -128,7 +128,7 @@ that is his call, but the file says so instead of implying it away.
 
 | feature | status |
 | --- | --- |
-| voice channels, join and leave | not started |
+| voice channels, join and leave | partial (the gateway is asked to join, the two dispatches that answer it are read, and the state is reported in words. the voice socket, the key exchange and audio are the next layer, and none of it is claimed yet) |
 | push to talk | not started |
 | noise suppression | not started |
 | watch a screen share | not started |

@@ -24,6 +24,7 @@ pub mod rest;
 pub mod search;
 pub mod state;
 pub mod store;
+pub mod voice;
 
 pub use auth::{LoginStep, TokenStore};
 pub use login_flow::{LoginEnding, LoginWindow, capture_session};
@@ -36,6 +37,7 @@ pub use rest::Rest;
 pub use search::{Query, search};
 pub use state::{Cache, CacheView, GuildSummary};
 pub use store::Store;
+pub use voice::{VoiceState, VoiceTicket};
 pub use ratelimit::{RateLimiter, Reservation};
 pub use model::{
     Attachment, Channel, CurrentUser, Embed, Emoji, Guild, Member, Message, Presence, Reaction,

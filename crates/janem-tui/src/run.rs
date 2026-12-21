@@ -964,6 +964,21 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 if let Some((path, content)) = split_attach(&text) {
                     return Action::SendAttachment { path, content };
                 }
+                // discord refuses a message over its limit, so the box stops short of
+                // the refusal and says how far over it is, keeping the words in the box
+                let counted = text.chars().count();
+                if counted > crate::app::MESSAGE_LIMIT {
+                    app.notice = Some(format!(
+                        "that is {counted} characters, discord takes {}",
+                        crate::app::MESSAGE_LIMIT
+                    ));
+                    // the words go back in the box and the box stays open: a refusal
+                    // that eats what was typed is worse than the refusal
+                    app.composer = text;
+                    app.composer_at = None;
+                    app.editing = true;
+                    return Action::None;
+                }
                 // the composer either sends a new message or saves an old one, and
                 // the line above the box says which
                 match app.edit_target.take() {
@@ -5602,6 +5617,28 @@ mod tests {
         app.thread_open = Some(("900000000000000001".into(), "thread".into()));
         assert_eq!(handle_key(&mut app, key(KeyCode::Esc)), Action::None);
         assert!(app.thread_open.is_none());
+    }
+
+    #[test]
+    fn a_message_over_the_limit_is_refused_before_it_is_sent() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.editing = true;
+        // one character over what discord takes
+        app.composer = "a".repeat(crate::app::MESSAGE_LIMIT + 1);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        let said = app.notice.clone().unwrap_or_default();
+        assert!(said.contains("2001"), "the count is not in the sentence: {said:?}");
+        assert!(said.contains("discord takes 2000"), "{said:?}");
+        // the words stay in the box, so nothing typed is lost to a refusal
+        assert_eq!(app.composer.chars().count(), crate::app::MESSAGE_LIMIT + 1);
+
+        // one character under it sends as usual
+        app.composer = "a".repeat(crate::app::MESSAGE_LIMIT);
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Action::Send(text) => assert_eq!(text.chars().count(), crate::app::MESSAGE_LIMIT),
+            other => panic!("expected a send, got {other:?}"),
+        }
     }
 
     #[test]

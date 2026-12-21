@@ -1262,6 +1262,28 @@ fn draw_composer(frame: &mut Frame, app: &App, area: Rect) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
+    // a message has a limit and discord refuses what is over it, so the count appears
+    // on the border before the send rather than in an error after it
+    let counted = app.composer.chars().count();
+    if counted > crate::app::MESSAGE_LIMIT - 200 {
+        let said = format!("{counted}/{}", crate::app::MESSAGE_LIMIT);
+        let wide = said.chars().count() as u16;
+        let style = if counted > crate::app::MESSAGE_LIMIT {
+            theme.bold(Token::Danger)
+        } else {
+            theme.dim(Token::Warn)
+        };
+        if area.width > wide + 2 {
+            let at = Rect {
+                x: area.x + area.width - wide - 1,
+                y: area.y,
+                width: wide,
+                height: 1,
+            };
+            frame.render_widget(Paragraph::new(Line::from(Span::styled(said, style))), at);
+        }
+    }
+
     // the line above the box says what enter will do, so nothing is a surprise
     let mut input = inner;
     if let Some(banner) = composer_banner(app) {

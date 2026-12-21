@@ -536,6 +536,10 @@ pub struct PostPreview {
     pub text: String,
 }
 
+/// how long a message can be. discord refuses more than this, so the box counts
+/// towards it and the send stops short of the refusal rather than finding out after
+pub const MESSAGE_LIMIT: usize = 2000;
+
 /// one row inside an overlay
 #[derive(Debug, Clone)]
 pub struct OverlayItem {

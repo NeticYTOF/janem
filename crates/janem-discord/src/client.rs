@@ -195,6 +195,20 @@ pub enum Command {
         /// where
         channel_id: ChannelId,
     },
+    /// the stickers this guild and discord's own packs offer
+    FetchStickers {
+        /// which guild, or none when no server is open
+        guild_id: Option<GuildId>,
+    },
+    /// send one sticker into a channel
+    SendSticker {
+        /// correlation id
+        nonce: String,
+        /// where it goes
+        channel_id: ChannelId,
+        /// which sticker
+        sticker_id: String,
+    },
     /// search the messages janem already has in a channel
     Search {
         /// correlation id
@@ -504,6 +518,11 @@ pub enum ClientEvent {
         channel_id: ChannelId,
         /// what came back
         commands: Vec<crate::model::AppCommand>,
+    },
+    /// stickers for the picker
+    Stickers {
+        /// what came back, the guild's own first
+        stickers: Vec<crate::model::Sticker>,
     },
     /// gifs for the picker
     Gifs {
@@ -1003,6 +1022,29 @@ async fn run_loop(
                         crate::voice::VoiceState::Idle
                     };
                     let _ = events.send(ClientEvent::Voice { state }).await;
+                    continue;
+                }
+                if let Command::FetchStickers { guild_id } = &command {
+                    // the guild's own stickers first, then the packs discord ships. a
+                    // pack list that fails still leaves the guild's own on offer
+                    let mut list = Vec::new();
+                    if let Some(guild) = guild_id
+                        && let Ok(mut own) = rest.guild_stickers(*guild).await
+                    {
+                        list.append(&mut own);
+                    }
+                    if let Ok(mut packs) = rest.sticker_packs().await {
+                        list.append(&mut packs);
+                    }
+                    let _ = events.send(ClientEvent::Stickers { stickers: list }).await;
+                    continue;
+                }
+                if let Command::SendSticker { nonce, channel_id, sticker_id } = &command {
+                    if let Err(error) = rest.send_sticker(*channel_id, sticker_id, nonce).await {
+                        let _ = events
+                            .send(ClientEvent::CommandFailed { nonce: nonce.clone(), error })
+                            .await;
+                    }
                     continue;
                 }
                 if let Command::ShareScreen { on } = &command {
@@ -1563,6 +1605,7 @@ async fn handle_command(
         Command::MutePerson { .. } | Command::PersonVolume { .. } => {}
         Command::Talking { .. } => {}
         Command::FetchCommands { .. } | Command::RunCommand { .. } => {}
+        Command::FetchStickers { .. } | Command::SendSticker { .. } => {}
         Command::SearchGifs { nonce, query } => {
             let wanted = query.trim();
             let result = if wanted.is_empty() {

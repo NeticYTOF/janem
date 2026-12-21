@@ -46,6 +46,10 @@ what janem does differently.
 - the leader window: `space` opens a short list of single letters, each running an
   action, with the letters living in a `[leader_chords]` table in the keymap file so a
   bad name is reported rather than silently dead. `enter` runs the row under the cursor.
+- sending a sticker: `G` opens the picker with the server's own stickers first and then
+  discord's packs, and `enter` sends the one under the cursor. the picker says it is
+  loading rather than opening blank, and an id is never shown on screen: the row carries
+  the line and the id is looked up from it.
 - an editable theme: settings lists every colour the interface uses with what it is set
   to now, and picking one opens the palette, sets it live, writes it into the theme file
   as a `[color]` line with the rest of the file left alone, and comes back to the list.
@@ -62,11 +66,9 @@ what janem does differently.
 
 ## next
 
-1. sending a sticker: png stickers are drawn today, and the picker that sends one is
-   not built.
-3. a dead-end pass over every screen: nothing that opens a list should end in a blank
+1. a dead-end pass over every screen: nothing that opens a list should end in a blank
    frame, and every error should say what to do next.
-4. message translation, which is blocked on a provider: there is nothing honest to ship
+2. message translation, which is blocked on a provider: there is nothing honest to ship
    until there is one, and a dead button is worse than an absent one.
 
 ## deliberately out of scope for now

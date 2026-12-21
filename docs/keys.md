@@ -117,6 +117,7 @@ post with no way to take it off.
 | `settings` | `,`, `ctrl+n` | settings, including this file's path |
 | `help` | `?` | this list, drawn from the file |
 | `leader` | `space` | open the leader window, a short list of single letters |
+| `stickers` | `G` | the sticker picker: this server's stickers, then discord's packs |
 | `push_to_talk` | `ctrl+t` | hold to talk in a call; one press toggles where the terminal cannot report a release |
 | `dismiss` | `esc` | close the overlay, then the thread, then the notice |
 | `quit` | `q` | quit |

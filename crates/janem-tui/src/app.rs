@@ -243,6 +243,8 @@ pub struct Snapshot {
     pub pins: Vec<(String, String)>,
     /// gifs for the picker, as (title, the url to send, how big it is)
     pub gifs: Vec<(String, String, String)>,
+    /// stickers for the picker, as (the line to show, the id to send)
+    pub stickers: Vec<(String, String)>,
     /// the slash commands this channel offers, as (name, description)
     pub commands: Vec<(String, String)>,
     /// the posts of the forum being read
@@ -503,6 +505,8 @@ pub enum OverlayKind {
     Keymap,
     /// gifs to send
     Gifs,
+    /// stickers to send
+    Stickers,
     /// the leader window: one key, then one letter
     Leader,
     /// every colour the interface uses, to change one
@@ -534,6 +538,7 @@ impl OverlayKind {
             Self::Search => "search",
             Self::Keymap => "keys",
             Self::Gifs => "gifs",
+            Self::Stickers => "stickers",
             Self::Leader => "leader",
             Self::Theme => "theme",
             Self::Colours => "pick a colour",
@@ -1558,6 +1563,10 @@ pub fn mock_snapshot() -> Snapshot {
                 tags: Vec::new(),
             },
         ],
+        stickers: vec![
+            ("wave (discord)".to_owned(), "1".to_owned()),
+            ("catjam (hack club)".to_owned(), "2".to_owned()),
+        ],
         gifs: vec![
             (
                 "a cat typing very fast".into(),
@@ -1707,6 +1716,17 @@ pub(crate) fn overlay_for(
             .gifs
             .iter()
             .map(|(title, url, dims)| item(title, Some(dims), Some(url)))
+            .collect(),
+        // a picker that has not been filled yet says so rather than opening blank
+        OverlayKind::Stickers if snapshot.stickers.is_empty() => {
+            vec![item("no stickers yet, they load in a moment", None, None)]
+        }
+        // the line is all a row needs: the id is looked up by it when one is picked,
+        // because a column of numbers is noise on a screen
+        OverlayKind::Stickers => snapshot
+            .stickers
+            .iter()
+            .map(|(line, _)| item(line, None, None))
             .collect(),
         // settings and the choice lists read the app, so they are built in
         // open_overlay

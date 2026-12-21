@@ -236,6 +236,26 @@ impl Live {
                             .collect();
                     }
                 }
+                janem_discord::ClientEvent::Stickers { stickers } => {
+                    app.snapshot.stickers = stickers
+                        .iter()
+                        .map(|sticker| (sticker.line(), sticker.id.clone()))
+                        .collect();
+                    // the picker fills in place, so nobody has to press the key twice
+                    if app
+                        .overlay
+                        .as_ref()
+                        .is_some_and(|overlay| overlay.kind == OverlayKind::Stickers)
+                    {
+                        app.open_overlay(OverlayKind::Stickers);
+                    }
+                    if app.snapshot.stickers.is_empty() {
+                        app.notice = Some(
+                            "no stickers came back: this server has none and no packs loaded"
+                                .to_owned(),
+                        );
+                    }
+                }
                 janem_discord::ClientEvent::Gifs { gifs, .. } => {
                     app.snapshot.gifs = gifs
                         .iter()
@@ -437,6 +457,16 @@ pub enum Action {
     },
     /// narrow a forum's post list to one tag, or clear the filter
     ForumFilter,
+    /// the stickers this server and discord's packs offer
+    FetchStickers {
+        /// which server, when one is open
+        guild: Option<String>,
+    },
+    /// send one sticker into the channel being read
+    SendSticker {
+        /// which sticker
+        sticker: String,
+    },
     /// ask for a forum's posts
     FetchForumPosts {
         /// which forum
@@ -683,6 +713,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                     OverlayKind::Colours => pick_colour(app, picked.as_ref()),
                     OverlayKind::Prompt => pick_prompt(app, &typed),
                     OverlayKind::Gifs => gif_enter(app, picked.as_ref(), &typed),
+                    OverlayKind::Stickers => pick_sticker(app, picked.as_ref()),
                     _ => Action::None,
                 };
             }
@@ -931,6 +962,10 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
         Binding::Search => {
             app.open_overlay(OverlayKind::Search);
             Action::None
+        }
+        Binding::Stickers => {
+            app.open_overlay(OverlayKind::Stickers);
+            Action::FetchStickers { guild: app.selected_guild().map(|row| row.id.clone()) }
         }
         Binding::Gifs => {
             // the picker opens on what is trending, so it is never an empty box
@@ -1263,6 +1298,28 @@ fn pick_choice(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Actio
     match app.apply_choice(&item.label) {
         Some(status) => Action::SetPresence { status, activity: app.settings.activity.clone() },
         None => Action::None,
+    }
+}
+
+/// what enter does in the sticker picker: sends the one under the cursor
+fn pick_sticker(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
+    let Some(item) = picked else {
+        return Action::None;
+    };
+    // the row shows the sticker's line, and the id is looked up by it, so nothing on
+    // screen is a column of numbers
+    let found = app
+        .snapshot
+        .stickers
+        .iter()
+        .find(|(line, _)| line == &item.label)
+        .map(|(_, id)| id.clone());
+    match found {
+        Some(id) => Action::SendSticker { sticker: id },
+        None => {
+            app.notice = Some("that sticker is not loaded, press G again".to_owned());
+            Action::None
+        }
     }
 }
 
@@ -2871,6 +2928,47 @@ mod tests {
             preview: preview.to_owned(),
             message_id: message_id.to_owned(),
         }
+    }
+
+    #[test]
+    fn the_sticker_picker_opens_and_sends_the_one_under_the_cursor() {
+        let mut app = main_app();
+        app.snapshot.stickers.clear();
+        // before anything has loaded it says so rather than opening a blank box
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Char('G'))),
+            Action::FetchStickers { guild: app.selected_guild().map(|row| row.id.clone()) }
+        );
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::Stickers));
+        assert!(
+            app.overlay
+                .as_ref()
+                .and_then(|overlay| overlay.items.first())
+                .map(|item| item.label.contains("load in a moment"))
+                .unwrap_or(false),
+            "the empty picker says it is loading"
+        );
+        // picking that row says it is not a sticker yet, rather than sending nothing
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("not loaded"),
+            "the placeholder row is not a sticker: {:?}",
+            app.notice
+        );
+
+        app.snapshot.stickers = vec![
+            ("wave (discord)".to_owned(), "11".to_owned()),
+            ("cat (hack club)".to_owned(), "12".to_owned()),
+        ];
+        app.open_overlay(OverlayKind::Stickers);
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = 1;
+        }
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::SendSticker { sticker: "12".to_owned() },
+            "the id travels with the row, not the name"
+        );
     }
 
     #[test]

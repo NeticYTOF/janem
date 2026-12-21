@@ -1030,7 +1030,8 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
         | OverlayKind::Leader => {
             (56, content_height.min(max_height))
         }
-        OverlayKind::Actions
+        OverlayKind::Stickers
+        | OverlayKind::Actions
         | OverlayKind::Reactions
         | OverlayKind::Profile
         | OverlayKind::Pins

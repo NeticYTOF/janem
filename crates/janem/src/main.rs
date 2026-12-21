@@ -768,6 +768,41 @@ fn run_tui(
                 let _ = runtime_handle.block_on(sender.send(command));
                 None
             }
+            Action::FetchStickers { guild } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet, so there are no stickers".to_owned());
+                };
+                let guild_id = guild
+                    .and_then(|id| id.parse::<u64>().ok())
+                    .map(janem_discord::GuildId);
+                match runtime_handle.block_on(sender.send(Command::FetchStickers { guild_id })) {
+                    Ok(()) => None,
+                    Err(err) => Some(format!("could not load stickers: {}", err.message())),
+                }
+            }
+            Action::SendSticker { sticker } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                let Some(channel_id) = app
+                    .reading_channel()
+                    .and_then(|id| id.parse::<u64>().ok())
+                    .map(janem_discord::ChannelId)
+                else {
+                    return Some("pick a channel first".to_owned());
+                };
+                let command = Command::SendSticker {
+                    nonce: nonce(),
+                    channel_id,
+                    sticker_id: sticker,
+                };
+                match runtime_handle.block_on(sender.send(command)) {
+                    Ok(()) => None,
+                    Err(err) => Some(format!("could not send the sticker: {}", err.message())),
+                }
+            }
             Action::SearchGifs { query } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {
@@ -1048,6 +1083,7 @@ fn overlay_kind(kind: &str) -> janem_tui::OverlayKind {
     "choice" => janem_tui::OverlayKind::Choice,
     "prompt" => janem_tui::OverlayKind::Prompt,
     "gifs" => janem_tui::OverlayKind::Gifs,
+    "stickers" => janem_tui::OverlayKind::Stickers,
         "confirm" => janem_tui::OverlayKind::Confirm,
         _ => janem_tui::OverlayKind::Palette,
     }

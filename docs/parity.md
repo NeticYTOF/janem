@@ -119,6 +119,7 @@ that is his call, but the file says so instead of implying it away.
 | resize panes | done for the channel list (drag its edge). the server rail and the member list keep the widths the layout gives them |
 | image protocols: kitty, sixel, iterm2 | partial - detected from the environment, drawing still goes through half blocks |
 | embeds | done (author, title, description and fields under the message, behind a bar, capped at eight lines so a link preview cannot take the screen) |
+| sending a sticker | done (G opens the picker with the server's own stickers first and then discord's packs, enter sends the one under the cursor, and a sticker from a pack the account has no nitro for comes back as discord's own error in the status line rather than a silent nothing. not sent in a real channel yet) |
 | stickers | done for png and animated png stickers (the picture is fetched from discord's sticker route and drawn as half blocks like any image, and the name still shows under it). a lottie sticker has no still picture, so it keeps its name line and says nothing else |
 | polls | done (the question and each numbered answer with its vote count, a note when one of them is your own vote, and a number key votes for that answer; the composer is never swallowed by it) |
 | image fallback: half blocks, then a placeholder line | done - a broken or missing image never breaks the frame |

@@ -69,6 +69,10 @@ pub enum Route {
     GifSearch,
     /// trending gifs, the same way
     GifTrending,
+    /// the stickers one guild offers
+    GuildStickers,
+    /// the sticker packs discord ships
+    StickerPacks,
 }
 
 impl Route {
@@ -99,6 +103,8 @@ impl Route {
             Self::Interaction => "POST /interactions",
             Self::GifSearch => "GET /tenor/search",
             Self::GifTrending => "GET /tenor/trending",
+            Self::GuildStickers => "GET /guilds/{guild}/stickers",
+            Self::StickerPacks => "GET /sticker-packs",
         }
     }
 }
@@ -436,6 +442,69 @@ impl Rest {
             .request(Method::Get, Route::GifSearch, &path, None, None, None)
             .await?;
         Ok(crate::gifs::parse_results(&body))
+    }
+
+    /// the stickers one guild offers
+    ///
+    /// guild stickers are the ones an ordinary account can send; discord's own packs
+    /// need nitro, and are fetched separately so the picker can say which is which
+    pub async fn guild_stickers(
+        &self,
+        guild: GuildId,
+    ) -> Result<Vec<crate::model::Sticker>, Error> {
+        let path = format!("/guilds/{guild}/stickers");
+        let list: Vec<crate::model::Sticker> = self
+            .request(Method::Get, Route::GuildStickers, &path, Some(guild.0), None, None)
+            .await?;
+        Ok(list)
+    }
+
+    /// every sticker pack discord ships, flattened, each sticker knowing its pack
+    pub async fn sticker_packs(&self) -> Result<Vec<crate::model::Sticker>, Error> {
+        let body: Value = self
+            .request(Method::Get, Route::StickerPacks, "/sticker-packs", None, None, None)
+            .await?;
+        let packs = body
+            .get("sticker_packs")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let mut out = Vec::new();
+        for pack in packs {
+            let name = pack
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let stickers = pack
+                .get("stickers")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            for sticker in stickers {
+                if let Ok(mut sticker) = serde_json::from_value::<crate::model::Sticker>(sticker) {
+                    sticker.pack = Some(name.clone());
+                    out.push(sticker);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// send one sticker, which is a message with no text
+    pub async fn send_sticker(
+        &self,
+        channel: ChannelId,
+        sticker: &str,
+        nonce: &str,
+    ) -> Result<crate::model::Message, Error> {
+        let body = serde_json::json!({
+            "sticker_ids": [sticker],
+            "nonce": nonce
+        });
+        let path = format!("/channels/{channel}/messages");
+        self.request(Method::Post, Route::ChannelMessages, &path, Some(channel.0), Some(body), None)
+            .await
     }
 
     /// what is worth showing before anything is typed

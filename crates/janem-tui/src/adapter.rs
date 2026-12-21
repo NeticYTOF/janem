@@ -180,6 +180,7 @@ pub fn snapshot(
             channels,
             messages,
             pins: Vec::new(),
+        stickers: Vec::new(),
         gifs: Vec::new(),
         commands: Vec::new(),
         posts: Vec::new(),

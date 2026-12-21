@@ -90,6 +90,8 @@ pub enum Binding {
     /// hold to talk: open the microphone while held, or toggle it where the terminal
     /// cannot report a release
     PushToTalk,
+    /// the sticker picker
+    Stickers,
 }
 
 /// the keys the leader window starts with: one letter for the things a chat client is
@@ -110,7 +112,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 36] = [
+    pub const ALL: [Binding; 37] = [
         Binding::MoveDown,
         Binding::MoveUp,
         Binding::PaneNext,
@@ -146,6 +148,7 @@ impl Binding {
         Binding::Dismiss,
         Binding::Leader,
         Binding::PushToTalk,
+        Binding::Stickers,
         Binding::Quit,
     ];
 
@@ -188,6 +191,7 @@ impl Binding {
             Binding::Dismiss => "dismiss",
             Binding::Leader => "leader",
             Binding::PushToTalk => "push_to_talk",
+            Binding::Stickers => "stickers",
         }
     }
 
@@ -230,6 +234,7 @@ impl Binding {
             Binding::Dismiss => "back one step",
             Binding::Leader => "the leader window: one key, then one letter",
             Binding::PushToTalk => "hold to talk in a call",
+            Binding::Stickers => "send a sticker",
         }
     }
 
@@ -462,6 +467,8 @@ impl Keymap {
         set(Binding::Compose, &[plain(KeyCode::Char('i'))]);
         set(Binding::Search, &[plain(KeyCode::Char('/'))]);
         set(Binding::Gifs, &[plain(KeyCode::Char('g'))]);
+        // capital G, next to the gif picker and just as short
+        set(Binding::Stickers, &[plain(KeyCode::Char('G'))]);
         set(Binding::Voice, &[plain(KeyCode::Char('v'))]);
 set(Binding::VoiceMute, &[plain(KeyCode::Char('m'))]);
 set(Binding::VoiceLouder, &[plain(KeyCode::Char('+'))]);

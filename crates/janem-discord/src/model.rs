@@ -231,6 +231,46 @@ pub struct StickerItem {
     pub format_type: u8,
 }
 
+/// one sticker a person can send
+///
+/// the cdn url is built from the id and the format, so the picker has a name, a pack
+/// and a picture without another fetch
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Sticker {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(rename = "format_type", default)]
+    pub format_type: u8,
+    /// the pack it belongs to, filled in when the list is flattened
+    #[serde(skip)]
+    pub pack: Option<String>,
+}
+
+impl Sticker {
+    /// what a picker shows: the name, and the pack it came from
+    pub fn line(&self) -> String {
+        match &self.pack {
+            Some(pack) => format!("{} ({pack})", self.name),
+            None => self.name.clone(),
+        }
+    }
+
+    /// the picture, from the cdn, in the format discord keeps it in
+    pub fn url(&self) -> String {
+        let format = match self.format_type {
+            2 => "apng",
+            3 => "gif",
+            4 => "webp",
+            _ => "png",
+        };
+        format!("https://media.discordapp.net/stickers/{}.{format}", self.id)
+    }
+}
+
 /// a poll on a message
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Poll {
@@ -573,6 +613,27 @@ pub struct CurrentUser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sticker_knows_its_line_and_its_picture() {
+        let sticker: Sticker = serde_json::from_value(serde_json::json!({
+            "id": "749054660769218631",
+            "name": "Wave",
+            "description": "hello",
+            "format_type": 1
+        }))
+        .expect("a sticker reads");
+        assert_eq!(sticker.line(), "Wave", "no pack means just the name");
+        assert_eq!(
+            sticker.url(),
+            "https://media.discordapp.net/stickers/749054660769218631.png"
+        );
+        let mut packed = sticker.clone();
+        packed.pack = Some("discord".to_owned());
+        packed.format_type = 3;
+        assert_eq!(packed.line(), "Wave (discord)");
+        assert!(packed.url().ends_with(".gif"), "the format decides the file");
+    }
 
     #[test]
     fn a_forum_offers_its_tags_and_a_post_carries_theirs() {

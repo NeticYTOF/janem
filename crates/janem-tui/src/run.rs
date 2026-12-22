@@ -484,6 +484,10 @@ impl Live {
                     }
                     self.dirty = true;
                 }
+                janem_discord::ClientEvent::UserSettings { folders } => {
+                    app.folders = folder_rows(&folders);
+                    self.dirty = true;
+                }
                 janem_discord::ClientEvent::AttachmentFailed { message_id, reason } => {
                     app.notice = Some(format!("could not fetch that file: {reason}"));
                     download_failed(app, &message_id.to_string(), &reason);
@@ -2879,6 +2883,22 @@ fn edit_thread(app: &mut App) -> Action {
     }
     app.open_overlay(OverlayKind::ThreadEdit);
     Action::None
+}
+
+/// the rail's folders as rows
+///
+/// the app keeps its own shape for these so the rail does not have to know about the
+/// discord crate's types, and the order is kept because the order is the rail
+fn folder_rows(folders: &[janem_discord::GuildFolder]) -> Vec<crate::app::FolderRow> {
+    folders
+        .iter()
+        .map(|folder| crate::app::FolderRow {
+            id: folder.id.map(|id| id.to_string()),
+            name: folder.name.clone(),
+            color: folder.color,
+            guilds: folder.guild_ids.clone(),
+        })
+        .collect()
 }
 
 /// a fetch that failed: the row that was waiting on it stops waiting, so nothing sits
@@ -5463,6 +5483,30 @@ mod tests {
             "{:?}",
             app.notice
         );
+    }
+
+    #[test]
+    fn the_rail_folders_keep_their_order_and_their_servers() {
+        let folders = vec![
+            janem_discord::GuildFolder {
+                id: Some(7),
+                name: Some("work".to_owned()),
+                color: Some(3_447_003),
+                guild_ids: vec!["10".to_owned(), "11".to_owned()],
+            },
+            janem_discord::GuildFolder::single("12"),
+        ];
+        let rows = folder_rows(&folders);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].id.as_deref(), Some("7"));
+        assert_eq!(rows[0].name.as_deref(), Some("work"));
+        assert_eq!(rows[0].color, Some(3_447_003));
+        assert_eq!(rows[0].guilds, vec!["10".to_owned(), "11".to_owned()]);
+        // a server on its own is a row with no id and one server in it, which is how the
+        // rail tells it from a folder somebody made
+        assert_eq!(rows[1].id, None);
+        assert_eq!(rows[1].name, None);
+        assert_eq!(rows[1].guilds, vec!["12".to_owned()]);
     }
 
     #[test]

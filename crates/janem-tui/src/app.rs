@@ -70,6 +70,19 @@ pub struct GuildRow {
     pub mentions: u32,
 }
 
+/// one row of the server rail: a folder, or a server standing on its own
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FolderRow {
+    /// the folder's own number, or nothing for a server on its own
+    pub id: Option<String>,
+    /// what it is called, when it is called anything
+    pub name: Option<String>,
+    /// the colour it is drawn in, as 0xRRGGBB
+    pub color: Option<u32>,
+    /// the servers in it, in the order they are drawn
+    pub guilds: Vec<String>,
+}
+
 /// one person sitting in a voice channel: who they are, and whether they are muted or
 /// deafened on their own end, which is what the row has to show
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1613,6 +1626,10 @@ pub struct App {
     pub downloads: Vec<DownloadRow>,
     /// the picture the viewer is drawing, by the path it is cached at
     pub viewing: Option<String>,
+    /// the rail's folders, in order, when the account has any: this is the rail's order
+    /// as well as its grouping, and it is kept here rather than on the snapshot because
+    /// the snapshot is rebuilt from the cache every frame and the cache has no folders
+    pub folders: Vec<FolderRow>,
     /// when a message last went out of each channel, so a slow mode can be respected
     /// here rather than learned from a refusal
     pub last_sent: std::collections::HashMap<String, std::time::Instant>,
@@ -1780,6 +1797,7 @@ impl App {
             saving: None,
             downloads: Vec::new(),
             viewing: None,
+            folders: Vec::new(),
             last_sent: std::collections::HashMap::new(),
             retry_at: std::collections::HashMap::new(),
             voice_overlay_path: None,

@@ -40,8 +40,8 @@ pub use store::Store;
 pub use voice::{VoiceState, VoiceTicket};
 pub use ratelimit::{RateLimiter, Reservation};
 pub use model::{
-    AppCommand, Attachment, Channel, CommandOption, CurrentUser, Embed, Emoji, Guild, Member,
-    Message, Presence, Reaction, ReadState, Role, User,
+    AppCommand, Attachment, Channel, CommandOption, CurrentUser, Embed, Emoji, Guild, GuildFolder,
+    Member, Message, Presence, Reaction, ReadState, Role, User, UserSettings,
 };
 pub use ids::{
     ApplicationId, AttachmentId, ChannelId, EmojiId, GuildId, MessageId, RoleId, UserId, WebhookId,

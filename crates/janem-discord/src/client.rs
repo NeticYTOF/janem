@@ -469,6 +469,11 @@ pub enum ClientEvent {
         /// which one
         guild_id: GuildId,
     },
+    /// the account's rail folders, read once the socket is up
+    UserSettings {
+        /// the folders in the order the rail draws them
+        folders: Vec<crate::model::GuildFolder>,
+    },
     /// a thread was created, and here it is
     Threads {
         /// the command's correlation id
@@ -1093,10 +1098,28 @@ async fn run_loop(
                         {
                             let _ = store.append(&message);
                         }
+                        let ready = name == "READY";
                         if let Some(event) = apply_dispatch(&cache, &name, &body)
                             && events.send(event).await.is_err()
                         {
                             return;
+                        }
+                        // the rail's folders live in the account's settings, not in the
+                        // ready payload, so they are asked for once the socket is up and
+                        // a failure here is logged rather than killing the session
+                        if ready {
+                            match rest.user_settings().await {
+                                Ok(settings) => {
+                                    if let Some(folders) = settings.guild_folders {
+                                        let _ = events
+                                            .send(ClientEvent::UserSettings { folders })
+                                            .await;
+                                    }
+                                }
+                                Err(error) => {
+                                    tracing::warn!(%error, "could not read the rail folders");
+                                }
+                            }
                         }
                     }
                 }

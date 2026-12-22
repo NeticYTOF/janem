@@ -495,7 +495,7 @@ fn settings_items(app: &App) -> Vec<OverlayItem> {
         ),
         line("servers", app.snapshot.guilds.len().to_string()),
         line("channels here", app.snapshot.channels.iter().filter(|row| !row.is_category).count().to_string()),
-        line("images", format!("{:?}", crate::media::detect()).to_lowercase()),
+        line("images", crate::media::pictures_line(crate::media::detect())),
     ];
     // the two that can be changed right here, with the value they have now
     items.push(OverlayItem {

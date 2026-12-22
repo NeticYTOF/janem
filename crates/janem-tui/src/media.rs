@@ -1,13 +1,16 @@
 //! Images in the terminal, and the fallback when there is none.
 //!
-//! Three real protocols and one that always works:
-//!
-//! - kitty, sixel and iterm2 are detected from the environment and, when the
-//!   terminal supports them, the image is handed to the terminal itself.
-//! - otherwise the image is drawn as half blocks: two pixels per cell, one colour
-//!   each, which works in every terminal that has truecolor.
-//! - and if the file cannot be read or decoded, the caller draws a placeholder
-//!   line instead. A broken image never breaks the frame.
+//! - every picture is drawn as half blocks: two pixels per cell, one colour each,
+//!   which works in every terminal that has truecolor. this is the drawing path.
+//! - kitty, sixel and iterm2 are detected from the environment, and that detection
+//!   is honest about being only that: it names what the terminal is so the settings
+//!   line can say it, and nothing is handed to the terminal yet. an inline image has
+//!   to be placed at a cell whose position the app knows, and the message list
+//!   scrolls inside ratatui's paragraph widget, so where a picture lands is not a
+//!   number janem has. kitty's unicode placeholders or a message list drawn line by
+//!   line would be what it takes, and neither has been done.
+//! - if the file cannot be read or decoded, the caller draws a placeholder line
+//!   instead. A broken image never breaks the frame.
 //!
 //! Nothing here blocks: decoding happens once per file and the result is cached as
 //! rows ready to draw.
@@ -28,6 +31,35 @@ pub enum Protocol {
     Iterm2,
     /// half blocks, the one that always works
     HalfBlocks,
+}
+
+impl Protocol {
+    /// what to call it in a sentence
+    pub const fn label(self) -> &'static str {
+        match self {
+            Protocol::Kitty => "kitty",
+            Protocol::Sixel => "sixel",
+            Protocol::Iterm2 => "iterm2",
+            Protocol::HalfBlocks => "a terminal without pictures",
+        }
+    }
+}
+
+/// what the settings screen says about pictures
+///
+/// the terminal is named, because it is the thing a person checks when a picture is
+/// not what they expected, and what is drawn is named too: every picture is half
+/// blocks in every terminal today, and a line that named only the protocol would
+/// promise more than the screen does
+pub fn pictures_line(protocol: Protocol) -> String {
+    match protocol {
+        Protocol::HalfBlocks => "half blocks, two pixels a cell".to_owned(),
+        other => format!(
+            "half blocks, two pixels a cell - this terminal looks like {} and janem does not draw {} pictures yet",
+            other.label(),
+            other.label()
+        ),
+    }
 }
 
 /// work out what this terminal supports from the environment, which is the only
@@ -263,6 +295,20 @@ mod tests {
         assert_eq!(top, Color::Rgb(255, 0, 0));
         let (top, _) = rendered.rows[0][3];
         assert_eq!(top, Color::Rgb(0, 0, 255));
+    }
+
+    #[test]
+    fn the_settings_line_says_what_is_drawn_not_only_what_the_terminal_is() {
+        assert_eq!(
+            super::pictures_line(super::Protocol::HalfBlocks),
+            "half blocks, two pixels a cell"
+        );
+        let kitty = super::pictures_line(super::Protocol::Kitty);
+        assert!(kitty.contains("half blocks"), "{kitty}");
+        assert!(kitty.contains("looks like kitty"), "{kitty}");
+        assert!(kitty.contains("does not draw kitty pictures yet"), "{kitty}");
+        // a terminal that looks like nothing in particular is not named at all
+        assert!(!super::pictures_line(super::Protocol::HalfBlocks).contains("looks like"));
     }
 
     #[test]

@@ -488,7 +488,19 @@ async fn handshake(
     // caller so the interface can reach the same map while the call is up.
 
     let (control, control_rx) = tokio::sync::mpsc::unbounded_channel();
-    tokio::spawn(control_loop(write, read, interval, control_rx, dave.clone(), callers.clone()));
+    // the task that owns the socket from here reports back when the socket ends by
+    // itself: a call whose socket closed still saying "connected" on screen is the
+    // worst kind of quiet, and it is what a gateway reconnect under a live call leaves
+    // behind
+    let closing = signals.clone();
+    let who_is_here = callers.clone();
+    tokio::spawn(async move {
+        if let Some(reason) =
+            control_loop(write, read, interval, control_rx, dave.clone(), who_is_here).await
+        {
+            let _ = closing.send(VoiceState::Closed(reason)).await;
+        }
+    });
 
     // the socket, the address and the key stay with the caller now. this is the
     // handle a sender needs, and dropping it would mean opening the whole handshake
@@ -636,7 +648,8 @@ async fn control_loop<W, R>(
     mut control: tokio::sync::mpsc::UnboundedReceiver<Value>,
     dave: Option<DaveSlot>,
     callers: CallersHandle,
-) where
+) -> Option<String>
+where
     W: futures_util::Sink<tokio_tungstenite::tungstenite::Message> + Unpin,
     R: futures_util::Stream<
             Item = Result<tokio_tungstenite::tungstenite::Message, tokio_tungstenite::tungstenite::Error>,
@@ -654,15 +667,17 @@ async fn control_loop<W, R>(
     loop {
         tokio::select! {
             wanted = control.recv() => {
-                let Some(message) = wanted else { return };
+                // the handle going away is the call being left on purpose, which is not
+                // something to report as a failure
+                let Some(message) = wanted else { return None };
                 if write.send(Message::Text(message.to_string().into())).await.is_err() {
-                    return;
+                    return Some("the voice socket went quiet".to_owned());
                 }
             }
             _ = beat.tick() => {
                 nonce += 1;
                 if write.send(Message::Text(heartbeat(nonce).to_string().into())).await.is_err() {
-                    return;
+                    return Some("the voice socket went quiet".to_owned());
                 }
             }
             frame = read.next() => {
@@ -673,11 +688,13 @@ async fn control_loop<W, R>(
                         if let Some(reply) = handle_frame(text.as_str(), &dave, &callers).await
                             && write.send(Message::Text(reply.to_string().into())).await.is_err()
                         {
-                            return;
+                            return Some("the voice socket went quiet".to_owned());
                         }
                     }
-                    Some(Ok(Message::Close(_))) | None => return,
-                    Some(Err(_)) => return,
+                    Some(Ok(Message::Close(_))) | None => {
+                        return Some("the voice socket closed".to_owned());
+                    }
+                    Some(Err(_)) => return Some("the voice socket failed".to_owned()),
                     _ => {}
                 }
             }
@@ -996,6 +1013,35 @@ pub fn voice_state_video(guild_id: &str, channel_id: &str, video: bool) -> Value
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn a_voice_socket_that_closes_says_so() {
+        use futures_util::stream;
+        let callers: CallersHandle = std::sync::Arc::new(std::sync::Mutex::new(Callers::new()));
+        let (_keep, control) = tokio::sync::mpsc::unbounded_channel();
+        let read = stream::iter(vec![Ok::<_, tokio_tungstenite::tungstenite::Error>(
+            tokio_tungstenite::tungstenite::Message::Close(None),
+        )]);
+        let write = futures_util::sink::drain::<tokio_tungstenite::tungstenite::Message>();
+        let reason = control_loop(write, read, 1000, control, None, callers).await;
+        assert_eq!(reason.as_deref(), Some("the voice socket closed"));
+    }
+
+    #[tokio::test]
+    async fn leaving_on_purpose_is_not_a_failure() {
+        use futures_util::stream;
+        let callers: CallersHandle = std::sync::Arc::new(std::sync::Mutex::new(Callers::new()));
+        // the handle is dropped, which is what leaving does, and the socket is still
+        // open: nothing should be reported as a failure
+        let (gone, control) = tokio::sync::mpsc::unbounded_channel::<serde_json::Value>();
+        drop(gone);
+        let read = stream::pending::<Result<
+            tokio_tungstenite::tungstenite::Message,
+            tokio_tungstenite::tungstenite::Error,
+        >>();
+        let write = futures_util::sink::drain::<tokio_tungstenite::tungstenite::Message>();
+        assert_eq!(control_loop(write, read, 1000, control, None, callers).await, None);
+    }
+
     #[test]
     fn a_join_the_gateway_never_answers_is_given_up_on() {
         assert_eq!(super::JOIN_TIMEOUT.as_secs(), 15);

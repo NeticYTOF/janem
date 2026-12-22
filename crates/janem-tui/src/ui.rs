@@ -134,8 +134,12 @@ fn main(buf: &mut Buffer, app: &App, area: Rect) {
 
     // the rail is two letters a server until the keys are in it, or until there is so
     // much room that the names cost nothing. it slides between the two
-    let named = main.width >= 124 || (app.focus == Pane::Guilds && main.width >= 80);
-    let rail = app.motion.to("rail", if named { 20.0 } else { 7.0 }, 180.0).round() as u16;
+    // a fitted name with an ellipsis beats two letters at every size janem promises to
+    // work at: "hack cl…" reads as a deliberate cut, "hc" reads as a broken row
+    let named = main.width >= 80;
+    // the rail is one width: a name fitted with an ellipsis is the thing being looked
+    // at, so it does not shrink to two letters and it does not slide between sizes
+    let rail = if named { 12u16 } else { 7 };
     // both lists keep the width they were dragged to, within reason
     let channels = app.channel_width.get().clamp(12, 40).min(main.width / 2);
     // on a narrow screen the people are not worth a column of the conversation until
@@ -603,15 +607,19 @@ mod tests {
         // unread channels in a server is noise
         app.snapshot.guilds[0].unread = 0;
         app.snapshot.guilds[1].unread = 4;
-        let row = row_with(&rail(&app), "hack club");
+        // the name is fitted to the rail, so the row is found by its first word
+        let row = row_with(&rail(&app), "hack");
         assert!(!row.is_empty() && !row.contains('4'), "a server row grew a number: {row:?}");
 
-        // and with the keys elsewhere the names fold down to two letters, which still
-        // carry the counts
+        // and with the keys elsewhere the names stay names, fitted with an ellipsis:
+        // "hc" is not a server anybody recognises, and the count keeps its place
         app.focus = Pane::Channels;
         app.snapshot.guilds[0].unread = 2;
-        assert_eq!(row_with(&rail(&app), "dm"), "dm 2");
-        assert_eq!(row_with(&rail(&app), "hc"), "hc 2");
+        assert_eq!(row_with(&rail(&app), "dms"), "dms 2");
+        assert!(
+            row_with(&rail(&app), "hack").starts_with("hack"),
+            "a server name is fitted, not cut to two letters"
+        );
     }
 
     #[test]

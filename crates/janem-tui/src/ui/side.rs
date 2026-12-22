@@ -77,7 +77,7 @@ pub(super) fn guilds(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
     let focused = app.focus == Pane::Guilds;
     let plane = plane(app, Pane::Guilds, Token::Bg);
     paint::fill(buf, area, plane);
-    let named = area.width >= 14;
+    let named = area.width >= 6;
     if named {
         title(buf, app, Pane::Guilds, area, look, "servers");
     }

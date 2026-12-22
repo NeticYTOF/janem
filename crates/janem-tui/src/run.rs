@@ -5593,6 +5593,28 @@ mod tests {
     }
 
     #[test]
+    fn a_thread_event_asks_for_the_list_once_and_then_waits_out_the_cooldown() {
+        let (_sender, events) = tokio::sync::mpsc::channel(4);
+        let mut live =
+            Live::new(janem_discord::CacheView::new(janem_discord::Cache::new()), events);
+        // nothing has happened, so there is nothing to ask for
+        assert!(!live.take_threads_refresh());
+        // a thread made or archived marks the list stale, and the first ask goes out
+        live.threads_dirty = true;
+        assert!(live.take_threads_refresh());
+        // a second one inside the cooldown waits: a busy server's churn is one request,
+        // not a stream of them
+        live.threads_dirty = true;
+        assert!(!live.take_threads_refresh());
+        // and once the cooldown has passed, the wait is over
+        live.threads_asked_at =
+            Some(std::time::Instant::now() - std::time::Duration::from_secs(31));
+        assert!(live.take_threads_refresh());
+        // and the flag is cleared by the ask, so nothing is asked for twice
+        assert!(!live.take_threads_refresh());
+    }
+
+    #[test]
     fn clicking_the_header_count_opens_the_list_narrowed_to_that_channel() {
         let mut app = main_app();
         app.guild_index = 1;

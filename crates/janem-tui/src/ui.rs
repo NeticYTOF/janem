@@ -870,7 +870,7 @@ fn composer_banner(app: &App) -> Option<String> {
         ));
     }
     if app.edit_target.is_some() {
-        return Some("editing this message - enter saves it, esc leaves it alone".to_owned());
+        return Some("editing this message - enter saves, esc cancels".to_owned());
     }
     // held files are the one thing on screen that will go out on the next enter, so
     // they are named with the key that drops them as well as the one that sends them.
@@ -889,10 +889,12 @@ fn composer_banner(app: &App) -> Option<String> {
         let weighed = janem_discord::size_words(size);
         return Some(if app.pending_files.len() == 1 {
             let name = crate::app::name_of(&app.pending_files[0]);
-            format!("{name}, {weighed} - enter sends it, esc drops it")
+            // a long name gives way rather than pushing the keys off the line, and it
+            // gives way in the middle so the extension is still on screen
+            format!("{} {weighed} - enter sends, esc drops", fit_tail(&name, 24))
         } else {
             format!(
-                "{} files, {weighed} - enter sends them, esc drops them",
+                "{} files, {weighed} - enter sends, esc drops",
                 app.pending_files.len()
             )
         });
@@ -956,16 +958,16 @@ fn composer_banner(app: &App) -> Option<String> {
         } else {
             format!("tags: {}", chosen.join(", "))
         };
-        return Some(format!("posting in {name} - {tagged}"));
+        return Some(format!("posting in {} - {}", fit(&name, 14), fit(&tagged, 26)));
     }
     if let Some((_, author)) = &app.reply_to {
-        return Some(format!("replying to {author} - enter sends, esc cancels"));
+        return Some(format!("replying to {} - enter sends, esc cancels", fit(author, 16)));
     }
     // a thread is a channel of its own with the parent's messages out of sight, so the
     // line says which one a message would answer in
     app.thread_open
         .as_ref()
-        .map(|(_, name)| format!("into {name} - enter sends here, esc leaves the thread"))
+        .map(|(_, name)| format!("into {} - enter sends here, esc leaves", fit(name, 18)))
 }
 
 fn draw_messages(frame: &mut Frame, app: &App, area: Rect) {
@@ -1528,7 +1530,10 @@ fn draw_composer(frame: &mut Frame, app: &App, area: Rect) {
     let mut input = inner;
     if let Some(banner) = composer_banner(app) {
         let split = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).split(inner);
-        frame.render_widget(Paragraph::new(banner).style(theme.style(Token::Info)), split[0]);
+        // the box is narrow at some widths and a banner is one line, so a sentence too
+        // long for it ends in an ellipsis instead of being cut through a word
+        let said = fit(&banner, inner.width as usize);
+        frame.render_widget(Paragraph::new(said).style(theme.style(Token::Info)), split[0]);
         input = split[1];
     }
 
@@ -2149,6 +2154,25 @@ fn empty_line(kind: OverlayKind) -> String {
 }
 
 /// cut a string to a width in cells, adding an ellipsis when it had to cut
+/// a name cut short but for its extension, because that is the part of a file name that
+/// says what kind of file will go up
+fn fit_tail(text: &str, room: usize) -> String {
+    if text.chars().count() <= room || room < 4 {
+        return fit(text, room);
+    }
+    // a dot in the first character is a hidden file, not an extension
+    let extension: String = match text.rfind('.') {
+        Some(at) if at > 0 => text[at..].to_owned(),
+        _ => String::new(),
+    };
+    let kept = extension.chars().count();
+    if kept > room - 2 {
+        return fit(text, room);
+    }
+    let head: String = text.chars().take(room - kept - 1).collect();
+    format!("{head}\u{2026}{extension}")
+}
+
 pub fn fit(text: &str, width: usize) -> String {
     if width == 0 {
         return String::new();
@@ -3008,6 +3032,42 @@ mod tests {
     }
 
     #[test]
+    fn every_banner_fits_the_box_at_the_widths_people_use() {
+        let mut app = main_app();
+        app.focus = crate::app::Pane::Messages;
+        app.snapshot.me = "aarav".into();
+        let (id, body) = app.last_mine().expect("the mock has a message from aarav");
+        app.start_edit(id, body);
+        // 120 columns is the narrow one: the member list takes a fifth of the window
+        // and leaves the box 56 wide, which is where the editing line used to lose its
+        // last word
+        for (width, height) in [(100u16, 30u16), (120, 30), (140, 40)] {
+            let frame = crate::dump_frame(&app, width, height);
+            assert!(
+                frame.contains("editing this message - enter saves, esc cancels"),
+                "the banner is cut at {width} columns:\n{frame}"
+            );
+        }
+
+        // a name too long for the line gives way, and the keys stay whole
+        let mut app = main_app();
+        app.focus = crate::app::Pane::Messages;
+        app.reply_to = Some(("42".into(), "someone with a very long name".into()));
+        let frame = crate::dump_frame(&app, 120, 30);
+        assert!(frame.contains("enter sends, esc cancels"), "{frame}");
+        assert!(!frame.contains("someone with a very long name"), "{frame}");
+
+        // and a held file keeps its extension when its name is cut
+        let mut app = main_app();
+        app.focus = crate::app::Pane::Messages;
+        app.pending_files =
+            vec!["C:\\shots\\a-really-long-file-name-for-a-screenshot.png".to_owned()];
+        let frame = crate::dump_frame(&app, 120, 30);
+        assert!(frame.contains("enter sends, esc drops"), "{frame}");
+        assert!(frame.contains("\u{2026}.png"), "the extension is gone:\n{frame}");
+    }
+
+    #[test]
     fn the_message_being_edited_carries_a_bar_beside_every_line_of_it() {
         let mut app = main_app();
         app.focus = crate::app::Pane::Messages;
@@ -3229,7 +3289,7 @@ mod tests {
         app.thread_open = Some(("900000000000000001".into(), "the fan".into()));
         let frame = crate::dump_frame(&app, 100, 30);
         assert!(
-            frame.contains("into the fan - enter sends here, esc leaves the thread"),
+            frame.contains("into the fan - enter sends here, esc leaves"),
             "{frame}"
         );
         // a reply inside the thread still says what it is answering, and the thread line
@@ -3294,5 +3354,20 @@ mod tests {
         assert_eq!(fit("general", 20), "general");
         assert_eq!(fit("general", 5), "gene\u{2026}");
         assert_eq!(fit("general", 0), "");
+    }
+
+    #[test]
+    fn a_long_file_name_keeps_its_extension_when_it_is_cut() {
+        assert_eq!(fit_tail("shot.png", 24), "shot.png");
+        let cut = fit_tail("a-really-long-file-name-for-a-screenshot.png", 24);
+        assert_eq!(cut.chars().count(), 24, "{cut}");
+        assert!(cut.ends_with(".png"), "{cut}");
+        assert!(cut.starts_with("a-really-long-file"), "{cut}");
+        // a dot at the front is a hidden file, not an extension to keep
+        let hidden = fit_tail(".gitignore-and-then-some-more", 12);
+        assert_eq!(hidden.chars().count(), 12, "{hidden}");
+        assert!(hidden.ends_with("\u{2026}"), "{hidden}");
+        // a name with no extension at all is cut the ordinary way
+        assert_eq!(fit_tail("averylongnamewithnodots", 10).chars().count(), 10);
     }
 }

@@ -3639,9 +3639,9 @@ mod tests {
         // the banner over the box names the file and both keys, because a file waiting
         // under a box that says nothing looks like it went already
         let frame = crate::dump_frame(&app, 100, 30);
-        assert!(frame.contains("shot.png,"), "{frame}");
-        assert!(frame.contains("enter sends it"), "{frame}");
-        assert!(frame.contains("esc drops it"), "{frame}");
+        assert!(frame.contains("shot.png"), "{frame}");
+        assert!(frame.contains("enter sends"), "{frame}");
+        assert!(frame.contains("esc drops"), "{frame}");
 
         // typing a line and pressing enter sends the file with the line
         for ch in "here it is".chars() {
@@ -3698,7 +3698,7 @@ mod tests {
         // columns rather than being cut off in the middle of a key
         let frame = crate::dump_frame(&app, 100, 30);
         assert!(frame.contains("2 files,"), "{frame}");
-        assert!(frame.contains("enter sends them, esc drops them"), "{frame}");
+        assert!(frame.contains("enter sends, esc drops"), "{frame}");
 
         // and one enter sends both
         match handle_key(&mut app, key(KeyCode::Enter)) {

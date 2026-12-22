@@ -394,11 +394,16 @@ the same way the line for what arrived since the last visit is drawn.
   nothing else moves
 - a banner line above the box when the composer is doing more than sending: editing
   a message, replying to one, or holding a picked file, each with what `enter` and
-  `esc` will do. a held file's banner is `<name> is picked - enter sends it, esc
-  drops it`, and the placeholder under it reads `a line to go with the file, or
-  enter to send it alone`. with more than one file the banner counts them
-  (`2 files picked - enter sends them, esc drops them`), because a list of names
-  would not fit one line beside the keys
+  `esc` will do: `editing this message - enter saves, esc cancels`, `replying to
+  <name> - enter sends, esc cancels`, `into <thread> - enter sends here, esc
+  leaves`, and for a held file `<name> <size> - enter sends, esc drops`, with the
+  placeholder under it reading `a line to go with the file, or enter to send it
+  alone`. with more than one file the banner counts them (`2 files - enter sends,
+  esc drops`), because a list of names would not fit one line beside the keys.
+  every banner is one line in a box that is 56 columns wide at 120 and 60 at 100,
+  so the part that varies gives way and never the keys: a long file name is cut
+  short but for its extension (`a-really-long-file-….png`), and a banner still too
+  long for the box ends in an ellipsis rather than through a word
 - the message being edited keeps a bar down the left of every line of it, in the
   accent colour, so the history says which one the box is changing rather than only
   the banner saying that something is. the bar takes the column the avatar sits in,

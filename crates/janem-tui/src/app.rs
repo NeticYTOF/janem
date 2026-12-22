@@ -946,6 +946,8 @@ pub enum OverlayKind {
     Downloads,
     /// what the client thinks it is doing, for when something looks wrong
     Debug,
+    /// one picture, drawn across the pane
+    Viewer,
 }
 
 impl OverlayKind {
@@ -978,6 +980,7 @@ impl OverlayKind {
             Self::ThreadEdit => "thread",
             Self::Downloads => "downloads",
             Self::Debug => "what janem thinks",
+            Self::Viewer => "picture",
         }
     }
 
@@ -1608,6 +1611,8 @@ pub struct App {
     pub saving: Option<(String, String)>,
     /// every file fetched this session, newest last, so a save can be followed to its end
     pub downloads: Vec<DownloadRow>,
+    /// the picture the viewer is drawing, by the path it is cached at
+    pub viewing: Option<String>,
     /// when a message last went out of each channel, so a slow mode can be respected
     /// here rather than learned from a refusal
     pub last_sent: std::collections::HashMap<String, std::time::Instant>,
@@ -1774,6 +1779,7 @@ impl App {
             notice_last: None,
             saving: None,
             downloads: Vec::new(),
+            viewing: None,
             last_sent: std::collections::HashMap::new(),
             retry_at: std::collections::HashMap::new(),
             voice_overlay_path: None,
@@ -4342,6 +4348,11 @@ pub(crate) fn overlay_for(
                     Some("client"),
                 ),
                 item(
+                    "view the picture",
+                    Some(&keys(Binding::ViewAttachment)),
+                    Some("picture"),
+                ),
+                item(
                     "every thread in this server",
                     Some(&keys(Binding::Threads)),
                     Some("thread"),
@@ -4416,6 +4427,8 @@ pub(crate) fn overlay_for(
         OverlayKind::Downloads => Vec::new(),
         // and the debug panel, which reads the whole app
         OverlayKind::Debug => Vec::new(),
+        // the viewer has no rows at all: it draws a picture where a list would go
+        OverlayKind::Viewer => Vec::new(),
         // the same table the composer completes from, so a glyph you can type is a
         // glyph you can react with
         OverlayKind::Reactions => {

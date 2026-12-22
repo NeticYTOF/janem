@@ -122,7 +122,12 @@ fn paint(buf: &mut Buffer, app: &App, area: Rect) {
         }
     }
     if let Some(overlay) = &app.overlay {
-        popup::draw(buf, app, overlay, area);
+        // the picture viewer is the one box that is not a list, so it draws itself
+        if overlay.kind == crate::app::OverlayKind::Viewer {
+            popup::draw_picture(buf, app, overlay, area);
+        } else {
+            popup::draw(buf, app, overlay, area);
+        }
     }
 }
 

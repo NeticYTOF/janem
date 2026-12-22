@@ -153,6 +153,14 @@ fn main() -> anyhow::Result<()> {
             // the one a person actually sees
             if kind == "prompt" {
                 app.edit_activity();
+            } else if kind == "viewer" {
+                // a dump has no message under a cursor and nothing fetched, so the frame
+                // is drawn on a picture the laptop writes beside the other captures
+                app.viewing = Some(r"C:\Users\aarav\.instinct\viewer-fixture.png".to_owned());
+                let mut overlay =
+                    janem_tui::app::Overlay::of(janem_tui::OverlayKind::Viewer, Vec::new());
+                overlay.title = Some("viewer-fixture.png".to_owned());
+                app.overlay = Some(overlay);
             } else if kind == "downloads" {
                 // a dump has fetched nothing, so the frame is drawn with one row in each
                 // of the three states a row can be in
@@ -1415,6 +1423,7 @@ fn overlay_kind(kind: &str) -> janem_tui::OverlayKind {
     "thread-edit" => janem_tui::OverlayKind::ThreadEdit,
     "downloads" => janem_tui::OverlayKind::Downloads,
     "debug" => janem_tui::OverlayKind::Debug,
+    "viewer" => janem_tui::OverlayKind::Viewer,
         "confirm" => janem_tui::OverlayKind::Confirm,
         _ => janem_tui::OverlayKind::Palette,
     }

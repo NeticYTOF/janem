@@ -1849,6 +1849,7 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
             app.open_overlay(OverlayKind::Debug);
             Action::None
         }
+        Binding::ViewAttachment => view_attachment(app),
         Binding::MessageEdit => edit_selected(app),
         Binding::MessageDelete => delete_selected(app),
         Binding::MessageReply => {
@@ -2893,6 +2894,37 @@ fn download_failed(app: &mut App, message_id: &str, reason: &str) {
             row.state = crate::app::DownloadState::Failed(reason.to_owned());
         }
     }
+}
+
+/// draw the picture on the selected message across the pane
+///
+/// the picture has to be on disk already: one that is still coming down says so rather
+/// than opening on a blank pane
+fn view_attachment(app: &mut App) -> Action {
+    let Some(message) = app.selected_message() else {
+        app.notice = Some("there is no message under the cursor".to_owned());
+        return Action::None;
+    };
+    // the message row already carries the paths its pictures were cached at, so the
+    // viewer draws the same file the pane drew rather than asking for it again
+    let fetched = message.medias.first().cloned();
+    let Some(path) = fetched else {
+        app.notice = Some(if message.medias.is_empty() {
+            "that message has no picture on it".to_owned()
+        } else {
+            "that picture is still coming down".to_owned()
+        });
+        return Action::None;
+    };
+    let name = std::path::Path::new(&path)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "picture".to_owned());
+    app.viewing = Some(path);
+    let mut overlay = crate::app::Overlay::of(OverlayKind::Viewer, Vec::new());
+    overlay.title = Some(name);
+    app.overlay = Some(overlay);
+    Action::None
 }
 
 /// show what janem has fetched this session and where each file got to
@@ -5418,6 +5450,31 @@ mod tests {
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
         assert!(
             app.notice.as_deref().unwrap_or("").contains("no room"),
+            "{:?}",
+            app.notice
+        );
+    }
+
+    #[test]
+    fn the_viewer_draws_the_picture_under_the_cursor_and_says_when_there_is_none() {
+        let mut app = main_app();
+        app.message_index = 0;
+        app.snapshot.messages[0].medias = vec!["/tmp/sample.png".to_owned()];
+
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('V'))), Action::None);
+        let overlay = app.overlay.as_ref().expect("the viewer is open");
+        assert_eq!(overlay.kind, OverlayKind::Viewer);
+        assert_eq!(app.viewing.as_deref(), Some("/tmp/sample.png"));
+        assert_eq!(overlay.title.as_deref(), Some("sample.png"));
+
+        // a message with no picture says so rather than opening on a blank pane
+        app.snapshot.messages[0].medias.clear();
+        app.close_overlay();
+        app.viewing = None;
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('V'))), Action::None);
+        assert!(app.overlay.is_none());
+        assert!(
+            app.notice.as_deref().unwrap_or("").contains("no picture"),
             "{:?}",
             app.notice
         );

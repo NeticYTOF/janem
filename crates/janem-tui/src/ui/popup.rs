@@ -112,7 +112,8 @@ fn width(kind: OverlayKind, area: Rect) -> u16 {
         | OverlayKind::Actions
         | OverlayKind::Reactions
         | OverlayKind::Profile
-        | OverlayKind::Confirm => 52,
+        | OverlayKind::Confirm
+        | OverlayKind::Viewer => 52,
     };
     wide.min(area.width.saturating_sub(4))
 }
@@ -317,6 +318,79 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
             *under = cell;
         }
     }
+}
+
+/// draw one picture across the pane, with its name above it
+///
+/// a picture you cannot see without leaving the client is a picture you cannot talk
+/// about while you are in it, so this draws one at the size of the pane instead of
+/// handing the file to whatever the operating system opens pictures with
+pub(super) fn draw_picture(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
+    let theme = &app.theme;
+    let tone = theme.color(Token::Overlay);
+    // the status line is the one row the viewer leaves alone, so the connection and the
+    // clock stay readable while a picture is up
+    let card = Rect { height: area.height.saturating_sub(1), ..area };
+    for y in card.y..card.bottom() {
+        for x in card.x..card.right() {
+            let cell = &mut buf[(x, y)];
+            cell.set_symbol(" ");
+            cell.set_bg(tone);
+        }
+    }
+    let title = overlay.title.clone().unwrap_or_else(|| "picture".to_owned());
+    paint::write(
+        buf,
+        card.x + 2,
+        card.y,
+        card.right().saturating_sub(2),
+        &[Span::styled(title, theme.bold(Token::TextStrong))],
+    );
+    let inner = Rect {
+        x: card.x + 2,
+        y: card.y + 2,
+        width: card.width.saturating_sub(4),
+        height: card.height.saturating_sub(4),
+    };
+    if inner.width < 4 || inner.height < 2 {
+        return;
+    }
+    match app.viewing.as_deref() {
+        Some(path) => match crate::media::half_blocks_or_why(
+            std::path::Path::new(path),
+            inner.width,
+            inner.height,
+        ) {
+            Ok(rendered) => {
+                // centred, so a picture that is not the shape of the pane sits in the
+                // middle of it rather than in a corner
+                let left = inner.x + inner.width.saturating_sub(rendered.width) / 2;
+                let top = inner.y + inner.height.saturating_sub(rendered.height) / 2;
+                for (at, line) in rendered.lines().iter().enumerate() {
+                    let y = top + at as u16;
+                    if y >= inner.bottom() {
+                        break;
+                    }
+                    paint::write(buf, left, y, inner.right(), &line.spans);
+                }
+            }
+            // a picture that did not draw says why: still downloading, gone, or a format
+            // this build cannot read are three different fixes
+            Err(why) => {
+                paint::write(
+                    buf,
+                    inner.x,
+                    inner.y,
+                    inner.right(),
+                    &[Span::styled(why, theme.style(Token::Muted))],
+                );
+            }
+        },
+        None => {}
+    }
+    let hint = format!("{} closes", app.keymap.keys_label(crate::keymap::Binding::Dismiss));
+    let from = card.right().saturating_sub(cell_width(&hint) as u16 + 2);
+    paint::write(buf, from, card.bottom() - 1, card.right(), &paint::keys(theme, &hint));
 }
 
 /// how far down a long list the window is

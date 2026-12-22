@@ -364,10 +364,13 @@ pub(super) fn draw_picture(buf: &mut Buffer, app: &App, overlay: &Overlay, area:
     match app.viewing.as_deref() {
         Some(path) => match crate::media::half_blocks_or_why(
             std::path::Path::new(path),
-            inner.width,
-            inner.height,
+            inner.width * (1 << app.viewer_zoom.min(2)),
+            inner.height * (1 << app.viewer_zoom.min(2)),
         ) {
             Ok(rendered) => {
+                // zoomed, the picture was asked for in more cells than the pane has and
+                // only its middle is drawn: the same picture, seen closer
+                let rendered = rendered.centre(inner.width, inner.height);
                 // centred, so a picture that is not the shape of the pane sits in the
                 // middle of it rather than in a corner
                 let left = inner.x + inner.width.saturating_sub(rendered.width) / 2;

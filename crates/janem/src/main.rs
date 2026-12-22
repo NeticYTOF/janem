@@ -48,6 +48,10 @@ struct Cli {
     #[arg(long, global = true, default_value = "idle")]
     login_state: String,
 
+    /// how close the dumped viewer is looking, in doublings
+    #[arg(long, global = true, default_value_t = 0)]
+    viewer_zoom: u8,
+
     /// which overlay to dump above the screen
     #[arg(long, global = true)]
     overlay: Option<String>,
@@ -225,6 +229,9 @@ fn main() -> anyhow::Result<()> {
             } else {
                 app.open_overlay(overlay_kind(kind));
             }
+            // after the overlay is up, whichever way it went up: the fixture picture is
+            // opened by the branch above rather than by open_overlay
+            app.viewer_zoom = cli.viewer_zoom;
         }
         let text = if cli.ansi {
             janem_tui::dump_frame_ansi(&app, width, height)

@@ -912,6 +912,21 @@ fn voice_volume(app: &mut crate::app::App, up: bool) -> Action {
 }
 
 pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
+    // a picture can be looked at closer without leaving the viewer. the keys only mean
+    // this while the viewer is up, so they cannot take a job from anything else
+    if app.overlay.as_ref().map(|overlay| overlay.kind) == Some(OverlayKind::Viewer) {
+        match key.code {
+            KeyCode::Char('+') | KeyCode::Char('=') => {
+                app.viewer_zoom = (app.viewer_zoom + 1).min(2);
+                return Action::None;
+            }
+            KeyCode::Char('-') => {
+                app.viewer_zoom = app.viewer_zoom.saturating_sub(1);
+                return Action::None;
+            }
+            _ => {}
+        }
+    }
     // a release is only ever the end of holding to talk, and only where the terminal
     // reports one at all
     if key.kind == KeyEventKind::Release {
@@ -3119,6 +3134,8 @@ fn open_picture(app: &mut App, path: &str) -> Action {
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "picture".to_owned());
     app.viewing = Some(path.to_owned());
+    // a new picture opens fitted, whatever the last one was looked at
+    app.viewer_zoom = 0;
     let mut overlay = crate::app::Overlay::of(OverlayKind::Viewer, Vec::new());
     overlay.title = Some(name);
     app.overlay = Some(overlay);
@@ -5740,6 +5757,25 @@ mod tests {
             }
             other => panic!("a move saves the list, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn the_viewer_can_look_closer_and_goes_back_to_fitting() {
+        let mut app = main_app();
+        app.viewing = Some("/tmp/sample.png".to_owned());
+        app.open_overlay(OverlayKind::Viewer);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('+'))), Action::None);
+        assert_eq!(app.viewer_zoom, 1);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('+'))), Action::None);
+        assert_eq!(app.viewer_zoom, 2);
+        // there is a limit, so the picture does not shrink to a speck of itself
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('+'))), Action::None);
+        assert_eq!(app.viewer_zoom, 2);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('-'))), Action::None);
+        assert_eq!(app.viewer_zoom, 1);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('-'))), Action::None);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('-'))), Action::None);
+        assert_eq!(app.viewer_zoom, 0);
     }
 
     #[test]

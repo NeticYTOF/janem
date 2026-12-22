@@ -934,6 +934,10 @@ pub struct VoiceMember {
     pub self_mute: bool,
     /// deafened on their end
     pub self_deaf: bool,
+    /// sharing their screen
+    pub self_stream: bool,
+    /// with their camera on
+    pub self_video: bool,
 }
 
 /// read a voice state dispatch. a state with no channel is somebody leaving voice, and
@@ -958,6 +962,8 @@ pub fn member_from_state(body: &Value) -> Option<VoiceMember> {
             .to_owned(),
         self_mute: body.get("self_mute").and_then(Value::as_bool).unwrap_or(false),
         self_deaf: body.get("self_deaf").and_then(Value::as_bool).unwrap_or(false),
+        self_stream: body.get("self_stream").and_then(Value::as_bool).unwrap_or(false),
+        self_video: body.get("self_video").and_then(Value::as_bool).unwrap_or(false),
     })
 }
 

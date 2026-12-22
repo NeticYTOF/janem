@@ -268,6 +268,8 @@ impl Live {
                         },
                         muted: member.self_mute,
                         deaf: member.self_deaf,
+                        stream: member.self_stream,
+                        video: member.self_video,
                         // what he set here stays set, even when the server speaks again
                         local_muted: app
                             .voice_members
@@ -8316,6 +8318,8 @@ mod tests {
             local_muted: false,
             gain: 100,
             speaking: true,
+            stream: false,
+            video: false,
         }];
         let frame = crate::dump_frame(&app, 100, 30);
         let bottom = frame.lines().last().unwrap_or_default();

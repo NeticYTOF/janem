@@ -963,6 +963,8 @@ pub enum OverlayKind {
     Viewer,
     /// the rail's folders, to name them
     Folders,
+    /// where to put the server under the cursor
+    MoveToFolder,
 }
 
 impl OverlayKind {
@@ -997,6 +999,7 @@ impl OverlayKind {
             Self::Debug => "what janem thinks",
             Self::Viewer => "picture",
             Self::Folders => "folders",
+            Self::MoveToFolder => "put this server in",
         }
     }
 
@@ -2741,6 +2744,30 @@ impl App {
                 });
                 overlay
             }
+            OverlayKind::MoveToFolder => {
+                let mut items = vec![OverlayItem {
+                    label: "no folder".to_owned(),
+                    key: Some("out".to_owned()),
+                    description: Some("take it out of whatever folder holds it".to_owned()),
+                }];
+                // only a folder somebody made is a place to put a server: a server on its
+                // own is not a folder until it is named
+                for folder in self.folders.iter().filter(|folder| folder.id.is_some()) {
+                    items.push(OverlayItem {
+                        label: folder
+                            .name
+                            .clone()
+                            .filter(|name| !name.trim().is_empty())
+                            .unwrap_or_else(|| "folder".to_owned()),
+                        key: folder.id.clone(),
+                        description: Some(match folder.guilds.len() {
+                            1 => "1 server".to_owned(),
+                            n => format!("{n} servers"),
+                        }),
+                    });
+                }
+                Overlay::of(kind, items)
+            }
             OverlayKind::Folders => Overlay::of(
                 kind,
                 self.folders
@@ -4411,6 +4438,11 @@ pub(crate) fn overlay_for(
                 ),
                 item("folders", Some(&keys(Binding::Folders)), Some("servers")),
                 item(
+                    "put this server in a folder",
+                    Some(&keys(Binding::MoveToFolder)),
+                    Some("servers"),
+                ),
+                item(
                     "every thread in this server",
                     Some(&keys(Binding::Threads)),
                     Some("thread"),
@@ -4489,6 +4521,8 @@ pub(crate) fn overlay_for(
         OverlayKind::Viewer => Vec::new(),
         // and the folder list is built in open_overlay, because it is about the account
         OverlayKind::Folders => Vec::new(),
+        // so is where a server can go, because it is about the folders there are
+        OverlayKind::MoveToFolder => Vec::new(),
         // the same table the composer completes from, so a glyph you can type is a
         // glyph you can react with
         OverlayKind::Reactions => {

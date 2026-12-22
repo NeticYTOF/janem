@@ -1105,6 +1105,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                     OverlayKind::ThreadEdit => pick_thread_edit(app, picked.as_ref()),
                     OverlayKind::Downloads => pick_download(app, picked.as_ref()),
                     OverlayKind::Folders => pick_folder(app, picked.as_ref()),
+                    OverlayKind::MoveToFolder => pick_move_folder(app, picked.as_ref()),
                     OverlayKind::Choice => pick_choice(app, picked.as_ref()),
                     OverlayKind::Accounts => pick_account(app, picked.as_ref()),
                     OverlayKind::Theme => pick_theme(app, picked.as_ref()),
@@ -1864,6 +1865,7 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
             app.open_overlay(OverlayKind::Folders);
             Action::None
         }
+        Binding::MoveToFolder => move_to_folder(app),
         Binding::MessageEdit => edit_selected(app),
         Binding::MessageDelete => delete_selected(app),
         Binding::MessageReply => {
@@ -2950,6 +2952,74 @@ fn download_failed(app: &mut App, message_id: &str, reason: &str) {
             row.state = crate::app::DownloadState::Failed(reason.to_owned());
         }
     }
+}
+
+/// ask where the server under the cursor should go
+fn move_to_folder(app: &mut App) -> Action {
+    if app.snapshot.guilds.get(app.guild_index).is_none() {
+        app.notice = Some("there is no server under the cursor".to_owned());
+        return Action::None;
+    }
+    if app.folders.iter().all(|folder| folder.id.is_none()) {
+        app.notice = Some("no folders yet, N names one".to_owned());
+        return Action::None;
+    }
+    app.open_overlay(OverlayKind::MoveToFolder);
+    Action::None
+}
+
+/// put the server under the cursor in the folder that was picked, or take it out
+///
+/// discord keeps the folders as a list of lists, so a move is: out of wherever it was,
+/// then into the one that was picked, and the whole list goes back
+fn pick_move_folder(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
+    let Some(row) = picked else {
+        return Action::None;
+    };
+    let Some(guild) = app.snapshot.guilds.get(app.guild_index).map(|guild| guild.id.clone())
+    else {
+        app.notice = Some("there is no server under the cursor".to_owned());
+        return Action::None;
+    };
+    let target = row.key.clone().filter(|key| key != "out");
+    // the folder that was picked is left alone while the server comes out of the
+    // others, so picking the folder a server is already the only one in changes
+    // nothing instead of emptying it
+    let target_at = target
+        .as_deref()
+        .and_then(|id| app.folders.iter().position(|folder| folder.id.as_deref() == Some(id)));
+    for (at, folder) in app.folders.iter_mut().enumerate() {
+        if Some(at) != target_at {
+            folder.guilds.retain(|id| id != &guild);
+        }
+    }
+    // a folder nobody is left in is not a folder any more
+    app.folders.retain(|folder| !folder.guilds.is_empty());
+    match target {
+        Some(id) => {
+            match app
+                .folders
+                .iter_mut()
+                .find(|folder| folder.id.as_deref() == Some(id.as_str()))
+            {
+                Some(folder) => {
+                    if !folder.guilds.contains(&guild) {
+                        folder.guilds.push(guild);
+                    }
+                }
+                None => app.notice = Some("that folder is gone".to_owned()),
+            }
+        }
+        // a server in no folder is an unnamed folder of one, at the end of the rail
+        None => app.folders.push(crate::app::FolderRow {
+            id: None,
+            name: None,
+            color: None,
+            guilds: vec![guild],
+        }),
+    }
+    app.close_overlay();
+    Action::SetFolders { folders: app.folders.clone() }
 }
 
 /// name the folder under the cursor
@@ -5546,6 +5616,95 @@ mod tests {
             "{:?}",
             app.notice
         );
+    }
+
+    #[test]
+    fn a_server_can_be_moved_into_a_folder_and_taken_out_again() {
+        let mut app = main_app();
+        // the cursor is on the server that is on its own
+        app.guild_index = 3;
+        app.folders = vec![
+            crate::app::FolderRow {
+                id: Some("1".to_owned()),
+                name: Some("work".to_owned()),
+                color: None,
+                guilds: vec!["1".to_owned(), "2".to_owned()],
+            },
+            crate::app::FolderRow {
+                id: None,
+                name: None,
+                color: None,
+                guilds: vec!["3".to_owned()],
+            },
+            crate::app::FolderRow {
+                id: None,
+                name: None,
+                color: None,
+                guilds: vec!["4".to_owned()],
+            },
+        ];
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('O'))), Action::None);
+        let overlay = app.overlay.as_ref().expect("the places are listed");
+        assert_eq!(overlay.kind, OverlayKind::MoveToFolder);
+        assert_eq!(overlay.items[0].label, "no folder");
+        // only a folder somebody made is a place to put a server in
+        assert_eq!(overlay.items.len(), 2);
+
+        app.overlay.as_mut().unwrap().selected = 1;
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Action::SetFolders { folders } => {
+                // the folder it came out of was left empty, so it is gone
+                assert_eq!(folders.len(), 2);
+                assert_eq!(folders[0].name.as_deref(), Some("work"));
+                assert_eq!(
+                    folders[0].guilds,
+                    vec!["1".to_owned(), "2".to_owned(), "3".to_owned()]
+                );
+                assert_eq!(folders[1].guilds, vec!["4".to_owned()]);
+            }
+            other => panic!("a move saves the list, got {other:?}"),
+        }
+
+        // and taking one out puts it back on its own at the end
+        app.guild_index = 1;
+        let _ = handle_key(&mut app, key(KeyCode::Char('O')));
+        app.overlay.as_mut().unwrap().selected = 0;
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Action::SetFolders { folders } => {
+                assert_eq!(folders.len(), 3);
+                assert_eq!(folders[0].guilds, vec!["2".to_owned(), "3".to_owned()]);
+                assert_eq!(folders[2].guilds, vec!["1".to_owned()]);
+                assert_eq!(folders[2].id, None);
+            }
+            other => panic!("taking a server out saves the list, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn picking_the_folder_a_server_is_already_alone_in_leaves_it_there() {
+        let mut app = main_app();
+        app.guild_index = 1;
+        app.folders = vec![
+            crate::app::FolderRow {
+                id: Some("1".to_owned()),
+                name: Some("work".to_owned()),
+                color: None,
+                guilds: vec!["1".to_owned()],
+            },
+            crate::app::FolderRow { id: None, name: None, color: None, guilds: vec!["4".to_owned()] },
+        ];
+        let _ = handle_key(&mut app, key(KeyCode::Char('O')));
+        app.overlay.as_mut().unwrap().selected = 1;
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Action::SetFolders { folders } => {
+                // the server is still there, in the folder it was in, and the folder
+                // did not fall over because it was emptied on the way
+                assert_eq!(folders.len(), 2);
+                assert_eq!(folders[0].name.as_deref(), Some("work"));
+                assert_eq!(folders[0].guilds, vec!["1".to_owned()]);
+            }
+            other => panic!("a move saves the list, got {other:?}"),
+        }
     }
 
     #[test]

@@ -75,6 +75,12 @@ pub enum Route {
     GuildStickers,
     /// the sticker packs discord ships
     StickerPacks,
+    /// everyone the account has a relationship with
+    Relationships,
+    /// asking someone to be a friend
+    FriendRequest,
+    /// removing a friend, cancelling a request or lifting a block
+    RemoveRelationship,
 }
 
 impl Route {
@@ -108,6 +114,9 @@ impl Route {
             Self::GifTrending => "GET /tenor/trending",
             Self::GuildStickers => "GET /guilds/{guild}/stickers",
             Self::StickerPacks => "GET /sticker-packs",
+            Self::Relationships => "GET /users/@me/relationships",
+            Self::FriendRequest => "PUT /users/@me/relationships/{user}",
+            Self::RemoveRelationship => "DELETE /users/@me/relationships/{user}",
         }
     }
 }
@@ -770,6 +779,47 @@ impl Rest {
             &path,
             Some(channel.0),
             Some(serde_json::json!({ "name": name })),
+            None,
+        )
+        .await
+    }
+
+    /// everyone the account has a relationship with: friends, blocked people and
+    /// requests in both directions
+    pub async fn relationships(&self) -> Result<Vec<crate::model::Relationship>, Error> {
+        self.request(
+            Method::Get,
+            Route::Relationships,
+            "/users/@me/relationships",
+            None,
+            None,
+            None,
+        )
+        .await
+    }
+
+    /// ask someone to be a friend
+    pub async fn send_friend_request(&self, user: crate::ids::UserId) -> Result<(), Error> {
+        self.request(
+            Method::Put,
+            Route::FriendRequest,
+            &format!("/users/@me/relationships/{user}"),
+            None,
+            Some(serde_json::json!({})),
+            None,
+        )
+        .await
+    }
+
+    /// remove a friend, cancel a request or lift a block: discord has one call for all
+    /// three, because all three are the same relationship going away
+    pub async fn remove_relationship(&self, user: crate::ids::UserId) -> Result<(), Error> {
+        self.request(
+            Method::Delete,
+            Route::RemoveRelationship,
+            &format!("/users/@me/relationships/{user}"),
+            None,
+            None,
             None,
         )
         .await

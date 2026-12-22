@@ -33,6 +33,38 @@ pub struct User {
     pub raw: Raw,
 }
 
+/// someone on your friends list, or a request to be on it
+///
+/// discord calls the state a relationship and numbers it: 1 friend, 2 blocked,
+/// 3 a request that came from them, 4 a request you sent. the number is kept as it
+/// arrives rather than mapped to a smaller set, because a value discord adds later
+/// should still read as itself
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct Relationship {
+    pub id: UserId,
+    #[serde(rename = "type")]
+    pub kind: i64,
+    pub user: User,
+}
+
+impl Relationship {
+    /// the numbers discord uses
+    pub const FRIEND: i64 = 1;
+    pub const BLOCKED: i64 = 2;
+    pub const INCOMING: i64 = 3;
+    pub const OUTGOING: i64 = 4;
+
+    /// a friend, so someone you can dm without asking
+    pub fn is_friend(&self) -> bool {
+        self.kind == Self::FRIEND
+    }
+
+    /// a request in either direction, which is what the list has to show as waiting
+    pub fn is_request(&self) -> bool {
+        self.kind == Self::INCOMING || self.kind == Self::OUTGOING
+    }
+}
+
 impl User {
     /// the name to draw: the display name when there is one, the username otherwise
     pub fn display_name(&self) -> &str {

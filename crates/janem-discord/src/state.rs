@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use crate::error::Error;
 use crate::ids::{ChannelId, GuildId, MessageId, UserId};
-use crate::model::{Channel, Guild, Member, Message, ReadState, User};
+use crate::model::{Channel, Guild, Member, Message, ReadState, Relationship, User};
 
 /// how many messages one channel keeps in memory before the oldest are dropped
 pub const MESSAGES_PER_CHANNEL: usize = 200;
@@ -75,6 +75,7 @@ pub struct Cache {
     members: HashMap<GuildId, HashMap<UserId, Member>>,
     presences: HashMap<(GuildId, UserId), String>,
     voice: HashMap<(GuildId, UserId), VoiceWhere>,
+    relationships: Vec<Relationship>,
     read_state: HashMap<ChannelId, ReadState>,
     typing: HashMap<ChannelId, Vec<TypingEntry>>,
     max_messages: usize,
@@ -257,6 +258,11 @@ impl Cache {
 
     /// fold one dispatch event into the cache. unknown events are ignored on
     /// purpose: a new discord event must never break the client.
+    /// everyone on the friends list, blocked or waiting on a request
+    pub fn relationships(&self) -> Vec<Relationship> {
+        self.relationships.clone()
+    }
+
     pub fn apply(&mut self, name: &str, body: &Value) -> Result<(), Error> {
         match name {
             "READY" => self.apply_ready(body)?,
@@ -283,6 +289,8 @@ impl Cache {
             "MESSAGE_CREATE" => self.apply_message_create(body)?,
             "MESSAGE_UPDATE" => self.apply_message_update(body)?,
             "MESSAGE_DELETE" => self.apply_message_delete(body)?,
+            "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" => self.apply_relationship(body)?,
+            "RELATIONSHIP_REMOVE" => self.apply_relationship_remove(body)?,
             "TYPING_START" => self.apply_typing(body)?,
             "PRESENCE_UPDATE" => self.apply_presence(body)?,
             "VOICE_STATE_UPDATE" => self.apply_voice_state(body)?,
@@ -445,6 +453,31 @@ impl Cache {
         let id = MessageId::parse(body.get("id").and_then(|v| v.as_str()).unwrap_or_default())?;
         if let Some(list) = self.messages.get_mut(&channel_id) {
             list.retain(|m| m.id != id);
+        }
+        Ok(())
+    }
+
+    /// a friend, a block or a request, arriving as its own event
+    ///
+    /// discord sends the whole relationship, so the row is replaced rather than
+    /// merged: a request that is accepted comes back as the same id with a new kind
+    fn apply_relationship(&mut self, body: &Value) -> Result<(), Error> {
+        let relationship: Relationship = serde_json::from_value(body.clone()).map_err(|err| {
+            Error::Protocol(format!("a relationship that could not be read: {err}"))
+        })?;
+        self.users.insert(relationship.user.id, relationship.user.clone());
+        match self.relationships.iter_mut().find(|row| row.id == relationship.id) {
+            Some(slot) => *slot = relationship,
+            None => self.relationships.push(relationship),
+        }
+        Ok(())
+    }
+
+    /// a friend removed, a request cancelled or a block lifted
+    fn apply_relationship_remove(&mut self, body: &Value) -> Result<(), Error> {
+        if let Some(id) = body.get("id").and_then(|v| v.as_str()) {
+            let id = UserId::parse(id)?;
+            self.relationships.retain(|row| row.id != id);
         }
         Ok(())
     }
@@ -671,6 +704,43 @@ mod tests {
         let after = cache.messages(ChannelId(200), 10);
         assert_eq!(after.len(), 1, "the update does not make a second message");
         assert_eq!(after[0].pinned, Some(true));
+    }
+
+    #[test]
+    fn a_friend_request_arrives_and_is_kept_until_it_is_removed() {
+        let mut cache = Cache::new();
+        cache
+            .apply(
+                "RELATIONSHIP_ADD",
+                &json!({
+                    "id": "9",
+                    "type": 3,
+                    "user": { "id": "9", "username": "agneya" }
+                }),
+            )
+            .expect("a request");
+        let rows = cache.relationships();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].is_request(), "type 3 is a request from them");
+        assert!(!rows[0].is_friend());
+        assert_eq!(cache.user(UserId(9)).expect("the person").username, "agneya");
+
+        // accepting it comes back as the same row with the friend number, not a second row
+        cache
+            .apply(
+                "RELATIONSHIP_UPDATE",
+                &json!({ "id": "9", "type": 1, "user": { "id": "9", "username": "agneya" } }),
+            )
+            .expect("an accept");
+        let rows = cache.relationships();
+        assert_eq!(rows.len(), 1, "the update replaces the request");
+        assert!(rows[0].is_friend());
+
+        // removing it takes the row away
+        cache
+            .apply("RELATIONSHIP_REMOVE", &json!({ "id": "9" }))
+            .expect("a removal");
+        assert!(cache.relationships().is_empty());
     }
 
     #[test]

@@ -840,13 +840,7 @@ fn command_hint(app: &App) -> Option<String> {
         .commands
         .iter()
         .find(|command| command.name.eq_ignore_ascii_case(name))?;
-    let words = args.split_whitespace().count();
-    let given = if args.is_empty() || args.ends_with(char::is_whitespace) {
-        words
-    } else {
-        words.saturating_sub(1)
-    };
-    let wanted = command.wanted_next(given)?;
+    let wanted = command.wanted_next(args)?;
     Some(format!("/{} takes {wanted}", command.name))
 }
 
@@ -1350,7 +1344,12 @@ fn draw_autocomplete(frame: &mut Frame, app: &App, area: Rect) {
         .border_style(Style::default().fg(theme.color(Token::BorderFocus)))
         .style(Style::default().bg(theme.color(Token::SurfaceAlt)))
         .title(Span::styled(
-            format!(" {}{} ", autocomplete.trigger, autocomplete.query),
+            // a box offering the values of one option says which one it is filling in,
+            // rather than looking like a command name being typed
+            match &autocomplete.title {
+                Some(title) => format!(" {title} "),
+                None => format!(" {}{} ", autocomplete.trigger, autocomplete.query),
+            },
             theme.dim(Token::Muted),
         ));
     let inner = block.inner(popup);

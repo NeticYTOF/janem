@@ -184,6 +184,9 @@ pub struct Autocomplete {
     pub trigger: char,
     /// what has been typed after it
     pub query: String,
+    /// what the box is asking for, when that is more than the token it is replacing:
+    /// the name of the command option whose values are being offered
+    pub title: Option<String>,
     /// the byte the token starts at, so accepting replaces exactly the token
     pub start: usize,
     /// what can be inserted, as (what is shown, what goes in the message)
@@ -298,14 +301,28 @@ pub struct CommandRow {
 }
 
 impl CommandRow {
-    /// what the word at this place is for, when the command still wants something
+    /// the option the words after the name are filling in
     ///
-    /// `given` is which word follows the name, counting from zero, so the answer is the
-    /// option that word belongs to. a choice names its values, because they are the only
-    /// words the command will take there, and an option that takes anything says only
-    /// what it wants
-    pub fn wanted_next(&self, given: usize) -> Option<String> {
-        let option = self.options.get(given)?;
+    /// a word with no space after it is the one being typed, and a word followed by a
+    /// space is done, so the option after it is the one coming. none once the words run
+    /// past the options the command declares, which is also how a command with nothing
+    /// left to ask for stays quiet
+    pub fn option_for(&self, args: &str) -> Option<&CommandOptionRow> {
+        let words = args.split_whitespace().count();
+        let given = if args.is_empty() || args.ends_with(char::is_whitespace) {
+            words
+        } else {
+            words.saturating_sub(1)
+        };
+        self.options.get(given)
+    }
+
+    /// what that option is, in the words a person types
+    ///
+    /// a choice names its values, because they are the only words the command will take
+    /// there, and an option that takes anything says only what it wants
+    pub fn wanted_next(&self, args: &str) -> Option<String> {
+        let option = self.option_for(args)?;
         Some(match option.choices.is_empty() {
             true => option.name.clone(),
             false => format!("{}: {}", option.name, option.choices.join(", ")),

@@ -272,8 +272,11 @@ list is fetched when the channel is opened, the name is suggested as it is typed
 `enter` sends it to discord as an interaction with the words after the name as its
 arguments. While the name and its arguments are typed, the line above the box says what
 the command wants next, naming a choice's values because they are the only words it will
-take there: `/remind takes what`, then `/remind takes when: now, later`. `/attach` is
-janem's own and never leaves the client.
+take there: `/remind takes what`, then `/remind takes when: now, later`. While one of
+those values is being typed, the suggestion box above the composer offers them under the
+option's name, and `tab` fills the word in followed by a space; a value typed out in full
+is not offered back, so `enter` sends rather than completing. `/attach` is janem's own and
+never leaves the client.
 
 In the composer: `enter` sends, `alt+enter` and `ctrl+j` insert a newline,
 `left`/`right` move the cursor a character and `home`/`end` go to either end of the

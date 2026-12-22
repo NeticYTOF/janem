@@ -1993,7 +1993,51 @@ pub fn suggest(app: &mut App) {
             Some(crate::app::Autocomplete {
                 trigger: '/',
                 query: rest.to_owned(),
+                title: None,
                 start: 0,
+                items,
+                selected: 0,
+            })
+        };
+        return;
+    }
+
+    // a command's options are filled in order, and an option that only takes some values
+    // offers them: the word being typed is the one a pick replaces. a choice spelled out
+    // in full is not offered back, which is what keeps enter free to send the command
+    if let Some(rest) = text.strip_prefix('/')
+        && let Some(at) = rest.find(char::is_whitespace)
+    {
+        let name = &rest[..at];
+        let args = rest[at..].trim_start();
+        let option = app
+            .snapshot
+            .commands
+            .iter()
+            .find(|command| command.name.eq_ignore_ascii_case(name))
+            .and_then(|command| command.option_for(args));
+        let choices = option.map(|option| option.choices.as_slice()).unwrap_or(&[]);
+        // the word being typed is the tail of the line, so the list replaces from where
+        // it starts rather than from the last space
+        let word = args.rsplit(char::is_whitespace).next().unwrap_or("");
+        let needle = word.to_lowercase();
+        let items: Vec<(String, String)> = choices
+            .iter()
+            .filter(|choice| {
+                let lower = choice.to_lowercase();
+                lower.starts_with(&needle) && lower != needle
+            })
+            .take(8)
+            .map(|choice| (choice.clone(), format!("{choice} ")))
+            .collect();
+        app.autocomplete = if items.is_empty() {
+            None
+        } else {
+            Some(crate::app::Autocomplete {
+                trigger: '/',
+                query: word.to_owned(),
+                title: option.map(|option| option.name.clone()),
+                start: text.len() - word.len(),
                 items,
                 selected: 0,
             })
@@ -2074,6 +2118,7 @@ pub fn suggest(app: &mut App) {
     app.autocomplete = Some(crate::app::Autocomplete {
         trigger,
         query,
+        title: None,
         start,
         items,
         selected: 0,
@@ -4734,6 +4779,59 @@ mod tests {
             handle_key(&mut app, key(KeyCode::Enter)),
             Action::RunCommand { name: "ping".to_owned(), args: vec!["now".to_owned()] }
         );
+    }
+
+    #[test]
+    fn a_command_offers_the_values_its_option_takes() {
+        let mut app = main_app();
+        handle_key(&mut app, key(KeyCode::Char('i')));
+        for ch in "/remind ship ".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        let suggestions = app.autocomplete.as_ref().expect("the values are offered");
+        let labels: Vec<&str> = suggestions.items.iter().map(|(label, _)| label.as_str()).collect();
+        assert_eq!(labels, ["now", "later"]);
+        // tab fills the word in and leaves the space the next option starts after
+        handle_key(&mut app, key(KeyCode::Tab));
+        assert_eq!(app.composer, "/remind ship now ");
+        // a choice spelled out in full is not offered back, so enter still sends
+        assert!(app.autocomplete.is_none());
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::RunCommand { name: "remind".to_owned(), args: vec!["ship".to_owned(), "now".to_owned()] }
+        );
+    }
+
+    #[test]
+    fn the_values_a_command_takes_are_walked_with_the_arrows() {
+        let mut app = main_app();
+        handle_key(&mut app, key(KeyCode::Char('i')));
+        for ch in "/remind ship ".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        handle_key(&mut app, key(KeyCode::Down));
+        handle_key(&mut app, key(KeyCode::Tab));
+        assert_eq!(app.composer, "/remind ship later ");
+    }
+
+    #[test]
+    fn a_word_being_typed_narrows_the_values_offered() {
+        let mut app = main_app();
+        handle_key(&mut app, key(KeyCode::Char('i')));
+        for ch in "/remind ship l".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        let suggestions = app.autocomplete.as_ref().expect("the values are offered");
+        let labels: Vec<&str> = suggestions.items.iter().map(|(label, _)| label.as_str()).collect();
+        assert_eq!(labels, ["later"]);
+        // and a command with nothing left to fill in offers nothing
+        app.composer = "/remind ship now".into();
+        suggest(&mut app);
+        assert!(app.autocomplete.is_none());
+        // nor does an option that takes any word it is given
+        app.composer = "/remind sh".into();
+        suggest(&mut app);
+        assert!(app.autocomplete.is_none());
     }
 
     #[test]

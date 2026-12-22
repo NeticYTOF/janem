@@ -80,6 +80,8 @@ struct RailEntry {
     first: usize,
     /// the servers this row stands for
     inside: Vec<usize>,
+    /// whether the row is a server under an open folder, which is drawn a step in
+    under: bool,
 }
 
 impl RailEntry {
@@ -105,6 +107,7 @@ fn rail(app: &App) -> Vec<RailEntry> {
                 row: guild.clone(),
                 first: index,
                 inside: vec![index],
+                under: false,
             })
             .collect::<Vec<_>>()
     };
@@ -141,12 +144,30 @@ fn rail(app: &App) -> Vec<RailEntry> {
                 mentions: inside.iter().map(|at| app.snapshot.guilds[*at].mentions).sum(),
             }
         };
-        out.push(RailEntry { row, first: inside[0], inside });
+        // a folder somebody opened shows the servers inside it under its own row, and
+        // the folder row keeps the place and the counts of everything in it
+        let open = folder
+            .id
+            .as_deref()
+            .is_some_and(|id| app.open_folders.iter().any(|open| open == id));
+        if !alone && open {
+            out.push(RailEntry { row, first: inside[0], inside: Vec::new(), under: false });
+            for index in &inside {
+                out.push(RailEntry {
+                    row: app.snapshot.guilds[*index].clone(),
+                    first: *index,
+                    inside: vec![*index],
+                    under: true,
+                });
+            }
+            continue;
+        }
+        out.push(RailEntry { row, first: inside[0], inside, under: false });
     }
     // a server the folders do not mention still has to be reachable
     for (index, guild) in app.snapshot.guilds.iter().enumerate() {
         if !placed.contains(&index) {
-            out.push(RailEntry { row: guild.clone(), first: index, inside: vec![index] });
+            out.push(RailEntry { row: guild.clone(), first: index, inside: vec![index], under: false });
         }
     }
     out
@@ -194,8 +215,21 @@ pub(super) fn guilds(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
             right.push(badge(app, &guild.id, guild.unread, Token::Unread));
         }
         let left = if named {
-            let room = (area.width as usize).saturating_sub(4 + paint::width_of(&right));
-            fit(&guild.name, room)
+            // a server under an open folder sits a step in, so the folder reads as the
+            // thing the servers belong to
+            let step = usize::from(entry.under);
+            let base = (area.width as usize).saturating_sub(4 + step);
+            // the count gives way before the name is cut: a stub of a name beside a
+            // number is worse than the name on its own
+            if !right.is_empty() && paint::width_of(&right) + guild.name.chars().count() >= base {
+                right.clear();
+            }
+            let room = base.saturating_sub(if right.is_empty() {
+                0
+            } else {
+                paint::width_of(&right) + 1
+            });
+            format!("{}{}", " ".repeat(step), fit(&guild.name, room))
         } else {
             monogram(&guild.name)
         };

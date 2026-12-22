@@ -32,6 +32,10 @@ struct Cli {
     #[arg(long, global = true)]
     folders: bool,
 
+    /// draw the rail with the first of those folders open, so the servers in it show
+    #[arg(long, global = true)]
+    open_folder: bool,
+
     /// print the dumped frame with ansi colours
     #[arg(long, global = true)]
     ansi: bool,
@@ -166,6 +170,9 @@ fn main() -> anyhow::Result<()> {
                 janem_tui::app::FolderRow { id: None, name: None, color: None, guilds: vec!["3".to_owned()] },
                 janem_tui::app::FolderRow { id: None, name: None, color: None, guilds: vec!["4".to_owned()] },
             ];
+            if cli.open_folder {
+                app.open_folders = vec!["1".to_owned()];
+            }
         }
         if let Some(kind) = &cli.overlay {
             // the typed overlays open the way the app opens them, so the frame is

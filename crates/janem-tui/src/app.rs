@@ -1638,6 +1638,10 @@ pub struct App {
     pub folders: Vec<FolderRow>,
     /// the folder whose name is being typed, by its place in the list
     pub naming_folder: Option<usize>,
+    /// the folders the rail has open, by folder id: an open folder shows the servers
+    /// inside it under its own row. kept here rather than on the snapshot for the same
+    /// reason the folders are
+    pub open_folders: Vec<String>,
     /// when a message last went out of each channel, so a slow mode can be respected
     /// here rather than learned from a refusal
     pub last_sent: std::collections::HashMap<String, std::time::Instant>,
@@ -1807,6 +1811,7 @@ impl App {
             viewing: None,
             folders: Vec::new(),
             naming_folder: None,
+            open_folders: Vec::new(),
             last_sent: std::collections::HashMap::new(),
             retry_at: std::collections::HashMap::new(),
             voice_overlay_path: None,
@@ -4440,6 +4445,11 @@ pub(crate) fn overlay_for(
                 item(
                     "put this server in a folder",
                     Some(&keys(Binding::MoveToFolder)),
+                    Some("servers"),
+                ),
+                item(
+                    "open the folder this server is in",
+                    Some(&keys(Binding::FoldFolder)),
                     Some("servers"),
                 ),
                 item(

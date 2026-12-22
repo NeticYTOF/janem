@@ -101,6 +101,8 @@ pub enum Binding {
     Folders,
     /// put the server under the cursor in a folder, or take it out
     MoveToFolder,
+    /// open the folder under the cursor to show the servers in it, or close it again
+    FoldFolder,
     /// edit your own message
     MessageEdit,
     /// delete your own message
@@ -164,7 +166,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 57] = [
+    pub const ALL: [Binding; 58] = [
         Binding::MoveDown,
         Binding::MoveUp,
         Binding::PaneNext,
@@ -183,6 +185,7 @@ impl Binding {
         Binding::ViewAttachment,
         Binding::Folders,
         Binding::MoveToFolder,
+        Binding::FoldFolder,
         Binding::MessageReply,
         Binding::MessageEdit,
         Binding::MessageDelete,
@@ -268,6 +271,7 @@ impl Binding {
             Binding::ViewAttachment => "view_attachment",
             Binding::Folders => "folders",
             Binding::MoveToFolder => "move_to_folder",
+            Binding::FoldFolder => "fold_folder",
             Binding::ThreadOpen => "thread_open",
             Binding::MessageEdit => "message_edit",
             Binding::MessageDelete => "message_delete",
@@ -331,6 +335,7 @@ impl Binding {
             Binding::ViewAttachment => "draw the picture on this message across the pane",
             Binding::Folders => "name the folders the servers are grouped in",
             Binding::MoveToFolder => "put this server in a folder, or take it out",
+            Binding::FoldFolder => "open the folder this server is in, or close it again",
             Binding::ThreadOpen => "open the thread",
             Binding::MessageEdit => "edit your message",
             Binding::MessageDelete => "delete your message",
@@ -626,6 +631,8 @@ impl Keymap {
         // F filters a forum's posts, so the folders take the key beside it
         set(Binding::Folders, &[plain(KeyCode::Char('N'))]);
         set(Binding::MoveToFolder, &[plain(KeyCode::Char('O'))]);
+        // z folds a category of channels, so Z folds the folder the server is in
+        set(Binding::FoldFolder, &[plain(KeyCode::Char('Z'))]);
         set(Binding::MessageReply, &[plain(KeyCode::Char('R'))]);
         set(Binding::MessageEdit, &[plain(KeyCode::Char('e'))]);
         set(Binding::MessageDelete, &[plain(KeyCode::Char('d'))]);

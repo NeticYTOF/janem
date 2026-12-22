@@ -127,6 +127,15 @@ pub struct PostRow {
     pub tags: Vec<String>,
 }
 
+/// order the member list the way discord shows it: everyone who is around first, then
+/// the people who are not, keeping the server's own order inside each group
+///
+/// idle and do not disturb are in the first group, because both still mean the person is
+/// there. the sort is stable, so nothing shuffles when a dot changes
+pub fn group_members(members: &mut [MemberRow]) {
+    members.sort_by_key(|member| u8::from(member.status == "offline"));
+}
+
 /// one message row, already formatted for the width it will be drawn at
 #[derive(Debug, Clone)]
 pub struct MessageRow {
@@ -3427,6 +3436,35 @@ mod tests {
         assert!(!action_items(&app)
             .iter()
             .any(|item| item.label == "try the picture again"));
+    }
+
+    #[test]
+    fn the_people_who_are_here_come_before_the_people_who_are_not() {
+        let mut app = App::new(Theme::default());
+        app.snapshot = mock_snapshot();
+        app.enter_main();
+        // a mixed list, because the mock arrives in order already
+        let mut members = app.snapshot.members.clone();
+        members.reverse();
+        group_members(&mut members);
+        let away = members
+            .iter()
+            .position(|member| member.status == "offline")
+            .expect("the mock has somebody offline");
+        assert!(
+            members[..away].iter().all(|member| member.status != "offline"),
+            "somebody who is out is above the people who are here"
+        );
+        assert!(
+            members[away..].iter().all(|member| member.status == "offline"),
+            "somebody who is here is under the people who are out"
+        );
+        // and the order inside a group is the server's own, so nothing shuffles when a
+        // dot changes
+        let ids: Vec<String> = members.iter().map(|member| member.id.clone()).collect();
+        let mut again = members.clone();
+        group_members(&mut again);
+        assert_eq!(again.iter().map(|m| m.id.clone()).collect::<Vec<_>>(), ids);
     }
 
     #[test]

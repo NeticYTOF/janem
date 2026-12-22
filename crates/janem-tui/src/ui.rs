@@ -1705,12 +1705,37 @@ fn draw_members(frame: &mut Frame, app: &App, area: Rect) {
         }
     }
 
-    let items: Vec<ListItem> = app
+    // discord puts everyone who is around under one heading and the rest under another,
+    // so who is here is read at a glance instead of dot by dot. the members arrive
+    // sorted that way, so the heading only changes when the group does
+    let online = app
         .snapshot
         .members
         .iter()
-        .enumerate()
-        .map(|(index, member)| {
+        .filter(|member| member.status != "offline")
+        .count();
+    let mut items: Vec<ListItem> = Vec::new();
+    let mut selected_item = None;
+    let mut group: Option<bool> = None;
+    for (index, member) in app.snapshot.members.iter().enumerate() {
+        let here = member.status != "offline";
+        if group != Some(here) {
+            group = Some(here);
+            let (label, count) = if here {
+                ("ONLINE", online)
+            } else {
+                ("OFFLINE", app.snapshot.members.len() - online)
+            };
+            // a group with nobody in it gets no heading, because a heading over nothing
+            // is a row that says the wrong thing
+            if count > 0 {
+                items.push(ListItem::new(Line::from(Span::styled(
+                    format!("{label} {count}"),
+                    theme.dim(Token::Faint).add_modifier(Modifier::BOLD),
+                ))));
+            }
+        }
+        {
             let (glyph, color) = match member.status.as_str() {
                 "online" => (theme.icons.online, Token::Ok),
                 "idle" => (theme.icons.idle, Token::Warn),
@@ -1729,18 +1754,25 @@ fn draw_members(frame: &mut Frame, app: &App, area: Rect) {
                 spans.push(Span::styled(format!(" {}", theme.icons.bot), theme.dim(Token::Info)));
             }
             let line = Line::from(spans);
-            if index == app.member_index && focused {
-                ListItem::new(line).style(Style::default().bg(theme.color(Token::SurfaceAlt)))
-            } else {
-                ListItem::new(line)
+            if index == app.member_index {
+                selected_item = Some(items.len());
             }
-        })
-        .collect();
+            let item = ListItem::new(line);
+            if index == app.member_index && focused {
+                items.push(
+                    item.style(Style::default().bg(theme.color(Token::SurfaceAlt))),
+                );
+            } else {
+                items.push(item);
+            }
+        }
+    }
 
     // the list scrolls with the selection, so a server of two hundred people keeps the
-    // person the keys are on in view
+    // person the keys are on in view. the selection is the row the person landed on,
+    // which is not their index once a heading is in the list above them
     let mut state = ratatui::widgets::ListState::default();
-    state.select(Some(app.member_index.min(items.len().saturating_sub(1))));
+    state.select(selected_item.or_else(|| Some(items.len().saturating_sub(1))));
     frame.render_stateful_widget(List::new(items), inner, &mut state);
 }
 
@@ -3100,6 +3132,40 @@ mod tests {
         let frame = crate::dump_frame(&app, 100, 30);
         assert!(frame.contains("replying to agneya"), "the reply banner is missing");
         assert!(frame.contains("on it"));
+    }
+
+    #[test]
+    fn the_member_list_says_who_is_here_and_who_is_not() {
+        let mut app = main_app();
+        app.focus = crate::app::Pane::Members;
+        let frame = crate::dump_frame(&app, 140, 40);
+        let online = app
+            .snapshot
+            .members
+            .iter()
+            .filter(|member| member.status != "offline")
+            .count();
+        let offline = app.snapshot.members.len() - online;
+        assert!(frame.contains(&format!("ONLINE {online}")), "no online heading:\n{frame}");
+        assert!(frame.contains(&format!("OFFLINE {offline}")), "no offline heading:\n{frame}");
+        // each heading sits above the people it counts
+        let lines: Vec<&str> = frame.lines().collect();
+        let at = lines
+            .iter()
+            .position(|line| line.contains("ONLINE"))
+            .expect("the online heading");
+        assert!(
+            lines[at + 1].contains(&app.snapshot.members[0].name),
+            "the heading is not above the first person:\n{frame}"
+        );
+        let at = lines
+            .iter()
+            .position(|line| line.contains("OFFLINE"))
+            .expect("the offline heading");
+        assert!(
+            lines[at + 1].contains(&app.snapshot.members[online].name),
+            "the offline heading is not above the first person who is out:\n{frame}"
+        );
     }
 
     #[test]

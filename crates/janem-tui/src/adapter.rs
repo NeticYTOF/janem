@@ -223,7 +223,11 @@ pub fn snapshot(
         posts: Vec::new(),
             inbox,
             search_results: Vec::new(),
-            members,
+            members: {
+                let mut members = members;
+                crate::app::group_members(&mut members);
+                members
+            },
             typing,
             channel_name,
             channel_topic,

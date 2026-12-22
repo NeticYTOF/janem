@@ -53,7 +53,11 @@ people on the right, one line of status at the bottom.
   when focused and wide enough (>= 100 cols). One cell gap on each side.
 - channel list: 22 cells at 100+ cols, 26 at 140+, hidden when the terminal is
   under 60 wide.
-- member list: hidden under 110 cols, 24 cells at 110+, 30 at 160+. while the
+- member list: hidden under 110 cols, 24 cells at 110+, 30 at 160+. the people who
+  are around come first under a heading that counts them (`ONLINE 5`), then the people
+  who are not under `OFFLINE 1`, in the server's own order inside each group, because
+  who is here is the question this list answers. a heading with nobody under it is not
+  drawn, and the cursor walks people, never a heading. while the
   connection is down its presence dots are the last thing discord said rather than
   the truth, so the pane's top row says `presence is old`, or `dots are old` when
   the pane is too narrow for the longer words. an unread count needs no such note:

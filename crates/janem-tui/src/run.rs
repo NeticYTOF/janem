@@ -665,6 +665,15 @@ pub enum Action {
         /// what to call it
         name: String,
     },
+    /// rename a thread, or archive it so it leaves the active list
+    EditThread {
+        /// which thread
+        channel: String,
+        /// the name it should carry, when it is being renamed
+        name: Option<String>,
+        /// whether it should be archived, when that is what is being changed
+        archived: Option<bool>,
+    },
     /// ask for the next page of members
     FetchMembers {
         /// which server

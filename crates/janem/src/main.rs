@@ -1095,6 +1095,25 @@ fn run_tui(
                     Err(err) => Some(format!("could not start that thread: {}", err.message())),
                 }
             }
+            Action::EditThread { channel, name, archived } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                let Ok(channel_id) = channel.parse::<u64>() else {
+                    return Some("that thread cannot be changed".to_owned());
+                };
+                let command = Command::EditThread {
+                    nonce: nonce(),
+                    channel_id: janem_discord::ChannelId(channel_id),
+                    name,
+                    archived,
+                };
+                match runtime_handle.block_on(sender.send(command)) {
+                    Ok(()) => None,
+                    Err(err) => Some(format!("could not change that thread: {}", err.message())),
+                }
+            }
             Action::FetchMembers { guild, after } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {

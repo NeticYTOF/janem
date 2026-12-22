@@ -31,6 +31,8 @@ pub enum Route {
     CreateDm,
     /// start a thread on a message
     CreateThread,
+    /// change a thread: what it is called, or whether it is still open
+    ThreadModify,
     /// mark a whole guild read
     GuildAck,
     /// one guild
@@ -104,6 +106,7 @@ impl Route {
             Self::UserChannels => "GET /users/@me/channels",
             Self::CreateDm => "POST /users/@me/channels",
             Self::CreateThread => "POST /channels/{channel}/messages/{message}/threads",
+            Self::ThreadModify => "PATCH /channels/{channel}",
             Self::GuildAck => "POST /guilds/{guild}/ack",
             Self::Guild => "GET /guilds/{guild}",
             Self::GuildChannels => "GET /guilds/{guild}/channels",
@@ -797,6 +800,36 @@ impl Rest {
             &path,
             Some(channel.0),
             Some(serde_json::json!({ "name": name })),
+            None,
+        )
+        .await
+    }
+
+    /// rename a thread, or archive it so it leaves the active list
+    ///
+    /// a thread is a channel with a parent, so changing it is the same call as changing
+    /// any channel: the name it carries and whether it is still open. only the fields
+    /// that are being changed go in the body, because a missing field is left alone
+    pub async fn modify_thread(
+        &self,
+        channel: ChannelId,
+        name: Option<&str>,
+        archived: Option<bool>,
+    ) -> Result<crate::model::Channel, Error> {
+        let mut body = serde_json::Map::new();
+        if let Some(name) = name {
+            body.insert("name".to_owned(), serde_json::json!(name));
+        }
+        if let Some(archived) = archived {
+            body.insert("archived".to_owned(), serde_json::json!(archived));
+        }
+        let path = format!("/channels/{channel}");
+        self.request(
+            Method::Patch,
+            Route::ThreadModify,
+            &path,
+            Some(channel.0),
+            Some(serde_json::Value::Object(body)),
             None,
         )
         .await
@@ -1576,6 +1609,10 @@ mod tests {
         );
         assert_eq!(Route::LeaveGroup.key(), "DELETE /channels/{channel}");
         assert_ne!(Route::LeaveGroup.key(), Route::RemoveRecipient.key());
+        // the same path as leaving, a different method: one closes a dm for you, the
+        // other changes a thread for everyone, so they cannot share a bucket
+        assert_eq!(Route::ThreadModify.key(), "PATCH /channels/{channel}");
+        assert_ne!(Route::ThreadModify.key(), Route::LeaveGroup.key());
     }
 
     #[test]

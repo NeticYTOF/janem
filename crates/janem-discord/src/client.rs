@@ -120,6 +120,17 @@ pub enum Command {
         /// what to call it
         name: String,
     },
+    /// rename a thread, or archive it so it leaves the active list
+    EditThread {
+        /// correlation id
+        nonce: String,
+        /// which thread
+        channel_id: ChannelId,
+        /// the name it should carry, when it is being renamed
+        name: Option<String>,
+        /// whether it should be archived, when that is what is being changed
+        archived: Option<bool>,
+    },
     /// open the dm with someone and hand back the refreshed dm list
     OpenDirectMessage {
         /// correlation id
@@ -1507,6 +1518,24 @@ async fn handle_command(
                             parent_id: channel_id,
                         })
                         .await;
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::EditThread { nonce, channel_id, name, archived } => {
+            match rest.modify_thread(channel_id, name.as_deref(), archived).await {
+                Ok(channel) => {
+                    {
+                        let writer = cache.writer();
+                        let mut guard = writer.write().expect("cache lock poisoned");
+                        // the gateway sends the same change, but the answer to this call is
+                        // the thread as it now is, so the list is right before the event lands
+                        let _ = guard.apply(
+                            "CHANNEL_UPDATE",
+                            &serde_json::to_value(&channel).unwrap_or(Value::Null),
+                        );
+                    }
                     let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
                 }
                 Err(error) => fail(nonce, error).await,

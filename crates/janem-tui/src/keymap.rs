@@ -102,6 +102,8 @@ pub enum Binding {
     PushToTalk,
     /// the sticker picker
     Stickers,
+    /// put the cursor on the first message that arrived since the last visit
+    JumpUnread,
     /// send what is in the composer
     Send,
     /// put a line break in the composer instead of sending
@@ -143,7 +145,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 47] = [
+    pub const ALL: [Binding; 48] = [
         Binding::MoveDown,
         Binding::MoveUp,
         Binding::PaneNext,
@@ -185,6 +187,7 @@ impl Binding {
         Binding::Leader,
         Binding::PushToTalk,
         Binding::Stickers,
+        Binding::JumpUnread,
         Binding::Send,
         Binding::Newline,
         Binding::Complete,
@@ -238,6 +241,7 @@ impl Binding {
             Binding::Leader => "leader",
             Binding::PushToTalk => "push_to_talk",
             Binding::Stickers => "stickers",
+            Binding::JumpUnread => "jump_unread",
             Binding::Send => "send",
             Binding::Newline => "newline",
             Binding::Complete => "complete",
@@ -291,6 +295,7 @@ impl Binding {
             Binding::Leader => "the leader window: one key, then one letter",
             Binding::PushToTalk => "hold to talk in a call",
             Binding::Stickers => "send a sticker",
+            Binding::JumpUnread => "jump to the first message you have not read",
             Binding::Send => "send what is in the box",
             Binding::Newline => "start a new line instead of sending",
             Binding::Complete => "take the suggestion picked",
@@ -314,7 +319,7 @@ impl Binding {
             | Binding::MessageEdit
             | Binding::MessageDelete
             | Binding::Pins => "message",
-            Binding::Acknowledge | Binding::MembersMore => "channel",
+            Binding::Acknowledge | Binding::MembersMore | Binding::JumpUnread => "channel",
             Binding::Send
             | Binding::Newline
             | Binding::Complete
@@ -564,6 +569,8 @@ impl Keymap {
         set(Binding::Acknowledge, &[plain(KeyCode::Char('A'))]);
         set(Binding::MembersMore, &[plain(KeyCode::Char('n'))]);
         set(Binding::Compose, &[plain(KeyCode::Char('i'))]);
+        // u for unread: the one letter left that a chat client would reach for
+        set(Binding::JumpUnread, &[plain(KeyCode::Char('u'))]);
         set(Binding::Search, &[plain(KeyCode::Char('/'))]);
         set(Binding::Gifs, &[plain(KeyCode::Char('g'))]);
         // capital G, next to the gif picker and just as short

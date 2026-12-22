@@ -259,6 +259,7 @@ shows its new key in the help, in the palette and in every hint.
 | `d` | delete your own message |
 | `t` | open the thread on the selected message |
 | `M` | start a thread on the selected message |
+| `u` | the first message that arrived since you were last here, or a line saying nothing is new |
 | `P` | pinned messages in this channel |
 | `A` | mark this server read |
 | `n` | load more members, with the member list focused |

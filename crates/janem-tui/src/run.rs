@@ -1269,6 +1269,22 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
         | Binding::Complete
         | Binding::SuggestNext
         | Binding::SuggestPrev => Action::None,
+        // the line above the first unread message says how much is new; this is the key
+        // that goes there, and the same answer means the two can never disagree
+        Binding::JumpUnread => {
+            match app.first_unread() {
+                Some(at) => {
+                    app.focus = Pane::Messages;
+                    app.message_index = at;
+                    app.notice = Some(format!(
+                        "{} new since you were last here",
+                        app.snapshot.messages.len() - at
+                    ));
+                }
+                None => app.notice = Some("nothing new here: you have read all of it".to_owned()),
+            }
+            Action::None
+        }
         Binding::Quit => Action::Quit,
         Binding::Compose => {
             app.editing = true;
@@ -5467,6 +5483,49 @@ mod tests {
         assert_eq!(handle_key(&mut app, key(KeyCode::Esc)), Action::None);
         assert!(app.notice.is_none());
         assert!(!app.leader);
+    }
+
+    #[test]
+    fn u_goes_to_the_first_message_that_arrived_since_the_last_visit() {
+        let mut app = main_app();
+        // the first row of the mock is a category heading, which is not a channel
+        app.channel_index = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| !row.is_category)
+            .expect("a text channel");
+        let channel = app.reading_channel().expect("a channel");
+        // the channel was left after its second message, so the third is the new one
+        app.read_marks
+            .insert(channel, app.snapshot.messages[1].id.clone());
+        app.message_index = app.snapshot.messages.len() - 1;
+        app.focus = Pane::Channels;
+
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('u'))), Action::None);
+        assert_eq!(app.message_index, 2, "the cursor did not land on the new one");
+        assert_eq!(app.focus, Pane::Messages, "the cursor has to be where it landed");
+        let notice = app.notice.clone().unwrap_or_default();
+        assert!(notice.contains("new since you were last here"), "{notice}");
+    }
+
+    #[test]
+    fn u_says_so_when_there_is_nothing_new() {
+        let mut app = main_app();
+        app.channel_index = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| !row.is_category)
+            .expect("a text channel");
+        let channel = app.reading_channel().expect("a channel");
+        app.read_marks.insert(
+            channel,
+            app.snapshot.messages.last().expect("messages").id.clone(),
+        );
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('u'))), Action::None);
+        let notice = app.notice.clone().unwrap_or_default();
+        assert!(notice.contains("nothing new here"), "{notice}");
     }
 
     #[test]

@@ -2626,6 +2626,17 @@ impl App {
         }
     }
 
+    /// where the messages that arrived since the last visit start
+    ///
+    /// the line above the first of them is drawn from this, and the key that goes there
+    /// reads the same answer, so the line and the jump can never disagree
+    pub fn first_unread(&self) -> Option<usize> {
+        let channel = self.reading_channel()?;
+        let mark = self.read_marks.get(&channel)?;
+        let at = self.snapshot.messages.iter().position(|row| &row.id == mark)?;
+        (at + 1 < self.snapshot.messages.len()).then_some(at + 1)
+    }
+
     /// whether the cursor is on the newest message of the channel being read
     pub fn at_bottom(&self) -> bool {
         !self.snapshot.messages.is_empty()
@@ -3339,6 +3350,7 @@ pub(crate) fn overlay_for(
                 item("open the thread", Some(&keys(Binding::ThreadOpen)), Some("message")),
                 item("start a thread", Some(&keys(Binding::ThreadNew)), Some("message")),
                 item("mark channel read", Some(&keys(Binding::Acknowledge)), Some("channel")),
+                item("jump to the first message you have not read", Some(&keys(Binding::JumpUnread)), Some("channel")),
                 item("load more members", Some(&keys(Binding::MembersMore)), Some("channel")),
                 item("pins in this channel", Some(&keys(Binding::Pins)), Some("message")),
                 item("find a gif", Some(&keys(Binding::Gifs)), Some("any")),

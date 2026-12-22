@@ -1009,11 +1009,7 @@ fn draw_messages(frame: &mut Frame, app: &App, area: Rect) {
     let width = inner.width as usize;
     // where the divider goes: the message just after the newest one this channel had
     // when it was last left, when that message is still in the list
-    let mark_at = app.reading_channel().and_then(|channel| {
-        let mark = app.read_marks.get(&channel)?;
-        let at = app.snapshot.messages.iter().position(|row| &row.id == mark)?;
-        (at + 1 < app.snapshot.messages.len()).then_some(at + 1)
-    });
+    let mark_at = app.first_unread();
     let mut lines: Vec<Line> = Vec::new();
     // where each message starts and ends in line space, so the rows it lands on can be
     // worked out once the scroll is known

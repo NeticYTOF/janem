@@ -3686,6 +3686,33 @@ mod tests {
     }
 
     #[test]
+    fn reading_a_channel_takes_its_mentions_off_the_server_row() {
+        let mut app = main_app();
+        // a server is selected, so its rail row is the sum of its channels
+        app.guild_index = 1;
+        let index = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| !row.is_category)
+            .expect("a channel");
+        app.channel_index = index;
+        app.snapshot.channels[index].unread = true;
+        app.snapshot.channels[index].mentions = 2;
+        app.snapshot.guilds[1].mentions = 5;
+        let channel = app.reading_channel().expect("a channel");
+        let newest = app.snapshot.messages.last().expect("messages").id.clone();
+        app.acked.insert(format!("{channel}:{newest}"));
+        app.keep_acked();
+
+        // the count on the server row is what the channels still hold, and this one holds
+        // nothing now
+        let left: u32 = app.snapshot.channels.iter().map(|row| row.mentions).sum();
+        assert_eq!(app.snapshot.guilds[1].mentions, left);
+        assert!(!app.snapshot.channels[index].unread);
+    }
+
+    #[test]
     fn reading_a_dm_clears_it_in_the_list_the_switcher_offers() {
         let mut app = main_app();
         // the dm list is selected, and its rows are the dms

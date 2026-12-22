@@ -195,6 +195,12 @@ pub(super) fn composer(buf: &mut Buffer, app: &App, area: Rect) {
     };
     // the line above the words says what enter will do, so nothing is a surprise
     if let Some((said, token)) = banner(app) {
+        // the keys are the half that has to be read, so the message gives way to them
+        let said = if cell_width(&said) > input.width as usize + 1 {
+            said.replacen("editing this message", "editing", 1)
+        } else {
+            said
+        };
         paint::write(
             buf,
             input.x,
@@ -214,9 +220,16 @@ pub(super) fn composer(buf: &mut Buffer, app: &App, area: Rect) {
             // the placeholder says the same place the header does, or the two lines
             // disagree about where a message goes
             Some((_, name)) => (format!("{} ", theme.icons.thread), name.clone()),
+            // in a forum the message goes to the post under the cursor, not to the forum
+            None if app.forum.is_some() => {
+                let post = app.snapshot.posts.get(app.post_index);
+                (String::new(), post.map(|post| post.title.clone()).unwrap_or_default())
+            }
             None => (theme.icons.text_channel.to_owned(), app.snapshot.channel_name.clone()),
         };
-        let words = if app.pending_files.len() > 1 {
+        let words = if app.posting.is_some() {
+            "a title, and the post under it".to_owned()
+        } else if app.pending_files.len() > 1 {
             "a line to go with the files, or enter to send them alone".to_owned()
         } else if !app.pending_files.is_empty() {
             "a line to go with the file, or enter to send it alone".to_owned()

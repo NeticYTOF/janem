@@ -958,7 +958,7 @@ impl OverlayKind {
         let close = keymap.keys_label(Binding::Dismiss);
         match self {
             Self::Confirm => format!("{pick} yes   {close} no"),
-            Self::Prompt => format!("{pick} saves   {close} cancels   an empty line clears it"),
+            Self::Prompt => format!("{pick} saves   {close} cancels   empty clears it"),
             _ => format!("{pick} pick   {close} close"),
         }
     }

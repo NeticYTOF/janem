@@ -441,8 +441,8 @@ fn posts(buf: &mut Buffer, app: &App, area: Rect, look: Look, plane: Color) {
         app.forum_tag_list.iter().find(|(known, _)| known == id).map(|(_, name)| name)
     });
     let heading = match tag {
-        Some(tag) => format!("# {name} \u{b7} {tag}"),
-        None => format!("# {name}"),
+        Some(tag) => format!("{} {name} \u{b7} {tag}", theme.icons.forum_channel),
+        None => format!("{} {name}", theme.icons.forum_channel),
     };
     title(buf, app, Pane::Channels, area, look, &heading);
     let inner = body(area, look);
@@ -607,11 +607,14 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
     // the server is usually bigger than the page of people the gateway has sent, and a
     // list that looks complete when it is not is the thing this row exists to stop
     if total > shown {
-        let said = format!(
-            "{} more, {} loads them",
-            total - shown,
-            app.keymap.keys_label(Binding::MembersMore)
-        );
+        let key = app.keymap.keys_label(Binding::MembersMore);
+        let long = format!("{} more, {key} loads them", total - shown);
+        // the key is the half that matters, so the words give way before it does
+        let said = if long.chars().count() > width + 1 {
+            format!("{key}  {} more", total - shown)
+        } else {
+            long
+        };
         rows.push(Row { inert: true, ..Row::default() });
         rows.push(Row {
             left: vec![Span::styled(fit(&said, width + 1), theme.style(Token::Faint))],

@@ -195,7 +195,7 @@ mod tests {
         app.focus = Pane::Channels;
         app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
         let text = dump_frame(&app, 140, 40);
-        assert!(text.contains("# showcase"), "{text}");
+        assert!(text.contains("\u{2261} showcase"), "{text}");
         // the pane is narrow, so a long title is cut with an ellipsis, not hidden, and
         // a post that carries a tag shows it after the title
         assert!(text.contains("my fan is ma"), "{text}");
@@ -243,7 +243,7 @@ mod tests {
         let text = dump_frame(&app, 100, 30);
         println!("{text}");
         assert!(
-            text.contains("# showcase · help"),
+            text.contains("\u{2261} showcase · help"),
             "the heading names the filter: {text}"
         );
     }

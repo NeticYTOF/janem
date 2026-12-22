@@ -40,7 +40,7 @@ pub(super) fn header(buf: &mut Buffer, app: &App, area: Rect) {
     // why the message list changed under them
     let grid = app.forum.as_ref().filter(|_| app.snapshot.messages.is_empty());
     let (icon, name) = match (&app.thread_open, grid) {
-        (_, Some((_, name))) => (theme.icons.text_channel, name.clone()),
+        (_, Some((_, name))) => (theme.icons.forum_channel, name.clone()),
         (Some((_, name)), _) => (theme.icons.thread, name.clone()),
         _ => (theme.icons.text_channel, app.snapshot.channel_name.clone()),
     };
@@ -327,7 +327,7 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect) {
         );
         let y = inner.bottom() - 1;
         let line = Rect { y, height: 1, ..inner };
-        paint::fill(buf, line, theme.color(Token::SurfaceAlt));
+        paint::fill(buf, line, theme.color(Token::Surface));
         paint::write(
             buf,
             inner.x + 1,
@@ -345,7 +345,8 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect) {
 
     // a channel fades up when it is opened, so the change of subject is seen
     let page = app.motion.enter(&format!("page:{}", app.talk.borrow().channel), 180.0);
-    paint::veil(buf, area, plane, 1.0 - page);
+    // it starts half there, since walking down the channels should not blink
+    paint::veil(buf, area, plane, (1.0 - page) * 0.5);
 }
 
 /// where the window sits this frame, on its way to where it should be
@@ -462,7 +463,7 @@ fn nothing_said(buf: &mut Buffer, app: &App, area: Rect) {
             middle,
             &[
                 Span::styled(key, theme.bold(Token::Accent)),
-                Span::styled(" starts one", theme.style(Token::Faint)),
+                Span::styled(" to type", theme.style(Token::Faint)),
             ],
         );
     }
@@ -845,7 +846,8 @@ pub(super) fn picture_rows(
 
 /// what people thought of it, as chips that go onto another line rather than off the edge
 fn reactions(theme: &Theme, message: &MessageRow, measure: usize, out: &mut Vec<Said>) {
-    let chip = paint::mix(theme.color(Token::Canvas), theme.color(Token::SurfaceAlt), 0.85);
+    // a step above the tone of a picked message, so a chip is a chip there as well
+    let chip = paint::mix(theme.color(Token::SurfaceAlt), theme.color(Token::BorderFocus), 0.3);
     let mut spans: Vec<Span<'static>> = Vec::new();
     for reaction in &message.reactions {
         let (name, count) = reaction.rsplit_once(' ').unwrap_or((reaction, ""));
@@ -854,7 +856,7 @@ fn reactions(theme: &Theme, message: &MessageRow, measure: usize, out: &mut Vec<
             out.push(Said::of(std::mem::take(&mut spans)));
         }
         spans.push(Span::styled(format!(" {name} "), theme.style(Token::Text).bg(chip)));
-        spans.push(Span::styled(format!("{count} "), theme.bold(Token::Muted).bg(chip)));
+        spans.push(Span::styled(format!("{count} "), theme.bold(Token::Text).bg(chip)));
         spans.push(Span::raw(" "));
     }
     if !spans.is_empty() {

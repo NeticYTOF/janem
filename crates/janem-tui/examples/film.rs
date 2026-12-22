@@ -6,10 +6,11 @@
 //!
 //! Frames are written with their colours and separated by a form feed.
 
-use janem_tui::app::{App, MessageRow, mock_snapshot};
+use janem_tui::app::{App, Connection, MessageRow, VoiceRow, mock_snapshot};
 use janem_tui::{OverlayKind, Pane, Screen, Theme, dump_frame_ansi};
 
-const SCENES: &str = "arrive, popup, close, walk, scroll, rail, members, notice, login, typing, page";
+const SCENES: &str = "arrive, popup, close, walk, scroll, rail, members, notice, login, typing, page, \
+    offline, lost, call, reply, edit, empty, thread, post";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -68,6 +69,44 @@ fn main() {
         "login" => app.screen = Screen::Login(janem_tui::LoginState::Waiting),
         "page" => app.channel_index = 2,
         "typing" => {}
+        // the rest are states rather than movements, for looking at one frame of each
+        "offline" => app.snapshot.connection = Connection::Offline { reason: "the token expired".into() },
+        "lost" => app.snapshot.connection = Connection::Reconnecting { resumable: false },
+        "call" => {
+            app.voice = Some("c6".into());
+            app.voice_members = vec![
+                VoiceRow::new("1".into(), "agneya".into(), false, false),
+                VoiceRow::new("2".into(), "orry".into(), true, false),
+            ];
+        }
+        "reply" => {
+            app.focus = Pane::Messages;
+            app.message_index = 0;
+            app.reply_to = Some((app.snapshot.messages[0].id.clone(), app.snapshot.messages[0].author.clone()));
+            app.editing = true;
+        }
+        "edit" => {
+            app.focus = Pane::Messages;
+            let message = app.snapshot.messages[0].clone();
+            app.message_index = 0;
+            app.start_edit(message.id, message.body);
+        }
+        "empty" => {
+            app.snapshot.messages.clear();
+            app.snapshot.typing.clear();
+        }
+        "thread" => {
+            app.focus = Pane::Messages;
+            app.thread_open = Some(("t1".into(), "the homelab box".into()));
+            app.snapshot.thread_parent = Some(("c1".into(), "general".into()));
+        }
+        "post" => {
+            app.forum = Some(("c3".into(), "showcase".into()));
+            app.snapshot.messages.clear();
+            app.posting = Some("c3".into());
+            app.focus = Pane::Messages;
+            app.editing = true;
+        }
         other => {
             eprintln!("no scene called {other}. there are: {SCENES}");
             std::process::exit(2);

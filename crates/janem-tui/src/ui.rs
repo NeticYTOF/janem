@@ -851,7 +851,7 @@ mod tests {
         for (width, height) in [(100u16, 30u16), (140, 40), (180, 50)] {
             let frame = crate::dump_frame(&app, width, height);
             assert!(
-                frame.contains("# showcase  2 posts"),
+                frame.contains("\u{2261} showcase  2 posts"),
                 "{width}x{height} says how many posts there are:\n{frame}"
             );
             // the first post's title is in the sidebar row and again in its tile
@@ -957,7 +957,7 @@ mod tests {
         app.focus = crate::app::Pane::Messages;
         let frame = crate::dump_frame(&app, 120, 30);
         assert!(
-            frame.contains("the posts are in the list on the left"),
+            frame.contains("h goes to the list of posts"),
             "{frame}"
         );
     }

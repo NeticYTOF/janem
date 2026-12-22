@@ -110,6 +110,15 @@ fn width(kind: OverlayKind, area: Rect) -> u16 {
     wide.min(area.width.saturating_sub(4))
 }
 
+/// a menu about a message stays over the conversation the message is in
+fn width_here(app: &App, kind: OverlayKind, area: Rect) -> u16 {
+    let wide = width(kind, area);
+    match app.regions.get().messages.width {
+        pane if about_a_message(kind) && pane > 40 => wide.min(pane - 2),
+        _ => wide,
+    }
+}
+
 /// where a popup goes, once it is known how big it is
 fn place(app: &App, kind: OverlayKind, area: Rect, wide: u16, tall: u16) -> Rect {
     let centred = area.x + (area.width - wide) / 2;
@@ -146,7 +155,7 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     let kind = overlay.kind;
     let tone = theme.color(Token::Overlay);
     let items = overlay.filtered();
-    let wide = width(kind, area);
+    let wide = width_here(app, kind, area);
     let room = wide.saturating_sub(4) as usize;
     let (rows, selected) = rows(app, overlay, &items, room);
 
@@ -312,6 +321,8 @@ fn hidden(kind: OverlayKind) -> bool {
             | OverlayKind::Inbox
             | OverlayKind::Gifs
             | OverlayKind::Reactions
+            // the title already says which folder these are in
+            | OverlayKind::Files
     )
 }
 
@@ -366,6 +377,16 @@ fn rows(
         }
 
         let mut right: Vec<Span<'static>> = Vec::new();
+        // a file's size is read down the right edge, like the weight it is
+        let mut named = (*item).clone();
+        if kind == OverlayKind::Files
+            && let Some((name, size)) = item.label.rsplit_once("  ")
+            && size.starts_with(|first: char| first.is_ascii_digit())
+        {
+            right.push(Span::styled(size.to_owned(), theme.style(Token::Muted)));
+            named.label = name.to_owned();
+        }
+        let item = &named;
         if place && !description.is_empty() {
             let token = if description.contains("mention") {
                 Token::Accent

@@ -124,7 +124,7 @@ fn hint(app: &App, width: u16) -> String {
         Pane::Guilds => "j/k pick a server  h/l move  i type  ? keys".to_owned(),
         // in a call the channel pane also drives the people in it
         Pane::Channels if !app.voice_members.is_empty() => format!(
-            "[ ] pick  m mute  +/- vol  s share  {} talk  v leave",
+            "[/] pick  m mute  +/- vol  s share  {} talk  v leave",
             key(Binding::PushToTalk),
         ),
         // a forum's keys are its own: the list is posts, and the two things a person
@@ -143,8 +143,8 @@ fn hint(app: &App, width: u16) -> String {
         Pane::Channels => "j/k pick a channel  h/l move  i type  ? keys".to_owned(),
         // the grid is a view of the list beside it, so the hint says where the keys that
         // walk it live rather than pretending the tiles are the thing
-        Pane::Messages if app.forum.is_some() && app.snapshot.messages.is_empty() => {
-            "the posts are in the list on the left, h moves there".to_owned()
+        Pane::Messages if app.forum.is_some() && app.snapshot.messages.is_empty() && !app.editing => {
+            "h goes to the list of posts  i type  ? keys".to_owned()
         }
         // while a message is being written the letters are letters, so naming what they
         // do outside the box would be naming keys that do not work

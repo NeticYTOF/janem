@@ -855,12 +855,21 @@ fn composer_banner(app: &App) -> Option<String> {
     // and a list of names would push the keys off the end of it, and the picker marks
     // the files themselves
     if !app.pending_files.is_empty() {
+        // the size sits beside the name, because a file's weight is the one thing that
+        // decides whether it will go, and a wait followed by a refusal is the worst way
+        // to find that out
+        let size: u64 = app
+            .pending_files
+            .iter()
+            .map(|path| std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0))
+            .sum();
+        let weighed = janem_discord::size_words(size);
         return Some(if app.pending_files.len() == 1 {
             let name = crate::app::name_of(&app.pending_files[0]);
-            format!("{name} is picked - enter sends it, esc drops it")
+            format!("{name}, {weighed} - enter sends it, esc drops it")
         } else {
             format!(
-                "{} files picked - enter sends them, esc drops them",
+                "{} files, {weighed} - enter sends them, esc drops them",
                 app.pending_files.len()
             )
         });

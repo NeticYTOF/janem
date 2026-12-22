@@ -2316,6 +2316,19 @@ impl App {
             self.notice = Some(format!("{} is off the message", name_of(&path)));
             return false;
         }
+        // a file too heavy to send is refused where it is picked, because the other
+        // end of this is a wait and then a refusal, and the file's own size answers
+        // that question before either
+        let size = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+        if size > janem_discord::MAX_UPLOAD_BYTES {
+            self.notice = Some(format!(
+                "{} is {} and discord takes at most {}: it is not picked",
+                name_of(&path),
+                janem_discord::size_words(size),
+                janem_discord::size_words(janem_discord::MAX_UPLOAD_BYTES)
+            ));
+            return false;
+        }
         if self.pending_files.len() >= MAX_ATTACHMENTS {
             self.notice = Some(format!(
                 "a message carries {MAX_ATTACHMENTS} files: send these before picking another"
@@ -3158,6 +3171,23 @@ mod tests {
             .map(|binding| binding.label())
             .collect();
         assert!(missing.is_empty(), "not in the palette: {missing:?}");
+    }
+
+    #[test]
+    fn a_file_too_heavy_to_send_is_refused_when_it_is_picked() {
+        let mut app = App::new(Theme::default());
+        let path = std::env::temp_dir().join("janem-too-heavy.bin");
+        let file = std::fs::File::create(&path).expect("a file");
+        // a sparse file: the size is real without writing any of it
+        file.set_len(janem_discord::MAX_UPLOAD_BYTES + 1).expect("a size");
+        drop(file);
+
+        assert!(!app.hold_file(path.to_string_lossy().to_string()));
+        assert!(app.pending_files.is_empty(), "it was held anyway");
+        let notice = app.notice.clone().unwrap_or_default();
+        assert!(notice.contains("discord takes at most"), "{notice}");
+        assert!(notice.contains("it is not picked"), "{notice}");
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

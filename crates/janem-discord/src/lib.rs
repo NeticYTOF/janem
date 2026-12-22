@@ -49,3 +49,22 @@ pub use ids::{
 
 /// crate version, reported by `janem --version`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// the most one message's files may weigh, in bytes
+///
+/// discord takes more on a boosted server, and the server says how much when it
+/// refuses, so this is the floor every server takes rather than a guess at the ceiling
+pub const MAX_UPLOAD_BYTES: u64 = 25 * 1024 * 1024;
+
+/// a size in the words a person reads
+///
+/// bytes under a megabyte are said in kilobytes, because "0 mb" is not a size, and a
+/// megabyte is said with one decimal so a file that is just over a limit does not read
+/// as if it were a whole megabyte over it
+pub fn size_words(bytes: u64) -> String {
+    let kib = bytes as f64 / 1024.0;
+    if kib < 1024.0 {
+        return format!("{kib:.0} kb");
+    }
+    format!("{:.1} mb", kib / 1024.0)
+}

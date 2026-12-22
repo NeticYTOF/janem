@@ -3577,7 +3577,7 @@ mod tests {
         // the banner over the box names the file and both keys, because a file waiting
         // under a box that says nothing looks like it went already
         let frame = crate::dump_frame(&app, 100, 30);
-        assert!(frame.contains("shot.png is picked"), "{frame}");
+        assert!(frame.contains("shot.png,"), "{frame}");
         assert!(frame.contains("enter sends it"), "{frame}");
         assert!(frame.contains("esc drops it"), "{frame}");
 
@@ -3635,7 +3635,7 @@ mod tests {
         // the banner counts them and says they go together, and fits the box at 100
         // columns rather than being cut off in the middle of a key
         let frame = crate::dump_frame(&app, 100, 30);
-        assert!(frame.contains("2 files picked"), "{frame}");
+        assert!(frame.contains("2 files,"), "{frame}");
         assert!(frame.contains("enter sends them, esc drops them"), "{frame}");
 
         // and one enter sends both
@@ -3692,7 +3692,7 @@ mod tests {
 
         // and the banner says they are waiting again
         let frame = crate::dump_frame(&app, 100, 30);
-        assert!(frame.contains("2 files picked"), "{frame}");
+        assert!(frame.contains("2 files,"), "{frame}");
 
         // a refusal that arrives after the channel changed drops them rather than
         // putting them under a box they were never sent from

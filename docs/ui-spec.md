@@ -285,7 +285,9 @@ In the composer: `enter` sends, `alt+enter` and `ctrl+j` insert a newline,
 line, `backspace` deletes behind the cursor and `delete` under it, `up`/`down` walk
 the autocomplete, `@` and `#` and `:` open autocomplete, `esc` leaves the composer.
 The cursor is drawn as a reversed cell, and a line longer than the box wraps inside it
-rather than running off the edge. Every key in this paragraph is a binding in the keymap
+rather than running off the edge. A file held under the box is named with its size in the
+line above it, because its weight is what decides whether it will go, and a file heavier
+than discord takes is refused where it is picked rather than after the wait. Every key in this paragraph is a binding in the keymap
 file, so a file can move sending, the line break and the suggestion keys like any other
 key, and while a suggestion list is open the line above the box says which keys take the
 one picked and which walk it.

@@ -600,28 +600,20 @@ impl Rest {
             });
         }
 
+        // the limit is on the whole message, so it is counted across the files rather
+        // than per file, and it is counted from the files' own sizes: a file too big to
+        // send is refused before it is pulled into memory, which is the difference
+        // between a refusal and a machine that swaps
+        let sizes: Vec<u64> = paths
+            .iter()
+            .map(|path| std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0))
+            .collect();
+        if let Some(said) = over_limit(&sizes) {
+            return Err(Error::Internal(said));
+        }
         let mut form = reqwest::multipart::Form::new().text("payload_json", payload.to_string());
-        let mut total = 0u64;
         for (at, path) in paths.iter().enumerate() {
             let bytes = std::fs::read(path)?;
-            total += bytes.len() as u64;
-            // the limit is on the whole message, so it is counted across the files
-            // rather than per file
-            if total > MAX_DOWNLOAD {
-                return Err(Error::Internal(if paths.len() == 1 {
-                    format!(
-                        "that file is {} mib, discord will not take more than {} mib",
-                        bytes.len() / (1024 * 1024),
-                        MAX_DOWNLOAD / (1024 * 1024)
-                    )
-                } else {
-                    format!(
-                        "those files are {} mib together, discord will not take more than {} mib",
-                        total / (1024 * 1024),
-                        MAX_DOWNLOAD / (1024 * 1024)
-                    )
-                }));
-            }
             let name = path
                 .file_name()
                 .and_then(|name| name.to_str())
@@ -943,6 +935,25 @@ impl Rest {
         self.request(Method::Get, Route::CurrentUser, &path, None, None, None)
             .await
     }
+}
+
+/// what to say about files that weigh too much, when they do
+///
+/// the sizes are the files' own, so this answers before anything is read
+fn over_limit(sizes: &[u64]) -> Option<String> {
+    let total: u64 = sizes.iter().sum();
+    if total <= crate::MAX_UPLOAD_BYTES {
+        return None;
+    }
+    let said = if sizes.len() == 1 {
+        format!("that file is {}", crate::size_words(total))
+    } else {
+        format!("those files are {} together", crate::size_words(total))
+    };
+    Some(format!(
+        "{said}, and discord takes at most {}",
+        crate::size_words(crate::MAX_UPLOAD_BYTES)
+    ))
 }
 
 /// percent-encode an emoji for a path segment
@@ -1286,6 +1297,22 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_file_that_weighs_too_much_is_named_with_its_size() {
+        let limit = crate::MAX_UPLOAD_BYTES;
+        // one file over the limit, said in the words a person reads
+        let said = super::over_limit(&[limit + 1]).expect("over the limit");
+        assert!(said.contains("that file is 25.0 mb"), "{said}");
+        assert!(said.contains("discord takes at most 25.0 mb"), "{said}");
+        // several files are counted together, since the limit is on the message
+        assert!(super::over_limit(&[limit / 2, limit / 2]).is_none());
+        let said = super::over_limit(&[limit / 2, limit]).expect("over the limit");
+        assert!(said.contains("those files are"), "{said}");
+        // and a size under a megabyte is not "0 mb"
+        assert_eq!(crate::size_words(2048), "2 kb");
+        assert_eq!(crate::size_words(limit), "25.0 mb");
+    }
 
     #[test]
     fn a_unicode_emoji_is_percent_encoded() {

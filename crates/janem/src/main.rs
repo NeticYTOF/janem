@@ -1478,6 +1478,7 @@ fn overlay_kind(kind: &str) -> janem_tui::OverlayKind {
     "viewer" => janem_tui::OverlayKind::Viewer,
     "folders" => janem_tui::OverlayKind::Folders,
     "move-to-folder" => janem_tui::OverlayKind::MoveToFolder,
+    "streams" => janem_tui::OverlayKind::Streams,
         "confirm" => janem_tui::OverlayKind::Confirm,
         _ => janem_tui::OverlayKind::Palette,
     }

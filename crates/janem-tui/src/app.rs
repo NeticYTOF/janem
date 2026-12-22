@@ -983,6 +983,8 @@ pub enum OverlayKind {
     Folders,
     /// where to put the server under the cursor
     MoveToFolder,
+    /// who in this server is sharing a screen or showing a camera
+    Streams,
 }
 
 impl OverlayKind {
@@ -1018,6 +1020,7 @@ impl OverlayKind {
             Self::Viewer => "picture",
             Self::Folders => "folders",
             Self::MoveToFolder => "put this server in",
+            Self::Streams => "sharing here",
         }
     }
 
@@ -1032,6 +1035,9 @@ impl OverlayKind {
         match self {
             Self::Confirm => format!("{pick} yes   {close} no"),
             Self::Prompt => format!("{pick} saves   {close} cancels   empty clears it"),
+            // a card that only reads has nothing to pick, so it does not offer a key
+            // that would do nothing
+            Self::Streams | Self::Debug | Self::Keymap => format!("{close} close"),
             _ => format!("{pick} pick   {close} close"),
         }
     }
@@ -3133,6 +3139,7 @@ impl App {
             OverlayKind::Settings => Overlay::of(kind, settings_items(self)),
             OverlayKind::Accounts => Overlay::of(kind, account_items(self)),
             OverlayKind::Leader => Overlay::of(kind, leader_items(self)),
+            OverlayKind::Streams => Overlay::of(kind, stream_items(self)),
             OverlayKind::Theme => Overlay::of(kind, theme_items(self)),
             OverlayKind::Colours => Overlay::of(kind, colour_items(self)),
             OverlayKind::Choice => {
@@ -4354,6 +4361,49 @@ mod tests {
 /// two servers can hold a channel of the same name and "in #general" is then a guess;
 /// when the list is narrowed to one server the title already names it, so the row does
 /// not say it twice
+/// who in this server is sharing a screen or showing their camera
+///
+/// discord says so on the voice state, so the card reads it off the call janem is in and
+/// off the rooms the channel list already knows about
+fn stream_items(app: &App) -> Vec<OverlayItem> {
+    let channel_name = |id: &str| {
+        app.snapshot
+            .channels
+            .iter()
+            .find(|row| row.id == id)
+            .map(|row| row.name.clone())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| id.to_owned())
+    };
+    let mut out = Vec::new();
+    let mut add = |name: &str, stream: bool, video: bool, room: &str| {
+        let what = match (stream, video) {
+            (true, true) => "sharing a screen, camera on",
+            (true, false) => "sharing a screen",
+            (false, true) => "camera on",
+            (false, false) => return,
+        };
+        out.push(OverlayItem {
+            label: name.to_owned(),
+            key: None,
+            description: Some(format!("{what}  #{room}")),
+        });
+    };
+    if let Some(channel) = app.voice.clone() {
+        let room = channel_name(&channel);
+        for member in &app.voice_members {
+            add(&member.name, member.stream, member.video, &room);
+        }
+    }
+    for (channel, people) in &app.snapshot.voice_rooms {
+        let room = channel_name(channel);
+        for person in people {
+            add(&person.name, person.stream, person.video, &room);
+        }
+    }
+    out
+}
+
 fn inbox_items(snapshot: &Snapshot, show_server: bool) -> Vec<OverlayItem> {
     snapshot
         .inbox
@@ -4471,6 +4521,11 @@ pub(crate) fn overlay_for(
                     Some("servers"),
                 ),
                 item(
+                    "who is sharing a screen",
+                    Some(&keys(Binding::Streams)),
+                    Some("voice"),
+                ),
+                item(
                     "every thread in this server",
                     Some(&keys(Binding::Threads)),
                     Some("thread"),
@@ -4537,6 +4592,8 @@ pub(crate) fn overlay_for(
         // the message actions are built in open_overlay, because they depend on the
         // message under the cursor
         OverlayKind::Actions => Vec::new(),
+        // and who is sharing, because it reads the app's own call as well as the snapshot
+        OverlayKind::Streams => Vec::new(),
         // so is the file list, because it depends on the folder being looked at
         OverlayKind::Files => Vec::new(),
         // and the thread menu, because it is about the thread that is open

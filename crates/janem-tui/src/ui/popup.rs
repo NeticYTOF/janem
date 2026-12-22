@@ -101,6 +101,7 @@ fn width(kind: OverlayKind, area: Rect) -> u16 {
         | OverlayKind::Debug
         | OverlayKind::Folders
         | OverlayKind::MoveToFolder
+        | OverlayKind::Streams
         | OverlayKind::Inbox
         | OverlayKind::Links => (area.width * 6 / 10).clamp(66, 84),
         OverlayKind::Choice
@@ -160,6 +161,7 @@ fn place(app: &App, kind: OverlayKind, area: Rect, wide: u16, tall: u16) -> Rect
         | OverlayKind::Debug
         | OverlayKind::Folders
         | OverlayKind::MoveToFolder
+        | OverlayKind::Streams
     ) {
         let rail = app.regions.get().rail;
         if card.x < rail.right() {
@@ -633,6 +635,7 @@ pub(super) fn empty_line(kind: OverlayKind) -> String {
         OverlayKind::Threads => "no threads here, M on a message starts one",
         OverlayKind::Downloads => "nothing fetched yet, save a file from a message",
         OverlayKind::Folders => "no folders yet: discord keeps them in your account settings",
+        OverlayKind::Streams => "nobody here is sharing a screen or showing a camera",
         OverlayKind::Palette => "no commands match",
         OverlayKind::Keymap => "no keys match",
         OverlayKind::Reactions => "no emoji to react with",

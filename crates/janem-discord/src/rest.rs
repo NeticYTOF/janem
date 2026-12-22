@@ -381,9 +381,11 @@ impl Rest {
 
     /// run one, as an interaction
     ///
-    /// the options are sent as the strings that were typed, which is what a text
-    /// command can honestly offer: a number option typed as a number still arrives
-    /// as text, and discord takes it for the common cases
+    /// the words typed after the name are the options, in the order the command asks
+    /// for them. a text option takes the word as it is; a number, a whole number and a
+    /// yes or no are sent as what they are, because discord checks the type and a `3`
+    /// where it wanted `3` as a number comes back refused with nothing in the sentence
+    /// a person can act on
     pub async fn run_command(
         &self,
         channel: ChannelId,
@@ -391,13 +393,23 @@ impl Rest {
         command: &crate::model::AppCommand,
         args: &[String],
     ) -> Result<(), Error> {
+        // a required option with nothing after it is refused here, with the names in
+        // the sentence, rather than letting discord say the command was invalid
+        let missing = missing_required(command, args);
+        if !missing.is_empty() {
+            return Err(Error::Internal(format!(
+                "/{} needs {}: type the command with a word for each",
+                command.name,
+                missing.join(" and ")
+            )));
+        }
         let mut options = Vec::new();
         for (index, option) in command.options.iter().enumerate() {
-            let Some(value) = args.get(index) else { break };
+            let Some(word) = args.get(index) else { break };
             options.push(serde_json::json!({
                 "type": option.kind.max(3),
                 "name": option.name,
-                "value": value,
+                "value": option_value(option, word)?,
             }));
         }
         let mut data = serde_json::json!({
@@ -940,6 +952,56 @@ impl Rest {
 }
 
 /// percent-encode an emoji for a path segment
+/// the required options that have no word after them
+///
+/// the words are matched to the options in order, so an option counts as given when
+/// there is a word at its place and the word is not blank
+fn missing_required(command: &crate::model::AppCommand, args: &[String]) -> Vec<String> {
+    command
+        .options
+        .iter()
+        .enumerate()
+        .filter(|(index, option)| {
+            option.required
+                && args
+                    .get(*index)
+                    .map(|word| word.trim().is_empty())
+                    .unwrap_or(true)
+        })
+        .map(|(_, option)| option.name.clone())
+        .collect()
+}
+
+/// the value discord wants for one option, from the word that was typed
+///
+/// the types are discord's own numbers: 4 is a whole number, 5 is yes or no, 10 is a
+/// number, and everything else is taken as text
+fn option_value(
+    option: &crate::model::CommandOption,
+    word: &str,
+) -> Result<serde_json::Value, Error> {
+    let trimmed = word.trim();
+    let wants = |what: &str| {
+        Error::Internal(format!("the {} option wants {what}", option.name))
+    };
+    match option.kind {
+        4 => trimmed
+            .parse::<i64>()
+            .map(|value| serde_json::json!(value))
+            .map_err(|_| wants("a whole number")),
+        10 => trimmed
+            .parse::<f64>()
+            .map(|value| serde_json::json!(value))
+            .map_err(|_| wants("a number")),
+        5 => match trimmed.to_lowercase().as_str() {
+            "true" | "yes" | "y" | "on" | "1" => Ok(serde_json::json!(true)),
+            "false" | "no" | "n" | "off" | "0" => Ok(serde_json::json!(false)),
+            _ => Err(wants("yes or no")),
+        },
+        _ => Ok(serde_json::json!(word)),
+    }
+}
+
 /// a snowflake-shaped number, for the nonce an interaction wants
 ///
 /// discord only asks that it be unique per send, so the clock in milliseconds
@@ -982,6 +1044,68 @@ mod encode_tests {
 
 #[cfg(test)]
 mod tests {
+    use crate::model::{AppCommand, CommandOption};
+
+    fn option(name: &str, kind: u8, required: bool) -> CommandOption {
+        CommandOption {
+            name: name.to_owned(),
+            kind,
+            required,
+            ..CommandOption::default()
+        }
+    }
+
+    #[test]
+    fn a_number_option_is_sent_as_a_number() {
+        // discord checks the type, so "3" where it wanted 3 is a refusal
+        let whole = option("count", 4, true);
+        assert_eq!(super::option_value(&whole, "3").unwrap(), serde_json::json!(3));
+        assert!(super::option_value(&whole, "three").is_err());
+
+        let number = option("ratio", 10, false);
+        assert_eq!(super::option_value(&number, "1.5").unwrap(), serde_json::json!(1.5));
+
+        // a text option keeps what was typed, spaces and all
+        let text = option("reason", 3, true);
+        assert_eq!(
+            super::option_value(&text, "the build broke").unwrap(),
+            serde_json::json!("the build broke")
+        );
+    }
+
+    #[test]
+    fn a_yes_or_no_option_takes_the_words_people_type() {
+        let yes = option("loud", 5, false);
+        for word in ["true", "yes", "y", "on", "1"] {
+            assert_eq!(super::option_value(&yes, word).unwrap(), serde_json::json!(true), "{word}");
+        }
+        for word in ["false", "no", "n", "off", "0"] {
+            assert_eq!(super::option_value(&yes, word).unwrap(), serde_json::json!(false), "{word}");
+        }
+        let wrong = super::option_value(&yes, "maybe").unwrap_err();
+        assert!(wrong.message().contains("loud"), "{}", wrong.message());
+        assert!(wrong.message().contains("yes or no"), "{}", wrong.message());
+    }
+
+    #[test]
+    fn a_required_option_with_no_word_is_named_before_discord_is_asked() {
+        let command = AppCommand {
+            name: "remind".to_owned(),
+            options: vec![option("what", 3, true), option("when", 3, true), option("loud", 5, false)],
+            ..AppCommand::default()
+        };
+        assert_eq!(
+            super::missing_required(&command, &["ship it".to_owned()]),
+            vec!["when".to_owned()]
+        );
+        assert!(super::missing_required(&command, &["ship it".to_owned(), "tomorrow".to_owned()]).is_empty());
+        // a blank word is not a word
+        assert_eq!(
+            super::missing_required(&command, &["ship it".to_owned(), "  ".to_owned()]),
+            vec!["when".to_owned()]
+        );
+    }
+
     use super::*;
 
     #[test]

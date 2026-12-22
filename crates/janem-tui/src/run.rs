@@ -5593,6 +5593,74 @@ mod tests {
     }
 
     #[test]
+    fn a_message_in_an_open_thread_appears_without_opening_it_again() {
+        use serde_json::json;
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (sender, events) = tokio::sync::mpsc::channel(4);
+        let mut live = Live::new(cache.clone(), events);
+        let mut app = main_app();
+        app.guild_index = 1;
+        // the thread is what is open, which is what refresh builds the snapshot for
+        let thread = 900000000000000001u64;
+        app.thread_open = Some((thread.to_string(), "the homelab box".to_owned()));
+        {
+            let writer = cache.writer();
+            let mut guard = writer.write().expect("the cache");
+            guard
+                .apply(
+                    "GUILD_CREATE",
+                    &json!({
+                        "id": "1",
+                        "name": "hack club",
+                        "channels": [
+                            { "id": "100", "guild_id": "1", "name": "general", "type": 0 },
+                            {
+                                "id": thread.to_string(),
+                                "guild_id": "1",
+                                "parent_id": "100",
+                                "name": "the homelab box",
+                                "type": 11
+                            }
+                        ]
+                    }),
+                )
+                .expect("a guild with the thread in it");
+            guard
+                .apply(
+                    "MESSAGE_CREATE",
+                    &json!({
+                        "id": "700",
+                        "channel_id": thread.to_string(),
+                        "author": { "id": "9", "username": "agneya" },
+                        "content": "it is alive again",
+                        "timestamp": "2026-12-22T17:00:00+00:00"
+                    }),
+                )
+                .expect("a message in the thread");
+        }
+        // an event of any kind is what makes the snapshot rebuild, and the rebuild is
+        // against the thread, so what arrived is on screen without leaving it
+        sender
+            .try_send(janem_discord::ClientEvent::ThreadsChanged(janem_discord::GuildId(1)))
+            .expect("the event channel has room");
+        live.pump(&mut app);
+        let bodies: Vec<&str> = app
+            .snapshot
+            .messages
+            .iter()
+            .map(|message| message.body.as_str())
+            .collect();
+        assert!(
+            bodies.iter().any(|body| body.contains("it is alive again")),
+            "{bodies:?}"
+        );
+        // and the snapshot is the thread's, not the channel's underneath it: one message
+        // in the thread is one message on screen
+        assert_eq!(app.snapshot.channel_name, "the homelab box");
+        assert_eq!(app.snapshot.messages.len(), 1, "{bodies:?}");
+    }
+
+    #[test]
     fn a_thread_event_asks_for_the_list_once_and_then_waits_out_the_cooldown() {
         let (_sender, events) = tokio::sync::mpsc::channel(4);
         let mut live =

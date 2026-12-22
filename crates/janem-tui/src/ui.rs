@@ -340,7 +340,11 @@ fn draw_guilds(frame: &mut Frame, app: &App, area: Rect) {
         })
         .collect();
 
-    frame.render_widget(List::new(items), inner);
+    // the list scrolls with the selection, so a rail longer than the screen keeps the
+    // server the keys are on in view
+    let mut state = ratatui::widgets::ListState::default();
+    state.select(Some(app.guild_index.min(items.len().saturating_sub(1))));
+    frame.render_stateful_widget(List::new(items), inner, &mut state);
 }
 
 /// a forum's posts as tiles, in the main pane
@@ -532,6 +536,9 @@ fn draw_channels(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_widget(block, area);
 
     let mut items: Vec<ListItem> = Vec::new();
+    // where the channel the keys are on lands in the list, which is not its own index:
+    // a category and the people in a call take rows of their own
+    let mut selected_item = None;
     for (index, channel) in app.snapshot.channels.iter().enumerate() {
         {
             let selected = index == app.channel_index && focused;
@@ -573,6 +580,7 @@ fn draw_channels(frame: &mut Frame, app: &App, area: Rect) {
             }
             let line = Line::from(spans);
             if selected {
+                selected_item = Some(items.len());
                 items.push(
                     ListItem::new(line).style(Style::default().bg(theme.color(Token::SurfaceAlt))),
                 );
@@ -649,7 +657,13 @@ fn draw_channels(frame: &mut Frame, app: &App, area: Rect) {
         }
     }
 
-    frame.render_widget(List::new(items), inner);
+    // the list scrolls with the selection, so a server with more channels than the pane
+    // keeps the channel the keys are on in view
+    let mut state = ratatui::widgets::ListState::default();
+    if let Some(selected) = selected_item {
+        state.select(Some(selected));
+    }
+    frame.render_stateful_widget(List::new(items), inner, &mut state);
 }
 
 fn draw_conversation(frame: &mut Frame, app: &App, area: Rect) {
@@ -1595,7 +1609,11 @@ fn draw_members(frame: &mut Frame, app: &App, area: Rect) {
         })
         .collect();
 
-    frame.render_widget(List::new(items), inner);
+    // the list scrolls with the selection, so a server of two hundred people keeps the
+    // person the keys are on in view
+    let mut state = ratatui::widgets::ListState::default();
+    state.select(Some(app.member_index.min(items.len().saturating_sub(1))));
+    frame.render_stateful_widget(List::new(items), inner, &mut state);
 }
 
 fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
@@ -2996,6 +3014,58 @@ mod tests {
         app.open_overlay(OverlayKind::Pins);
         let frame = crate::dump_frame(&app, 100, 30);
         assert!(frame.contains("x pick   esc close"), "{frame}");
+    }
+
+    #[test]
+    fn a_channel_list_longer_than_the_pane_keeps_the_cursor_in_view() {
+        let mut app = main_app();
+        let template = app
+            .snapshot
+            .channels
+            .iter()
+            .find(|row| !row.is_category && !row.is_voice)
+            .cloned()
+            .expect("a text channel");
+        for at in 0..30 {
+            let mut row = template.clone();
+            row.id = format!("90{at:02}");
+            row.name = format!("channel-{at}");
+            app.snapshot.channels.push(row);
+        }
+        app.focus = Pane::Channels;
+        app.channel_index = app.snapshot.channels.len() - 1;
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(
+            frame.contains("channel-29"),
+            "the cursor walked off the screen:\n{frame}"
+        );
+        assert!(
+            !frame.contains("TEXT CHANNELS"),
+            "the top of the list should have scrolled away:\n{frame}"
+        );
+    }
+
+    #[test]
+    fn a_member_list_longer_than_the_pane_keeps_the_cursor_in_view() {
+        let mut app = main_app();
+        let template = app.snapshot.members.first().cloned().expect("a member");
+        for at in 0..40 {
+            let mut row = template.clone();
+            row.id = format!("80{at:02}");
+            row.name = format!("person-{at}");
+            app.snapshot.members.push(row);
+        }
+        app.focus = Pane::Members;
+        app.member_index = app.snapshot.members.len() - 1;
+        let frame = crate::dump_frame(&app, 140, 40);
+        assert!(
+            frame.contains("person-39"),
+            "the cursor walked off the screen:\n{frame}"
+        );
+        assert!(
+            !frame.contains("BOT"),
+            "the top of the list should have scrolled away:\n{frame}"
+        );
     }
 
     #[test]

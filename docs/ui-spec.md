@@ -360,7 +360,10 @@ reading.
 The message list is a window over the conversation: it opens on the newest message and
 sits at the bottom while the cursor is there, and walking up with the keys moves the
 window up to the message under the cursor with two lines of what came before it. A
-message that arrives while the cursor is on the newest one moves the cursor with it.
+message that arrives while the cursor is on the newest one moves the cursor with it. Every
+other list - the rail, the channel list, the member list, a forum's posts, an overlay -
+scrolls with its cursor the same way, so a list longer than its pane never hides the row
+the keys are on.
 
 | inbox | `ctrl+i` | unread mentions and dms, newest first, each row naming its server. `tab` narrows the list to the server the rail is on and back to everywhere, and the title says which it is (`inbox everywhere, tab for one server` / `inbox in hack club, tab for everywhere`); on the dms row there is no server to narrow to and the notice says so | jumps to it, or says it is in another server |
 | search | `/` | results, "author: first line" | jumps to it when it is loaded |

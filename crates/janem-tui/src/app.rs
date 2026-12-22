@@ -375,6 +375,9 @@ pub struct Snapshot {
     pub posts: Vec<PostRow>,
     /// the active threads of the server being read
     pub threads: Vec<ThreadRow>,
+    /// the direct messages, whatever the rail is showing, so a list can offer them
+    /// beside the channels of a server
+    pub dms: Vec<ChannelRow>,
     /// mentions and dms that want attention, newest first
     pub inbox: Vec<InboxRow>,
     /// what the last search found, as (message id, one line about it)
@@ -2646,6 +2649,9 @@ impl App {
                 // a thread hangs off a channel, so its row says which one: a list of
                 // thread names with no parent attached is a list of names that could be
                 // anywhere in the server
+                // a thread belongs to a channel of this server, so the threads come
+                // first; a dm belongs to someone else's conversation, so the dms come
+                // after them
                 for thread in &self.snapshot.threads {
                     overlay.items.push(OverlayItem {
                         label: format!("{} {}", self.theme.icons.thread, thread.name),
@@ -2657,6 +2663,27 @@ impl App {
                             (false, true) => "thread".to_owned(),
                         }),
                     });
+                }
+                // the dms are offered while a server is being read; when the rail is
+                // already on the dm list its rows are the channels above, so they are not
+                // repeated here
+                if !self
+                    .snapshot
+                    .guilds
+                    .get(self.guild_index)
+                    .is_some_and(|guild| guild.id == "dm")
+                {
+                    for dm in &self.snapshot.dms {
+                        overlay.items.push(OverlayItem {
+                            label: dm.name.clone(),
+                            key: None,
+                            description: Some(if dm.unread {
+                                "dm, unread".to_owned()
+                            } else {
+                                "dm".to_owned()
+                            }),
+                        });
+                    }
                 }
                 // the list holds one server's channels, so the title is where the server
                 // is named: a list of channel names with no server attached is a list of
@@ -3259,6 +3286,16 @@ pub fn mock_snapshot() -> Snapshot {
         channels,
         messages,
         search_results: vec![("m1".into(), "agneya: the homelab box is back up".into())],
+        dms: vec![ChannelRow {
+            id: "300".into(),
+            name: "sleepy".into(),
+            is_category: false,
+            is_voice: false,
+            is_forum: false,
+            unread: true,
+            mentions: 0,
+            slow_mode: 0,
+        }],
         threads: vec![
             ThreadRow {
                 id: "900000000000000001".into(),

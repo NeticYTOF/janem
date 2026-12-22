@@ -274,6 +274,9 @@ pub fn snapshot(
         gifs: Vec::new(),
         commands: Vec::new(),
         posts: Vec::new(),
+        // the dms, kept whether or not the rail is on them: a list that offers every
+        // place to go has to be able to offer a dm while a server is being read
+        dms: dms.iter().map(|channel| channel_row(cache, channel)).collect(),
         // the threads of the server being read: a thread that belongs to another server
         // is not this list's business, and the row says which channel it hangs off
         threads: threads

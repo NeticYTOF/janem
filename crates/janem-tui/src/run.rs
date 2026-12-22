@@ -3168,6 +3168,16 @@ fn pick_switcher(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
             name: thread.name.clone(),
         };
     }
+    // a dm lives on the dm list, so going to one is two moves: the rail to the dm list
+    // and the channel list to that person. that list is built in the same order as the
+    // dms it is made of, so the row's own position is the channel's
+    if let Some(index) = app.snapshot.dms.iter().position(|row| row.name == item.label) {
+        let dm = app.snapshot.dms[index].clone();
+        app.guild_index = 0;
+        app.channel_index = index;
+        app.remember_channel(&dm.id);
+        return Action::SelectChannel(dm.id);
+    }
     match found {
         Some(id) => {
             app.remember_channel(&id);
@@ -5387,6 +5397,47 @@ mod tests {
                 name: "the homelab box".to_owned(),
             }
         );
+    }
+
+    #[test]
+    fn the_switcher_offers_the_dms_and_picking_one_goes_there() {
+        let mut app = main_app();
+        // reading a server, so the dms are somewhere else to go
+        app.guild_index = 1;
+        app.open_overlay(OverlayKind::Switcher);
+        let overlay = app.overlay.as_ref().expect("switcher");
+        let index = overlay
+            .items
+            .iter()
+            .position(|item| item.label == "sleepy")
+            .expect("a dm row");
+        assert_eq!(
+            overlay.items[index].description.as_deref(),
+            Some("dm, unread")
+        );
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = index;
+        }
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::SelectChannel("300".to_owned())
+        );
+        // the rail is on the dm list now, and the cursor is on that person
+        assert_eq!(app.guild_index, 0);
+        assert_eq!(app.channel_index, 0);
+
+        // and on the dm list itself the dms are the channel rows, so they are not
+        // offered twice
+        app.open_overlay(OverlayKind::Switcher);
+        let twice = app
+            .overlay
+            .as_ref()
+            .expect("switcher")
+            .items
+            .iter()
+            .filter(|item| item.description.as_deref() == Some("dm"))
+            .count();
+        assert_eq!(twice, 0, "the dm rows are the channel rows here");
     }
 
     #[test]

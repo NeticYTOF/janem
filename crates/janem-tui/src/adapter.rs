@@ -177,6 +177,19 @@ pub fn snapshot(
                             names.sort_by(|a, b| b.0.cmp(&a.0));
                             names.into_iter().map(|(_, name)| name).collect()
                         },
+                        role_position: member
+                            .roles
+                            .iter()
+                            .filter_map(|id| {
+                                cache
+                                    .guild(guild_id)?
+                                    .roles
+                                    .iter()
+                                    .find(|role| role.id == *id)
+                                    .map(|role| role.position)
+                            })
+                            .max()
+                            .unwrap_or(0),
                         joined: member.joined_at.as_ref().map(|at| at.chars().take(10).collect()),
                         name: member
                             .nick

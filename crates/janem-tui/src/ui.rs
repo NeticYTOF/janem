@@ -1752,37 +1752,52 @@ fn draw_members(frame: &mut Frame, app: &App, area: Rect) {
         }
     }
 
-    // discord puts everyone who is around under one heading and the rest under another,
-    // so who is here is read at a glance instead of dot by dot. the members arrive
-    // sorted that way, so the heading only changes when the group does
-    let online = app
-        .snapshot
-        .members
-        .iter()
-        .filter(|member| member.status != "offline")
-        .count();
+    // discord groups the people who are around under their highest role and the rest
+    // under ONLINE, with everyone who is out under OFFLINE whatever their roles are. the
+    // members arrive sorted that way, so a heading only changes when the group does
     let mut items: Vec<ListItem> = Vec::new();
     // which person each row belongs to, so a click lands on the person drawn there
     let mut drawn: Vec<usize> = Vec::new();
     let mut selected_item = None;
-    let mut group: Option<bool> = None;
+    let mut group: Option<(bool, String)> = None;
     for (index, member) in app.snapshot.members.iter().enumerate() {
         let start = items.len();
         let here = member.status != "offline";
-        if group != Some(here) {
-            group = Some(here);
-            let (label, count) = if here {
-                ("ONLINE", online)
+        let role = member.roles.first().cloned().unwrap_or_default();
+        let key = (here, role.clone());
+        if group.as_ref() != Some(&key) {
+            group = Some(key);
+            // how many people are in this group: the run of the list that shares it
+            let count = app
+                .snapshot
+                .members
+                .iter()
+                .skip(index)
+                .take_while(|other| {
+                    (other.status != "offline") == here
+                        && other.roles.first().cloned().unwrap_or_default() == role
+                })
+                .count();
+            let label = if !here {
+                "OFFLINE".to_owned()
+            } else if role.is_empty() {
+                "ONLINE".to_owned()
             } else {
-                ("OFFLINE", app.snapshot.members.len() - online)
+                role.clone()
             };
-            // a group with nobody in it gets no heading, because a heading over nothing
-            // is a row that says the wrong thing
+            // a role heading wears the role's own colour, which is the one thing that
+            // tells two roles apart at a glance
+            let style = match (here, member.role_color) {
+                (true, Some((r, g, b))) if !role.is_empty() => {
+                    Style::default().fg(Color::Rgb(r, g, b)).add_modifier(Modifier::BOLD)
+                }
+                _ => theme.dim(Token::Faint).add_modifier(Modifier::BOLD),
+            };
             if count > 0 {
-                items.push(ListItem::new(Line::from(Span::styled(
-                    format!("{label} {count}"),
-                    theme.dim(Token::Faint).add_modifier(Modifier::BOLD),
-                ))));
+                items.push(ListItem::new(Line::from(vec![
+                    Span::styled(fit(&label, inner.width as usize - 4), style),
+                    Span::styled(format!(" {count}"), theme.dim(Token::Faint)),
+                ])));
             }
         }
         {
@@ -3232,33 +3247,33 @@ mod tests {
         let mut app = main_app();
         app.focus = crate::app::Pane::Members;
         let frame = crate::dump_frame(&app, 140, 40);
-        let online = app
-            .snapshot
-            .members
-            .iter()
-            .filter(|member| member.status != "offline")
-            .count();
-        let offline = app.snapshot.members.len() - online;
-        assert!(frame.contains(&format!("ONLINE {online}")), "no online heading:\n{frame}");
-        assert!(frame.contains(&format!("OFFLINE {offline}")), "no offline heading:\n{frame}");
-        // each heading sits above the people it counts
+        // the highest role decides the heading, and the server's own order decides which
+        // heading comes first
+        assert!(frame.contains("owner 1"), "no heading for the highest role:\n{frame}");
+        assert!(frame.contains("maintainer 1"), "{frame}");
+        assert!(frame.contains("bot 1"), "{frame}");
+        assert!(frame.contains("ONLINE 2"), "no heading for the people with no role:\n{frame}");
+        assert!(frame.contains("OFFLINE 1"), "no heading for the people who are out:\n{frame}");
+
         let lines: Vec<&str> = frame.lines().collect();
-        let at = lines
+        let owner = lines
             .iter()
-            .position(|line| line.contains("ONLINE"))
-            .expect("the online heading");
+            .position(|line| line.contains("owner 1"))
+            .expect("the owner heading");
+        let maintainer = lines
+            .iter()
+            .position(|line| line.contains("maintainer 1"))
+            .expect("the maintainer heading");
+        assert!(owner < maintainer, "the roles are not in the server's order:\n{frame}");
         assert!(
-            lines[at + 1].contains(&app.snapshot.members[0].name),
-            "the heading is not above the first person:\n{frame}"
+            lines[owner + 1].contains("aarav"),
+            "the heading is not above the person it belongs to:\n{frame}"
         );
-        let at = lines
+        let offline = lines
             .iter()
-            .position(|line| line.contains("OFFLINE"))
+            .position(|line| line.contains("OFFLINE 1"))
             .expect("the offline heading");
-        assert!(
-            lines[at + 1].contains(&app.snapshot.members[online].name),
-            "the offline heading is not above the first person who is out:\n{frame}"
-        );
+        assert!(lines[offline + 1].contains("gone"), "{frame}");
     }
 
     #[test]

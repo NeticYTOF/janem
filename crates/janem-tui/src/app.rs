@@ -133,7 +133,17 @@ pub struct PostRow {
 /// idle and do not disturb are in the first group, because both still mean the person is
 /// there. the sort is stable, so nothing shuffles when a dot changes
 pub fn group_members(members: &mut [MemberRow]) {
-    members.sort_by_key(|member| u8::from(member.status == "offline"));
+    members.sort_by_key(|member| {
+        let offline = u8::from(member.status == "offline");
+        // offline people are one group at the end whatever their roles are, which is what
+        // discord does: a role says what somebody is, not whether they are here
+        let role = if offline == 1 {
+            0
+        } else {
+            -i64::from(member.role_position)
+        };
+        (offline, role)
+    });
 }
 
 /// somebody sitting in a voice channel that is not the one being listened to
@@ -309,6 +319,10 @@ pub struct MemberRow {
     pub status: String,
     /// role colour, when the member has one
     pub role_color: Option<(u8, u8, u8)>,
+    /// where their highest role sits in the server's own order, and 0 when they have
+    /// none. the member list groups people by it, so the order is the server's rather
+    /// than the alphabet's
+    pub role_position: i32,
     /// a bot
     pub bot: bool,
 }
@@ -3107,14 +3121,17 @@ pub fn mock_snapshot() -> Snapshot {
         },
     ];
 
-    let members = vec![
-        MemberRow { id: "1".into(), roles: vec!["maintainer".into()], joined: Some("2025-11-03".into()), name: "agneya".into(), status: "online".into(), role_color: Some((0x6f, 0xa8, 0xd9)), bot: false },
-        MemberRow { id: "2".into(), roles: vec!["owner".into()], joined: Some("2024-02-11".into()), name: "aarav".into(), status: "online".into(), role_color: Some((0xe3, 0xa4, 0x4b)), bot: false },
-        MemberRow { id: "3".into(), roles: vec!["bot".into()], joined: None, name: "orry".into(), status: "online".into(), role_color: None, bot: true },
-        MemberRow { id: "4".into(), roles: vec![], joined: None, name: "someone".into(), status: "idle".into(), role_color: None, bot: false },
-        MemberRow { id: "5".into(), roles: vec![], joined: None, name: "sleepy".into(), status: "dnd".into(), role_color: None, bot: false },
-        MemberRow { id: "6".into(), roles: vec![], joined: None, name: "gone".into(), status: "offline".into(), role_color: None, bot: false },
+    let mut members = vec![
+        MemberRow { id: "1".into(), roles: vec!["maintainer".into()], joined: Some("2025-11-03".into()), name: "agneya".into(), status: "online".into(), role_color: Some((0x6f, 0xa8, 0xd9)), role_position: 2, bot: false },
+        MemberRow { id: "2".into(), roles: vec!["owner".into()], joined: Some("2024-02-11".into()), name: "aarav".into(), status: "online".into(), role_color: Some((0xe3, 0xa4, 0x4b)), role_position: 5, bot: false },
+        MemberRow { id: "3".into(), roles: vec!["bot".into()], joined: None, name: "orry".into(), status: "online".into(), role_color: None, role_position: 1, bot: true },
+        MemberRow { id: "4".into(), roles: vec![], joined: None, name: "someone".into(), status: "idle".into(), role_color: None, role_position: 0, bot: false },
+        MemberRow { id: "5".into(), roles: vec![], joined: None, name: "sleepy".into(), status: "dnd".into(), role_color: None, role_position: 0, bot: false },
+        MemberRow { id: "6".into(), roles: vec![], joined: None, name: "gone".into(), status: "offline".into(), role_color: None, role_position: 0, bot: false },
     ];
+    // the mock is ordered the way the adapter orders a real server, so the frame shows
+    // the headings in the order a person would see them
+    group_members(&mut members);
 
     Snapshot {
         connection: Connection::Ready,

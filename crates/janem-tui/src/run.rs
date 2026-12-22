@@ -6551,7 +6551,14 @@ mod tests {
     #[test]
     fn a_dm_can_be_opened_from_the_card() {
         let mut app = main_app();
-        app.member_index = 1;
+        // by name, because the member list is grouped by role and an index is not a
+        // person any more
+        app.member_index = app
+            .snapshot
+            .members
+            .iter()
+            .position(|member| member.name == "aarav")
+            .expect("the mock has aarav");
         app.open_overlay(OverlayKind::Profile);
         // the first row is the member, the second is "dm"
         handle_key(&mut app, key(KeyCode::Char('j')));
@@ -6564,7 +6571,14 @@ mod tests {
     #[test]
     fn the_profile_card_is_for_the_selected_member() {
         let mut app = main_app();
-        app.member_index = 1;
+        // by name, because the member list is grouped by role and an index is not a
+        // person any more
+        app.member_index = app
+            .snapshot
+            .members
+            .iter()
+            .position(|member| member.name == "aarav")
+            .expect("the mock has aarav");
         app.open_overlay(OverlayKind::Profile);
         let overlay = app.overlay.as_ref().expect("no card");
         assert_eq!(overlay.items[0].label, "aarav");
@@ -6574,7 +6588,14 @@ mod tests {
     #[test]
     fn mentioning_from_the_card_arms_the_composer() {
         let mut app = main_app();
-        app.member_index = 1;
+        // by name, because the member list is grouped by role and an index is not a
+        // person any more
+        app.member_index = app
+            .snapshot
+            .members
+            .iter()
+            .position(|member| member.name == "aarav")
+            .expect("the mock has aarav");
         app.open_overlay(OverlayKind::Profile);
         // walk to the "mention" row by name, so adding a row to the card does not
         // move this test's finger onto the wrong one

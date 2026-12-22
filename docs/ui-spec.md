@@ -54,10 +54,13 @@ people on the right, one line of status at the bottom.
 - channel list: 22 cells at 100+ cols, 26 at 140+, hidden when the terminal is
   under 60 wide.
 - member list: hidden under 110 cols, 24 cells at 110+, 30 at 160+. the people who
-  are around come first under a heading that counts them (`ONLINE 5`), then the people
-  who are not under `OFFLINE 1`, in the server's own order inside each group, because
-  who is here is the question this list answers. a heading with nobody under it is not
-  drawn, and the cursor walks people, never a heading. while the
+  are around are grouped under their highest role, the heading wearing that role's own
+  colour and counting the people under it (`owner 1`, `maintainer 1`), and everyone with
+  no role under `ONLINE 2`; the people who are out are one group at the end under
+  `OFFLINE 1` whatever their roles are, because a role says what somebody is and not
+  whether they are here. the order of the role headings is the server's own role order,
+  highest first, and the order inside a group is the server's member order. a heading
+  with nobody under it is not drawn, and the cursor walks people, never a heading. while the
   connection is down its presence dots are the last thing discord said rather than
   the truth, so the pane's top row says `presence is old`, or `dots are old` when
   the pane is too narrow for the longer words. an unread count needs no such note:

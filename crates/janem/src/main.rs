@@ -1351,6 +1351,8 @@ fn overlay_kind(kind: &str) -> janem_tui::OverlayKind {
         "profile" => janem_tui::OverlayKind::Profile,
         "settings" => janem_tui::OverlayKind::Settings,
         "keymap" => janem_tui::OverlayKind::Keymap,
+    // the thread list, so a change to it can be looked at without a live session
+    "threads" => janem_tui::OverlayKind::Threads,
     "choice" => janem_tui::OverlayKind::Choice,
     "prompt" => janem_tui::OverlayKind::Prompt,
     "gifs" => janem_tui::OverlayKind::Gifs,

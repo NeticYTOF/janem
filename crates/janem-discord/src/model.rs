@@ -96,6 +96,11 @@ impl Relationship {
     pub fn is_request(&self) -> bool {
         self.kind == Self::INCOMING || self.kind == Self::OUTGOING
     }
+
+    /// blocked, so their messages can be left out rather than shown and then hidden
+    pub fn is_blocked(&self) -> bool {
+        self.kind == Self::BLOCKED
+    }
 }
 
 impl User {

@@ -258,6 +258,26 @@ impl Cache {
 
     /// fold one dispatch event into the cache. unknown events are ignored on
     /// purpose: a new discord event must never break the client.
+    /// the people who are actually friends, in the order discord listed them
+    pub fn friends(&self) -> Vec<Relationship> {
+        self.relationships.iter().filter(|row| row.is_friend()).cloned().collect()
+    }
+
+    /// requests waiting on you, which is what a badge counts: an outgoing request is
+    /// waiting on somebody else and is not something to answer
+    pub fn pending_requests(&self) -> Vec<Relationship> {
+        self.relationships
+            .iter()
+            .filter(|row| row.kind == Relationship::INCOMING)
+            .cloned()
+            .collect()
+    }
+
+    /// whether you have blocked someone
+    pub fn is_blocked(&self, id: UserId) -> bool {
+        self.relationships.iter().any(|row| row.id == id && row.is_blocked())
+    }
+
     /// everyone on the friends list, blocked or waiting on a request
     pub fn relationships(&self) -> Vec<Relationship> {
         self.relationships.clone()
@@ -704,6 +724,23 @@ mod tests {
         let after = cache.messages(ChannelId(200), 10);
         assert_eq!(after.len(), 1, "the update does not make a second message");
         assert_eq!(after[0].pinned, Some(true));
+    }
+
+    #[test]
+    fn the_cache_separates_friends_from_requests_and_blocks() {
+        let mut cache = Cache::new();
+        for (id, kind) in [("1", 1), ("2", 3), ("3", 2)] {
+            cache
+                .apply(
+                    "RELATIONSHIP_ADD",
+                    &json!({ "id": id, "type": kind, "user": { "id": id, "username": "someone" } }),
+                )
+                .expect("a relationship");
+        }
+        assert_eq!(cache.friends().len(), 1, "one friend");
+        assert_eq!(cache.pending_requests().len(), 1, "one request waiting on you");
+        assert!(cache.is_blocked(UserId(3)), "the blocked one is blocked");
+        assert!(!cache.is_blocked(UserId(1)), "a friend is not blocked");
     }
 
     #[test]

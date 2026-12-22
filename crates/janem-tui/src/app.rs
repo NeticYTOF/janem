@@ -2631,48 +2631,64 @@ impl App {
                 // the rows are drawn the way the rail draws them, so a voice channel is
                 // not mistaken for a text one, and the mention count sits on the row
                 // instead of a bare "unread"
-                let rows: Vec<OverlayItem> = self
+                // a thread sits under the channel it hangs off, the way the rail would
+                // show it if it showed threads at all: a list that put every thread at
+                // the bottom would make the parent a thing to remember rather than a
+                // thing to see
+                let thread_row = |thread: &ThreadRow| OverlayItem {
+                    label: format!("{} {}", self.theme.icons.thread, thread.name),
+                    key: None,
+                    description: Some(match (thread.unread, thread.parent.is_empty()) {
+                        (true, false) => format!("unread in #{}", thread.parent),
+                        (false, false) => format!("in #{}", thread.parent),
+                        (true, true) => "unread".to_owned(),
+                        (false, true) => "thread".to_owned(),
+                    }),
+                };
+                let mut rows: Vec<OverlayItem> = Vec::new();
+                for channel in self
                     .snapshot
                     .channels
                     .iter()
                     .filter(|channel| !channel.is_category)
-                    .map(|channel| {
-                        let glyph = if channel.is_voice {
-                            self.theme.icons.voice_channel
-                        } else {
-                            self.theme.icons.text_channel
-                        };
-                        OverlayItem {
-                            label: format!("{glyph} {}", channel.name),
-                            key: None,
-                            description: Some(match channel.mentions {
-                                0 if channel.unread => "unread".to_owned(),
-                                0 => String::new(),
-                                1 => "1 mention".to_owned(),
-                                n => format!("{n} mentions"),
-                            }),
-                        }
-                    })
-                    .collect();
-                let mut overlay = Overlay::of(kind, rows);
-                // a thread hangs off a channel, so its row says which one: a list of
-                // thread names with no parent attached is a list of names that could be
-                // anywhere in the server
-                // a thread belongs to a channel of this server, so the threads come
-                // first; a dm belongs to someone else's conversation, so the dms come
-                // after them
-                for thread in &self.snapshot.threads {
-                    overlay.items.push(OverlayItem {
-                        label: format!("{} {}", self.theme.icons.thread, thread.name),
+                {
+                    let glyph = if channel.is_voice {
+                        self.theme.icons.voice_channel
+                    } else {
+                        self.theme.icons.text_channel
+                    };
+                    rows.push(OverlayItem {
+                        label: format!("{glyph} {}", channel.name),
                         key: None,
-                        description: Some(match (thread.unread, thread.parent.is_empty()) {
-                            (true, false) => format!("unread in #{}", thread.parent),
-                            (false, false) => format!("in #{}", thread.parent),
-                            (true, true) => "unread".to_owned(),
-                            (false, true) => "thread".to_owned(),
+                        description: Some(match channel.mentions {
+                            0 if channel.unread => "unread".to_owned(),
+                            0 => String::new(),
+                            1 => "1 mention".to_owned(),
+                            n => format!("{n} mentions"),
                         }),
                     });
+                    for thread in self
+                        .snapshot
+                        .threads
+                        .iter()
+                        .filter(|thread| thread.parent_id == channel.id)
+                    {
+                        rows.push(thread_row(thread));
+                    }
                 }
+                // a thread whose parent is not in the list at all - a forum post, a
+                // channel the fold is hiding - still belongs somewhere rather than
+                // nowhere
+                for thread in self.snapshot.threads.iter().filter(|thread| {
+                    !self
+                        .snapshot
+                        .channels
+                        .iter()
+                        .any(|channel| channel.id == thread.parent_id)
+                }) {
+                    rows.push(thread_row(thread));
+                }
+                let mut overlay = Overlay::of(kind, rows);
                 // the dms are offered while a server is being read; when the rail is
                 // already on the dm list its rows are the channels above, so they are not
                 // repeated here

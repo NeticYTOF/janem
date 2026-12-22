@@ -3189,6 +3189,16 @@ fn pick_switcher(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
     if let Some(thread) = app.snapshot.threads.iter().find(|row| {
         item.label == row.name || item.label == format!("{} {}", app.theme.icons.thread, row.name)
     }) {
+        // the rail moves to the channel the thread hangs off, so leaving the thread lands
+        // there and the rail is not pointing somewhere else in the meantime
+        if let Some(index) = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| row.id == thread.parent_id)
+        {
+            app.channel_index = index;
+        }
         app.thread_open = Some((thread.id.clone(), thread.name.clone()));
         return Action::OpenThread {
             id: thread.id.clone(),
@@ -5390,6 +5400,31 @@ mod tests {
         assert_eq!(
             handle_key(&mut app, key(KeyCode::Char('j'))),
             Action::FetchForumPosts { channel: "c3".to_owned() }
+        );
+    }
+
+    #[test]
+    fn a_thread_sits_under_the_channel_it_hangs_off_in_the_switcher() {
+        let mut app = main_app();
+        app.guild_index = 1;
+        app.open_overlay(OverlayKind::Switcher);
+        let overlay = app.overlay.as_ref().expect("switcher");
+        let labels: Vec<&str> = overlay.items.iter().map(|item| item.label.as_str()).collect();
+        let parent = labels
+            .iter()
+            .position(|label| *label == "# general")
+            .expect("the parent channel");
+        let glyph = app.theme.icons.thread;
+        let wanted = format!("{glyph} the homelab box");
+        assert_eq!(
+            labels.get(parent + 1).copied(),
+            Some(wanted.as_str()),
+            "{labels:?}"
+        );
+        // and a thread whose parent is not in the list still has a row of its own
+        assert!(
+            labels.iter().any(|label| label.contains("fan noise")),
+            "{labels:?}"
         );
     }
 
@@ -7726,20 +7761,22 @@ mod tests {
     fn the_switcher_goes_to_the_channel_that_was_picked() {
         let mut app = main_app();
         app.open_overlay(OverlayKind::Switcher);
-        let id = app
+        // a channel row found by its name rather than by its place: threads sit under the
+        // channel they hang off, so a position is not a channel
+        let wanted = app.snapshot.channels[2].clone();
+        let row = app
             .overlay
             .as_ref()
-            .and_then(|overlay| overlay.items.get(1))
-            .and_then(|row| {
-                app.snapshot
-                    .channels
+            .and_then(|overlay| {
+                overlay
+                    .items
                     .iter()
-                    .find(|channel| row.label.ends_with(&channel.name))
-                    .map(|channel| channel.id.clone())
+                    .position(|row| row.label.ends_with(&wanted.name))
             })
-            .expect("the switcher lists a channel");
+            .expect("the switcher lists that channel");
+        let id = wanted.id.clone();
         if let Some(overlay) = &mut app.overlay {
-            overlay.selected = 1;
+            overlay.selected = row;
         }
         assert_eq!(
             handle_key(&mut app, key(KeyCode::Enter)),

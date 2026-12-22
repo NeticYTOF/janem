@@ -120,6 +120,13 @@ pub enum Command {
         /// what to call it
         name: String,
     },
+    /// save the rail's folders, in the order they should appear
+    SetGuildFolders {
+        /// correlation id
+        nonce: String,
+        /// the whole list, because discord replaces it rather than patching one folder
+        folders: Vec<crate::model::GuildFolder>,
+    },
     /// rename a thread, or archive it so it leaves the active list
     EditThread {
         /// correlation id
@@ -1541,6 +1548,14 @@ async fn handle_command(
                             parent_id: channel_id,
                         })
                         .await;
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::SetGuildFolders { nonce, folders } => {
+            match rest.update_guild_folders(&folders).await {
+                Ok(()) => {
                     let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
                 }
                 Err(error) => fail(nonce, error).await,

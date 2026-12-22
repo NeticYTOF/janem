@@ -961,6 +961,8 @@ pub enum OverlayKind {
     Debug,
     /// one picture, drawn across the pane
     Viewer,
+    /// the rail's folders, to name them
+    Folders,
 }
 
 impl OverlayKind {
@@ -994,6 +996,7 @@ impl OverlayKind {
             Self::Downloads => "downloads",
             Self::Debug => "what janem thinks",
             Self::Viewer => "picture",
+            Self::Folders => "folders",
         }
     }
 
@@ -1630,6 +1633,8 @@ pub struct App {
     /// as well as its grouping, and it is kept here rather than on the snapshot because
     /// the snapshot is rebuilt from the cache every frame and the cache has no folders
     pub folders: Vec<FolderRow>,
+    /// the folder whose name is being typed, by its place in the list
+    pub naming_folder: Option<usize>,
     /// when a message last went out of each channel, so a slow mode can be respected
     /// here rather than learned from a refusal
     pub last_sent: std::collections::HashMap<String, std::time::Instant>,
@@ -1798,6 +1803,7 @@ impl App {
             downloads: Vec::new(),
             viewing: None,
             folders: Vec::new(),
+            naming_folder: None,
             last_sent: std::collections::HashMap::new(),
             retry_at: std::collections::HashMap::new(),
             voice_overlay_path: None,
@@ -2735,6 +2741,39 @@ impl App {
                 });
                 overlay
             }
+            OverlayKind::Folders => Overlay::of(
+                kind,
+                self.folders
+                    .iter()
+                    .enumerate()
+                    .map(|(at, folder)| OverlayItem {
+                        label: folder
+                            .name
+                            .clone()
+                            .filter(|name| !name.trim().is_empty())
+                            .unwrap_or_else(|| {
+                                // a server on its own has no name of its own here, so it
+                                // is named by the server inside it
+                                folder
+                                    .guilds
+                                    .first()
+                                    .and_then(|id| {
+                                        self.snapshot
+                                            .guilds
+                                            .iter()
+                                            .find(|guild| &guild.id == id)
+                                    })
+                                    .map(|guild| guild.name.clone())
+                                    .unwrap_or_else(|| "server".to_owned())
+                            }),
+                        key: Some(at.to_string()),
+                        description: Some(match folder.guilds.len() {
+                            1 => "1 server".to_owned(),
+                            n => format!("{n} servers"),
+                        }),
+                    })
+                    .collect(),
+            ),
             OverlayKind::Debug => {
                 let mut rows: Vec<OverlayItem> = Vec::new();
                 let mut fact = |what: &str, said: String| {
@@ -4370,6 +4409,7 @@ pub(crate) fn overlay_for(
                     Some(&keys(Binding::ViewAttachment)),
                     Some("picture"),
                 ),
+                item("folders", Some(&keys(Binding::Folders)), Some("servers")),
                 item(
                     "every thread in this server",
                     Some(&keys(Binding::Threads)),
@@ -4447,6 +4487,8 @@ pub(crate) fn overlay_for(
         OverlayKind::Debug => Vec::new(),
         // the viewer has no rows at all: it draws a picture where a list would go
         OverlayKind::Viewer => Vec::new(),
+        // and the folder list is built in open_overlay, because it is about the account
+        OverlayKind::Folders => Vec::new(),
         // the same table the composer completes from, so a glyph you can type is a
         // glyph you can react with
         OverlayKind::Reactions => {

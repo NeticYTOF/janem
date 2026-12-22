@@ -99,6 +99,7 @@ fn width(kind: OverlayKind, area: Rect) -> u16 {
         | OverlayKind::ThreadEdit
         | OverlayKind::Downloads
         | OverlayKind::Debug
+        | OverlayKind::Folders
         | OverlayKind::Inbox
         | OverlayKind::Links => (area.width * 6 / 10).clamp(66, 84),
         OverlayKind::Choice
@@ -156,6 +157,7 @@ fn place(app: &App, kind: OverlayKind, area: Rect, wide: u16, tall: u16) -> Rect
             | OverlayKind::ThreadEdit
             | OverlayKind::Downloads
         | OverlayKind::Debug
+        | OverlayKind::Folders
     ) {
         let rail = app.regions.get().rail;
         if card.x < rail.right() {
@@ -498,6 +500,9 @@ fn rows(
         // says so. an account's key is its id, which is nobody's business
         if let Some(key) = &item.key
             && kind != OverlayKind::Accounts
+            // the folder list carries the folder's place in the list as its key, which is
+            // plumbing and not something to read on screen
+            && kind != OverlayKind::Folders
             && !(kind == OverlayKind::Profile && index == 0)
             && (key != "enter" || here)
         {
@@ -625,6 +630,7 @@ pub(super) fn empty_line(kind: OverlayKind) -> String {
         OverlayKind::Switcher => "no channels to go to yet",
         OverlayKind::Threads => "no threads here, M on a message starts one",
         OverlayKind::Downloads => "nothing fetched yet, save a file from a message",
+        OverlayKind::Folders => "no folders yet: discord keeps them in your account settings",
         OverlayKind::Palette => "no commands match",
         OverlayKind::Keymap => "no keys match",
         OverlayKind::Reactions => "no emoji to react with",

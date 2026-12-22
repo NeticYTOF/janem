@@ -97,6 +97,8 @@ pub enum Binding {
     Debug,
     /// draw the picture on the selected message across the pane
     ViewAttachment,
+    /// the rail's folders, to name them
+    Folders,
     /// edit your own message
     MessageEdit,
     /// delete your own message
@@ -160,7 +162,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 55] = [
+    pub const ALL: [Binding; 56] = [
         Binding::MoveDown,
         Binding::MoveUp,
         Binding::PaneNext,
@@ -177,6 +179,7 @@ impl Binding {
         Binding::Downloads,
         Binding::Debug,
         Binding::ViewAttachment,
+        Binding::Folders,
         Binding::MessageReply,
         Binding::MessageEdit,
         Binding::MessageDelete,
@@ -260,6 +263,7 @@ impl Binding {
             Binding::Downloads => "downloads",
             Binding::Debug => "debug",
             Binding::ViewAttachment => "view_attachment",
+            Binding::Folders => "folders",
             Binding::ThreadOpen => "thread_open",
             Binding::MessageEdit => "message_edit",
             Binding::MessageDelete => "message_delete",
@@ -321,6 +325,7 @@ impl Binding {
             Binding::Downloads => "the files janem fetched, and where they went",
             Binding::Debug => "what janem thinks it is doing",
             Binding::ViewAttachment => "draw the picture on this message across the pane",
+            Binding::Folders => "name the folders the servers are grouped in",
             Binding::ThreadOpen => "open the thread",
             Binding::MessageEdit => "edit your message",
             Binding::MessageDelete => "delete your message",
@@ -613,6 +618,8 @@ impl Keymap {
         set(Binding::Debug, &[plain(KeyCode::Char('I'))]);
         // o opens a file the way the operating system would, V draws a picture here
         set(Binding::ViewAttachment, &[plain(KeyCode::Char('V'))]);
+        // F filters a forum's posts, so the folders take the key beside it
+        set(Binding::Folders, &[plain(KeyCode::Char('N'))]);
         set(Binding::MessageReply, &[plain(KeyCode::Char('R'))]);
         set(Binding::MessageEdit, &[plain(KeyCode::Char('e'))]);
         set(Binding::MessageDelete, &[plain(KeyCode::Char('d'))]);

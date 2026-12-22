@@ -152,6 +152,21 @@ fn main() -> anyhow::Result<()> {
                 );
             }
         }
+        if cli.folders {
+            // a dump has no account, so the frame is drawn with the folders a person
+            // with two grouped servers and two loose ones would see
+            app.folders = vec![
+                janem_tui::app::FolderRow { id: None, name: None, color: None, guilds: vec!["dm".to_owned()] },
+                janem_tui::app::FolderRow {
+                    id: Some("1".to_owned()),
+                    name: Some("work".to_owned()),
+                    color: Some(3_447_003),
+                    guilds: vec!["1".to_owned(), "2".to_owned()],
+                },
+                janem_tui::app::FolderRow { id: None, name: None, color: None, guilds: vec!["3".to_owned()] },
+                janem_tui::app::FolderRow { id: None, name: None, color: None, guilds: vec!["4".to_owned()] },
+            ];
+        }
         if let Some(kind) = &cli.overlay {
             // the typed overlays open the way the app opens them, so the frame is
             // the one a person actually sees
@@ -203,21 +218,6 @@ fn main() -> anyhow::Result<()> {
             } else {
                 app.open_overlay(overlay_kind(kind));
             }
-        }
-        if cli.folders {
-            // a dump has no account, so the frame is drawn with the folders a person
-            // with two grouped servers and two loose ones would see
-            app.folders = vec![
-                janem_tui::app::FolderRow { id: None, name: None, color: None, guilds: vec!["dm".to_owned()] },
-                janem_tui::app::FolderRow {
-                    id: Some("1".to_owned()),
-                    name: Some("work".to_owned()),
-                    color: Some(3_447_003),
-                    guilds: vec!["1".to_owned(), "2".to_owned()],
-                },
-                janem_tui::app::FolderRow { id: None, name: None, color: None, guilds: vec!["3".to_owned()] },
-                janem_tui::app::FolderRow { id: None, name: None, color: None, guilds: vec!["4".to_owned()] },
-            ];
         }
         let text = if cli.ansi {
             janem_tui::dump_frame_ansi(&app, width, height)
@@ -1157,6 +1157,26 @@ fn run_tui(
                     Err(err) => Some(format!("could not start that thread: {}", err.message())),
                 }
             }
+            Action::SetFolders { folders } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                let folders: Vec<janem_discord::GuildFolder> = folders
+                    .iter()
+                    .map(|folder| janem_discord::GuildFolder {
+                        id: folder.id.as_deref().and_then(|id| id.parse::<u64>().ok()),
+                        name: folder.name.clone(),
+                        color: folder.color,
+                        guild_ids: folder.guilds.clone(),
+                    })
+                    .collect();
+                let command = Command::SetGuildFolders { nonce: nonce(), folders };
+                match runtime_handle.block_on(sender.send(command)) {
+                    Ok(()) => None,
+                    Err(err) => Some(format!("could not save the folders: {}", err.message())),
+                }
+            }
             Action::EditThread { channel, name, archived } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {
@@ -1449,6 +1469,7 @@ fn overlay_kind(kind: &str) -> janem_tui::OverlayKind {
     "downloads" => janem_tui::OverlayKind::Downloads,
     "debug" => janem_tui::OverlayKind::Debug,
     "viewer" => janem_tui::OverlayKind::Viewer,
+    "folders" => janem_tui::OverlayKind::Folders,
         "confirm" => janem_tui::OverlayKind::Confirm,
         _ => janem_tui::OverlayKind::Palette,
     }

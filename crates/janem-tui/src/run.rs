@@ -678,6 +678,11 @@ pub enum Action {
         /// what to call it
         name: String,
     },
+    /// the rail's folders, as they should now be saved
+    SetFolders {
+        /// the whole list, in the order the rail draws it
+        folders: Vec<crate::app::FolderRow>,
+    },
     /// rename a thread, or archive it so it leaves the active list
     EditThread {
         /// which thread
@@ -1099,6 +1104,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                     OverlayKind::Files => pick_files(app, picked.as_ref()),
                     OverlayKind::ThreadEdit => pick_thread_edit(app, picked.as_ref()),
                     OverlayKind::Downloads => pick_download(app, picked.as_ref()),
+                    OverlayKind::Folders => pick_folder(app, picked.as_ref()),
                     OverlayKind::Choice => pick_choice(app, picked.as_ref()),
                     OverlayKind::Accounts => pick_account(app, picked.as_ref()),
                     OverlayKind::Theme => pick_theme(app, picked.as_ref()),
@@ -1854,6 +1860,10 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
             Action::None
         }
         Binding::ViewAttachment => view_attachment(app),
+        Binding::Folders => {
+            app.open_overlay(OverlayKind::Folders);
+            Action::None
+        }
         Binding::MessageEdit => edit_selected(app),
         Binding::MessageDelete => delete_selected(app),
         Binding::MessageReply => {
@@ -2093,6 +2103,32 @@ fn gif_enter(app: &mut App, picked: Option<&crate::app::OverlayItem>, typed: &st
 
 /// take the typed custom status and put it to work
 fn pick_prompt(app: &mut App, text: &str) -> Action {
+    // a prompt opened to name a folder answers that, and the whole list goes back because
+    // discord replaces the folders rather than patching one of them
+    if let Some(at) = app.naming_folder.take() {
+        let name = text.trim();
+        if name.is_empty() {
+            app.notice = Some("a folder keeps the name it had, that was empty".to_owned());
+            return Action::None;
+        }
+        let name: String = name.chars().take(100).collect();
+        let next = app
+            .folders
+            .iter()
+            .filter_map(|folder| folder.id.as_deref())
+            .filter_map(|id| id.parse::<u64>().ok())
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let Some(folder) = app.folders.get_mut(at) else {
+            return Action::None;
+        };
+        folder.name = Some(name);
+        if folder.id.is_none() {
+            folder.id = Some(next.to_string());
+        }
+        return Action::SetFolders { folders: app.folders.clone() };
+    }
     // a prompt opened to rename a thread answers that, not the custom status
     if let Some(thread) = app.renaming_thread.take() {
         let name = text.trim();
@@ -2914,6 +2950,33 @@ fn download_failed(app: &mut App, message_id: &str, reason: &str) {
             row.state = crate::app::DownloadState::Failed(reason.to_owned());
         }
     }
+}
+
+/// name the folder under the cursor
+///
+/// naming a server that is on its own is what makes it a folder: discord has no other
+/// way to say "these belong together"
+fn pick_folder(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
+    let Some(row) = picked else {
+        return Action::None;
+    };
+    let Some(at) = row.key.as_deref().and_then(|key| key.parse::<usize>().ok()) else {
+        return Action::None;
+    };
+    let Some(folder) = app.folders.get(at) else {
+        return Action::None;
+    };
+    let mut overlay = crate::app::Overlay::of(OverlayKind::Prompt, Vec::new());
+    overlay.title = Some("the folder's name".to_owned());
+    overlay.query = folder.name.clone().unwrap_or_default();
+    overlay.hint = Some(format!(
+        "{} saves   {} keeps the name",
+        app.keymap.keys_label(crate::keymap::Binding::Open),
+        app.keymap.keys_label(crate::keymap::Binding::Dismiss),
+    ));
+    app.naming_folder = Some(at);
+    app.overlay = Some(overlay);
+    Action::None
 }
 
 /// draw the picture on the selected message across the pane
@@ -5483,6 +5546,81 @@ mod tests {
             "{:?}",
             app.notice
         );
+    }
+
+    #[test]
+    fn a_folder_can_be_named_and_the_whole_list_goes_back() {
+        let mut app = main_app();
+        app.folders = vec![
+            crate::app::FolderRow {
+                id: Some("1".to_owned()),
+                name: Some("work".to_owned()),
+                color: None,
+                guilds: vec!["1".to_owned(), "2".to_owned()],
+            },
+            crate::app::FolderRow {
+                id: None,
+                name: None,
+                color: None,
+                guilds: vec!["3".to_owned()],
+            },
+        ];
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('N'))), Action::None);
+        let overlay = app.overlay.as_ref().expect("the folder list is open");
+        assert_eq!(overlay.kind, OverlayKind::Folders);
+        assert_eq!(overlay.items[0].label, "work");
+        assert_eq!(overlay.items[0].description.as_deref(), Some("2 servers"));
+
+        // naming the folder asks for a name, then sends the whole list back
+        app.overlay.as_mut().unwrap().selected = 0;
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Prompt)
+        );
+        assert_eq!(app.overlay.as_ref().unwrap().query, "work");
+        app.overlay.as_mut().unwrap().query = "office".to_owned();
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Action::SetFolders { folders } => {
+                assert_eq!(folders.len(), 2);
+                assert_eq!(folders[0].name.as_deref(), Some("office"));
+                assert_eq!(folders[0].id.as_deref(), Some("1"));
+            }
+            other => panic!("naming a folder saves the list, got {other:?}"),
+        }
+        assert_eq!(app.folders[0].name.as_deref(), Some("office"));
+    }
+
+    #[test]
+    fn a_server_on_its_own_becomes_a_folder_when_it_is_named() {
+        let mut app = main_app();
+        app.folders = vec![
+            crate::app::FolderRow {
+                id: Some("4".to_owned()),
+                name: Some("work".to_owned()),
+                color: None,
+                guilds: vec!["1".to_owned(), "2".to_owned()],
+            },
+            crate::app::FolderRow {
+                id: None,
+                name: None,
+                color: None,
+                guilds: vec!["3".to_owned()],
+            },
+        ];
+        let _ = handle_key(&mut app, key(KeyCode::Char('N')));
+        app.overlay.as_mut().unwrap().selected = 1;
+        let _ = handle_key(&mut app, key(KeyCode::Enter));
+        app.overlay.as_mut().unwrap().query = "friends".to_owned();
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Action::SetFolders { folders } => {
+                // the new folder takes the next number, which is one past the highest
+                assert_eq!(folders[1].name.as_deref(), Some("friends"));
+                assert_eq!(folders[1].id.as_deref(), Some("5"));
+                assert_eq!(folders[1].guilds, vec!["3".to_owned()]);
+            }
+            other => panic!("naming a lone server saves the list, got {other:?}"),
+        }
     }
 
     #[test]

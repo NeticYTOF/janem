@@ -104,6 +104,9 @@ pub enum Binding {
     Stickers,
     /// put the cursor on the first message that arrived since the last visit
     JumpUnread,
+    /// put the cursor on the newest message, so a list read from the middle of it can
+    /// be left at the end with one key
+    Newest,
     /// send what is in the composer
     Send,
     /// put a line break in the composer instead of sending
@@ -145,7 +148,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 48] = [
+    pub const ALL: [Binding; 49] = [
         Binding::MoveDown,
         Binding::MoveUp,
         Binding::PaneNext,
@@ -188,6 +191,7 @@ impl Binding {
         Binding::PushToTalk,
         Binding::Stickers,
         Binding::JumpUnread,
+        Binding::Newest,
         Binding::Send,
         Binding::Newline,
         Binding::Complete,
@@ -242,6 +246,7 @@ impl Binding {
             Binding::PushToTalk => "push_to_talk",
             Binding::Stickers => "stickers",
             Binding::JumpUnread => "jump_unread",
+        Binding::Newest => "newest",
             Binding::Send => "send",
             Binding::Newline => "newline",
             Binding::Complete => "complete",
@@ -296,6 +301,7 @@ impl Binding {
             Binding::PushToTalk => "hold to talk in a call",
             Binding::Stickers => "send a sticker",
             Binding::JumpUnread => "jump to the first message you have not read",
+        Binding::Newest => "jump to the newest message",
             Binding::Send => "send what is in the box",
             Binding::Newline => "start a new line instead of sending",
             Binding::Complete => "take the suggestion picked",
@@ -319,7 +325,10 @@ impl Binding {
             | Binding::MessageEdit
             | Binding::MessageDelete
             | Binding::Pins => "message",
-            Binding::Acknowledge | Binding::MembersMore | Binding::JumpUnread => "channel",
+            Binding::Acknowledge
+            | Binding::MembersMore
+            | Binding::JumpUnread
+            | Binding::Newest => "channel",
             Binding::Send
             | Binding::Newline
             | Binding::Complete
@@ -571,6 +580,9 @@ impl Keymap {
         set(Binding::Compose, &[plain(KeyCode::Char('i'))]);
         // u for unread: the one letter left that a chat client would reach for
         set(Binding::JumpUnread, &[plain(KeyCode::Char('u'))]);
+        // end is the bottom of a list, and the bottom of this one is the newest message.
+        // inside the box the same key goes to the end of the line, which is the same idea
+        set(Binding::Newest, &[plain(KeyCode::End)]);
         set(Binding::Search, &[plain(KeyCode::Char('/'))]);
         set(Binding::Gifs, &[plain(KeyCode::Char('g'))]);
         // capital G, next to the gif picker and just as short

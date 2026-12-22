@@ -2683,6 +2683,18 @@ impl App {
         (at + 1 < self.snapshot.messages.len()).then_some(at + 1)
     }
 
+    /// how many messages of this channel sit below the cursor
+    ///
+    /// the window follows the cursor, so these are the ones off the bottom of the list,
+    /// and the line under the list counts them rather than leaving a grown channel
+    /// looking like a quiet one
+    pub fn below(&self) -> usize {
+        self.snapshot
+            .messages
+            .len()
+            .saturating_sub(self.message_index.saturating_add(1))
+    }
+
     /// whether the cursor is on the newest message of the channel being read
     pub fn at_bottom(&self) -> bool {
         !self.snapshot.messages.is_empty()
@@ -3275,6 +3287,21 @@ mod tests {
     }
 
     #[test]
+    fn below_counts_the_messages_after_the_cursor() {
+        let mut app = App::new(Theme::default());
+        app.snapshot = mock_snapshot();
+        app.enter_main();
+        let count = app.snapshot.messages.len();
+        assert!(count > 1, "the mock has a conversation to count");
+        app.message_index = 0;
+        assert_eq!(app.below(), count - 1);
+        app.message_index = count - 1;
+        assert_eq!(app.below(), 0);
+        app.snapshot.messages.clear();
+        assert_eq!(app.below(), 0, "an empty channel has nothing below anything");
+    }
+
+    #[test]
     fn the_palette_lists_every_action_the_keymap_offers() {
         use crate::keymap::Binding;
         let mut app = App::new(Theme::default());
@@ -3397,6 +3424,7 @@ pub(crate) fn overlay_for(
                 item("start a thread", Some(&keys(Binding::ThreadNew)), Some("message")),
                 item("mark channel read", Some(&keys(Binding::Acknowledge)), Some("channel")),
                 item("jump to the first message you have not read", Some(&keys(Binding::JumpUnread)), Some("channel")),
+                item("jump to the newest message", Some(&keys(Binding::Newest)), Some("channel")),
                 item("load more members", Some(&keys(Binding::MembersMore)), Some("channel")),
                 item("pins in this channel", Some(&keys(Binding::Pins)), Some("message")),
                 item("find a gif", Some(&keys(Binding::Gifs)), Some("any")),

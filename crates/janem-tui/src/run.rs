@@ -1306,6 +1306,22 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
             }
             Action::None
         }
+        // end is the bottom of the list, and the bottom of this list is the newest
+        // message: one key back from reading history, which the box already answers the
+        // same way for the end of a line
+        Binding::Newest => {
+            app.focus = Pane::Messages;
+            let newest = app.snapshot.messages.len().saturating_sub(1);
+            if app.snapshot.messages.is_empty() {
+                app.notice = Some("nothing here yet".to_owned());
+            } else if app.message_index == newest {
+                app.notice = Some("that is the newest message here".to_owned());
+            } else {
+                app.message_index = newest;
+                app.notice = None;
+            }
+            Action::None
+        }
         Binding::Quit => Action::Quit,
         Binding::Compose => {
             app.editing = true;
@@ -4222,6 +4238,22 @@ mod tests {
 
     use super::*;
     use crate::theme::Theme;
+
+    #[test]
+    fn end_goes_to_the_newest_message_and_says_so_when_it_is_already_there() {
+        let mut app = main_app();
+        app.focus = crate::app::Pane::Messages;
+        app.message_index = 0;
+        handle_key(&mut app, key(KeyCode::End));
+        assert_eq!(app.message_index, app.snapshot.messages.len() - 1);
+        // pressed again it says where it already is rather than looking broken
+        handle_key(&mut app, key(KeyCode::End));
+        assert_eq!(app.notice.as_deref(), Some("that is the newest message here"));
+        // and a channel with nothing in it says that instead
+        app.snapshot.messages.clear();
+        handle_key(&mut app, key(KeyCode::End));
+        assert_eq!(app.notice.as_deref(), Some("nothing here yet"));
+    }
 
     #[test]
     fn up_walks_the_lines_of_a_draft_and_brings_back_the_last_thing_you_said() {

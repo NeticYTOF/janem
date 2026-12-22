@@ -98,6 +98,8 @@ a letter out means the window does not offer it. The key that opens the window i
 | `message_delete` | `d` | delete one of your own messages |
 | `pins` | `P` | the pinned messages in this channel |
 | `acknowledge` | `A` | mark this whole server read |
+| `jump_unread` | `u` | go to the first message that arrived since you were last here, which is the line the divider sits above |
+| `newest` | `end` | go to the newest message. the line under the list says how many are below you and names this key, so reading back through a channel is one key from the end |
 | `members_more` | `n` | load more members, with the member list focused |
 | `compose` | `i` | focus the composer |
 | `search` | `/` | search the channel you are in |

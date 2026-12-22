@@ -365,7 +365,12 @@ reading.
 The message list is a window over the conversation: it opens on the newest message and
 sits at the bottom while the cursor is there, and walking up with the keys moves the
 window up to the message under the cursor with two lines of what came before it. A
-message that arrives while the cursor is on the newest one moves the cursor with it. Every
+message that arrives while the cursor is on the newest one moves the cursor with it.
+While the cursor is up in the history the last row of the pane is given to a line that
+counts what is below it and names the key that goes there (`2 more below - end goes to
+the newest`), because a channel that has grown under the window otherwise looks the same
+as a quiet one. It goes away, and the list gets its row back, as soon as the cursor is on
+the newest message. Every
 other list - the rail, the channel list, the member list, a forum's posts, an overlay -
 scrolls with its cursor the same way, so a list longer than its pane never hides the row
 the keys are on. When the day changes between two messages, a line says which day the

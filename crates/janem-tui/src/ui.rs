@@ -1071,7 +1071,16 @@ fn draw_messages(frame: &mut Frame, app: &App, area: Rect) {
         }
     }
 
-    let height = inner.height as usize;
+    // when the cursor is up in the history the bottom row is given to a line that says
+    // how much is below it, so a channel that has grown under the window is not silent
+    // about it, and the key that goes there is named rather than remembered
+    let below = app.below();
+    let counted = below > 0 && inner.height > 1;
+    let height = if counted {
+        inner.height as usize - 1
+    } else {
+        inner.height as usize
+    };
     let total = lines.len();
     // the window follows the cursor. with the cursor on the newest message it sits at
     // the bottom, the way every chat client does, and walking up the list brings the
@@ -1118,9 +1127,27 @@ fn draw_messages(frame: &mut Frame, app: &App, area: Rect) {
         x: inner.x + 1,
         y: inner.y,
         width: inner.width.saturating_sub(1),
-        height: inner.height,
+        height: height as u16,
     };
     frame.render_widget(Paragraph::new(visible), padded);
+
+    if counted {
+        let said = format!(
+            "{} more below - {} goes to the newest",
+            below,
+            app.keymap.keys_label(crate::keymap::Binding::Newest)
+        );
+        let at = Rect {
+            x: inner.x + 1,
+            y: inner.y + inner.height - 1,
+            width: inner.width.saturating_sub(1),
+            height: 1,
+        };
+        frame.render_widget(
+            Paragraph::new(fit(&said, at.width as usize)).style(theme.dim(Token::Muted)),
+            at,
+        );
+    }
 }
 
 /// what the member list says about its dots while the connection is down
@@ -3029,6 +3056,24 @@ mod tests {
         let frame = crate::dump_frame(&app, 100, 30);
         assert!(frame.contains("replying to agneya"), "the reply banner is missing");
         assert!(frame.contains("on it"));
+    }
+
+    #[test]
+    fn the_list_says_how_much_is_below_when_the_cursor_is_up_in_the_history() {
+        let mut app = main_app();
+        app.focus = crate::app::Pane::Messages;
+        app.message_index = 0;
+        let frame = crate::dump_frame(&app, 100, 30);
+        let below = app.snapshot.messages.len() - 1;
+        assert!(
+            frame.contains(&format!("{below} more below - end goes to the newest")),
+            "the line under the list is missing:\n{frame}"
+        );
+        // on the newest message there is nothing below it, so the line goes away and the
+        // list gets its row back
+        app.message_index = app.snapshot.messages.len() - 1;
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(!frame.contains("more below"), "{frame}");
     }
 
     #[test]

@@ -168,7 +168,8 @@ mod tests {
         // a list hung over the middle of a narrow screen would sit on the rail, and a
         // name cut to half a word there reads as a broken rail rather than a menu over it
         assert!(frame.contains("shipyard"), "{frame}");
-        assert!(frame.contains("hack c\u{2026}"), "{frame}");
+        // the count gives way to the name here, so the name keeps the extra column
+        assert!(frame.contains("hack cl\u{2026}"), "{frame}");
     }
 
     #[test]

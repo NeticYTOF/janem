@@ -1866,6 +1866,7 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
             Action::None
         }
         Binding::MoveToFolder => move_to_folder(app),
+        Binding::FoldFolder => toggle_folder(app),
         Binding::MessageEdit => edit_selected(app),
         Binding::MessageDelete => delete_selected(app),
         Binding::MessageReply => {
@@ -3020,6 +3021,34 @@ fn pick_move_folder(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> 
     }
     app.close_overlay();
     Action::SetFolders { folders: app.folders.clone() }
+}
+
+/// open the folder the server under the cursor is in, or close it again
+///
+/// a folder row stands for the first server inside it, so the row and the servers in it
+/// all answer to the same key: pressing it on any of them opens or closes the folder
+fn toggle_folder(app: &mut App) -> Action {
+    let Some(guild) = app.snapshot.guilds.get(app.guild_index).map(|guild| guild.id.clone())
+    else {
+        app.notice = Some("there is no server under the cursor".to_owned());
+        return Action::None;
+    };
+    let folder = app
+        .folders
+        .iter()
+        .find(|folder| folder.id.is_some() && folder.guilds.contains(&guild))
+        .and_then(|folder| folder.id.clone());
+    let Some(id) = folder else {
+        app.notice = Some("this server is in no folder".to_owned());
+        return Action::None;
+    };
+    match app.open_folders.iter().position(|open| open == &id) {
+        Some(at) => {
+            app.open_folders.remove(at);
+        }
+        None => app.open_folders.push(id),
+    }
+    Action::None
 }
 
 /// name the folder under the cursor
@@ -5705,6 +5734,38 @@ mod tests {
             }
             other => panic!("a move saves the list, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_folder_opens_to_the_servers_inside_it_and_closes_again() {
+        let mut app = main_app();
+        app.folders = vec![
+            crate::app::FolderRow {
+                id: Some("1".to_owned()),
+                name: Some("work".to_owned()),
+                color: None,
+                guilds: vec!["1".to_owned(), "2".to_owned()],
+            },
+            crate::app::FolderRow {
+                id: None,
+                name: None,
+                color: None,
+                guilds: vec!["3".to_owned()],
+            },
+        ];
+        // the cursor is on a server inside the folder
+        app.guild_index = 1;
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('Z'))), Action::None);
+        assert_eq!(app.open_folders, vec!["1".to_owned()]);
+        // and the same key closes it again
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('Z'))), Action::None);
+        assert!(app.open_folders.is_empty());
+
+        // a server in no folder has nothing to open, and says so rather than doing nothing
+        app.guild_index = 3;
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('Z'))), Action::None);
+        assert!(app.open_folders.is_empty());
+        assert_eq!(app.notice.as_deref(), Some("this server is in no folder"));
     }
 
     #[test]

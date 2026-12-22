@@ -1018,7 +1018,21 @@ fn draw_messages(frame: &mut Frame, app: &App, area: Rect) {
     // where each message starts and ends in line space, so the rows it lands on can be
     // worked out once the scroll is known
     let mut spans: Vec<(usize, usize)> = Vec::with_capacity(app.snapshot.messages.len());
+    // a conversation read across midnight stops being a wall of clocks when the day
+    // changes: a line says which day the messages under it belong to
+    let mut day_shown: Option<String> = None;
     for (index, message) in app.snapshot.messages.iter().enumerate() {
+        if let Some(day) = message.at.map(|at| crate::app::day_label(at, app.now)) {
+            if !day.is_empty() && day_shown.as_deref() != Some(day.as_str()) {
+                lines.push(Line::from(Span::styled(
+                    format!("\u{2500}\u{2500} {day} "),
+                    theme.style(Token::Accent),
+                )));
+            }
+            if !day.is_empty() {
+                day_shown = Some(day);
+            }
+        }
         // the line where what arrived since the last visit starts, drawn once
         if mark_at == Some(index) {
             // how much is new and who said the newest of it, because "something new"
@@ -2515,7 +2529,9 @@ mod tests {
             .find(|line| line.contains("hack club"))
             .expect("the server row")
             .to_owned();
-        assert!(!row.contains('4'), "a server row grew a number: {row:?}");
+        // only the rail part of the line, since the row shares it with the conversation
+        let rail = row.split('\u{2502}').next().unwrap_or(&row);
+        assert!(!rail.contains('4'), "a server row grew a number: {row:?}");
     }
 
     #[test]
@@ -3014,6 +3030,27 @@ mod tests {
         app.open_overlay(OverlayKind::Pins);
         let frame = crate::dump_frame(&app, 100, 30);
         assert!(frame.contains("x pick   esc close"), "{frame}");
+    }
+
+    #[test]
+    fn the_conversation_says_which_day_it_is() {
+        let mut app = main_app();
+        app.now = 1_800_000_000;
+        // two messages, one from the day before the other
+        let mut older = app.snapshot.messages[0].clone();
+        older.at = Some(app.now - 86_400);
+        let mut newer = app.snapshot.messages[1].clone();
+        newer.id = "m98".into();
+        newer.at = Some(app.now);
+        app.snapshot.messages = vec![older, newer];
+        app.message_index = 1;
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("yesterday"), "{frame}");
+        assert!(frame.contains("today"), "{frame}");
+        // the day comes before the message it belongs to
+        let yesterday = frame.find("yesterday").expect("yesterday");
+        let today = frame.find("today").expect("today");
+        assert!(yesterday < today, "the days are out of order:\n{frame}");
     }
 
     #[test]

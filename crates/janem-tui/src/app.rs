@@ -211,6 +211,48 @@ impl Autocomplete {
     }
 }
 
+/// the day a message belongs to, in the words a person thinks in
+///
+/// today and yesterday are said as words, because that is how someone reading a
+/// conversation they are part of thinks about it, and anything older gets its date so
+/// there is nothing to work out. an empty string is a message with no time at all,
+/// which is a message that came from somewhere that does not say
+pub fn day_label(at: i64, now: i64) -> String {
+    use chrono::{Datelike, Local, TimeZone};
+    let Some(when) = Local.timestamp_opt(at, 0).single() else {
+        return String::new();
+    };
+    let day = when.date_naive();
+    if let Some(today) = Local
+        .timestamp_opt(now, 0)
+        .single()
+        .map(|now| now.date_naive())
+    {
+        if day == today {
+            return "today".to_owned();
+        }
+        if Some(day) == today.pred_opt() {
+            return "yesterday".to_owned();
+        }
+    }
+    const MONTHS: [&str; 12] = [
+        "january",
+        "february",
+        "march",
+        "april",
+        "may",
+        "june",
+        "july",
+        "august",
+        "september",
+        "october",
+        "november",
+        "december",
+    ];
+    let month = MONTHS[(day.month0() as usize).min(11)];
+    format!("{} {month} {}", day.day(), day.year())
+}
+
 /// one thing worth telling someone about: a mention, or a dm
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InboxRow {
@@ -1372,6 +1414,9 @@ pub struct App {
     pub told: std::collections::HashSet<String>,
     /// whether the terminal has focus, which decides whether a mention is news
     pub focused: bool,
+    /// the time now, in whole seconds since the epoch, so the interface can say "today"
+    /// without asking the clock on every frame and a test can say what now is
+    pub now: i64,
     /// whether the next key belongs to the leader window rather than the screen
     pub leader: bool,
     /// the letters typed after the leader so far, which are the start of a longer chord
@@ -1542,6 +1587,10 @@ impl App {
             confirming: None,
             told: std::collections::HashSet::new(),
             focused: true,
+            now: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|since| since.as_secs() as i64)
+                .unwrap_or(0),
             leader: false,
             leader_typed: String::new(),
             mic_open: true,
@@ -2689,6 +2738,12 @@ impl App {
 /// a mock snapshot with enough shape to draw every region, so the interface can be
 /// built and checked without a token and without touching an account.
 pub fn mock_snapshot() -> Snapshot {
+    // the sample conversation is read across midnight, so the harness draws the day
+    // divider the way a real conversation would
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_secs() as i64)
+        .unwrap_or(0);
     let guilds = vec![
         GuildRow { id: "dm".into(), name: "dms".into(), unread: 2, mentions: 0 },
         GuildRow { id: "1".into(), name: "hack club".into(), unread: 3, mentions: 2 },
@@ -2713,8 +2768,8 @@ pub fn mock_snapshot() -> Snapshot {
             author: "agneya".into(),
             initials: "AG".into(),
             author_hue: 3,
-            time: "9:41 pm".into(),
-            at: None,
+                time: "9:41 pm".into(),
+            at: Some(now - 86_400 + 120),
             reply_to: None,
             body: "the homelab box is back up, **finally**, moved to the other switch. `uptime` agrees, see https://example.com/uptime".into(),
             edited: false,
@@ -2735,8 +2790,8 @@ pub fn mock_snapshot() -> Snapshot {
             author: "aarav".into(),
             initials: "AA".into(),
             author_hue: 5,
-            time: "9:42 pm".into(),
-            at: None,
+                time: "9:42 pm".into(),
+            at: Some(now - 86_400 + 180),
             reply_to: None,
             body: "nice. two things:\n- is orry alive\n- does the backup run again".into(),
             edited: false,
@@ -2757,8 +2812,8 @@ pub fn mock_snapshot() -> Snapshot {
             author: "agneya".into(),
             initials: "AG".into(),
             author_hue: 3,
-            time: "9:44 pm".into(),
-            at: None,
+                time: "9:44 pm".into(),
+            at: Some(now - 86_400 + 300),
             reply_to: None,
             body: "yeah it is, uptime 14 days. ~~the backup job was failing~~ i fixed it:\n```sh\n0 4 * * * /opt/backup.sh  # nightly\n```".into(),
             edited: true,
@@ -2786,8 +2841,8 @@ pub fn mock_snapshot() -> Snapshot {
             author: "aarav".into(),
             initials: "AA".into(),
             author_hue: 5,
-            time: "9:45 pm".into(),
-            at: None,
+                time: "9:45 pm".into(),
+            at: Some(now - 3_600),
             reply_to: None,
             body: "sending the new build in a sec".into(),
             edited: false,
@@ -3228,6 +3283,18 @@ mod tests {
         assert_eq!(app.message_index, 0);
         app.move_selection(999);
         assert_eq!(app.message_index, app.snapshot.messages.len() - 1);
+    }
+
+    #[test]
+    fn a_day_is_said_the_way_a_person_says_it() {
+        let now = 1_800_000_000;
+        assert_eq!(day_label(now, now), "today");
+        assert_eq!(day_label(now - 86_400, now), "yesterday");
+        // anything older gets its date, and a message with no time gets nothing
+        let older = day_label(now - 10 * 86_400, now);
+        assert!(older.contains(' '), "{older}");
+        assert!(!older.contains("day"), "{older}");
+        assert_eq!(day_label(0, now).is_empty(), false);
     }
 
     #[test]

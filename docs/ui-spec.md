@@ -363,7 +363,9 @@ window up to the message under the cursor with two lines of what came before it.
 message that arrives while the cursor is on the newest one moves the cursor with it. Every
 other list - the rail, the channel list, the member list, a forum's posts, an overlay -
 scrolls with its cursor the same way, so a list longer than its pane never hides the row
-the keys are on.
+the keys are on. When the day changes between two messages, a line says which day the
+messages under it belong to - `today`, `yesterday`, or the date - in the accent colour,
+the same way the line for what arrived since the last visit is drawn.
 
 | inbox | `ctrl+i` | unread mentions and dms, newest first, each row naming its server. `tab` narrows the list to the server the rail is on and back to everywhere, and the title says which it is (`inbox everywhere, tab for one server` / `inbox in hack club, tab for everywhere`); on the dms row there is no server to narrow to and the notice says so | jumps to it, or says it is in another server |
 | search | `/` | results, "author: first line" | jumps to it when it is loaded |

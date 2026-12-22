@@ -473,6 +473,12 @@ impl Live {
         // whether the cursor was on the newest message before the rebuild, and which
         // message that was, so the list can follow a conversation that grows while it is
         // being read without moving for anyone who had scrolled up
+        // the interface says "today" and "yesterday", so it is told what now is rather
+        // than reading the clock itself on every frame
+        app.now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|since| since.as_secs() as i64)
+            .unwrap_or(app.now);
         let following = app.at_bottom();
         let was_last = app.snapshot.messages.last().map(|row| row.id.clone());
         app.snapshot = next;

@@ -33,6 +33,39 @@ pub struct User {
     pub raw: Raw,
 }
 
+/// one person's profile: what the member card shows beyond their name
+///
+/// the same call answers for a friend and for a stranger in a server, so the fields
+/// are all optional: a bot has no bio, an account with no banner has no colour
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct Profile {
+    pub user: User,
+    #[serde(default)]
+    pub bio: Option<String>,
+    #[serde(default)]
+    pub banner: Option<String>,
+    #[serde(default)]
+    pub accent_color: Option<i64>,
+    #[serde(default)]
+    pub mutual_guilds: Vec<MutualGuild>,
+}
+
+/// a server the two of you are both in, which is the honest way to say why someone
+/// you do not know is on your screen
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct MutualGuild {
+    pub id: GuildId,
+    #[serde(default)]
+    pub nick: Option<String>,
+}
+
+impl Profile {
+    /// the servers you share with this person, by the name janem knows them by
+    pub fn shared_server_count(&self) -> usize {
+        self.mutual_guilds.len()
+    }
+}
+
 /// someone on your friends list, or a request to be on it
 ///
 /// discord calls the state a relationship and numbers it: 1 friend, 2 blocked,
@@ -800,5 +833,34 @@ mod tests {
         assert_eq!(role.rgb(), Some((0xE3, 0xA4, 0x4B)));
         let plain = Role { color: 0, ..role };
         assert_eq!(plain.rgb(), None);
+    }
+}
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    #[test]
+    fn a_profile_carries_the_bio_the_colour_and_the_servers_you_share() {
+        let raw = serde_json::json!({
+            "user": { "id": "9", "username": "agneya" },
+            "bio": "the homelab one",
+            "accent_color": 16711680,
+            "banner": "abc",
+            "mutual_guilds": [ { "id": "1", "nick": "ag" }, { "id": "2" } ]
+        });
+        let profile: Profile = serde_json::from_value(raw).expect("a profile");
+        assert_eq!(profile.user.username, "agneya");
+        assert_eq!(profile.bio.as_deref(), Some("the homelab one"));
+        assert_eq!(profile.accent_color, Some(16711680));
+        assert_eq!(profile.shared_server_count(), 2);
+        assert_eq!(profile.mutual_guilds[0].nick.as_deref(), Some("ag"));
+    }
+
+    #[test]
+    fn a_profile_with_nothing_but_a_user_still_reads() {
+        let raw = serde_json::json!({ "user": { "id": "9", "username": "agneya" } });
+        let profile: Profile = serde_json::from_value(raw).expect("a bare profile");
+        assert!(profile.bio.is_none());
+        assert_eq!(profile.shared_server_count(), 0);
     }
 }

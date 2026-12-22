@@ -77,6 +77,8 @@ pub enum Route {
     StickerPacks,
     /// everyone the account has a relationship with
     Relationships,
+    /// one person's profile: bio, banner, mutual servers
+    UserProfile,
     /// asking someone to be a friend
     FriendRequest,
     /// removing a friend, cancelling a request or lifting a block
@@ -115,6 +117,7 @@ impl Route {
             Self::GuildStickers => "GET /guilds/{guild}/stickers",
             Self::StickerPacks => "GET /sticker-packs",
             Self::Relationships => "GET /users/@me/relationships",
+            Self::UserProfile => "GET /users/{user}/profile",
             Self::FriendRequest => "PUT /users/@me/relationships/{user}",
             Self::RemoveRelationship => "DELETE /users/@me/relationships/{user}",
         }
@@ -779,6 +782,23 @@ impl Rest {
             &path,
             Some(channel.0),
             Some(serde_json::json!({ "name": name })),
+            None,
+        )
+        .await
+    }
+
+    /// one person's profile, which is where the bio, the banner colour and the
+    /// servers you share with them come from
+    pub async fn user_profile(
+        &self,
+        user: crate::ids::UserId,
+    ) -> Result<crate::model::Profile, Error> {
+        self.request(
+            Method::Get,
+            Route::UserProfile,
+            &format!("/users/{user}/profile"),
+            None,
+            None,
             None,
         )
         .await

@@ -100,6 +100,7 @@ fn width(kind: OverlayKind, area: Rect) -> u16 {
         | OverlayKind::Downloads
         | OverlayKind::Debug
         | OverlayKind::Folders
+        | OverlayKind::MoveToFolder
         | OverlayKind::Inbox
         | OverlayKind::Links => (area.width * 6 / 10).clamp(66, 84),
         OverlayKind::Choice
@@ -158,6 +159,7 @@ fn place(app: &App, kind: OverlayKind, area: Rect, wide: u16, tall: u16) -> Rect
             | OverlayKind::Downloads
         | OverlayKind::Debug
         | OverlayKind::Folders
+        | OverlayKind::MoveToFolder
     ) {
         let rail = app.regions.get().rail;
         if card.x < rail.right() {
@@ -500,9 +502,9 @@ fn rows(
         // says so. an account's key is its id, which is nobody's business
         if let Some(key) = &item.key
             && kind != OverlayKind::Accounts
-            // the folder list carries the folder's place in the list as its key, which is
-            // plumbing and not something to read on screen
-            && kind != OverlayKind::Folders
+            // the folder lists carry the place or the id they stand for as the key, which
+            // is plumbing and not something to read on screen
+            && !matches!(kind, OverlayKind::Folders | OverlayKind::MoveToFolder)
             && !(kind == OverlayKind::Profile && index == 0)
             && (key != "enter" || here)
         {

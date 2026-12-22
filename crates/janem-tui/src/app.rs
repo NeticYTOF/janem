@@ -3032,6 +3032,26 @@ fn id_after(a: &str, b: &str) -> bool {
         (mentions, unread)
     }
 
+    /// whether a thread under any channel in this category is unread
+    ///
+    /// a folded category stands in for the rows under it, so the thread marker has to
+    /// ride on the category too: a fold must never hide a thread that has gone on
+    /// without you, the same way it must not hide a mention
+    pub fn section_has_unread_thread(&self, index: usize) -> bool {
+        let under: Vec<&str> = self
+            .snapshot
+            .channels
+            .iter()
+            .skip(index + 1)
+            .take_while(|row| !row.is_category)
+            .map(|row| row.id.as_str())
+            .collect();
+        self.snapshot
+            .threads
+            .iter()
+            .any(|thread| thread.unread && under.contains(&thread.parent_id.as_str()))
+    }
+
     /// fold or unfold the category the cursor is in, and write the answer down
     ///
     /// folding puts the cursor on the category, because the row it was on is no longer

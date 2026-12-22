@@ -555,9 +555,13 @@ fn draw_channels(frame: &mut Frame, app: &App, area: Rect) {
             if channel.is_category {
                 let folded = app.folded(&channel.id);
                 let (mentions, unread) = app.section_counts(index);
+                // a shut category carries the thread marker as well as the count, so the
+                // name leaves room for both rather than being cut off by them
+                let threads_waiting = folded && app.section_has_unread_thread(index);
+                let extra = mentions.to_string().len() + usize::from(threads_waiting) * 2;
                 let name = fit(
                     &channel.name,
-                    (inner.width as usize).saturating_sub(4 + mentions.to_string().len()),
+                    (inner.width as usize).saturating_sub(4 + extra),
                 );
                 let mut spans = vec![
                     Span::styled(
@@ -583,6 +587,16 @@ fn draw_channels(frame: &mut Frame, app: &App, area: Rect) {
                 } else if unread {
                     spans.push(Span::styled(
                         format!(" {}", theme.icons.unread),
+                        theme.style(Token::Unread),
+                    ));
+                }
+                // and a thread waiting inside a shut category rides here too, so folding
+                // one away does not make it invisible. only when it is shut: an open
+                // category's channel rows carry the marker themselves, and two markers for
+                // one thread is noise
+                if threads_waiting {
+                    spans.push(Span::styled(
+                        format!(" {}", theme.icons.thread),
                         theme.style(Token::Unread),
                     ));
                 }
@@ -3697,6 +3711,36 @@ mod tests {
         // a subcommand with nothing inside it has nothing left to ask for
         app.composer = "/thread list ".into();
         assert_eq!(command_hint(&app), None);
+    }
+
+    #[test]
+    fn a_folded_category_says_when_a_thread_inside_it_is_unread() {
+        let mut app = main_app();
+        let glyph = app.theme.icons.thread;
+        // the category the unread thread hangs under, shut
+        app.settings.folded.push("c0".to_owned());
+        app.channel_index = 0;
+        let frame = crate::dump_frame(&app, 100, 30);
+        let row = frame
+            .lines()
+            .find(|line| line.contains("TEXT CHANNELS"))
+            .unwrap_or_default()
+            .to_owned();
+        // the fold carries the marker, and the rows it stands in for are not drawn
+        assert!(row.contains(glyph), "{row}");
+        assert!(!frame.contains("  # general"), "{frame}");
+
+        // opened again, the channel row carries it and the category does not: two
+        // markers for one thread would be noise
+        app.settings.folded.clear();
+        let open = crate::dump_frame(&app, 100, 30);
+        let row = open
+            .lines()
+            .find(|line| line.contains("TEXT CHANNELS"))
+            .unwrap_or_default()
+            .to_owned();
+        assert!(!row.contains(glyph), "{row}");
+        assert!(open.contains("  # general"), "{open}");
     }
 
     #[test]

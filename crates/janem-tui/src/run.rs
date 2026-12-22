@@ -1319,10 +1319,17 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
                 Some(at) => {
                     app.focus = Pane::Messages;
                     app.message_index = at;
-                    app.notice = Some(format!(
-                        "{} new since you were last here",
-                        app.snapshot.messages.len() - at
-                    ));
+                    // the notice says what the line above the messages says, so the two
+                    // cannot disagree about how much is new: a page that does not hold the
+                    // mark cannot count what came before it
+                    app.notice = Some(if app.unread_beyond_page() {
+                        "more new than this page holds, this is the top of it".to_owned()
+                    } else {
+                        format!(
+                            "{} new since you were last here",
+                            app.snapshot.messages.len() - at
+                        )
+                    });
                 }
                 None => app.notice = Some("nothing new here: you have read all of it".to_owned()),
             }
@@ -5462,6 +5469,35 @@ mod tests {
                 id: "900000000000000001".to_owned(),
                 name: "the homelab box".to_owned(),
             }
+        );
+    }
+
+    #[test]
+    fn the_key_to_the_first_unread_says_the_same_as_the_line() {
+        let mut app = main_app();
+        let first = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| !row.is_category)
+            .expect("a channel");
+        app.channel_index = first;
+        let channel = app.reading_channel().expect("a channel");
+        for (index, row) in app.snapshot.messages.iter_mut().enumerate() {
+            row.id = format!("{}", 1000 + index);
+        }
+        // the mark is older than the page, so the page is all new and cannot be counted
+        app.read_marks.insert(channel, "1".to_owned());
+        app.message_index = 5;
+        let _ = handle_key(&mut app, key(KeyCode::Char('u')));
+        assert_eq!(app.message_index, 0);
+        assert!(
+            app.notice
+                .as_deref()
+                .unwrap_or_default()
+                .contains("more new than this page holds"),
+            "{:?}",
+            app.notice
         );
     }
 

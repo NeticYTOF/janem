@@ -269,8 +269,11 @@ impl Cache {
                     self.members.remove(&id);
                 }
             }
-            "CHANNEL_CREATE" | "CHANNEL_UPDATE" => self.apply_channel(body)?,
-            "CHANNEL_DELETE" => {
+            // a thread is a channel with a parent, so the same body lands the same way
+            "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "THREAD_CREATE" | "THREAD_UPDATE" => {
+                self.apply_channel(body)?
+            }
+            "CHANNEL_DELETE" | "THREAD_DELETE" => {
                 if let Some(id) = body.get("id").and_then(|v| v.as_str()) {
                     let id = ChannelId::parse(id)?;
                     self.channels.remove(&id);
@@ -631,6 +634,39 @@ mod tests {
             "content": content,
             "timestamp": "2026-12-20T17:00:00+00:00"
         })
+    }
+
+    #[test]
+    fn a_thread_that_arrives_is_a_channel_with_a_parent() {
+        let mut cache = Cache::new();
+        // a thread arrives as its own channel body, with the channel it hangs off named
+        cache
+            .apply(
+                "THREAD_CREATE",
+                &json!({
+                    "id": "900000000000000021",
+                    "guild_id": "100",
+                    "parent_id": "200",
+                    "name": "the switch again",
+                    "type": 11
+                }),
+            )
+            .expect("a thread event");
+        let thread = cache
+            .channel(ChannelId(900000000000000021))
+            .expect("the thread is in the cache");
+        assert_eq!(thread.parent_id, Some(ChannelId(200)));
+        assert_eq!(thread.display_name(), "the switch again");
+
+        // and one that is archived leaves rather than staying as a channel nobody can
+        // read any more
+        cache
+            .apply(
+                "THREAD_DELETE",
+                &json!({ "id": "900000000000000021", "guild_id": "100" }),
+            )
+            .expect("an archived thread");
+        assert!(cache.channel(ChannelId(900000000000000021)).is_none());
     }
 
     #[test]

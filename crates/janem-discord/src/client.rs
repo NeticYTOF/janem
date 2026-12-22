@@ -394,6 +394,10 @@ pub enum ClientEvent {
         /// who
         user_ids: Vec<String>,
     },
+    /// a thread was made, changed or archived, so the server's list of active threads is
+    /// out of date. the thread itself is already in the cache, which is why the marker on
+    /// a channel can move without waiting for that list
+    ThreadsChanged(crate::GuildId),
     /// a picture from a share being watched, already reduced to brightness blocks
     Share {
         /// who is sharing, when the call knows which person that ssrc belongs to
@@ -1361,6 +1365,12 @@ fn apply_dispatch(cache: &CacheView, name: &str, body: &Value) -> Option<ClientE
         "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "CHANNEL_DELETE" => {
             let guild = body.get("guild_id")?.as_str()?;
             Some(ClientEvent::ChannelsUpdated(GuildId::parse(guild).ok()?))
+        }
+        // a thread made or archived: the cache has it either way, and the list of active
+        // threads is asked for again by whoever is reading the server
+        "THREAD_CREATE" | "THREAD_UPDATE" | "THREAD_DELETE" => {
+            let guild = body.get("guild_id")?.as_str()?;
+            Some(ClientEvent::ThreadsChanged(GuildId::parse(guild).ok()?))
         }
         "MESSAGE_CREATE" => {
             let channel_id = ChannelId::parse(body.get("channel_id")?.as_str()?).ok()?;

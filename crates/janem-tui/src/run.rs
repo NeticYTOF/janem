@@ -36,6 +36,10 @@ pub struct Live {
     /// the channel the last snapshot was built for, so a page arriving for another one
     /// can be told from a list that grew under the cursor
     channel: Option<janem_discord::ChannelId>,
+    /// a thread was made or archived since the list of active threads was last asked for
+    threads_dirty: bool,
+    /// when that list was last asked for, so a burst of thread events is one request
+    threads_asked_at: Option<std::time::Instant>,
 }
 
 impl Live {
@@ -54,7 +58,29 @@ impl Live {
             dms: Vec::new(),
             threads: Vec::new(),
             channel: None,
+            threads_dirty: false,
+            threads_asked_at: None,
         }
+    }
+
+    /// whether the list of active threads is worth asking for again
+    ///
+    /// a thread made or archived makes the list stale, and a busy server can say so many
+    /// times a minute: the cooldown turns that churn into one request rather than a
+    /// stream of them, which is the difference between keeping up and being rate limited
+    pub fn take_threads_refresh(&mut self) -> bool {
+        if !self.threads_dirty {
+            return false;
+        }
+        let now = std::time::Instant::now();
+        if let Some(last) = self.threads_asked_at {
+            if now.duration_since(last) < std::time::Duration::from_secs(30) {
+                return false;
+            }
+        }
+        self.threads_dirty = false;
+        self.threads_asked_at = Some(now);
+        true
     }
 
     /// drain what the backend has said since the last frame
@@ -156,6 +182,13 @@ impl Live {
                 }
                 janem_discord::ClientEvent::MembersFetched { guild_id, count } => {
                     let _ = (guild_id, count);
+                    self.dirty = true;
+                }
+                janem_discord::ClientEvent::ThreadsChanged(_) => {
+                    // the list is asked for again on the next tick rather than here: this
+                    // only drains events, and a request is a thing the loop sends. one ask
+                    // per burst, which the cooldown in take_threads_refresh is for
+                    self.threads_dirty = true;
                     self.dirty = true;
                 }
                 janem_discord::ClientEvent::Threads { threads, .. } => {
@@ -3451,6 +3484,12 @@ pub fn run(
     loop {
         if let Some(live) = live.as_deref_mut() {
             live.pump(app);
+        }
+        // a thread made or archived means the list the markers come from is out of date.
+        // forgetting that the server was asked makes the next tick ask again, which is
+        // what wanted_threads already does for a server it has not read yet
+        if live.as_deref_mut().is_some_and(Live::take_threads_refresh) {
+            app.threads_asked.clear();
         }
         // the window's own title says where this window is. it is written only when it
         // changes, because a title written every frame is a title that flickers

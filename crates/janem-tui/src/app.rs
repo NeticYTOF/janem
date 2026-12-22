@@ -1318,6 +1318,9 @@ pub struct App {
     /// when the connection started reconnecting, so the status line can say how long
     /// it has been going: a blip and an outage look the same without it
     pub reconnecting_since: Option<std::time::Instant>,
+    /// whether the build in the call can carry sound at all. a call that is up and
+    /// silent looks exactly like a call that works, so the screen has to say which
+    pub voice_sound: bool,
     /// the files picked and not yet sent: they wait here so the sentence that goes
     /// with them can be typed first, and they are dropped when the channel changes,
     /// because a file sent to the wrong channel is worse than picking it again
@@ -1429,6 +1432,7 @@ impl App {
     read_marks: std::collections::HashMap::new(),
     read_marks_path: None,
     reconnecting_since: None,
+    voice_sound: true,
     pending_files: Vec::new(),
     sending_files: None,
     sending_text: None,

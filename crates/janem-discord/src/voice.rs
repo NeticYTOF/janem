@@ -57,6 +57,10 @@ pub enum VoiceState {
         ssrc: u32,
         /// the encryption mode discord picked
         mode: String,
+        /// whether this build can actually carry sound. a build without the audio
+        /// feature keeps the call up and sends nothing, and a screen that says
+        /// "mic open" over that is the worst kind of wrong
+        sound: bool,
     },
     /// it ended, in words
     Closed(String),
@@ -452,7 +456,11 @@ async fn handshake(
     packet::check_mode(&session.mode)?;
 
     let _ = signals
-        .send(VoiceState::Ready { ssrc: ready.ssrc, mode: session.mode.clone() })
+        .send(VoiceState::Ready {
+            ssrc: ready.ssrc,
+            mode: session.mode.clone(),
+            sound: cfg!(feature = "audio"),
+        })
         .await;
     // the socket keeps a task of its own from here. heartbeats go out on the
     // interval the hello gave, and anything the call wants to say, the speaking flag

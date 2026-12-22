@@ -1585,10 +1585,17 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
         if !where_it_is.is_empty() && where_it_is != "not in a call" {
             spans.push(Span::styled(format!("  {where_it_is}"), theme.dim(Token::Muted)));
         }
-        spans.push(Span::styled(
-            if app.mic_open { "  mic open" } else { "  mic shut" },
-            theme.style(if app.mic_open { Token::Ok } else { Token::Danger }),
-        ));
+        // a build without sound says so instead of claiming a microphone state it
+        // cannot act on: "mic open" over a call that sends nothing is a lie that costs
+        // somebody a whole conversation
+        if app.voice_sound {
+            spans.push(Span::styled(
+                if app.mic_open { "  mic open" } else { "  mic shut" },
+                theme.style(if app.mic_open { Token::Ok } else { Token::Danger }),
+            ));
+        } else {
+            spans.push(Span::styled("  no sound in this build", theme.style(Token::Warn)));
+        }
     }
     if let Some(notice) = &app.notice {
         spans.push(Span::styled(format!("  {notice}"), theme.style(Token::Danger)));
@@ -2245,6 +2252,25 @@ mod tests {
         // and a narrow one keeps the short hint rather than a clipped long one
         let narrow = crate::dump_frame(&app, 100, 30);
         assert!(narrow.contains("j/k scroll  i type  ? keys"), "{narrow}");
+    }
+
+    #[test]
+    fn a_call_that_cannot_carry_sound_says_so() {
+        let mut app = main_app();
+        app.voice = Some("700".to_owned());
+        app.voice_state = "voice: connected, 2 in the call".to_owned();
+        app.mic_open = true;
+        // the build that carries sound says what the microphone is doing
+        app.voice_sound = true;
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("mic open"), "{frame}");
+        assert!(!frame.contains("no sound"), "{frame}");
+
+        // and one that cannot says that instead of claiming a microphone it cannot use
+        app.voice_sound = false;
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("no sound in this build"), "{frame}");
+        assert!(!frame.contains("mic open"), "{frame}");
     }
 
     #[test]

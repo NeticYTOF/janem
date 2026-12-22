@@ -230,7 +230,12 @@ impl Live {
                             "voice: opening the socket".to_owned()
                         }
                         janem_discord::VoiceState::Handshaking => "voice: handshaking".to_owned(),
-                        janem_discord::VoiceState::Ready { .. } => "voice: connected".to_owned(),
+                        janem_discord::VoiceState::Ready { sound, .. } => {
+                            // whether this build can carry sound is kept for the status
+                            // line's microphone slot, which is the one place that says it
+                            app.voice_sound = *sound;
+                            "voice: connected".to_owned()
+                        }
                         janem_discord::VoiceState::Closed(reason) => format!("voice: {reason}"),
                     };
                     if let janem_discord::VoiceState::Closed(reason) = &state {

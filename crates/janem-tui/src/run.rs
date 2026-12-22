@@ -1869,6 +1869,10 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
         }
         Binding::MoveToFolder => move_to_folder(app),
         Binding::FoldFolder => toggle_folder(app),
+        Binding::Streams => {
+            app.open_overlay(OverlayKind::Streams);
+            Action::None
+        }
         Binding::MessageEdit => edit_selected(app),
         Binding::MessageDelete => delete_selected(app),
         Binding::MessageReply => {
@@ -5736,6 +5740,31 @@ mod tests {
             }
             other => panic!("a move saves the list, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn the_sharing_card_names_who_is_sharing_and_where() {
+        let mut app = main_app();
+        // nobody is sharing in the mock, so the card says so rather than drawing a blank
+        app.snapshot.voice_rooms.clear();
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('W'))), Action::None);
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::Streams));
+        let empty = crate::dump_frame(&app, 100, 30);
+        assert!(empty.contains("nobody here is sharing"), "{empty}");
+        app.close_overlay();
+
+        // somebody sharing a screen is named with the room they are sharing it in
+        app.voice = Some(app.snapshot.channels[0].id.clone());
+        let room = app.snapshot.channels[0].name.clone();
+        app.voice_members = vec![crate::app::VoiceRow {
+            stream: true,
+            ..crate::app::VoiceRow::new("7".into(), "zoetrope".into(), false, false)
+        }];
+        let _ = handle_key(&mut app, key(KeyCode::Char('W')));
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("zoetrope"), "{frame}");
+        assert!(frame.contains("sharing a screen"), "{frame}");
+        assert!(frame.contains(&room), "the room is named: {frame}");
     }
 
     #[test]

@@ -925,6 +925,8 @@ pub struct Settings {
     pub accounts: Vec<(String, String)>,
     /// the id of the account in use, when it is one of them
     pub account: Option<String>,
+    /// the categories of the channel list that are folded shut, by id
+    pub folded: Vec<String>,
 }
 
 impl Default for Settings {
@@ -938,6 +940,7 @@ impl Default for Settings {
             noise_suppression: true,
             accounts: Vec::new(),
             account: None,
+            folded: Vec::new(),
         }
     }
 }
@@ -2695,6 +2698,138 @@ impl App {
             .saturating_sub(self.message_index.saturating_add(1))
     }
 
+    /// the category a channel row belongs to: the nearest one above it, or the row
+    /// itself when it is a category
+    pub fn section_of(&self, index: usize) -> Option<&ChannelRow> {
+        let rows = &self.snapshot.channels;
+        let mut at = index.min(rows.len().checked_sub(1)?);
+        loop {
+            if rows[at].is_category {
+                return Some(&rows[at]);
+            }
+            if at == 0 {
+                return None;
+            }
+            at -= 1;
+        }
+    }
+
+    /// is this category folded shut
+    pub fn folded(&self, category: &str) -> bool {
+        self.settings.folded.iter().any(|known| known == category)
+    }
+
+    /// is this row hidden because the category over it is folded
+    pub fn hidden_by_fold(&self, index: usize) -> bool {
+        let Some(row) = self.snapshot.channels.get(index) else {
+            return false;
+        };
+        if row.is_category {
+            return false;
+        }
+        match self.section_of(index) {
+            Some(section) => self.folded(&section.id),
+            None => false,
+        }
+    }
+
+    /// how much is waiting inside a category: the mentions and the unreads of the rows
+    /// under it, so a folded category carries them on the one line it has left
+    pub fn section_counts(&self, index: usize) -> (u32, bool) {
+        let mut mentions = 0;
+        let mut unread = false;
+        for row in self.snapshot.channels.iter().skip(index + 1) {
+            if row.is_category {
+                break;
+            }
+            mentions += row.mentions;
+            unread = unread || row.unread;
+        }
+        (mentions, unread)
+    }
+
+    /// fold or unfold the category the cursor is in, and write the answer down
+    ///
+    /// folding puts the cursor on the category, because the row it was on is no longer
+    /// drawn. the list of folds is written to the config, so the channel list comes back
+    /// the way it was left
+    pub fn toggle_fold(&mut self) -> Option<String> {
+        let (id, name) = {
+            let section = self.section_of(self.channel_index)?;
+            (section.id.clone(), section.name.clone())
+        };
+        let closed = match self.settings.folded.iter().position(|known| known == &id) {
+            Some(at) => {
+                self.settings.folded.remove(at);
+                false
+            }
+            None => {
+                self.settings.folded.push(id.clone());
+                self.settings.folded.sort();
+                true
+            }
+        };
+        if closed {
+            if let Some(at) = self.snapshot.channels.iter().position(|row| row.id == id) {
+                self.channel_index = at;
+            }
+        }
+        self.save_folds();
+        self.notice = Some(if closed {
+            format!("{name} is folded")
+        } else {
+            format!("{name} is open")
+        });
+        Some(id)
+    }
+
+    /// open the category a row is in, when a fold is hiding it
+    pub fn unfold_row(&mut self, index: usize) {
+        let Some(section) = self.section_of(index).map(|row| row.id.clone()) else {
+            return;
+        };
+        if let Some(at) = self.settings.folded.iter().position(|known| known == &section) {
+            self.settings.folded.remove(at);
+            self.save_folds();
+        }
+    }
+
+    /// write which categories are folded into the config
+    fn save_folds(&mut self) {
+        let list: Vec<String> = self
+            .settings
+            .folded
+            .iter()
+            .map(|id| format!("\"{id}\""))
+            .collect();
+        let value = format!("[{}]", list.join(", "));
+        self.save_setting("ui", "folded", &value);
+    }
+
+    /// step over the rows a fold has hidden, so a key press never lands on a row that is
+    /// not drawn
+    fn skip_hidden(&mut self, delta: isize) {
+        let len = self.snapshot.channels.len();
+        if len == 0 {
+            return;
+        }
+        let step = if delta >= 0 { 1 } else { -1 };
+        let mut at = self.channel_index as isize;
+        while at >= 0 && (at as usize) < len && self.hidden_by_fold(at as usize) {
+            at += step;
+        }
+        if at < 0 || at as usize >= len {
+            // nothing shown that way, so the cursor stays on the last row that is
+            at = self.channel_index as isize - step;
+            while at >= 0 && (at as usize) < len && self.hidden_by_fold(at as usize) {
+                at -= step;
+            }
+        }
+        if at >= 0 && (at as usize) < len {
+            self.channel_index = at as usize;
+        }
+    }
+
     /// whether the cursor is on the newest message of the channel being read
     pub fn at_bottom(&self) -> bool {
         !self.snapshot.messages.is_empty()
@@ -2742,6 +2877,11 @@ impl App {
         }
         let next = (*index as isize + delta).clamp(0, len as isize - 1);
         *index = next as usize;
+        // a folded category hides the rows inside it, so the keys step over them rather
+        // than landing on a row that is not drawn
+        if self.focus == Pane::Channels {
+            self.skip_hidden(delta);
+        }
         // moving onto another server puts the cursor back where it was left there
         if self.focus == Pane::Guilds {
             self.restore_remembered_channel();
@@ -2788,6 +2928,9 @@ impl App {
             .position(|row| row.id == channel && !row.is_category)
         {
             self.channel_index = index;
+            // the channel read last is the one to see, so a fold over it opens rather
+            // than hiding the channel the cursor is being put on
+            self.unfold_row(index);
         }
     }
 
@@ -3425,6 +3568,7 @@ pub(crate) fn overlay_for(
                 item("mark channel read", Some(&keys(Binding::Acknowledge)), Some("channel")),
                 item("jump to the first message you have not read", Some(&keys(Binding::JumpUnread)), Some("channel")),
                 item("jump to the newest message", Some(&keys(Binding::Newest)), Some("channel")),
+                item("fold the category you are in", Some(&keys(Binding::Fold)), Some("channel")),
                 item("load more members", Some(&keys(Binding::MembersMore)), Some("channel")),
                 item("pins in this channel", Some(&keys(Binding::Pins)), Some("message")),
                 item("find a gif", Some(&keys(Binding::Gifs)), Some("any")),

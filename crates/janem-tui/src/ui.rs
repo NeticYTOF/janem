@@ -542,11 +542,55 @@ fn draw_channels(frame: &mut Frame, app: &App, area: Rect) {
     for (index, channel) in app.snapshot.channels.iter().enumerate() {
         {
             let selected = index == app.channel_index && focused;
+            // a folded category is one row standing in for what is under it, so the rows
+            // it hides are not drawn at all
+            if app.hidden_by_fold(index) {
+                continue;
+            }
             if channel.is_category {
-                items.push(ListItem::new(Line::from(Span::styled(
-                    format!("{}", fit(&channel.name, inner.width as usize)),
-                    theme.dim(Token::Faint).add_modifier(Modifier::BOLD),
-                ))));
+                let folded = app.folded(&channel.id);
+                let (mentions, unread) = app.section_counts(index);
+                let name = fit(
+                    &channel.name,
+                    (inner.width as usize).saturating_sub(4 + mentions.to_string().len()),
+                );
+                let mut spans = vec![
+                    Span::styled(
+                        if folded { "\u{25b8} " } else { "\u{25be} " }.to_owned(),
+                        theme.dim(Token::Faint),
+                    ),
+                    Span::styled(
+                        name,
+                        if selected {
+                            theme.bold(Token::TextStrong)
+                        } else {
+                            theme.dim(Token::Faint).add_modifier(Modifier::BOLD)
+                        },
+                    ),
+                ];
+                // what is inside a shut category is still waiting, so the count rides on
+                // the row that stands in for it: a fold must never hide a mention
+                if mentions > 0 {
+                    spans.push(Span::styled(
+                        format!(" {mentions}"),
+                        theme.bold(Token::Danger),
+                    ));
+                } else if unread {
+                    spans.push(Span::styled(
+                        format!(" {}", theme.icons.unread),
+                        theme.style(Token::Unread),
+                    ));
+                }
+                let line = Line::from(spans);
+                if selected {
+                    selected_item = Some(items.len());
+                    items.push(
+                        ListItem::new(line)
+                            .style(Style::default().bg(theme.color(Token::SurfaceAlt))),
+                    );
+                } else {
+                    items.push(ListItem::new(line));
+                }
                 continue;
             }
             let glyph = if channel.is_voice {
@@ -3056,6 +3100,42 @@ mod tests {
         let frame = crate::dump_frame(&app, 100, 30);
         assert!(frame.contains("replying to agneya"), "the reply banner is missing");
         assert!(frame.contains("on it"));
+    }
+
+    #[test]
+    fn a_folded_category_stands_in_for_its_channels_and_carries_their_mentions() {
+        let mut app = main_app();
+        app.focus = crate::app::Pane::Channels;
+        // # help carries the mentions in the mock, so a fold that hides it has to say so
+        let at = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| row.name == "help")
+            .expect("the mock has a help channel");
+        app.channel_index = at;
+        let before = crate::dump_frame(&app, 100, 30);
+        assert!(
+            before.contains("# help 2"),
+            "the channel is listed to begin with:\n{before}"
+        );
+
+        app.toggle_fold();
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(
+            frame.contains("\u{25b8} TEXT CHANNELS 2"),
+            "the folded category does not carry the mention count:\n{frame}"
+        );
+        assert!(!frame.contains("# help"), "the hidden channel is still listed:\n{frame}");
+        // the channel that was open stays open: a fold is about the list, not about what
+        // is being read
+        assert!(frame.contains("# general  ship things"), "{frame}");
+
+        // and opening it again brings the rows back
+        app.toggle_fold();
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("# help 2"), "{frame}");
+        assert!(frame.contains("\u{25be} TEXT CHANNELS"), "{frame}");
     }
 
     #[test]

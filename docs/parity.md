@@ -88,7 +88,7 @@ that is his call, but the file says so instead of implying it away.
 | feature | status |
 | --- | --- |
 | server rail with unread and mention badges | done (render verified) (account route) |
-| channel list with categories, unread dots, mention counts | done (render verified; opening a channel acks it so the dot clears) (account route) |
+| channel list with categories, unread dots, mention counts | done (render verified; opening a channel acks it so the dot clears; a category folds shut with `z` and the fold is remembered in the config, with the mentions of the channels inside it carried on the folded row) (account route) |
 | switching channels loads history | done (picking a channel asks the backend for its history once per channel, and the rows arrive as a history page) (account route) |
 | direct messages list | done for listing and reading (the rail starts with dms, the list comes from /users/@me/channels, and picking one reads it like a channel; not live tested against discord) (account route) |
 | group dms | done for reading (they come back in the same list with their names joined and read like a dm) and for starting one: the member card's "start a group dm" row opens a list of the server's members where enter adds a person and the last row starts it, saying how many are picked (not live tested against discord) (account route) |

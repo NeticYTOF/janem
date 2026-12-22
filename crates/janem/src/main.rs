@@ -252,6 +252,17 @@ fn run_tui(
         // whether the room comes out of the microphone, which is on unless it was
         // turned off
         noise_suppression: ui_flag(&config, "noise_suppression", true),
+        // the categories folded shut last time, from the same ui table
+        folded: config
+            .ui
+            .get("folded")
+            .and_then(|value| value.as_array())
+            .map(|list| {
+                list.iter()
+                    .filter_map(|value| Some(value.as_str()?.to_owned()))
+                    .collect()
+            })
+            .unwrap_or_default(),
         // filled in below, once the store has been read
         accounts: Vec::new(),
         account: None,

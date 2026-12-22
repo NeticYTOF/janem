@@ -1322,6 +1322,14 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
             }
             Action::None
         }
+        // a category with five channels under it is five rows to walk past every time,
+        // so the list folds: z shuts the one the cursor is in and opens it again
+        Binding::Fold => {
+            if app.toggle_fold().is_none() {
+                app.notice = Some("no category over this row to fold".to_owned());
+            }
+            Action::None
+        }
         Binding::Quit => Action::Quit,
         Binding::Compose => {
             app.editing = true;
@@ -4238,6 +4246,72 @@ mod tests {
 
     use super::*;
     use crate::theme::Theme;
+
+    #[test]
+    fn a_fold_hides_its_channels_from_the_keys_and_is_written_down() {
+        let mut app = main_app();
+        let path = std::env::temp_dir().join(format!("janem-fold-{}.toml", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        app.config_path = Some(path.clone());
+        app.focus = crate::app::Pane::Channels;
+        let general = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| row.name == "general")
+            .expect("the mock has a general channel");
+        app.channel_index = general;
+
+        // z folds the category the cursor is in, and the cursor goes to the category
+        // because the row it was on is no longer drawn
+        handle_key(&mut app, key(KeyCode::Char('z')));
+        assert_eq!(
+            app.selected_channel().map(|row| row.name.clone()).as_deref(),
+            Some("TEXT CHANNELS")
+        );
+        assert!(app.notice.as_deref().unwrap_or_default().contains("folded"));
+        assert!(app.hidden_by_fold(general));
+
+        // the keys step over what is hidden rather than landing on it
+        for _ in 0..6 {
+            app.move_selection(1);
+            let index = app.channel_index;
+            assert!(!app.hidden_by_fold(index), "the cursor is on a hidden row");
+        }
+        app.channel_index = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| row.name == "TEXT CHANNELS")
+            .expect("the category");
+        app.move_selection(-1);
+        assert!(!app.hidden_by_fold(app.channel_index));
+
+        // and the fold is in the config, so the list comes back the way it was left
+        let written = janem_discord::Config::load(&path).expect("the config still loads");
+        let folded: Vec<String> = written
+            .ui
+            .get("folded")
+            .and_then(|value| value.as_array())
+            .map(|list| list.iter().filter_map(|v| Some(v.as_str()?.to_owned())).collect())
+            .unwrap_or_default();
+        assert_eq!(folded.len(), 1, "{folded:?}");
+        assert_eq!(app.settings.folded, folded);
+
+        // z again opens it
+        handle_key(&mut app, key(KeyCode::Char('z')));
+        assert!(!app.hidden_by_fold(general));
+        assert!(app.notice.as_deref().unwrap_or_default().contains("open"));
+        let written = janem_discord::Config::load(&path).expect("the config still loads");
+        let folded = written
+            .ui
+            .get("folded")
+            .and_then(|value| value.as_array())
+            .map(Vec::len)
+            .unwrap_or(0);
+        assert_eq!(folded, 0);
+        let _ = std::fs::remove_file(&path);
+    }
 
     #[test]
     fn end_goes_to_the_newest_message_and_says_so_when_it_is_already_there() {

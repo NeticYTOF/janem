@@ -107,6 +107,8 @@ pub enum Binding {
     /// put the cursor on the newest message, so a list read from the middle of it can
     /// be left at the end with one key
     Newest,
+    /// fold the category the cursor is in shut, and open it again
+    Fold,
     /// send what is in the composer
     Send,
     /// put a line break in the composer instead of sending
@@ -148,7 +150,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 49] = [
+    pub const ALL: [Binding; 50] = [
         Binding::MoveDown,
         Binding::MoveUp,
         Binding::PaneNext,
@@ -192,6 +194,7 @@ impl Binding {
         Binding::Stickers,
         Binding::JumpUnread,
         Binding::Newest,
+        Binding::Fold,
         Binding::Send,
         Binding::Newline,
         Binding::Complete,
@@ -247,6 +250,7 @@ impl Binding {
             Binding::Stickers => "stickers",
             Binding::JumpUnread => "jump_unread",
         Binding::Newest => "newest",
+        Binding::Fold => "fold",
             Binding::Send => "send",
             Binding::Newline => "newline",
             Binding::Complete => "complete",
@@ -302,6 +306,7 @@ impl Binding {
             Binding::Stickers => "send a sticker",
             Binding::JumpUnread => "jump to the first message you have not read",
         Binding::Newest => "jump to the newest message",
+        Binding::Fold => "fold the category you are in, and open it again",
             Binding::Send => "send what is in the box",
             Binding::Newline => "start a new line instead of sending",
             Binding::Complete => "take the suggestion picked",
@@ -328,7 +333,8 @@ impl Binding {
             Binding::Acknowledge
             | Binding::MembersMore
             | Binding::JumpUnread
-            | Binding::Newest => "channel",
+            | Binding::Newest
+            | Binding::Fold => "channel",
             Binding::Send
             | Binding::Newline
             | Binding::Complete
@@ -583,6 +589,8 @@ impl Keymap {
         // end is the bottom of a list, and the bottom of this one is the newest message.
         // inside the box the same key goes to the end of the line, which is the same idea
         set(Binding::Newest, &[plain(KeyCode::End)]);
+        // z for a fold, which is the letter vim gave it and the one a hand reaches for
+        set(Binding::Fold, &[plain(KeyCode::Char('z'))]);
         set(Binding::Search, &[plain(KeyCode::Char('/'))]);
         set(Binding::Gifs, &[plain(KeyCode::Char('g'))]);
         // capital G, next to the gif picker and just as short
@@ -1040,7 +1048,8 @@ mod tests {
         assert_eq!(keymap.lookup(&press(KeyCode::Down)), Some(Binding::MoveDown));
         assert_eq!(keymap.lookup(&press_ctrl('k')), Some(Binding::Palette));
         assert_eq!(keymap.lookup(&press(KeyCode::Char('k'))), Some(Binding::MoveUp));
-        assert_eq!(keymap.lookup(&press(KeyCode::Char('z'))), None);
+        assert_eq!(keymap.lookup(&press(KeyCode::Char('z'))), Some(Binding::Fold));
+        assert_eq!(keymap.lookup(&press(KeyCode::F(9))), None);
     }
 
     #[test]

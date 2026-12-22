@@ -100,6 +100,7 @@ a letter out means the window does not offer it. The key that opens the window i
 | `acknowledge` | `A` | mark this whole server read |
 | `jump_unread` | `u` | go to the first message that arrived since you were last here, which is the line the divider sits above |
 | `newest` | `end` | go to the newest message. the line under the list says how many are below you and names this key, so reading back through a channel is one key from the end |
+| `fold` | `z` | fold the category the cursor is in shut, and open it again. a shut category keeps the mentions of what is inside it on its own row, and which ones are shut is written to the config so the list comes back the way you left it |
 | `members_more` | `n` | load more members, with the member list focused |
 | `compose` | `i` | focus the composer |
 | `search` | `/` | search the channel you are in |

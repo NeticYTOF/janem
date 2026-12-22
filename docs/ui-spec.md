@@ -61,6 +61,16 @@ people on the right, one line of status at the bottom.
 - composer: one line when empty, grows to 8, then scrolls internally.
 - status line: always present, 1 cell, full width.
 
+A category in the channel list is a row of its own, marked `▾` when it is open and
+`▸` when it is folded shut. `z` folds the category the cursor is in and opens it again.
+The cursor moves onto the category when it folds, because the row it was on is no longer
+drawn, and the keys step over the hidden rows rather than landing on one that is not
+there. A folded row carries the mentions and unreads of the channels inside it
+(`▸ TEXT CHANNELS 2`), because a fold that hides a mention would be worse than no fold.
+Which categories are shut is written to the config's ui table as `folded`, so the list
+comes back the way it was left, and a channel being read stays open when its category
+folds: the fold is about the list, not about what is on screen.
+
 Below 60x20 the client shows a single centred line saying the terminal is too
 small, with the size it needs. It does not try to cram the layout.
 

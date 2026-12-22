@@ -931,6 +931,10 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
         match key.code {
             // the inbox answers "what is waiting" for everywhere or for one server, and
             // tab asks the other question
+            KeyCode::Tab if kind == OverlayKind::Threads => {
+                app.toggle_threads_scope();
+                return Action::None;
+            }
             KeyCode::Tab if kind == OverlayKind::Inbox => {
                 app.toggle_inbox_scope();
                 return Action::None;
@@ -5515,6 +5519,39 @@ mod tests {
                     Some("in #off-topic".to_owned())
                 ),
             ]
+        );
+    }
+
+    #[test]
+    fn tab_narrows_the_thread_browser_to_the_channel_the_rail_is_on() {
+        let mut app = main_app();
+        app.guild_index = 1;
+        let at = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|channel| channel.id == "c1")
+            .expect("the general channel");
+        app.channel_index = at;
+        app.open_overlay(OverlayKind::Threads);
+        handle_key(&mut app, key(KeyCode::Tab));
+        let overlay = app.overlay.as_ref().expect("the thread browser");
+        let labels: Vec<&str> = overlay.items.iter().map(|item| item.label.as_str()).collect();
+        // only the thread that hangs off the channel the rail is on, and the title says
+        // which channel that is and how to get the server back
+        assert_eq!(labels.len(), 1, "{labels:?}");
+        assert!(labels[0].contains("the homelab box"), "{labels:?}");
+        assert_eq!(
+            overlay.title.as_deref(),
+            Some("threads in #general, tab for the server")
+        );
+        // tab again is the whole server, and the rows are still the server's order
+        handle_key(&mut app, key(KeyCode::Tab));
+        let overlay = app.overlay.as_ref().expect("the thread browser");
+        assert_eq!(overlay.items.len(), 2);
+        assert_eq!(
+            overlay.title.as_deref(),
+            Some("threads in hack club, unread first")
         );
     }
 

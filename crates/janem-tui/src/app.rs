@@ -1589,6 +1589,8 @@ pub struct App {
     /// the server the inbox is narrowed to, when it is narrowed: the question you have
     /// while looking at one server is about that server
     pub inbox_server: Option<String>,
+    /// the channel the thread browser is narrowed to, when it is narrowed to one
+    pub threads_channel: Option<String>,
     /// the files picked and not yet sent: they wait here so the sentence that goes
     /// with them can be typed first, and they are dropped when the channel changes,
     /// because a file sent to the wrong channel is worse than picking it again
@@ -1717,6 +1719,7 @@ impl App {
     reconnecting_since: None,
     voice_sound: true,
     inbox_server: None,
+    threads_channel: None,
     pending_files: Vec::new(),
     sending_files: None,
     sending_text: None,
@@ -2650,7 +2653,9 @@ impl App {
                     .into_iter()
                     .map(|thread| OverlayItem {
                         label: format!("{} {}", self.theme.icons.thread, thread.name),
-                        key: None,
+                        // the parent is the handle the narrowing filters on, and is
+                        // taken off the rows before they are drawn
+                        key: Some(thread.parent_id.clone()),
                         description: Some(match (thread.unread, thread.parent.is_empty()) {
                             (true, false) => format!("unread in #{}", thread.parent),
                             (false, false) => format!("in #{}", thread.parent),
@@ -2660,17 +2665,33 @@ impl App {
                     })
                     .collect();
                 let mut overlay = Overlay::of(kind, items);
-                // the title names the server, because the same thread name can live in
-                // two of them, and says how the list is ordered so the top row is not a
-                // guess
-                overlay.title = Some(
-                    match self.snapshot.guilds.get(self.guild_index) {
-                        Some(guild) if guild.id != "dm" => {
-                            format!("threads in {}, unread first", guild.name)
-                        }
-                        _ => "threads, unread first".to_owned(),
-                    },
-                );
+                // a narrowed list asks the channel's question rather than the server's:
+                // a channel's threads are a thing to want to see on their own, and the
+                // server list is one key away again
+                let narrowed = self.threads_channel.clone().and_then(|id| {
+                    self.snapshot
+                        .channels
+                        .iter()
+                        .find(|channel| channel.id == id)
+                        .map(|channel| channel.name.clone())
+                });
+                if let Some(id) = self.threads_channel.clone() {
+                    overlay
+                        .items
+                        .retain(|item| item.key.as_deref() == Some(id.as_str()));
+                }
+                // the parent is already the sentence under every row, and a column of
+                // channel ids is not a thing to show anyone
+                for item in &mut overlay.items {
+                    item.key = None;
+                }
+                overlay.title = Some(match (narrowed, self.snapshot.guilds.get(self.guild_index)) {
+                    (Some(name), _) => format!("threads in #{name}, tab for the server"),
+                    (None, Some(guild)) if guild.id != "dm" => {
+                        format!("threads in {}, unread first", guild.name)
+                    }
+                    _ => "threads, unread first".to_owned(),
+                });
                 overlay
             }
             OverlayKind::Switcher => {
@@ -2826,6 +2847,32 @@ impl App {
             .map(|overlay| overlay.query.clone())
             .unwrap_or_default();
         self.open_overlay(OverlayKind::Inbox);
+        if let Some(overlay) = &mut self.overlay {
+            overlay.query = query;
+        }
+    }
+
+    /// ask the thread browser about the server, or about the channel the rail is on
+    ///
+    /// the typed filter is kept, since narrowing the list is not a reason to lose what
+    /// was being looked for in it
+    pub fn toggle_threads_scope(&mut self) {
+        let here = self.selected_channel().map(|row| row.id.clone());
+        match (&self.threads_channel, here) {
+            (None, Some(id)) => self.threads_channel = Some(id),
+            (Some(_), _) => self.threads_channel = None,
+            (None, None) => {
+                self.notice =
+                    Some("there is no channel to narrow to: pick one on the rail".to_owned());
+                return;
+            }
+        }
+        let query = self
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.query.clone())
+            .unwrap_or_default();
+        self.open_overlay(OverlayKind::Threads);
         if let Some(overlay) = &mut self.overlay {
             overlay.query = query;
         }

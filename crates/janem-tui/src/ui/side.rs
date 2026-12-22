@@ -82,6 +82,8 @@ struct RailEntry {
     inside: Vec<usize>,
     /// whether the row is a server under an open folder, which is drawn a step in
     under: bool,
+    /// a folder's disclosure marker, pointing at its servers when they are showing
+    caret: Option<char>,
 }
 
 impl RailEntry {
@@ -108,6 +110,7 @@ fn rail(app: &App) -> Vec<RailEntry> {
                 first: index,
                 inside: vec![index],
                 under: false,
+                caret: None,
             })
             .collect::<Vec<_>>()
     };
@@ -150,24 +153,40 @@ fn rail(app: &App) -> Vec<RailEntry> {
             .id
             .as_deref()
             .is_some_and(|id| app.open_folders.iter().any(|open| open == id));
+        // a folder says which way it is with a caret in its own row, the way a tree
+        // does, and the counts stay where they are: the count is what a folder row is for
+        let caret = (!alone).then_some(if open { '\u{25be}' } else { '\u{25b8}' });
         if !alone && open {
-            out.push(RailEntry { row, first: inside[0], inside: Vec::new(), under: false });
+            out.push(RailEntry {
+                row,
+                first: inside[0],
+                inside: Vec::new(),
+                under: false,
+                caret,
+            });
             for index in &inside {
                 out.push(RailEntry {
                     row: app.snapshot.guilds[*index].clone(),
                     first: *index,
                     inside: vec![*index],
                     under: true,
+                    caret: None,
                 });
             }
             continue;
         }
-        out.push(RailEntry { row, first: inside[0], inside, under: false });
+        out.push(RailEntry { row, first: inside[0], inside, under: false, caret });
     }
     // a server the folders do not mention still has to be reachable
     for (index, guild) in app.snapshot.guilds.iter().enumerate() {
         if !placed.contains(&index) {
-            out.push(RailEntry { row: guild.clone(), first: index, inside: vec![index], under: false });
+            out.push(RailEntry {
+                row: guild.clone(),
+                first: index,
+                inside: vec![index],
+                under: false,
+                caret: None,
+            });
         }
     }
     out
@@ -218,7 +237,8 @@ pub(super) fn guilds(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
             // a server under an open folder sits a step in, so the folder reads as the
             // thing the servers belong to
             let step = usize::from(entry.under);
-            let base = (area.width as usize).saturating_sub(4 + step);
+            let mark = entry.caret.map(|caret| format!("{caret} ")).unwrap_or_default();
+            let base = (area.width as usize).saturating_sub(4 + step + mark.chars().count());
             // the count gives way before the name is cut: a stub of a name beside a
             // number is worse than the name on its own
             if !right.is_empty() && paint::width_of(&right) + guild.name.chars().count() >= base {
@@ -229,7 +249,7 @@ pub(super) fn guilds(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
             } else {
                 paint::width_of(&right) + 1
             });
-            format!("{}{}", " ".repeat(step), fit(&guild.name, room))
+            format!("{}{}{}", " ".repeat(step), mark, fit(&guild.name, room))
         } else {
             monogram(&guild.name)
         };

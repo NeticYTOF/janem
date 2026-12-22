@@ -274,6 +274,12 @@ pub fn snapshot(
         gifs: Vec::new(),
         commands: Vec::new(),
         posts: Vec::new(),
+        // a thread hangs off a channel, and the header says which one
+        thread_parent: channel
+            .and_then(|id| cache.channel(id))
+            .and_then(|thread| thread.parent_id)
+            .and_then(|id| cache.channel(id))
+            .map(|parent| (parent.id.to_string(), parent.display_name())),
         // the dms, kept whether or not the rail is on them: a list that offers every
         // place to go has to be able to offer a dm while a server is being read
         dms: dms.iter().map(|channel| channel_row(cache, channel)).collect(),

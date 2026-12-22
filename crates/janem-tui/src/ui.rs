@@ -836,8 +836,16 @@ fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
         Span::styled(icon + " ", theme.dim(Token::Faint)),
         Span::styled(name, theme.bold(Token::TextStrong)),
     ];
+    // a thread is a channel with a parent, so the header says which channel it hangs
+    // off: a message list that changed under the reader should say why
+    let mut where_it_is = 0;
+    if let Some((_, parent)) = &app.snapshot.thread_parent {
+        let suffix = format!("  in #{parent}");
+        where_it_is = suffix.chars().count();
+        spans.push(Span::styled(suffix, theme.dim(Token::Faint)));
+    }
     if let Some(topic) = &app.snapshot.channel_topic {
-        let used = app.snapshot.channel_name.len() + 3;
+        let used = app.snapshot.channel_name.len() + 3 + where_it_is;
         let room = (area.width as usize).saturating_sub(used + 2);
         if room > 8 {
             spans.push(Span::styled(
@@ -3661,6 +3669,16 @@ mod tests {
         // a subcommand with nothing inside it has nothing left to ask for
         app.composer = "/thread list ".into();
         assert_eq!(command_hint(&app), None);
+    }
+
+    #[test]
+    fn a_thread_header_says_which_channel_it_hangs_off() {
+        let mut app = main_app();
+        app.snapshot.thread_parent = Some(("100".into(), "general".into()));
+        app.thread_open = Some(("900000000000000001".into(), "the homelab box".into()));
+        let frame = crate::dump_frame(&app, 100, 30);
+        // the thread's own name, then where it lives
+        assert!(frame.contains("the homelab box  in #general"), "{frame}");
     }
 
     #[test]

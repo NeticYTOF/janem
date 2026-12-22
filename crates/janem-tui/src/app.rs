@@ -378,6 +378,9 @@ pub struct Snapshot {
     /// the direct messages, whatever the rail is showing, so a list can offer them
     /// beside the channels of a server
     pub dms: Vec<ChannelRow>,
+    /// when a thread is being read, the channel it hangs off as (id, name), so the
+    /// header can say where the reader is and esc can take them there
+    pub thread_parent: Option<(String, String)>,
     /// mentions and dms that want attention, newest first
     pub inbox: Vec<InboxRow>,
     /// what the last search found, as (message id, one line about it)
@@ -3286,6 +3289,7 @@ pub fn mock_snapshot() -> Snapshot {
         channels,
         messages,
         search_results: vec![("m1".into(), "agneya: the homelab box is back up".into())],
+        thread_parent: None,
         dms: vec![ChannelRow {
             id: "300".into(),
             name: "sleepy".into(),

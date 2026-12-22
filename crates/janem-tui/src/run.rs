@@ -1730,6 +1730,16 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
         }
         Binding::Dismiss => {
             if app.thread_open.take().is_some() {
+                // leaving a thread goes to the channel it hangs off rather than to
+                // whichever channel happened to be open when the thread was entered: a
+                // thread picked out of the switcher was entered from somewhere else
+                if let Some((parent, _)) = app.snapshot.thread_parent.clone()
+                    && let Some(index) =
+                        app.snapshot.channels.iter().position(|row| row.id == parent)
+                {
+                    app.channel_index = index;
+                    return Action::SelectChannel(parent);
+                }
                 return Action::None;
             }
             // a forum's post list is one step in, so esc goes back to the channels
@@ -7265,6 +7275,20 @@ mod tests {
         // and closing it puts the composer back in the channel
         app.thread_open = None;
         assert_eq!(app.composer_channel(), Some(channel));
+    }
+
+    #[test]
+    fn esc_leaves_a_thread_for_the_channel_it_hangs_off() {
+        let mut app = main_app();
+        let parent = app.snapshot.channels[0].id.clone();
+        app.snapshot.thread_parent = Some((parent.clone(), "general".to_owned()));
+        app.thread_open = Some(("900000000000000001".into(), "the fan".into()));
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Esc)),
+            Action::SelectChannel(parent)
+        );
+        assert!(app.thread_open.is_none());
+        assert_eq!(app.channel_index, 0);
     }
 
     #[test]

@@ -150,7 +150,7 @@ fields; adding a set is adding one struct.
 | --- | --- |
 | guild rail item | 1 cell glyph or 2..20 cell name, unread dot, mention badge, selected state |
 | channel row | type glyph, name, unread dot or mention count, thread indent, voice user rows beneath |
-| channel header | name, topic on the right when it fits, thread/pin/search counts, connection pill |
+| channel header | name, topic on the right when it fits, thread/pin/search counts, connection pill. while a thread is open the name is the thread's own with the thread glyph, followed by `in #<parent>` in `faint`, so the reader is told which channel the messages belong under |
 | message row | avatar block (2 cells wide, 2 rows tall, initials when no image), author, timestamp, body, attachments, embeds, reactions, reply preview, edited marker |
 | message group | consecutive messages from one author inside 5 minutes share one header |
 | composer | multi-line, mention autocomplete above it, attachment tray, char counter when over 1800 |

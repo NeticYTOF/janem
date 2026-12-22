@@ -534,6 +534,7 @@ impl Live {
                 crate::app::OverlayKind::Inbox
                     | crate::app::OverlayKind::Threads
                     | crate::app::OverlayKind::Switcher
+                    | crate::app::OverlayKind::Pins
             ) {
                 let kind = overlay.kind;
                 let selected = overlay.selected;
@@ -5612,6 +5613,35 @@ mod tests {
                     Some("in #off-topic".to_owned())
                 ),
             ]
+        );
+    }
+
+    #[test]
+    fn a_pin_list_that_is_open_is_rebuilt_when_the_pins_change() {
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (sender, events) = tokio::sync::mpsc::channel(4);
+        let mut live = Live::new(cache, events);
+        let mut app = main_app();
+        app.guild_index = 1;
+        app.open_overlay(OverlayKind::Pins);
+        let shown = app.overlay.as_ref().map(|overlay| overlay.items.len()).unwrap_or(0);
+        assert!(shown > 0, "the fixture's pins");
+
+        // a pin list is asked for again after a pin or an unpin, and the answer replaces
+        // the snapshot: the box that is open follows it rather than showing the pins of a
+        // minute ago
+        sender
+            .try_send(janem_discord::ClientEvent::ThreadsChanged(janem_discord::GuildId(1)))
+            .expect("the event channel has room");
+        live.pump(&mut app);
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Pins)
+        );
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.items.len()),
+            Some(0),
+            "the open pin list followed the snapshot, which is empty here"
         );
     }
 

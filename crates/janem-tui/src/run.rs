@@ -764,43 +764,84 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
     // the leader window takes the next key, whatever else that key would do. the row
     // under the cursor runs on enter, so the window can be walked with the arrows too
     if app.leader {
-        app.leader = false;
-        let picked = app.overlay.as_ref().and_then(|overlay| {
-            overlay
-                .filtered()
-                .get(overlay.selected)
-                .map(|item| (*item).clone())
-        });
-        app.close_overlay();
+        // a chord is one letter or several. one letter runs as soon as it is typed, a
+        // longer chord keeps the window open for the letters after it, and anything that
+        // starts no chord closes the window and says so rather than doing nothing
         let chord = match key.code {
-            KeyCode::Esc => return Action::None,
-            KeyCode::Enter => picked
-                .and_then(|item| item.label.chars().next()),
-            KeyCode::Char(ch) => Some(ch),
-            _ => None,
+            KeyCode::Esc => {
+                app.leader = false;
+                app.leader_typed.clear();
+                app.close_overlay();
+                return Action::None;
+            }
+            KeyCode::Enter => app
+                .overlay
+                .as_ref()
+                .and_then(|overlay| {
+                    overlay
+                        .filtered()
+                        .get(overlay.selected)
+                        .map(|item| item.label.clone())
+                })
+                .unwrap_or_default(),
+            KeyCode::Char(ch)
+                if !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(KeyModifiers::ALT) =>
+            {
+                // the letters are kept the way the file writes a chord, with a space
+                // between them, so what has been typed can be compared to one
+                let mut typed = app.leader_typed.clone();
+                if !typed.is_empty() {
+                    typed.push(' ');
+                }
+                typed.push(ch);
+                typed
+            }
+            _ => {
+                app.leader = false;
+                app.leader_typed.clear();
+                app.close_overlay();
+                app.notice = Some("that is not a leader key".to_owned());
+                return Action::None;
+            }
         };
-        let Some(ch) = chord else {
-            app.notice = Some("that is not a leader key".to_owned());
-            return Action::None;
-        };
-        let Some(binding) = app.keymap.leader_chord(ch) else {
-            app.notice = Some(format!("no leader key for {ch}, ? lists the keys"));
-            return Action::None;
-        };
-        let Some(first) = app.keymap.keys(binding).first().copied() else {
-            app.notice = Some(format!("{} has no key of its own", binding.label()));
-            return Action::None;
-        };
-        // the chord runs the binding exactly as its own key would, so the two can
-        // never drift apart
-        let mut modifiers = KeyModifiers::NONE;
-        if first.ctrl {
-            modifiers |= KeyModifiers::CONTROL;
+        match app.keymap.leader_step(&chord) {
+            crate::keymap::LeaderStep::Run(binding) => {
+                app.leader = false;
+                app.leader_typed.clear();
+                app.close_overlay();
+                let Some(first) = app.keymap.keys(binding).first().copied() else {
+                    app.notice = Some(format!("{} has no key of its own", binding.label()));
+                    return Action::None;
+                };
+                // the chord runs the binding exactly as its own key would, so the two
+                // can never drift apart
+                let mut modifiers = KeyModifiers::NONE;
+                if first.ctrl {
+                    modifiers |= KeyModifiers::CONTROL;
+                }
+                if first.alt {
+                    modifiers |= KeyModifiers::ALT;
+                }
+                return handle_key(app, KeyEvent::new(first.code, modifiers));
+            }
+            crate::keymap::LeaderStep::Waiting => {
+                // the window stays up, listing the chords that start with what has been
+                // typed, so the next letter is never a guess
+                app.leader_typed = chord;
+                app.open_overlay(OverlayKind::Leader);
+                return Action::None;
+            }
+            crate::keymap::LeaderStep::Nothing => {
+                app.leader = false;
+                app.leader_typed.clear();
+                app.close_overlay();
+                app.notice = Some(format!(
+                    "no leader chord starts with {chord}, ? lists the keys"
+                ));
+                return Action::None;
+            }
         }
-        if first.alt {
-            modifiers |= KeyModifiers::ALT;
-        }
-        return handle_key(app, KeyEvent::new(first.code, modifiers));
     }
 
     // a number votes for that answer of the poll under the cursor. the digits are only
@@ -1570,6 +1611,7 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
         }
         Binding::Leader => {
             app.leader = true;
+            app.leader_typed.clear();
             app.open_overlay(OverlayKind::Leader);
             Action::None
         }
@@ -5388,7 +5430,11 @@ mod tests {
         let mut app = main_app();
         handle_key(&mut app, key(KeyCode::Char(' ')));
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('z'))), Action::None);
-        assert!(app.notice.as_deref().unwrap_or_default().contains("no leader key"));
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("no leader chord"),
+            "{:?}",
+            app.notice
+        );
         assert!(app.overlay.is_none());
         // escape closes it without saying anything at all
         app.notice = None;
@@ -5396,6 +5442,31 @@ mod tests {
         assert_eq!(handle_key(&mut app, key(KeyCode::Esc)), Action::None);
         assert!(app.notice.is_none());
         assert!(!app.leader);
+    }
+
+    #[test]
+    fn a_two_letter_chord_runs_after_its_second_letter() {
+        let mut app = main_app();
+        let (keymap, warnings) =
+            crate::keymap::Keymap::from_toml("[leader_chords]\n\"g i\" = \"inbox\"\n");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        app.keymap = keymap;
+
+        handle_key(&mut app, key(KeyCode::Char(' ')));
+        assert!(app.leader, "space opens the leader");
+        // the first letter only narrows the window: it starts a chord, it is not one
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('g'))), Action::None);
+        assert!(app.leader, "the window closed before the chord was whole");
+        assert_eq!(app.leader_typed, "g");
+        let overlay = app.overlay.as_ref().expect("the window stays open");
+        assert_eq!(overlay.items.len(), 1, "{:?}", overlay.items);
+        // the second letter runs it, and it does what the action's own key does
+        handle_key(&mut app, key(KeyCode::Char('i')));
+        assert!(!app.leader);
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Inbox)
+        );
     }
 
     #[test]

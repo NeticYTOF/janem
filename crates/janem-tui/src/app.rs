@@ -1182,16 +1182,19 @@ fn action_items(app: &App) -> Vec<OverlayItem> {
 /// nothing, and it shows the action's own key beside it for anyone who would rather
 /// press that
 fn leader_items(app: &App) -> Vec<OverlayItem> {
+    let typed = app.leader_typed.trim();
     app.keymap
         .leader()
         .iter()
-        .map(|(ch, binding)| OverlayItem {
-            label: ch.to_string(),
-            // the letter is the label, so it is not repeated in the key column
+        // while a chord is being typed the window narrows to the ones it could become
+        .filter(|(chord, _)| chord.starts_with(typed))
+        .map(|(chord, binding)| OverlayItem {
+            label: chord.clone(),
+            // the chord is the label, so it is not repeated in the key column
             key: None,
             description: Some(match app.keymap.keys(*binding).first() {
-                // the action's own key, when it is not the letter that just ran it
-                Some(key) if key.label() != ch.to_string() => {
+                // the action's own key, when it is not the chord that just ran it
+                Some(key) if key.label() != *chord => {
                     format!("{} ({})", binding.label(), key.label())
                 }
                 Some(_) => binding.label().to_owned(),
@@ -1371,6 +1374,8 @@ pub struct App {
     pub focused: bool,
     /// whether the next key belongs to the leader window rather than the screen
     pub leader: bool,
+    /// the letters typed after the leader so far, which are the start of a longer chord
+    pub leader_typed: String,
     /// whether the microphone is open, which push to talk and a mute key both change
     pub mic_open: bool,
     /// whether this terminal reports key releases, which is what holding to talk needs
@@ -1538,6 +1543,7 @@ impl App {
             told: std::collections::HashSet::new(),
             focused: true,
             leader: false,
+            leader_typed: String::new(),
             mic_open: true,
             hold_to_talk: false,
             notes_started: false,

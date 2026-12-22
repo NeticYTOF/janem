@@ -114,6 +114,17 @@ pub enum Binding {
     SuggestPrev,
 }
 
+/// what the letters typed after the leader so far mean
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeaderStep {
+    /// a whole chord, and the action it runs
+    Run(Binding),
+    /// the start of a longer chord, so the window waits for the next letter
+    Waiting,
+    /// nothing starts like that
+    Nothing,
+}
+
 /// the keys the leader window starts with: one letter for the things a chat client is
 /// used for all day, so none of them needs a chord of its own
 const DEFAULT_LEADER: &[(char, Binding)] = &[
@@ -512,8 +523,9 @@ impl Key {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Keymap {
     bindings: BTreeMap<Binding, Vec<Key>>,
-    /// the letters the leader window answers to, and what each one does
-    leader: BTreeMap<char, Binding>,
+    /// the chords the leader window answers to, and what each one does. a chord is one
+    /// letter, or several with a space between them, the way the file writes them
+    leader: BTreeMap<String, Binding>,
 }
 
 impl Default for Keymap {
@@ -607,7 +619,10 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         set(Binding::Complete, &[plain(KeyCode::Tab)]);
         set(Binding::SuggestNext, &[plain(KeyCode::Down)]);
         set(Binding::SuggestPrev, &[plain(KeyCode::Up)]);
-        let leader = DEFAULT_LEADER.iter().copied().collect();
+        let leader = DEFAULT_LEADER
+            .iter()
+            .map(|(ch, binding)| (ch.to_string(), *binding))
+            .collect();
         Self { bindings, leader }
     }
 
@@ -622,14 +637,31 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         labels.join(" / ")
     }
 
-    /// what the leader window answers to, by letter
-    pub fn leader(&self) -> &BTreeMap<char, Binding> {
+    /// what the leader window answers to, by chord
+    pub fn leader(&self) -> &BTreeMap<String, Binding> {
         &self.leader
     }
 
-    /// the binding one letter of the leader window runs
-    pub fn leader_chord(&self, ch: char) -> Option<Binding> {
-        self.leader.get(&ch).copied()
+    /// what the letters typed after the leader so far mean
+    ///
+    /// a chord of one letter runs as soon as it is typed. a longer chord keeps the
+    /// window open, because what has been typed so far is the start of one. anything
+    /// that starts no chord is nothing, and the window says so
+    pub fn leader_step(&self, typed: &str) -> LeaderStep {
+        let typed = typed.trim();
+        if typed.is_empty() {
+            return LeaderStep::Waiting;
+        }
+        let mut waiting = false;
+        for (chord, binding) in &self.leader {
+            if chord == typed {
+                return LeaderStep::Run(*binding);
+            }
+            if chord.starts_with(typed) {
+                waiting = true;
+            }
+        }
+        if waiting { LeaderStep::Waiting } else { LeaderStep::Nothing }
     }
 
     /// change a binding
@@ -707,20 +739,42 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
                 };
                 let mut leader = BTreeMap::new();
                 for (key, target) in chords {
-                    let mut letters = key.chars();
-                    let (Some(ch), None) = (letters.next(), letters.next()) else {
-                        warnings.push(format!("leader_chords: {key} is not one character"));
+                    // a chord is letters with spaces between them, so "g" is one letter
+                    // and "g i" is two
+                    let letters: Vec<&str> = key.split_whitespace().collect();
+                    let chord = letters.join(" ");
+                    if letters.is_empty() || letters.iter().any(|letter| letter.chars().count() != 1) {
+                        warnings.push(format!(
+                            "leader_chords: {key} is not one letter or a chord like \"g i\""
+                        ));
                         continue;
-                    };
+                    }
+                    if letters.len() > 3 {
+                        warnings.push(format!("leader_chords: {key} is longer than three keys"));
+                        continue;
+                    }
                     let Some(target) = target.as_str() else {
                         warnings.push(format!("leader_chords: {key} should name a binding"));
                         continue;
                     };
                     match Binding::from_name(target) {
                         Some(binding) => {
-                            leader.insert(ch, binding);
+                            leader.insert(chord, binding);
                         }
                         None => warnings.push(format!("leader_chords: no such binding: {target}")),
+                    }
+                }
+                // a chord that is also the start of a longer one runs as soon as it is
+                // typed, so the longer one could never be reached: that is worth saying
+                // rather than leaving someone pressing keys that do nothing
+                for (chord, _) in &leader {
+                    if let Some(longer) = leader
+                        .keys()
+                        .find(|other| other.len() > chord.len() && other.starts_with(chord.as_str()))
+                    {
+                        warnings.push(format!(
+                            "leader_chords: {chord} runs at once, so {longer} can never be typed"
+                        ));
                     }
                 }
                 keymap.leader = leader;
@@ -790,9 +844,10 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
             out.push_str(&format!("{} = [{}]\n", binding.name(), keys.join(", ")));
         }
         out.push_str(
-            "\n# the leader window: press leader, then one of these letters\n\
-             # write a letter, then the action it runs. an empty table turns the\n\
-             # window into a list with nothing in it.\n\
+            "\n# the leader window: press leader, then one of these chords\n\
+             # write the chord, then the action it runs. a chord is one letter, or\n\
+             # several with a space between them: \"g\" is one key, \"g i\" is two. an\n\
+             # empty table turns the window into a list with nothing in it.\n\
              [leader_chords]\n",
         );
         for (ch, binding) in &self.leader {
@@ -870,9 +925,9 @@ mod tests {
     fn the_leader_letters_come_from_the_file() {
         let (keymap, warnings) =
             Keymap::from_toml("[leader_chords]\ng = \"voice\"\nz = \"nope\"\n");
-        assert_eq!(keymap.leader_chord('g'), Some(Binding::Voice));
+        assert_eq!(keymap.leader_step("g"), LeaderStep::Run(Binding::Voice));
         // a table in the file is the whole table: no hidden defaults behind it
-        assert_eq!(keymap.leader_chord('i'), None);
+        assert_eq!(keymap.leader_step("i"), LeaderStep::Nothing);
         assert!(
             warnings.iter().any(|warning| warning.contains("no such binding")),
             "{warnings:?}"
@@ -885,12 +940,35 @@ mod tests {
         assert!(text.contains("[leader_chords]"));
         let (again, warnings) = Keymap::from_toml(&text);
         assert!(warnings.is_empty(), "{warnings:?}");
-        assert_eq!(again.leader_chord('g'), Some(Binding::Switcher));
-        assert_eq!(again.leader_chord('q'), Some(Binding::Quit));
+        assert_eq!(again.leader_step("g"), LeaderStep::Run(Binding::Switcher));
+        assert_eq!(again.leader_step("q"), LeaderStep::Run(Binding::Quit));
         assert_eq!(
             again.keys(Binding::Leader).len(),
             Keymap::defaults().keys(Binding::Leader).len(),
             "the leader key itself is written and read like any other"
+        );
+    }
+
+    #[test]
+    fn a_chord_of_two_letters_waits_for_the_second_one() {
+        let (keymap, warnings) = Keymap::from_toml(
+            "[leader_chords]\n\"g i\" = \"inbox\"\n\"g v\" = \"voice\"\ns = \"settings\"\n",
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+        // g alone starts two chords, so the window waits
+        assert_eq!(keymap.leader_step("g"), LeaderStep::Waiting);
+        assert_eq!(keymap.leader_step("g i"), LeaderStep::Run(Binding::Inbox));
+        assert_eq!(keymap.leader_step("g v"), LeaderStep::Run(Binding::Voice));
+        // a letter that starts nothing is nothing
+        assert_eq!(keymap.leader_step("g z"), LeaderStep::Nothing);
+        assert_eq!(keymap.leader_step("z"), LeaderStep::Nothing);
+        // and a chord that is also the start of a longer one is said out loud, since
+        // the longer one could never be typed
+        let (_, warnings) =
+            Keymap::from_toml("[leader_chords]\ng = \"inbox\"\n\"g i\" = \"voice\"\n");
+        assert!(
+            warnings.iter().any(|warning| warning.contains("g i can never be typed")),
+            "{warnings:?}"
         );
     }
 

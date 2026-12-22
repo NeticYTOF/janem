@@ -79,6 +79,8 @@ pub enum Route {
     Relationships,
     /// one person's profile: bio, banner, mutual servers
     UserProfile,
+    /// asking someone to be a friend by name
+    AddFriendByName,
     /// asking someone to be a friend
     FriendRequest,
     /// removing a friend, cancelling a request or lifting a block
@@ -118,6 +120,7 @@ impl Route {
             Self::StickerPacks => "GET /sticker-packs",
             Self::Relationships => "GET /users/@me/relationships",
             Self::UserProfile => "GET /users/{user}/profile",
+            Self::AddFriendByName => "POST /users/@me/relationships",
             Self::FriendRequest => "PUT /users/@me/relationships/{user}",
             Self::RemoveRelationship => "DELETE /users/@me/relationships/{user}",
         }
@@ -782,6 +785,22 @@ impl Rest {
             &path,
             Some(channel.0),
             Some(serde_json::json!({ "name": name })),
+            None,
+        )
+        .await
+    }
+
+    /// ask someone to be a friend by name
+    ///
+    /// discord dropped the discriminator, so a username is the whole address now and
+    /// there is nothing else to send
+    pub async fn add_friend_by_name(&self, username: &str) -> Result<(), Error> {
+        self.request(
+            Method::Post,
+            Route::AddFriendByName,
+            "/users/@me/relationships",
+            None,
+            Some(serde_json::json!({ "username": username })),
             None,
         )
         .await

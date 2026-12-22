@@ -486,6 +486,7 @@ impl Live {
                 }
                 janem_discord::ClientEvent::AttachmentFailed { message_id, reason } => {
                     app.notice = Some(format!("could not fetch that file: {reason}"));
+                    download_failed(app, &message_id.to_string(), &reason);
                     // do not ask again for any of this message's pictures, or a broken
                     // one retries forever
                     let count = app
@@ -2875,6 +2876,21 @@ fn edit_thread(app: &mut App) -> Action {
     Action::None
 }
 
+/// a fetch that failed: the row that was waiting on it stops waiting, so nothing sits
+/// on "fetching" for ever after the server has already said no
+fn download_failed(app: &mut App, message_id: &str, reason: &str) {
+    if app.saving.as_ref().is_some_and(|(wanted, _)| wanted == message_id) {
+        let (_, name) = app.saving.take().unwrap_or_default();
+        if let Some(row) = app
+            .downloads
+            .iter_mut()
+            .find(|row| row.name == name && row.state == crate::app::DownloadState::Fetching)
+        {
+            row.state = crate::app::DownloadState::Failed(reason.to_owned());
+        }
+    }
+}
+
 /// show what janem has fetched this session and where each file got to
 fn show_downloads(app: &mut App) -> Action {
     app.open_overlay(OverlayKind::Downloads);
@@ -2897,10 +2913,18 @@ fn pick_download(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
             crate::app::DownloadState::Saved(path) => path.clone(),
             crate::app::DownloadState::Failed(why) => format!("{} failed: {why}", download.name),
         });
-    if let Some(said) = said {
-        app.notice = Some(said);
-    }
     app.close_overlay();
+    let Some(said) = said else {
+        return Action::None;
+    };
+    // a file that is on disk opens the way a link does; anything else only has words to
+    // give, so it says them in the notice line
+    if app.downloads.iter().any(|download| {
+        matches!(&download.state, crate::app::DownloadState::Saved(path) if *path == said)
+    }) {
+        return Action::OpenUrl { url: said };
+    }
+    app.notice = Some(said);
     Action::None
 }
 
@@ -5318,6 +5342,81 @@ mod tests {
             app.notice
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_fetch_that_fails_turns_its_row_from_fetching_to_failed() {
+        let mut app = main_app();
+        app.downloads = vec![
+            crate::app::DownloadRow {
+                name: "cron.log".to_owned(),
+                state: crate::app::DownloadState::Fetching,
+            },
+            crate::app::DownloadRow {
+                name: "other.png".to_owned(),
+                state: crate::app::DownloadState::Fetching,
+            },
+        ];
+        app.saving = Some(("m1".to_owned(), "cron.log".to_owned()));
+
+        // a failure for another message leaves both alone
+        download_failed(&mut app, "m2", "not this one");
+        assert_eq!(app.downloads[0].state, crate::app::DownloadState::Fetching);
+        assert!(app.saving.is_some());
+
+        download_failed(&mut app, "m1", "the server said no");
+        assert_eq!(
+            app.downloads[0].state,
+            crate::app::DownloadState::Failed("the server said no".to_owned())
+        );
+        assert_eq!(app.downloads[1].state, crate::app::DownloadState::Fetching);
+        assert!(app.saving.is_none());
+    }
+
+    #[test]
+    fn picking_a_download_that_landed_opens_it_and_one_that_did_not_only_says_so() {
+        let mut app = main_app();
+        app.downloads = vec![
+            crate::app::DownloadRow {
+                name: "cron.log".to_owned(),
+                state: crate::app::DownloadState::Saved("/tmp/cron.log".to_owned()),
+            },
+            crate::app::DownloadRow {
+                name: "notes.zip".to_owned(),
+                state: crate::app::DownloadState::Failed("no room".to_owned()),
+            },
+        ];
+        app.open_overlay(OverlayKind::Downloads);
+        let saved = app
+            .overlay
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .position(|row| row.label == "cron.log")
+            .unwrap();
+        app.overlay.as_mut().unwrap().selected = saved;
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::OpenUrl { url: "/tmp/cron.log".to_owned() }
+        );
+
+        app.open_overlay(OverlayKind::Downloads);
+        let failed = app
+            .overlay
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .position(|row| row.label == "notes.zip")
+            .unwrap();
+        app.overlay.as_mut().unwrap().selected = failed;
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(
+            app.notice.as_deref().unwrap_or("").contains("no room"),
+            "{:?}",
+            app.notice
+        );
     }
 
     #[test]

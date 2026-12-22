@@ -2437,6 +2437,24 @@ fn wanted_ack(app: &mut App) -> Action {
     Action::Ack { channel, message }
 }
 
+/// ask for a server's threads once, so its channel rows can mark a thread that is unread
+///
+/// the threads are not in the cache until they are asked for, and a marker that only
+/// appeared after the switcher had been opened once would be a marker nobody trusts
+fn wanted_threads(app: &mut App) -> Action {
+    let Some(guild) = app.snapshot.guilds.get(app.guild_index) else {
+        return Action::None;
+    };
+    if guild.id == "dm" {
+        return Action::None;
+    }
+    let id = guild.id.clone();
+    if !app.threads_asked.insert(id.clone()) {
+        return Action::None;
+    }
+    Action::FetchThreads { guild: id }
+}
+
 /// ask for the direct message list the first time the client draws
 fn wanted_direct_messages(app: &mut App) -> Action {
     if app.dm_requested {
@@ -3374,6 +3392,10 @@ pub fn run(
             app.notice = Some(notice);
         }
         let wanted = wanted_ack(app);
+        if let Some(notice) = on_action(app, wanted) {
+            app.notice = Some(notice);
+        }
+        let wanted = wanted_threads(app);
         if let Some(notice) = on_action(app, wanted) {
             app.notice = Some(notice);
         }
@@ -5508,6 +5530,24 @@ mod tests {
             .filter(|item| item.description.as_deref() == Some("dm"))
             .count();
         assert_eq!(twice, 0, "the dm rows are the channel rows here");
+    }
+
+    #[test]
+    fn the_threads_of_a_server_are_asked_for_once() {
+        let mut app = main_app();
+        app.guild_index = 1;
+        assert_eq!(
+            wanted_threads(&mut app),
+            Action::FetchThreads {
+                guild: "1".to_owned()
+            }
+        );
+        // asking again would be a request every frame for the same answer
+        assert_eq!(wanted_threads(&mut app), Action::None);
+
+        // the dm list has no threads to ask about
+        app.guild_index = 0;
+        assert_eq!(wanted_threads(&mut app), Action::None);
     }
 
     #[test]

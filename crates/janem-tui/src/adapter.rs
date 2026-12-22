@@ -296,6 +296,7 @@ pub fn snapshot(
                     .and_then(|id| cache.channel(id))
                     .and_then(|channel| channel.name.clone())
                     .unwrap_or_default(),
+                parent_id: thread.parent_id.map(|id| id.to_string()).unwrap_or_default(),
                 unread: cache.is_unread(thread.id),
             })
             .collect(),

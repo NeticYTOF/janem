@@ -619,6 +619,20 @@ fn draw_channels(frame: &mut Frame, app: &App, area: Rect) {
                     },
                 ),
             ];
+            // a thread that has gone on without you is a thing to know about while
+            // looking at the channel it hangs off, so the row carries the thread glyph
+            let threads_unread = app
+                .snapshot
+                .threads
+                .iter()
+                .filter(|thread| thread.parent_id == channel.id && thread.unread)
+                .count();
+            if threads_unread > 0 {
+                spans.push(Span::styled(
+                    format!(" {}", theme.icons.thread),
+                    theme.style(Token::Unread),
+                ));
+            }
             if channel.mentions > 0 {
                 spans.push(Span::styled(
                     format!(" {}", channel.mentions),
@@ -3683,6 +3697,32 @@ mod tests {
         // a subcommand with nothing inside it has nothing left to ask for
         app.composer = "/thread list ".into();
         assert_eq!(command_hint(&app), None);
+    }
+
+    #[test]
+    fn a_channel_row_marks_a_thread_under_it_that_is_unread() {
+        let mut app = main_app();
+        let glyph = app.theme.icons.thread;
+        let rail_row = |frame: &str| {
+            frame
+                .lines()
+                // the rail's row, which has a space before the hash; the header above the
+                // messages starts right after its own border
+                .find(|line| line.contains("  # general"))
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let before = crate::dump_frame(&app, 100, 30);
+        assert!(rail_row(&before).contains(glyph), "{before}");
+
+        // reading the thread takes the marker off the channel it hangs off
+        let thread = app.snapshot.threads[0].clone();
+        app.thread_open = Some((thread.id.clone(), thread.name.clone()));
+        let newest = app.snapshot.messages.last().expect("messages").id.clone();
+        app.acked.insert(format!("{}:{newest}", thread.id));
+        app.keep_acked();
+        let after = crate::dump_frame(&app, 100, 30);
+        assert!(!rail_row(&after).contains(glyph), "AFTER:{after}");
     }
 
     #[test]

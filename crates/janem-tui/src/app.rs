@@ -125,6 +125,8 @@ pub struct ThreadRow {
     pub name: String,
     /// the channel it hangs off, so a row can say where it lives
     pub parent: String,
+    /// that channel's id, so the channel's own row can count the threads under it
+    pub parent_id: String,
     /// unread
     pub unread: bool,
 }
@@ -1452,6 +1454,9 @@ pub struct App {
     pub thread_open: Option<(String, String)>,
     /// has the direct message list been asked for yet
     pub dm_requested: bool,
+    /// the servers whose threads have been asked for, so a channel row can say when a
+    /// thread under it is unread without asking again every frame
+    pub threads_asked: std::collections::HashSet<String>,
     /// what the composer is suggesting, when it is suggesting anything
     pub autocomplete: Option<Autocomplete>,
     /// "channel:message" pairs already marked read, so an ack is sent once
@@ -1646,6 +1651,7 @@ impl App {
             requested_media: std::collections::HashSet::new(),
             thread_open: None,
             dm_requested: false,
+        threads_asked: std::collections::HashSet::new(),
             autocomplete: None,
             acked: std::collections::HashSet::new(),
             paths: (None, None),
@@ -2923,6 +2929,16 @@ fn id_after(a: &str, b: &str) -> bool {
             self.snapshot.channels[index].unread = false;
             self.snapshot.channels[index].mentions = 0;
         }
+        // a thread read here stops marking the channel it hangs off, for the same reason
+        // and by the same local rule as the dots
+        if let Some(thread) = self
+            .snapshot
+            .threads
+            .iter_mut()
+            .find(|row| row.id == channel)
+        {
+            thread.unread = false;
+        }
         // a dm is also in the list the switcher offers, and one read here should not
         // still say unread there until the server gets round to agreeing
         if let Some(dm) = self.snapshot.dms.iter_mut().find(|row| row.id == channel) {
@@ -3367,12 +3383,14 @@ pub fn mock_snapshot() -> Snapshot {
                 id: "900000000000000001".into(),
                 name: "the homelab box".into(),
                 parent: "general".into(),
+                parent_id: "c1".into(),
                 unread: true,
             },
             ThreadRow {
                 id: "900000000000000002".into(),
                 name: "fan noise".into(),
                 parent: "off-topic".into(),
+                parent_id: "c4".into(),
                 unread: false,
             },
         ],

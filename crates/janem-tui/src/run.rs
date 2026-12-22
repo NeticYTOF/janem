@@ -522,6 +522,26 @@ impl Live {
         let following = app.at_bottom();
         let was_last = app.snapshot.messages.last().map(|row| row.id.clone());
         app.snapshot = next;
+        // a list built from the snapshot is only as fresh as the snapshot, so one that is
+        // open on screen is rebuilt with it: a mention that arrives while the inbox is
+        // open, or a thread that starts while the list is open, appears instead of
+        // waiting for the list to be closed and opened again. the cursor and the typed
+        // filter stay where the reader put them
+        if let Some(overlay) = &app.overlay {
+            if matches!(
+                overlay.kind,
+                crate::app::OverlayKind::Inbox | crate::app::OverlayKind::Threads
+            ) {
+                let kind = overlay.kind;
+                let selected = overlay.selected;
+                let query = overlay.query.clone();
+                app.open_overlay(kind);
+                if let Some(overlay) = &mut app.overlay {
+                    overlay.selected = selected.min(overlay.items.len().saturating_sub(1));
+                    overlay.query = query;
+                }
+            }
+        }
         if opened {
             // a channel that has just been opened lands on its newest message
             app.message_index = app.snapshot.messages.len().saturating_sub(1);
@@ -5589,6 +5609,39 @@ mod tests {
                     Some("in #off-topic".to_owned())
                 ),
             ]
+        );
+    }
+
+    #[test]
+    fn a_thread_list_that_is_open_is_rebuilt_when_the_threads_change() {
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (sender, events) = tokio::sync::mpsc::channel(4);
+        let mut live = Live::new(cache, events);
+        let mut app = main_app();
+        app.guild_index = 1;
+        app.open_overlay(OverlayKind::Threads);
+        let shown = app.overlay.as_ref().map(|overlay| overlay.items.len()).unwrap_or(0);
+        assert_eq!(shown, 2, "the fixture's two threads");
+
+        // the server answers with no active threads at all, and an event wakes the
+        // snapshot: the list on screen follows rather than going stale behind it
+        live.threads = Vec::new();
+        sender
+            .try_send(janem_discord::ClientEvent::ThreadsChanged(janem_discord::GuildId(1)))
+            .expect("the event channel has room");
+        live.pump(&mut app);
+        assert!(app.overlay.is_some(), "the list is still open");
+        // and it is still the same list rather than a box that lost its title: the server
+        // is not named because this cache holds no guilds at all, which is what the
+        // fallback title is for
+        assert_eq!(
+            app.overlay.as_ref().and_then(|overlay| overlay.title.as_deref()),
+            Some("threads, unread first")
+        );
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.items.len()),
+            Some(0),
+            "the open list followed the snapshot"
         );
     }
 

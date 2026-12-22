@@ -142,6 +142,15 @@ fn place(app: &App, kind: OverlayKind, area: Rect, wide: u16, tall: u16) -> Rect
             area.bottom().saturating_sub(tall)
         };
     }
+    // a list hung over the middle of a narrow screen would sit on the server rail and
+    // cut its names in half, so it keeps clear of the rail, and where that leaves only
+    // a sliver on the right it sits flush against that edge instead
+    if matches!(kind, OverlayKind::Switcher | OverlayKind::Threads) {
+        let rail = app.regions.get().rail;
+        if card.x < rail.right() {
+            card.x = area.right().saturating_sub(wide + 1).max(rail.right());
+        }
+    }
     if kind == OverlayKind::Profile {
         let pane = app.regions.get().members;
         let row = app.member_rows.borrow().get(app.member_index).copied().flatten();

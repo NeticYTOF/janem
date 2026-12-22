@@ -129,6 +129,19 @@ mod tests {
     }
 
     #[test]
+    fn a_list_over_a_narrow_screen_keeps_off_the_server_rail() {
+        let mut app = App::new(Theme::default());
+        app.snapshot = app::mock_snapshot();
+        app.enter_main();
+        app.open_overlay(OverlayKind::Threads);
+        let frame = dump_frame(&app, 80, 24);
+        // a list hung over the middle of a narrow screen would sit on the rail, and a
+        // name cut to half a word there reads as a broken rail rather than a menu over it
+        assert!(frame.contains("shipyard"), "{frame}");
+        assert!(frame.contains("hack c\u{2026}"), "{frame}");
+    }
+
+    #[test]
     fn the_login_card_draws_its_whole_pitch() {
         let app = App::new(Theme::default());
         let text = dump_frame(&app, 100, 30);

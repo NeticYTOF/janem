@@ -919,6 +919,8 @@ pub enum OverlayKind {
     People,
     /// the files in a folder, for picking one to send
     Files,
+    /// what can be done to the thread that is open
+    ThreadEdit,
 }
 
 impl OverlayKind {
@@ -948,6 +950,7 @@ impl OverlayKind {
             Self::Confirm => "delete this message?",
             Self::People => "who is in it",
             Self::Files => "send a file",
+            Self::ThreadEdit => "thread",
         }
     }
 
@@ -2648,6 +2651,14 @@ impl App {
                 });
                 overlay
             }
+            OverlayKind::ThreadEdit => Overlay::of(
+                kind,
+                vec![OverlayItem {
+                    label: "archive".to_owned(),
+                    key: None,
+                    description: Some("it leaves the active list, nothing is deleted".to_owned()),
+                }],
+            ),
             OverlayKind::Inbox => {
                 let mut overlay = overlay_for(kind, &self.snapshot, &self.keymap);
                 // a narrowed inbox says so in its title, because a list that is missing
@@ -4166,6 +4177,11 @@ pub(crate) fn overlay_for(
                 item("open the thread", Some(&keys(Binding::ThreadOpen)), Some("message")),
                 item("start a thread", Some(&keys(Binding::ThreadNew)), Some("message")),
                 item(
+                    "rename or archive the thread",
+                    Some(&keys(Binding::ThreadEdit)),
+                    Some("thread"),
+                ),
+                item(
                     "every thread in this server",
                     Some(&keys(Binding::Threads)),
                     Some("thread"),
@@ -4234,6 +4250,8 @@ pub(crate) fn overlay_for(
         OverlayKind::Actions => Vec::new(),
         // so is the file list, because it depends on the folder being looked at
         OverlayKind::Files => Vec::new(),
+        // and the thread menu, because it is about the thread that is open
+        OverlayKind::ThreadEdit => Vec::new(),
         // the same table the composer completes from, so a glyph you can type is a
         // glyph you can react with
         OverlayKind::Reactions => {

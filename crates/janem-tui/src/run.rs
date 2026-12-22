@@ -1084,6 +1084,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                     OverlayKind::Reactions => pick_reaction(app, picked.as_ref()),
                     OverlayKind::Settings => pick_settings(app, picked.as_ref()),
                     OverlayKind::Files => pick_files(app, picked.as_ref()),
+                    OverlayKind::ThreadEdit => pick_thread_edit(app, picked.as_ref()),
                     OverlayKind::Choice => pick_choice(app, picked.as_ref()),
                     OverlayKind::Accounts => pick_account(app, picked.as_ref()),
                     OverlayKind::Theme => pick_theme(app, picked.as_ref()),
@@ -1832,6 +1833,7 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
             create_thread(app)
         }
         Binding::ThreadOpen => open_thread(app),
+        Binding::ThreadEdit => edit_thread(app),
         Binding::MessageEdit => edit_selected(app),
         Binding::MessageDelete => delete_selected(app),
         Binding::MessageReply => {
@@ -2835,6 +2837,35 @@ fn create_thread(app: &mut App) -> Action {
         words.chars().take(60).collect()
     };
     Action::CreateThread { channel, message: message.id.clone(), name }
+}
+
+/// what can be done to the thread that is open
+///
+/// both of these are the same call to the server, so they belong in one menu rather
+/// than on two keys nobody would remember
+fn edit_thread(app: &mut App) -> Action {
+    if app.thread_open.is_none() {
+        app.notice = Some("open a thread first, t opens the one under the cursor".to_owned());
+        return Action::None;
+    }
+    app.open_overlay(OverlayKind::ThreadEdit);
+    Action::None
+}
+
+/// carry out what the thread menu was asked for
+fn pick_thread_edit(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
+    let Some(thread) = app.thread_open.clone() else {
+        app.notice = Some("that thread is no longer open".to_owned());
+        return Action::None;
+    };
+    match picked.map(|item| item.label.as_str()) {
+        Some("archive") => Action::EditThread {
+            channel: thread.0,
+            name: None,
+            archived: Some(true),
+        },
+        _ => Action::None,
+    }
 }
 
 /// open the thread hanging off the selected message, if it has one

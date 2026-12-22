@@ -96,6 +96,7 @@ fn width(kind: OverlayKind, area: Rect) -> u16 {
         | OverlayKind::Pins
         | OverlayKind::Search
         | OverlayKind::Files
+        | OverlayKind::ThreadEdit
         | OverlayKind::Inbox
         | OverlayKind::Links => (area.width * 6 / 10).clamp(66, 84),
         OverlayKind::Choice
@@ -145,7 +146,10 @@ fn place(app: &App, kind: OverlayKind, area: Rect, wide: u16, tall: u16) -> Rect
     // a list hung over the middle of a narrow screen would sit on the server rail and
     // cut its names in half, so it keeps clear of the rail, and where that leaves only
     // a sliver on the right it sits flush against that edge instead
-    if matches!(kind, OverlayKind::Switcher | OverlayKind::Threads) {
+    if matches!(
+        kind,
+        OverlayKind::Switcher | OverlayKind::Threads | OverlayKind::ThreadEdit
+    ) {
         let rail = app.regions.get().rail;
         if card.x < rail.right() {
             card.x = area.right().saturating_sub(wide + 1).max(rail.right());

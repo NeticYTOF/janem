@@ -158,13 +158,10 @@ fn main() -> anyhow::Result<()> {
                 // only the menu that opens it
                 let thread = app.snapshot.threads.first().cloned();
                 app.thread_open = thread.as_ref().map(|row| (row.id.clone(), row.parent_id.clone()));
-                app.open_overlay(janem_tui::OverlayKind::Prompt);
-                if let Some(overlay) = app.overlay.as_mut() {
-                    overlay.title = Some("the thread's name".to_owned());
-                    overlay.query = thread.as_ref().map(|row| row.name.clone()).unwrap_or_default();
+                if let Some(row) = thread {
+                    // the same prompt the menu opens, so the frame is the one a person sees
+                    app.rename_thread_prompt(&row.id, &row.name);
                 }
-                // after the open, because opening a box clears whatever it was opened for
-                app.renaming_thread = thread.map(|row| row.id);
             } else {
                 app.open_overlay(overlay_kind(kind));
             }

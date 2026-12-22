@@ -281,7 +281,7 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
         scrollbar(&mut page, theme, list, offset, rows.len());
     }
 
-    let hint = kind.hint(&app.keymap);
+    let hint = overlay.hint.clone().unwrap_or_else(|| kind.hint(&app.keymap));
     let from = right.saturating_sub(cell_width(&hint) as u16).max(left);
     let mut spans = Vec::new();
     for (index, part) in hint.split("   ").enumerate() {

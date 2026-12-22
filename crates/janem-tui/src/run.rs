@@ -2875,17 +2875,14 @@ fn pick_thread_edit(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> 
         Some("rename") => {
             // the prompt starts on the name the thread already carries, so a rename is a
             // small change to it rather than the whole name typed again
-            let mut overlay = crate::app::Overlay::of(OverlayKind::Prompt, Vec::new());
-            overlay.title = Some("the thread's name".to_owned());
-            overlay.query = app
+            let name = app
                 .snapshot
                 .threads
                 .iter()
                 .find(|row| row.id == thread.0)
                 .map(|row| row.name.clone())
                 .unwrap_or_default();
-            app.renaming_thread = Some(thread.0);
-            app.overlay = Some(overlay);
+            app.rename_thread_prompt(&thread.0, &name);
             Action::None
         }
         Some("archive") => Action::EditThread {

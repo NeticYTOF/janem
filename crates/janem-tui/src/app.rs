@@ -1389,12 +1389,15 @@ pub struct Overlay {
     pub query: String,
     /// the selected row
     pub selected: usize,
+    /// what the box says about its keys, when the kind's own wording is wrong for it: a
+    /// rename prompt keeps the name on an empty answer rather than clearing anything
+    pub hint: Option<String>,
 }
 
 impl Overlay {
     /// build an overlay of a kind with its rows already filled
     pub fn of(kind: OverlayKind, items: Vec<OverlayItem>) -> Self {
-        Self { kind, items, query: String::new(), selected: 0, title: None }
+        Self { kind, items, query: String::new(), selected: 0, title: None, hint: None }
     }
 
     /// the rows that match the filter, in order
@@ -1798,7 +1801,26 @@ impl App {
             items: Vec::new(),
             query: current,
             selected: 0,
+            hint: None,
         });
+    }
+
+    /// open the prompt that renames the thread that is open, on the name it already has
+    ///
+    /// the hint is the box's own, because an empty answer here keeps the name rather
+    /// than clearing anything, and one place builds this prompt so the menu and the
+    /// frame a render draws cannot say different things
+    pub fn rename_thread_prompt(&mut self, thread: &str, name: &str) {
+        let mut overlay = Overlay::of(OverlayKind::Prompt, Vec::new());
+        overlay.title = Some("the thread's name".to_owned());
+        overlay.query = name.to_owned();
+        overlay.hint = Some(format!(
+            "{} saves   {} keeps the name",
+            self.keymap.keys_label(crate::keymap::Binding::Open),
+            self.keymap.keys_label(crate::keymap::Binding::Dismiss),
+        ));
+        self.renaming_thread = Some(thread.to_owned());
+        self.overlay = Some(overlay);
     }
 
     /// take the typed custom status, save it, and hand back the status to send

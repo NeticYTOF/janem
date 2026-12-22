@@ -2222,6 +2222,52 @@ impl App {
         self.set_composer_cursor(moved as usize);
     }
 
+    /// move the cursor a line up or down, keeping the column where that line is long
+    /// enough to hold it
+    ///
+    /// a draft with a code block or a list in it is the case this exists for: without
+    /// it the only way to reach a line above is to hold a movement key down and count
+    pub fn composer_move_line(&mut self, delta: isize) {
+        let chars: Vec<char> = self.composer.chars().collect();
+        // each line as the character it starts at and how long it is, so the cursor can
+        // be put back at the same column on another one
+        let mut lines: Vec<(usize, usize)> = Vec::new();
+        let mut start = 0;
+        for (index, ch) in chars.iter().enumerate() {
+            if *ch == '\n' {
+                lines.push((start, index - start));
+                start = index + 1;
+            }
+        }
+        lines.push((start, chars.len() - start));
+        let at = self.composer_cursor();
+        let on = lines.iter().rposition(|(from, _)| *from <= at).unwrap_or(0);
+        let column = at - lines[on].0;
+        let to = (on as isize + delta).clamp(0, lines.len() as isize - 1) as usize;
+        if to == on {
+            return;
+        }
+        let (from, len) = lines[to];
+        self.set_composer_cursor(from + column.min(len));
+    }
+
+    /// the newest message in this channel that this account wrote
+    ///
+    /// it is what up in an empty box puts back in the box, which is how a message gets
+    /// fixed or said again without finding it in the history first
+    pub fn last_mine(&self) -> Option<(String, String)> {
+        let me = &self.snapshot.me;
+        if me.is_empty() {
+            return None;
+        }
+        self.snapshot
+            .messages
+            .iter()
+            .rev()
+            .find(|row| &row.author == me)
+            .map(|row| (row.id.clone(), row.body.clone()))
+    }
+
     /// put a refused send's files back under the box, and say what became of them
     ///
     /// the nonce is checked, so a refusal for some other command does not bring back a

@@ -133,7 +133,9 @@ The composer's keys are fixed on purpose, and they are the ones a terminal user
 already has in their fingers: `enter` sends, `alt+enter` or `ctrl+j` inserts a new
 line, `left` and `right` move the cursor a character and `home` and `end` go to
 either end of the line, `backspace` deletes behind the cursor and `delete` deletes
-under it, `up` and `down` walk the autocomplete and then your own messages, `@`, `#`,
+under it, `up` and `down` walk the autocomplete while it is open and otherwise move the
+cursor a line through a draft, `up` in an empty box puts your last message in the
+channel back in the box to edit it, `@`, `#`,
 `:` and a leading `/` open autocomplete, `tab` accepts a suggestion, `esc` closes the
 suggestion and then leaves the composer.
 

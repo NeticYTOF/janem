@@ -1199,6 +1199,27 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                     None => Action::Send(text),
                 }
             }
+            // a draft with more than one line in it needs a way to walk them, so up and
+            // down move the cursor a line and keep the column where the line allows it
+            KeyCode::Up => {
+                // an empty box has no line above it, so up does what discord does with
+                // it and puts the last thing you said back in the box to fix or say again
+                if app.composer.is_empty() && app.edit_target.is_none() {
+                    if let Some((id, body)) = app.last_mine() {
+                        app.start_edit(id, body);
+                        app.composer_at = None;
+                        return Action::None;
+                    }
+                    app.notice = Some("nothing of yours in this channel to bring back".to_owned());
+                    return Action::None;
+                }
+                app.composer_move_line(-1);
+                Action::None
+            }
+            KeyCode::Down => {
+                app.composer_move_line(1);
+                Action::None
+            }
             // the cursor moves inside the box, so a typo three words back is three
             // presses away instead of a retype
             KeyCode::Left => {
@@ -4201,6 +4222,57 @@ mod tests {
 
     use super::*;
     use crate::theme::Theme;
+
+    #[test]
+    fn up_walks_the_lines_of_a_draft_and_brings_back_the_last_thing_you_said() {
+        let mut app = main_app();
+        app.focus = crate::app::Pane::Messages;
+        app.editing = true;
+        // a draft with lines in it: up and down walk them and keep the column
+        app.composer = "one\ntwo\nthree".to_owned();
+        app.set_composer_cursor(5);
+        handle_key(&mut app, key(KeyCode::Up));
+        assert_eq!(app.composer_cursor(), 1, "one line up, same column");
+        handle_key(&mut app, key(KeyCode::Down));
+        assert_eq!(app.composer_cursor(), 5);
+        handle_key(&mut app, key(KeyCode::Down));
+        assert_eq!(app.composer_cursor(), 9, "and down past the middle line");
+        // a shorter line takes the column it has rather than one it does not
+        app.set_composer_cursor(12);
+        handle_key(&mut app, key(KeyCode::Up));
+        assert_eq!(app.composer_cursor(), 7, "the end of the line above, not past it");
+        // the first line has nothing above it, so the cursor stays where it was
+        app.set_composer_cursor(2);
+        handle_key(&mut app, key(KeyCode::Up));
+        assert_eq!(app.composer_cursor(), 2, "there is no line above the first one");
+    }
+
+    #[test]
+    fn an_empty_box_takes_the_last_message_you_wrote_back_for_an_edit() {
+        let mut app = main_app();
+        app.focus = crate::app::Pane::Messages;
+        app.editing = true;
+        app.snapshot.me = "nobody".into();
+        handle_key(&mut app, key(KeyCode::Up));
+        assert!(app.composer.is_empty());
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("nothing of yours"),
+            "{:?}",
+            app.notice
+        );
+
+        app.snapshot.me = "aarav".into();
+        app.notice = None;
+        handle_key(&mut app, key(KeyCode::Up));
+        let (id, body) = app.last_mine().expect("the mock has a message from aarav");
+        assert_eq!(app.edit_target.as_deref(), Some(id.as_str()));
+        assert_eq!(app.composer, body);
+        assert!(app.editing, "the box is still open, with the message in it");
+        // and esc leaves the message alone
+        handle_key(&mut app, key(KeyCode::Esc));
+        assert!(app.edit_target.is_none());
+        assert!(app.composer.is_empty());
+    }
 
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)

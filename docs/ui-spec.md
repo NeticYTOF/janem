@@ -283,8 +283,12 @@ wants. `/attach` is janem's own and never leaves the client.
 
 In the composer: `enter` sends, `alt+enter` and `ctrl+j` insert a newline,
 `left`/`right` move the cursor a character and `home`/`end` go to either end of the
-line, `backspace` deletes behind the cursor and `delete` under it, `up`/`down` walk
-the autocomplete, `@` and `#` and `:` open autocomplete, `esc` leaves the composer.
+line, `up`/`down` walk the autocomplete while it is open and otherwise move the cursor
+a line through a draft with several lines in it, keeping the column where that line is
+long enough to hold it, `backspace` deletes behind the cursor and `delete` under it, `@`
+and `#` and `:` open autocomplete, `esc` leaves the composer. `up` in an empty box puts
+your last message in the channel back in the box as an edit of it, so a typo or a thing
+worth saying again is one key away, and `esc` leaves that message alone.
 The cursor is drawn as a reversed cell, and a line longer than the box wraps inside it
 rather than running off the edge. A file held under the box is named with its size in the
 line above it, because its weight is what decides whether it will go, and a file heavier

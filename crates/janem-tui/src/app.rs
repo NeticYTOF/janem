@@ -944,6 +944,8 @@ pub enum OverlayKind {
     ThreadEdit,
     /// the files janem has fetched, and where each one got to
     Downloads,
+    /// what the client thinks it is doing, for when something looks wrong
+    Debug,
 }
 
 impl OverlayKind {
@@ -975,6 +977,7 @@ impl OverlayKind {
             Self::Files => "send a file",
             Self::ThreadEdit => "thread",
             Self::Downloads => "downloads",
+            Self::Debug => "what janem thinks",
         }
     }
 
@@ -2708,6 +2711,77 @@ impl App {
                 });
                 overlay
             }
+            OverlayKind::Debug => {
+                let mut rows: Vec<OverlayItem> = Vec::new();
+                let mut fact = |what: &str, said: String| {
+                    rows.push(OverlayItem {
+                        label: what.to_owned(),
+                        key: None,
+                        description: Some(said),
+                    });
+                };
+                fact(
+                    "connection",
+                    match &self.snapshot.connection {
+                        Connection::Connecting => "opening the socket".to_owned(),
+                        Connection::Ready => "connected".to_owned(),
+                        Connection::Reconnecting { resumable: true } => {
+                            "reconnecting, the session resumes".to_owned()
+                        }
+                        Connection::Reconnecting { resumable: false } => {
+                            "reconnecting, the gap is lost".to_owned()
+                        }
+                        Connection::Offline { reason } => format!("offline: {reason}"),
+                        Connection::AuthFailed => {
+                            "signed out: discord refused the session".to_owned()
+                        }
+                    },
+                );
+                fact("signed in as", self.snapshot.me.clone());
+                fact(
+                    "latency",
+                    match self.snapshot.latency_ms {
+                        Some(ms) => format!("{ms} ms"),
+                        None => "no answer yet".to_owned(),
+                    },
+                );
+                fact("servers", self.snapshot.guilds.len().to_string());
+                fact("channels here", self.snapshot.channels.len().to_string());
+                fact("messages here", self.snapshot.messages.len().to_string());
+                fact(
+                    "members",
+                    format!(
+                        "{} of {}",
+                        self.snapshot.members.len(),
+                        self.snapshot.member_count
+                    ),
+                );
+                fact("threads here", self.snapshot.threads.len().to_string());
+                fact("direct messages", self.snapshot.dms.len().to_string());
+                fact("typing", self.snapshot.typing.len().to_string());
+                fact(
+                    "voice",
+                    self.voice.clone().unwrap_or_else(|| "not in a call".to_owned()),
+                );
+                fact("downloads this session", self.downloads.len().to_string());
+                fact("save folder", Self::save_folder().display().to_string());
+                fact(
+                    "theme",
+                    self.theme_path
+                        .as_ref()
+                        .map(|path| path.display().to_string())
+                        .unwrap_or_else(|| "built in".to_owned()),
+                );
+                fact("version", env!("CARGO_PKG_VERSION").to_owned());
+                drop(fact);
+                let mut overlay = Overlay::of(kind, rows);
+                // nothing here is picked, so the hint names the one key that does anything
+                overlay.hint = Some(format!(
+                    "{} closes",
+                    self.keymap.keys_label(crate::keymap::Binding::Dismiss)
+                ));
+                overlay
+            }
             OverlayKind::Downloads => Overlay::of(
                 kind,
                 self.downloads
@@ -4263,6 +4337,11 @@ pub(crate) fn overlay_for(
                 ),
                 item("downloads", Some(&keys(Binding::Downloads)), Some("files")),
                 item(
+                    "what janem thinks",
+                    Some(&keys(Binding::Debug)),
+                    Some("client"),
+                ),
+                item(
                     "every thread in this server",
                     Some(&keys(Binding::Threads)),
                     Some("thread"),
@@ -4335,6 +4414,8 @@ pub(crate) fn overlay_for(
         OverlayKind::ThreadEdit => Vec::new(),
         // and the download list, which is the app's own record of what it fetched
         OverlayKind::Downloads => Vec::new(),
+        // and the debug panel, which reads the whole app
+        OverlayKind::Debug => Vec::new(),
         // the same table the composer completes from, so a glyph you can type is a
         // glyph you can react with
         OverlayKind::Reactions => {

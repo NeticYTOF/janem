@@ -1414,6 +1414,7 @@ fn overlay_kind(kind: &str) -> janem_tui::OverlayKind {
     "files" => janem_tui::OverlayKind::Files,
     "thread-edit" => janem_tui::OverlayKind::ThreadEdit,
     "downloads" => janem_tui::OverlayKind::Downloads,
+    "debug" => janem_tui::OverlayKind::Debug,
         "confirm" => janem_tui::OverlayKind::Confirm,
         _ => janem_tui::OverlayKind::Palette,
     }

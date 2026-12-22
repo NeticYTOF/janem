@@ -93,6 +93,8 @@ pub enum Binding {
     ThreadEdit,
     /// the files janem has fetched, and where each one got to
     Downloads,
+    /// what the client thinks it is doing, for when something looks wrong
+    Debug,
     /// edit your own message
     MessageEdit,
     /// delete your own message
@@ -156,7 +158,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 53] = [
+    pub const ALL: [Binding; 54] = [
         Binding::MoveDown,
         Binding::MoveUp,
         Binding::PaneNext,
@@ -171,6 +173,7 @@ impl Binding {
         Binding::Threads,
         Binding::ThreadEdit,
         Binding::Downloads,
+        Binding::Debug,
         Binding::MessageReply,
         Binding::MessageEdit,
         Binding::MessageDelete,
@@ -252,6 +255,7 @@ impl Binding {
             Binding::Threads => "threads",
             Binding::ThreadEdit => "thread_edit",
             Binding::Downloads => "downloads",
+            Binding::Debug => "debug",
             Binding::ThreadOpen => "thread_open",
             Binding::MessageEdit => "message_edit",
             Binding::MessageDelete => "message_delete",
@@ -311,6 +315,7 @@ impl Binding {
             Binding::Threads => "every active thread in this server",
             Binding::ThreadEdit => "rename the open thread, or archive it",
             Binding::Downloads => "the files janem fetched, and where they went",
+            Binding::Debug => "what janem thinks it is doing",
             Binding::ThreadOpen => "open the thread",
             Binding::MessageEdit => "edit your message",
             Binding::MessageDelete => "delete your message",
@@ -599,6 +604,8 @@ impl Keymap {
         // e edits the message under the cursor, E edits the thread it is in
         set(Binding::ThreadEdit, &[plain(KeyCode::Char('E'))]);
         set(Binding::Downloads, &[plain(KeyCode::Char('D'))]);
+        // capital I: i writes a message, I says what the client is doing
+        set(Binding::Debug, &[plain(KeyCode::Char('I'))]);
         set(Binding::MessageReply, &[plain(KeyCode::Char('R'))]);
         set(Binding::MessageEdit, &[plain(KeyCode::Char('e'))]);
         set(Binding::MessageDelete, &[plain(KeyCode::Char('d'))]);

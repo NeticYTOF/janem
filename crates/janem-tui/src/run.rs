@@ -1845,6 +1845,10 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
         Binding::ThreadOpen => open_thread(app),
         Binding::ThreadEdit => edit_thread(app),
         Binding::Downloads => show_downloads(app),
+        Binding::Debug => {
+            app.open_overlay(OverlayKind::Debug);
+            Action::None
+        }
         Binding::MessageEdit => edit_selected(app),
         Binding::MessageDelete => delete_selected(app),
         Binding::MessageReply => {

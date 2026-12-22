@@ -98,6 +98,7 @@ fn width(kind: OverlayKind, area: Rect) -> u16 {
         | OverlayKind::Files
         | OverlayKind::ThreadEdit
         | OverlayKind::Downloads
+        | OverlayKind::Debug
         | OverlayKind::Inbox
         | OverlayKind::Links => (area.width * 6 / 10).clamp(66, 84),
         OverlayKind::Choice
@@ -153,6 +154,7 @@ fn place(app: &App, kind: OverlayKind, area: Rect, wide: u16, tall: u16) -> Rect
             | OverlayKind::Threads
             | OverlayKind::ThreadEdit
             | OverlayKind::Downloads
+        | OverlayKind::Debug
     ) {
         let rail = app.regions.get().rail;
         if card.x < rail.right() {

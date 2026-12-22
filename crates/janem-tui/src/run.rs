@@ -1399,15 +1399,29 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
             Action::None
         }
         Binding::Threads => {
+            // the dm list has no threads and never will, so the key says where they live
+            // rather than opening a box that can only be empty
+            match app.snapshot.guilds.get(app.guild_index) {
+                Some(guild) if guild.id == "dm" => {
+                    app.notice =
+                        Some("threads live in a server: pick one on the rail, then press T".to_owned());
+                    return Action::None;
+                }
+                None => {
+                    app.notice = Some("no server is open, so there are no threads to list".to_owned());
+                    return Action::None;
+                }
+                Some(_) => {}
+            }
             app.open_overlay(OverlayKind::Threads);
             // a list of threads is only as good as the threads that have been asked for,
             // so opening it asks again: the server answers with what is active now, and a
             // thread that started an hour ago should not need a restart to appear
             match app.snapshot.guilds.get(app.guild_index) {
-                Some(guild) if guild.id != "dm" => Action::FetchThreads {
+                Some(guild) => Action::FetchThreads {
                     guild: guild.id.clone(),
                 },
-                _ => Action::None,
+                None => Action::None,
             }
         }
         Binding::MoveDown => {
@@ -5520,6 +5534,24 @@ mod tests {
                     Some("in #off-topic".to_owned())
                 ),
             ]
+        );
+    }
+
+    #[test]
+    fn the_thread_list_on_the_dm_list_says_where_threads_live_instead_of_opening_empty() {
+        let mut app = main_app();
+        app.guild_index = 0;
+        assert_eq!(
+            app.snapshot.guilds.get(0).map(|guild| guild.id.as_str()),
+            Some("dm"),
+            "the fixture's first rail row is the dm list"
+        );
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('T'))), Action::None);
+        // no box that can only be empty, and the notice says where to go instead
+        assert!(app.overlay.is_none());
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("threads live in a server: pick one on the rail, then press T")
         );
     }
 

@@ -3686,6 +3686,68 @@ mod tests {
     }
 
     #[test]
+    fn a_channel_that_was_acked_stays_read_on_screen() {
+        let mut app = main_app();
+        let first = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| !row.is_category)
+            .expect("a channel");
+        app.channel_index = first;
+        let channel = app.reading_channel().expect("a channel");
+        let newest = app.snapshot.messages.last().expect("messages").id.clone();
+        let index = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| row.id == channel)
+            .expect("the row");
+        let dot = Theme::default().icons.unread;
+        // the rail's own row for the channel, not the header above the messages
+        let rail_row = |frame: &str| {
+            frame
+                .lines()
+                .find(|line| line.contains("❯ # general"))
+                .unwrap_or_default()
+                .to_owned()
+        };
+
+        // the server has not answered the ack yet, so the row still counts mentions
+        app.snapshot.channels[index].unread = true;
+        app.snapshot.channels[index].mentions = 3;
+        let before = crate::dump_frame(&app, 100, 30);
+        assert!(rail_row(&before).contains(" 3"), "{before}");
+
+        // the ack for that message is already out, so the count comes off and stays off
+        app.acked.insert(format!("{channel}:{newest}"));
+        app.keep_acked();
+        let after = crate::dump_frame(&app, 100, 30);
+        assert!(!rail_row(&after).contains(" 3"), "{after}");
+        assert_eq!(app.snapshot.channels[index].mentions, 0);
+
+        // a dot with no mention count goes the same way
+        app.snapshot.channels[index].unread = true;
+        app.snapshot.channels[index].mentions = 0;
+        let before = crate::dump_frame(&app, 100, 30);
+        assert!(rail_row(&before).contains(dot), "{before}");
+        app.keep_acked();
+        let after = crate::dump_frame(&app, 100, 30);
+        assert!(!rail_row(&after).contains(dot), "{after}");
+
+        // something newer arrives: the dot belongs back until that is acked too
+        let mut newer = app.snapshot.messages.last().expect("messages").clone();
+        newer.id = "brand-new".into();
+        app.snapshot.messages.push(newer);
+        app.snapshot.channels[index].unread = true;
+        app.keep_acked();
+        assert!(
+            app.snapshot.channels[index].unread,
+            "a newer message is unread again"
+        );
+    }
+
+    #[test]
     fn a_page_that_does_not_hold_the_mark_says_more_is_new() {
         let mut app = main_app();
         let first = app

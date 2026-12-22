@@ -498,6 +498,9 @@ impl Live {
         // a jump from the inbox lands here, because this is where the page for the
         // channel it pointed at first exists
         app.settle_jump();
+        // and a channel that has been acked keeps its dot off across the rebuild, until
+        // the server's own read state agrees or something newer arrives
+        app.keep_acked();
         // put back every picture that has already been fetched, so scrolling and
         // rebuilding the snapshot does not throw the images away
         for row in &mut app.snapshot.messages {
@@ -2416,28 +2419,20 @@ fn wanted_channel(app: &mut App) -> Action {
 /// the badge should go the moment the messages are on screen, so the row is cleared
 /// here as well as told to discord; the gateway's own ack event then agrees with it
 fn wanted_ack(app: &mut App) -> Action {
-    let Some(message) = app.snapshot.messages.last() else {
+    let Some(message) = app.snapshot.messages.last().map(|row| row.id.clone()) else {
         return Action::None;
     };
     let Some(channel) = app.reading_channel() else {
         return Action::None;
     };
-    let key = format!("{channel}:{}", message.id);
-    if !app.acked.insert(key) {
-        return Action::None;
-    }
-    let message = message.id.clone();
+    let key = format!("{channel}:{message}");
+    let already = !app.acked.insert(key);
     // the badge goes now, not when the round trip comes back
-    if let Some(index) = app
-        .snapshot
-        .channels
-        .iter()
-        .position(|row| row.id == channel)
-    {
-        app.snapshot.channels[index].unread = false;
-        app.snapshot.channels[index].mentions = 0;
-        // and if that was the last unread channel in the server, its rail row goes too
-        app.refresh_guild_badges();
+    app.keep_acked();
+    if already {
+        // this message was acked already, so the dot is only still here because the
+        // server has not said so yet: sending it again would be noise
+        return Action::None;
     }
     Action::Ack { channel, message }
 }

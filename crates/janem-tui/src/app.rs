@@ -2898,6 +2898,34 @@ fn id_after(a: &str, b: &str) -> bool {
         }
     }
 
+    /// hold the dot off a channel whose newest loaded message has already been acked
+    ///
+    /// the badge is drawn from what the server last said, and an ack takes a round trip,
+    /// so between the two the row puts the dot back and the ack is never sent again,
+    /// because it is only sent once per message. a channel acked at this message is read
+    /// until something newer arrives
+    pub fn keep_acked(&mut self) {
+        let Some(channel) = self.reading_channel() else {
+            return;
+        };
+        let Some(newest) = self.snapshot.messages.last().map(|row| row.id.clone()) else {
+            return;
+        };
+        if !self.acked.contains(&format!("{channel}:{newest}")) {
+            return;
+        }
+        if let Some(index) = self
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| row.id == channel)
+        {
+            self.snapshot.channels[index].unread = false;
+            self.snapshot.channels[index].mentions = 0;
+            self.refresh_guild_badges();
+        }
+    }
+
     /// whether the mark is older than everything loaded, so what is new is more than
     /// this page holds and any number the line said would be a guess
     pub fn unread_beyond_page(&self) -> bool {

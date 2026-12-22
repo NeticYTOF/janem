@@ -870,6 +870,16 @@ fn composer_banner(app: &App) -> Option<String> {
     if let Some(hint) = command_hint(app) {
         return Some(hint);
     }
+    // a suggestion list is a list, so the line says which keys take the one picked and
+    // which walk it, and those come from the file as well
+    if app.autocomplete.is_some() {
+        return Some(format!(
+            "{} takes the one picked, {} and {} walk it",
+            app.keymap.keys_label(crate::keymap::Binding::Complete),
+            app.keymap.keys_label(crate::keymap::Binding::SuggestNext),
+            app.keymap.keys_label(crate::keymap::Binding::SuggestPrev),
+        ));
+    }
     // a channel with a slow mode is worth knowing about before the send that waits,
     // because a box that refuses for no visible reason looks broken
     if let Some(row) = app.selected_channel() {

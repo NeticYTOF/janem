@@ -102,6 +102,16 @@ pub enum Binding {
     PushToTalk,
     /// the sticker picker
     Stickers,
+    /// send what is in the composer
+    Send,
+    /// put a line break in the composer instead of sending
+    Newline,
+    /// take the suggestion under the cursor
+    Complete,
+    /// the suggestion after this one
+    SuggestNext,
+    /// the suggestion before this one
+    SuggestPrev,
 }
 
 /// the keys the leader window starts with: one letter for the things a chat client is
@@ -122,7 +132,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 42] = [
+    pub const ALL: [Binding; 47] = [
         Binding::MoveDown,
         Binding::MoveUp,
         Binding::PaneNext,
@@ -164,6 +174,11 @@ impl Binding {
         Binding::Leader,
         Binding::PushToTalk,
         Binding::Stickers,
+        Binding::Send,
+        Binding::Newline,
+        Binding::Complete,
+        Binding::SuggestNext,
+        Binding::SuggestPrev,
         Binding::Quit,
     ];
 
@@ -212,6 +227,11 @@ impl Binding {
             Binding::Leader => "leader",
             Binding::PushToTalk => "push_to_talk",
             Binding::Stickers => "stickers",
+            Binding::Send => "send",
+            Binding::Newline => "newline",
+            Binding::Complete => "complete",
+            Binding::SuggestNext => "suggest_next",
+            Binding::SuggestPrev => "suggest_prev",
         }
     }
 
@@ -260,6 +280,11 @@ impl Binding {
             Binding::Leader => "the leader window: one key, then one letter",
             Binding::PushToTalk => "hold to talk in a call",
             Binding::Stickers => "send a sticker",
+            Binding::Send => "send what is in the box",
+            Binding::Newline => "start a new line instead of sending",
+            Binding::Complete => "take the suggestion picked",
+            Binding::SuggestNext => "the suggestion after this one",
+            Binding::SuggestPrev => "the suggestion before this one",
         }
     }
 
@@ -279,8 +304,42 @@ impl Binding {
             | Binding::MessageDelete
             | Binding::Pins => "message",
             Binding::Acknowledge | Binding::MembersMore => "channel",
+            Binding::Send
+            | Binding::Newline
+            | Binding::Complete
+            | Binding::SuggestNext
+            | Binding::SuggestPrev => "composer",
             _ => "any",
         }
+    }
+
+    /// whether this binding fires inside the composer, where a letter is text
+    ///
+    /// the composer's own keys are only ever read while typing, so they do not clash
+    /// with the same key opening something out in the lists. esc is the one key that
+    /// does both, since it leaves the composer as well as closing a popup
+    pub const fn in_composer(self) -> bool {
+        matches!(
+            self,
+            Binding::Send
+                | Binding::Newline
+                | Binding::Complete
+                | Binding::SuggestNext
+                | Binding::SuggestPrev
+                | Binding::Dismiss
+        )
+    }
+
+    /// whether this binding fires out in the panes and the popups
+    pub const fn in_lists(self) -> bool {
+        !matches!(
+            self,
+            Binding::Send
+                | Binding::Newline
+                | Binding::Complete
+                | Binding::SuggestNext
+                | Binding::SuggestPrev
+        )
     }
 
     /// the binding a name refers to, for reading the file
@@ -534,6 +593,20 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
             Binding::PushToTalk,
             &[Key { code: KeyCode::Char('t'), ctrl: true, alt: false }],
         );
+        // the composer's own keys: enter sends, and a line break is the two keys that
+        // are enter with a modifier or the one next to it, because both are in reach
+        // while typing
+        set(Binding::Send, &[plain(KeyCode::Enter)]);
+        set(
+            Binding::Newline,
+            &[
+                Key { code: KeyCode::Enter, ctrl: false, alt: true },
+                Key { code: KeyCode::Char('j'), ctrl: true, alt: false },
+            ],
+        );
+        set(Binding::Complete, &[plain(KeyCode::Tab)]);
+        set(Binding::SuggestNext, &[plain(KeyCode::Down)]);
+        set(Binding::SuggestPrev, &[plain(KeyCode::Up)]);
         let leader = DEFAULT_LEADER.iter().copied().collect();
         Self { bindings, leader }
     }
@@ -566,8 +639,22 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
 
     /// which binding this press belongs to, if any
     pub fn lookup(&self, event: &KeyEvent) -> Option<Binding> {
+        self.lookup_where(event, Binding::in_lists)
+    }
+
+    /// the binding this key fires in the composer
+    ///
+    /// the same key can be two bindings in two places - enter opens a row out in the
+    /// lists and sends a message in the box - so the place decides which one it is
+    pub fn lookup_in_composer(&self, event: &KeyEvent) -> Option<Binding> {
+        self.lookup_where(event, Binding::in_composer)
+    }
+
+    /// the first binding in `place` that this key fires
+    fn lookup_where(&self, event: &KeyEvent, place: fn(Binding) -> bool) -> Option<Binding> {
         Binding::ALL
             .into_iter()
+            .filter(|binding| place(*binding))
             .find(|binding| self.keys(*binding).iter().any(|key| key.matches(event)))
     }
 
@@ -576,6 +663,13 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         let mut out = Vec::new();
         for (index, first) in Binding::ALL.into_iter().enumerate() {
             for second in Binding::ALL.into_iter().skip(index + 1) {
+                // two keys only clash where both can be read: enter sending a message
+                // and enter opening a row are the same key in two different places
+                if !((first.in_lists() && second.in_lists())
+                    || (first.in_composer() && second.in_composer()))
+                {
+                    continue;
+                }
                 for key in self.keys(first) {
                     if self.keys(second).contains(key) {
                         out.push((*key, first, second));

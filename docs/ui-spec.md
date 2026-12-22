@@ -285,7 +285,10 @@ In the composer: `enter` sends, `alt+enter` and `ctrl+j` insert a newline,
 line, `backspace` deletes behind the cursor and `delete` under it, `up`/`down` walk
 the autocomplete, `@` and `#` and `:` open autocomplete, `esc` leaves the composer.
 The cursor is drawn as a reversed cell, and a line longer than the box wraps inside it
-rather than running off the edge.
+rather than running off the edge. Every key in this paragraph is a binding in the keymap
+file, so a file can move sending, the line break and the suggestion keys like any other
+key, and while a suggestion list is open the line above the box says which keys take the
+one picked and which walk it.
 
 A half written message belongs to the channel it is being written for: switching
 channel puts it away and brings it back when that channel is opened again, so a

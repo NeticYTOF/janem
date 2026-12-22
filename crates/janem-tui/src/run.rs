@@ -936,8 +936,11 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
     }
 
     if app.editing {
+        // the composer's own keys come from the file as well, so sending, making a line
+        // and taking a suggestion can be moved like every other key
+        let wanted = app.keymap.lookup_in_composer(&key);
         return match key.code {
-            KeyCode::Esc => {
+            _ if wanted == Some(crate::keymap::Binding::Dismiss) => {
                 // esc closes the suggestions first, and only then leaves the composer
                 if app.autocomplete.take().is_some() {
                     return Action::None;
@@ -951,13 +954,15 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 app.editing = false;
                 Action::None
             }
-            KeyCode::Up if app.autocomplete.is_some() => {
+            _ if wanted == Some(crate::keymap::Binding::SuggestPrev)
+                && app.autocomplete.is_some() => {
                 if let Some(autocomplete) = &mut app.autocomplete {
                     autocomplete.move_selection(-1);
                 }
                 Action::None
             }
-            KeyCode::Down if app.autocomplete.is_some() => {
+            _ if wanted == Some(crate::keymap::Binding::SuggestNext)
+                && app.autocomplete.is_some() => {
                 if let Some(autocomplete) = &mut app.autocomplete {
                     autocomplete.move_selection(1);
                 }
@@ -966,7 +971,9 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
             // while posting in a forum, tab walks the forum's tags: each press adds the
             // next one, and a press with every tag chosen clears them, so a tag is never
             // stuck on a post with no way to take it off
-            KeyCode::Tab if app.posting.is_some() && app.autocomplete.is_none() => {
+            _ if wanted == Some(crate::keymap::Binding::Complete)
+                && app.posting.is_some()
+                && app.autocomplete.is_none() => {
                 if app.forum_tag_list.is_empty() {
                     app.notice = Some("this forum has no tags".to_owned());
                 } else if app.post_tags.len() >= app.forum_tag_list.len() {
@@ -979,25 +986,20 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 }
                 Action::None
             }
-            KeyCode::Tab if app.autocomplete.is_some() => {
+            _ if wanted == Some(crate::keymap::Binding::Complete) && app.autocomplete.is_some() => {
                 accept_autocomplete(app);
                 Action::None
             }
-            KeyCode::Enter if key.modifiers.contains(KeyModifiers::ALT) => {
+            _ if wanted == Some(crate::keymap::Binding::Newline) => {
                 app.composer_insert("\n");
                 suggest(app);
                 Action::None
             }
-            KeyCode::Char('j') if ctrl => {
-                app.composer_insert("\n");
-                suggest(app);
-                Action::None
-            }
-            KeyCode::Enter if app.autocomplete.is_some() => {
+            _ if wanted == Some(crate::keymap::Binding::Send) && app.autocomplete.is_some() => {
                 accept_autocomplete(app);
                 Action::None
             }
-            KeyCode::Enter => {
+            _ if wanted == Some(crate::keymap::Binding::Send) => {
                 let text = app.take_composer();
                 app.autocomplete = None;
                 app.editing = false;
@@ -1124,7 +1126,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 // the line above the box says which
                 match app.edit_target.take() {
                     Some(message) => Action::Edit {
-                        channel: app.selected_channel().map(|c| c.id.clone()).unwrap_or_default(),
+                        channel: app.composer_channel().unwrap_or_default(),
                         message,
                         body: text,
                     },
@@ -1170,8 +1172,14 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
     }
 
     // the shared keys come from the keymap, so every one of them can be changed in
-    // a file without touching this code
-    if let Some(binding) = app.keymap.lookup(&key) {
+    // a file without touching this code. a key that only the composer knows is looked
+    // up after the lists, so pressing it out here does the one thing it can rather than
+    // nothing at all
+    if let Some(binding) = app
+        .keymap
+        .lookup(&key)
+        .or_else(|| app.keymap.lookup_in_composer(&key))
+    {
         return dispatch(app, binding);
     }
     Action::None
@@ -1184,6 +1192,17 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
 fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
     use crate::keymap::Binding;
     match binding {
+        // the composer's own keys are read while typing and never reach here. the line
+        // break key is the one worth doing something with out here: the only place a
+        // line break means anything is the box, so it opens the box
+        Binding::Newline => {
+            app.editing = true;
+            Action::None
+        }
+        Binding::Send
+        | Binding::Complete
+        | Binding::SuggestNext
+        | Binding::SuggestPrev => Action::None,
         Binding::Quit => Action::Quit,
         Binding::Compose => {
             app.editing = true;
@@ -6297,6 +6316,48 @@ mod tests {
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('t'))), Action::None);
         assert!(app.notice.is_some());
         assert!(app.thread_open.is_none());
+    }
+
+    #[test]
+    fn the_composers_keys_come_from_the_file_too() {
+        let mut app = main_app();
+        app.keymap.set(
+            crate::keymap::Binding::Send,
+            vec![crate::keymap::Key { code: KeyCode::Enter, ctrl: true, alt: false }],
+        );
+        handle_key(&mut app, key(KeyCode::Char('i')));
+        for ch in "hello".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        // enter is not the send key any more, so it leaves the words where they are
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(app.composer, "hello");
+        assert!(app.editing, "enter left the composer");
+        // and the key the file named sends
+        assert_eq!(
+            handle_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL)),
+            Action::Send("hello".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_key_that_takes_a_suggestion_comes_from_the_file() {
+        let mut app = main_app();
+        app.keymap.set(
+            crate::keymap::Binding::Complete,
+            vec![crate::keymap::Key { code: KeyCode::Char('y'), ctrl: true, alt: false }],
+        );
+        handle_key(&mut app, key(KeyCode::Char('i')));
+        for ch in "@ag".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert!(app.autocomplete.is_some(), "no suggestions to take");
+        // tab is not the key that takes one any more
+        handle_key(&mut app, key(KeyCode::Tab));
+        assert_eq!(app.composer, "@ag");
+        // the one the file named is
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL));
+        assert_eq!(app.composer, "@agneya ");
     }
 
     #[test]

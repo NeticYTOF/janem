@@ -3124,7 +3124,8 @@ mod tests {
         app.open_overlay(OverlayKind::Palette);
         let rows = &app.overlay.as_ref().unwrap().items;
         // the movement keys are not actions to look up, they are how the list is
-        // walked, so they are the only ones allowed to be missing
+        // walked, and the composer's own keys only work while typing, which a palette
+        // cannot do for you, so those are the ones allowed to be missing
         let navigation = [
             Binding::MoveUp,
             Binding::MoveDown,
@@ -3135,6 +3136,11 @@ mod tests {
             Binding::OpenSelected,
             Binding::Palette,
             Binding::Compose,
+            Binding::Send,
+            Binding::Newline,
+            Binding::Complete,
+            Binding::SuggestNext,
+            Binding::SuggestPrev,
         ];
         let missing: Vec<&str> = Binding::ALL
             .iter()
@@ -3344,8 +3350,6 @@ pub(crate) fn overlay_for(
                 ));
             }
             rows.push(item("ctrl+c", None, Some("quit, always")));
-            rows.push(item("alt+enter", None, Some("a new line in the composer")));
-            rows.push(item("enter / esc", None, Some("pick and close in any overlay")));
             rows.push(item("/attach", None, Some("send a file: the path, or nothing for a file list")));
             rows.push(item(
                 "keymap.toml",

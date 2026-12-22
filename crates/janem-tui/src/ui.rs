@@ -539,13 +539,18 @@ fn draw_channels(frame: &mut Frame, app: &App, area: Rect) {
     // where the channel the keys are on lands in the list, which is not its own index:
     // a category and the people in a call take rows of their own
     let mut selected_item = None;
+    // which channel each row belongs to, so a click can be answered with the channel
+    // that is drawn there rather than with a list index that counts headings and hidden
+    // rows as if they were channels
+    let mut drawn: Vec<usize> = Vec::new();
     for (index, channel) in app.snapshot.channels.iter().enumerate() {
-        {
+        let start = items.len();
+        'rows: {
             let selected = index == app.channel_index && focused;
             // a folded category is one row standing in for what is under it, so the rows
             // it hides are not drawn at all
             if app.hidden_by_fold(index) {
-                continue;
+                break 'rows;
             }
             if channel.is_category {
                 let folded = app.folded(&channel.id);
@@ -591,7 +596,7 @@ fn draw_channels(frame: &mut Frame, app: &App, area: Rect) {
                 } else {
                     items.push(ListItem::new(line));
                 }
-                continue;
+                break 'rows;
             }
             let glyph = if channel.is_voice {
                 theme.icons.voice_channel
@@ -722,6 +727,11 @@ fn draw_channels(frame: &mut Frame, app: &App, area: Rect) {
                 }
             }
         }
+        // every row this channel drew belongs to it: its own line, the people sitting in
+        // it, the filter and the camera. a click on any of them means this channel
+        for _ in start..items.len() {
+            drawn.push(index);
+        }
     }
 
     // the list scrolls with the selection, so a server with more channels than the pane
@@ -731,6 +741,20 @@ fn draw_channels(frame: &mut Frame, app: &App, area: Rect) {
         state.select(Some(selected));
     }
     frame.render_stateful_widget(List::new(items), inner, &mut state);
+
+    // where each channel ended up on screen. the list scrolled itself to keep the
+    // selection in view, so the offset comes from the state the widget just filled in
+    let offset = state.offset() as isize;
+    let mut rows: Vec<Option<(u16, u16)>> = vec![None; app.snapshot.channels.len()];
+    for (item, channel) in drawn.iter().enumerate() {
+        let row = item as isize - offset;
+        if row < 0 || row >= inner.height as isize {
+            continue;
+        }
+        let y = inner.y + row as u16;
+        rows[*channel] = Some((y, y));
+    }
+    *app.channel_rows.borrow_mut() = rows;
 }
 
 fn draw_conversation(frame: &mut Frame, app: &App, area: Rect) {
@@ -1738,9 +1762,12 @@ fn draw_members(frame: &mut Frame, app: &App, area: Rect) {
         .filter(|member| member.status != "offline")
         .count();
     let mut items: Vec<ListItem> = Vec::new();
+    // which person each row belongs to, so a click lands on the person drawn there
+    let mut drawn: Vec<usize> = Vec::new();
     let mut selected_item = None;
     let mut group: Option<bool> = None;
     for (index, member) in app.snapshot.members.iter().enumerate() {
+        let start = items.len();
         let here = member.status != "offline";
         if group != Some(here) {
             group = Some(here);
@@ -1789,6 +1816,9 @@ fn draw_members(frame: &mut Frame, app: &App, area: Rect) {
                 items.push(item);
             }
         }
+        for _ in start..items.len() {
+            drawn.push(index);
+        }
     }
 
     // the list scrolls with the selection, so a server of two hundred people keeps the
@@ -1797,6 +1827,18 @@ fn draw_members(frame: &mut Frame, app: &App, area: Rect) {
     let mut state = ratatui::widgets::ListState::default();
     state.select(selected_item.or_else(|| Some(items.len().saturating_sub(1))));
     frame.render_stateful_widget(List::new(items), inner, &mut state);
+
+    let offset = state.offset() as isize;
+    let mut rows: Vec<Option<(u16, u16)>> = vec![None; app.snapshot.members.len()];
+    for (item, member) in drawn.iter().enumerate() {
+        let row = item as isize - offset;
+        if row < 0 || row >= inner.height as isize {
+            continue;
+        }
+        let y = inner.y + row as u16;
+        rows[*member] = Some((y, y));
+    }
+    *app.member_rows.borrow_mut() = rows;
 }
 
 fn draw_status(frame: &mut Frame, app: &App, area: Rect) {

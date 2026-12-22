@@ -355,7 +355,12 @@ a plain drag no longer selects text. Most terminals still select with `shift` he
 and `ctrl+shift+c` copies, so nothing is lost.
 
 - a click focuses the pane it lands in and picks the row under it, in the rail, the
-  channel list and the member list
+  channel list and the member list. it lands on what is drawn there rather than on the
+  entry with that index: both lists record the row each entry took in the last frame,
+  because they draw rows that are not entries (a category heading, a folded category
+  that hides rows, the people sitting in a voice channel, an `ONLINE` heading). a click
+  on a category row folds or opens it, a click on somebody sitting in a voice channel
+  picks that channel, and a click on a heading picks nothing at all
 - the wheel walks whatever list the cursor is over and focuses it, so a hand on the
   mouse never has to find the right pane first. over the conversation it does what
   `j` and `k` do there, including pulling older messages at the top

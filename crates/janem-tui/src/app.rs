@@ -1556,6 +1556,14 @@ pub struct App {
     /// the screen rows each message took in the last frame, so a click can land on the
     /// message under the pointer rather than on whatever row it happened to be
     pub message_rows: std::cell::RefCell<Vec<(u16, u16)>>,
+    /// the screen row each channel was drawn on in the last frame, by channel index
+    ///
+    /// the channel list draws rows that are not channels - a category heading, the
+    /// people sitting in a voice channel - and hides the rows a fold has shut, so the row
+    /// a click lands on is not the channel's own index
+    pub channel_rows: std::cell::RefCell<Vec<Option<(u16, u16)>>>,
+    /// the same for the member list, which draws an ONLINE and an OFFLINE heading
+    pub member_rows: std::cell::RefCell<Vec<Option<(u16, u16)>>>,
     /// where and when the last left click landed, so a second one close in time and
     /// place counts as a double click
     pub last_click: std::cell::RefCell<Option<(std::time::Instant, u16, u16)>>,
@@ -1662,6 +1670,8 @@ impl App {
     files_at: std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")),
     visible_messages: std::cell::RefCell::new(Vec::new()),
     message_rows: std::cell::RefCell::new(Vec::new()),
+    channel_rows: std::cell::RefCell::new(Vec::new()),
+    member_rows: std::cell::RefCell::new(Vec::new()),
     last_click: std::cell::RefCell::new(None),
     channel_width: std::cell::Cell::new(22),
     member_width: std::cell::Cell::new(24),

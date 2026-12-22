@@ -2024,6 +2024,46 @@ pub fn handle_mouse(app: &mut App, mouse: MouseEvent) -> Action {
                 }
                 return selected_channel_action(app);
             }
+            // the lists that draw rows which are not entries - a category heading, a
+            // folded category, the people sitting in a voice channel, an ONLINE heading -
+            // say where each entry went, so a click lands on what is under the pointer
+            let clicked = match pane {
+                Pane::Channels => app
+                    .channel_rows
+                    .borrow()
+                    .iter()
+                    .position(|span| span.is_some_and(|(top, bottom)| {
+                        mouse.row >= top && mouse.row <= bottom
+                    })),
+                Pane::Members => app
+                    .member_rows
+                    .borrow()
+                    .iter()
+                    .position(|span| span.is_some_and(|(top, bottom)| {
+                        mouse.row >= top && mouse.row <= bottom
+                    })),
+                _ => None,
+            };
+            if let Some(found) = clicked {
+                match pane {
+                    Pane::Channels => {
+                        app.channel_index = found;
+                        // a category row is a fold, not a channel to open
+                        if app
+                            .snapshot
+                            .channels
+                            .get(found)
+                            .is_some_and(|row| row.is_category)
+                        {
+                            app.toggle_fold();
+                            return Action::None;
+                        }
+                    }
+                    Pane::Members => app.member_index = found,
+                    _ => {}
+                }
+                return selected_channel_action(app);
+            }
             if let Some(row) = app.row_at(pane, mouse.row) {
                 let len = match pane {
                     Pane::Guilds => app.snapshot.guilds.len(),
@@ -4984,9 +5024,62 @@ mod tests {
         let regions = app.regions.get();
         assert!(regions.channels.width > 0, "no channel pane at this size");
 
-        handle_mouse(&mut app, click(regions.channels.x + 2, regions.channels.y + 3));
+        // the row a channel is drawn on, not its index: the list has a heading over it
+        let rows = app.channel_rows.borrow().clone();
+        let (top, _) = rows[3].expect("the fourth channel is drawn");
+        handle_mouse(&mut app, click(regions.channels.x + 2, top));
         assert_eq!(app.focus, Pane::Channels);
         assert_eq!(app.channel_index, 3);
+    }
+
+    #[test]
+    fn a_click_on_a_category_folds_it() {
+        let mut app = main_app();
+        let _ = crate::dump_frame(&app, 140, 40);
+        let regions = app.regions.get();
+        let rows = app.channel_rows.borrow().clone();
+        let (top, _) = rows[0].expect("the first category is drawn");
+        handle_mouse(&mut app, click(regions.channels.x + 2, top));
+        assert!(
+            app.settings.folded.contains(&app.snapshot.channels[0].id),
+            "a category row is a fold: {:?}",
+            app.settings.folded
+        );
+    }
+
+    #[test]
+    fn a_click_on_a_person_in_a_voice_room_picks_that_channel() {
+        let mut app = main_app();
+        let _ = crate::dump_frame(&app, 140, 40);
+        let regions = app.regions.get();
+        let rows = app.channel_rows.borrow().clone();
+        let lounge = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| row.name == "lounge")
+            .expect("the mock has a lounge");
+        // the last row recorded for a voice channel is the last person sitting in it
+        let (top, _) = rows[lounge].expect("the room is drawn");
+        handle_mouse(&mut app, click(regions.channels.x + 2, top));
+        assert_eq!(app.channel_index, lounge);
+    }
+
+    #[test]
+    fn a_click_in_the_member_list_picks_the_person_drawn_there() {
+        let mut app = main_app();
+        let _ = crate::dump_frame(&app, 140, 40);
+        let regions = app.regions.get();
+        let rows = app.member_rows.borrow().clone();
+        // the person with a heading over them is not row zero any more
+        let at = rows
+            .iter()
+            .position(|span| span.is_some())
+            .expect("somebody is drawn");
+        let (top, _) = rows[at].expect("the row");
+        handle_mouse(&mut app, click(regions.members.x + 2, top));
+        assert_eq!(app.focus, Pane::Members);
+        assert_eq!(app.member_index, at);
     }
 
     #[test]

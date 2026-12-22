@@ -33,6 +33,24 @@ pub struct User {
     pub raw: Raw,
 }
 
+/// what discord answers a search with: the hits, grouped by the conversation they
+/// came from, and how many there are altogether
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct SearchResults {
+    #[serde(default)]
+    pub total_results: u64,
+    #[serde(default)]
+    pub messages: Vec<Vec<Message>>,
+}
+
+impl SearchResults {
+    /// the hits as one list, with discord's grouping flattened away: a hit is a hit
+    /// whatever conversation it came from
+    pub fn hits(&self) -> Vec<Message> {
+        self.messages.iter().flatten().cloned().collect()
+    }
+}
+
 /// one person's profile: what the member card shows beyond their name
 ///
 /// the same call answers for a friend and for a stranger in a server, so the fields
@@ -843,6 +861,22 @@ mod tests {
 #[cfg(test)]
 mod profile_tests {
     use super::*;
+
+    #[test]
+    fn a_search_answer_flattens_into_hits() {
+        let raw = serde_json::json!({
+            "total_results": 2,
+            "messages": [
+                [{ "id": "1", "channel_id": "2", "author": { "id": "3", "username": "a" },
+                   "content": "x", "timestamp": "2026-12-22T17:00:00+00:00" }],
+                [{ "id": "4", "channel_id": "2", "author": { "id": "3", "username": "a" },
+                   "content": "y", "timestamp": "2026-12-22T17:01:00+00:00" }]
+            ]
+        });
+        let results: SearchResults = serde_json::from_value(raw).expect("a search answer");
+        assert_eq!(results.total_results, 2);
+        assert_eq!(results.hits().len(), 2, "grouping is flattened, not lost");
+    }
 
     #[test]
     fn a_profile_carries_the_bio_the_colour_and_the_servers_you_share() {

@@ -81,6 +81,8 @@ pub enum Route {
     UserProfile,
     /// asking someone to be a friend by name
     AddFriendByName,
+    /// searching one channel through discord's own index
+    ChannelSearch,
     /// asking someone to be a friend
     FriendRequest,
     /// removing a friend, cancelling a request or lifting a block
@@ -121,6 +123,7 @@ impl Route {
             Self::Relationships => "GET /users/@me/relationships",
             Self::UserProfile => "GET /users/{user}/profile",
             Self::AddFriendByName => "POST /users/@me/relationships",
+            Self::ChannelSearch => "GET /channels/{channel}/messages/search",
             Self::FriendRequest => "PUT /users/@me/relationships/{user}",
             Self::RemoveRelationship => "DELETE /users/@me/relationships/{user}",
         }
@@ -788,6 +791,26 @@ impl Rest {
             None,
         )
         .await
+    }
+
+    /// search one channel through discord's own index
+    ///
+    /// the local store only knows what this client has already read, so a search there
+    /// cannot find a message that was never opened; this asks the server, which knows
+    /// the whole channel
+    pub async fn search_channel(
+        &self,
+        channel: crate::ids::ChannelId,
+        query: &str,
+        limit: u8,
+    ) -> Result<crate::model::SearchResults, Error> {
+        let path = format!(
+            "/channels/{channel}/messages/search?content={}&limit={}",
+            encode_query(query),
+            limit.clamp(1, 25),
+        );
+        self.request(Method::Get, Route::ChannelSearch, &path, None, None, None)
+            .await
     }
 
     /// ask someone to be a friend by name
@@ -1483,6 +1506,17 @@ mod tests {
     }
 
     #[test]
+    fn a_search_term_is_escaped_so_it_cannot_become_two_parameters() {
+        assert_eq!(encode_query("backup job"), "backup+job");
+        assert_eq!(encode_query("a&b"), "a%26b", "an ampersand is not a separator here");
+        assert_eq!(encode_query("café"), "caf%C3%A9");
+        assert_eq!(
+            Route::ChannelSearch.key(),
+            "GET /channels/{channel}/messages/search"
+        );
+    }
+
+    #[test]
     fn route_keys_are_stable_strings() {
         assert_eq!(Route::ChannelMessages.key(), "GET /channels/{channel}/messages");
         assert_eq!(Method::Post.as_str(), "POST");
@@ -1495,6 +1529,24 @@ mod tests {
         assert_eq!(Route::UserProfile.key(), "GET /users/{user}/profile");
         assert_ne!(Route::FriendRequest.key(), Route::AddFriendByName.key());
     }
+}
+
+/// percent-encode a search term the way a query string needs it
+///
+/// a space is a plus and everything that is not unreserved is escaped, because a
+/// search for `a&b` must not arrive as two parameters
+fn encode_query(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            b' ' => out.push('+'),
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
 }
 
 /// the content type for a file, guessed from its extension

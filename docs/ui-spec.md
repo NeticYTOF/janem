@@ -270,7 +270,10 @@ shows its new key in the help, in the palette and in every hint.
 In the composer: a line starting with `/` is a slash command. The channel's command
 list is fetched when the channel is opened, the name is suggested as it is typed, and
 `enter` sends it to discord as an interaction with the words after the name as its
-arguments. `/attach` is janem's own and never leaves the client.
+arguments. While the name and its arguments are typed, the line above the box says what
+the command wants next, naming a choice's values because they are the only words it will
+take there: `/remind takes what`, then `/remind takes when: now, later`. `/attach` is
+janem's own and never leaves the client.
 
 In the composer: `enter` sends, `alt+enter` and `ctrl+j` insert a newline,
 `left`/`right` move the cursor a character and `home`/`end` go to either end of the

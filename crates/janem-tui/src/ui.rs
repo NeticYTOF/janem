@@ -824,6 +824,32 @@ fn composer_height(app: &App, width: u16) -> u16 {
     (lines as u16 + banner + 2).clamp(3, 10)
 }
 
+/// what the command being typed wants next
+///
+/// the words after the name pick the option: a word with no space after it is the one
+/// being filled in, and once it is followed by a space the next option is the one
+/// coming. a name still being typed is left to the autocomplete, which is already
+/// listing the names it could be
+fn command_hint(app: &App) -> Option<String> {
+    let rest = app.composer.strip_prefix('/')?;
+    let at = rest.find(char::is_whitespace)?;
+    let name = &rest[..at];
+    let args = rest[at..].trim_start();
+    let command = app
+        .snapshot
+        .commands
+        .iter()
+        .find(|command| command.name.eq_ignore_ascii_case(name))?;
+    let words = args.split_whitespace().count();
+    let given = if args.is_empty() || args.ends_with(char::is_whitespace) {
+        words
+    } else {
+        words.saturating_sub(1)
+    };
+    let wanted = command.wanted_next(given)?;
+    Some(format!("/{} takes {wanted}", command.name))
+}
+
 /// what the composer is doing, when it is doing more than sending
 fn composer_banner(app: &App) -> Option<String> {
     if app.edit_target.is_some() {
@@ -844,6 +870,11 @@ fn composer_banner(app: &App) -> Option<String> {
                 app.pending_files.len()
             )
         });
+    }
+    // a command with more to it than a name says what it is still asking for, so the
+    // order of its options and the words a choice will take are never a guess
+    if let Some(hint) = command_hint(app) {
+        return Some(hint);
     }
     // a channel with a slow mode is worth knowing about before the send that waits,
     // because a box that refuses for no visible reason looks broken
@@ -2865,6 +2896,43 @@ mod tests {
         let frame = crate::dump_frame(&app, 100, 30);
         assert!(frame.contains("replying to agneya"), "the reply banner is missing");
         assert!(frame.contains("on it"));
+    }
+
+    #[test]
+    fn the_composer_names_what_a_command_asks_for_next() {
+        let mut app = main_app();
+        // a name still being typed is the autocomplete's job, so this line stays quiet
+        app.composer = "/rem".into();
+        assert_eq!(command_hint(&app), None);
+        // a finished name says what the first thing it asks for is
+        app.composer = "/remind ".into();
+        assert_eq!(command_hint(&app).as_deref(), Some("/remind takes what"));
+        // a word still being typed belongs to that same thing
+        app.composer = "/remind ship".into();
+        assert_eq!(command_hint(&app).as_deref(), Some("/remind takes what"));
+        // a finished word moves on, and a choice names the words it will take
+        app.composer = "/remind ship ".into();
+        assert_eq!(
+            command_hint(&app).as_deref(),
+            Some("/remind takes when: now, later")
+        );
+        // nothing left to say once every one of them has its word
+        app.composer = "/remind ship it now".into();
+        assert_eq!(command_hint(&app), None);
+        // and a command that asks for nothing says nothing
+        app.composer = "/ping ".into();
+        assert_eq!(command_hint(&app), None);
+    }
+
+    #[test]
+    fn the_frame_shows_what_the_command_wants() {
+        let mut app = main_app();
+        app.composer = "/remind ship ".into();
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(
+            frame.contains("/remind takes when: now, later"),
+            "the banner is missing:\n{frame}"
+        );
     }
 
 

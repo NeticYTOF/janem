@@ -1671,44 +1671,64 @@ fn draw_composer(frame: &mut Frame, app: &App, area: Rect) {
             input,
         );
     } else {
-        // the cursor is a reversed cell, so where the next letter lands is visible
-        // rather than guessed at
-        let mut lines: Vec<Line> = Vec::new();
+        // the box wraps the draft itself instead of letting the paragraph do it, because
+        // it has to know which row the cursor landed on to scroll to it, and one wrapper
+        // means the drawing and the scrolling can never disagree
+        let width = input.width.max(1) as usize;
         let at = app.composer_cursor_byte();
         let before = &app.composer[..at];
         let after = &app.composer[at..];
         let mut head: Vec<&str> = before.split('\n').collect();
         let tail: Vec<&str> = after.split('\n').collect();
         let prefix = head.pop().unwrap_or("");
-        for line in head {
-            lines.push(Line::from(line.to_owned()));
-        }
         let first = tail.first().copied().unwrap_or("");
-        let mut chars = first.chars();
-        let under = chars.next();
-        let rest: String = chars.collect();
-        let mut spans = vec![Span::raw(prefix.to_owned())];
-        match (focused, under) {
-            (true, Some(under)) => spans.push(Span::styled(
-                under.to_string(),
-                theme.style(Token::Text).add_modifier(Modifier::REVERSED),
-            )),
-            (true, None) => spans.push(Span::styled(
-                " ",
-                theme.style(Token::Text).add_modifier(Modifier::REVERSED),
-            )),
-            (false, Some(under)) => spans.push(Span::raw(under.to_string())),
-            (false, None) => {}
+
+        let mut rows: Vec<String> = Vec::new();
+        for line in &head {
+            rows.extend(draft_rows(line, width));
         }
-        spans.push(Span::raw(rest));
-        lines.push(Line::from(spans));
+        // where the cursor sits in the wrapped text: the rows the draft takes up to the
+        // cursor, and the column the last of them ended on
+        let up_to = draft_rows(prefix, width);
+        let mut row = rows.len() + up_to.len() - 1;
+        let mut column = cell_width(up_to.last().map(String::as_str).unwrap_or(""));
+        if column >= width {
+            // the prefix filled its row exactly, so the cursor is on the next one
+            row += 1;
+            column = 0;
+        }
+        rows.extend(draft_rows(&format!("{prefix}{first}"), width));
         for line in tail.iter().skip(1) {
-            lines.push(Line::from((*line).to_owned()));
+            rows.extend(draft_rows(line, width));
         }
+        // a cursor at the very end of a full row sits on a row of its own
+        if row >= rows.len() {
+            rows.push(String::new());
+        }
+
+        // the box grows to ten rows and then stops, so a draft taller than that would put
+        // the cursor below the last visible row while you type. it scrolls to the cursor
+        let height = input.height as usize;
+        let offset = if rows.len() > height {
+            (row + 1).saturating_sub(height).min(rows.len() - height)
+        } else {
+            0
+        };
+        let shown: Vec<Line> = rows
+            .iter()
+            .enumerate()
+            .skip(offset)
+            .take(height)
+            .map(|(index, text)| {
+                if index == row {
+                    cursor_row_line(text, column, focused, theme)
+                } else {
+                    Line::from(text.clone())
+                }
+            })
+            .collect();
         frame.render_widget(
-            Paragraph::new(lines)
-                .style(theme.style(Token::Text))
-                .wrap(ratatui::widgets::Wrap { trim: false }),
+            Paragraph::new(shown).style(theme.style(Token::Text)),
             input,
         );
     }
@@ -2404,6 +2424,86 @@ fn wrap_kept(text: &str, width: usize) -> Vec<String> {
         return vec![text.to_owned()];
     }
     wrap(text, width)
+}
+
+/// how many cells a string takes on screen
+fn cell_width(text: &str) -> usize {
+    text.chars()
+        .map(|ch| unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0))
+        .sum()
+}
+
+/// the rows one line of the draft takes at this width, keeping every space
+///
+/// a word is broken only when it does not fit a row of its own, which is the rule every
+/// text box follows: prose wraps between words and a pasted url wraps wherever it has to
+fn draft_rows(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut rows: Vec<String> = Vec::new();
+    let mut row = String::new();
+    let mut used = 0;
+    for ch in text.chars() {
+        let wide = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+        if used + wide > width && !row.is_empty() {
+            // break at the last space so a word is not cut when it does not have to be,
+            // and keep the space on the row it ends
+            match row.rfind(' ').filter(|at| *at > 0) {
+                Some(at) => {
+                    let rest = row[at + 1..].to_owned();
+                    row.truncate(at + 1);
+                    rows.push(std::mem::take(&mut row));
+                    row = rest;
+                }
+                None => rows.push(std::mem::take(&mut row)),
+            }
+            used = cell_width(&row);
+        }
+        row.push(ch);
+        used += wide;
+    }
+    rows.push(row);
+    rows
+}
+
+/// one row of the draft with the cursor cell in it
+///
+/// the cursor is a reversed cell, so where the next letter lands is visible rather than
+/// guessed at, and at the end of the text it is a reversed space
+fn cursor_row_line<'a>(text: &str, column: usize, focused: bool, theme: &Theme) -> Line<'a> {
+    let mut used = 0;
+    let mut byte = text.len();
+    for (at, ch) in text.char_indices() {
+        if used >= column {
+            byte = at;
+            break;
+        }
+        used += unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+    }
+    let (before, after) = text.split_at(byte.min(text.len()));
+    let mut spans = vec![Span::raw(before.to_owned())];
+    let mut chars = after.chars();
+    match chars.next() {
+        Some(under) => {
+            if focused {
+                spans.push(Span::styled(
+                    under.to_string(),
+                    theme.style(Token::Text).add_modifier(Modifier::REVERSED),
+                ));
+            } else {
+                spans.push(Span::raw(under.to_string()));
+            }
+            spans.push(Span::raw(chars.collect::<String>()));
+        }
+        None => {
+            if focused {
+                spans.push(Span::styled(
+                    " ",
+                    theme.style(Token::Text).add_modifier(Modifier::REVERSED),
+                ));
+            }
+        }
+    }
+    Line::from(spans)
 }
 
 /// wrap a paragraph to a width in cells
@@ -3211,6 +3311,52 @@ mod tests {
         assert!(text.contains("[two.png]"), "the empty one says which: {text:?}");
         // and the drawn one is still its own four cells wide
         assert!(text.trim_start().chars().take(4).all(|ch| ch == '\u{2580}'), "{text:?}");
+    }
+
+    #[test]
+    fn the_box_scrolls_to_keep_the_cursor_inside_it() {
+        let mut app = main_app();
+        app.focus = crate::app::Pane::Messages;
+        app.editing = true;
+        let mut draft = String::new();
+        for line in 1..=14 {
+            draft.push_str(&format!("line {line}\n"));
+        }
+        draft.push_str("the last line");
+        app.composer = draft;
+        app.composer_at = None;
+        // the box holds ten rows, so a draft of fifteen shows the end of it, where the
+        // cursor is, rather than the beginning with the cursor below the box
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("the last line"), "the cursor's line is not shown:\n{frame}");
+        assert!(frame.contains("line 14"), "{frame}");
+        assert!(!frame.contains("line 5"), "the box did not scroll:\n{frame}");
+
+        // and walking the cursor back up brings the top of the draft back
+        let at = app.composer.find("line 5").expect("line five") + 6;
+        app.composer_at = Some(app.composer[..at].chars().count());
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("line 5"), "{frame}");
+        assert!(frame.contains("line 2"), "{frame}");
+        assert!(!frame.contains("line 14"), "the box did not scroll up:\n{frame}");
+        assert!(!frame.contains("the last line"), "the box did not scroll up:\n{frame}");
+    }
+
+    #[test]
+    fn a_line_of_the_draft_wraps_at_a_space_and_keeps_every_space() {
+        // prose breaks between words
+        let rows = draft_rows("the quick brown fox jumps over the lazy dog", 12);
+        assert!(rows.iter().all(|row| cell_width(row) <= 12), "{rows:?}");
+        assert_eq!(rows.join(""), "the quick brown fox jumps over the lazy dog");
+        // a word too long for a row is broken rather than pushing the box sideways
+        let rows = draft_rows("supercalifragilisticexpialidocious", 8);
+        assert!(rows.len() > 1, "{rows:?}");
+        assert!(rows.iter().all(|row| cell_width(row) <= 8), "{rows:?}");
+        // a run of spaces is kept, because what is typed is what is sent
+        let rows = draft_rows("a  b", 40);
+        assert_eq!(rows, vec!["a  b".to_owned()]);
+        // and an empty line is still a row
+        assert_eq!(draft_rows("", 10), vec![String::new()]);
     }
 
     #[test]

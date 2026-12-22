@@ -427,7 +427,11 @@ the same way the line for what arrived since the last visit is drawn.
 ## the composer, in detail
 
 - one line of input that grows to ten as the text wraps; the conversation shrinks,
-  nothing else moves
+  nothing else moves. past ten rows the box stops growing and scrolls to the cursor
+  instead, so the row the next letter lands on is always inside it. the box wraps its
+  own text rather than letting the paragraph do it, because it has to know which row the
+  cursor landed on: prose breaks between words, a word too long for a row is broken, and
+  every space that was typed is drawn
 - a banner line above the box when the composer is doing more than sending: editing
   a message, replying to one, or holding a picked file, each with what `enter` and
   `esc` will do: `editing this message - enter saves, esc cancels`, `replying to

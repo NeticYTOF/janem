@@ -1946,4 +1946,15 @@ mod tests {
         // a name with no extension at all is cut the ordinary way
         assert_eq!(fit_tail("averylongnamewithnodots", 10).chars().count(), 10);
     }
+
+    #[test]
+    fn a_narrow_conversation_keeps_the_keys_it_names() {
+        let mut app = main_app();
+        // the member list open at 80 columns is the narrowest the conversation gets
+        app.focus = crate::app::Pane::Members;
+        app.message_index = 0;
+        let frame = crate::dump_frame(&app, 80, 24);
+        assert!(frame.contains("more below - end"), "{frame}");
+        assert!(frame.contains("i to type in #general"), "{frame}");
+    }
 }

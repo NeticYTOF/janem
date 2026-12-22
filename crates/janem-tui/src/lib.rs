@@ -84,6 +84,7 @@ pub fn dump_frame_ansi(app: &App, width: u16, height: u16) -> String {
                 (ratatui::style::Modifier::ITALIC, "3"),
                 (ratatui::style::Modifier::DIM, "2"),
                 (ratatui::style::Modifier::UNDERLINED, "4"),
+                (ratatui::style::Modifier::CROSSED_OUT, "9"),
             ] {
                 if style.add_modifier.contains(modifier) {
                     codes.push(code.to_owned());

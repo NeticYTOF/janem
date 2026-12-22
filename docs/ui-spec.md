@@ -36,24 +36,32 @@ one: servers on the left, channels next to them, the conversation in the middle,
 people on the right, one line of status at the bottom.
 
 ```
-+----+------------------+----------------------------------------+------------------+
-|    |                  | channel header (1)                     |                  |
-| g  | channel list     | -------------------------------------- | member list      |
-| u  |                  | message list (flexible)                |                  |
-| i  |                  |                                        |                  |
-| l  |                  | -------------------------------------- |                  |
-| d  |                  | composer (1..8, grows with content)    |                  |
-| s  |                  |                                        |                  |
-+----+------------------+----------------------------------------+------------------+
-| status line (1)                                                                  |
-+----------------------------------------------------------------------------------+
+ dm 2 | hack club            | # general  topic           threads | 24 people
+      |                      |                                    |
+ hc 2 | v TEXT CHANNELS      | | agneya                   9:44 pm | owner 1
+ lo   | | # general       .  | | what was said                    | . aarav
+ id   |   # help          2  |                                    |
+      |                      | [ message #general, i to type    ] |
+ . ready 38ms  aarav                            j/k move  i type  ? keys
 ```
 
-- guild rail: fixed 3 cells when collapsed to glyphs, expands to 22 with names
-  when focused and wide enough (>= 100 cols). One cell gap on each side.
-- channel list: 22 cells at 100+ cols, 26 at 140+, hidden when the terminal is
-  under 60 wide.
-- member list: hidden under 110 cols, 24 cells at 110+, 30 at 160+. the people who
+The lines in that drawing are not on the screen. Panes are planes of tone that sit
+beside each other, with no box or rule between them: the rail and the status line are the
+darkest, the lists are a step up, the conversation is a step up again, and a popup is
+lighter than all of them.
+
+The colour belongs to the people. Everybody has one hue, their role colour when they have
+one and one of eight picked by their id when they do not, and it is the same wherever
+their name is drawn. In the conversation it also runs down the left of everything they
+said, so who is talking can be read without reading a name. The accent is kept for you:
+the cursor, a mention of you, the box while you are typing in it.
+
+- guild rail: 7 cells of two letter names with the unread count beside them. it opens to
+  20 cells with the whole names while it is focused (from 80 columns), and stays open when
+  the terminal is wide enough for it.
+- channel list: 23 cells, and any width a person drags it to.
+- under 28 rows the air around the headers goes, so a short terminal keeps its messages.
+- member list: 24 cells from 110 cols. under that it opens at 18 while it is focused and closes behind you. the people who
   are around are grouped under their highest role, the heading wearing that role's own
   colour and counting the people under it (`owner 1`, `maintainer 1`), and everyone with
   no role under `ONLINE 2`; the people who are out are one group at the end under
@@ -63,12 +71,12 @@ people on the right, one line of status at the bottom.
   with nobody under it is not drawn, and the cursor walks people, never a heading. when
   the server has more people than the page the gateway has sent, a last row says how many
   are missing and names the key that asks for them (`18 more, n loads them`), because a
-  list that looks complete when it is not is worse than one that says it is short. while the
+  list that looks complete when it is not is worse than one that says it is short. in a pane too narrow for the sentence the key comes first (`n  18 more`). while the
   connection is down its presence dots are the last thing discord said rather than
   the truth, so the pane's top row says `presence is old`, or `dots are old` when
   the pane is too narrow for the longer words. an unread count needs no such note:
   it counts what already arrived and stays true either way
-- composer: one line when empty, grows to 8, then scrolls internally.
+- composer: a slab with one line in it when empty, ten rows at most, then it scrolls.
 - status line: always present, 1 cell, full width.
 
 A category in the channel list is a row of its own, marked `▾` when it is open and
@@ -100,46 +108,50 @@ default so a partial theme is valid.
 
 | token | default | used for |
 | --- | --- | --- |
-| `bg` | `#0b0c0e` | app background |
-| `surface` | `#121417` | panes |
-| `surface_alt` | `#171a1f` | selected rows, composer |
-| `overlay` | `#1b1f25` | popups, menus |
-| `border` | `#23272e` | unfocused borders, separators |
-| `border_focus` | `#3a4049` | the focused pane's border |
-| `text` | `#d7dbe0` | message bodies, list items |
-| `text_strong` | `#f2f4f6` | author names, titles |
-| `muted` | `#8a9199` | timestamps, secondary text |
-| `faint` | `#5c636b` | disabled, placeholders |
-| `accent` | `#e3a44b` | selection marker, mentions of you, focus |
-| `accent_dim` | `#a8762f` | accent on dim surfaces |
-| `ok` | `#6fbf73` | online, connected |
-| `warn` | `#e3a44b` | idle, degraded, rate limited |
-| `danger` | `#d9615b` | errors, dnd, destructive actions |
-| `info` | `#6fa8d9` | links, bot tags |
-| `mention_bg` | `#2a2117` | a message that mentions you |
-| `unread` | `#f2f4f6` | unread marker and bold unread names |
+| `bg` | `#0c1514` | the rail, the status line, code |
+| `surface` | `#111e1c` | the channel and member lists |
+| `canvas` | `#172624` | the conversation |
+| `surface_alt` | `#27403b` | selected rows, the composer |
+| `overlay` | `#1d312d` | popups |
+| `border` | `#2c433e` | the notice card, the empty part of a poll bar, resting dots |
+| `border_focus` | `#567a71` | scroll thumbs, reaction chips |
+| `text` | `#d2ded9` | message bodies, list items |
+| `text_strong` | `#f3f8f5` | titles, the selected row |
+| `muted` | `#a2b6af` | secondary text |
+| `faint` | `#7f958d` | timestamps, placeholders, headings |
+| `accent` | `#f7a8c4` | you: the cursor, mentions, the box being typed in |
+| `accent_dim` | `#a8708a` | the cursor of a pane that is not focused |
+| `ok` | `#8ed8a4` | online, connected |
+| `warn` | `#efc76c` | idle, degraded, rate limited |
+| `danger` | `#f58467` | errors, dnd, destructive actions |
+| `info` | `#8fc4f2` | links, tags, threads |
+| `code` | `#cfe0a4` | code |
+| `mention_bg` | `#2e2b31` | a message that mentions you |
+| `unread` | `#f3f8f5` | unread names and dots |
 
-Role colours from Discord override `text_strong` on author names only, and are
-dimmed 20% so they never glare on a dark background. If a role colour is too
-close to the background it falls back to `text_strong`.
+A role colour too close to the tone behind it is moved towards `text_strong` until it
+reaches a contrast of 4.5, and one that already reads is left as it was chosen. A test
+holds the text tokens to a readable contrast on the planes they are drawn on.
 
 ### text
 
-Terminals have no fonts, so emphasis is modifiers: `bold` for author names,
-channel names with unreads, and the focused item; `dim` for timestamps, edited
-markers, system text and disabled items; `italic` for the composer placeholder
-and typing indicators; `underline` for links; `crossed_out` for deleted.
+Terminals have no fonts, so emphasis is weight and tone: `bold` for names, channels with
+unreads and the selected row; `muted` and `faint` for what is secondary; `italic` for the
+composer placeholder; `underline` for links; `crossed_out` for struck text. The terminal's
+own `dim` is never used, because how far it dims is the terminal's choice and on a dark
+theme it is often past reading.
 
 ### spacing
 
-One unit is one cell. Gaps are 1 cell, never 2. Panes are separated by a 1 cell
-border or a 1 cell gap with `surface` behind it, never both. Lists have 1 cell
-of horizontal padding inside the pane.
+One unit is one cell. Panes touch, and the change of tone is the edge. A slab - the
+composer, a popup, a forum tile - ends in half a cell at the top and bottom, which gives
+it padding without spending a whole row. Messages are never wider than 92 cells, however
+wide the terminal is.
 
 ### glyphs
 
-Two icon sets, chosen by config: `nerd` (default, needs a patched font) and
-`unicode` (works anywhere). Every glyph in the interface comes from the set:
+Two icon sets: `nerd` (the default) and `unicode` (plain ascii). Neither has a glyph
+that is two cells wide, because terminals disagree about how wide those are. Every glyph in the interface comes from the set:
 channel types, unread dots, status dots, reply arrows, thread markers, voice
 speakers, lock, pin, bot tag, selection marker. A set is a struct of `&str`
 fields; adding a set is adding one struct.
@@ -148,19 +160,19 @@ fields; adding a set is adding one struct.
 
 | component | notes |
 | --- | --- |
-| guild rail item | 1 cell glyph or 2..20 cell name, unread dot, mention badge, selected state |
+| guild rail item | two letters or the whole name, mention badge, bright when unread, selected state |
 | channel row | type glyph, name, the thread glyph when a thread under it is unread and the count beside it (`<glyph>3`) when more than one is, unread dot or mention count, thread indent, voice user rows beneath. a category row carries the same marker when a thread under any of its channels is unread, counting them all, so a fold never hides one and never rounds two waiting threads down to one |
 | channel header | name, topic on the right when it fits, and the channel's thread count at the right edge with one cell of air before the pane's edge (`<thread glyph> 3 threads, 2 unread`). the count is left off when the channel holds none, so a quiet channel's header says nothing rather than saying zero, and it is left off while a thread is open, because there it would be a count of the channel underneath. the topic gives way to the count rather than the other way round, so a long topic cannot push it off the line. a click on the count opens the thread list already narrowed to that channel, which is the question the number raises, and the click stops there rather than also landing on the conversation underneath. connection pill. while a thread is open the name is the thread's own with the thread glyph, followed by `in #<parent>` in `faint`, so the reader is told which channel the messages belong under; the line above the composer then reads `<thread> in #<parent> - esc leaves`, and the placeholder reads `message <thread glyph> <thread>, i to type` rather than naming the channel underneath |
-| message row | avatar block (2 cells wide, 2 rows tall, initials when no image), author, timestamp, body, attachments, embeds, reactions, reply preview, edited marker |
+| message row | the spine in the author's colour, author, body, attachments, embeds, reactions, reply preview, and the clock at the right end of the first line with `edited` or `sending` before it. the picked message names its keys there too |
 | message group | consecutive messages from one author inside 5 minutes share one header |
 | composer | multi-line, mention autocomplete above it, attachment tray, char counter when over 1800 |
 | member row | status dot, name in role colour, bot tag, group headers by role |
-| popup frame | 1 cell border, title left, hint right, dimmed backdrop, centred |
+| popup frame | a lighter slab with the title at the top and the keys at the bottom right. the screen behind it is dimmed, all but the message it is about |
 | list row | selection marker, primary text, right-aligned meta, selected and hover states |
-| toast | bottom right, 3s, one line, error toasts stay until dismissed |
+| notice | a card at the top right of the conversation, gone after a few seconds or on the next key that does something |
 | status line | connection state, latency while the connection is ready (the number is a measurement of a socket that is not there once it drops, so it is left off rather than sitting beside `reconnecting for 42s`), rate limit state, unread total, mode hint, and in a call where the join has got to (`asking to join`, `opening the socket`, `handshaking`, then the count of people in it) beside whether the microphone is open. a build without the audio feature keeps the call up and sends nothing, so the microphone slot says `no sound in this build` instead of claiming a microphone it cannot use: a silent call that looks fine is the one thing this line must never do |
 | slow mode | a channel with a slow mode says so in the line above the box (`slow mode: one message every 30s`, then `slow mode: 12s left before the next message` once a message has gone out). enter inside the wait refuses the send, keeps the words, and says how long is left. an edit is not held by it. a wait that came from discord's own rate limit counts the same way and is named for what it is (`discord is holding this channel for 5s`, and `discord is holding #general for 5s` on the notice line), because a channel with no slow mode of its own saying "slow mode" is a sentence about the wrong thing |
-| composer limit | past 1800 characters the composer's top border carries the count and what it means: `1850/2000, 150 left` in `warn` until the limit, then `2007/2000, 7 over` in `danger`. a box too narrow for the sentence falls back to the bare count rather than cutting it in half. past the limit the line above the box says `7 over - enter will not send it`, ahead of every other banner, because that is the one thing that stops the next enter. enter over the limit refuses the send, keeps the words in the box, and the notice says how many characters it is and what to do about it |
+| composer limit | past 1800 characters the row above the box carries the count and what it means: `1850/2000, 150 left` in `warn` until the limit, then `2007/2000, 7 over` in `danger`. a box too narrow for the sentence falls back to the bare count rather than cutting it in half. past the limit the line above the box says `7 over - enter will not send it`, ahead of every other banner, because that is the one thing that stops the next enter. enter over the limit refuses the send, keeps the words in the box, and the notice says how many characters it is and what to do about it |
 | terminal window title | `janem - #channel`, with ` (n)` when n channels are waiting, rewritten only when it changes, and cleared when janem exits. it is the one part of the interface visible while you are looking at another window |
 
 ## screens and overlays
@@ -169,32 +181,15 @@ fields; adding a set is adding one struct.
 
 ### login
 
-One card, centred, 44x12, on the plain background. No menu, no fields, no token
-box. It says what janem is, and it has one thing to press.
-
-```
-+------------------------------------------+
-|                                          |
-|  janem                                   |
-|  a discord client that lives in your     |
-|  terminal                                |
-|                                          |
-|  enter  sign in with discord             |
-|                                          |
-|  a small window opens on discord's own   |
-|  login page. sign in there, it closes    |
-|  itself when it is done.                 |
-|                                          |
-|  q  quit                                 |
-+------------------------------------------+
-```
+The name in large letters, and under it one thing to press. No card, no menu, no fields,
+no token box. The dot of the j hops while janem is waiting for something.
 
 States, all of them drawn:
 
 | state | what it shows |
 | --- | --- |
-| `idle` | the card above, `enter` highlighted |
-| `opening` | "opening the sign-in window", the card stays, `enter` disabled |
+| `idle` | what janem is, and `enter` to sign in |
+| `opening` | "opening the sign-in window", `enter` does nothing |
 | `waiting` | "waiting for you to finish signing in", with the window's title repeated so it is obvious which window |
 | `capturing` | "saving your session", a single line, no spinner longer than a second |
 | `failed` | the reason in `danger` in words ("discord said the password was wrong", "the window was closed before sign in finished"), and `enter` to try again |
@@ -227,11 +222,29 @@ history.
 | image viewer | `o` on an attachment | fits the pane, half-block or graphics protocol |
 | confirm | any destructive action | yes/no, destructive action highlighted `danger` |
 
-Each overlay is a centred box over the conversation: 60% width for lists, 56 or
-44 cells for the narrow ones, and a height that is its rows plus its borders and
-its filter line, capped at 60% of the screen so a long list scrolls instead of
-filling the frame. A two row list is a four row box, never a tall frame with the
-rows at the top. `esc` closes the topmost overlay and nothing else.
+Where a popup opens says what it is about. A menu about a message opens against that
+message, above or below it, and stays over the conversation. The profile card opens beside
+the row in the member list. A list with a line to type in hangs from near the top, so the
+line does not move while the list under it gets shorter. A popup is as tall as its rows
+and scrolls when they do not fit. `esc` closes the topmost one and nothing else.
+
+## motion
+
+Things move to say where they came from or where they went, and never make anybody wait:
+a key acts at once, whatever is still moving.
+
+- the cursor's row lights at once, the one it left cools over 220ms, and the marker
+  slides between them in eighths of a cell
+- the conversation scrolls to where it is going rather than jumping, and is remembered
+  against a message, so older history loading above does not move what is being read
+- a popup unrolls from the edge nearest what it is about, the rail and the member list
+  slide open, and a channel comes up from half its brightness
+- the typing dots, a picture on its way and the sign-in dot are the only things that loop
+
+`motion` in settings turns all of it off, and is kept in the config as `motion` in the ui
+table. The clock is `motion.rs`. It stands still in tests and in `--dump-frame`, which
+always show the finished screen. To look at a movement, or at a state that is hard to
+reach, step it by hand: `cargo run --example film -- popup 100x30 40 6`.
 
 ## states
 
@@ -378,7 +391,7 @@ and `ctrl+shift+c` copies, so nothing is lost.
 ## overlays, as built
 
 Every overlay is the same widget: a title, an optional filter line, rows, and a hint
-on the right of the bottom border. `enter` picks, `esc` closes exactly one, `j`/`k`
+at the bottom right. `enter` picks, `esc` closes exactly one, `j`/`k`
 or the arrows move, typing filters. They are drawn over the conversation, never
 instead of it, and they never reflow the frame behind them. A row that carries a
 machine value to act on, a message id to jump to, a url to send, a glyph to react
@@ -413,7 +426,7 @@ the same way the line for what arrived since the last visit is drawn.
 | search | `/` | the box is titled `search in #<channel>`; each row is the author, a colon and as much of the message as fits the box, cut with three dots | jumps to it: a hit on screen lands at once, and a hit further back fetches the page around it and lands when it arrives, saying so in the status line while it waits |
 | pins | `P` | the channel's pinned messages, newest first, each row the author, a colon and as much of the message as fits, cut with three dots; the title names the channel the pins came from. the list is rebuilt when the snapshot is, so a pin or an unpin while it is open shows up in it |
 | gifs | `g` | tenor results, title, size and url; opens on trending | `enter` on a new search searches, `enter` on the search that is showing sends the gif under the cursor |
-| settings | `,` or `ctrl+n` | version, account (press enter to switch or add), connection, latency, counts, image protocol, status, messages kept per channel, config and cache paths, the keymap path and any problem in it | `status` and `messages kept per channel` open a list of values, `custom status` opens a line to type, and all three write the config file when picked; `reload keys` rereads the keymap file; the rest are facts about the running client |
+| settings | `,` or `ctrl+n` | version, account (press enter to switch or add), connection, latency, counts, image protocol, status, motion, messages kept per channel, config and cache paths, the keymap path and any problem in it | `status` and `messages kept per channel` open a list of values, `custom status` opens a line to type, and all three write the config file when picked; `reload keys` rereads the keymap file; the rest are facts about the running client |
 | pick one | from a settings row | the values that setting takes, each with a sentence saying what it means | applies it, saves it, and says in the status line whether it was saved |
 | leader | `space` outside the composer | every chord the leader answers to, the chord in the first column and what it runs beside it, with the action's own key in brackets when it is a different key | a one-letter chord runs that action and closes the window; a longer chord keeps the window open and narrows it to the chords the letters so far could still become, and runs on its last letter; `enter` runs the row under the cursor; `esc` closes it; letters that start no chord say `no leader chord starts with <letters>` and close |
 | accounts | `account` in settings | every account janem holds a session for, the one in use marked `in use`, and a last row `add an account` | picking another closes the current connection, opens that account, and says `signed in as <name>` in the status line; picking the one in use says so and stays put; the last row runs the same window capture as a first sign in |
@@ -434,9 +447,10 @@ the same way the line for what arrived since the last visit is drawn.
   own text rather than letting the paragraph do it, because it has to know which row the
   cursor landed on: prose breaks between words, a word too long for a row is broken, and
   every space that was typed is drawn
-- a banner line above the box when the composer is doing more than sending: editing
+- a line at the top of the box when the composer is doing more than sending: editing
   a message, replying to one, or holding a picked file, each with what `enter` and
-  `esc` will do: `editing this message - enter saves, esc cancels`, `replying to
+  `esc` will do: `editing this message - enter saves, esc cancels` (just `editing - ...` when that
+  does not fit), `replying to
   <name> - enter sends, esc cancels`, `into <thread> - enter sends here, esc
   leaves`, and for a held file `<name> <size> - enter sends, esc drops`, with the
   placeholder under it reading `a line to go with the file, or enter to send it
@@ -446,10 +460,8 @@ the same way the line for what arrived since the last visit is drawn.
   so the part that varies gives way and never the keys: a long file name is cut
   short but for its extension (`a-really-long-file-….png`), and a banner still too
   long for the box ends in an ellipsis rather than through a word
-- the message being edited keeps a bar down the left of every line of it, in the
-  accent colour, so the history says which one the box is changing rather than only
-  the banner saying that something is. the bar takes the column the avatar sits in,
-  so nothing moves when the edit starts or ends, and it goes when the edit does
+- the message being edited or replied to stays lit in the history while the box is open,
+  and one being edited says `editing` beside its clock
 - `enter` sends, `ctrl+j` or `alt+enter` writes a newline, `esc` leaves and drops
   any reply or edit it was holding
 - `@` completes members, `#` completes channels, `:` completes emoji by shortcode
@@ -482,7 +494,7 @@ the same way the line for what arrived since the last visit is drawn.
   3s`) because the status line is one line. a refusal that arrives after the
   channel changed drops them instead, with `files dropped, the channel changed`,
   since a file put under the wrong channel's box is worse than one to pick again
-- the suggestion box is drawn above the composer, opaque, with its own border and
+- the suggestion box is drawn above the composer, darker than the conversation it covers, with
   a title showing what has been typed after the trigger
 
 ## how a message body is drawn
@@ -497,18 +509,18 @@ of the runs and drawn underlined in the link colour, with trailing punctuation l
 outside the link.
 
 A forum or media channel with nothing open draws its posts as tiles in the main pane:
-a rounded box per post, the title wrapped inside it, the tags dim on the last row, and
-the selected one in the focus colour. Tiles are 26 cells wide and 8 tall with a one cell
-gap, so a 100 cell pane holds three across and a narrow one stacks them. The sidebar
+a slab per post, the title wrapped inside it, the tags on the last row, and the selected
+one lit. Tiles are at least 26 cells wide and share the row evenly, up to four across, 8
+rows tall or 11 once they are 34 wide. The sidebar
 still lists the posts one per line and the keys still walk that list, so the grid cannot
 get out of step with what enter will open.
 
-The eight rows are a title (two at most), then the picture the post's first message
+The rows are a title (two at most), then the picture the post's first message
 carries, drawn from the same image cache a message's picture uses. The picture is asked
 for one post at a time and only for the post under the cursor: the starter message is
 fetched from the beginning of the thread, then its attachment. Until it lands the tile
 says "loading the picture"; if it cannot be drawn it says "[picture]"; a post with no
-picture is just its title and tags.
+picture shows the first of what it said.
 
 A message's pictures draw under it as half blocks. One picture takes the pane's width,
 up to 48 cells; two to four share it in a row with a one cell gap, so a post of four

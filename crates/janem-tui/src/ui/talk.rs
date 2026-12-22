@@ -321,10 +321,12 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect) {
     }
 
     if counted {
-        let said = format!(
-            "{below} more below - {} goes to the newest",
-            app.keymap.keys_label(Binding::Newest)
-        );
+        let key = app.keymap.keys_label(Binding::Newest);
+        let mut said = format!("{below} more below - {key} goes to the newest");
+        if cell_width(&said) + 4 > inner.width as usize {
+            // the count and the key are what the line is for
+            said = format!("{below} more below - {key}");
+        }
         let y = inner.bottom() - 1;
         let line = Rect { y, height: 1, ..inner };
         paint::fill(buf, line, theme.color(Token::Surface));

@@ -238,7 +238,12 @@ pub(super) fn composer(buf: &mut Buffer, app: &App, area: Rect) {
         } else if app.editing {
             format!("message {place}{name}")
         } else {
-            format!("message {place}{name}, {key} to type")
+            let whole = format!("message {place}{name}, {key} to type");
+            if cell_width(&whole) > input.width as usize {
+                format!("{key} to type in {place}{name}")
+            } else {
+                whole
+            }
         };
         let from = if app.editing {
             buf[(input.x, input.y)].set_bg(theme.color(Token::Accent));

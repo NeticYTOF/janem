@@ -235,12 +235,14 @@ pub fn snapshot(
                 .map(|(channel, people)| {
                     let people = people
                         .into_iter()
-                        .map(|(user, muted, deaf)| crate::app::VoiceElsewhere {
+                        .map(|person| crate::app::VoiceElsewhere {
                             name: cache
-                                .member_name(guild_id, user)
-                                .unwrap_or_else(|| user.to_string()),
-                            muted,
-                            deaf,
+                                .member_name(guild_id, person.user)
+                                .unwrap_or_else(|| person.user.to_string()),
+                            muted: person.muted,
+                            deaf: person.deaf,
+                            stream: person.stream,
+                            video: person.video,
                         })
                         .collect();
                     (channel.to_string(), people)

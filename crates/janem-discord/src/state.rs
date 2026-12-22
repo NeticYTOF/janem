@@ -62,6 +62,28 @@ pub struct VoiceWhere {
     pub self_mute: bool,
     /// deafened on their end
     pub self_deaf: bool,
+    /// sharing their screen
+    pub self_stream: bool,
+    /// with their camera on
+    pub self_video: bool,
+}
+
+/// one person sitting in a voice channel, as the server last said
+///
+/// a stream or a camera is only known from here: discord says so on the voice state, so
+/// a card about who is sharing what has nowhere else to read it from
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceInRoom {
+    /// who it is
+    pub user: UserId,
+    /// muted on their end
+    pub muted: bool,
+    /// deafened on their end
+    pub deaf: bool,
+    /// sharing their screen
+    pub stream: bool,
+    /// with their camera on
+    pub video: bool,
 }
 
 /// everything the backend remembers about discord
@@ -165,17 +187,20 @@ impl Cache {
     ///
     /// the interface draws these under every voice channel, not only the one it is in,
     /// because a server of four voice channels otherwise says nothing about three of them
-    pub fn voice_rooms(&self, guild: GuildId) -> Vec<(ChannelId, Vec<(UserId, bool, bool)>)> {
-        let mut rooms: std::collections::BTreeMap<ChannelId, Vec<(UserId, bool, bool)>> =
+    pub fn voice_rooms(&self, guild: GuildId) -> Vec<(ChannelId, Vec<VoiceInRoom>)> {
+        let mut rooms: std::collections::BTreeMap<ChannelId, Vec<VoiceInRoom>> =
             std::collections::BTreeMap::new();
         for ((at, user), where_) in &self.voice {
             if *at != guild {
                 continue;
             }
-            rooms
-                .entry(where_.channel)
-                .or_default()
-                .push((*user, where_.self_mute, where_.self_deaf));
+            rooms.entry(where_.channel).or_default().push(VoiceInRoom {
+                user: *user,
+                muted: where_.self_mute,
+                deaf: where_.self_deaf,
+                stream: where_.self_stream,
+                video: where_.self_video,
+            });
         }
         rooms.into_iter().collect()
     }
@@ -384,6 +409,8 @@ impl Cache {
                             channel,
                             self_mute: state.self_mute,
                             self_deaf: state.self_deaf,
+                            self_stream: state.self_stream,
+                            self_video: state.self_video,
                         },
                     );
                 }
@@ -545,6 +572,11 @@ impl Cache {
                         channel: ChannelId::parse(channel)?,
                         self_mute: body.get("self_mute").and_then(Value::as_bool).unwrap_or(false),
                         self_deaf: body.get("self_deaf").and_then(Value::as_bool).unwrap_or(false),
+                        self_stream: body
+                            .get("self_stream")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
+                        self_video: body.get("self_video").and_then(Value::as_bool).unwrap_or(false),
                     },
                 );
             }
@@ -848,6 +880,26 @@ mod tests {
     }
 
     #[test]
+    fn a_stream_or_a_camera_is_kept_with_the_person_sharing_it() {
+        let mut cache = Cache::default();
+        cache
+            .apply(
+                "VOICE_STATE_UPDATE",
+                &json!({
+                    "guild_id": "1", "user_id": "2", "channel_id": "500",
+                    "self_mute": false, "self_deaf": false,
+                    "self_stream": true, "self_video": false
+                }),
+            )
+            .expect("the voice state is kept");
+        let rooms = cache.voice_rooms(GuildId(1));
+        let person = &rooms[0].1[0];
+        assert!(person.stream, "the stream is kept with the person sharing it");
+        assert!(!person.video);
+        assert!(!person.muted);
+    }
+
+    #[test]
     fn voice_states_are_kept_channel_by_channel_and_let_go_when_people_leave() {
         let mut cache = Cache::new();
         cache
@@ -872,7 +924,7 @@ mod tests {
         assert_eq!(rooms.len(), 2, "{rooms:?}");
         assert_eq!(rooms[0].0, ChannelId(500));
         assert_eq!(rooms[0].1.len(), 2, "{:?}", rooms[0].1);
-        assert!(rooms[0].1.iter().any(|(user, muted, _)| *user == UserId(1) && *muted));
+        assert!(rooms[0].1.iter().any(|person| person.user == UserId(1) && person.muted));
         assert_eq!(rooms[1].0, ChannelId(501));
 
         // somebody moves from one channel to the other

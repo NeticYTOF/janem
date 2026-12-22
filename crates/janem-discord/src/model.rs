@@ -784,6 +784,12 @@ pub struct GuildVoiceState {
     /// deafened on their end
     #[serde(default)]
     pub self_deaf: bool,
+    /// sharing their screen
+    #[serde(default)]
+    pub self_stream: bool,
+    /// with their camera on
+    #[serde(default)]
+    pub self_video: bool,
 }
 
 /// the account janem is signed in as

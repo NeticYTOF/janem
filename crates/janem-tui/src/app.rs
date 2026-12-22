@@ -99,12 +99,26 @@ pub struct VoiceRow {
     pub gain: u8,
     /// talking right now, from the sound that is arriving
     pub speaking: bool,
+    /// sharing their screen
+    pub stream: bool,
+    /// with their camera on
+    pub video: bool,
 }
 
 impl VoiceRow {
     /// a row from the server's word, with nothing changed locally yet
     pub fn new(user_id: String, name: String, muted: bool, deaf: bool) -> Self {
-        Self { user_id, name, muted, deaf, local_muted: false, gain: 100, speaking: false }
+        Self {
+            user_id,
+            name,
+            muted,
+            deaf,
+            local_muted: false,
+            gain: 100,
+            speaking: false,
+            stream: false,
+            video: false,
+        }
     }
 }
 
@@ -211,6 +225,10 @@ pub struct VoiceElsewhere {
     pub muted: bool,
     /// deafened on their end
     pub deaf: bool,
+    /// sharing their screen
+    pub stream: bool,
+    /// with their camera on
+    pub video: bool,
 }
 
 /// one message row, already formatted for the width it will be drawn at
@@ -3949,8 +3967,8 @@ pub fn mock_snapshot() -> Snapshot {
         voice_rooms: vec![(
             "c6".into(),
             vec![
-                VoiceElsewhere { name: "orry".into(), muted: false, deaf: false },
-                VoiceElsewhere { name: "someone".into(), muted: true, deaf: false },
+                VoiceElsewhere { name: "orry".into(), muted: false, deaf: false, stream: true, video: false },
+                VoiceElsewhere { name: "someone".into(), muted: true, deaf: false, stream: false, video: false },
             ],
         )],
         posts: vec![

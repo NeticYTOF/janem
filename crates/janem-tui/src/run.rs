@@ -2073,6 +2073,19 @@ fn gif_enter(app: &mut App, picked: Option<&crate::app::OverlayItem>, typed: &st
 
 /// take the typed custom status and put it to work
 fn pick_prompt(app: &mut App, text: &str) -> Action {
+    // a prompt opened to rename a thread answers that, not the custom status
+    if let Some(thread) = app.renaming_thread.take() {
+        let name = text.trim();
+        if name.is_empty() {
+            app.notice = Some("a thread keeps the name it had, that was empty".to_owned());
+            return Action::None;
+        }
+        return Action::EditThread {
+            channel: thread,
+            name: Some(name.chars().take(100).collect()),
+            archived: None,
+        };
+    }
     match app.apply_activity(text) {
         Some(status) => Action::SetPresence { status, activity: app.settings.activity.clone() },
         None => Action::None,
@@ -2859,6 +2872,22 @@ fn pick_thread_edit(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> 
         return Action::None;
     };
     match picked.map(|item| item.label.as_str()) {
+        Some("rename") => {
+            // the prompt starts on the name the thread already carries, so a rename is a
+            // small change to it rather than the whole name typed again
+            let mut overlay = crate::app::Overlay::of(OverlayKind::Prompt, Vec::new());
+            overlay.title = Some("the thread's name".to_owned());
+            overlay.query = app
+                .snapshot
+                .threads
+                .iter()
+                .find(|row| row.id == thread.0)
+                .map(|row| row.name.clone())
+                .unwrap_or_default();
+            app.renaming_thread = Some(thread.0);
+            app.overlay = Some(overlay);
+            Action::None
+        }
         Some("archive") => Action::EditThread {
             channel: thread.0,
             name: None,
@@ -5234,6 +5263,90 @@ mod tests {
             app.notice
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_thread_menu_renames_the_thread_that_is_open() {
+        let mut app = main_app();
+        app.thread_open = Some(("c6".to_owned(), "c1".to_owned()));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('E'))), Action::None);
+        let overlay = app.overlay.as_ref().expect("the thread menu is open");
+        assert_eq!(overlay.kind, OverlayKind::ThreadEdit);
+
+        // rename asks for a name, starting from the one the thread already carries
+        let rename = overlay
+            .items
+            .iter()
+            .position(|row| row.label == "rename")
+            .expect("the menu offers rename");
+        app.overlay.as_mut().unwrap().selected = rename;
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        let prompt = app.overlay.as_ref().expect("the prompt is open");
+        assert_eq!(prompt.kind, OverlayKind::Prompt);
+        assert_eq!(app.renaming_thread.as_deref(), Some("c6"));
+
+        // what is typed becomes the name, sent at the thread that was open
+        app.overlay.as_mut().unwrap().query = "the homelab box, renamed".to_owned();
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::EditThread {
+                channel: "c6".to_owned(),
+                name: Some("the homelab box, renamed".to_owned()),
+                archived: None,
+            }
+        );
+    }
+
+    #[test]
+    fn a_prompt_closed_without_an_answer_does_not_rename_a_thread_later() {
+        let mut app = main_app();
+        app.thread_open = Some(("c6".to_owned(), "c1".to_owned()));
+        let _ = handle_key(&mut app, key(KeyCode::Char('E')));
+        let rename = app
+            .overlay
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .position(|row| row.label == "rename")
+            .unwrap();
+        app.overlay.as_mut().unwrap().selected = rename;
+        let _ = handle_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(app.renaming_thread.as_deref(), Some("c6"));
+
+        // esc closes the prompt with no name given
+        let _ = handle_key(&mut app, key(KeyCode::Esc));
+        assert!(app.overlay.is_none());
+
+        // so the next prompt is the status prompt it says it is
+        app.open_overlay(OverlayKind::Prompt);
+        app.overlay.as_mut().unwrap().query = "building".to_owned();
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Action::SetPresence { activity, .. } => {
+                assert_eq!(activity.as_deref(), Some("building"))
+            }
+            other => panic!("a plain prompt sets the status, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn archiving_from_the_thread_menu_says_which_thread() {
+        let mut app = main_app();
+        app.thread_open = Some(("c6".to_owned(), "c1".to_owned()));
+        let _ = handle_key(&mut app, key(KeyCode::Char('E')));
+        let archive = app
+            .overlay
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .position(|row| row.label == "archive")
+            .unwrap();
+        app.overlay.as_mut().unwrap().selected = archive;
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::EditThread { channel: "c6".to_owned(), name: None, archived: Some(true) }
+        );
     }
 
     #[test]

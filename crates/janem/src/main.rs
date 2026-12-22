@@ -153,6 +153,18 @@ fn main() -> anyhow::Result<()> {
             // the one a person actually sees
             if kind == "prompt" {
                 app.edit_activity();
+            } else if kind == "thread-rename" {
+                // the prompt a rename puts on screen, so the frame shows that box and not
+                // only the menu that opens it
+                let thread = app.snapshot.threads.first().cloned();
+                app.thread_open = thread.as_ref().map(|row| (row.id.clone(), row.parent_id.clone()));
+                app.open_overlay(janem_tui::OverlayKind::Prompt);
+                if let Some(overlay) = app.overlay.as_mut() {
+                    overlay.title = Some("the thread's name".to_owned());
+                    overlay.query = thread.as_ref().map(|row| row.name.clone()).unwrap_or_default();
+                }
+                // after the open, because opening a box clears whatever it was opened for
+                app.renaming_thread = thread.map(|row| row.id);
             } else {
                 app.open_overlay(overlay_kind(kind));
             }

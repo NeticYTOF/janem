@@ -1483,6 +1483,9 @@ pub struct App {
     pub requested_media: std::collections::HashSet<String>,
     /// a thread being read inside the channel, as (id, name)
     pub thread_open: Option<(String, String)>,
+    /// the thread whose name is being typed, when the prompt is a rename: a prompt that
+    /// forgot why it was opened would rename the wrong thing
+    pub renaming_thread: Option<String>,
     /// has the direct message list been asked for yet
     pub dm_requested: bool,
     /// the servers whose threads have been asked for, so a channel row can say when a
@@ -1691,6 +1694,7 @@ impl App {
             media: std::cell::RefCell::new(crate::media::ImageCache::new()),
             requested_media: std::collections::HashSet::new(),
             thread_open: None,
+            renaming_thread: None,
             dm_requested: false,
         threads_asked: std::collections::HashSet::new(),
             autocomplete: None,
@@ -2619,6 +2623,10 @@ impl App {
 
     /// open one of the overlays with the rows that fit the current state
     pub fn open_overlay(&mut self, kind: OverlayKind) {
+        // whatever a box was opened for, it was not a rename: the thread menu sets that
+        // again after it builds its prompt, and a prompt closed without an answer leaves
+        // nothing behind for the next one to act on
+        self.renaming_thread = None;
         self.overlay = Some(match kind {
             OverlayKind::Links => {
                 // the rows are the links on the message under the cursor, in the order
@@ -2653,11 +2661,18 @@ impl App {
             }
             OverlayKind::ThreadEdit => Overlay::of(
                 kind,
-                vec![OverlayItem {
-                    label: "archive".to_owned(),
-                    key: None,
-                    description: Some("it leaves the active list, nothing is deleted".to_owned()),
-                }],
+                vec![
+                    OverlayItem {
+                        label: "rename".to_owned(),
+                        key: None,
+                        description: Some("give the thread a different name".to_owned()),
+                    },
+                    OverlayItem {
+                        label: "archive".to_owned(),
+                        key: None,
+                        description: Some("it leaves the active list, nothing is deleted".to_owned()),
+                    },
+                ],
             ),
             OverlayKind::Inbox => {
                 let mut overlay = overlay_for(kind, &self.snapshot, &self.keymap);

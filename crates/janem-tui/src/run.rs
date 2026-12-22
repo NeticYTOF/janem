@@ -6291,6 +6291,22 @@ mod tests {
     }
 
     #[test]
+    fn a_message_typed_in_a_thread_answers_in_the_thread() {
+        let mut app = main_app();
+        let channel = app.snapshot.channels[0].id.clone();
+        assert_eq!(app.composer_channel(), Some(channel.clone()));
+        // a thread open over that channel is where the composer is talking
+        app.thread_open = Some(("900000000000000001".into(), "the fan".into()));
+        assert_eq!(
+            app.composer_channel().as_deref(),
+            Some("900000000000000001")
+        );
+        // and closing it puts the composer back in the channel
+        app.thread_open = None;
+        assert_eq!(app.composer_channel(), Some(channel));
+    }
+
+    #[test]
     fn esc_leaves_a_thread_before_it_does_anything_else() {
         let mut app = main_app();
         app.thread_open = Some(("900000000000000001".into(), "thread".into()));

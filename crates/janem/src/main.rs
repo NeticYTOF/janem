@@ -330,8 +330,8 @@ fn run_tui(
                     return Some("not connected yet".to_owned());
                 };
                 let channel = app
-                    .selected_channel()
-                    .and_then(|row| row.id.parse::<u64>().ok())
+                    .composer_channel()
+                    .and_then(|id| id.parse::<u64>().ok())
                     .map(janem_discord::ChannelId);
                 match channel {
                     Some(channel_id) => {
@@ -642,8 +642,8 @@ fn run_tui(
                     return Some("not connected yet".to_owned());
                 };
                 let channel = app
-                    .selected_channel()
-                    .and_then(|row| row.id.parse::<u64>().ok())
+                    .composer_channel()
+                    .and_then(|id| id.parse::<u64>().ok())
                     .map(janem_discord::ChannelId);
                 let Some(channel_id) = channel else {
                     return Some("pick a channel first".to_owned());
@@ -772,7 +772,7 @@ fn run_tui(
                 else {
                     return Some("not connected yet, so the vote was not sent".to_owned());
                 };
-                let Some(channel) = app.selected_channel().map(|row| row.id.clone()) else {
+                let Some(channel) = app.composer_channel() else {
                     return Some("the vote needs a channel".to_owned());
                 };
                 let (Ok(channel_id), Ok(message_id)) = (channel.parse::<u64>(), message.parse::<u64>())
@@ -910,7 +910,7 @@ fn run_tui(
                 else {
                     return Some("not connected yet, so the command did not run".to_owned());
                 };
-                let Some(channel) = app.selected_channel().map(|row| row.id.clone()) else {
+                let Some(channel) = app.composer_channel() else {
                     return Some("no channel is selected".to_owned());
                 };
                 let Ok(channel_id) = channel.parse::<u64>() else {

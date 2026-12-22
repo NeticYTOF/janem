@@ -63,7 +63,7 @@ that is his call, but the file says so instead of implying it away.
 | message search in a channel | done (/ opens the box, two letters search the cache and the store, enter jumps; discord's own search endpoint is not used) (account route) |
 | pinned messages | done (shift+p lists them and jumps to one, and the message menu's `pin` row pins or unpins depending on whether the message is already in the list; the list is asked for again after a change. not pinned in a real channel yet) (account route) |
 | threads, readable | done (t opens the thread under the message, its messages load like any channel's, and esc goes back) (account route) |
-| threads, create and reply | partial (shift+m starts one named after the message and opens it; replying inside is the same send path, not live tested) (account route) |
+| threads, create and reply | partial (shift+m starts one named after the message and opens it; a message typed while a thread is open answers in the thread rather than in the channel underneath it, and so do a picked file, a poll vote and a slash command, all of them through one `composer_channel` that prefers the thread. the line above the composer says which thread that is and that esc leaves it. the send itself has not been run against discord) (account route) |
 | mention autocomplete | done (type @, arrows pick, tab or enter takes the name) (account route) |
 | channel and emoji autocomplete in the composer | done (@ members, # channels, :emoji from both the unicode table and the server's own emoji) (account route) |
 | emoji picker | done (48 shortcodes with meanings, the same table the composer completes from) (account route) |

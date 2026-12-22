@@ -916,9 +916,14 @@ fn composer_banner(app: &App) -> Option<String> {
         };
         return Some(format!("posting in {name} - {tagged}"));
     }
-    app.reply_to
+    if let Some((_, author)) = &app.reply_to {
+        return Some(format!("replying to {author} - enter sends, esc cancels"));
+    }
+    // a thread is a channel of its own with the parent's messages out of sight, so the
+    // line says which one a message would answer in
+    app.thread_open
         .as_ref()
-        .map(|(_, author)| format!("replying to {author} - enter sends, esc cancels"))
+        .map(|(_, name)| format!("into {name} - enter sends here, esc leaves the thread"))
 }
 
 fn draw_messages(frame: &mut Frame, app: &App, area: Rect) {
@@ -2946,6 +2951,22 @@ mod tests {
         // a subcommand with nothing inside it has nothing left to ask for
         app.composer = "/thread list ".into();
         assert_eq!(command_hint(&app), None);
+    }
+
+    #[test]
+    fn the_composer_says_which_thread_it_answers_in() {
+        let mut app = main_app();
+        app.thread_open = Some(("900000000000000001".into(), "the fan".into()));
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(
+            frame.contains("into the fan - enter sends here, esc leaves the thread"),
+            "{frame}"
+        );
+        // a reply inside the thread still says what it is answering, and the thread line
+        // is what is left when nothing else is happening
+        app.reply_to = Some(("42".into(), "agneya".into()));
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("replying to agneya"), "{frame}");
     }
 
     #[test]

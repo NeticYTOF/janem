@@ -2450,6 +2450,19 @@ impl App {
         }
     }
 
+    /// the channel the composer is talking to
+    ///
+    /// a thread is what is on screen when one is open, so a message typed there answers
+    /// in the thread rather than in the channel underneath it, and the same goes for a
+    /// file, a poll vote and a slash command. everything else goes to the channel the
+    /// cursor is on
+    pub fn composer_channel(&self) -> Option<String> {
+        if let Some((id, _)) = &self.thread_open {
+            return Some(id.clone());
+        }
+        self.selected_channel().map(|row| row.id.clone())
+    }
+
     /// land on the message an inbox row pointed at, once the channel it is in is open
     ///
     /// the page for a channel arrives after the switch, so a jump is kept until then

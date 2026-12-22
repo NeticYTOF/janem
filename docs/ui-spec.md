@@ -306,6 +306,12 @@ immediately, because that is what clicking a post does in discord's own client, 
 `esc` goes back to the channel list. A post is a thread, and a thread id is a channel
 id, so the conversation, the composer and the history all work on it unchanged.
 
+A thread is opened with `t` on the message that started it and left with `esc`. While one
+is open the composer is talking to the thread, not to the channel under it: a message, a
+picked file, a poll vote and a slash command all go there, through the one answer to
+"where does this send", and the line above the box says `into <thread> - enter sends
+here, esc leaves the thread` so the answer is on screen rather than remembered.
+
 Starting a post is `M` inside the forum: the composer opens with the notice saying
 that the first line is the title and the rest is the post, since a forum post needs
 both and one box is a better trade than two. `alt+enter` makes the second line. A

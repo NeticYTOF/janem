@@ -860,6 +860,15 @@ fn command_hint(app: &App) -> Option<String> {
 
 /// what the composer is doing, when it is doing more than sending
 fn composer_banner(app: &App) -> Option<String> {
+    // a message past the limit is the one thing that stops the next enter, so it is said
+    // before anything else the box is doing, including an edit that will not save
+    let counted = app.composer.chars().count();
+    if counted > crate::app::MESSAGE_LIMIT {
+        return Some(format!(
+            "{} over - enter will not send it",
+            counted - crate::app::MESSAGE_LIMIT
+        ));
+    }
     if app.edit_target.is_some() {
         return Some("editing this message - enter saves it, esc leaves it alone".to_owned());
     }
@@ -1461,16 +1470,30 @@ fn draw_composer(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_widget(block, area);
 
     // a message has a limit and discord refuses what is over it, so the count appears
-    // on the border before the send rather than in an error after it
+    // on the border before the send rather than in an error after it, and it says what
+    // the numbers mean: how much room is left, or how far past the line the box is
     let counted = app.composer.chars().count();
     if counted > crate::app::MESSAGE_LIMIT - 200 {
-        let said = format!("{counted}/{}", crate::app::MESSAGE_LIMIT);
-        let wide = said.chars().count() as u16;
-        let style = if counted > crate::app::MESSAGE_LIMIT {
+        let over = counted.saturating_sub(crate::app::MESSAGE_LIMIT);
+        let style = if over > 0 {
             theme.bold(Token::Danger)
         } else {
             theme.dim(Token::Warn)
         };
+        // the border is only as wide as the box, so the sentence gives way to the bare
+        // count on a narrow window rather than being cut in half
+        let plain = format!("{counted}/{}", crate::app::MESSAGE_LIMIT);
+        let said = if over > 0 {
+            format!("{plain}, {over} over")
+        } else {
+            format!("{plain}, {} left", crate::app::MESSAGE_LIMIT - counted)
+        };
+        let said = if area.width > said.chars().count() as u16 + 2 {
+            said
+        } else {
+            plain
+        };
+        let wide = said.chars().count() as u16;
         if area.width > wide + 2 {
             let at = Rect {
                 x: area.x + area.width - wide - 1,
@@ -2963,6 +2986,41 @@ mod tests {
         let frame = crate::dump_frame(&app, 100, 30);
         assert!(frame.contains("replying to agneya"), "the reply banner is missing");
         assert!(frame.contains("on it"));
+    }
+
+    #[test]
+    fn the_box_counts_down_to_the_limit_and_says_how_far_over_it_is() {
+        let mut app = main_app();
+        app.focus = crate::app::Pane::Messages;
+        // far from the limit the border stays bare, because a count nobody needs is noise
+        app.composer = "a".repeat(crate::app::MESSAGE_LIMIT - 400);
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(!frame.contains("/2000"), "the count showed too early:\n{frame}");
+        // close to it the count says how much room is left
+        app.composer = "a".repeat(crate::app::MESSAGE_LIMIT - 15);
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(
+            frame.contains("1985/2000, 15 left"),
+            "the count is missing:\n{frame}"
+        );
+        // past it, how far over, and the line above the box says the send stops
+        app.composer = "a".repeat(crate::app::MESSAGE_LIMIT + 7);
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(
+            frame.contains("2007/2000, 7 over"),
+            "the overage is missing:\n{frame}"
+        );
+        assert!(
+            frame.contains("7 over - enter will not send it"),
+            "the banner does not say the send stops:\n{frame}"
+        );
+        // a narrow box still carries the count, and the short form is what it falls
+        // back to when the sentence does not fit the border
+        let frame = crate::dump_frame(&app, 60, 20);
+        assert!(
+            frame.contains("2007/2000"),
+            "the count is gone when it is narrow:\n{frame}"
+        );
     }
 
     #[test]

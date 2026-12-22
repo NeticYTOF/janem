@@ -35,7 +35,10 @@ fn typed(kind: OverlayKind) -> bool {
 
 /// whether the popup is about the message under the cursor
 fn about_a_message(kind: OverlayKind) -> bool {
-    matches!(kind, OverlayKind::Actions | OverlayKind::Reactions | OverlayKind::Confirm)
+    matches!(
+        kind,
+        OverlayKind::Actions | OverlayKind::Reactions | OverlayKind::Confirm | OverlayKind::Links
+    )
 }
 
 /// turn the lights down behind a popup, all but the message it is about
@@ -93,7 +96,8 @@ fn width(kind: OverlayKind, area: Rect) -> u16 {
         | OverlayKind::Pins
         | OverlayKind::Search
         | OverlayKind::Files
-        | OverlayKind::Inbox => (area.width * 6 / 10).clamp(66, 84),
+        | OverlayKind::Inbox
+        | OverlayKind::Links => (area.width * 6 / 10).clamp(66, 84),
         OverlayKind::Choice
         | OverlayKind::Prompt
         | OverlayKind::Accounts

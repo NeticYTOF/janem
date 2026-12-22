@@ -839,6 +839,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
 
     // an open overlay takes the keyboard first
     if let Some(kind) = app.overlay.as_ref().map(|overlay| overlay.kind) {
+        let wanted = app.keymap.lookup(&key);
         match key.code {
             // the inbox answers "what is waiting" for everywhere or for one server, and
             // tab asks the other question
@@ -846,15 +847,23 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 app.toggle_inbox_scope();
                 return Action::None;
             }
-            KeyCode::Esc => {
+            // closing and picking are in the file as well, so a list is picked and left
+            // with the keys it says rather than with keys only the code knows. a typed
+            // line keeps enter as enter, because there the line is the answer
+            _ if wanted == Some(crate::keymap::Binding::Dismiss) => {
                 app.close_overlay();
                 app.cancel_edit();
                 return Action::None;
             }
-            // the people list is the one overlay where enter adds a person instead of
+            // the people list is the one overlay where the pick adds a person instead of
             // closing, because picking several is the whole point of it
-            KeyCode::Enter if kind == OverlayKind::People => return pick_people(app),
-            KeyCode::Enter => {
+            _ if wanted == Some(crate::keymap::Binding::Open) && kind == OverlayKind::People => {
+                return pick_people(app);
+            }
+            _ if wanted == Some(crate::keymap::Binding::Open)
+                || (key.code == KeyCode::Enter
+                    && matches!(kind, OverlayKind::Prompt | OverlayKind::Gifs)) =>
+            {
                 let picked = app.overlay.as_ref().and_then(|overlay| {
                     overlay.filtered().get(overlay.selected).map(|item| (*item).clone())
                 });
@@ -6288,6 +6297,32 @@ mod tests {
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('t'))), Action::None);
         assert!(app.notice.is_some());
         assert!(app.thread_open.is_none());
+    }
+
+    #[test]
+    fn a_popup_picks_and_closes_with_the_keys_the_file_names() {
+        let mut app = main_app();
+        // the file moves picking and closing onto two keys of its own
+        app.keymap.set(
+            crate::keymap::Binding::Open,
+            vec![crate::keymap::Key::plain(KeyCode::Char('x'))],
+        );
+        app.keymap.set(
+            crate::keymap::Binding::Dismiss,
+            vec![crate::keymap::Key::plain(KeyCode::Char('z'))],
+        );
+        app.open_overlay(OverlayKind::Pins);
+        // the keys the file took away do nothing now, so nothing is picked by accident
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.overlay.is_some(), "enter still picked");
+        assert_eq!(handle_key(&mut app, key(KeyCode::Esc)), Action::None);
+        assert!(app.overlay.is_some(), "esc still closed it");
+        // and the keys it named do both
+        handle_key(&mut app, key(KeyCode::Char('x')));
+        assert!(app.overlay.is_none(), "the pick key did not pick");
+        app.open_overlay(OverlayKind::Pins);
+        handle_key(&mut app, key(KeyCode::Char('z')));
+        assert!(app.overlay.is_none(), "the close key did not close");
     }
 
     #[test]

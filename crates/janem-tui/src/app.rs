@@ -820,11 +820,17 @@ impl OverlayKind {
     }
 
     /// the hint drawn on the right of the title
-    pub const fn hint(self) -> &'static str {
+    ///
+    /// the two keys it names come from the keymap, so a file that moved picking or
+    /// closing does not leave a hint about keys that no longer do anything
+    pub fn hint(self, keymap: &crate::keymap::Keymap) -> String {
+        use crate::keymap::Binding;
+        let pick = keymap.keys_label(Binding::Open);
+        let close = keymap.keys_label(Binding::Dismiss);
         match self {
-            Self::Confirm => "enter yes   esc no",
-            Self::Prompt => "enter saves   esc cancels   an empty line clears it",
-            _ => "enter pick   esc close",
+            Self::Confirm => format!("{pick} yes   {close} no"),
+            Self::Prompt => format!("{pick} saves   {close} cancels   an empty line clears it"),
+            _ => format!("{pick} pick   {close} close"),
         }
     }
 }

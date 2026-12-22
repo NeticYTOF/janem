@@ -1896,7 +1896,7 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
         ]))
         .title_bottom(
             Line::from(Span::styled(
-                format!("{} ", overlay.kind.hint()),
+                format!("{} ", overlay.kind.hint(&app.keymap)),
                 theme.dim(Token::Faint),
             ))
             .alignment(ratatui::layout::Alignment::Right),
@@ -2951,6 +2951,18 @@ mod tests {
         // a subcommand with nothing inside it has nothing left to ask for
         app.composer = "/thread list ".into();
         assert_eq!(command_hint(&app), None);
+    }
+
+    #[test]
+    fn a_popup_hint_names_the_keys_the_file_gave_it() {
+        let mut app = main_app();
+        app.keymap.set(
+            crate::keymap::Binding::Open,
+            vec![crate::keymap::Key::plain(crossterm::event::KeyCode::Char('x'))],
+        );
+        app.open_overlay(OverlayKind::Pins);
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("x pick   esc close"), "{frame}");
     }
 
     #[test]

@@ -4356,9 +4356,10 @@ mod tests {
             let mut app = main_app();
             app.focus = Pane::Messages;
             app.editing = true;
-            app.composer = "half a thought".to_owned();
-            // the cursor in the middle, so moving it either way is a real move
-            app.set_composer_cursor(4);
+            app.composer = "one\ntwo\nthree".to_owned();
+            // the cursor on the middle line of three, so moving it up or down is a real
+            // move whichever way the key goes
+            app.set_composer_cursor(5);
             app
         }
         fn in_a_thread() -> App {
@@ -4404,15 +4405,13 @@ mod tests {
         // three silences are on purpose: before sign in nothing but the login flow
         // means anything, esc with nothing open has nothing to cancel, and while
         // typing the keys that open a window stay off so a shortcut cannot throw away
-        // what is being typed. the arrows in the composer are on the list of work to
-        // come: the box has no cursor to move yet.
+        // what is being typed. the arrows are not on the list: they move the cursor
+        // through the draft, and the state below has a middle line for them to move to
         let intentional = |state: &str, label: &str| {
             state == "nothing loaded"
                 || label.starts_with("esc (Dismiss)")
                 || (state == "composing"
                     && (label.contains("ctrl+")
-                        || label.starts_with("up ")
-                        || label.starts_with("down ")
                         || label.starts_with("tab ")
                         || label.starts_with("shift+tab ")))
         };

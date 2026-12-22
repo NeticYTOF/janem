@@ -1058,8 +1058,9 @@ fn draw_messages(frame: &mut Frame, app: &App, area: Rect) {
         }
         let selected = index == app.message_index && focused;
         let together = grouped(index, app);
+        let editing = app.edit_target.as_deref() == Some(message.id.as_str());
         let start = lines.len();
-        lines.extend(message_lines(theme, message, width, selected, &app.media, together));
+        lines.extend(message_lines(theme, message, width, selected, editing, &app.media, together));
         spans.push((start, lines.len().saturating_sub(1)));
         // a gap is what makes a new message look new, so a message that belongs with the
         // one above it does not get one
@@ -1199,6 +1200,9 @@ fn message_lines<'a>(
     message: &MessageRow,
     width: usize,
     selected: bool,
+    // true when the box below is changing this message, which is marked down its whole
+    // height so the history says which one it is and not only the banner
+    editing: bool,
     media: &std::cell::RefCell<crate::media::ImageCache>,
     // true when the message above is the same person's, close in time: the name and
     // the clock are already on screen, so only the body is drawn
@@ -1208,8 +1212,19 @@ fn message_lines<'a>(
     let background = if selected { Some(theme.color(Token::SurfaceAlt)) } else { None };
     let body_width = width.saturating_sub(12).max(10);
 
+    // the bar sits in the first column of every line of the message, so it reads as one
+    // block being worked on rather than a label on the first line
+    let mark = if editing { "\u{258e}" } else { " " };
+    let lead = |theme: &Theme| -> Vec<Span<'static>> {
+        vec![
+            Span::styled(mark.to_owned(), theme.style(Token::Accent)),
+            Span::raw("         "),
+        ]
+    };
+
     let mut header = vec![
-        Span::styled(format!(" {} ", message.initials), Style::default().fg(Color::Black).bg(avatar_color)),
+        Span::styled(mark.to_owned(), theme.style(Token::Accent)),
+        Span::styled(format!("{} ", message.initials), Style::default().fg(Color::Black).bg(avatar_color)),
         Span::raw(" "),
         Span::styled(message.author.clone(), theme.bold(Token::TextStrong)),
         Span::raw(" "),
@@ -1231,23 +1246,28 @@ fn message_lines<'a>(
     // a grouped message has no header of its own, so its clock goes in the gutter where
     // the avatar would be: the time a thing was said is worth keeping even when the name
     // is not repeated
-    let mut gutter = "          ".to_owned();
+    let mut gutter = "         ".to_owned();
     if grouped {
-        gutter = format!("{:>9} ", message.time);
+        gutter = format!("{:>8} ", message.time);
     }
     // who a reply answers, above the body it belongs to: the message itself is one
     // keypress away in the actions list, and this is what says there is one
     if let Some((_, author)) = &message.reply_to {
-        lines.push(Line::from(vec![
-            Span::raw("          "),
-            Span::styled(format!("\u{21a9} replying to {author}"), theme.dim(Token::Faint)),
-        ]));
+        let mut spans = lead(theme);
+        spans.push(Span::styled(
+            format!("\u{21a9} replying to {author}"),
+            theme.dim(Token::Faint),
+        ));
+        lines.push(Line::from(spans));
     }
     for (at, line) in crate::markdown::lines(&message.body, theme, body_width).into_iter().enumerate() {
         let mut spans = if at == 0 && grouped {
-            vec![Span::styled(gutter.clone(), theme.dim(Token::Faint))]
+            vec![
+                Span::styled(mark.to_owned(), theme.style(Token::Accent)),
+                Span::styled(gutter.clone(), theme.dim(Token::Faint)),
+            ]
         } else {
-            vec![Span::raw("          ")]
+            lead(theme)
         };
         spans.extend(line.spans);
         lines.push(Line::from(spans));
@@ -1256,10 +1276,9 @@ fn message_lines<'a>(
     // is context for what was said rather than what was said
     for extra in &message.extras {
         for line in wrap_kept(extra, body_width) {
-            lines.push(Line::from(vec![
-                Span::raw("          "),
-                Span::styled(line, theme.dim(Token::Muted)),
-            ]));
+            let mut spans = lead(theme);
+            spans.push(Span::styled(line, theme.dim(Token::Muted)));
+            lines.push(Line::from(spans));
         }
     }
     for attachment in &message.attachments {
@@ -1268,7 +1287,7 @@ fn message_lines<'a>(
             .into_iter()
             .enumerate()
         {
-            let mut spans = vec![Span::raw("          ")];
+            let mut spans = lead(theme);
             if index == 0 {
                 spans.push(Span::styled(
                     format!("{} ", theme.icons.attachment),
@@ -2986,6 +3005,35 @@ mod tests {
         let frame = crate::dump_frame(&app, 100, 30);
         assert!(frame.contains("replying to agneya"), "the reply banner is missing");
         assert!(frame.contains("on it"));
+    }
+
+    #[test]
+    fn the_message_being_edited_carries_a_bar_beside_every_line_of_it() {
+        let mut app = main_app();
+        app.focus = crate::app::Pane::Messages;
+        app.snapshot.me = "aarav".into();
+        let (id, body) = app.last_mine().expect("the mock has a message from aarav");
+        app.start_edit(id, body);
+        let frame = crate::dump_frame(&app, 100, 30);
+        // the bar takes the column the avatar sits in, so the name still lines up
+        assert!(
+            frame.contains("\u{258e}AA  aarav 9:45 pm"),
+            "the edited message is not marked:\n{frame}"
+        );
+        // and it runs down the body, which keeps the indent under the name
+        assert!(
+            frame.contains("\u{258e}         sending the new build"),
+            "the body is not marked:\n{frame}"
+        );
+        // no other message grows one
+        assert!(
+            !frame.contains("\u{258e}AA  aarav 9:42 pm"),
+            "a message that is not being edited is marked:\n{frame}"
+        );
+        // and the bar goes when the edit does
+        app.cancel_edit();
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(!frame.contains("\u{258e}AA  aarav"), "{frame}");
     }
 
     #[test]

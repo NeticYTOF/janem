@@ -399,6 +399,10 @@ the same way the line for what arrived since the last visit is drawn.
   enter to send it alone`. with more than one file the banner counts them
   (`2 files picked - enter sends them, esc drops them`), because a list of names
   would not fit one line beside the keys
+- the message being edited keeps a bar down the left of every line of it, in the
+  accent colour, so the history says which one the box is changing rather than only
+  the banner saying that something is. the bar takes the column the avatar sits in,
+  so nothing moves when the edit starts or ends, and it goes when the edit does
 - `enter` sends, `ctrl+j` or `alt+enter` writes a newline, `esc` leaves and drops
   any reply or edit it was holding
 - `@` completes members, `#` completes channels, `:` completes emoji by shortcode

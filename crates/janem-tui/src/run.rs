@@ -40,6 +40,10 @@ pub struct Live {
     threads_dirty: bool,
     /// when that list was last asked for, so a burst of thread events is one request
     threads_asked_at: Option<std::time::Instant>,
+    /// somebody else pinned or unpinned a message in the channel being read
+    pins_dirty: bool,
+    /// when the pin list was last asked for, so a burst of pins is one request
+    pins_asked_at: Option<std::time::Instant>,
 }
 
 impl Live {
@@ -60,6 +64,8 @@ impl Live {
             channel: None,
             threads_dirty: false,
             threads_asked_at: None,
+            pins_dirty: false,
+            pins_asked_at: None,
         }
     }
 
@@ -80,6 +86,25 @@ impl Live {
         }
         self.threads_dirty = false;
         self.threads_asked_at = Some(now);
+        true
+    }
+
+    /// whether the pin list is worth asking for again
+    ///
+    /// a pin somebody else makes arrives as an update to the message, and a burst of them
+    /// is one request rather than one per pin
+    pub fn take_pins_refresh(&mut self) -> bool {
+        if !self.pins_dirty {
+            return false;
+        }
+        let now = std::time::Instant::now();
+        if let Some(last) = self.pins_asked_at {
+            if now.duration_since(last) < std::time::Duration::from_secs(10) {
+                return false;
+            }
+        }
+        self.pins_dirty = false;
+        self.pins_asked_at = Some(now);
         true
     }
 
@@ -182,6 +207,18 @@ impl Live {
                 }
                 janem_discord::ClientEvent::MembersFetched { guild_id, count } => {
                     let _ = (guild_id, count);
+                    self.dirty = true;
+                }
+                janem_discord::ClientEvent::MessageUpdated { channel_id, message } => {
+                    // a pin is an update to the message, so an open pin list is only as
+                    // good as the last answer: ask again when the flag is on a message in
+                    // the channel being read, which is the one the box can be showing
+                    if message.pinned.is_some()
+                        && app.reading_channel().as_deref()
+                            == Some(channel_id.to_string().as_str())
+                    {
+                        self.pins_dirty = true;
+                    }
                     self.dirty = true;
                 }
                 janem_discord::ClientEvent::ThreadsChanged(_) => {
@@ -3515,6 +3552,20 @@ pub fn run(
         if live.as_deref_mut().is_some_and(Live::take_threads_refresh) {
             app.threads_asked.clear();
         }
+        // a pin somebody else made, while the pin list is the box on screen: the box is
+        // asked for again rather than sitting there with the pins of a minute ago
+        if matches!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(crate::app::OverlayKind::Pins)
+        ) && live.as_deref_mut().is_some_and(Live::take_pins_refresh)
+        {
+            if let Some(channel) = app.reading_channel() {
+                let wanted = Action::FetchPins { channel };
+                if let Some(notice) = on_action(app, wanted) {
+                    app.notice = Some(notice);
+                }
+            }
+        }
         // the window's own title says where this window is. it is written only when it
         // changes, because a title written every frame is a title that flickers
         let title = window_title(app);
@@ -5614,6 +5665,64 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn a_pin_somebody_else_makes_asks_for_the_pin_list_again() {
+        use serde_json::json;
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (sender, events) = tokio::sync::mpsc::channel(4);
+        let mut live = Live::new(cache.clone(), events);
+        let mut app = main_app();
+        app.guild_index = 1;
+        // the thread is what is being read, so a pin in it is a pin in the channel the
+        // box could be showing
+        let channel = 900000000000000001u64;
+        app.thread_open = Some((channel.to_string(), "the homelab box".to_owned()));
+        {
+            let writer = cache.writer();
+            let mut guard = writer.write().expect("the cache");
+            guard
+                .apply(
+                    "MESSAGE_CREATE",
+                    &json!({
+                        "id": "701",
+                        "channel_id": channel.to_string(),
+                        "author": { "id": "9", "username": "agneya" },
+                        "content": "keep this one",
+                        "timestamp": "2026-12-22T17:00:00+00:00",
+                        "pinned": false
+                    }),
+                )
+                .expect("a message");
+        }
+        // nothing pinned yet, so nothing to ask for
+        assert!(!live.take_pins_refresh());
+
+        // somebody pins it: discord says so with an update to the message
+        let mut pinned = cache
+            .read(|cache| {
+                cache
+                    .message(
+                        janem_discord::ChannelId(channel),
+                        janem_discord::MessageId(701),
+                    )
+                    .cloned()
+            })
+            .expect("the message is in the cache");
+        pinned.pinned = Some(true);
+        sender
+            .try_send(janem_discord::ClientEvent::MessageUpdated {
+                channel_id: janem_discord::ChannelId(channel),
+                message: Box::new(pinned),
+            })
+            .expect("the event channel has room");
+        live.pump(&mut app);
+        assert!(
+            live.take_pins_refresh(),
+            "the pin list is asked for again when somebody else pins"
+        );
+        assert!(!live.take_pins_refresh(), "and once per burst, not per pin");
     }
 
     #[test]

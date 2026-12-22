@@ -429,6 +429,11 @@ impl Cache {
             {
                 slot.embeds = parsed;
             }
+            // a pin and an unpin both arrive as an update to the message, and the flag is
+            // how a client hears about one it did not make itself
+            if let Some(pinned) = body.get("pinned").and_then(|v| v.as_bool()) {
+                slot.pinned = Some(pinned);
+            }
         }
         Ok(())
     }
@@ -634,6 +639,38 @@ mod tests {
             "content": content,
             "timestamp": "2026-12-20T17:00:00+00:00"
         })
+    }
+
+    #[test]
+    fn a_pin_arrives_as_an_update_to_the_message() {
+        let mut cache = Cache::new();
+        cache
+            .apply(
+                "MESSAGE_CREATE",
+                &json!({
+                    "id": "700",
+                    "channel_id": "200",
+                    "author": { "id": "9", "username": "agneya" },
+                    "content": "keep this one",
+                    "timestamp": "2026-12-22T17:00:00+00:00",
+                    "pinned": false
+                }),
+            )
+            .expect("a message");
+        let before = cache.messages(ChannelId(200), 10);
+        assert_eq!(before.len(), 1);
+        assert_eq!(before[0].pinned, Some(false));
+
+        // somebody pins it: discord says so with an update, not a new message
+        cache
+            .apply(
+                "MESSAGE_UPDATE",
+                &json!({ "id": "700", "channel_id": "200", "pinned": true }),
+            )
+            .expect("a pin");
+        let after = cache.messages(ChannelId(200), 10);
+        assert_eq!(after.len(), 1, "the update does not make a second message");
+        assert_eq!(after[0].pinned, Some(true));
     }
 
     #[test]

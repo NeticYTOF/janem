@@ -385,7 +385,9 @@ impl Rest {
     /// for them. a text option takes the word as it is; a number, a whole number and a
     /// yes or no are sent as what they are, because discord checks the type and a `3`
     /// where it wanted `3` as a number comes back refused with nothing in the sentence
-    /// a person can act on
+    /// a person can act on. a command that is a menu sends its subcommand as an option
+    /// holding the options inside it, one level at a time, because a flat list is not
+    /// what discord reads there
     pub async fn run_command(
         &self,
         channel: ChannelId,
@@ -403,15 +405,7 @@ impl Rest {
                 missing.join(" and ")
             )));
         }
-        let mut options = Vec::new();
-        for (index, option) in command.options.iter().enumerate() {
-            let Some(word) = args.get(index) else { break };
-            options.push(serde_json::json!({
-                "type": option.kind.max(3),
-                "name": option.name,
-                "value": option_value(option, word)?,
-            }));
-        }
+        let options = build_options(&command.options, args)?;
         let mut data = serde_json::json!({
             "id": command.id,
             "name": command.name,
@@ -952,13 +946,88 @@ impl Rest {
 }
 
 /// percent-encode an emoji for a path segment
+/// the options discord wants for the words typed after a command name
+///
+/// a level made of subcommands is a menu: its word picks one, and that one goes in as an
+/// option of its own kind holding what was typed inside it, which is the shape discord
+/// reads for a subcommand. anything else is a value at its place in the order the
+/// command asks for it
+fn build_options(
+    options: &[crate::model::CommandOption],
+    args: &[String],
+) -> Result<Vec<serde_json::Value>, Error> {
+    let mut built = Vec::new();
+    if options.iter().any(is_subcommand) {
+        let names: Vec<&str> = options.iter().map(|option| option.name.as_str()).collect();
+        let Some(word) = args.first() else {
+            return Ok(built);
+        };
+        let Some(sub) = options
+            .iter()
+            .find(|option| option.name.eq_ignore_ascii_case(word.trim()))
+        else {
+            return Err(Error::Internal(format!(
+                "that subcommand is not one of {}",
+                names.join(", ")
+            )));
+        };
+        let inside = build_options(&sub.options, &args[1..])?;
+        let mut picked = serde_json::json!({
+            "type": sub.kind,
+            "name": sub.name,
+        });
+        // a subcommand with nothing inside it sends no options at all rather than an
+        // empty list, which discord reads as a different thing
+        if !inside.is_empty() {
+            picked["options"] = serde_json::json!(inside);
+        }
+        built.push(picked);
+        return Ok(built);
+    }
+    for (index, option) in options.iter().enumerate() {
+        let Some(word) = args.get(index) else { break };
+        built.push(serde_json::json!({
+            "type": option.kind.max(3),
+            "name": option.name,
+            "value": option_value(option, word)?,
+        }));
+    }
+    Ok(built)
+}
+
+/// whether an option is a subcommand, which makes the level it sits in a menu
+///
+/// 1 is a subcommand and 2 is a group of them, in discord's own numbering
+fn is_subcommand(option: &crate::model::CommandOption) -> bool {
+    option.kind == 1 || option.kind == 2
+}
+
 /// the required options that have no word after them
 ///
 /// the words are matched to the options in order, so an option counts as given when
-/// there is a word at its place and the word is not blank
+/// there is a word at its place and the word is not blank. a menu is a different
+/// question: it needs one of its subcommands named, and then whatever that one needs
 fn missing_required(command: &crate::model::AppCommand, args: &[String]) -> Vec<String> {
-    command
-        .options
+    missing_in(&command.options, args)
+}
+
+/// the required options missing from one level of a command
+fn missing_in(options: &[crate::model::CommandOption], args: &[String]) -> Vec<String> {
+    if options.iter().any(is_subcommand) {
+        let names: Vec<&str> = options.iter().map(|option| option.name.as_str()).collect();
+        let one_of = vec![format!("one of {}", names.join(", "))];
+        let Some(word) = args.first() else {
+            return one_of;
+        };
+        return match options
+            .iter()
+            .find(|option| option.name.eq_ignore_ascii_case(word.trim()))
+        {
+            Some(sub) => missing_in(&sub.options, &args[1..]),
+            None => one_of,
+        };
+    }
+    options
         .iter()
         .enumerate()
         .filter(|(index, option)| {
@@ -1158,6 +1227,62 @@ mod tests {
             super::missing_required(&command, &["ship it".to_owned(), "  ".to_owned()]),
             vec!["when".to_owned()]
         );
+    }
+
+    /// a command that is really a menu: /thread add <title> [private] | list
+    fn thread_command() -> AppCommand {
+        let mut add = option("add", 1, true);
+        add.options = vec![option("title", 3, true), option("private", 5, false)];
+        AppCommand {
+            name: "thread".to_owned(),
+            options: vec![add, option("list", 1, false)],
+            ..AppCommand::default()
+        }
+    }
+
+    #[test]
+    fn a_subcommand_is_sent_as_the_nested_option_discord_reads() {
+        let command = thread_command();
+        let built = super::build_options(
+            &command.options,
+            &["add".to_owned(), "the fan".to_owned(), "yes".to_owned()],
+        )
+        .unwrap();
+        // one option at the top, of the kind a subcommand is, holding the rest
+        assert_eq!(built.len(), 1, "{built:?}");
+        assert_eq!(built[0]["type"], serde_json::json!(1));
+        assert_eq!(built[0]["name"], serde_json::json!("add"));
+        assert_eq!(built[0]["options"][0]["name"], serde_json::json!("title"));
+        assert_eq!(built[0]["options"][0]["value"], serde_json::json!("the fan"));
+        assert_eq!(built[0]["options"][1]["name"], serde_json::json!("private"));
+        assert_eq!(built[0]["options"][1]["value"], serde_json::json!(true));
+
+        // a subcommand with nothing inside it sends no options rather than an empty list
+        let list = super::build_options(&command.options, &["list".to_owned()]).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0]["name"], serde_json::json!("list"));
+        assert!(list[0].get("options").is_none(), "{list:?}");
+    }
+
+    #[test]
+    fn a_menu_needs_one_of_its_subcommands_named() {
+        let command = thread_command();
+        assert_eq!(
+            super::missing_required(&command, &[]),
+            vec!["one of add, list".to_owned()]
+        );
+        // a word that is not one of them is the same answer, with the ones that are
+        assert_eq!(
+            super::missing_required(&command, &["remove".to_owned()]),
+            vec!["one of add, list".to_owned()]
+        );
+        // and once one is named, what it holds is what is missing
+        assert_eq!(
+            super::missing_required(&command, &["add".to_owned()]),
+            vec!["title".to_owned()]
+        );
+        assert!(super::missing_required(&command, &["add".to_owned(), "the fan".to_owned()]).is_empty());
+        assert!(super::missing_required(&command, &["list".to_owned()]).is_empty());
     }
 
     use super::*;

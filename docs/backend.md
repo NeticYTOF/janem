@@ -45,7 +45,13 @@ has no nonce.
 | `FetchMembers` | load or search a guild's member list | `MembersLoaded` |
 | `AckMessage` | mark a channel read up to a message | `ReadStateUpdated` |
 | `Typing` | start a typing indicator, throttled by the backend | none |
+| `RunCommand` | run a slash command in a channel as an interaction, with the words after its name as its options | `CommandOk`, or `CommandFailed` with discord's reason or with the option that is missing or wrong |
 | `Shutdown` | stop every task, flush the store | none |
+
+A command that is really a menu sends its subcommand as an option of its own kind
+holding the options inside it, one level at a time, because a flat list of options is
+not what discord reads for a subcommand. A subcommand with nothing inside it sends no
+options at all rather than an empty list.
 
 Sending a message is optimistic. The interface draws the message immediately with
 the nonce as its id, and `MessageSent` carries both the nonce and the real

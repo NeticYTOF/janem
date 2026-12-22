@@ -930,7 +930,8 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
         let wanted = app.keymap.lookup(&key);
         match key.code {
             // the inbox answers "what is waiting" for everywhere or for one server, and
-            // tab asks the other question
+            // the thread list answers it for the server or for one channel: tab asks the
+            // other question in both
             KeyCode::Tab if kind == OverlayKind::Threads => {
                 app.toggle_threads_scope();
                 return Action::None;

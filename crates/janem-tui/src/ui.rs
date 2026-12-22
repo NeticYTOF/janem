@@ -887,15 +887,47 @@ fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
         where_it_is = suffix.chars().count();
         spans.push(Span::styled(suffix, theme.dim(Token::Faint)));
     }
+    // what the channel holds that is not a message: the threads under it, and how many
+    // of those have gone on without you. the rail's marker says one is waiting; this
+    // says how many there are at all, which is the question the channel is open for.
+    // inside a thread the count would be about the parent channel, so it is left off
+    let threads_here = if app.thread_open.is_some() {
+        String::new()
+    } else {
+        let id = app.reading_channel().unwrap_or_default();
+        let all = app.snapshot.threads.iter().filter(|t| t.parent_id == id).count();
+        let waiting = app.channel_unread_threads(&id) as usize;
+        match (all, waiting) {
+            (0, _) => String::new(),
+            (1, 0) => format!("{} 1 thread", theme.icons.thread),
+            (1, _) => format!("{} 1 thread, unread", theme.icons.thread),
+            (n, 0) => format!("{} {n} threads", theme.icons.thread),
+            (n, w) => format!("{} {n} threads, {w} unread", theme.icons.thread),
+        }
+    };
+    let right = threads_here.chars().count();
     if let Some(topic) = &app.snapshot.channel_topic {
         let used = app.snapshot.channel_name.len() + 3 + where_it_is;
-        let room = (area.width as usize).saturating_sub(used + 2);
+        let room = (area.width as usize).saturating_sub(used + 2 + if right > 0 { right + 2 } else { 0 });
         if room > 8 {
             spans.push(Span::styled(
                 format!("  {}", fit(topic, room)),
                 theme.dim(Token::Muted),
             ));
         }
+    }
+    if right > 0 {
+        // the count sits at the right edge, where the header's asides live, and the gap
+        // between it and the topic is what is left of the line
+        let left: usize = spans.iter().map(|span| span.content.chars().count()).sum();
+        // one cell of air between the count and the pane's edge, the same gap the topic
+        // keeps from it
+        let gap = (area.width as usize).saturating_sub(left + right + 1).max(1);
+        spans.push(Span::styled(" ".repeat(gap), theme.dim(Token::Muted)));
+        spans.push(Span::styled(
+            threads_here,
+            theme.dim(Token::Unread),
+        ));
     }
     frame.render_widget(
         Paragraph::new(Line::from(spans))
@@ -3742,6 +3774,62 @@ mod tests {
         assert_eq!(command_hint(&app), None);
     }
 
+
+    #[test]
+    fn the_header_says_how_many_threads_the_channel_holds() {
+        let mut app = main_app();
+        let glyph = app.theme.icons.thread;
+        // the cursor on the channel being read, which is where it sits in a session
+        let at = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|channel| channel.name == "general")
+            .expect("the fixture has a general channel");
+        app.channel_index = at;
+        // general holds one thread and it is waiting: the rail's marker says something is
+        // waiting, the header says what the channel holds at all
+        let frame = crate::dump_frame(&app, 100, 30);
+        let header = frame
+            .lines()
+            .find(|line| line.contains("# general  "))
+            .unwrap_or_default()
+            .to_owned();
+        assert!(
+            header.contains(&format!("{glyph} 1 thread, unread")),
+            "{header}"
+        );
+
+        // a channel with no threads says nothing about them rather than saying zero
+        let at = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|channel| channel.name == "help")
+            .expect("the fixture has a help channel");
+        app.channel_index = at;
+        let frame = crate::dump_frame(&app, 100, 30);
+        let header = frame
+            .lines()
+            .find(|line| line.contains("# help  "))
+            .unwrap_or_default()
+            .to_owned();
+        assert!(!header.contains("thread"), "{header}");
+
+        // and inside a thread the count would be about the channel underneath, so it is
+        // left off
+        app.thread_open = Some((
+            "900000000000000001".to_owned(),
+            "the homelab box".to_owned(),
+        ));
+        let frame = crate::dump_frame(&app, 100, 30);
+        let header = frame
+            .lines()
+            .find(|line| line.contains("the homelab box"))
+            .unwrap_or_default()
+            .to_owned();
+        assert!(!header.contains("threads"), "{header}");
+    }
 
     #[test]
     fn a_channel_with_more_than_one_unread_thread_says_how_many() {

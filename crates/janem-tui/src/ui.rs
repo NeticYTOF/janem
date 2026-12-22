@@ -3686,6 +3686,28 @@ mod tests {
     }
 
     #[test]
+    fn reading_a_dm_clears_it_in_the_list_the_switcher_offers() {
+        let mut app = main_app();
+        // the dm list is selected, and its rows are the dms
+        app.guild_index = 0;
+        let dm = app.snapshot.dms[0].clone();
+        app.snapshot.channels = vec![dm.clone()];
+        app.channel_index = 0;
+        app.snapshot.dms[0].unread = true;
+        app.snapshot.dms[0].mentions = 2;
+        app.snapshot.guilds[0].unread = 1;
+        let newest = app.snapshot.messages.last().expect("messages").id.clone();
+        app.acked.insert(format!("{}:{newest}", dm.id));
+        app.keep_acked();
+
+        // the row in the switcher's list stops saying unread
+        assert!(!app.snapshot.dms[0].unread);
+        assert_eq!(app.snapshot.dms[0].mentions, 0);
+        // and the dms row on the rail stops counting it
+        assert_eq!(app.snapshot.guilds[0].unread, 0);
+    }
+
+    #[test]
     fn a_channel_that_was_acked_stays_read_on_screen() {
         let mut app = main_app();
         let first = app

@@ -2922,8 +2922,14 @@ fn id_after(a: &str, b: &str) -> bool {
         {
             self.snapshot.channels[index].unread = false;
             self.snapshot.channels[index].mentions = 0;
-            self.refresh_guild_badges();
         }
+        // a dm is also in the list the switcher offers, and one read here should not
+        // still say unread there until the server gets round to agreeing
+        if let Some(dm) = self.snapshot.dms.iter_mut().find(|row| row.id == channel) {
+            dm.unread = false;
+            dm.mentions = 0;
+        }
+        self.refresh_guild_badges();
     }
 
     /// whether the mark is older than everything loaded, so what is new is more than

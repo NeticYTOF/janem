@@ -153,6 +153,26 @@ fn main() -> anyhow::Result<()> {
             // the one a person actually sees
             if kind == "prompt" {
                 app.edit_activity();
+            } else if kind == "downloads" {
+                // a dump has fetched nothing, so the frame is drawn with one row in each
+                // of the three states a row can be in
+                app.downloads = vec![
+                    janem_tui::app::DownloadRow {
+                        name: "cron.log".to_owned(),
+                        state: janem_tui::app::DownloadState::Fetching,
+                    },
+                    janem_tui::app::DownloadRow {
+                        name: "sample.png".to_owned(),
+                        state: janem_tui::app::DownloadState::Saved(
+                            "C:\\Users\\aarav\\Downloads\\sample.png".to_owned(),
+                        ),
+                    },
+                    janem_tui::app::DownloadRow {
+                        name: "notes.zip".to_owned(),
+                        state: janem_tui::app::DownloadState::Failed("no room on the disk".to_owned()),
+                    },
+                ];
+                app.open_overlay(janem_tui::OverlayKind::Downloads);
             } else if kind == "thread-rename" {
                 // the prompt a rename puts on screen, so the frame shows that box and not
                 // only the menu that opens it
@@ -1393,6 +1413,7 @@ fn overlay_kind(kind: &str) -> janem_tui::OverlayKind {
     "people" => janem_tui::OverlayKind::People,
     "files" => janem_tui::OverlayKind::Files,
     "thread-edit" => janem_tui::OverlayKind::ThreadEdit,
+    "downloads" => janem_tui::OverlayKind::Downloads,
         "confirm" => janem_tui::OverlayKind::Confirm,
         _ => janem_tui::OverlayKind::Palette,
     }

@@ -135,6 +135,27 @@ pub struct ThreadRow {
     pub last: String,
 }
 
+/// one file janem went and fetched, and where it stands
+#[derive(Debug, Clone, Default)]
+pub struct DownloadRow {
+    /// the file's name
+    pub name: String,
+    /// what became of it
+    pub state: DownloadState,
+}
+
+/// how a fetch ended
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum DownloadState {
+    /// asked for, and nothing has come back yet
+    #[default]
+    Fetching,
+    /// on disk, at this path
+    Saved(String),
+    /// it did not land, and this is why
+    Failed(String),
+}
+
 /// one post in a forum, as the channel list draws it
 #[derive(Debug, Clone, Default)]
 pub struct PostRow {
@@ -921,6 +942,8 @@ pub enum OverlayKind {
     Files,
     /// what can be done to the thread that is open
     ThreadEdit,
+    /// the files janem has fetched, and where each one got to
+    Downloads,
 }
 
 impl OverlayKind {
@@ -951,6 +974,7 @@ impl OverlayKind {
             Self::People => "who is in it",
             Self::Files => "send a file",
             Self::ThreadEdit => "thread",
+            Self::Downloads => "downloads",
         }
     }
 
@@ -1579,6 +1603,8 @@ pub struct App {
     /// the file a save asked for, by message id and file name, so the download that
     /// answers it is copied where a person looks instead of drawn as a picture
     pub saving: Option<(String, String)>,
+    /// every file fetched this session, newest last, so a save can be followed to its end
+    pub downloads: Vec<DownloadRow>,
     /// when a message last went out of each channel, so a slow mode can be respected
     /// here rather than learned from a refusal
     pub last_sent: std::collections::HashMap<String, std::time::Instant>,
@@ -1744,6 +1770,7 @@ impl App {
             notice_since: std::time::Instant::now(),
             notice_last: None,
             saving: None,
+            downloads: Vec::new(),
             last_sent: std::collections::HashMap::new(),
             retry_at: std::collections::HashMap::new(),
             voice_overlay_path: None,
@@ -2681,6 +2708,22 @@ impl App {
                 });
                 overlay
             }
+            OverlayKind::Downloads => Overlay::of(
+                kind,
+                self.downloads
+                    .iter()
+                    .rev()
+                    .map(|row| OverlayItem {
+                        label: row.name.clone(),
+                        key: None,
+                        description: Some(match &row.state {
+                            DownloadState::Fetching => "fetching".to_owned(),
+                            DownloadState::Saved(path) => format!("saved  {path}"),
+                            DownloadState::Failed(why) => format!("failed  {why}"),
+                        }),
+                    })
+                    .collect(),
+            ),
             OverlayKind::ThreadEdit => Overlay::of(
                 kind,
                 vec![
@@ -4218,6 +4261,7 @@ pub(crate) fn overlay_for(
                     Some(&keys(Binding::ThreadEdit)),
                     Some("thread"),
                 ),
+                item("downloads", Some(&keys(Binding::Downloads)), Some("files")),
                 item(
                     "every thread in this server",
                     Some(&keys(Binding::Threads)),
@@ -4289,6 +4333,8 @@ pub(crate) fn overlay_for(
         OverlayKind::Files => Vec::new(),
         // and the thread menu, because it is about the thread that is open
         OverlayKind::ThreadEdit => Vec::new(),
+        // and the download list, which is the app's own record of what it fetched
+        OverlayKind::Downloads => Vec::new(),
         // the same table the composer completes from, so a glyph you can type is a
         // glyph you can react with
         OverlayKind::Reactions => {

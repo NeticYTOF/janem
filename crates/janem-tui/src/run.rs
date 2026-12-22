@@ -457,7 +457,15 @@ impl Live {
                     // than drawn: it is a log or a zip, not a picture
                     if app.saving.as_ref().is_some_and(|(wanted, _)| *wanted == id) {
                         let (_, name) = app.saving.take().unwrap_or_default();
-                        app.notice = Some(save_downloaded(&path, &name));
+                        let (state, said) = save_downloaded(&path, &name);
+                        if let Some(row) = app
+                            .downloads
+                            .iter_mut()
+                            .find(|row| row.name == name && row.state == crate::app::DownloadState::Fetching)
+                        {
+                            row.state = state;
+                        }
+                        app.notice = Some(said);
                     } else {
                         // a picture fetched for a post's tile lands in the same place as
                         // one fetched for a message, and the tile reads it from there
@@ -1085,6 +1093,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                     OverlayKind::Settings => pick_settings(app, picked.as_ref()),
                     OverlayKind::Files => pick_files(app, picked.as_ref()),
                     OverlayKind::ThreadEdit => pick_thread_edit(app, picked.as_ref()),
+                    OverlayKind::Downloads => pick_download(app, picked.as_ref()),
                     OverlayKind::Choice => pick_choice(app, picked.as_ref()),
                     OverlayKind::Accounts => pick_account(app, picked.as_ref()),
                     OverlayKind::Theme => pick_theme(app, picked.as_ref()),
@@ -1834,6 +1843,7 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
         }
         Binding::ThreadOpen => open_thread(app),
         Binding::ThreadEdit => edit_thread(app),
+        Binding::Downloads => show_downloads(app),
         Binding::MessageEdit => edit_selected(app),
         Binding::MessageDelete => delete_selected(app),
         Binding::MessageReply => {
@@ -2865,6 +2875,35 @@ fn edit_thread(app: &mut App) -> Action {
     Action::None
 }
 
+/// show what janem has fetched this session and where each file got to
+fn show_downloads(app: &mut App) -> Action {
+    app.open_overlay(OverlayKind::Downloads);
+    Action::None
+}
+
+/// say where a fetched file went, because a name alone does not tell you that
+fn pick_download(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
+    let Some(row) = picked else {
+        return Action::None;
+    };
+    let said = app
+        .downloads
+        .iter()
+        .find(|download| download.name == row.label)
+        .map(|download| match &download.state {
+            crate::app::DownloadState::Fetching => {
+                format!("{} has not come back yet", download.name)
+            }
+            crate::app::DownloadState::Saved(path) => path.clone(),
+            crate::app::DownloadState::Failed(why) => format!("{} failed: {why}", download.name),
+        });
+    if let Some(said) = said {
+        app.notice = Some(said);
+    }
+    app.close_overlay();
+    Action::None
+}
+
 /// carry out what the thread menu was asked for
 fn pick_thread_edit(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
     let Some(thread) = app.thread_open.clone() else {
@@ -3282,16 +3321,35 @@ fn save_file(app: &mut App) -> Action {
         .to_owned();
     let id = message.id.clone();
     app.notice = Some(format!("fetching {name}"));
+    app.downloads.push(crate::app::DownloadRow {
+        name: name.clone(),
+        state: crate::app::DownloadState::Fetching,
+    });
     app.saving = Some((id.clone(), name.clone()));
     Action::FetchAttachment { message_id: id, url, filename: name }
 }
 
 /// copy a file that has just landed where a person looks for it, and say where it went
-fn save_downloaded(path: &str, name: &str) -> String {
-    let folder = App::save_folder();
-    match std::fs::copy(path, folder.join(name)) {
-        Ok(_) => format!("saved {name} to {}", folder.display()),
-        Err(error) => format!("{name} came down but could not be copied: {error}"),
+fn save_downloaded(path: &str, name: &str) -> (crate::app::DownloadState, String) {
+    save_downloaded_into(path, name, &App::save_folder())
+}
+
+/// the same, into a folder named here, so a test does not write to a real downloads
+fn save_downloaded_into(
+    path: &str,
+    name: &str,
+    folder: &std::path::Path,
+) -> (crate::app::DownloadState, String) {
+    let at = folder.join(name);
+    match std::fs::copy(path, &at) {
+        Ok(_) => (
+            crate::app::DownloadState::Saved(at.display().to_string()),
+            format!("saved {name} to {}", folder.display()),
+        ),
+        Err(error) => (
+            crate::app::DownloadState::Failed(error.to_string()),
+            format!("{name} came down but could not be copied: {error}"),
+        ),
     }
 }
 
@@ -5260,6 +5318,63 @@ mod tests {
             app.notice
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_download_list_says_where_each_file_got_to() {
+        let mut app = main_app();
+        app.downloads = vec![
+            crate::app::DownloadRow {
+                name: "cron.log".to_owned(),
+                state: crate::app::DownloadState::Saved("/tmp/cron.log".to_owned()),
+            },
+            crate::app::DownloadRow {
+                name: "sample.png".to_owned(),
+                state: crate::app::DownloadState::Fetching,
+            },
+            crate::app::DownloadRow {
+                name: "notes.zip".to_owned(),
+                state: crate::app::DownloadState::Failed("no room on the disk".to_owned()),
+            },
+        ];
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('D'))), Action::None);
+        let overlay = app.overlay.as_ref().expect("the download list is open");
+        assert_eq!(overlay.kind, OverlayKind::Downloads);
+        // the newest fetch is at the top, because that is the one being waited on
+        assert_eq!(overlay.items[0].label, "notes.zip");
+        assert_eq!(overlay.items[2].label, "cron.log");
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("cron.log"), "{frame}");
+        assert!(frame.contains("fetching"), "{frame}");
+        assert!(frame.contains("failed"), "{frame}");
+        assert!(frame.contains("no room on the disk"), "{frame}");
+    }
+
+    #[test]
+    fn a_download_that_lands_is_recorded_where_it_went_and_one_that_cannot_is_not() {
+        let folder = std::env::temp_dir().join(format!("janem-dl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).expect("a folder");
+        // the file comes from a cache folder and lands in the save folder, the way a
+        // download does, rather than being copied onto itself
+        let cache = folder.join("cache");
+        std::fs::create_dir_all(&cache).expect("a cache folder");
+        let source = cache.join("cron.log");
+        std::fs::write(&source, b"0 4 * * * /opt/backup.sh").expect("a file");
+
+        let (state, said) = save_downloaded_into(source.to_str().unwrap(), "cron.log", &folder);
+        assert_eq!(
+            state,
+            crate::app::DownloadState::Saved(folder.join("cron.log").display().to_string())
+        );
+        assert!(said.contains("saved cron.log"), "{said}");
+
+        // a file that is not there cannot be copied, and the row says so rather than
+        // sitting on fetching for ever
+        let (state, said) = save_downloaded_into("/nowhere/missing.bin", "missing.bin", &folder);
+        assert!(matches!(state, crate::app::DownloadState::Failed(_)), "{state:?}");
+        assert!(said.contains("could not be copied"), "{said}");
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

@@ -97,6 +97,7 @@ fn width(kind: OverlayKind, area: Rect) -> u16 {
         | OverlayKind::Search
         | OverlayKind::Files
         | OverlayKind::ThreadEdit
+        | OverlayKind::Downloads
         | OverlayKind::Inbox
         | OverlayKind::Links => (area.width * 6 / 10).clamp(66, 84),
         OverlayKind::Choice
@@ -148,7 +149,10 @@ fn place(app: &App, kind: OverlayKind, area: Rect, wide: u16, tall: u16) -> Rect
     // a sliver on the right it sits flush against that edge instead
     if matches!(
         kind,
-        OverlayKind::Switcher | OverlayKind::Threads | OverlayKind::ThreadEdit
+        OverlayKind::Switcher
+            | OverlayKind::Threads
+            | OverlayKind::ThreadEdit
+            | OverlayKind::Downloads
     ) {
         let rail = app.regions.get().rail;
         if card.x < rail.right() {
@@ -544,6 +548,7 @@ pub(super) fn empty_line(kind: OverlayKind) -> String {
         OverlayKind::Stickers => "no stickers yet, they load in a moment",
         OverlayKind::Switcher => "no channels to go to yet",
         OverlayKind::Threads => "no threads here, M on a message starts one",
+        OverlayKind::Downloads => "nothing fetched yet, save a file from a message",
         OverlayKind::Palette => "no commands match",
         OverlayKind::Keymap => "no keys match",
         OverlayKind::Reactions => "no emoji to react with",

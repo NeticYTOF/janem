@@ -75,6 +75,12 @@ Which categories are shut is written to the config's ui table as `folded`, so th
 comes back the way it was left, and a channel being read stays open when its category
 folds: the fold is about the list, not about what is on screen.
 
+A voice channel lists the people sitting in it under the channel, indented, with `muted`
+or `deaf` beside the ones who are, whether or not you are in that call: a server with
+four voice channels otherwise says nothing about three of them. The call you are in draws
+its own list instead, with speaking dots and each person's volume, so the same people are
+never listed twice.
+
 Below 60x20 the client shows a single centred line saying the terminal is too
 small, with the size it needs. It does not try to cram the layout.
 

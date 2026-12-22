@@ -53,6 +53,17 @@ pub struct TypingEntry {
     pub since: std::time::Instant,
 }
 
+/// where somebody is sitting in voice
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceWhere {
+    /// the channel they are in
+    pub channel: ChannelId,
+    /// muted on their end
+    pub self_mute: bool,
+    /// deafened on their end
+    pub self_deaf: bool,
+}
+
 /// everything the backend remembers about discord
 #[derive(Debug, Default)]
 pub struct Cache {
@@ -63,6 +74,7 @@ pub struct Cache {
     users: HashMap<UserId, User>,
     members: HashMap<GuildId, HashMap<UserId, Member>>,
     presences: HashMap<(GuildId, UserId), String>,
+    voice: HashMap<(GuildId, UserId), VoiceWhere>,
     read_state: HashMap<ChannelId, ReadState>,
     typing: HashMap<ChannelId, Vec<TypingEntry>>,
     max_messages: usize,
@@ -146,6 +158,34 @@ impl Cache {
             name(a).cmp(&name(b))
         });
         list
+    }
+
+    /// who is sitting in voice in one guild, channel by channel, in channel order
+    ///
+    /// the interface draws these under every voice channel, not only the one it is in,
+    /// because a server of four voice channels otherwise says nothing about three of them
+    pub fn voice_rooms(&self, guild: GuildId) -> Vec<(ChannelId, Vec<(UserId, bool, bool)>)> {
+        let mut rooms: std::collections::BTreeMap<ChannelId, Vec<(UserId, bool, bool)>> =
+            std::collections::BTreeMap::new();
+        for ((at, user), where_) in &self.voice {
+            if *at != guild {
+                continue;
+            }
+            rooms
+                .entry(where_.channel)
+                .or_default()
+                .push((*user, where_.self_mute, where_.self_deaf));
+        }
+        rooms.into_iter().collect()
+    }
+
+    /// what to call somebody in a guild: their nickname, their display name, or nothing
+    pub fn member_name(&self, guild: GuildId, user: UserId) -> Option<String> {
+        let member = self.members.get(&guild)?.get(&user)?;
+        member
+            .nick
+            .clone()
+            .or_else(|| member.user.as_ref().map(|user| user.display_name().to_owned()))
     }
 
     /// a member's presence string: online, idle, dnd, offline
@@ -242,6 +282,7 @@ impl Cache {
             "MESSAGE_DELETE" => self.apply_message_delete(body)?,
             "TYPING_START" => self.apply_typing(body)?,
             "PRESENCE_UPDATE" => self.apply_presence(body)?,
+            "VOICE_STATE_UPDATE" => self.apply_voice_state(body)?,
             "GUILD_MEMBER_ADD" | "GUILD_MEMBER_UPDATE" => self.apply_member(body)?,
             "GUILD_MEMBER_REMOVE" => self.apply_member_remove(body)?,
             // the same members arrive this way whether the gateway chunked them or
@@ -299,6 +340,25 @@ impl Cache {
             for presence in presences {
                 self.presences
                     .insert((guild.id, presence.user_id), presence.status.clone());
+            }
+        }
+        // a guild create carries who is already sitting in voice, so a client that
+        // joins a busy server knows before anybody moves
+        for state in &guild.voice_states {
+            match state.channel_id {
+                Some(channel) => {
+                    self.voice.insert(
+                        (guild.id, state.user_id),
+                        VoiceWhere {
+                            channel,
+                            self_mute: state.self_mute,
+                            self_deaf: state.self_deaf,
+                        },
+                    );
+                }
+                None => {
+                    self.voice.remove(&(guild.id, state.user_id));
+                }
             }
         }
         match self.guilds.iter_mut().find(|g| g.id == guild.id) {
@@ -402,6 +462,36 @@ impl Cache {
             name,
             since: std::time::Instant::now(),
         });
+        Ok(())
+    }
+
+    fn apply_voice_state(&mut self, body: &Value) -> Result<(), Error> {
+        let guild = body
+            .get("guild_id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| Error::Protocol("voice state with no guild".to_owned()))?;
+        let guild = GuildId::parse(guild)?;
+        let user = body
+            .get("user_id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| Error::Protocol("voice state with no user".to_owned()))?;
+        let user = UserId::parse(user)?;
+        match body.get("channel_id").and_then(Value::as_str) {
+            Some(channel) => {
+                self.voice.insert(
+                    (guild, user),
+                    VoiceWhere {
+                        channel: ChannelId::parse(channel)?,
+                        self_mute: body.get("self_mute").and_then(Value::as_bool).unwrap_or(false),
+                        self_deaf: body.get("self_deaf").and_then(Value::as_bool).unwrap_or(false),
+                    },
+                );
+            }
+            // no channel is somebody leaving voice, and their place goes with them
+            None => {
+                self.voice.remove(&(guild, user));
+            }
+        }
         Ok(())
     }
 
@@ -575,6 +665,63 @@ mod tests {
         let shown = cache.typing(channel);
         assert_eq!(shown.len(), 1, "{shown:?}");
         assert!(shown[0].since.elapsed() < TYPING_WINDOW, "stamped now");
+    }
+
+    #[test]
+    fn voice_states_are_kept_channel_by_channel_and_let_go_when_people_leave() {
+        let mut cache = Cache::new();
+        cache
+            .apply(
+                "GUILD_CREATE",
+                &json!({
+                    "id": "100",
+                    "name": "hack club",
+                    "voice_states": [
+                        { "user_id": "1", "channel_id": "500", "self_mute": true },
+                        { "user_id": "2", "channel_id": "500" },
+                        { "user_id": "3", "channel_id": "501" },
+                        // a state with no channel is somebody not in voice, and the guild
+                        // create sends those too
+                        { "user_id": "4", "channel_id": null }
+                    ]
+                }),
+            )
+            .expect("a guild");
+
+        let rooms = cache.voice_rooms(GuildId(100));
+        assert_eq!(rooms.len(), 2, "{rooms:?}");
+        assert_eq!(rooms[0].0, ChannelId(500));
+        assert_eq!(rooms[0].1.len(), 2, "{:?}", rooms[0].1);
+        assert!(rooms[0].1.iter().any(|(user, muted, _)| *user == UserId(1) && *muted));
+        assert_eq!(rooms[1].0, ChannelId(501));
+
+        // somebody moves from one channel to the other
+        cache
+            .apply(
+                "VOICE_STATE_UPDATE",
+                &json!({ "guild_id": "100", "user_id": "1", "channel_id": "501" }),
+            )
+            .expect("a move");
+        let rooms = cache.voice_rooms(GuildId(100));
+        assert_eq!(rooms[0].0, ChannelId(500));
+        assert_eq!(rooms[0].1.len(), 1, "the person who moved is not in two rooms");
+        assert_eq!(rooms[1].0, ChannelId(501));
+        assert_eq!(rooms[1].1.len(), 2);
+
+        // and somebody leaving voice is gone from both
+        cache
+            .apply(
+                "VOICE_STATE_UPDATE",
+                &json!({ "guild_id": "100", "user_id": "2", "channel_id": null }),
+            )
+            .expect("a leave");
+        // an empty room is not in the list at all: the list carries rooms with people
+        let rooms = cache.voice_rooms(GuildId(100));
+        assert_eq!(rooms.len(), 1, "{rooms:?}");
+        assert_eq!(rooms[0].0, ChannelId(501));
+        assert_eq!(rooms[0].1.len(), 2);
+        // another guild's states are not in this guild's rooms
+        assert!(cache.voice_rooms(GuildId(999)).is_empty());
     }
 
     #[test]

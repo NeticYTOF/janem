@@ -623,10 +623,28 @@ pub struct Guild {
     pub members: Option<Vec<Member>>,
     #[serde(default)]
     pub presences: Option<Vec<Presence>>,
+    /// who is sitting in voice, as a guild create sends it
+    #[serde(default)]
+    pub voice_states: Vec<GuildVoiceState>,
     #[serde(default)]
     pub features: Vec<String>,
     #[serde(default)]
     pub raw: Raw,
+}
+
+/// one person's place in voice, as a guild create sends it
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GuildVoiceState {
+    pub user_id: UserId,
+    /// the channel they are in, absent when they are not in voice
+    #[serde(default)]
+    pub channel_id: Option<ChannelId>,
+    /// muted on their end
+    #[serde(default)]
+    pub self_mute: bool,
+    /// deafened on their end
+    #[serde(default)]
+    pub self_deaf: bool,
 }
 
 /// the account janem is signed in as

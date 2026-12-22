@@ -196,6 +196,29 @@ pub fn snapshot(
             None => Vec::new(),
         };
 
+        // who is sitting in voice, channel by channel, so the list can say it for the
+        // channels that are not the one being listened to
+        let voice_rooms = match guild {
+            Some(guild_id) => cache
+                .voice_rooms(guild_id)
+                .into_iter()
+                .map(|(channel, people)| {
+                    let people = people
+                        .into_iter()
+                        .map(|(user, muted, deaf)| crate::app::VoiceElsewhere {
+                            name: cache
+                                .member_name(guild_id, user)
+                                .unwrap_or_else(|| user.to_string()),
+                            muted,
+                            deaf,
+                        })
+                        .collect();
+                    (channel.to_string(), people)
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+
         let typing = match channel {
             Some(channel_id) => cache
                 .typing(channel_id)
@@ -228,6 +251,7 @@ pub fn snapshot(
                 crate::app::group_members(&mut members);
                 members
             },
+            voice_rooms,
             typing,
             channel_name,
             channel_topic,

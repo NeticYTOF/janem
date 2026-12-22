@@ -136,6 +136,20 @@ pub fn group_members(members: &mut [MemberRow]) {
     members.sort_by_key(|member| u8::from(member.status == "offline"));
 }
 
+/// somebody sitting in a voice channel that is not the one being listened to
+///
+/// the call you are in has a richer row of its own, with speaking and a volume; this is
+/// what the channel list can say about everybody else
+#[derive(Debug, Clone, Default)]
+pub struct VoiceElsewhere {
+    /// what to call them
+    pub name: String,
+    /// muted on their end
+    pub muted: bool,
+    /// deafened on their end
+    pub deaf: bool,
+}
+
 /// one message row, already formatted for the width it will be drawn at
 #[derive(Debug, Clone)]
 pub struct MessageRow {
@@ -314,6 +328,8 @@ pub struct Snapshot {
     pub messages: Vec<MessageRow>,
     /// the member list
     pub members: Vec<MemberRow>,
+    /// who is sitting in voice, by channel id, for every channel but the one in the call
+    pub voice_rooms: Vec<(String, Vec<VoiceElsewhere>)>,
     /// the channel's pins, as (message id, one line about it)
     pub pins: Vec<(String, String)>,
     /// gifs for the picker, as (title, the url to send, how big it is)
@@ -3196,6 +3212,15 @@ pub fn mock_snapshot() -> Snapshot {
                 ],
             },
         ],
+        // somebody sitting in the voice channel the mock is not in, so the list has a
+        // room to draw that is not the call
+        voice_rooms: vec![(
+            "c6".into(),
+            vec![
+                VoiceElsewhere { name: "orry".into(), muted: false, deaf: false },
+                VoiceElsewhere { name: "someone".into(), muted: true, deaf: false },
+            ],
+        )],
         posts: vec![
             PostRow {
                 id: "700000000000000001".into(),

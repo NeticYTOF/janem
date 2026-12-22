@@ -75,6 +75,7 @@ Events are the only way state changes reach the interface.
 | `ReactionAdded` / `ReactionRemoved` | channel, message, emoji, user | updates the reaction bar on that row |
 | typing in the cache | channel, user, name, the moment it arrived | the cache keeps the entry and `typing()` leaves out anything older than ten seconds, so the line goes on its own. discord sends nothing when somebody stops or sends, so no event and no timer can say it: the clock is the only honest source |
 | `PresenceUpdated` | guild, user, status | recolours a member row |
+| voice states in the cache | guild, user, channel, whether they are muted or deafened, from the guild create and from every voice state update | `voice_rooms()` groups them by channel, so the interface can draw who is sitting in every voice channel rather than only the one it is in. a state with no channel is somebody leaving voice and their place goes with it, and the state is keyed by guild and user, so somebody moving between channels is in one room and not two |
 | `MembersLoaded` | guild, members, whether it was a search | fills the member pane |
 | `HistoryPage` | channel, messages, whether more exist | prepends and keeps the scroll anchored |
 | `ReadStateUpdated` | channel, last read id, mention count | clears or sets the unread marker |

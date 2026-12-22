@@ -698,6 +698,29 @@ fn draw_channels(frame: &mut Frame, app: &App, area: Rect) {
                     Span::styled("camera on".to_owned(), theme.dim(Token::Faint)),
                 ])));
             }
+        } else if channel.is_voice {
+            // a voice channel other people are sitting in says who, so a server with
+            // four of them is not four blank lines
+            if let Some((_, people)) =
+                app.snapshot.voice_rooms.iter().find(|(id, _)| id == &channel.id)
+            {
+                for person in people {
+                    let mut spans = vec![
+                        Span::styled("     ".to_owned(), theme.style(Token::Faint)),
+                        Span::styled(
+                            fit(&person.name, (inner.width as usize).saturating_sub(10)),
+                            theme.style(Token::Muted),
+                        ),
+                    ];
+                    if person.muted {
+                        spans.push(Span::styled(" muted".to_owned(), theme.dim(Token::Faint)));
+                    }
+                    if person.deaf {
+                        spans.push(Span::styled(" deaf".to_owned(), theme.dim(Token::Faint)));
+                    }
+                    items.push(ListItem::new(Line::from(spans)));
+                }
+            }
         }
     }
 
@@ -2886,10 +2909,38 @@ mod tests {
     }
 
     #[test]
+    fn a_voice_channel_you_are_not_in_says_who_is_sitting_in_it() {
+        let app = main_app();
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("lounge"), "{frame}");
+        // the room rows are indented under the channel, so the name is found there and
+        // not in a message body that happens to say the same thing
+        assert!(
+            frame.contains("     orry"),
+            "the room does not say who is sitting in it:\n{frame}"
+        );
+        assert!(frame.contains("someone muted"), "a muted person is not marked:\n{frame}");
+
+        // and when you are in that call, the call's own list is what draws, so the same
+        // people are not listed twice
+        let mut app = main_app();
+        app.voice = Some("c6".into());
+        app.voice_members =
+            vec![crate::app::VoiceRow::new("1".into(), "agneya".into(), false, false)];
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(!frame.contains("     orry"), "the room is drawn twice:\n{frame}");
+        assert!(frame.contains("agneya"), "{frame}");
+    }
+
+    #[test]
     fn nobody_is_listed_when_he_is_not_in_a_call() {
         let app = main_app();
         let frame = crate::dump_frame(&app, 100, 30);
-        assert!(!frame.contains("muted"), "{frame}");
+        // the call's own rows are what a call adds under the channel: the filter and the
+        // camera. somebody sitting in a voice channel you are not in is a different row
+        // and is drawn either way
+        assert!(!frame.contains("filter on"), "{frame}");
+        assert!(!frame.contains("camera on"), "{frame}");
     }
 
 

@@ -266,8 +266,8 @@ pub struct Snapshot {
     pub gifs: Vec<(String, String, String)>,
     /// stickers for the picker, as (the line to show, the id to send)
     pub stickers: Vec<(String, String)>,
-    /// the slash commands this channel offers, as (name, description)
-    pub commands: Vec<(String, String)>,
+    /// the slash commands this channel offers, in the order discord lists them
+    pub commands: Vec<CommandRow>,
     /// the posts of the forum being read
     pub posts: Vec<PostRow>,
     /// mentions and dms that want attention, newest first
@@ -284,6 +284,44 @@ pub struct Snapshot {
     pub latency_ms: Option<u128>,
     /// this server's own emoji, the ones people actually use
     pub emojis: Vec<EmojiRow>,
+}
+
+/// a slash command the composer can suggest
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommandRow {
+    /// what it is called, without the slash
+    pub name: String,
+    /// the one line that says what it does
+    pub description: String,
+    /// what it asks for, in the order it asks
+    pub options: Vec<CommandOptionRow>,
+}
+
+impl CommandRow {
+    /// what the word at this place is for, when the command still wants something
+    ///
+    /// `given` is which word follows the name, counting from zero, so the answer is the
+    /// option that word belongs to. a choice names its values, because they are the only
+    /// words the command will take there, and an option that takes anything says only
+    /// what it wants
+    pub fn wanted_next(&self, given: usize) -> Option<String> {
+        let option = self.options.get(given)?;
+        Some(match option.choices.is_empty() {
+            true => option.name.clone(),
+            false => format!("{}: {}", option.name, option.choices.join(", ")),
+        })
+    }
+}
+
+/// one thing a slash command asks for
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommandOptionRow {
+    /// what the command calls it
+    pub name: String,
+    /// whether the command will run without it
+    pub required: bool,
+    /// the values it will take, when it only takes some
+    pub choices: Vec<String>,
 }
 
 /// one of a server's custom emoji
@@ -2634,8 +2672,27 @@ pub fn mock_snapshot() -> Snapshot {
             ("m3".into(), "agneya: yeah it is, uptime 14 days".into()),
         ],
         commands: vec![
-            ("ping".into(), "check the bot is alive".into()),
-            ("remind".into(), "set a reminder".into()),
+            CommandRow {
+                name: "ping".into(),
+                description: "check the bot is alive".into(),
+                options: Vec::new(),
+            },
+            CommandRow {
+                name: "remind".into(),
+                description: "set a reminder".into(),
+                options: vec![
+                    CommandOptionRow {
+                        name: "what".into(),
+                        required: true,
+                        choices: Vec::new(),
+                    },
+                    CommandOptionRow {
+                        name: "when".into(),
+                        required: true,
+                        choices: vec!["now".into(), "later".into()],
+                    },
+                ],
+            },
         ],
         posts: vec![
             PostRow {

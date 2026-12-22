@@ -291,10 +291,7 @@ impl Live {
                     // channels asks again rather than showing the wrong commands
                     let showing = app.selected_channel().map(|row| row.id.clone());
                     if showing.as_deref() == Some(channel_id.to_string().as_str()) {
-                        app.snapshot.commands = commands
-                            .iter()
-                            .map(|command| (command.name.clone(), command.description.clone()))
-                            .collect();
+                        app.snapshot.commands = commands.iter().map(command_row).collect();
                     }
                 }
                 janem_discord::ClientEvent::Stickers { stickers } => {
@@ -1934,6 +1931,27 @@ pub enum Outcome {
     },
 }
 
+/// the shape the composer needs from a slash command: what it is called, its one line,
+/// and what it asks for in the order it asks
+///
+/// a choice keeps its name and drops its value, because the composer only has to name
+/// the words a person can type
+fn command_row(command: &janem_discord::AppCommand) -> crate::app::CommandRow {
+    crate::app::CommandRow {
+        name: command.name.clone(),
+        description: command.description.clone(),
+        options: command
+            .options
+            .iter()
+            .map(|option| crate::app::CommandOptionRow {
+                name: option.name.clone(),
+                required: option.required,
+                choices: option.choices.iter().map(|choice| choice.name.clone()).collect(),
+            })
+            .collect(),
+    }
+}
+
 /// work out what the composer should be suggesting, from what has been typed
 ///
 /// the token is whatever follows the last `@`, `#` or `:` with no space in between,
@@ -1957,13 +1975,16 @@ pub fn suggest(app: &mut App) {
             .snapshot
             .commands
             .iter()
-            .filter(|(name, description)| {
-                name.to_lowercase().starts_with(&needle)
-                    || description.to_lowercase().contains(&needle)
+            .filter(|command| {
+                command.name.to_lowercase().starts_with(&needle)
+                    || command.description.to_lowercase().contains(&needle)
             })
             .take(8)
-            .map(|(name, description)| {
-                (format!("/{name}  {description}"), format!("/{name} "))
+            .map(|command| {
+                (
+                    format!("/{}  {}", command.name, command.description),
+                    format!("/{} ", command.name),
+                )
             })
             .collect();
         app.autocomplete = if items.is_empty() {

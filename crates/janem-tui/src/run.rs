@@ -2065,6 +2065,22 @@ pub fn handle_mouse(app: &mut App, mouse: MouseEvent) -> Action {
                 app.dragging_members.set(true);
                 return Action::None;
             }
+            // the channel's thread count is a thing to press: it opens the list narrowed
+            // to this channel, which is the question the number just raised
+            if let Some((row, from, to)) = regions.header_threads {
+                if mouse.row == row && mouse.column >= from && mouse.column <= to {
+                    if let Some(channel) = app.reading_channel() {
+                        app.threads_channel = Some(channel);
+                        app.open_overlay(OverlayKind::Threads);
+                        return match app.snapshot.guilds.get(app.guild_index) {
+                            Some(guild) if guild.id != "dm" => Action::FetchThreads {
+                                guild: guild.id.clone(),
+                            },
+                            _ => Action::None,
+                        };
+                    }
+                }
+            }
             let Some(pane) = under else {
                 return Action::None;
             };
@@ -5534,6 +5550,47 @@ mod tests {
                     Some("in #off-topic".to_owned())
                 ),
             ]
+        );
+    }
+
+    #[test]
+    fn clicking_the_header_count_opens_the_list_narrowed_to_that_channel() {
+        let mut app = main_app();
+        app.guild_index = 1;
+        let at = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|channel| channel.name == "general")
+            .expect("the general channel");
+        app.channel_index = at;
+        // the frame is what records where the count landed
+        let _ = crate::dump_frame(&app, 100, 30);
+        let (row, from, to) = app
+            .regions
+            .get()
+            .header_threads
+            .expect("the header drew a count");
+        let click = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: (from + to) / 2,
+            row,
+            modifiers: KeyModifiers::NONE,
+        };
+        assert_eq!(
+            handle_mouse(&mut app, click),
+            Action::FetchThreads {
+                guild: "1".to_owned()
+            }
+        );
+        // the list is the channel's, not the server's, and the click does not also land
+        // on a message underneath
+        assert_eq!(app.threads_channel, Some("c1".to_owned()));
+        let overlay = app.overlay.as_ref().expect("the thread list");
+        assert_eq!(overlay.kind, OverlayKind::Threads);
+        assert_eq!(
+            overlay.title.as_deref(),
+            Some("threads in #general, tab for the server")
         );
     }
 

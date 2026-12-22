@@ -968,6 +968,9 @@ pub struct Regions {
     pub messages: ratatui::layout::Rect,
     /// the member list
     pub members: ratatui::layout::Rect,
+    /// the channel header's thread count, when one was drawn: the row, and the columns
+    /// it runs from and to. a number that raises a question is worth being able to press
+    pub header_threads: Option<(u16, u16, u16)>,
 }
 
 /// one setting whose values are a list to pick from

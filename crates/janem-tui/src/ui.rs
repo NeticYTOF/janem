@@ -180,6 +180,9 @@ fn draw_main(frame: &mut Frame, app: &App, area: Rect) {
         channels: columns[1],
         messages: columns[2],
         members: columns[3],
+        // filled in by the header when it draws a count, so a frame with none leaves it
+        // empty rather than pointing at where the last one was
+        header_threads: None,
     });
 
     draw_guilds(frame, app, columns[0]);
@@ -923,6 +926,16 @@ fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
         // one cell of air between the count and the pane's edge, the same gap the topic
         // keeps from it
         let gap = (area.width as usize).saturating_sub(left + right + 1).max(1);
+        // where it landed, so a click on it can be answered rather than landing on the
+        // conversation underneath
+        let mut regions = app.regions.get();
+        let from = area.x as usize + left + gap;
+        regions.header_threads = Some((
+            area.y,
+            from as u16,
+            (from + right).saturating_sub(1) as u16,
+        ));
+        app.regions.set(regions);
         spans.push(Span::styled(" ".repeat(gap), theme.dim(Token::Muted)));
         spans.push(Span::styled(
             threads_here,

@@ -252,6 +252,8 @@ fn run_tui(
         // whether the room comes out of the microphone, which is on unless it was
         // turned off
         noise_suppression: ui_flag(&config, "noise_suppression", true),
+        // whether anything on screen moves
+        motion: ui_flag(&config, "motion", true),
         // the categories folded shut last time, from the same ui table
         folded: config
             .ui
@@ -270,7 +272,7 @@ fn run_tui(
 
     // the widths a person set with the keyboard last time, so they do not have to set
     // them again every start
-    app.channel_width.set(ui_number(&config, "channel_width", 22).clamp(12, 40));
+    app.channel_width.set(ui_number(&config, "channel_width", 23).clamp(12, 40));
     app.member_width.set(ui_number(&config, "member_width", 24).clamp(14, 40));
 
     if mock {

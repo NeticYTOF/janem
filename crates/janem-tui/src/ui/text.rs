@@ -1,0 +1,117 @@
+//! Measuring, cutting and wrapping words. Everything here counts cells rather than
+//! letters, because a terminal does.
+
+use unicode_width::UnicodeWidthChar;
+
+/// how many cells a string takes on screen
+pub(crate) fn cell_width(text: &str) -> usize {
+    text.chars().map(|ch| ch.width().unwrap_or(0)).sum()
+}
+
+/// cut a string to a width in cells, with an ellipsis when something was cut
+pub fn fit(text: &str, width: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    if cell_width(text) <= width {
+        return text.to_owned();
+    }
+    let mut out = String::new();
+    let mut used = 0;
+    for ch in text.chars() {
+        let wide = ch.width().unwrap_or(0);
+        if used + wide > width - 1 {
+            break;
+        }
+        out.push(ch);
+        used += wide;
+    }
+    out.push('\u{2026}');
+    out
+}
+
+/// a name cut short but for its extension, because that is the part of a file name that
+/// says what kind of file will go up
+pub(super) fn fit_tail(text: &str, room: usize) -> String {
+    if text.chars().count() <= room || room < 4 {
+        return fit(text, room);
+    }
+    // a dot in the first character is a hidden file, not an extension
+    let extension: String = match text.rfind('.') {
+        Some(at) if at > 0 => text[at..].to_owned(),
+        _ => String::new(),
+    };
+    let kept = extension.chars().count();
+    if kept > room - 2 {
+        return fit(text, room);
+    }
+    let head: String = text.chars().take(room - kept - 1).collect();
+    format!("{head}\u{2026}{extension}")
+}
+
+/// wrap a paragraph to a width in cells
+pub fn wrap(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    let mut used = 0;
+    for word in text.split_whitespace() {
+        let word_width = cell_width(word);
+        if used > 0 && used + 1 + word_width > width {
+            lines.push(std::mem::take(&mut current));
+            used = 0;
+        }
+        if used > 0 {
+            current.push(' ');
+            used += 1;
+        }
+        current.push_str(word);
+        used += word_width;
+    }
+    if !current.is_empty() || lines.is_empty() {
+        lines.push(current);
+    }
+    lines
+}
+
+/// wrap a line that has been laid out already, leaving it alone while it fits
+///
+/// a poll option is indented on purpose, and wrapping it would eat that
+pub(super) fn wrap_kept(text: &str, width: usize) -> Vec<String> {
+    if cell_width(text) <= width {
+        return vec![text.to_owned()];
+    }
+    wrap(text, width)
+}
+
+/// the rows one line of the draft takes at this width, keeping every space
+///
+/// a word is broken only when it does not fit a row of its own, which is the rule every
+/// text box follows: prose wraps between words and a pasted url wraps wherever it has to
+pub(super) fn draft_rows(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut rows: Vec<String> = Vec::new();
+    let mut row = String::new();
+    let mut used = 0;
+    for ch in text.chars() {
+        let wide = ch.width().unwrap_or(0);
+        if used + wide > width && !row.is_empty() {
+            // break at the last space so a word is not cut when it does not have to be,
+            // and keep the space on the row it ends
+            match row.rfind(' ').filter(|at| *at > 0) {
+                Some(at) => {
+                    let rest = row[at + 1..].to_owned();
+                    row.truncate(at + 1);
+                    rows.push(std::mem::take(&mut row));
+                    row = rest;
+                }
+                None => rows.push(std::mem::take(&mut row)),
+            }
+            used = cell_width(&row);
+        }
+        row.push(ch);
+        used += wide;
+    }
+    rows.push(row);
+    rows
+}

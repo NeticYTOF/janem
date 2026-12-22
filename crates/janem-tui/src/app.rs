@@ -666,6 +666,15 @@ fn settings_items(app: &App) -> Vec<OverlayItem> {
         }),
     });
     items.push(OverlayItem {
+        label: "motion".to_owned(),
+        key: Some("enter".to_owned()),
+        description: Some(if app.settings.motion {
+            "on - lists glide and popups open".to_owned()
+        } else {
+            "off - everything is simply there".to_owned()
+        }),
+    });
+    items.push(OverlayItem {
         label: "messages kept per channel".to_owned(),
         key: Some("enter".to_owned()),
         description: Some(app.settings.messages_per_channel.to_string()),
@@ -768,6 +777,9 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
     }
     items
 }
+
+/// how long a notice stays: long enough to read twice, short enough not to be furniture
+pub const NOTICE_LIFE: std::time::Duration = std::time::Duration::from_secs(9);
 
 /// what a forum post's first message carries
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -949,7 +961,7 @@ impl OverlayKind {
         let close = keymap.keys_label(Binding::Dismiss);
         match self {
             Self::Confirm => format!("{pick} yes   {close} no"),
-            Self::Prompt => format!("{pick} saves   {close} cancels   an empty line clears it"),
+            Self::Prompt => format!("{pick} saves   {close} cancels   empty clears it"),
             _ => format!("{pick} pick   {close} close"),
         }
     }
@@ -1002,6 +1014,8 @@ pub struct Settings {
     pub notifications: bool,
     /// whether the room is taken out of the microphone before it is sent
     pub noise_suppression: bool,
+    /// whether things move from one place to another or are simply there
+    pub motion: bool,
     /// the accounts janem holds a session for, as (id, name), for the switch list
     pub accounts: Vec<(String, String)>,
     /// the id of the account in use, when it is one of them
@@ -1019,6 +1033,7 @@ impl Default for Settings {
             last_channels: std::collections::BTreeMap::new(),
             notifications: true,
             noise_suppression: true,
+            motion: true,
             accounts: Vec::new(),
             account: None,
             folded: Vec::new(),
@@ -1641,6 +1656,14 @@ pub struct App {
     pub confirm_signout: bool,
     /// true while a watched share is drawn big
     pub preview_big: bool,
+    /// the clock everything that moves is asked by, still until the loop starts it
+    pub motion: crate::motion::Motion,
+    /// what the conversation looked like last frame, so the next one can move from it
+    pub talk: std::cell::RefCell<crate::ui::Memory>,
+    /// the row each server was drawn on, for the mouse
+    pub guild_rows: std::cell::RefCell<Vec<Option<(u16, u16)>>>,
+    /// the row each forum post was drawn on, for the mouse
+    pub post_rows: std::cell::RefCell<Vec<Option<(u16, u16)>>>,
 }
 
 impl App {
@@ -1736,12 +1759,16 @@ impl App {
     channel_rows: std::cell::RefCell::new(Vec::new()),
     member_rows: std::cell::RefCell::new(Vec::new()),
     last_click: std::cell::RefCell::new(None),
-    channel_width: std::cell::Cell::new(22),
+    channel_width: std::cell::Cell::new(23),
     member_width: std::cell::Cell::new(24),
     dragging: std::cell::Cell::new(false),
     dragging_members: std::cell::Cell::new(false),
     confirm_signout: false,
     preview_big: false,
+            motion: crate::motion::Motion::default(),
+            talk: std::cell::RefCell::default(),
+            guild_rows: std::cell::RefCell::default(),
+            post_rows: std::cell::RefCell::default(),
         }
     }
 
@@ -1994,7 +2021,6 @@ impl App {
     /// seconds and then goes. a sentence that stays forever stops being read, and the
     /// status line is where the things that matter are supposed to be
     pub fn age_notices(&mut self) {
-        const LIFE: std::time::Duration = std::time::Duration::from_secs(9);
         match self.notice.clone() {
             None => self.notice_last = None,
             Some(text) => {
@@ -2003,7 +2029,7 @@ impl App {
                     // not cut short by the one before it
                     self.notice_last = Some(text);
                     self.notice_since = std::time::Instant::now();
-                } else if self.notice_since.elapsed() >= LIFE {
+                } else if self.notice_since.elapsed() >= NOTICE_LIFE {
                     self.notice = None;
                     self.notice_last = None;
                 }
@@ -2021,6 +2047,20 @@ impl App {
         self.voice_index = 0;
         self.voice_state = format!("voice: {reason}");
         self.notice = Some(format!("voice: {reason}"));
+    }
+
+    /// let things move, or have them simply be where they are, and remember which
+    pub fn toggle_motion(&mut self) {
+        let on = !self.settings.motion;
+        self.settings.motion = on;
+        self.motion.set(on);
+        let kept = self.save_setting("ui", "motion", if on { "on" } else { "off" });
+        self.notice = Some(match (on, kept) {
+            (true, true) => "motion is on".to_owned(),
+            (false, true) => "motion is off".to_owned(),
+            (true, false) => "motion is on, for this run only".to_owned(),
+            (false, false) => "motion is off, for this run only".to_owned(),
+        });
     }
 
     /// turn the room filter on or off, remember it, and say what it is now
@@ -2184,26 +2224,6 @@ impl App {
         } else {
             None
         }
-    }
-
-    /// which row of a pane a point is on
-    ///
-    /// the rail, the channel list and the member list are one line per row from the
-    /// top of their box, so the row is the distance from the top. the conversation
-    /// is not: its rows are as tall as their text, so a click there focuses the pane
-    /// rather than guessing at a message.
-    pub fn row_at(&self, pane: Pane, row: u16) -> Option<usize> {
-        let regions = self.regions.get();
-        let rect = match pane {
-            Pane::Guilds => regions.rail,
-            Pane::Channels => regions.channels,
-            Pane::Members => regions.members,
-            Pane::Messages => return None,
-        };
-        if row < rect.y || row >= rect.y + rect.height {
-            return None;
-        }
-        Some((row - rect.y) as usize)
     }
 
     /// the mentions and dms that deserve a popup right now

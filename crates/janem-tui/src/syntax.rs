@@ -105,7 +105,7 @@ pub fn line(code: &str, language: &str, theme: &Theme, width: usize) -> Vec<Span
                 if !run.is_empty() {
                     spans.push(Span::styled(std::mem::take(&mut run), plain));
                 }
-                spans.push(Span::styled(rest, theme.dim(Token::Faint)));
+                spans.push(Span::styled(rest, theme.style(Token::Faint)));
                 return spans;
             }
         }

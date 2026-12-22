@@ -1,0 +1,128 @@
+//! A forum with nothing open: its posts as tiles, because a channel of pictures is
+//! looked at rather than read down a list.
+
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::Style;
+use ratatui::text::Span;
+
+use super::{fit, wrap};
+use crate::app::{App, Pane};
+use crate::keymap::Binding;
+use crate::paint;
+use crate::theme::Token;
+
+/// the tiles. the list in the sidebar stays the thing the keys walk, so this cannot get
+/// out of step with what enter will open
+pub(super) fn grid(buf: &mut Buffer, app: &App, area: Rect) {
+    let theme = &app.theme;
+    let posts = &app.snapshot.posts;
+    if posts.is_empty() {
+        let said = format!("no posts yet, {} starts one", app.keymap.keys_label(Binding::ThreadNew));
+        let x = area.x + area.width.saturating_sub(said.chars().count() as u16) / 2;
+        let y = area.y + area.height / 2;
+        paint::write(buf, x, y, area.right(), &[Span::styled(said, theme.style(Token::Muted))]);
+        return;
+    }
+    let grid = Rect { x: area.x + 1, width: area.width.saturating_sub(2), ..area };
+    // as many tiles as fit at a readable size, at most four, each an equal share of the
+    // row, and never more columns than there are posts to put in them
+    let (gap, narrowest) = (1u16, 26u16);
+    let columns = ((grid.width + gap) / (narrowest + gap)).clamp(1, 4).min(posts.len() as u16);
+    let wide = grid.width.saturating_sub(gap * (columns - 1)) / columns;
+    // a wider tile gets taller, because the picture is the point of a media channel and
+    // four rows of it on a big screen is a stamp rather than a thumbnail
+    let tall = if wide >= 34 { 11 } else { 8 };
+    let visible = (grid.height / tall).max(1);
+    let row_of = app.post_index as u16 / columns;
+    let first = (row_of + 1).saturating_sub(visible);
+    for (index, post) in posts.iter().enumerate() {
+        let row = index as u16 / columns;
+        if row < first {
+            continue;
+        }
+        let tile = Rect {
+            x: grid.x + (index as u16 % columns) * (wide + gap),
+            y: grid.y + (row - first) * tall,
+            width: wide,
+            height: tall,
+        };
+        if tile.bottom() > grid.bottom() {
+            break;
+        }
+        let here = index == app.post_index;
+        let lit = app.motion.to(&format!("tile:{}", post.id), f32::from(here), if here { 0.0 } else { 220.0 });
+        let resting = paint::mix(theme.color(Token::Canvas), theme.color(Token::SurfaceAlt), 0.4);
+        let tone = paint::mix(resting, theme.color(Token::SurfaceAlt), lit);
+        paint::slab(buf, tile, tone);
+        if here {
+            let color = if app.focus == Pane::Channels { Token::Accent } else { Token::AccentDim };
+            for y in tile.y + 1..tile.bottom() - 1 {
+                buf[(tile.x, y)].set_symbol("\u{258c}").set_fg(theme.color(color));
+            }
+        }
+        let inside = Rect {
+            x: tile.x + 2,
+            y: tile.y + 1,
+            width: tile.width.saturating_sub(4),
+            height: tall - 2,
+        };
+        let mut y = inside.y;
+        let mut put = |spans: &[Span], y: &mut u16| {
+            if *y < inside.bottom() {
+                paint::write(buf, inside.x, *y, inside.right(), spans);
+                *y += 1;
+            }
+        };
+        let room = inside.width as usize;
+        let title = if here { theme.bold(Token::TextStrong) } else { theme.bold(Token::Text) };
+        for line in wrap(&post.title, room).into_iter().take(2) {
+            put(&[Span::styled(fit(&line, room), title)], &mut y);
+        }
+        // the tag is how a post is found again, so it keeps the last row whatever the
+        // words above it do
+        let stop = inside.bottom() - u16::from(!post.tags.is_empty());
+        let preview = app.post_previews.get(&post.id);
+        if let Some(preview) = preview {
+            let rows = stop.saturating_sub(y);
+            match &preview.path {
+                Some(path) if rows > 0 => {
+                    let drawn = app.media.borrow_mut().get(path, inside.width, rows).cloned();
+                    match drawn {
+                        Some(image) => {
+                            for line in image.lines() {
+                                put(&line.spans, &mut y);
+                            }
+                        }
+                        None => put(&[Span::styled("[picture]", theme.style(Token::Faint))], &mut y),
+                    }
+                }
+                None if preview.url.is_some() => {
+                    let light = 0.5 + 0.5 * app.motion.breath(1600.0, 0.0);
+                    let color = paint::mix(tone, theme.color(Token::Muted), light);
+                    put(
+                        &[Span::styled(fit("loading the picture", room), Style::default().fg(color))],
+                        &mut y,
+                    );
+                }
+                _ => {}
+            }
+        }
+        // a post with no picture is not an empty frame: it gets the first of what it said
+        if let Some(preview) = preview.filter(|preview| preview.url.is_none()) {
+            let said = crate::markdown::plain(&preview.text);
+            if !said.trim().is_empty() {
+                for line in wrap(&said, room) {
+                    if y >= stop {
+                        break;
+                    }
+                    put(&[Span::styled(line, theme.style(Token::Muted))], &mut y);
+                }
+            }
+        }
+        if !post.tags.is_empty() {
+            let mut last = inside.bottom() - 1;
+            put(&[Span::styled(fit(&post.tags.join(", "), room), theme.style(Token::Info))], &mut last);
+        }
+    }
+}

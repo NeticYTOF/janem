@@ -125,7 +125,7 @@ pub fn half_blocks_or_why(
     height: u16,
 ) -> Result<Rendered, String> {
     let file = image::ImageReader::open(path).map_err(|error| match error.kind() {
-        std::io::ErrorKind::NotFound => "the file is not on disk, it is still downloading".to_owned(),
+        std::io::ErrorKind::NotFound => "still downloading".to_owned(),
         std::io::ErrorKind::PermissionDenied => "the file cannot be read".to_owned(),
         _ => format!("the file would not open: {error}"),
     })?;

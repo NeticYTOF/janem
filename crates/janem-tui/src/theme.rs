@@ -12,10 +12,12 @@ use serde::Deserialize;
 /// every colour the interface uses, by name
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Token {
-    /// app background
+    /// the deepest plane: the server rail, the status line, the dark behind a popup
     Bg,
-    /// panes
+    /// the lists either side of the conversation
     Surface,
+    /// the conversation
+    Canvas,
     /// selected rows, composer
     SurfaceAlt,
     /// popups and menus
@@ -56,25 +58,26 @@ impl Token {
     /// the default palette
     pub const fn default_color(self) -> Color {
         match self {
-            Self::Bg => Color::Rgb(0x0b, 0x0c, 0x0e),
-            Self::Surface => Color::Rgb(0x12, 0x14, 0x17),
-            Self::SurfaceAlt => Color::Rgb(0x17, 0x1a, 0x1f),
-            Self::Overlay => Color::Rgb(0x1b, 0x1f, 0x25),
-            Self::Border => Color::Rgb(0x23, 0x27, 0x2e),
-            Self::BorderFocus => Color::Rgb(0x3a, 0x40, 0x49),
-            Self::Text => Color::Rgb(0xd7, 0xdb, 0xe0),
-            Self::TextStrong => Color::Rgb(0xf2, 0xf4, 0xf6),
-            Self::Muted => Color::Rgb(0x8a, 0x91, 0x99),
-            Self::Faint => Color::Rgb(0x5c, 0x63, 0x6b),
-            Self::Accent => Color::Rgb(0xe3, 0xa4, 0x4b),
-            Self::AccentDim => Color::Rgb(0xa8, 0x76, 0x2f),
-            Self::Ok => Color::Rgb(0x6f, 0xbf, 0x73),
-            Self::Warn => Color::Rgb(0xe3, 0xa4, 0x4b),
-            Self::Danger => Color::Rgb(0xd9, 0x61, 0x5b),
-            Self::Info => Color::Rgb(0x6f, 0xa8, 0xd9),
-            Self::Code => Color::Rgb(0xd8, 0xb4, 0x8a),
-            Self::MentionBg => Color::Rgb(0x2a, 0x21, 0x17),
-            Self::Unread => Color::Rgb(0xf2, 0xf4, 0xf6),
+            Self::Bg => Color::Rgb(0x0c, 0x15, 0x14),
+            Self::Surface => Color::Rgb(0x11, 0x1e, 0x1c),
+            Self::Canvas => Color::Rgb(0x17, 0x26, 0x24),
+            Self::SurfaceAlt => Color::Rgb(0x27, 0x40, 0x3b),
+            Self::Overlay => Color::Rgb(0x1d, 0x31, 0x2d),
+            Self::Border => Color::Rgb(0x2c, 0x43, 0x3e),
+            Self::BorderFocus => Color::Rgb(0x56, 0x7a, 0x71),
+            Self::Text => Color::Rgb(0xd2, 0xde, 0xd9),
+            Self::TextStrong => Color::Rgb(0xf3, 0xf8, 0xf5),
+            Self::Muted => Color::Rgb(0xa2, 0xb6, 0xaf),
+            Self::Faint => Color::Rgb(0x7f, 0x95, 0x8d),
+            Self::Accent => Color::Rgb(0xf7, 0xa8, 0xc4),
+            Self::AccentDim => Color::Rgb(0xa8, 0x70, 0x8a),
+            Self::Ok => Color::Rgb(0x8e, 0xd8, 0xa4),
+            Self::Warn => Color::Rgb(0xef, 0xc7, 0x6c),
+            Self::Danger => Color::Rgb(0xf5, 0x84, 0x67),
+            Self::Info => Color::Rgb(0x8f, 0xc4, 0xf2),
+            Self::Code => Color::Rgb(0xcf, 0xe0, 0xa4),
+            Self::MentionBg => Color::Rgb(0x2e, 0x2b, 0x31),
+            Self::Unread => Color::Rgb(0xf3, 0xf8, 0xf5),
         }
     }
 
@@ -83,6 +86,7 @@ impl Token {
         match self {
             Self::Bg => "bg",
             Self::Surface => "surface",
+            Self::Canvas => "canvas",
             Self::SurfaceAlt => "surface_alt",
             Self::Overlay => "overlay",
             Self::Border => "border",
@@ -104,9 +108,10 @@ impl Token {
     }
 
     /// every token, so the loader can walk them
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::Bg,
         Self::Surface,
+        Self::Canvas,
         Self::SurfaceAlt,
         Self::Overlay,
         Self::Border,
@@ -161,13 +166,6 @@ impl Theme {
         Style::default()
             .fg(self.color(foreground))
             .bg(self.color(background))
-    }
-
-    /// the dim modifier, for timestamps and secondary text
-    pub fn dim(&self, token: Token) -> Style {
-        Style::default()
-            .fg(self.color(token))
-            .add_modifier(Modifier::DIM)
     }
 
     /// bold text in a token's colour
@@ -326,8 +324,35 @@ mod tests {
     #[test]
     fn defaults_are_the_spec_palette() {
         let theme = Theme::default();
-        assert_eq!(theme.color(Token::Bg), Color::Rgb(0x0b, 0x0c, 0x0e));
-        assert_eq!(theme.color(Token::Accent), Color::Rgb(0xe3, 0xa4, 0x4b));
+        assert_eq!(theme.color(Token::Bg), Color::Rgb(0x0c, 0x15, 0x14));
+        assert_eq!(theme.color(Token::Accent), Color::Rgb(0xf7, 0xa8, 0xc4));
+    }
+
+    #[test]
+    fn every_word_can_be_read_on_every_plane_it_is_written_on() {
+        use crate::paint::contrast;
+        let planes = [Token::Bg, Token::Surface, Token::Canvas, Token::Overlay, Token::MentionBg];
+        let words = [
+            Token::Text,
+            Token::TextStrong,
+            Token::Muted,
+            Token::Faint,
+            Token::Accent,
+            Token::Ok,
+            Token::Warn,
+            Token::Danger,
+            Token::Info,
+            Token::Code,
+        ];
+        for plane in planes {
+            for word in words {
+                let ratio = contrast(word.default_color(), plane.default_color());
+                // the faintest words are still words; everything else clears the bar
+                // for body text
+                let least = if word == Token::Faint { 3.9 } else { 4.5 };
+                assert!(ratio >= least, "{} on {} is {ratio:.2}", word.name(), plane.name());
+            }
+        }
     }
 
     #[test]

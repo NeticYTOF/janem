@@ -15,7 +15,9 @@ pub mod icons;
 pub mod keymap;
 pub mod markdown;
 pub mod media;
+pub mod motion;
 pub mod notify;
+pub mod paint;
 pub mod run;
 pub mod syntax;
 pub mod theme;
@@ -82,6 +84,7 @@ pub fn dump_frame_ansi(app: &App, width: u16, height: u16) -> String {
                 (ratatui::style::Modifier::ITALIC, "3"),
                 (ratatui::style::Modifier::DIM, "2"),
                 (ratatui::style::Modifier::UNDERLINED, "4"),
+                (ratatui::style::Modifier::CROSSED_OUT, "9"),
             ] {
                 if style.add_modifier.contains(modifier) {
                     codes.push(code.to_owned());
@@ -173,7 +176,7 @@ mod tests {
         app.open_overlay(OverlayKind::Keymap);
         // the top of the list, in a box too short for all of it
         let top = dump_frame(&app, 100, 30);
-        assert!(top.contains("move: down"), "{top}");
+        assert!(top.contains("j / down"), "{top}");
         assert!(!top.contains("keymap.toml"), "{top}");
 
         // the last row, which is only on screen once the list has scrolled
@@ -182,7 +185,7 @@ mod tests {
         }
         let bottom = dump_frame(&app, 100, 30);
         assert!(bottom.contains("keymap.toml"), "{bottom}");
-        assert!(!bottom.contains("move: down"), "{bottom}");
+        assert!(!bottom.contains("j / down"), "{bottom}");
     }
 
     #[test]
@@ -193,7 +196,7 @@ mod tests {
         app.focus = Pane::Channels;
         app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
         let text = dump_frame(&app, 140, 40);
-        assert!(text.contains("# showcase"), "{text}");
+        assert!(text.contains("\u{2261} showcase"), "{text}");
         // the pane is narrow, so a long title is cut with an ellipsis, not hidden, and
         // a post that carries a tag shows it after the title
         assert!(text.contains("my fan is ma"), "{text}");
@@ -241,7 +244,7 @@ mod tests {
         let text = dump_frame(&app, 100, 30);
         println!("{text}");
         assert!(
-            text.contains("# showcase · help"),
+            text.contains("\u{2261} showcase · help"),
             "the heading names the filter: {text}"
         );
     }
@@ -264,14 +267,9 @@ mod tests {
         app.preview_big = true;
         let text = dump_frame(&app, 140, 40);
         println!("{text}");
-        let border = text
-            .lines()
-            .find(|line| line.contains("preview: rohan"))
-            .expect("the box is drawn");
-        assert!(
-            border.chars().filter(|ch| *ch == '─').count() > 40,
-            "a big share is wide: {border}"
-        );
+        assert!(text.contains("preview: rohan"));
+        let widest = text.lines().map(|line| line.matches('\u{2580}').count()).max();
+        assert!(widest > Some(68), "a big share is wide: {widest:?}");
     }
 
     #[test]

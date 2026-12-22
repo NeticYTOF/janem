@@ -1,0 +1,163 @@
+//! The bottom line: whether janem is connected, what the call is doing, and the keys
+//! that mean something right now.
+
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::text::Span;
+
+use super::cell_width;
+use crate::app::{App, Connection, Pane};
+use crate::keymap::Binding;
+use crate::paint;
+use crate::theme::Token;
+
+pub(super) fn draw(buf: &mut Buffer, app: &App, area: Rect) {
+    let theme = &app.theme;
+    let (label, token) = connection(app);
+    let ready = matches!(app.snapshot.connection, Connection::Ready);
+    // the line is quiet until something is wrong, and then the whole of it says so: a
+    // connection that is down is the one thing nobody should have to go looking for
+    let alarm = app.motion.to("alarm", f32::from(!ready), 300.0);
+    let base = theme.color(Token::Bg);
+    let tone = paint::mix(base, theme.color(token), if ready { 0.0 } else { 0.24 * alarm });
+    paint::fill(buf, area, tone);
+
+    let pulse = if ready { 1.0 } else { 0.35 + 0.65 * app.motion.breath(1400.0, 0.0) };
+    let mut spans = vec![
+        Span::styled(
+            "\u{25cf} ",
+            ratatui::style::Style::default().fg(paint::mix(tone, theme.color(token), pulse)),
+        ),
+        Span::styled(label, theme.style(if ready { Token::Muted } else { token })),
+    ];
+    // the latency is a measurement of a socket that is not there while the connection is
+    // down, so the number is left off rather than sitting beside "reconnecting for 42s"
+    // as if it still meant something
+    if ready && let Some(latency) = app.snapshot.latency_ms {
+        spans.push(Span::styled(format!(" {latency}ms"), theme.style(Token::Faint)));
+    }
+    if !app.snapshot.me.is_empty() {
+        spans.push(Span::styled(format!("  {}", app.snapshot.me), theme.style(Token::Muted)));
+    }
+    if app.voice.is_some() {
+        call(app, &mut spans);
+    }
+    let used = paint::width_of(&spans) + 2;
+    paint::write(buf, area.x + 1, area.y, area.right(), &spans);
+
+    // the keys sit at the far end, where they stay put while the left side changes. a
+    // hint that does not fit gives way whole keys at a time, never half a word
+    let hint = hint(app, area.width);
+    let mut parts: Vec<&str> = hint.split("  ").collect();
+    while !parts.is_empty() {
+        let said = parts.join("  ");
+        let wide = cell_width(&said);
+        if used + wide + 2 <= area.width as usize {
+            let x = area.right() - wide as u16 - 1;
+            paint::write(buf, x, area.y, area.right(), &paint::keys(theme, &said));
+            break;
+        }
+        parts.pop();
+    }
+}
+
+/// what the connection is, in words
+fn connection(app: &App) -> (String, Token) {
+    match &app.snapshot.connection {
+        Connection::Ready => ("ready".to_owned(), Token::Ok),
+        Connection::Connecting => ("connecting".to_owned(), Token::Warn),
+        // the count is the difference between a blip and an outage, and it only appears
+        // once it is worth reading, so a two second hiccup does not flash a number
+        Connection::Reconnecting { resumable } => {
+            let waited =
+                app.reconnecting_since.map(|since| since.elapsed().as_secs()).unwrap_or(0);
+            let mut said = if waited >= 5 {
+                format!("reconnecting for {waited}s")
+            } else {
+                "reconnecting".to_owned()
+            };
+            // a reconnect that cannot resume means the events in between are gone
+            if !resumable {
+                said.push_str(", some events were missed");
+            }
+            (said, Token::Warn)
+        }
+        Connection::Offline { reason } if !reason.is_empty() => {
+            (format!("offline: {reason}"), Token::Danger)
+        }
+        Connection::Offline { .. } => ("offline".to_owned(), Token::Danger),
+        Connection::AuthFailed => ("auth failed".to_owned(), Token::Danger),
+    }
+}
+
+/// where the call has got to, and whether the microphone is open: a shut one is silent,
+/// and silence with no explanation is the worst way to find out
+fn call(app: &App, spans: &mut Vec<Span<'static>>) {
+    let theme = &app.theme;
+    // the "voice:" prefix is the state machine's own words, and once the call is up the
+    // count is the whole story
+    let state = app.voice_state.strip_prefix("voice: ").unwrap_or(&app.voice_state);
+    let state = state.strip_prefix("connected, ").unwrap_or(state);
+    spans.push(Span::styled(format!("  {} ", theme.icons.voice_channel), theme.style(Token::Ok)));
+    if !state.is_empty() && state != "not in a call" {
+        spans.push(Span::styled(format!("{state}  "), theme.style(Token::Muted)));
+    }
+    // a build without sound says so instead of claiming a microphone it cannot use:
+    // "mic open" over a call that sends nothing costs somebody a whole conversation
+    spans.push(if !app.voice_sound {
+        Span::styled("no sound in this build", theme.style(Token::Warn))
+    } else if app.mic_open {
+        Span::styled("mic open", theme.style(Token::Ok))
+    } else {
+        Span::styled("mic shut", theme.bold(Token::Danger))
+    });
+}
+
+/// the keys worth naming, given where the keys are going
+fn hint(app: &App, width: u16) -> String {
+    let key = |binding| app.keymap.keys_label(binding);
+    if app.overlay.is_some() {
+        // the popup names its own keys, and two sets of keys on screen is one too many
+        return String::new();
+    }
+    match app.focus {
+        Pane::Guilds => "j/k pick a server  h/l move  i type  ? keys".to_owned(),
+        // in a call the channel pane also drives the people in it
+        Pane::Channels if !app.voice_members.is_empty() => format!(
+            "[/] pick  m mute  +/- vol  s share  {} talk  v leave",
+            key(Binding::PushToTalk),
+        ),
+        // a forum's keys are its own: the list is posts, and the two things a person
+        // wants from it are opening one and starting one
+        Pane::Channels if app.forum.is_some() => format!(
+            "j/k pick a post  enter opens it  {} new post  {} tag  esc back",
+            key(Binding::ThreadNew),
+            key(Binding::ForumFilter),
+        ),
+        Pane::Channels if width >= 120 => format!(
+            "j/k pick a channel  h/l move  i type  {} send a file  {} join voice  {} go to  ? keys",
+            key(Binding::AttachFile),
+            key(Binding::Voice),
+            key(Binding::Switcher),
+        ),
+        Pane::Channels => "j/k pick a channel  h/l move  i type  ? keys".to_owned(),
+        // the grid is a view of the list beside it, so the hint says where the keys that
+        // walk it live rather than pretending the tiles are the thing
+        Pane::Messages if app.forum.is_some() && app.snapshot.messages.is_empty() && !app.editing => {
+            "h goes to the list of posts  i type  ? keys".to_owned()
+        }
+        // while a message is being written the letters are letters, so naming what they
+        // do outside the box would be naming keys that do not work
+        Pane::Messages if app.editing => {
+            "enter sends  alt+enter new line  @ mention  : emoji  esc stops typing".to_owned()
+        }
+        Pane::Messages if width >= 120 => format!(
+            "j/k scroll  i type  {} open  {} reply  {} react  ? keys",
+            key(Binding::OpenSelected),
+            key(Binding::MessageReply),
+            key(Binding::React),
+        ),
+        Pane::Messages => "j/k scroll  i type  ? keys".to_owned(),
+        Pane::Members => "j/k pick a member  enter opens them  h/l move".to_owned(),
+    }
+}

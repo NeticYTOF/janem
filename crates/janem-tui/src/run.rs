@@ -3111,11 +3111,28 @@ fn pick_switcher(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
     let Some(item) = picked else {
         return Action::None;
     };
+    // the row is drawn with the rail's glyph in front of the name, so the channel is the
+    // one whose name the row carries, with that glyph or without it. the whole label is
+    // compared rather than its end, so a channel called "general" cannot be found by a
+    // row for "general chat"
     let found = app
         .snapshot
         .channels
         .iter()
-        .find(|row| !row.is_category && row.name == item.label)
+        .find(|row| {
+            !row.is_category
+                && (item.label == row.name
+                    || item.label
+                        == format!(
+                            "{} {}",
+                            if row.is_voice {
+                                app.theme.icons.voice_channel
+                            } else {
+                                app.theme.icons.text_channel
+                            },
+                            row.name
+                        ))
+        })
         .map(|row| row.id.clone());
     match found {
         Some(id) => {
@@ -5302,6 +5319,45 @@ mod tests {
     }
 
     #[test]
+    fn the_switcher_says_what_kind_of_channel_each_row_is_and_where_it_is() {
+        let mut app = main_app();
+        // the rail's second row is a server, the first is the dm list
+        app.guild_index = 1;
+        app.open_overlay(OverlayKind::Switcher);
+        let overlay = app.overlay.as_ref().expect("switcher");
+        assert!(
+            overlay
+                .title
+                .as_deref()
+                .unwrap_or_default()
+                .contains("hack club"),
+            "{:?}",
+            overlay.title
+        );
+        let labels: Vec<&str> = overlay.items.iter().map(|item| item.label.as_str()).collect();
+        // a text channel and a voice channel are drawn the way the rail draws them
+        assert!(labels.contains(&"# general"), "{labels:?}");
+        assert!(labels.contains(&"♪ lounge"), "{labels:?}");
+        // and the count is in words rather than a bare "unread"
+        assert!(
+            overlay
+                .items
+                .iter()
+                .any(|item| item.description.as_deref() == Some("2 mentions")),
+            "{:?}",
+            overlay.items.iter().map(|item| &item.description).collect::<Vec<_>>()
+        );
+
+        // the dm list is people, so it says so
+        app.guild_index = 0;
+        app.open_overlay(OverlayKind::Switcher);
+        assert_eq!(
+            app.overlay.as_ref().expect("switcher").title.as_deref(),
+            Some("go to a dm")
+        );
+    }
+
+    #[test]
     fn an_inbox_row_fits_the_narrowest_box_the_list_opens_in() {
         let mut app = main_app();
         app.snapshot.inbox[0].preview = "word ".repeat(40);
@@ -6814,10 +6870,19 @@ mod tests {
         app.open_overlay(OverlayKind::Inbox);
         let overlay = app.overlay.as_ref().expect("no inbox");
         assert_eq!(overlay.items.len(), 3);
-        assert!(overlay.items[0].label.contains("general"));
-        // each row carries the server it came from, which is what the scope narrows on
-        assert_eq!(overlay.items[0].key.as_deref(), Some("1"));
-        assert_eq!(overlay.items[2].key.as_deref(), Some("dm"));
+        // each row says the channel and the server it came from, in words
+        assert!(
+            overlay.items[0].label.contains("#general"),
+            "{:?}",
+            overlay.items[0].label
+        );
+        assert!(
+            overlay.items[0].label.contains("hack club"),
+            "{:?}",
+            overlay.items[0].label
+        );
+        // and no id is shown down the right hand side
+        assert!(overlay.items.iter().all(|item| item.key.is_none()));
     }
 
     #[test]
@@ -7407,7 +7472,7 @@ mod tests {
                 app.snapshot
                     .channels
                     .iter()
-                    .find(|channel| channel.name == row.label)
+                    .find(|channel| row.label.ends_with(&channel.name))
                     .map(|channel| channel.id.clone())
             })
             .expect("the switcher lists a channel");

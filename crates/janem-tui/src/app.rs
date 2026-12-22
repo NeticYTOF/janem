@@ -2592,6 +2592,53 @@ impl App {
                     Some(name) => format!("inbox in {name}, tab for everywhere"),
                     None => "inbox everywhere, tab for one server".to_owned(),
                 });
+                // the server is already in every row, and the key was only ever the
+                // handle the narrowing used: a column of server ids is not a thing to
+                // show anyone
+                for item in &mut overlay.items {
+                    item.key = None;
+                }
+                overlay
+            }
+            OverlayKind::Switcher => {
+                // the rows are drawn the way the rail draws them, so a voice channel is
+                // not mistaken for a text one, and the mention count sits on the row
+                // instead of a bare "unread"
+                let rows: Vec<OverlayItem> = self
+                    .snapshot
+                    .channels
+                    .iter()
+                    .filter(|channel| !channel.is_category)
+                    .map(|channel| {
+                        let glyph = if channel.is_voice {
+                            self.theme.icons.voice_channel
+                        } else {
+                            self.theme.icons.text_channel
+                        };
+                        OverlayItem {
+                            label: format!("{glyph} {}", channel.name),
+                            key: None,
+                            description: Some(match channel.mentions {
+                                0 if channel.unread => "unread".to_owned(),
+                                0 => String::new(),
+                                1 => "1 mention".to_owned(),
+                                n => format!("{n} mentions"),
+                            }),
+                        }
+                    })
+                    .collect();
+                let mut overlay = Overlay::of(kind, rows);
+                // the list holds one server's channels, so the title is where the server
+                // is named: a list of channel names with no server attached is a list of
+                // names that could belong anywhere
+                overlay.title = Some(match self.snapshot.guilds.get(self.guild_index) {
+                    // the dm list is people rather than a server's channels
+                    Some(guild) if guild.id == "dm" => "go to a dm".to_owned(),
+                    Some(guild) if !guild.name.is_empty() => {
+                        format!("go to a channel in {}", guild.name)
+                    }
+                    _ => "go to".to_owned(),
+                });
                 overlay
             }
             OverlayKind::Search => {

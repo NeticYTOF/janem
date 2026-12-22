@@ -20,6 +20,13 @@ use crate::app::{
 /// every event.
 pub fn inbox(cache: &janem_discord::Cache, dms: &[Channel], limit: usize) -> Vec<InboxRow> {
     let me = cache.me().map(|user| user.id);
+    // the row names its server when the list shows every server, so the names are
+    // looked up once here rather than once per row
+    let names: std::collections::HashMap<String, String> = cache
+        .guilds()
+        .into_iter()
+        .map(|guild| (guild.id.to_string(), guild.name.clone()))
+        .collect();
     let mut rows: Vec<InboxRow> = Vec::new();
 
     let mut consider = |channel: &Channel, direct: bool| {
@@ -41,6 +48,14 @@ pub fn inbox(cache: &janem_discord::Cache, dms: &[Channel], limit: usize) -> Vec
                     "dm".to_owned()
                 } else {
                     channel.guild_id.map(|id| id.to_string()).unwrap_or_default()
+                },
+                guild_name: if direct {
+                    String::new()
+                } else {
+                    channel
+                        .guild_id
+                        .and_then(|id| names.get(&id.to_string()).cloned())
+                        .unwrap_or_default()
                 },
                 channel: channel.id.to_string(),
                 channel_name: channel.display_name(),

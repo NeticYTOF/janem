@@ -2150,10 +2150,11 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
         | OverlayKind::Settings
         | OverlayKind::Theme
         | OverlayKind::Gifs
-        // a pin row and a search hit are an author and a sentence, so they need the
-        // room a palette has
+        // a pin row, a search hit and an inbox row are an author and a sentence, so
+        // they need the room a palette has
         | OverlayKind::Pins
-        | OverlayKind::Search => (
+        | OverlayKind::Search
+        | OverlayKind::Inbox => (
             ((area.width as u32 * 6 / 10).max(40)) as u16,
             content_height.min(max_height),
         ),
@@ -2169,8 +2170,7 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
         OverlayKind::Stickers
         | OverlayKind::Actions
         | OverlayKind::Reactions
-        | OverlayKind::Profile
-        | OverlayKind::Inbox => {
+        | OverlayKind::Profile => {
             (44, content_height.min(max_height))
         }
         // the file list needs room for names, which are longer than a sentence

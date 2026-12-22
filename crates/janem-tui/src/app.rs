@@ -292,6 +292,9 @@ pub struct InboxRow {
     /// the server it happened in, or `dm` for a direct message, so the list can be
     /// asked about one server
     pub guild: String,
+    /// what that server is called, empty for a direct message, so a row can say where
+    /// it happened when the list is showing every server
+    pub guild_name: String,
     /// the channel it happened in
     pub channel: String,
     /// what that channel is called
@@ -2578,9 +2581,12 @@ impl App {
                     .and_then(|id| self.snapshot.guilds.iter().find(|row| &row.id == id))
                     .map(|row| row.name.clone());
                 if let Some(id) = self.inbox_server.clone() {
-                    overlay
+                    // one server means the title says it, so the rows stop repeating it
+                    let mut narrowed = Overlay::of(kind, inbox_items(&self.snapshot, false));
+                    narrowed
                         .items
                         .retain(|item| item.key.as_deref() == Some(id.as_str()));
+                    overlay.items = narrowed.items;
                 }
                 overlay.title = Some(match name {
                     Some(name) => format!("inbox in {name}, tab for everywhere"),
@@ -3179,6 +3185,7 @@ pub fn mock_snapshot() -> Snapshot {
         inbox: vec![
             InboxRow {
                 guild: "1".into(),
+                guild_name: "hack club".into(),
                 channel: "100".into(),
                 channel_name: "general".into(),
                 author: "agneya".into(),
@@ -3187,6 +3194,7 @@ pub fn mock_snapshot() -> Snapshot {
             },
             InboxRow {
                 guild: "2".into(),
+                guild_name: "loadout".into(),
                 channel: "200".into(),
                 channel_name: "loadout".into(),
                 author: "orry".into(),
@@ -3195,6 +3203,7 @@ pub fn mock_snapshot() -> Snapshot {
             },
             InboxRow {
                 guild: "dm".into(),
+                guild_name: String::new(),
                 channel: "300".into(),
                 channel_name: "sleepy".into(),
                 author: "sleepy".into(),
@@ -3656,6 +3665,66 @@ mod tests {
     }
 }
 
+/// the inbox list, one row per mention
+///
+/// a row says the server it happened in when the list is showing every server, because
+/// two servers can hold a channel of the same name and "in #general" is then a guess;
+/// when the list is narrowed to one server the title already names it, so the row does
+/// not say it twice
+fn inbox_items(snapshot: &Snapshot, show_server: bool) -> Vec<OverlayItem> {
+    snapshot
+        .inbox
+        .iter()
+        .map(|row| {
+            // a channel is written the way the header writes it, and a dm is a person's
+            // name rather than a place
+            let channel = if row.guild == "dm" {
+                row.channel_name.clone()
+            } else {
+                format!("#{}", row.channel_name)
+            };
+            let prefix = if show_server && !row.guild_name.is_empty() {
+                format!("{} in {} on {}: ", row.author, channel, row.guild_name)
+            } else {
+                format!("{} in {}: ", row.author, channel)
+            };
+            OverlayItem {
+                label: fit_words(&prefix, &row.preview, ROW_ROOM),
+                // the key is the server, which is what the scope narrows on. a pick goes
+                // by the description, so nothing else reads it
+                key: Some(row.guild.clone()),
+                description: Some(format!("{}:{}", row.channel, row.message_id)),
+            }
+        })
+        .collect()
+}
+
+/// how wide a row of a message list has to fit: the narrowest box those lists open in,
+/// less its two borders
+pub(crate) const ROW_ROOM: usize = 58;
+
+/// a prefix and as much of the words as fits a row `room` cells wide
+///
+/// who and where comes first, so the words are what is cut with three dots. the words
+/// keep a dozen cells whatever the prefix is, so a server with a very long name is cut
+/// as well rather than leaving a row that is all name and no message
+pub(crate) fn fit_words(prefix: &str, words: &str, room: usize) -> String {
+    const LEAST: usize = 12;
+    let mut prefix = prefix.to_owned();
+    if prefix.chars().count() + LEAST > room {
+        let keep = room.saturating_sub(LEAST + 3);
+        prefix = prefix.chars().take(keep).collect::<String>() + "...";
+    }
+    let left = room.saturating_sub(prefix.chars().count()).max(LEAST);
+    if words.chars().count() > left {
+        // a cut that lands on a space would leave it in front of the dots
+        let kept: String = words.chars().take(left.saturating_sub(3)).collect();
+        format!("{prefix}{}...", kept.trim_end())
+    } else {
+        format!("{prefix}{words}")
+    }
+}
+
 /// the rows an overlay shows, built from what is on screen
 pub(crate) fn overlay_for(
     kind: OverlayKind,
@@ -3735,17 +3804,7 @@ pub(crate) fn overlay_for(
                 description: Some(id.clone()),
             })
             .collect(),
-        OverlayKind::Inbox => snapshot
-            .inbox
-            .iter()
-            .map(|row| OverlayItem {
-                label: format!("{} in {}: {}", row.author, row.channel_name, row.preview),
-                // the key is the server, which is what the scope narrows on. a pick
-                // goes by the description, so nothing else reads it
-                key: Some(row.guild.clone()),
-                description: Some(format!("{}:{}", row.channel, row.message_id)),
-            })
-            .collect(),
+        OverlayKind::Inbox => inbox_items(snapshot, true),
         OverlayKind::Pins => snapshot
             .pins
             .iter()

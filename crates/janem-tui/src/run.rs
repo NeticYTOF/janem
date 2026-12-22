@@ -2867,19 +2867,13 @@ fn pick_inbox(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
 /// words as fits the narrowest box the list opens in, so the author's name cannot push
 /// the sentence out of the box and the sentence cannot push the author out
 fn hit_row(author: String, content: &str, id: &str) -> (String, String) {
-    let room = 58usize.saturating_sub(author.chars().count() + 2).max(12);
     // the words, not the markers: a list row is one line, the same as an inbox row
     let body = crate::markdown::plain(content);
-    // the three dots count towards the room, or the row runs past the box
-    let line = if body.chars().count() > room {
-        body.chars()
-            .take(room.saturating_sub(3))
-            .collect::<String>()
-            + "..."
-    } else {
-        body
-    };
-    (id.to_owned(), format!("{author}: {line}"))
+    let prefix = format!("{author}: ");
+    (
+        id.to_owned(),
+        crate::app::fit_words(&prefix, &body, crate::app::ROW_ROOM),
+    )
 }
 
 /// whether a pins list that just arrived is about the channel being read
@@ -5308,6 +5302,77 @@ mod tests {
     }
 
     #[test]
+    fn an_inbox_row_fits_the_narrowest_box_the_list_opens_in() {
+        let mut app = main_app();
+        app.snapshot.inbox[0].preview = "word ".repeat(40);
+        app.snapshot.inbox[0].guild_name = "a server with a very long name".to_owned();
+        app.open_overlay(OverlayKind::Inbox);
+        let overlay = app.overlay.as_ref().expect("inbox");
+        for item in &overlay.items {
+            assert!(
+                item.label.chars().count() <= crate::app::ROW_ROOM,
+                "{}",
+                item.label
+            );
+        }
+        // who and where comes first, and the words keep a dozen cells, so a server with
+        // a long name is cut rather than the message disappearing
+        assert!(
+            overlay.items[0].label.contains("on a server"),
+            "{}",
+            overlay.items[0].label
+        );
+        assert!(
+            overlay.items[0].label.ends_with("..."),
+            "{}",
+            overlay.items[0].label
+        );
+    }
+
+    #[test]
+    fn the_inbox_names_the_server_until_it_is_narrowed_to_one() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Inbox);
+        let labels: Vec<String> = app
+            .overlay
+            .as_ref()
+            .expect("inbox")
+            .items
+            .iter()
+            .map(|item| item.label.clone())
+            .collect();
+        assert!(
+            labels.iter().any(|label| label.contains("on hack club")),
+            "{labels:?}"
+        );
+        // a dm has no server, so its row does not claim one
+        assert!(
+            labels
+                .iter()
+                .any(|label| label.contains("in sleepy") && !label.contains(" on ")),
+            "{labels:?}"
+        );
+
+        // narrowed to one server: the title says which, so the rows stop repeating it
+        app.inbox_server = Some("1".to_owned());
+        app.open_overlay(OverlayKind::Inbox);
+        let overlay = app.overlay.as_ref().expect("inbox");
+        assert!(
+            overlay.title.as_deref().unwrap_or_default().contains("hack club"),
+            "{:?}",
+            overlay.title
+        );
+        assert!(
+            overlay
+                .items
+                .iter()
+                .all(|item| !item.label.contains(" on ")),
+            "{:?}",
+            overlay.items.iter().map(|item| &item.label).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
     fn a_search_hit_on_screen_is_landed_on_now() {
         let mut app = main_app();
         let id = app.snapshot.messages[1].id.clone();
@@ -5624,6 +5689,7 @@ mod tests {
     fn inbox_row(channel: &str, message_id: &str, preview: &str) -> crate::app::InboxRow {
         crate::app::InboxRow {
             guild: "1".to_owned(),
+            guild_name: "hack club".to_owned(),
             channel: channel.to_owned(),
             channel_name: "general".to_owned(),
             author: "agneya".to_owned(),

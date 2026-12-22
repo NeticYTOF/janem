@@ -121,6 +121,7 @@ the next one each press and clearing them once all are on, so a tag is never stu
 post with no way to take it off.
 | `switcher` | `ctrl+p` | go to a channel |
 | `palette` | `ctrl+k` | every command, with its key |
+| `threads` | `T` | every active thread in this server, unread first, then the one that moved last, each row saying which channel it hangs off and whether it is unread. `t` opens the thread a message is in, this lists every thread there is, so the two sit on the same key the way `g` and `G` do. picking one opens it and puts the rail on the channel it hangs off |
 | `inbox` | `ctrl+i` | mentions and unreads. `tab` in the list asks the other question: everywhere, or only the server the rail is on, with the title saying which and the rows carrying their server |
 | `settings` | `,`, `ctrl+n` | settings, including this file's path |
 | `help` | `?` | this list, drawn from the file |

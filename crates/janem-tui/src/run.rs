@@ -966,6 +966,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 return match kind {
                     OverlayKind::Actions => pick_message_action(app, picked.as_ref()),
                     OverlayKind::Switcher => pick_switcher(app, picked.as_ref()),
+                    OverlayKind::Threads => pick_thread(app, picked.as_ref()),
                     OverlayKind::Palette => pick_palette(app, picked.as_ref()),
                     OverlayKind::Confirm => pick_confirm(app, picked.as_ref()),
                     OverlayKind::Pins => pick_pin(app, picked.as_ref()),
@@ -1391,6 +1392,18 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
         Binding::Inbox => {
             app.open_overlay(OverlayKind::Inbox);
             Action::None
+        }
+        Binding::Threads => {
+            app.open_overlay(OverlayKind::Threads);
+            // a list of threads is only as good as the threads that have been asked for,
+            // so opening it asks again: the server answers with what is active now, and a
+            // thread that started an hour ago should not need a restart to appear
+            match app.snapshot.guilds.get(app.guild_index) {
+                Some(guild) if guild.id != "dm" => Action::FetchThreads {
+                    guild: guild.id.clone(),
+                },
+                _ => Action::None,
+            }
         }
         Binding::MoveDown => {
             let was = focused_index(app);
@@ -3160,6 +3173,50 @@ fn message_link(app: &App) -> Option<String> {
     Some(format!("https://discord.com/channels/{guild}/{channel}/{}", message.id))
 }
 
+/// open the thread a row names, and move the rail to the channel it hangs off
+///
+/// a thread is a row of its own in more than one list, so the lookup lives in one place
+/// rather than in each list's pick. the label is matched whole, with the thread glyph or
+/// without it, so a thread called "general" cannot be found by a row for "general chat"
+fn open_thread_row(app: &mut App, label: &str) -> Option<Action> {
+    let thread = app.snapshot.threads.iter().find(|row| {
+        label == row.name || label == format!("{} {}", app.theme.icons.thread, row.name)
+    })?;
+    let (id, name, parent_id) = (
+        thread.id.clone(),
+        thread.name.clone(),
+        thread.parent_id.clone(),
+    );
+    // the rail moves to the channel the thread hangs off, so leaving the thread lands
+    // there and the rail is not pointing somewhere else in the meantime
+    if let Some(index) = app
+        .snapshot
+        .channels
+        .iter()
+        .position(|row| row.id == parent_id)
+    {
+        app.channel_index = index;
+    }
+    app.thread_open = Some((id.clone(), name.clone()));
+    Some(Action::OpenThread { id, name })
+}
+
+/// what enter does in the thread browser: opens the thread the row names
+fn pick_thread(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
+    let Some(item) = picked else {
+        return Action::None;
+    };
+    match open_thread_row(app, &item.label) {
+        Some(action) => action,
+        None => {
+            // the list was built from the threads that were known when it opened, and a
+            // thread can be archived while it is on screen
+            app.notice = Some("that thread is not in this list any more".to_owned());
+            Action::None
+        }
+    }
+}
+
 /// what enter does in the channel switcher: goes to the channel the row names
 ///
 /// the rows carry the name because that is what is worth reading, so the id is looked
@@ -3191,26 +3248,9 @@ fn pick_switcher(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
                         ))
         })
         .map(|row| row.id.clone());
-    // a thread is a row of its own, and going to one is opening its channel: the row is
-    // matched whole, with the thread glyph or without it
-    if let Some(thread) = app.snapshot.threads.iter().find(|row| {
-        item.label == row.name || item.label == format!("{} {}", app.theme.icons.thread, row.name)
-    }) {
-        // the rail moves to the channel the thread hangs off, so leaving the thread lands
-        // there and the rail is not pointing somewhere else in the meantime
-        if let Some(index) = app
-            .snapshot
-            .channels
-            .iter()
-            .position(|row| row.id == thread.parent_id)
-        {
-            app.channel_index = index;
-        }
-        app.thread_open = Some((thread.id.clone(), thread.name.clone()));
-        return Action::OpenThread {
-            id: thread.id.clone(),
-            name: thread.name.clone(),
-        };
+    // a thread is a row of its own, and going to one is opening its channel
+    if let Some(action) = open_thread_row(app, &item.label) {
+        return action;
     }
     // a dm lives on the dm list, so going to one is two moves: the rail to the dm list
     // and the channel list to that person. that list is built in the same order as the
@@ -5432,6 +5472,80 @@ mod tests {
         assert!(
             labels.iter().any(|label| label.contains("fan noise")),
             "{labels:?}"
+        );
+    }
+
+    #[test]
+    fn the_thread_browser_lists_every_thread_and_says_where_each_one_lives() {
+        let mut app = main_app();
+        app.guild_index = 1;
+        // T opens the list, and asks the server what is active on the way: a browser is
+        // only as good as the threads that have been asked for
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Char('T'))),
+            Action::FetchThreads {
+                guild: "1".to_owned()
+            }
+        );
+        let overlay = app.overlay.as_ref().expect("the thread browser");
+        assert_eq!(overlay.kind, OverlayKind::Threads);
+        // the title names the server, because a thread name can live in two of them, and
+        // says how the list is ordered so the top row is not a guess
+        assert_eq!(
+            overlay.title.as_deref(),
+            Some("threads in hack club, unread first")
+        );
+        let glyph = app.theme.icons.thread;
+        let rows: Vec<(String, Option<String>)> = overlay
+            .items
+            .iter()
+            .map(|item| (item.label.clone(), item.description.clone()))
+            .collect();
+        // the unread one first, then the one that is only alive, each saying which
+        // channel it hangs off
+        assert_eq!(
+            rows,
+            vec![
+                (
+                    format!("{glyph} the homelab box"),
+                    Some("unread in #general".to_owned())
+                ),
+                (
+                    format!("{glyph} fan noise"),
+                    Some("in #off-topic".to_owned())
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn picking_a_thread_in_the_browser_opens_it_and_moves_the_rail_to_its_channel() {
+        let mut app = main_app();
+        app.guild_index = 1;
+        app.open_overlay(OverlayKind::Threads);
+        // the second row: a thread that is not unread is still a place to go
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = 1;
+        }
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::OpenThread {
+                id: "900000000000000002".to_owned(),
+                name: "fan noise".to_owned(),
+            }
+        );
+        // leaving the thread lands on the channel it hangs off rather than wherever the
+        // rail happened to be
+        let at = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|channel| channel.id == "c4")
+            .expect("the off-topic channel");
+        assert_eq!(app.channel_index, at);
+        assert_eq!(
+            app.thread_open,
+            Some(("900000000000000002".to_owned(), "fan noise".to_owned()))
         );
     }
 

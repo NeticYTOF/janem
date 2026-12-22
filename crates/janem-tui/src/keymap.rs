@@ -87,6 +87,8 @@ pub enum Binding {
     ThreadNew,
     /// open the thread on the selected message
     ThreadOpen,
+    /// every active thread in this server
+    Threads,
     /// edit your own message
     MessageEdit,
     /// delete your own message
@@ -150,7 +152,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 50] = [
+    pub const ALL: [Binding; 51] = [
         Binding::MoveDown,
         Binding::MoveUp,
         Binding::PaneNext,
@@ -162,6 +164,7 @@ impl Binding {
         Binding::React,
         Binding::ThreadOpen,
         Binding::ThreadNew,
+        Binding::Threads,
         Binding::MessageReply,
         Binding::MessageEdit,
         Binding::MessageDelete,
@@ -240,6 +243,7 @@ impl Binding {
             Binding::MembersMore => "members_more",
             Binding::Acknowledge => "acknowledge",
             Binding::ThreadNew => "thread_new",
+            Binding::Threads => "threads",
             Binding::ThreadOpen => "thread_open",
             Binding::MessageEdit => "message_edit",
             Binding::MessageDelete => "message_delete",
@@ -296,6 +300,7 @@ impl Binding {
             Binding::MembersMore => "load more members",
             Binding::Acknowledge => "mark this server read",
             Binding::ThreadNew => "start a thread",
+            Binding::Threads => "every active thread in this server",
             Binding::ThreadOpen => "open the thread",
             Binding::MessageEdit => "edit your message",
             Binding::MessageDelete => "delete your message",
@@ -577,6 +582,9 @@ impl Keymap {
         set(Binding::React, &[plain(KeyCode::Char('r'))]);
         set(Binding::ThreadOpen, &[plain(KeyCode::Char('t'))]);
         set(Binding::ThreadNew, &[plain(KeyCode::Char('M'))]);
+        // capital T: t opens the thread a message is in, T lists every thread there is,
+        // so the two live on the same key the way g and G do
+        set(Binding::Threads, &[plain(KeyCode::Char('T'))]);
         set(Binding::MessageReply, &[plain(KeyCode::Char('R'))]);
         set(Binding::MessageEdit, &[plain(KeyCode::Char('e'))]);
         set(Binding::MessageDelete, &[plain(KeyCode::Char('d'))]);

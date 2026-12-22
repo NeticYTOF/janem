@@ -2207,6 +2207,7 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
             | OverlayKind::Prompt
             | OverlayKind::Search
             | OverlayKind::Files
+            | OverlayKind::Threads
     );
     // the box is as tall as the rows it has, plus its two borders and the filter
     // line when it has one, so a two row list is a four row box instead of a tall
@@ -2231,6 +2232,7 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
         // they need the room a palette has
         | OverlayKind::Pins
         | OverlayKind::Search
+        | OverlayKind::Threads
         | OverlayKind::Inbox => (
             ((area.width as u32 * 6 / 10).max(40)) as u16,
             content_height.min(max_height),

@@ -129,6 +129,10 @@ pub struct ThreadRow {
     pub parent_id: String,
     /// unread
     pub unread: bool,
+    /// the newest message's id, which is what the server sorts an active thread by: the
+    /// ids are snowflakes, so a list can put the thread that moved last at the top
+    /// without asking any clock what time it is
+    pub last: String,
 }
 
 /// one post in a forum, as the channel list draws it
@@ -861,6 +865,8 @@ pub enum OverlayKind {
     Palette,
     /// channels, threads and dms
     Switcher,
+    /// every active thread in the server, unread first
+    Threads,
     /// what you can do to one message
     Actions,
     /// emoji to react with
@@ -907,6 +913,7 @@ impl OverlayKind {
         match self {
             Self::Palette => "commands",
             Self::Switcher => "go to",
+            Self::Threads => "threads",
             Self::Actions => "message",
             Self::Reactions => "react",
             Self::Profile => "member",
@@ -2627,6 +2634,45 @@ impl App {
                 }
                 overlay
             }
+            OverlayKind::Threads => {
+                // every thread the server calls active, in one list: a thread is worth
+                // reaching without first finding the channel it hangs off
+                let mut rows: Vec<&ThreadRow> = self.snapshot.threads.iter().collect();
+                // unread first, then the one that moved last. those are the two reasons
+                // to open this list - something is waiting, or something is alive - and
+                // the order says which question it is answering
+                rows.sort_by(|a, b| {
+                    b.unread
+                        .cmp(&a.unread)
+                        .then_with(|| Self::newest_first(&a.last, &b.last))
+                });
+                let items = rows
+                    .into_iter()
+                    .map(|thread| OverlayItem {
+                        label: format!("{} {}", self.theme.icons.thread, thread.name),
+                        key: None,
+                        description: Some(match (thread.unread, thread.parent.is_empty()) {
+                            (true, false) => format!("unread in #{}", thread.parent),
+                            (false, false) => format!("in #{}", thread.parent),
+                            (true, true) => "unread".to_owned(),
+                            (false, true) => "thread".to_owned(),
+                        }),
+                    })
+                    .collect();
+                let mut overlay = Overlay::of(kind, items);
+                // the title names the server, because the same thread name can live in
+                // two of them, and says how the list is ordered so the top row is not a
+                // guess
+                overlay.title = Some(
+                    match self.snapshot.guilds.get(self.guild_index) {
+                        Some(guild) if guild.id != "dm" => {
+                            format!("threads in {}, unread first", guild.name)
+                        }
+                        _ => "threads, unread first".to_owned(),
+                    },
+                );
+                overlay
+            }
             OverlayKind::Switcher => {
                 // the rows are drawn the way the rail draws them, so a voice channel is
                 // not mistaken for a text one, and the mention count sits on the row
@@ -2896,6 +2942,15 @@ fn id_after(a: &str, b: &str) -> bool {
     match (a.parse::<u64>(), b.parse::<u64>()) {
         (Ok(a), Ok(b)) => a > b,
         _ => a.len().cmp(&b.len()).then_with(|| a.cmp(b)).is_gt(),
+    }
+}
+
+/// the same comparison as an order a list can be sorted by: the newer id first
+fn newest_first(a: &str, b: &str) -> std::cmp::Ordering {
+    match (Self::id_after(a, b), Self::id_after(b, a)) {
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        _ => std::cmp::Ordering::Equal,
     }
 }
 
@@ -3434,6 +3489,7 @@ pub fn mock_snapshot() -> Snapshot {
                 parent: "general".into(),
                 parent_id: "c1".into(),
                 unread: true,
+                last: "900000000000000009".into(),
             },
             ThreadRow {
                 id: "900000000000000002".into(),
@@ -3441,6 +3497,7 @@ pub fn mock_snapshot() -> Snapshot {
                 parent: "off-topic".into(),
                 parent_id: "c4".into(),
                 unread: false,
+                last: "900000000000000008".into(),
             },
         ],
         inbox: vec![
@@ -3999,6 +4056,9 @@ pub(crate) fn overlay_for(
     };
 
     let items = match kind {
+        // the thread list is built where it is opened, because every row carries the
+        // thread glyph from the theme and the title names the server being read
+        OverlayKind::Threads => Vec::new(),
         // every key here comes from the keymap, so a remapped key shows the key
         // that actually fires it instead of the one it shipped with
         OverlayKind::Palette => {
@@ -4016,6 +4076,11 @@ pub(crate) fn overlay_for(
                 item("react", Some(&keys(Binding::React)), Some("message")),
                 item("open the thread", Some(&keys(Binding::ThreadOpen)), Some("message")),
                 item("start a thread", Some(&keys(Binding::ThreadNew)), Some("message")),
+                item(
+                    "every thread in this server",
+                    Some(&keys(Binding::Threads)),
+                    Some("thread"),
+                ),
                 item("mark channel read", Some(&keys(Binding::Acknowledge)), Some("channel")),
                 item("jump to the first message you have not read", Some(&keys(Binding::JumpUnread)), Some("channel")),
                 item("jump to the newest message", Some(&keys(Binding::Newest)), Some("channel")),

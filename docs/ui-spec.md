@@ -357,6 +357,11 @@ reading.
 | react | `r` | emoji glyph, shortcode and meaning, from the same table the composer completes from | reacts |
 | member | `enter` on a member | name, presence, dm, mention, roles, join date, bot tag | opens a dm, or arms the composer with a mention |
 | pinned | `shift+p` | author and first line of each pin | jumps to it when it is loaded |
+The message list is a window over the conversation: it opens on the newest message and
+sits at the bottom while the cursor is there, and walking up with the keys moves the
+window up to the message under the cursor with two lines of what came before it. A
+message that arrives while the cursor is on the newest one moves the cursor with it.
+
 | inbox | `ctrl+i` | unread mentions and dms, newest first, each row naming its server. `tab` narrows the list to the server the rail is on and back to everywhere, and the title says which it is (`inbox everywhere, tab for one server` / `inbox in hack club, tab for everywhere`); on the dms row there is no server to narrow to and the notice says so | jumps to it, or says it is in another server |
 | search | `/` | results, "author: first line" | jumps to it when it is loaded |
 | gifs | `g` | tenor results, title, size and url; opens on trending | `enter` on a new search searches, `enter` on the search that is showing sends the gif under the cursor |

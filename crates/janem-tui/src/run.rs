@@ -31,6 +31,9 @@ pub struct Live {
     media: std::collections::HashMap<String, Vec<String>>,
     /// the direct messages, as the backend last sent them
     dms: Vec<janem_discord::model::Channel>,
+    /// the channel the last snapshot was built for, so a page arriving for another one
+    /// can be told from a list that grew under the cursor
+    channel: Option<janem_discord::ChannelId>,
 }
 
 impl Live {
@@ -47,6 +50,7 @@ impl Live {
             dirty: true,
             media: std::collections::HashMap::new(),
             dms: Vec::new(),
+            channel: None,
         }
     }
 
@@ -441,6 +445,10 @@ impl Live {
                 .and_then(|row| row.id.parse::<u64>().ok())
                 .map(janem_discord::ChannelId),
         };
+        // the channel this snapshot is for, so a page that arrives for a different
+        // channel can be told apart from one that grew under the cursor
+        let opened = channel != self.channel;
+        self.channel = channel;
         let was = std::mem::replace(
             &mut app.snapshot.connection,
             crate::adapter::connection_of(&self.connection),
@@ -462,7 +470,18 @@ impl Live {
             &self.connection,
             self.latency_ms,
         );
+        // whether the cursor was on the newest message before the rebuild, and which
+        // message that was, so the list can follow a conversation that grows while it is
+        // being read without moving for anyone who had scrolled up
+        let following = app.at_bottom();
+        let was_last = app.snapshot.messages.last().map(|row| row.id.clone());
         app.snapshot = next;
+        if opened {
+            // a channel that has just been opened lands on its newest message
+            app.message_index = app.snapshot.messages.len().saturating_sub(1);
+        } else if following {
+            app.follow_newest(was_last.as_deref());
+        }
         // a jump from the inbox lands here, because this is where the page for the
         // channel it pointed at first exists
         app.settle_jump();
@@ -5442,6 +5461,30 @@ mod tests {
         assert_eq!(handle_key(&mut app, key(KeyCode::Esc)), Action::None);
         assert!(app.notice.is_none());
         assert!(!app.leader);
+    }
+
+    #[test]
+    fn the_list_follows_a_message_that_arrives_while_it_is_being_read() {
+        let mut app = main_app();
+        app.message_index = app.snapshot.messages.len() - 1;
+        assert!(app.at_bottom());
+        let was_last = app.snapshot.messages.last().map(|row| row.id.clone());
+
+        // one arrives
+        let mut fresh = app.snapshot.messages.last().expect("messages").clone();
+        fresh.id = "m99".into();
+        app.snapshot.messages.push(fresh);
+        app.follow_newest(was_last.as_deref());
+        assert_eq!(app.message_index, app.snapshot.messages.len() - 1);
+    }
+
+    #[test]
+    fn a_list_scrolled_up_is_not_at_the_bottom() {
+        let mut app = main_app();
+        app.message_index = 0;
+        assert!(!app.at_bottom(), "the first message is not the newest");
+        app.snapshot.messages.clear();
+        assert!(!app.at_bottom(), "an empty list has no bottom to be at");
     }
 
     #[test]

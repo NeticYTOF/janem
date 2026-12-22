@@ -1037,7 +1037,21 @@ fn draw_messages(frame: &mut Frame, app: &App, area: Rect) {
 
     let height = inner.height as usize;
     let total = lines.len();
-    let skip = total.saturating_sub(height);
+    // the window follows the cursor. with the cursor on the newest message it sits at
+    // the bottom, the way every chat client does, and walking up the list brings the
+    // window up to the message under the cursor, with a line or two of what came before
+    // it. without this the window never moved, so a message above it could be picked
+    // with the keys and never be seen
+    let bottom = total.saturating_sub(height);
+    let mut skip = bottom;
+    if let Some((start, end)) = spans.get(app.message_index).copied() {
+        if start < skip {
+            skip = start.saturating_sub(2);
+        } else if end >= skip + height {
+            skip = (end + 1).saturating_sub(height);
+        }
+        skip = skip.min(bottom);
+    }
     // which messages are on screen: the window starts at the skip, so a message is
     // visible when its own lines reach past it
     let on_screen: Vec<usize> = spans
@@ -2982,6 +2996,22 @@ mod tests {
         app.open_overlay(OverlayKind::Pins);
         let frame = crate::dump_frame(&app, 100, 30);
         assert!(frame.contains("x pick   esc close"), "{frame}");
+    }
+
+    #[test]
+    fn the_list_scrolls_up_to_the_message_under_the_cursor() {
+        let mut app = main_app();
+        // in a window this short, the first message is far above the bottom
+        app.message_index = 0;
+        let frame = crate::dump_frame(&app, 60, 20);
+        // the line wraps at this width, so the words are checked in two pieces
+        assert!(frame.contains("the homelab box is"), "{frame}");
+        assert!(frame.contains("back up, finally"), "{frame}");
+        // and with the cursor on the newest message the window is at the bottom
+        app.message_index = app.snapshot.messages.len() - 1;
+        let frame = crate::dump_frame(&app, 60, 20);
+        assert!(frame.contains("sending the new build"), "{frame}");
+        assert!(!frame.contains("the homelab box is"), "{frame}");
     }
 
     #[test]

@@ -54,7 +54,7 @@ that is his call, but the file says so instead of implying it away.
 
 | feature | status |
 | --- | --- |
-| read channels and history | done (selecting a channel asks for its history, the cache and the store answer, and the rows draw; tested against the mock and the command shapes) (account route) |
+| read channels and history | done (selecting a channel asks for its history, the cache and the store answer, and the rows draw; tested against the mock and the command shapes. a channel opens on its newest message, the window sits at the bottom while the cursor is there, and walking up with the keys brings the window up to the message under the cursor with two lines of what came before it, so an older message can be read rather than only picked. a message that arrives while the cursor is on the newest moves the cursor with it, so a conversation does not slide out from under it, and anyone scrolled up keeps their place) (account route) |
 | send a message, optimistic row until confirmed | done (enter sends with a local nonce, the row appears at once marked as sending, and the confirmed message replaces it when the gateway echoes it back) (account route) |
 | reply | done (shift+r or the message menu, the target rides on the send) (account route) |
 | edit your own message | done (e or the message menu, body goes in the composer, enter saves) (account route) |

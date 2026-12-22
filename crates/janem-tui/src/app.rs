@@ -2393,6 +2393,9 @@ impl App {
     /// switch to the client itself
     pub fn enter_main(&mut self) {
         self.screen = Screen::Main;
+        // a channel opens on the newest message, the way every chat client does, and
+        // walking up from there is what moves the window
+        self.message_index = self.snapshot.messages.len().saturating_sub(1);
     }
 
     /// open one of the overlays with the rows that fit the current state
@@ -2571,6 +2574,31 @@ impl App {
         if self.edit_target.take().is_some() {
             self.composer.clear();
             self.editing = false;
+        }
+    }
+
+    /// whether the cursor is on the newest message of the channel being read
+    pub fn at_bottom(&self) -> bool {
+        !self.snapshot.messages.is_empty()
+            && self.message_index + 1 >= self.snapshot.messages.len()
+    }
+
+    /// keep the cursor on the newest message while it was already there
+    ///
+    /// a conversation that arrives while it is being read should not slide out from
+    /// under the cursor: when the message under it before the snapshot was rebuilt is
+    /// still in the list, the cursor moves to the new last one. anyone who had scrolled
+    /// up keeps their place, which is the whole reason this is conditional on
+    /// [`at_bottom`](Self::at_bottom) being true before the rebuild
+    pub fn follow_newest(&mut self, was_last: Option<&str>) {
+        let Some(was_last) = was_last else {
+            return;
+        };
+        if !self.snapshot.messages.iter().any(|row| row.id == was_last) {
+            return;
+        }
+        if let Some(last) = self.snapshot.messages.len().checked_sub(1) {
+            self.message_index = last;
         }
     }
 

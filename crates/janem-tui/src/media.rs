@@ -92,6 +92,28 @@ pub struct Rendered {
 }
 
 impl Rendered {
+    /// the middle of the picture, `width` by `height` cells
+    ///
+    /// a closer look at a picture is the same picture asked for in more cells with only
+    /// the middle of it drawn, so this is the crop rather than a second decode
+    pub fn centre(&self, width: u16, height: u16) -> Rendered {
+        let width = width.min(self.width);
+        let height = height.min(self.height);
+        let from_x = ((self.width - width) / 2) as usize;
+        let from_y = ((self.height - height) / 2) as usize;
+        Rendered {
+            rows: self
+                .rows
+                .iter()
+                .skip(from_y)
+                .take(height as usize)
+                .map(|row| row.iter().skip(from_x).take(width as usize).copied().collect())
+                .collect(),
+            width,
+            height,
+        }
+    }
+
     /// turn the rows into drawable lines
     pub fn lines(&self) -> Vec<Line<'static>> {
         self.rows
@@ -106,6 +128,43 @@ impl Rendered {
                 )
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod centre_tests {
+    use super::Rendered;
+    use ratatui::style::Color;
+
+    /// a grid where every cell says where it is, so a crop can be checked by what it kept
+    fn grid(width: u16, height: u16) -> Rendered {
+        Rendered {
+            rows: (0..height)
+                .map(|y| {
+                    (0..width)
+                        .map(|x| (Color::Indexed(x as u8), Color::Indexed(y as u8)))
+                        .collect()
+                })
+                .collect(),
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn a_closer_look_keeps_the_middle_of_the_picture() {
+        let cropped = grid(10, 6).centre(4, 2);
+        assert_eq!((cropped.width, cropped.height), (4, 2));
+        // the middle four of ten columns, and the middle two of six rows
+        assert_eq!(cropped.rows[0][0], (Color::Indexed(3), Color::Indexed(2)));
+        assert_eq!(cropped.rows[1][3], (Color::Indexed(6), Color::Indexed(3)));
+    }
+
+    #[test]
+    fn a_crop_bigger_than_the_picture_keeps_the_whole_picture() {
+        let whole = grid(4, 3).centre(20, 20);
+        assert_eq!((whole.width, whole.height), (4, 3));
+        assert_eq!(whole.rows.len(), 3);
     }
 }
 

@@ -1656,6 +1656,9 @@ pub struct App {
     pub downloads: Vec<DownloadRow>,
     /// the picture the viewer is drawing, by the path it is cached at
     pub viewing: Option<String>,
+    /// how much closer the viewer is looking: 0 fits the pane, and each step doubles the
+    /// cells the picture is drawn in and shows the middle of them
+    pub viewer_zoom: u8,
     /// the rail's folders, in order, when the account has any: this is the rail's order
     /// as well as its grouping, and it is kept here rather than on the snapshot because
     /// the snapshot is rebuilt from the cache every frame and the cache has no folders
@@ -1833,6 +1836,7 @@ impl App {
             saving: None,
             downloads: Vec::new(),
             viewing: None,
+            viewer_zoom: 0,
             folders: Vec::new(),
             naming_folder: None,
             open_folders: Vec::new(),

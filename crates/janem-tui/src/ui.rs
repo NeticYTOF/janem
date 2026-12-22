@@ -2924,6 +2924,31 @@ mod tests {
     }
 
     #[test]
+    fn a_command_that_is_a_menu_is_asked_one_level_at_a_time() {
+        let mut app = main_app();
+        // the menu itself is what the first word is picking from
+        app.composer = "/thread ".into();
+        assert_eq!(
+            command_hint(&app).as_deref(),
+            Some("/thread takes one of add, list")
+        );
+        // a word still being typed is that pick, so the menu is still the answer
+        app.composer = "/thread ad".into();
+        assert_eq!(
+            command_hint(&app).as_deref(),
+            Some("/thread takes one of add, list")
+        );
+        // a finished subcommand name moves on to what it holds
+        app.composer = "/thread add ".into();
+        assert_eq!(command_hint(&app).as_deref(), Some("/thread takes title"));
+        app.composer = "/thread add fan ".into();
+        assert_eq!(command_hint(&app).as_deref(), Some("/thread takes private"));
+        // a subcommand with nothing inside it has nothing left to ask for
+        app.composer = "/thread list ".into();
+        assert_eq!(command_hint(&app), None);
+    }
+
+    #[test]
     fn the_frame_shows_what_the_command_wants() {
         let mut app = main_app();
         app.composer = "/remind ship ".into();

@@ -1940,15 +1940,19 @@ fn command_row(command: &janem_discord::AppCommand) -> crate::app::CommandRow {
     crate::app::CommandRow {
         name: command.name.clone(),
         description: command.description.clone(),
-        options: command
-            .options
-            .iter()
-            .map(|option| crate::app::CommandOptionRow {
-                name: option.name.clone(),
-                required: option.required,
-                choices: option.choices.iter().map(|choice| choice.name.clone()).collect(),
-            })
-            .collect(),
+        options: command.options.iter().map(command_option_row).collect(),
+    }
+}
+
+/// one option, with what it holds when it is a subcommand: a command that is really a
+/// menu keeps its levels, so the composer can ask one level at a time
+fn command_option_row(option: &janem_discord::CommandOption) -> crate::app::CommandOptionRow {
+    crate::app::CommandOptionRow {
+        name: option.name.clone(),
+        kind: option.kind,
+        required: option.required,
+        choices: option.choices.iter().map(|choice| choice.name.clone()).collect(),
+        options: option.options.iter().map(command_option_row).collect(),
     }
 }
 
@@ -2010,18 +2014,18 @@ pub fn suggest(app: &mut App) {
     {
         let name = &rest[..at];
         let args = rest[at..].trim_start();
-        let option = app
+        let offered = app
             .snapshot
             .commands
             .iter()
             .find(|command| command.name.eq_ignore_ascii_case(name))
-            .and_then(|command| command.option_for(args));
-        let choices = option.map(|option| option.choices.as_slice()).unwrap_or(&[]);
+            .and_then(|command| command.values_for(args));
+        let (title, values) = offered.unwrap_or_default();
         // the word being typed is the tail of the line, so the list replaces from where
         // it starts rather than from the last space
         let word = args.rsplit(char::is_whitespace).next().unwrap_or("");
         let needle = word.to_lowercase();
-        let items: Vec<(String, String)> = choices
+        let items: Vec<(String, String)> = values
             .iter()
             .filter(|choice| {
                 let lower = choice.to_lowercase();
@@ -2036,7 +2040,7 @@ pub fn suggest(app: &mut App) {
             Some(crate::app::Autocomplete {
                 trigger: '/',
                 query: word.to_owned(),
-                title: option.map(|option| option.name.clone()),
+                title: Some(title),
                 start: text.len() - word.len(),
                 items,
                 selected: 0,
@@ -4832,6 +4836,23 @@ mod tests {
         app.composer = "/remind sh".into();
         suggest(&mut app);
         assert!(app.autocomplete.is_none());
+    }
+
+    #[test]
+    fn a_menu_offers_its_subcommands_the_way_a_choice_offers_values() {
+        let mut app = main_app();
+        handle_key(&mut app, key(KeyCode::Char('i')));
+        for ch in "/thread ".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        let suggestions = app.autocomplete.as_ref().expect("the subcommands are offered");
+        assert_eq!(suggestions.title.as_deref(), Some("thread"));
+        let labels: Vec<&str> = suggestions.items.iter().map(|(label, _)| label.as_str()).collect();
+        assert_eq!(labels, ["add", "list"]);
+        // tab picks the subcommand and leaves the space its own options start after
+        handle_key(&mut app, key(KeyCode::Tab));
+        assert_eq!(app.composer, "/thread add ");
+        assert!(app.autocomplete.is_none(), "the box closes on the pick");
     }
 
     #[test]

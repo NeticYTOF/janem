@@ -275,8 +275,10 @@ the command wants next, naming a choice's values because they are the only words
 take there: `/remind takes what`, then `/remind takes when: now, later`. While one of
 those values is being typed, the suggestion box above the composer offers them under the
 option's name, and `tab` fills the word in followed by a space; a value typed out in full
-is not offered back, so `enter` sends rather than completing. `/attach` is janem's own and
-never leaves the client.
+is not offered back, so `enter` sends rather than completing. a command that is a menu is
+asked one level at a time: the first word picks the subcommand, the box offers the
+subcommands to pick from, and once one is picked the line names what that subcommand
+wants. `/attach` is janem's own and never leaves the client.
 
 In the composer: `enter` sends, `alt+enter` and `ctrl+j` insert a newline,
 `left`/`right` move the cursor a character and `home`/`end` go to either end of the

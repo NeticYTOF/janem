@@ -300,33 +300,87 @@ pub struct CommandRow {
     pub options: Vec<CommandOptionRow>,
 }
 
+/// what the words after a command name still want
+#[derive(Debug, Clone, Copy)]
+pub enum Wanted<'a> {
+    /// one option, which may name the values it takes
+    One(&'a CommandOptionRow),
+    /// a pick between subcommands, which is a menu rather than an option
+    Menu(&'a [CommandOptionRow]),
+}
+
 impl CommandRow {
-    /// the option the words after the name are filling in
+    /// what the words after the name still want
     ///
     /// a word with no space after it is the one being typed, and a word followed by a
-    /// space is done, so the option after it is the one coming. none once the words run
-    /// past the options the command declares, which is also how a command with nothing
-    /// left to ask for stays quiet
-    pub fn option_for(&self, args: &str) -> Option<&CommandOptionRow> {
-        let words = args.split_whitespace().count();
-        let given = if args.is_empty() || args.ends_with(char::is_whitespace) {
-            words
+    /// space is done. a level made of subcommands is a menu: its word picks one, and what
+    /// that one holds is asked for in the words after it, so a command that is really a
+    /// menu is answered a level at a time instead of all at once
+    pub fn wanted(&self, args: &str) -> Option<Wanted<'_>> {
+        let words: Vec<&str> = args.split_whitespace().collect();
+        let done = if args.is_empty() || args.ends_with(char::is_whitespace) {
+            words.len()
         } else {
-            words.saturating_sub(1)
+            words.len().saturating_sub(1)
         };
-        self.options.get(given)
+        let mut level: &[CommandOptionRow] = &self.options;
+        let mut at = 0;
+        loop {
+            if level.iter().any(CommandOptionRow::is_subcommand) {
+                let picked = words.get(at).and_then(|word| {
+                    level
+                        .iter()
+                        .find(|option| option.name.eq_ignore_ascii_case(word))
+                });
+                // a subcommand counts only once its name is a whole word: until then that
+                // word is still being typed, and the menu is what is being asked for
+                match picked {
+                    Some(sub) if done > at => {
+                        if sub.options.is_empty() {
+                            return None;
+                        }
+                        level = &sub.options;
+                        at += 1;
+                        continue;
+                    }
+                    _ => return Some(Wanted::Menu(level)),
+                }
+            }
+            return level.get(done.saturating_sub(at)).map(Wanted::One);
+        }
     }
 
-    /// what that option is, in the words a person types
+    /// what that is, in the words a person types
     ///
     /// a choice names its values, because they are the only words the command will take
     /// there, and an option that takes anything says only what it wants
     pub fn wanted_next(&self, args: &str) -> Option<String> {
-        let option = self.option_for(args)?;
-        Some(match option.choices.is_empty() {
-            true => option.name.clone(),
-            false => format!("{}: {}", option.name, option.choices.join(", ")),
+        Some(match self.wanted(args)? {
+            Wanted::Menu(level) => {
+                let names: Vec<&str> = level.iter().map(|option| option.name.as_str()).collect();
+                format!("one of {}", names.join(", "))
+            }
+            Wanted::One(option) if option.choices.is_empty() => option.name.clone(),
+            Wanted::One(option) => format!("{}: {}", option.name, option.choices.join(", ")),
         })
+    }
+
+    /// the values the word being typed can be, and what the box offering them is about
+    ///
+    /// a menu offers its subcommands the same way a choice offers its values, so a
+    /// command with a menu in it needs nothing memorised either. none when the word is
+    /// one the command takes freely, or when it has nothing left to ask for
+    pub fn values_for(&self, args: &str) -> Option<(String, Vec<String>)> {
+        match self.wanted(args)? {
+            Wanted::Menu(level) => Some((
+                self.name.clone(),
+                level.iter().map(|option| option.name.clone()).collect(),
+            )),
+            Wanted::One(option) if !option.choices.is_empty() => {
+                Some((option.name.clone(), option.choices.clone()))
+            }
+            Wanted::One(_) => None,
+        }
     }
 }
 
@@ -335,10 +389,23 @@ impl CommandRow {
 pub struct CommandOptionRow {
     /// what the command calls it
     pub name: String,
+    /// discord's number for the kind: 1 is a subcommand, 2 a group of them, and the rest
+    /// are values of one sort or another
+    pub kind: u8,
     /// whether the command will run without it
     pub required: bool,
     /// the values it will take, when it only takes some
     pub choices: Vec<String>,
+    /// what a subcommand asks for, once it is picked
+    pub options: Vec<CommandOptionRow>,
+}
+
+impl CommandOptionRow {
+    /// whether this is a subcommand rather than a value, which makes the level it sits in
+    /// a menu to pick from
+    pub fn is_subcommand(&self) -> bool {
+        self.kind == 1 || self.kind == 2
+    }
 }
 
 /// one of a server's custom emoji
@@ -2700,13 +2767,54 @@ pub fn mock_snapshot() -> Snapshot {
                 options: vec![
                     CommandOptionRow {
                         name: "what".into(),
+                        kind: 3,
                         required: true,
                         choices: Vec::new(),
+                        options: Vec::new(),
                     },
                     CommandOptionRow {
                         name: "when".into(),
+                        kind: 3,
                         required: true,
                         choices: vec!["now".into(), "later".into()],
+                        options: Vec::new(),
+                    },
+                ],
+            },
+            // a command that is really a menu, so the sample data covers asking one
+            // level at a time
+            CommandRow {
+                name: "thread".into(),
+                description: "start a thread here".into(),
+                options: vec![
+                    CommandOptionRow {
+                        name: "add".into(),
+                        kind: 1,
+                        required: true,
+                        choices: Vec::new(),
+                        options: vec![
+                            CommandOptionRow {
+                                name: "title".into(),
+                                kind: 3,
+                                required: true,
+                                choices: Vec::new(),
+                                options: Vec::new(),
+                            },
+                            CommandOptionRow {
+                                name: "private".into(),
+                                kind: 5,
+                                required: false,
+                                choices: Vec::new(),
+                                options: Vec::new(),
+                            },
+                        ],
+                    },
+                    CommandOptionRow {
+                        name: "list".into(),
+                        kind: 1,
+                        required: false,
+                        choices: Vec::new(),
+                        options: Vec::new(),
                     },
                 ],
             },

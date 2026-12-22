@@ -28,6 +28,10 @@ struct Cli {
     #[arg(long, global = true, value_name = "WxH")]
     dump_frame: Option<String>,
 
+    /// draw the rail with the folders a fixture account would have
+    #[arg(long, global = true)]
+    folders: bool,
+
     /// print the dumped frame with ansi colours
     #[arg(long, global = true)]
     ansi: bool,
@@ -199,6 +203,21 @@ fn main() -> anyhow::Result<()> {
             } else {
                 app.open_overlay(overlay_kind(kind));
             }
+        }
+        if cli.folders {
+            // a dump has no account, so the frame is drawn with the folders a person
+            // with two grouped servers and two loose ones would see
+            app.folders = vec![
+                janem_tui::app::FolderRow { id: None, name: None, color: None, guilds: vec!["dm".to_owned()] },
+                janem_tui::app::FolderRow {
+                    id: Some("1".to_owned()),
+                    name: Some("work".to_owned()),
+                    color: Some(3_447_003),
+                    guilds: vec!["1".to_owned(), "2".to_owned()],
+                },
+                janem_tui::app::FolderRow { id: None, name: None, color: None, guilds: vec!["3".to_owned()] },
+                janem_tui::app::FolderRow { id: None, name: None, color: None, guilds: vec!["4".to_owned()] },
+            ];
         }
         let text = if cli.ansi {
             janem_tui::dump_frame_ansi(&app, width, height)

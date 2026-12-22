@@ -129,6 +129,36 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_stands_for_the_servers_inside_it() {
+        let mut app = App::new(Theme::default());
+        app.snapshot = app::mock_snapshot();
+        app.enter_main();
+        // one folder of two servers, one server on its own, and one the folders do not
+        // mention at all
+        app.folders = vec![
+            app::FolderRow {
+                id: Some("1".to_owned()),
+                name: Some("work".to_owned()),
+                color: Some(3_447_003),
+                guilds: vec!["1".to_owned(), "2".to_owned()],
+            },
+            app::FolderRow {
+                id: None,
+                name: None,
+                color: None,
+                guilds: vec!["3".to_owned()],
+            },
+        ];
+        let frame = dump_frame(&app, 100, 30);
+        // the folder is a row of its own and the servers inside it are behind it
+        assert!(frame.contains("work"), "{frame}");
+        assert!(!frame.contains("hack c"), "a grouped server kept its own row:\n{frame}");
+        assert!(!frame.contains("loadout"), "a grouped server kept its own row:\n{frame}");
+        // a server the folders do not mention still has its own row
+        assert!(frame.contains("shipyard"), "{frame}");
+    }
+
+    #[test]
     fn a_list_over_a_narrow_screen_keeps_off_the_server_rail() {
         let mut app = App::new(Theme::default());
         app.snapshot = app::mock_snapshot();

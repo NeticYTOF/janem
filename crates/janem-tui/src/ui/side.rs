@@ -72,6 +72,86 @@ fn monogram(name: &str) -> String {
 }
 
 /// the server rail: two letters each, and names once the keys are in it
+/// one row of the rail: what it draws, and which servers it stands for
+struct RailEntry {
+    /// the row itself, which for a folder carries the counts of everything inside it
+    row: crate::app::GuildRow,
+    /// the server a click on this row selects
+    first: usize,
+    /// the servers this row stands for
+    inside: Vec<usize>,
+}
+
+impl RailEntry {
+    /// whether the server being read is one of this row's
+    fn holds(&self, index: usize) -> bool {
+        self.inside.contains(&index)
+    }
+}
+
+/// the rail's rows: the account's folders when it has any, the plain server list when it
+/// does not
+///
+/// discord keeps the rail's order in the same list as its grouping, so the folders are
+/// the order. a folder with no id and one server in it is a server that is not in a
+/// folder, and it draws as itself so an ungrouped rail looks exactly as it did
+fn rail(app: &App) -> Vec<RailEntry> {
+    let plain = || {
+        app.snapshot
+            .guilds
+            .iter()
+            .enumerate()
+            .map(|(index, guild)| RailEntry {
+                row: guild.clone(),
+                first: index,
+                inside: vec![index],
+            })
+            .collect::<Vec<_>>()
+    };
+    if app.folders.is_empty() {
+        return plain();
+    }
+    let mut out: Vec<RailEntry> = Vec::new();
+    let mut placed = std::collections::HashSet::new();
+    for folder in &app.folders {
+        let inside: Vec<usize> = folder
+            .guilds
+            .iter()
+            .filter_map(|id| app.snapshot.guilds.iter().position(|guild| &guild.id == id))
+            .collect();
+        if inside.is_empty() {
+            continue;
+        }
+        for index in &inside {
+            placed.insert(*index);
+        }
+        let first = app.snapshot.guilds[inside[0]].clone();
+        let alone = folder.id.is_none() && inside.len() == 1;
+        let row = if alone {
+            first
+        } else {
+            crate::app::GuildRow {
+                id: folder.id.clone().unwrap_or_else(|| first.id.clone()),
+                name: folder
+                    .name
+                    .clone()
+                    .filter(|name| !name.trim().is_empty())
+                    .unwrap_or_else(|| first.name.clone()),
+                unread: inside.iter().map(|at| app.snapshot.guilds[*at].unread).sum(),
+                mentions: inside.iter().map(|at| app.snapshot.guilds[*at].mentions).sum(),
+            }
+        };
+        out.push(RailEntry { row, first: inside[0], inside });
+    }
+    // a server the folders do not mention still has to be reachable
+    for (index, guild) in app.snapshot.guilds.iter().enumerate() {
+        if !placed.contains(&index) {
+            out.push(RailEntry { row: guild.clone(), first: index, inside: vec![index] });
+        }
+    }
+    out
+}
+
 pub(super) fn guilds(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
     let theme = &app.theme;
     let focused = app.focus == Pane::Guilds;
@@ -82,19 +162,21 @@ pub(super) fn guilds(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
         title(buf, app, Pane::Guilds, area, look, "servers");
     }
     let inner = body(area, look);
+    let entries = rail(app);
     // the two letters are small, so they are given air when there is room for it
-    let airy = !named && app.snapshot.guilds.len() * 2 <= inner.height as usize;
+    let airy = !named && entries.len() * 2 <= inner.height as usize;
     let mut rows: Vec<Row> = Vec::new();
     let mut owners = Vec::new();
     let mut selected = None;
-    for (index, guild) in app.snapshot.guilds.iter().enumerate() {
+    for (index, entry) in entries.iter().enumerate() {
+        let guild = &entry.row;
         // the dms are people and the rest are places, so there is a gap between them
-        let after_dms = index == 1 && app.snapshot.guilds[0].id == "dm";
+        let after_dms = index == 1 && entries[0].row.id == "dm";
         if index > 0 && (airy || (named && after_dms)) {
             rows.push(Row { inert: true, ..Row::default() });
             owners.push(None);
         }
-        let here = index == app.guild_index;
+        let here = entry.holds(app.guild_index);
         if here {
             selected = Some(rows.len());
         }
@@ -124,9 +206,11 @@ pub(super) fn guilds(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
             quiet: here,
             inert: false,
         });
-        owners.push(Some(index));
+        owners.push(Some(entry.first));
     }
     let offset = paint::list(buf, app, "guilds", inner, &rows, selected, focused, plane);
+    // the owners are guild indices, so the table is as long as the server list, not as
+    // long as the rows: a folder row owns the first server inside it
     *app.guild_rows.borrow_mut() = landed(&owners, app.snapshot.guilds.len(), offset, inner);
 }
 

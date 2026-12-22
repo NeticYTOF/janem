@@ -2588,6 +2588,17 @@ impl App {
                 });
                 overlay
             }
+            OverlayKind::Pins => {
+                let mut overlay = overlay_for(kind, &self.snapshot, &self.keymap);
+                // pins belong to one channel, and the list can still be open after the
+                // cursor has moved, so the title says which channel it is about
+                overlay.title = Some(if self.snapshot.channel_name.is_empty() {
+                    "pinned".to_owned()
+                } else {
+                    format!("pinned in #{}", self.snapshot.channel_name)
+                });
+                overlay
+            }
             OverlayKind::Settings => Overlay::of(kind, settings_items(self)),
             OverlayKind::Accounts => Overlay::of(kind, account_items(self)),
             OverlayKind::Leader => Overlay::of(kind, leader_items(self)),

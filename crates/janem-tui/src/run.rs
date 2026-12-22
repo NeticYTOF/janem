@@ -337,25 +337,28 @@ impl Live {
                     app.overlay = Some(overlay);
                     app.gif_searched = Some(query);
                 }
-                janem_discord::ClientEvent::Pins { messages, .. } => {
+                janem_discord::ClientEvent::Pins { channel_id, messages } => {
                     app.snapshot.pins = messages
                         .iter()
                         .map(|message| {
-                            // the words, not the markers: a list row is one line on a
-                            // narrow overlay, the same as an inbox row
-                            let body = crate::markdown::plain(&message.content);
-                            let line = if body.chars().count() > 60 {
-                                body.chars().take(59).collect::<String>() + "..."
-                            } else {
-                                body
-                            };
-                            (
-                                message.id.to_string(),
-                                format!("{}: {line}", message.author.display_name()),
+                            pin_row(
+                                message.author.display_name().to_string(),
+                                &message.content,
+                                &message.id.to_string(),
                             )
                         })
                         .collect();
-                    app.open_overlay(OverlayKind::Pins);
+                    // pins belong to one channel: a list that arrives after the cursor has
+                    // moved on is kept, but it does not open over the channel being read,
+                    // because a list of another channel's pins under this one's name is a
+                    // list that lies about where it came from
+                    if pins_are_here(app, &channel_id.to_string()) {
+                        app.open_overlay(OverlayKind::Pins);
+                    } else {
+                        app.notice = Some(
+                            "pins arrived for another channel, shift+p asks again here".to_owned(),
+                        );
+                    }
                 }
                 janem_discord::ClientEvent::PostPreview {
                     channel_id,
@@ -2854,6 +2857,30 @@ fn pick_inbox(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
 }
 
 /// jump to a pinned message when it is in the channel being read
+/// one line for the pins list: the author, a colon, and as much of the words as fits
+/// the narrowest box the list opens in, so the author's name cannot push the sentence
+/// out of the box and the sentence cannot push the author out
+fn pin_row(author: String, content: &str, id: &str) -> (String, String) {
+    let room = 58usize.saturating_sub(author.chars().count() + 2).max(12);
+    // the words, not the markers: a list row is one line, the same as an inbox row
+    let body = crate::markdown::plain(content);
+    // the three dots count towards the room, or the row runs past the box
+    let line = if body.chars().count() > room {
+        body.chars()
+            .take(room.saturating_sub(3))
+            .collect::<String>()
+            + "..."
+    } else {
+        body
+    };
+    (id.to_owned(), format!("{author}: {line}"))
+}
+
+/// whether a pins list that just arrived is about the channel being read
+fn pins_are_here(app: &App, channel_id: &str) -> bool {
+    app.reading_channel().as_deref() == Some(channel_id)
+}
+
 fn pick_pin(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
     let Some(item) = picked else {
         return Action::None;
@@ -2863,6 +2890,9 @@ fn pick_pin(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
     };
     match app.snapshot.messages.iter().position(|message| message.id == id) {
         Some(index) => {
+            // the cursor goes to the conversation as well as to the message: a jump that
+            // moves a cursor in a pane nobody is looking at is a jump nobody sees
+            app.focus = Pane::Messages;
             app.message_index = index;
             Action::None
         }
@@ -5269,6 +5299,44 @@ mod tests {
             handle_key(&mut app, key(KeyCode::Char('j'))),
             Action::FetchForumPosts { channel: "c3".to_owned() }
         );
+    }
+
+    #[test]
+    fn a_pin_row_fits_the_narrowest_box_the_list_opens_in() {
+        let (_, label) = pin_row("agneya".to_owned(), &"word ".repeat(60), "m1");
+        assert!(label.chars().count() <= 58, "{label}");
+        assert!(label.ends_with("..."), "{label}");
+        // a long name takes its room from the sentence rather than pushing it out
+        let (_, long) = pin_row("a".repeat(40), &"word ".repeat(60), "m1");
+        assert!(long.chars().count() <= 58, "{long}");
+        assert!(long.starts_with(&"a".repeat(40)), "{long}");
+        // a short one keeps every word
+        let (_, label) = pin_row("agneya".to_owned(), "the box is back up", "m1");
+        assert!(!label.ends_with("..."), "{label}");
+    }
+
+    #[test]
+    fn jumping_to_a_pin_lands_the_cursor_in_the_conversation() {
+        let mut app = main_app();
+        let id = app.snapshot.messages[1].id.clone();
+        app.focus = Pane::Channels;
+        app.snapshot.pins = vec![(id.clone(), "agneya: the box is back up".to_owned())];
+        app.open_overlay(OverlayKind::Pins);
+        let picked = app.overlay.as_ref().expect("pins").items[0].clone();
+        assert_eq!(picked.description.as_deref(), Some(id.as_str()));
+        pick_pin(&mut app, Some(&picked));
+        // the cursor is on the conversation, and the pinned message is under it
+        assert_eq!(app.focus, Pane::Messages);
+        assert_eq!(app.message_index, 1);
+    }
+
+    #[test]
+    fn a_pin_list_for_another_channel_does_not_belong_here() {
+        let mut app = main_app();
+        // a thread is a place of its own: its pins are not the parent channel's
+        app.thread_open = Some(("900000000000000001".to_owned(), "a thread".to_owned()));
+        assert!(pins_are_here(&app, "900000000000000001"));
+        assert!(!pins_are_here(&app, "700000000000000009"));
     }
 
     #[test]

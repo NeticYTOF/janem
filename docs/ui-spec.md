@@ -392,7 +392,7 @@ reading.
 | message | `enter` on a message | reply, react, open thread, edit, delete, pin, copy | does it, or says it is not wired |
 | react | `r` | emoji glyph, shortcode and meaning, from the same table the composer completes from | reacts |
 | member | `enter` on a member | name, presence, dm, mention, roles, join date, bot tag | opens a dm, or arms the composer with a mention |
-| pinned | `shift+p` | author and first line of each pin | jumps to it when it is loaded |
+| pinned | `shift+p` | the box is titled `pinned in #<channel>`, and each row is the author, a colon and as much of the message as fits the box, cut with three dots; a row is never wider than the box, whatever the author's name is | jumps to it when it is loaded, and moves the cursor into the conversation so the jump is visible; a list that arrives for a channel you have left says so in the status line instead of opening over the channel you are reading |
 The message list is a window over the conversation: it opens on the newest message and
 sits at the bottom while the cursor is there, and walking up with the keys moves the
 window up to the message under the cursor with two lines of what came before it. A

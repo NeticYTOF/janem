@@ -2149,7 +2149,9 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
         | OverlayKind::Keymap
         | OverlayKind::Settings
         | OverlayKind::Theme
-        | OverlayKind::Gifs => (
+        | OverlayKind::Gifs
+        // a pin row is an author and a sentence, so it needs the room a palette has
+        | OverlayKind::Pins => (
             ((area.width as u32 * 6 / 10).max(40)) as u16,
             content_height.min(max_height),
         ),
@@ -2166,7 +2168,6 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
         | OverlayKind::Actions
         | OverlayKind::Reactions
         | OverlayKind::Profile
-        | OverlayKind::Pins
         | OverlayKind::Inbox
         | OverlayKind::Search => {
             (44, content_height.min(max_height))
@@ -3659,6 +3660,16 @@ mod tests {
         // a subcommand with nothing inside it has nothing left to ask for
         app.composer = "/thread list ".into();
         assert_eq!(command_hint(&app), None);
+    }
+
+    #[test]
+    fn the_pins_list_says_which_channel_it_is_for() {
+        let mut app = main_app();
+        let name = app.snapshot.channel_name.clone();
+        assert!(!name.is_empty(), "the test app reads a named channel");
+        app.open_overlay(OverlayKind::Pins);
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains(&format!("pinned in #{name}")), "{frame}");
     }
 
     #[test]

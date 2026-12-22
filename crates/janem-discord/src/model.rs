@@ -202,6 +202,19 @@ impl AppCommand {
     }
 }
 
+/// one of the values an option will take
+///
+/// the name is for people and the value is for the command, and they are not always
+/// the same word: a colour offered as "blue" can be the number 3 underneath
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CommandChoice {
+    #[serde(default)]
+    pub name: String,
+    /// what the command wants back, which may be a string, a number or a yes or no
+    #[serde(default)]
+    pub value: serde_json::Value,
+}
+
 /// one option of a slash command
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CommandOption {
@@ -213,6 +226,9 @@ pub struct CommandOption {
     pub kind: u8,
     #[serde(default)]
     pub required: bool,
+    /// the values it will take, when it only takes some
+    #[serde(default)]
+    pub choices: Vec<CommandChoice>,
     #[serde(default)]
     pub options: Vec<CommandOption>,
 }

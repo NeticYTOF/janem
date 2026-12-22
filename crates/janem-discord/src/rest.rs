@@ -984,6 +984,35 @@ fn option_value(
     let wants = |what: &str| {
         Error::Internal(format!("the {} option wants {what}", option.name))
     };
+    // a choice is sent as the value the command declared rather than the word that was
+    // typed, because the two can differ and discord checks against the value
+    if !option.choices.is_empty() {
+        let typed = trimmed.to_lowercase();
+        let found = option.choices.iter().find(|choice| {
+            choice.name.to_lowercase() == typed
+                || choice
+                    .value
+                    .as_str()
+                    .map(|value| value.to_lowercase())
+                    .is_some_and(|value| value == typed)
+                || choice.value.to_string() == trimmed
+        });
+        return match found {
+            Some(choice) => Ok(choice.value.clone()),
+            None => {
+                let names: Vec<&str> = option
+                    .choices
+                    .iter()
+                    .map(|choice| choice.name.as_str())
+                    .collect();
+                Err(Error::Internal(format!(
+                    "the {} option takes {}",
+                    option.name,
+                    names.join(", ")
+                )))
+            }
+        };
+    }
     match option.kind {
         4 => trimmed
             .parse::<i64>()
@@ -1085,6 +1114,31 @@ mod tests {
         let wrong = super::option_value(&yes, "maybe").unwrap_err();
         assert!(wrong.message().contains("loud"), "{}", wrong.message());
         assert!(wrong.message().contains("yes or no"), "{}", wrong.message());
+    }
+
+    #[test]
+    fn a_choice_is_sent_as_its_value_not_its_name() {
+        let mut colour = option("colour", 4, true);
+        colour.choices = vec![
+            crate::model::CommandChoice {
+                name: "blue".to_owned(),
+                value: serde_json::json!(3),
+            },
+            crate::model::CommandChoice {
+                name: "red".to_owned(),
+                value: serde_json::json!(7),
+            },
+        ];
+        // the name is what people type, the value is what the command gets
+        assert_eq!(super::option_value(&colour, "blue").unwrap(), serde_json::json!(3));
+        assert_eq!(super::option_value(&colour, " Blue ").unwrap(), serde_json::json!(3));
+        // and the value itself is taken too, for anyone who knows it
+        assert_eq!(super::option_value(&colour, "7").unwrap(), serde_json::json!(7));
+
+        // a word that is not one of them is refused with the ones that are
+        let wrong = super::option_value(&colour, "green").unwrap_err();
+        assert!(wrong.message().contains("blue, red"), "{}", wrong.message());
+        assert!(wrong.message().contains("colour"), "{}", wrong.message());
     }
 
     #[test]

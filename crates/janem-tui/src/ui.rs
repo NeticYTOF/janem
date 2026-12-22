@@ -557,11 +557,27 @@ fn draw_channels(frame: &mut Frame, app: &App, area: Rect) {
                 let (mentions, unread) = app.section_counts(index);
                 // a shut category carries the thread marker as well as the count, so the
                 // name leaves room for both rather than being cut off by them
-                let threads_waiting = folded && app.section_has_unread_thread(index);
-                let extra = mentions.to_string().len() + usize::from(threads_waiting) * 2;
+                let threads_waiting = if folded {
+                    app.section_unread_threads(index)
+                } else {
+                    0
+                };
+                let thread_badge = thread_badge(theme, threads_waiting);
+                // the marker takes two cells and the name sits between it and what rides
+                // after it: the count with a space before it, or the dot when there is no
+                // count, and the badge, whose own leading space is part of it. counting
+                // that space twice cut the name of a category with room to spare
+                let tail = if mentions > 0 {
+                    1 + mentions.to_string().len()
+                } else if unread {
+                    1 + theme.icons.unread.chars().count()
+                } else {
+                    0
+                };
                 let name = fit(
                     &channel.name,
-                    (inner.width as usize).saturating_sub(4 + extra),
+                    (inner.width as usize)
+                        .saturating_sub(2 + tail + thread_badge.chars().count()),
                 );
                 let mut spans = vec![
                     Span::styled(
@@ -594,11 +610,8 @@ fn draw_channels(frame: &mut Frame, app: &App, area: Rect) {
                 // one away does not make it invisible. only when it is shut: an open
                 // category's channel rows carry the marker themselves, and two markers for
                 // one thread is noise
-                if threads_waiting {
-                    spans.push(Span::styled(
-                        format!(" {}", theme.icons.thread),
-                        theme.style(Token::Unread),
-                    ));
+                if !thread_badge.is_empty() {
+                    spans.push(Span::styled(thread_badge, theme.style(Token::Unread)));
                 }
                 let line = Line::from(spans);
                 if selected {
@@ -618,7 +631,23 @@ fn draw_channels(frame: &mut Frame, app: &App, area: Rect) {
                 theme.icons.text_channel
             };
             let marker = if selected { theme.icons.selection } else { "  " };
-            let name_width = (inner.width as usize).saturating_sub(4 + channel.mentions.to_string().len());
+            // the same room rule as a category row: the marker and the type glyph are
+            // fixed, the badge and the count or dot are not, and a name fitted as if they
+            // were not there pushes them off the end of the row
+            let thread_badge = thread_badge(theme, app.channel_unread_threads(&channel.id));
+            let (tail, tail_style) = if channel.mentions > 0 {
+                (format!(" {}", channel.mentions), theme.bold(Token::Danger))
+            } else if channel.unread {
+                (
+                    format!(" {}", theme.icons.unread),
+                    theme.style(Token::Unread),
+                )
+            } else {
+                (String::new(), theme.style(Token::Unread))
+            };
+            let name_width = (inner.width as usize).saturating_sub(
+                4 + thread_badge.chars().count() + tail.chars().count(),
+            );
             let mut spans = vec![
                 Span::styled(marker.to_owned(), theme.style(Token::Accent)),
                 Span::styled(format!("{glyph} "), theme.dim(Token::Faint)),
@@ -635,25 +664,11 @@ fn draw_channels(frame: &mut Frame, app: &App, area: Rect) {
             ];
             // a thread that has gone on without you is a thing to know about while
             // looking at the channel it hangs off, so the row carries the thread glyph
-            let threads_unread = app
-                .snapshot
-                .threads
-                .iter()
-                .filter(|thread| thread.parent_id == channel.id && thread.unread)
-                .count();
-            if threads_unread > 0 {
-                spans.push(Span::styled(
-                    format!(" {}", theme.icons.thread),
-                    theme.style(Token::Unread),
-                ));
+            if !thread_badge.is_empty() {
+                spans.push(Span::styled(thread_badge, theme.style(Token::Unread)));
             }
-            if channel.mentions > 0 {
-                spans.push(Span::styled(
-                    format!(" {}", channel.mentions),
-                    theme.bold(Token::Danger),
-                ));
-            } else if channel.unread {
-                spans.push(Span::styled(format!(" {}", theme.icons.unread), theme.style(Token::Unread)));
+            if !tail.is_empty() {
+                spans.push(Span::styled(tail, tail_style));
             }
             let line = Line::from(spans);
             if selected {
@@ -1101,6 +1116,18 @@ fn composer_banner(app: &App) -> Option<String> {
         Some((_, parent)) => format!("{} in #{} - esc leaves", fit(name, 18), fit(parent, 16)),
         None => format!("into {} - enter sends here, esc leaves", fit(name, 18)),
     })
+}
+
+/// what a row says about unread threads: nothing, the glyph, or the glyph and how many
+///
+/// one thread and four threads are different reasons to open a channel, so the count is
+/// there when there is more than one to count
+fn thread_badge(theme: &Theme, waiting: u32) -> String {
+    match waiting {
+        0 => String::new(),
+        1 => format!(" {}", theme.icons.thread),
+        n => format!(" {}{n}", theme.icons.thread),
+    }
 }
 
 fn draw_messages(frame: &mut Frame, app: &App, area: Rect) {
@@ -3713,6 +3740,67 @@ mod tests {
         assert_eq!(command_hint(&app), None);
     }
 
+
+    #[test]
+    fn a_channel_with_more_than_one_unread_thread_says_how_many() {
+        let mut app = main_app();
+        // a second unread thread under the same channel
+        let mut second = app.snapshot.threads[0].clone();
+        second.id = "900000000000000003".into();
+        second.name = "the switch again".into();
+        app.snapshot.threads.push(second);
+        let glyph = app.theme.icons.thread;
+        let wanted = format!("{glyph}2");
+
+        let frame = crate::dump_frame(&app, 100, 30);
+        let row = frame
+            .lines()
+            .find(|line| line.contains("  # general"))
+            .unwrap_or_default()
+            .to_owned();
+        assert!(row.contains(&wanted), "{row}");
+
+        // and a shut category counts them the same way
+        app.settings.folded.push("c0".to_owned());
+        app.channel_index = 0;
+        let folded = crate::dump_frame(&app, 100, 30);
+        // the shut category's own row, found by its marker: its name is fitted to the
+        // width and gives way to the badges, so the name is not a stable thing to look for
+        let row = folded
+            .lines()
+            .find(|line| line.contains("\u{25b8}"))
+            .unwrap_or_default()
+            .to_owned();
+        assert!(row.contains(&wanted), "{row}");
+        // the count rides beside the marker rather than on top of the name: a category
+        // that had room for both keeps its whole name
+        assert!(row.contains("TEXT CHANNELS"), "{row}");
+    }
+
+    #[test]
+    fn a_long_channel_name_still_shows_the_thread_badge() {
+        let mut app = main_app();
+        let glyph = app.theme.icons.thread;
+        let at = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|channel| channel.name == "general")
+            .expect("the fixture has a general channel");
+        app.snapshot.channels[at].name = "a-name-far-too-long-for-the-rail-to-hold".into();
+
+        let frame = crate::dump_frame(&app, 100, 30);
+        let row = frame
+            .lines()
+            .find(|line| line.contains("  # a-name"))
+            .unwrap_or_default()
+            .to_owned();
+        // the name gives way with a cut, and the badge that says why the channel matters
+        // is still on the row rather than off the end of it
+        assert!(row.contains('\u{2026}'), "{row}");
+        assert!(row.contains(glyph), "{row}");
+    }
+
     #[test]
     fn a_folded_category_says_when_a_thread_inside_it_is_unread() {
         let mut app = main_app();
@@ -3721,9 +3809,11 @@ mod tests {
         app.settings.folded.push("c0".to_owned());
         app.channel_index = 0;
         let frame = crate::dump_frame(&app, 100, 30);
+        // the shut category's row, found by its marker rather than by a name that the
+        // width can cut
         let row = frame
             .lines()
-            .find(|line| line.contains("TEXT CHANNELS"))
+            .find(|line| line.contains("\u{25b8}"))
             .unwrap_or_default()
             .to_owned();
         // the fold carries the marker, and the rows it stands in for are not drawn
@@ -3736,7 +3826,7 @@ mod tests {
         let open = crate::dump_frame(&app, 100, 30);
         let row = open
             .lines()
-            .find(|line| line.contains("TEXT CHANNELS"))
+            .find(|line| line.contains("\u{25be}"))
             .unwrap_or_default()
             .to_owned();
         assert!(!row.contains(glyph), "{row}");

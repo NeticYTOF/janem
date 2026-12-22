@@ -3032,12 +3032,24 @@ fn id_after(a: &str, b: &str) -> bool {
         (mentions, unread)
     }
 
-    /// whether a thread under any channel in this category is unread
+    /// how many threads under this channel are unread
+    ///
+    /// the row says the number rather than only that something is waiting: one thread and
+    /// four threads are different reasons to open a channel
+    pub fn channel_unread_threads(&self, channel: &str) -> u32 {
+        self.snapshot
+            .threads
+            .iter()
+            .filter(|thread| thread.unread && thread.parent_id == channel)
+            .count() as u32
+    }
+
+    /// how many threads under any channel in this category are unread
     ///
     /// a folded category stands in for the rows under it, so the thread marker has to
     /// ride on the category too: a fold must never hide a thread that has gone on
     /// without you, the same way it must not hide a mention
-    pub fn section_has_unread_thread(&self, index: usize) -> bool {
+    pub fn section_unread_threads(&self, index: usize) -> u32 {
         let under: Vec<&str> = self
             .snapshot
             .channels
@@ -3049,7 +3061,8 @@ fn id_after(a: &str, b: &str) -> bool {
         self.snapshot
             .threads
             .iter()
-            .any(|thread| thread.unread && under.contains(&thread.parent_id.as_str()))
+            .filter(|thread| thread.unread && under.contains(&thread.parent_id.as_str()))
+            .count() as u32
     }
 
     /// fold or unfold the category the cursor is in, and write the answer down

@@ -83,6 +83,12 @@ pub enum Route {
     AddFriendByName,
     /// searching one channel through discord's own index
     ChannelSearch,
+    /// putting somebody else in a group dm
+    AddRecipient,
+    /// taking somebody out of one
+    RemoveRecipient,
+    /// leaving a group dm, or closing a dm
+    LeaveGroup,
     /// asking someone to be a friend
     FriendRequest,
     /// removing a friend, cancelling a request or lifting a block
@@ -124,6 +130,9 @@ impl Route {
             Self::UserProfile => "GET /users/{user}/profile",
             Self::AddFriendByName => "POST /users/@me/relationships",
             Self::ChannelSearch => "GET /channels/{channel}/messages/search",
+            Self::AddRecipient => "PUT /channels/{channel}/recipients/{user}",
+            Self::RemoveRecipient => "DELETE /channels/{channel}/recipients/{user}",
+            Self::LeaveGroup => "DELETE /channels/{channel}",
             Self::FriendRequest => "PUT /users/@me/relationships/{user}",
             Self::RemoveRelationship => "DELETE /users/@me/relationships/{user}",
         }
@@ -788,6 +797,56 @@ impl Rest {
             &path,
             Some(channel.0),
             Some(serde_json::json!({ "name": name })),
+            None,
+        )
+        .await
+    }
+
+    /// put somebody else in a group dm
+    ///
+    /// a one to one dm has no room for a third, so discord refuses this there rather
+    /// than turning the dm into a group behind your back
+    pub async fn add_group_recipient(
+        &self,
+        channel: crate::ids::ChannelId,
+        user: crate::ids::UserId,
+    ) -> Result<(), Error> {
+        self.request(
+            Method::Put,
+            Route::AddRecipient,
+            &format!("/channels/{channel}/recipients/{user}"),
+            None,
+            None,
+            None,
+        )
+        .await
+    }
+
+    /// take somebody out of a group dm
+    pub async fn remove_group_recipient(
+        &self,
+        channel: crate::ids::ChannelId,
+        user: crate::ids::UserId,
+    ) -> Result<(), Error> {
+        self.request(
+            Method::Delete,
+            Route::RemoveRecipient,
+            &format!("/channels/{channel}/recipients/{user}"),
+            None,
+            None,
+            None,
+        )
+        .await
+    }
+
+    /// leave a group dm, or close a dm: the channel stays for the other people
+    pub async fn leave_group(&self, channel: crate::ids::ChannelId) -> Result<(), Error> {
+        self.request(
+            Method::Delete,
+            Route::LeaveGroup,
+            &format!("/channels/{channel}"),
+            None,
+            None,
             None,
         )
         .await
@@ -1503,6 +1562,20 @@ mod tests {
         assert_eq!(Rest::around_page(MessageId(10), 200), "around=10&limit=100");
         assert_eq!(Rest::message_page(None, None, 0), "limit=1");
         assert_eq!(Rest::message_page(None, None, 200), "limit=100");
+    }
+
+    #[test]
+    fn a_group_dm_call_has_its_own_bucket() {
+        assert_eq!(
+            Route::AddRecipient.key(),
+            "PUT /channels/{channel}/recipients/{user}"
+        );
+        assert_eq!(
+            Route::RemoveRecipient.key(),
+            "DELETE /channels/{channel}/recipients/{user}"
+        );
+        assert_eq!(Route::LeaveGroup.key(), "DELETE /channels/{channel}");
+        assert_ne!(Route::LeaveGroup.key(), Route::RemoveRecipient.key());
     }
 
     #[test]

@@ -1291,7 +1291,7 @@ fn action_items(app: &App) -> Vec<OverlayItem> {
         item("copy link".to_owned(), None, None),
         item("edit".to_owned(), Some("e"), Some("yours only")),
         item("delete".to_owned(), Some("d d"), Some("yours only")),
-        item("pin".to_owned(), Some("shift+p"), Some("needs manage messages")),
+        item("pin".to_owned(), Some("shift+p"), Some("needs perms")),
         item("copy message id".to_owned(), Some("shift+i"), None),
     ];
     // a picture that is not on screen can be tried again from here, which is where a

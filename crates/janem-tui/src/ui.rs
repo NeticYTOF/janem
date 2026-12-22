@@ -1566,7 +1566,12 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
         Span::raw(" "),
         Span::styled(format!("#{}", app.snapshot.channel_name), theme.style(Token::Muted)),
     ];
-    if let Some(latency) = app.snapshot.latency_ms {
+    // the latency is a measurement of a socket that is not there while the connection
+    // is down, so the number is left off rather than sitting beside "reconnecting for
+    // 42s" as if it still meant something
+    if matches!(app.snapshot.connection, Connection::Ready)
+        && let Some(latency) = app.snapshot.latency_ms
+    {
         spans.push(Span::styled(format!("  {latency}ms"), theme.dim(Token::Faint)));
     }
     if !app.snapshot.me.is_empty() {
@@ -2252,6 +2257,28 @@ mod tests {
         // and a narrow one keeps the short hint rather than a clipped long one
         let narrow = crate::dump_frame(&app, 100, 30);
         assert!(narrow.contains("j/k scroll  i type  ? keys"), "{narrow}");
+    }
+
+    #[test]
+    fn a_latency_is_not_shown_for_a_connection_that_is_down() {
+        let mut app = main_app();
+        app.snapshot.latency_ms = Some(38);
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("38ms"), "a ready connection keeps its number:\n{frame}");
+
+        // the number was a measurement of a socket that is not there any more
+        app.snapshot.connection = Connection::Reconnecting { resumable: true };
+        app.reconnecting_since =
+            Some(std::time::Instant::now() - std::time::Duration::from_secs(42));
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(!frame.contains("38ms"), "a stale number is left off:\n{frame}");
+        assert!(frame.contains("reconnecting for 42s"), "{frame}");
+
+        app.snapshot.connection = Connection::Offline {
+            reason: "the token expired".to_owned(),
+        };
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(!frame.contains("38ms"), "{frame}");
     }
 
     #[test]

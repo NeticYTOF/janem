@@ -1156,7 +1156,11 @@ fn draw_messages(frame: &mut Frame, app: &App, area: Rect) {
                 .last()
                 .map(|row| row.author.clone())
                 .unwrap_or_default();
-            let said = if fresh == 1 {
+            let said = if app.unread_beyond_page() {
+                // the page does not hold the message the reader stopped at, so what is
+                // new is at least this much and a number would be a guess
+                format!("\u{2500}\u{2500} more new than this page holds, {last} last ")
+            } else if fresh == 1 {
                 format!("\u{2500}\u{2500} one new message from {last} ")
             } else {
                 format!("\u{2500}\u{2500} {fresh} new since you were last here, {last} last ")
@@ -3679,6 +3683,32 @@ mod tests {
         // a subcommand with nothing inside it has nothing left to ask for
         app.composer = "/thread list ".into();
         assert_eq!(command_hint(&app), None);
+    }
+
+    #[test]
+    fn a_page_that_does_not_hold_the_mark_says_more_is_new() {
+        let mut app = main_app();
+        let first = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| !row.is_category)
+            .expect("a channel");
+        app.channel_index = first;
+        let channel = app.reading_channel().expect("a channel");
+        // ids that sort like snowflakes, so a mark below them is older than the page
+        for (index, row) in app.snapshot.messages.iter_mut().enumerate() {
+            row.id = format!("{}", 1000 + index);
+        }
+        app.read_marks.insert(channel, "1".to_owned());
+        app.message_index = 0;
+        let frame = crate::dump_frame(&app, 100, 30);
+        // no number, because the page does not hold the message the reader stopped at
+        assert!(
+            frame.contains("more new than this page holds"),
+            "{frame}"
+        );
+        assert!(!frame.contains("new since you were last here"), "{frame}");
     }
 
     #[test]

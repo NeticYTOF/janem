@@ -2865,15 +2865,43 @@ impl App {
         }
     }
 
-    /// where the messages that arrived since the last visit start
+    /// whether one discord id is newer than another
+///
+/// the ids are snowflakes, so they sort by value; a pair that does not parse as numbers
+/// is compared as the strings it is, longer first, which is what a snowflake of the same
+/// age looks like
+fn id_after(a: &str, b: &str) -> bool {
+    match (a.parse::<u64>(), b.parse::<u64>()) {
+        (Ok(a), Ok(b)) => a > b,
+        _ => a.len().cmp(&b.len()).then_with(|| a.cmp(b)).is_gt(),
+    }
+}
+
+/// where the messages that arrived since the last visit start
     ///
     /// the line above the first of them is drawn from this, and the key that goes there
     /// reads the same answer, so the line and the jump can never disagree
     pub fn first_unread(&self) -> Option<usize> {
         let channel = self.reading_channel()?;
         let mark = self.read_marks.get(&channel)?;
-        let at = self.snapshot.messages.iter().position(|row| &row.id == mark)?;
-        (at + 1 < self.snapshot.messages.len()).then_some(at + 1)
+        match self.snapshot.messages.iter().position(|row| &row.id == mark) {
+            // the mark is on the page: the line goes above the message after it
+            Some(at) => (at + 1 < self.snapshot.messages.len()).then_some(at + 1),
+            // the mark is not on the page. a page that jumped back past it is all read,
+            // and a page that jumped forward past it is all new: the line belongs at the
+            // top of that one rather than nowhere, so the count agrees with the dot on
+            // the channel row instead of quietly disappearing
+            None => {
+                let first = self.snapshot.messages.first()?;
+                Self::id_after(&first.id, mark).then_some(0)
+            }
+        }
+    }
+
+    /// whether the mark is older than everything loaded, so what is new is more than
+    /// this page holds and any number the line said would be a guess
+    pub fn unread_beyond_page(&self) -> bool {
+        self.first_unread() == Some(0)
     }
 
     /// how many messages of this channel sit below the cursor

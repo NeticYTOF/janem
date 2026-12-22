@@ -2391,9 +2391,13 @@ fn wanted_channel(app: &mut App) -> Action {
     if app.loaded_channel.as_deref() == Some(channel.as_str()) {
         return Action::None;
     }
-    // where reading got to in the channel being left, so coming back shows the line
-    // the new messages start above
-    if let Some(left) = app.reading_channel() {
+    // where reading got to in the channel being left, so coming back shows the line the
+    // new messages start above. the channel being left is the one whose page is on
+    // screen, which is what loaded_channel still holds: reading_channel() has already
+    // moved to the channel being opened, and a mark filed under that one would be a
+    // message id from another channel, which no page would ever match, so the line
+    // would never be drawn and the count would be lost
+    if let Some(left) = app.loaded_channel.clone() {
         if let Some(newest) = app.snapshot.messages.last().map(|row| row.id.clone()) {
             app.remember_read_mark(&left, &newest);
         }
@@ -5406,6 +5410,67 @@ mod tests {
                 id: "900000000000000001".to_owned(),
                 name: "the homelab box".to_owned(),
             }
+        );
+    }
+
+    #[test]
+    fn a_mark_off_the_page_still_says_what_is_new() {
+        let mut app = main_app();
+        let first = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| !row.is_category)
+            .expect("a channel");
+        app.channel_index = first;
+        let channel = app.reading_channel().expect("a channel");
+        // ids that sort like snowflakes, so "older than the page" means something
+        for (index, row) in app.snapshot.messages.iter_mut().enumerate() {
+            row.id = format!("{}", 1000 + index);
+        }
+
+        // the mark is older than everything loaded: all of it is new, so the line goes
+        // at the top rather than nowhere
+        app.read_marks.insert(channel.clone(), "1".to_owned());
+        assert_eq!(app.first_unread(), Some(0));
+
+        // the mark is newer than everything loaded: nothing here is new
+        app.read_marks.insert(channel, "999999".to_owned());
+        assert_eq!(app.first_unread(), None);
+    }
+
+    #[test]
+    fn a_channel_switch_marks_the_channel_being_left_not_the_one_being_opened() {
+        let mut app = main_app();
+        let first = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| !row.is_category)
+            .expect("a channel");
+        app.channel_index = first;
+        let left = app.reading_channel().expect("a channel");
+        app.loaded_channel = Some(left.clone());
+        let newest = app.snapshot.messages.last().expect("messages").id.clone();
+
+        // the selection moves on before the next page arrives
+        app.channel_index = first + 1;
+        let opened = app.reading_channel().expect("another channel");
+        assert_ne!(opened, left);
+        let _ = wanted_channel(&mut app);
+
+        // the mark belongs to the channel that was being read, not the one being opened
+        assert_eq!(
+            app.read_marks.get(&left),
+            Some(&newest),
+            "the mark for the channel that was left: {:?}",
+            app.read_marks
+        );
+        assert_eq!(
+            app.read_marks.get(&opened),
+            None,
+            "the channel being opened has no mark yet: {:?}",
+            app.read_marks
         );
     }
 

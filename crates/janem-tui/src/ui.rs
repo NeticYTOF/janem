@@ -1064,9 +1064,15 @@ fn composer_banner(app: &App) -> Option<String> {
     }
     // a thread is a channel of its own with the parent's messages out of sight, so the
     // line says which one a message would answer in
-    app.thread_open
-        .as_ref()
-        .map(|(_, name)| format!("into {} - enter sends here, esc leaves", fit(name, 18)))
+    app.thread_open.as_ref().map(|(_, name)| match &app.snapshot.thread_parent {
+        // the thread's name and the channel it hangs off, so the line says where the
+        // words go as well as what they answer, the same place the header names
+        // the composer is 56 cells at its narrowest, and the thread's name matters more
+        // than a reminder that enter sends, which the placeholder below already says: so
+        // the line names the thread, the channel it hangs off, and the way out
+        Some((_, parent)) => format!("{} in #{} - esc leaves", fit(name, 18), fit(parent, 16)),
+        None => format!("into {} - enter sends here, esc leaves", fit(name, 18)),
+    })
 }
 
 fn draw_messages(frame: &mut Frame, app: &App, area: Rect) {
@@ -1670,6 +1676,10 @@ fn draw_composer(frame: &mut Frame, app: &App, area: Rect) {
             "a line to go with the file, or enter to send it alone".to_owned()
         } else if app.snapshot.channel_name.is_empty() {
             "i to type".to_owned()
+        } else if let Some((_, name)) = &app.thread_open {
+            // the placeholder says the same place the header does, or the two lines
+            // disagree about where a message goes
+            format!("message {} {}, i to type", theme.icons.thread, name)
         } else {
             format!("message {}{}, i to type", theme.icons.text_channel, app.snapshot.channel_name)
         };
@@ -3669,6 +3679,25 @@ mod tests {
         // a subcommand with nothing inside it has nothing left to ask for
         app.composer = "/thread list ".into();
         assert_eq!(command_hint(&app), None);
+    }
+
+    #[test]
+    fn a_thread_says_where_the_words_go_and_how_to_leave() {
+        let mut app = main_app();
+        app.snapshot.thread_parent = Some(("100".into(), "general".into()));
+        app.thread_open = Some(("900000000000000001".into(), "the homelab box".into()));
+        let frame = crate::dump_frame(&app, 100, 30);
+        // the line above the box names the thread, the channel it hangs off and the way out
+        assert!(
+            frame.contains("the homelab box in #general - esc leaves"),
+            "{frame}"
+        );
+        // and the placeholder says the same place rather than the channel underneath
+        let glyph = app.theme.icons.thread;
+        assert!(
+            frame.contains(&format!("message {glyph} the homelab box, i to type")),
+            "{frame}"
+        );
     }
 
     #[test]

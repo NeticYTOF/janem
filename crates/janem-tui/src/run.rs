@@ -4,7 +4,6 @@
 //! without a terminal, and the loop itself only owns the terminal: alternate
 //! screen, raw mode, a tick, and a restore that runs even when a draw fails.
 
-use std::time::Duration;
 
 use crossterm::event::{
     self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
@@ -1918,6 +1917,15 @@ fn pick_settings(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
             let on = app.toggle_noise();
             return Action::SetNoiseSuppression { on };
         }
+        "motion" => {
+            // the list is open and the row is the same row, so it is changed in place
+            app.toggle_motion();
+            let at = app.overlay.as_ref().map(|overlay| overlay.selected).unwrap_or(0);
+            app.open_overlay(OverlayKind::Settings);
+            if let Some(overlay) = &mut app.overlay {
+                overlay.selected = at;
+            }
+        }
         "status" => app.choose(crate::app::Choice::Status),
         "custom status" => app.edit_activity(),
         "messages kept per channel" => app.choose(crate::app::Choice::Cache),
@@ -2216,72 +2224,48 @@ pub fn handle_mouse(app: &mut App, mouse: MouseEvent) -> Action {
             // the lists that draw rows which are not entries - a category heading, a
             // folded category, the people sitting in a voice channel, an ONLINE heading -
             // say where each entry went, so a click lands on what is under the pointer
-            let clicked = match pane {
-                Pane::Channels => app
-                    .channel_rows
-                    .borrow()
-                    .iter()
-                    .position(|span| span.is_some_and(|(top, bottom)| {
-                        mouse.row >= top && mouse.row <= bottom
-                    })),
-                Pane::Members => app
-                    .member_rows
-                    .borrow()
-                    .iter()
-                    .position(|span| span.is_some_and(|(top, bottom)| {
-                        mouse.row >= top && mouse.row <= bottom
-                    })),
-                _ => None,
+            // a row that belongs to nothing - a title, a gap, a heading - picks nothing
+            let on = |rows: &std::cell::RefCell<Vec<Option<(u16, u16)>>>| {
+                rows.borrow().iter().position(|span| {
+                    span.is_some_and(|(top, bottom)| mouse.row >= top && mouse.row <= bottom)
+                })
             };
-            if let Some(found) = clicked {
-                match pane {
-                    Pane::Channels => {
-                        app.channel_index = found;
-                        // a category row is a fold, not a channel to open
-                        if app
-                            .snapshot
-                            .channels
-                            .get(found)
-                            .is_some_and(|row| row.is_category)
-                        {
-                            app.toggle_fold();
-                            return Action::None;
-                        }
+            if pane == Pane::Channels && app.forum.is_some() {
+                // the rows are posts while a forum is open, and going to one reads it
+                return match on(&app.post_rows) {
+                    Some(found) => {
+                        app.post_index = found;
+                        selected_channel_action(app)
                     }
-                    Pane::Members => app.member_index = found,
-                    _ => {}
-                }
-                return selected_channel_action(app);
-            }
-            if let Some(row) = app.row_at(pane, mouse.row) {
-                let len = match pane {
-                    Pane::Guilds => app.snapshot.guilds.len(),
-                    Pane::Channels => app.snapshot.channels.len(),
-                    Pane::Members => app.snapshot.members.len(),
-                    Pane::Messages => app.snapshot.messages.len(),
+                    None => Action::None,
                 };
-                if row < len {
-                    match pane {
-                        Pane::Guilds => app.guild_index = row,
-                        Pane::Channels => app.channel_index = row,
-                        Pane::Members => app.member_index = row,
-                        Pane::Messages => {
-                            // a message can take several rows, so the row under the
-                            // pointer is looked up in the spans the last frame recorded
-                            // rather than treated as a message number
-                            if let Some(found) = app
-                                .message_rows
-                                .borrow()
-                                .iter()
-                                .position(|(top, bottom)| {
-                                    mouse.row >= *top && mouse.row <= *bottom
-                                })
-                            {
-                                app.message_index = found;
-                            }
-                        }
+            }
+            let clicked = match pane {
+                Pane::Guilds => on(&app.guild_rows),
+                Pane::Channels => on(&app.channel_rows),
+                Pane::Members => on(&app.member_rows),
+                Pane::Messages => None,
+            };
+            let Some(found) = clicked else {
+                return Action::None;
+            };
+            match pane {
+                Pane::Guilds => {
+                    app.guild_index = found;
+                    // the cursor goes back to the channel last read there, the way it
+                    // does when the server is reached with the keys
+                    app.restore_remembered_channel();
+                }
+                Pane::Channels => {
+                    app.channel_index = found;
+                    // a category row is a fold, not a channel to open
+                    if app.snapshot.channels.get(found).is_some_and(|row| row.is_category) {
+                        app.toggle_fold();
+                        return Action::None;
                     }
                 }
+                Pane::Members => app.member_index = found,
+                Pane::Messages => {}
             }
             selected_channel_action(app)
         }
@@ -3540,6 +3524,7 @@ pub fn run(
     let backend = CrosstermBackend::new(std::io::stdout());
     let mut terminal = Terminal::new(backend)?;
     terminal.clear()?;
+    app.motion.set(app.settings.motion);
 
     let mut shown_title = String::new();
     loop {
@@ -3578,11 +3563,15 @@ pub fn run(
         app.age_notices();
         // the call goes out to a file for an overlay, and only when it changed
         app.export_voice_state();
+        // a frame is shown whole or not at all, in a terminal that knows how: half of one
+        // is only ever visible while something is moving, which is when it is looked at
+        crossterm::queue!(std::io::stdout(), crossterm::terminal::BeginSynchronizedUpdate)?;
         terminal.draw(|frame| crate::ui::draw(frame, app))?;
+        crossterm::execute!(std::io::stdout(), crossterm::terminal::EndSynchronizedUpdate)?;
         // a popup is written between frames, so it can never tear one
         crate::notify::send(&app.take_notes());
 
-        if !event::poll(Duration::from_millis(80))? {
+        if !event::poll(app.motion.wait())? {
             continue;
         }
         let wanted = wanted_commands(app);
@@ -5415,7 +5404,9 @@ mod tests {
         let mut app = main_app();
         let _ = crate::dump_frame(&app, 140, 40);
         let regions = app.regions.get();
-        handle_mouse(&mut app, click(regions.rail.x + 1, regions.rail.y + 2));
+        let rows = app.guild_rows.borrow().clone();
+        let (top, _) = rows[2].expect("the third server is drawn");
+        handle_mouse(&mut app, click(regions.rail.x + 1, top));
         assert_eq!(app.focus, Pane::Guilds);
         assert_eq!(app.guild_index, 2);
     }

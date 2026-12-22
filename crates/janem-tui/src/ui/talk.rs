@@ -1,0 +1,979 @@
+//! The conversation: the header, what was said, who is typing, and what janem has to say.
+//!
+//! Everything a person says has their colour running down the side of it, unbroken for
+//! as long as they keep talking, so who is speaking is something seen rather than read.
+
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::Span;
+
+use super::{cell_width, fit, person, wrap, wrap_kept};
+use crate::app::{App, Connection, MessageRow, Pane};
+use crate::keymap::Binding;
+use crate::paint;
+use crate::theme::{Theme, Token};
+
+/// the longest line worth reading. a paragraph that runs the width of a big screen is
+/// one the eye loses its place in
+const MEASURE: usize = 92;
+/// the cursor, the speaker's colour, and a space
+const GUTTER: u16 = 3;
+/// what a clock needs at the end of a line, with the space before it
+const CLOCK: usize = 9;
+
+/// what the last frame looked like, which is what tells an arrival from a page load and
+/// a scroll from a list that grew
+#[derive(Debug, Default)]
+pub struct Memory {
+    channel: String,
+    newest: String,
+    newest_pending: bool,
+    /// a message and how far its first line was from the top of the window
+    anchor: Option<(String, f32)>,
+}
+
+/// the channel's name, what it is for, and what else it holds
+pub(super) fn header(buf: &mut Buffer, app: &App, area: Rect) {
+    let theme = &app.theme;
+    // a thread is a channel with a parent, and the header says so, so nobody wonders
+    // why the message list changed under them
+    let grid = app.forum.as_ref().filter(|_| app.snapshot.messages.is_empty());
+    let (icon, name) = match (&app.thread_open, grid) {
+        (_, Some((_, name))) => (theme.icons.text_channel, name.clone()),
+        (Some((_, name)), _) => (theme.icons.thread, name.clone()),
+        _ => (theme.icons.text_channel, app.snapshot.channel_name.clone()),
+    };
+    let here = app.focus == Pane::Messages;
+    let mut spans = vec![
+        Span::styled(
+            format!("{icon} "),
+            theme.style(if here { Token::Accent } else { Token::Faint }),
+        ),
+        Span::styled(name, theme.bold(Token::TextStrong)),
+    ];
+    if let Some((_, parent)) = &app.snapshot.thread_parent {
+        spans.push(Span::styled(format!("  in #{parent}"), theme.style(Token::Muted)));
+    }
+    if grid.is_some() {
+        let count = app.snapshot.posts.len();
+        let words = if count == 1 { "post" } else { "posts" };
+        spans.push(Span::styled(format!("  {count} {words}"), theme.style(Token::Muted)));
+    }
+    // what the channel holds that is not a message: how many threads there are, and how
+    // many have gone on without you. inside a thread the count would be about the parent
+    // channel, so it is left off
+    let threads = if app.thread_open.is_some() || app.forum.is_some() {
+        String::new()
+    } else {
+        let id = app.reading_channel().unwrap_or_default();
+        let all = app.snapshot.threads.iter().filter(|t| t.parent_id == id).count();
+        let waiting = app.channel_unread_threads(&id) as usize;
+        let glyph = theme.icons.thread;
+        match (all, waiting) {
+            (0, _) => String::new(),
+            (1, 0) => format!("{glyph} 1 thread"),
+            (1, _) => format!("{glyph} 1 thread, unread"),
+            (n, 0) => format!("{glyph} {n} threads"),
+            (n, w) => format!("{glyph} {n} threads, {w} unread"),
+        }
+    };
+    let from = area.x + 1;
+    let right = cell_width(&threads);
+    let used = paint::width_of(&spans);
+    if let Some(topic) = app.snapshot.channel_topic.as_ref().filter(|_| grid.is_none()) {
+        let taken = used + 5 + if right > 0 { right + 2 } else { 0 };
+        let room = (area.width as usize).saturating_sub(taken);
+        if room > 8 {
+            // a topic can be a paragraph; the header has room for its first line
+            let line = topic.lines().next().unwrap_or_default();
+            spans.push(Span::styled(format!("  {}", fit(line, room)), theme.style(Token::Muted)));
+        }
+    }
+    paint::write(buf, from, area.y, area.right(), &spans);
+    if right > 0 && used + right + 4 < area.width as usize {
+        let x = area.right() - right as u16 - 2;
+        // where it landed, so a click on it can be answered rather than landing on the
+        // conversation underneath
+        let mut regions = app.regions.get();
+        regions.header_threads = Some((area.y, x, x + right as u16 - 1));
+        app.regions.set(regions);
+        let token = if threads.ends_with("unread") { Token::Info } else { Token::Muted };
+        paint::write(buf, x, area.y, area.right(), &[Span::styled(threads, theme.style(token))]);
+    }
+}
+
+/// one line of the conversation, before it knows what row it will land on
+enum Piece {
+    /// a line of air
+    Air,
+    /// a line across the conversation with words in the middle of it
+    Rule(String, Token),
+    /// a line of a message, by the message's index
+    Said(usize, Said),
+}
+
+/// a line of a message
+#[derive(Default)]
+struct Said {
+    spans: Vec<Span<'static>>,
+    /// what sits at the end of the line, against the right of the measure
+    right: Vec<Span<'static>>,
+    /// a tone behind the whole measure, for code and cards
+    fill: Option<Color>,
+}
+
+impl Said {
+    fn of(spans: Vec<Span<'static>>) -> Self {
+        Self { spans, ..Self::default() }
+    }
+}
+
+/// what was said
+pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect) {
+    let theme = &app.theme;
+    let plane = theme.color(Token::Canvas);
+    if app.snapshot.messages.is_empty() {
+        app.message_rows.borrow_mut().clear();
+        app.visible_messages.borrow_mut().clear();
+        if app.forum.is_some() {
+            super::forum::grid(buf, app, area);
+        } else {
+            nothing_said(buf, app, area);
+        }
+        return;
+    }
+
+    let mut inner = area;
+    // while the connection is down the list below is only what janem had. the line takes
+    // its row out of the list rather than covering the top message
+    if let Some((said, token)) = stale(app) {
+        if inner.height > 1 {
+            let color = theme.color(token);
+            paint::tint(buf, Rect { height: 1, ..inner }, paint::mix(plane, color, 0.16));
+            paint::write(
+                buf,
+                inner.x + GUTTER,
+                inner.y,
+                inner.right(),
+                &[Span::styled(said, Style::default().fg(color))],
+            );
+            inner = Rect { y: inner.y + 1, height: inner.height - 1, ..inner };
+        }
+    }
+
+    let measure = (inner.width.saturating_sub(GUTTER + 2) as usize).clamp(10, MEASURE);
+    let mut pieces: Vec<Piece> = Vec::new();
+    // where each message starts and ends in line space
+    let mut spans: Vec<(usize, usize)> = Vec::with_capacity(app.snapshot.messages.len());
+    let mark_at = app.first_unread();
+    let mut day_shown: Option<String> = None;
+    let mut colors = Vec::with_capacity(app.snapshot.messages.len());
+    let focused = app.focus == Pane::Messages;
+    // the cursor is on a message until the keys go to the box. then the message that
+    // stays lit is the one the words in the box are about, if they are about one
+    let about = if app.editing {
+        app.edit_target.as_ref().or(app.reply_to.as_ref().map(|(id, _)| id))
+    } else {
+        app.snapshot.messages.get(app.message_index).filter(|_| focused).map(|row| &row.id)
+    };
+    for (index, message) in app.snapshot.messages.iter().enumerate() {
+        let mut together = grouped(index, app);
+        if let Some(day) = message.at.map(|at| crate::app::day_label(at, app.now)) {
+            if !day.is_empty() && day_shown.as_deref() != Some(day.as_str()) {
+                if index > 0 {
+                    pieces.push(Piece::Air);
+                }
+                pieces.push(Piece::Rule(day.clone(), Token::Faint));
+                day_shown = Some(day);
+                together = false;
+            }
+        }
+        // the line where what arrived since the last visit starts, drawn once
+        if mark_at == Some(index) {
+            pieces.push(Piece::Air);
+            pieces.push(Piece::Rule(new_since(app, index), Token::Accent));
+            together = false;
+        }
+        if !together && !pieces.is_empty() {
+            pieces.push(Piece::Air);
+        }
+        let color = person(app, &message.author, Some(u64::from(message.author_hue)));
+        colors.push(color);
+        let start = pieces.len();
+        let picked = !app.editing && about == Some(&message.id);
+        for line in lines_of(app, message, color, measure, picked, together) {
+            pieces.push(Piece::Said(index, line));
+        }
+        spans.push((start, pieces.len().saturating_sub(1)));
+    }
+
+    // who is typing gets a line of its own under the last thing said, not one that reads
+    // as part of it
+    if inner.height >= 16 {
+        pieces.push(Piece::Air);
+    }
+
+    // when the cursor is up in the history the bottom row says how much is below it and
+    // which key goes there, so a channel that has grown under the window is not silent
+    let below = app.below();
+    let counted = below > 0 && inner.height > 1;
+    let height = inner.height as usize - usize::from(counted);
+    let total = pieces.len();
+    // the window follows the cursor: at the bottom on the newest message, and walking up
+    // brings the window up to the message under it with a little of what came before
+    let bottom = total.saturating_sub(height);
+    let mut target = bottom;
+    if let Some((start, end)) = spans.get(app.message_index).copied() {
+        if start < target {
+            target = start.saturating_sub(2);
+        } else if end >= target + height {
+            target = (end + 1).saturating_sub(height);
+        }
+        target = target.min(bottom);
+    }
+    let skip = settle(app, &spans, target, bottom, height);
+
+    *app.visible_messages.borrow_mut() = spans
+        .iter()
+        .enumerate()
+        .filter(|(_, (start, end))| *end >= skip && *start < skip + height)
+        .map(|(index, _)| index)
+        .collect();
+    // a conversation shorter than the pane sits at the bottom of it, by the box
+    let pad = height.saturating_sub(total);
+    let top = inner.y as usize + pad;
+    *app.message_rows.borrow_mut() = spans
+        .iter()
+        .map(|(start, end)| {
+            if *end < skip || *start >= skip + height {
+                // off the window, so no row on the screen can be it
+                return (u16::MAX, 0);
+            }
+            let last = (*end - skip).min(height - 1);
+            ((top + start.saturating_sub(skip)) as u16, (top + last) as u16)
+        })
+        .collect();
+
+    let editing = app.edit_target.as_deref();
+    for (row, piece) in pieces.iter().skip(skip).take(height).enumerate() {
+        let y = (top + row) as u16;
+        let line = Rect { y, height: 1, ..inner };
+        match piece {
+            Piece::Air => {}
+            Piece::Rule(words, token) => rule(buf, theme, line, measure, words, *token),
+            Piece::Said(index, said) => {
+                let message = &app.snapshot.messages[*index];
+                let here = about == Some(&message.id);
+                let glow = {
+                    let full = f32::from(here);
+                    let cooling = app.motion.to(
+                        &format!("said:{}", message.id),
+                        full,
+                        if here { 0.0 } else { 220.0 },
+                    );
+                    cooling.max(full)
+                };
+                let resting =
+                    if message.mentions_me { theme.color(Token::MentionBg) } else { plane };
+                let tone = paint::mix(resting, theme.color(Token::SurfaceAlt), glow);
+                if tone != plane {
+                    paint::tint(buf, line, tone);
+                }
+                let from = inner.x + GUTTER;
+                let end = (from + measure as u16).min(inner.right());
+                if let Some(fill) = said.fill {
+                    paint::tint(buf, Rect { x: from, width: end - from, ..line }, fill);
+                }
+                let right = paint::width_of(&said.right) as u16;
+                paint::write(buf, from, y, end.saturating_sub(right), &said.spans);
+                paint::write(buf, end.saturating_sub(right), y, end, &said.right);
+
+                let edited = editing == Some(message.id.as_str());
+                buf[(inner.x + 1, y)]
+                    .set_symbol("\u{258e}")
+                    .set_fg(if edited { theme.color(Token::Accent) } else { colors[*index] });
+                if here {
+                    buf[(inner.x, y)]
+                        .set_symbol(theme.icons.selection.trim_end())
+                        .set_fg(theme.color(Token::Accent));
+                }
+                // a message on its way out is a shade of itself until discord has it
+                if message.pending {
+                    let words = Rect { x: from, width: end - from, ..line };
+                    paint::veil(buf, words, tone, 0.35);
+                }
+                // and one that has just come in arrives out of the page
+                let landed = app.motion.fired(&format!("landed:{}", message.id));
+                if landed < 1.0 {
+                    let words = Rect { x: inner.x + 1, width: inner.width - 1, ..line };
+                    paint::veil(buf, words, tone, 1.0 - landed);
+                }
+            }
+        }
+    }
+
+    // lines leave by the top of the window through a little mist, which is also what
+    // says there is more above
+    if skip > 0 && height > 6 && !matches!(spans.get(app.message_index), Some((start, _)) if *start <= skip && focused)
+    {
+        paint::veil(buf, Rect { height: 1, y: inner.y, ..inner }, plane, 0.4);
+    }
+
+    if counted {
+        let said = format!(
+            "{below} more below - {} goes to the newest",
+            app.keymap.keys_label(Binding::Newest)
+        );
+        let y = inner.bottom() - 1;
+        let line = Rect { y, height: 1, ..inner };
+        paint::fill(buf, line, theme.color(Token::SurfaceAlt));
+        paint::write(
+            buf,
+            inner.x + 1,
+            y,
+            inner.right(),
+            &[
+                Span::styled("\u{2193} ", theme.style(Token::Accent)),
+                Span::styled(
+                    fit(&said, (inner.width as usize).saturating_sub(4)),
+                    theme.style(Token::Muted),
+                ),
+            ],
+        );
+    }
+
+    // a channel fades up when it is opened, so the change of subject is seen
+    let page = app.motion.enter(&format!("page:{}", app.talk.borrow().channel), 180.0);
+    paint::veil(buf, area, plane, 1.0 - page);
+}
+
+/// where the window sits this frame, on its way to where it should be
+///
+/// the position is remembered against a message rather than as a number of lines, so a
+/// page of history loading above does not read as a scroll, and a new message below
+/// pushes the conversation up instead of teleporting it
+fn settle(app: &App, spans: &[(usize, usize)], target: usize, bottom: usize, height: usize) -> usize {
+    let messages = &app.snapshot.messages;
+    let mut memory = app.talk.borrow_mut();
+    let channel = match &app.thread_open {
+        Some((id, _)) => id.clone(),
+        None => app.reading_channel().unwrap_or_default(),
+    };
+    let newest = messages.last();
+    let newest_id = newest.map(|row| row.id.clone()).unwrap_or_default();
+    let mut at = target as f32;
+    if memory.channel == channel {
+        if let Some((id, rel)) = &memory.anchor
+            && let Some(index) = messages.iter().position(|row| &row.id == id)
+        {
+            let was = spans[index].0 as f32 - rel;
+            // a jump of many screens is shown as the last screen of itself
+            let far = height as f32 * 1.5;
+            let from = was.clamp(target as f32 - far, target as f32 + far);
+            at = app.motion.chase(from, target as f32, 45.0);
+        }
+        // a message sent from here comes back with a new id; that is not an arrival
+        let known = messages.iter().rev().skip(1).any(|row| row.id == memory.newest);
+        if memory.newest != newest_id && known && !memory.newest_pending {
+            for row in messages.iter().rev().take_while(|row| row.id != memory.newest).take(8) {
+                app.motion.fire(&format!("landed:{}", row.id), 320.0);
+            }
+        }
+    }
+    let at = at.clamp(0.0, bottom as f32);
+    let anchor = app.message_index.min(messages.len().saturating_sub(1));
+    memory.anchor =
+        messages.get(anchor).map(|row| (row.id.clone(), spans[anchor].0 as f32 - at));
+    memory.channel = channel;
+    memory.newest = newest_id;
+    memory.newest_pending = newest.is_some_and(|row| row.pending);
+    at.round() as usize
+}
+
+/// a line across the conversation with words in the middle of it
+fn rule(buf: &mut Buffer, theme: &Theme, line: Rect, measure: usize, words: &str, token: Token) {
+    let from = line.x + 1;
+    let wide = (measure + 2).min(line.width.saturating_sub(2) as usize);
+    let words = format!(" {} ", fit(words, wide.saturating_sub(6)));
+    let left = if token == Token::Accent { 2 } else { (wide - cell_width(&words)) / 2 };
+    let right = wide.saturating_sub(left + cell_width(&words));
+    let dash = |count: usize| {
+        let color = if token == Token::Accent { Token::AccentDim } else { Token::Border };
+        Span::styled("\u{2500}".repeat(count), theme.style(color))
+    };
+    let style = if token == Token::Accent { theme.bold(token) } else { theme.style(token) };
+    paint::write(
+        buf,
+        from,
+        line.y,
+        line.right(),
+        &[dash(left), Span::styled(words, style), dash(right)],
+    );
+}
+
+/// how much is new and who said the newest of it, because "something new" and "three
+/// things from agneya" are different reasons to read up
+fn new_since(app: &App, index: usize) -> String {
+    let fresh = app.snapshot.messages.len().saturating_sub(index);
+    let last = app.snapshot.messages.last().map(|row| row.author.as_str()).unwrap_or_default();
+    if app.unread_beyond_page() {
+        // the page does not hold the message the reader stopped at, so what is new is at
+        // least this much and a number would be a guess
+        format!("more new than this page holds, {last} last")
+    } else if fresh == 1 {
+        format!("one new message from {last}")
+    } else {
+        format!("{fresh} new since you were last here, {last} last")
+    }
+}
+
+/// a channel with nothing in it
+fn nothing_said(buf: &mut Buffer, app: &App, area: Rect) {
+    let theme = &app.theme;
+    let middle = area.y + area.height / 2;
+    let centre = |buf: &mut Buffer, y: u16, spans: &[Span]| {
+        let wide = paint::width_of(spans) as u16;
+        let x = area.x + area.width.saturating_sub(wide) / 2;
+        paint::write(buf, x, y, area.right(), spans);
+    };
+    if !matches!(app.snapshot.connection, Connection::Ready) {
+        // before the first page arrives there is nothing to be empty yet
+        for (row, wide) in [0.62f32, 0.38, 0.0, 0.5, 0.7, 0.24].iter().enumerate() {
+            let y = middle.saturating_sub(3) + row as u16;
+            let wide = (area.width.saturating_sub(GUTTER + 2) as f32 * wide) as u16;
+            let light = 0.35 + 0.45 * app.motion.breath(1600.0, row as f32 * 0.07);
+            let tone = paint::mix(theme.color(Token::Canvas), theme.color(Token::SurfaceAlt), light);
+            if y < area.bottom() {
+                paint::tint(buf, Rect { x: area.x + GUTTER, y, width: wide, height: 1 }, tone);
+            }
+        }
+        return;
+    }
+    centre(
+        buf,
+        middle.saturating_sub(1),
+        &[Span::styled("no messages yet, say something", theme.style(Token::Muted))],
+    );
+    let key = app.keymap.keys_label(Binding::Compose);
+    if middle < area.bottom() {
+        centre(
+            buf,
+            middle,
+            &[
+                Span::styled(key, theme.bold(Token::Accent)),
+                Span::styled(" starts one", theme.style(Token::Faint)),
+            ],
+        );
+    }
+}
+
+/// what the pane says while the connection is down, if anything
+///
+/// the status line names the state; this says what the state means for the messages
+/// below, which is a different sentence and the one somebody reading needs
+fn stale(app: &App) -> Option<(String, Token)> {
+    let waited = app.reconnecting_since.map(|since| since.elapsed().as_secs()).unwrap_or(0);
+    let head = if waited >= 5 {
+        format!("reconnecting for {waited}s")
+    } else {
+        "reconnecting".to_owned()
+    };
+    match &app.snapshot.connection {
+        Connection::Reconnecting { resumable: true } => {
+            Some((format!("{head} - the list may be behind"), Token::Warn))
+        }
+        // a fresh session means the events in the gap are gone for good, which is a
+        // different thing to tell someone than "wait a moment"
+        Connection::Reconnecting { resumable: false } => {
+            Some((format!("{head} - some will not arrive"), Token::Warn))
+        }
+        Connection::Offline { .. } => {
+            Some(("offline - nothing new will arrive".to_owned(), Token::Danger))
+        }
+        _ => None,
+    }
+}
+
+/// whether a message belongs to the one above it: same person, close in time, and
+/// neither of them the first in the channel
+///
+/// five minutes is the rule every chat client settled on. two messages with no clock to
+/// compare are never grouped, because guessing would put words under the wrong name
+fn grouped(index: usize, app: &App) -> bool {
+    let Some(message) = app.snapshot.messages.get(index) else {
+        return false;
+    };
+    let Some(before) = index.checked_sub(1).and_then(|at| app.snapshot.messages.get(at)) else {
+        return false;
+    };
+    if message.author != before.author {
+        return false;
+    }
+    // a message that starts a thread or answers another one is its own thing even when
+    // the same person wrote it a moment ago
+    if message.thread_id.is_some() || message.reply_to.is_some() {
+        return false;
+    }
+    match (before.at, message.at) {
+        (Some(before), Some(now)) => now >= before && now - before <= 300,
+        _ => false,
+    }
+}
+
+/// a message as lines, without the gutter the draw pass puts beside them
+fn lines_of(
+    app: &App,
+    message: &MessageRow,
+    color: Color,
+    measure: usize,
+    picked: bool,
+    // true when the message above is the same person's, close in time: the name is
+    // already on screen, so only the words and the clock are drawn
+    grouped: bool,
+) -> Vec<Said> {
+    let theme = &app.theme;
+    let mut out: Vec<Said> = Vec::new();
+
+    // what a reply answers, above the reply, in the words it answered when they are here
+    if let Some((id, author)) = &message.reply_to {
+        let answered = app.snapshot.messages.iter().find(|row| &row.id == id);
+        let hue = answered.map(|row| u64::from(row.author_hue));
+        let mut spans = vec![Span::styled("\u{256d}\u{2574}", theme.style(Token::Faint))];
+        match answered {
+            Some(row) => {
+                spans.push(Span::styled(
+                    format!("{author}  "),
+                    Style::default().fg(person(app, author, hue)),
+                ));
+                let room = measure.saturating_sub(paint::width_of(&spans));
+                let words = crate::markdown::plain(&row.body);
+                let words = if words.is_empty() { "a file".to_owned() } else { words };
+                spans.push(Span::styled(fit(&words, room), theme.style(Token::Faint)));
+            }
+            None => spans.push(Span::styled(
+                format!("replying to {author}"),
+                theme.style(Token::Faint),
+            )),
+        }
+        out.push(Said::of(spans));
+    }
+
+    let mut clock: Vec<Span<'static>> = Vec::new();
+    if app.edit_target.as_deref() == Some(message.id.as_str()) {
+        clock.push(Span::styled("editing  ", theme.style(Token::Accent)));
+    } else if message.failed {
+        clock.push(Span::styled(
+            format!("{} not sent  ", theme.icons.failed),
+            theme.bold(Token::Danger),
+        ));
+    } else if message.pending {
+        clock.push(Span::styled("sending  ", theme.style(Token::Muted)));
+    } else if message.edited && !grouped {
+        clock.push(Span::styled(format!("{}  ", theme.icons.edited), theme.style(Token::Faint)));
+    }
+    clock.push(Span::styled(message.time.clone(), theme.style(Token::Faint)));
+
+    if !grouped {
+        let mut right = clock.clone();
+        // the message under the cursor says what can be done to it, where the eye is
+        if picked {
+            let key = |binding| app.keymap.keys_label(binding);
+            let hint = format!(
+                "{} react  {} reply  {} more  ",
+                key(Binding::React),
+                key(Binding::MessageReply),
+                key(Binding::Open),
+            );
+            let used = cell_width(&message.author) + paint::width_of(&right) + cell_width(&hint);
+            if used + 3 < measure {
+                let mut keys = paint::keys(theme, &hint);
+                keys.push(Span::raw("   "));
+                keys.append(&mut right);
+                right = keys;
+            }
+        }
+        let room = measure.saturating_sub(paint::width_of(&right) + 1);
+        out.push(Said {
+            spans: vec![Span::styled(
+                fit(&message.author, room),
+                Style::default().fg(color).add_modifier(Modifier::BOLD),
+            )],
+            right,
+            fill: None,
+        });
+    }
+
+    // a grouped message has no line for its clock, so its first line is wrapped short
+    // enough to leave the clock its place at the end
+    let first = if grouped { measure.saturating_sub(paint::width_of(&clock).max(CLOCK - 1) + 1) } else { measure };
+    let bare = message.body.trim().is_empty()
+        && !(message.extras.is_empty() && message.attachments.is_empty() && message.medias.is_empty());
+    if !bare || grouped {
+        for (at, line) in
+            crate::markdown::lines_after(&message.body, theme, first, measure).into_iter().enumerate()
+        {
+            out.push(Said {
+                spans: line.spans,
+                right: if at == 0 && grouped { clock.clone() } else { Vec::new() },
+                fill: line.style.bg,
+            });
+        }
+    }
+    extras(theme, message, color, measure, &mut out);
+    files(theme, message, measure, &mut out);
+    pictures(app, message, measure, &mut out);
+    reactions(theme, message, measure, &mut out);
+    if let Some(thread) = &message.thread_id
+        && app.thread_open.is_none()
+        && let Some(row) = app.snapshot.threads.iter().find(|row| &row.id == thread)
+    {
+        out.push(Said::of(vec![
+            Span::styled(format!("{} ", theme.icons.thread), theme.style(Token::Info)),
+            Span::styled(fit(&row.name, measure.saturating_sub(16)), theme.style(Token::Info)),
+            Span::styled(
+                format!("  {} opens it", app.keymap.keys_label(Binding::ThreadOpen)),
+                theme.style(Token::Faint),
+            ),
+        ]));
+    }
+    out
+}
+
+/// an embed, a sticker or a poll, under the words it came with
+fn extras(theme: &Theme, message: &MessageRow, color: Color, measure: usize, out: &mut Vec<Said>) {
+    const BAR: char = '\u{258e}';
+    let card = paint::mix(theme.color(Token::Canvas), theme.color(Token::Bg), 0.55);
+    // the bars of one poll start in the same column, so their lengths can be compared
+    let full = |ch: char| ch == '\u{2588}' || ch == '\u{2591}';
+    let widest = message
+        .extras
+        .iter()
+        .filter_map(|line| line.find(full).map(|at| cell_width(line[..at].trim_end())))
+        .max()
+        .unwrap_or(0);
+    let mut in_card = false;
+    for extra in &message.extras {
+        if let Some(words) = extra.strip_prefix(BAR) {
+            for line in wrap(words, measure.saturating_sub(3)) {
+                let style = if in_card { theme.style(Token::Muted) } else { theme.bold(Token::Text) };
+                in_card = true;
+                out.push(Said {
+                    spans: vec![
+                        Span::styled("\u{258e} ", theme.style(Token::Info)),
+                        Span::styled(line, style),
+                    ],
+                    right: Vec::new(),
+                    fill: Some(card),
+                });
+            }
+            continue;
+        }
+        in_card = false;
+        if let Some(question) = extra.strip_prefix("poll: ") {
+            for (at, line) in wrap(question, measure.saturating_sub(6)).into_iter().enumerate() {
+                out.push(Said::of(vec![
+                    Span::styled(if at == 0 { "poll  " } else { "      " }, theme.style(Token::Faint)),
+                    Span::styled(line, theme.bold(Token::Text)),
+                ]));
+            }
+            continue;
+        }
+        if let Some(at) = extra.find(full) {
+            let (name, rest) = extra.split_at(at);
+            let end = rest.rfind(full).map(|last| last + '\u{2588}'.len_utf8()).unwrap_or(0);
+            let (bar, share) = rest.split_at(end);
+            let filled = bar.chars().filter(|ch| *ch == '\u{2588}').count();
+            let empty = bar.chars().count() - filled;
+            if widest + 2 + bar.chars().count() + cell_width(share) <= measure {
+                let name = name.trim_end();
+                out.push(Said::of(vec![
+                    Span::styled(name.to_owned(), theme.style(Token::Text)),
+                    Span::raw(" ".repeat(widest + 2 - cell_width(name))),
+                    Span::styled("\u{2588}".repeat(filled), Style::default().fg(color)),
+                    Span::styled("\u{2591}".repeat(empty), theme.style(Token::Border)),
+                    Span::styled(share.to_owned(), theme.style(Token::Muted)),
+                ]));
+                continue;
+            }
+        }
+        for line in wrap_kept(extra, measure) {
+            out.push(Said::of(vec![Span::styled(line, theme.style(Token::Muted))]));
+        }
+    }
+}
+
+/// the files that came with it, the name first and the weight after
+fn files(theme: &Theme, message: &MessageRow, measure: usize, out: &mut Vec<Said>) {
+    for attachment in &message.attachments {
+        // a long file name wraps under its own icon rather than running off the edge
+        for (index, line) in wrap(attachment, measure.saturating_sub(2)).into_iter().enumerate() {
+            let icon = if index == 0 { theme.icons.attachment } else { " " };
+            let (name, weight) = match line.rfind(" (") {
+                Some(at) => line.split_at(at),
+                None => (line.as_str(), ""),
+            };
+            out.push(Said::of(vec![
+                Span::styled(format!("{icon} "), theme.style(Token::Info)),
+                Span::styled(name.to_owned(), theme.style(Token::Info)),
+                Span::styled(weight.to_owned(), theme.style(Token::Faint)),
+            ]));
+        }
+    }
+}
+
+/// the pictures, side by side, so a post of four screenshots reads as four pictures
+/// rather than one and a promise of more
+fn pictures(app: &App, message: &MessageRow, measure: usize, out: &mut Vec<Said>) {
+    if message.medias.is_empty() {
+        return;
+    }
+    let theme = &app.theme;
+    let count = message.medias.len().min(4);
+    let gap = 1u16;
+    let room = ((measure as u16).saturating_sub(gap * (count as u16).saturating_sub(1))
+        / count as u16)
+        .clamp(8, 48);
+    // never more than ten rows: a picture should sit in the conversation, not be it
+    let tall = 10.min((room / 2).max(3));
+    let (rendered, why): (Vec<Option<crate::media::Rendered>>, Vec<String>) = {
+        let mut cache = app.media.borrow_mut();
+        let rendered = message
+            .medias
+            .iter()
+            .take(count)
+            .map(|path| cache.get(path, room, tall).cloned())
+            .collect();
+        // the reason is read in the same breath as the miss, so a picture that is not on
+        // screen can say why rather than shrugging at the reader
+        let why = message
+            .medias
+            .iter()
+            .take(count)
+            .map(|path| cache.why(path).unwrap_or("not drawn yet").to_owned())
+            .collect();
+        (rendered, why)
+    };
+    let name = |path: &str| path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned();
+    if rendered.iter().all(Option::is_none) {
+        // nothing is drawn yet: say what each picture is and how to open it, rather than
+        // leaving the message looking like it carried no pictures
+        for (path, why) in message.medias.iter().take(count).zip(why.iter()) {
+            let name = fit(&name(path), measure / 2);
+            let said = format!("{why}, {} opens it", app.keymap.keys_label(Binding::OpenSelected));
+            let room = measure.saturating_sub(cell_width(&name) + 4);
+            let mut lines = wrap(&said, room.max(12)).into_iter();
+            out.push(Said::of(vec![
+                Span::styled("\u{25a8} ", theme.style(Token::Info)),
+                Span::styled(name.clone(), theme.style(Token::Text)),
+                Span::styled(
+                    format!("  {}", lines.next().unwrap_or_default()),
+                    theme.style(Token::Faint),
+                ),
+            ]));
+            for line in lines {
+                out.push(Said::of(vec![
+                    Span::raw(" ".repeat(cell_width(&name) + 4)),
+                    Span::styled(line, theme.style(Token::Faint)),
+                ]));
+            }
+        }
+    } else {
+        let names: Vec<String> =
+            message.medias.iter().take(count).map(|path| name(path)).collect();
+        for line in picture_rows(&rendered, &names, room, theme) {
+            out.push(Said::of(line.spans));
+        }
+    }
+    // the cap is four pictures, so a message with more says how many it did not draw
+    // rather than looking like it carried four
+    let left = message.medias.len().saturating_sub(count);
+    if left > 0 {
+        out.push(Said::of(vec![Span::styled(
+            format!(
+                "and {left} more {}, {} opens the message",
+                if left == 1 { "picture" } else { "pictures" },
+                app.keymap.keys_label(Binding::OpenSelected),
+            ),
+            theme.style(Token::Faint),
+        )]));
+    }
+}
+
+/// the rows that draw a message's pictures side by side
+///
+/// a picture that has not been drawn yet keeps its column, so the ones beside it do not
+/// jump about as they arrive
+pub(super) fn picture_rows(
+    images: &[Option<crate::media::Rendered>],
+    names: &[String],
+    room: u16,
+    theme: &Theme,
+) -> Vec<ratatui::text::Line<'static>> {
+    let drawn: Vec<Option<Vec<ratatui::text::Line<'static>>>> =
+        images.iter().map(|image| image.as_ref().map(|image| image.lines())).collect();
+    let rows = drawn.iter().flatten().map(Vec::len).max().unwrap_or(0);
+    (0..rows)
+        .map(|row| {
+            let mut spans = Vec::new();
+            for (index, lines) in drawn.iter().enumerate() {
+                if index > 0 {
+                    spans.push(Span::raw(" "));
+                }
+                let wide = images[index].as_ref().map(|image| image.width).unwrap_or(room);
+                match lines {
+                    Some(lines) => match lines.get(row) {
+                        Some(line) => spans.extend(line.spans.iter().cloned()),
+                        // a shorter picture leaves its columns empty rather than pulling
+                        // the next one left and breaking the row
+                        None => spans.push(Span::raw(" ".repeat(wide as usize))),
+                    },
+                    None => {
+                        let name = names.get(index).cloned().unwrap_or_default();
+                        let words =
+                            if row == 0 { fit(&format!("[{name}]"), room as usize) } else { String::new() };
+                        let gap = (room as usize).saturating_sub(cell_width(&words));
+                        spans.push(Span::styled(words, theme.style(Token::Faint)));
+                        spans.push(Span::raw(" ".repeat(gap)));
+                    }
+                }
+            }
+            ratatui::text::Line::from(spans)
+        })
+        .collect()
+}
+
+/// what people thought of it, as chips that go onto another line rather than off the edge
+fn reactions(theme: &Theme, message: &MessageRow, measure: usize, out: &mut Vec<Said>) {
+    let chip = paint::mix(theme.color(Token::Canvas), theme.color(Token::SurfaceAlt), 0.85);
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    for reaction in &message.reactions {
+        let (name, count) = reaction.rsplit_once(' ').unwrap_or((reaction, ""));
+        let wide = cell_width(reaction) + 2;
+        if !spans.is_empty() && paint::width_of(&spans) + wide > measure {
+            out.push(Said::of(std::mem::take(&mut spans)));
+        }
+        spans.push(Span::styled(format!(" {name} "), theme.style(Token::Text).bg(chip)));
+        spans.push(Span::styled(format!("{count} "), theme.bold(Token::Muted).bg(chip)));
+        spans.push(Span::raw(" "));
+    }
+    if !spans.is_empty() {
+        out.push(Said::of(spans));
+    }
+}
+
+/// who is typing, with three dots that take turns
+pub(super) fn typing(buf: &mut Buffer, app: &App, area: Rect) {
+    let theme = &app.theme;
+    if app.snapshot.typing.is_empty() {
+        return;
+    }
+    let mut spans = Vec::new();
+    for dot in 0..3 {
+        let light = app.motion.breath(1100.0, dot as f32 * 0.16);
+        let color = paint::mix(theme.color(Token::Border), theme.color(Token::Text), light);
+        spans.push(Span::styled("\u{2022}", Style::default().fg(color)));
+    }
+    spans.push(Span::raw(" "));
+    let people: Vec<&str> = app
+        .snapshot
+        .typing
+        .iter()
+        .map(|line| line.strip_suffix(" is typing").unwrap_or(line))
+        .collect();
+    let words = |text: &str| Span::styled(text.to_owned(), theme.style(Token::Muted));
+    if people.len() > 3 {
+        spans.push(words("several people are typing"));
+    } else {
+        for (index, name) in people.iter().enumerate() {
+            if index > 0 {
+                spans.push(words(if index + 1 == people.len() { " and " } else { ", " }));
+            }
+            spans.push(Span::styled(
+                fit(name, 20),
+                Style::default().fg(person(app, name, None)),
+            ));
+        }
+        spans.push(words(if people.len() == 1 { " is typing" } else { " are typing" }));
+    }
+    paint::write(buf, area.x + GUTTER, area.y, area.right(), &spans);
+}
+
+/// something janem has to say, on a card that slides in under the header and leaves by
+/// itself. it covers the oldest thing on screen rather than the newest
+pub(super) fn notice(buf: &mut Buffer, app: &App, area: Rect) {
+    let Some(said) = &app.notice else {
+        return;
+    };
+    let theme = &app.theme;
+    let most = (area.width as usize).saturating_sub(8).min(72);
+    let lines: Vec<String> = wrap(said, most).into_iter().take(4).collect();
+    let wide = lines.iter().map(|line| cell_width(line)).max().unwrap_or(0) as u16 + 4;
+    let tall = lines.len() as u16 + 2;
+    if area.height < tall || area.width < wide + 1 {
+        return;
+    }
+    let shown = app.motion.enter(&format!("notice:{said}"), 200.0);
+    // the last quarter second is the way out
+    let left = crate::app::NOTICE_LIFE.saturating_sub(app.notice_since.elapsed()).as_secs_f32();
+    let shown = if app.motion.on() { shown.min((left / 0.25).clamp(0.0, 1.0)) } else { shown };
+    let late = ((1.0 - shown) * 6.0).round() as u16;
+    let card = Rect {
+        x: area.right().saturating_sub(wide + 1) + late,
+        y: area.y,
+        width: wide.saturating_sub(late),
+        height: tall,
+    };
+    paint::slab(buf, card, theme.color(Token::Border));
+    for (row, line) in lines.iter().enumerate() {
+        let y = card.y + 1 + row as u16;
+        paint::write(
+            buf,
+            card.x,
+            y,
+            card.right(),
+            &[
+                Span::styled("\u{258e} ", theme.style(Token::Accent)),
+                Span::styled(line.clone(), theme.style(Token::TextStrong)),
+            ],
+        );
+    }
+    paint::veil(buf, card, theme.color(Token::Canvas), 1.0 - shown);
+}
+
+/// the one line a narrow screen gets about the call it is sitting in
+///
+/// the channel list holds this on a wide screen, and it is the only place the keys for
+/// leaving a call are written down, so a narrow screen needs its own copy
+pub(super) fn call_strip(buf: &mut Buffer, app: &App, area: Rect) {
+    let theme = &app.theme;
+    let name = app
+        .voice
+        .as_ref()
+        .and_then(|id| app.snapshot.channels.iter().find(|channel| &channel.id == id))
+        .map(|channel| channel.name.clone())
+        .unwrap_or_else(|| "call".to_owned());
+    paint::fill(buf, area, theme.color(Token::SurfaceAlt));
+    // the way out comes straight after the name, because a line this short can end up
+    // clipped and the thing it can least afford to lose is how to leave
+    let mut spans = vec![
+        Span::styled(format!(" {} {name} ", theme.icons.voice_channel), theme.style(Token::Ok)),
+        Span::styled("m mute  v leave", theme.style(Token::Text)),
+    ];
+    let mut extras = Vec::new();
+    if app.mic_open {
+        extras.push(("  mic open", Token::Ok));
+    }
+    if app.sharing {
+        extras.push(("  sharing", Token::Info));
+    }
+    if app.camera {
+        extras.push(("  camera on", Token::Info));
+    }
+    for (text, token) in extras {
+        if paint::width_of(&spans) + cell_width(text) <= area.width as usize {
+            spans.push(Span::styled(text, theme.style(token)));
+        }
+    }
+    paint::write(buf, area.x, area.y, area.right(), &spans);
+}

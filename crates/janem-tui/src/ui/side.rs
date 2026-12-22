@@ -1,0 +1,634 @@
+//! The lists either side of the conversation: servers, channels, a forum's posts, people.
+
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::Span;
+
+use super::{Look, fit, person};
+use crate::app::{App, ChannelRow, Connection, Pane};
+use crate::keymap::Binding;
+use crate::paint::{self, Row};
+use crate::theme::{Theme, Token};
+
+/// the tone of a pane: its own, and a breath brighter while the keys are in it
+fn plane(app: &App, pane: Pane, resting: Token) -> Color {
+    let here = app.motion.to(&format!("pane:{pane:?}"), f32::from(app.focus == pane), 140.0);
+    paint::mix(
+        app.theme.color(resting),
+        app.theme.color(Token::SurfaceAlt),
+        here * 0.22,
+    )
+}
+
+/// the first row of a pane: what the pane is a list of
+fn title(buf: &mut Buffer, app: &App, pane: Pane, area: Rect, look: Look, words: &str) {
+    let area = look.title(area);
+    let token = if app.focus == pane { Token::Accent } else { Token::TextStrong };
+    let room = (area.width as usize).saturating_sub(3);
+    paint::write(
+        buf,
+        area.x + 2,
+        area.y,
+        area.right(),
+        &[Span::styled(fit(words, room), app.theme.bold(token))],
+    );
+}
+
+/// what is left of a pane under its title
+fn body(area: Rect, look: Look) -> Rect {
+    let top = look.top().min(area.height);
+    Rect { y: area.y + top, height: area.height - top, ..area }
+}
+
+/// where each entry of a list landed, for the mouse, which only knows rows
+fn landed(owners: &[Option<usize>], count: usize, offset: usize, area: Rect) -> Vec<Option<(u16, u16)>> {
+    let mut rows = vec![None; count];
+    for (item, owner) in owners.iter().enumerate().skip(offset).take(area.height as usize) {
+        if let Some(owner) = owner {
+            let y = area.y + (item - offset) as u16;
+            rows[*owner] = Some((y, y));
+        }
+    }
+    rows
+}
+
+/// a count that something is waiting, bright for a moment when it changes
+fn badge(app: &App, key: &str, count: u32, token: Token) -> Span<'static> {
+    let shown = app.motion.to(&format!("badge:{key}"), count as f32, 700.0);
+    let fresh = ((count as f32 - shown).abs() / (count.max(1) as f32)).min(1.0);
+    let color = paint::mix(app.theme.color(token), app.theme.color(Token::TextStrong), fresh);
+    Span::styled(count.to_string(), Style::default().fg(color).add_modifier(Modifier::BOLD))
+}
+
+/// two letters that stand for a server when there is no room for its name
+fn monogram(name: &str) -> String {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    match words.as_slice() {
+        [] => "?".to_owned(),
+        [one] => one.chars().take(2).collect(),
+        [first, second, ..] => first.chars().take(1).chain(second.chars().take(1)).collect(),
+    }
+}
+
+/// the server rail: two letters each, and names once the keys are in it
+pub(super) fn guilds(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
+    let theme = &app.theme;
+    let focused = app.focus == Pane::Guilds;
+    let plane = plane(app, Pane::Guilds, Token::Bg);
+    paint::fill(buf, area, plane);
+    let named = area.width >= 14;
+    if named {
+        title(buf, app, Pane::Guilds, area, look, "servers");
+    }
+    let inner = body(area, look);
+    // the two letters are small, so they are given air when there is room for it
+    let airy = !named && app.snapshot.guilds.len() * 2 <= inner.height as usize;
+    let mut rows: Vec<Row> = Vec::new();
+    let mut owners = Vec::new();
+    let mut selected = None;
+    for (index, guild) in app.snapshot.guilds.iter().enumerate() {
+        // the dms are people and the rest are places, so there is a gap between them
+        let after_dms = index == 1 && app.snapshot.guilds[0].id == "dm";
+        if index > 0 && (airy || (named && after_dms)) {
+            rows.push(Row { inert: true, ..Row::default() });
+            owners.push(None);
+        }
+        let here = index == app.guild_index;
+        if here {
+            selected = Some(rows.len());
+        }
+        let style = if here || guild.unread > 0 || guild.mentions > 0 {
+            theme.bold(if here { Token::TextStrong } else { Token::Unread })
+        } else {
+            theme.style(Token::Faint)
+        };
+        let mut right = Vec::new();
+        if guild.mentions > 0 {
+            right.push(badge(app, &guild.id, guild.mentions, Token::Accent));
+        } else if guild.id == "dm" && guild.unread > 0 {
+            // a dm is a person waiting, not a channel with chatter, so its count is
+            // worth a number: a coloured word does not say one person or four
+            right.push(badge(app, &guild.id, guild.unread, Token::Unread));
+        }
+        let left = if named {
+            let room = (area.width as usize).saturating_sub(4 + paint::width_of(&right));
+            fit(&guild.name, room)
+        } else {
+            monogram(&guild.name)
+        };
+        rows.push(Row {
+            left: vec![Span::styled(left, style)],
+            right,
+            key: guild.id.clone(),
+            quiet: here,
+            inert: false,
+        });
+        owners.push(Some(index));
+    }
+    let offset = paint::list(buf, app, "guilds", inner, &rows, selected, focused, plane);
+    *app.guild_rows.borrow_mut() = landed(&owners, app.snapshot.guilds.len(), offset, inner);
+}
+
+/// what a row says about unread threads: nothing, the glyph, or the glyph and how many
+///
+/// one thread and four threads are different reasons to open a channel, so the count is
+/// there when there is more than one to count
+fn thread_badge(theme: &Theme, waiting: u32) -> String {
+    match waiting {
+        0 => String::new(),
+        1 => theme.icons.thread.to_owned(),
+        n => format!("{}{n}", theme.icons.thread),
+    }
+}
+
+/// what is waiting in a channel, against the right edge so a column of them can be read
+fn waiting(app: &App, key: &str, threads: u32, mentions: u32, unread: bool) -> Vec<Span<'static>> {
+    let theme = &app.theme;
+    let mut out = Vec::new();
+    let threads = thread_badge(theme, threads);
+    if !threads.is_empty() {
+        out.push(Span::styled(threads, theme.style(Token::Info)));
+    }
+    let tail = if mentions > 0 {
+        Some(badge(app, key, mentions, Token::Accent))
+    } else if unread {
+        Some(Span::styled(theme.icons.unread, theme.style(Token::Unread)))
+    } else {
+        None
+    };
+    if let Some(tail) = tail {
+        if !out.is_empty() {
+            out.push(Span::raw(" "));
+        }
+        out.push(tail);
+    }
+    out
+}
+
+/// what a channel is, in one cell
+pub(super) fn glyph(theme: &Theme, channel: &ChannelRow) -> &'static str {
+    if channel.is_voice {
+        theme.icons.voice_channel
+    } else if channel.is_forum {
+        theme.icons.forum_channel
+    } else {
+        theme.icons.text_channel
+    }
+}
+
+/// the channel list, or a forum's posts when one is open
+pub(super) fn channels(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
+    if area.width == 0 {
+        return;
+    }
+    let plane = plane(app, Pane::Channels, Token::Surface);
+    paint::fill(buf, area, plane);
+    if app.forum.is_some() {
+        posts(buf, app, area, look, plane);
+    } else {
+        channel_list(buf, app, area, look, plane);
+    }
+    // the edge between the list and the conversation can be pulled, and says so while it
+    // is being pulled
+    if app.dragging.get() {
+        for y in area.top()..area.bottom() {
+            buf[(area.right() - 1, y)]
+                .set_symbol("\u{2595}")
+                .set_fg(app.theme.color(Token::Accent));
+        }
+    }
+}
+
+fn channel_list(buf: &mut Buffer, app: &App, area: Rect, look: Look, plane: Color) {
+    let theme = &app.theme;
+    let focused = app.focus == Pane::Channels;
+    let server = match app.snapshot.guilds.get(app.guild_index) {
+        Some(guild) if guild.id == "dm" => "direct messages",
+        Some(guild) => guild.name.as_str(),
+        None => "channels",
+    };
+    title(buf, app, Pane::Channels, area, look, server);
+    let inner = body(area, look);
+    let width = (inner.width as usize).saturating_sub(3);
+    let reading = app.reading_channel();
+
+    let mut rows: Vec<Row> = Vec::new();
+    // which channel each row belongs to, so a click on somebody sitting in a call is a
+    // click on the call
+    let mut owners: Vec<Option<usize>> = Vec::new();
+    let mut selected = None;
+    for (index, channel) in app.snapshot.channels.iter().enumerate() {
+        // a folded category is one row standing in for what is under it
+        if app.hidden_by_fold(index) {
+            continue;
+        }
+        let here = index == app.channel_index;
+        if channel.is_category {
+            if !rows.is_empty() {
+                rows.push(Row { inert: true, ..Row::default() });
+                owners.push(None);
+            }
+            if here {
+                selected = Some(rows.len());
+            }
+            let folded = app.folded(&channel.id);
+            let (mentions, unread) = app.section_counts(index);
+            // a fold must never hide something waiting, so a shut row carries what is
+            // inside it. an open one leaves that to the rows underneath: two markers for
+            // one thing is noise
+            let right = if folded {
+                waiting(app, &channel.id, app.section_unread_threads(index), mentions, unread)
+            } else {
+                Vec::new()
+            };
+            let room = width.saturating_sub(2 + room_for(&right));
+            rows.push(Row {
+                left: vec![
+                    Span::styled(
+                        if folded { "\u{25b8} " } else { "\u{25be} " },
+                        theme.style(Token::Faint),
+                    ),
+                    Span::styled(
+                        fit(&channel.name, room),
+                        theme.bold(if here && focused { Token::TextStrong } else { Token::Faint }),
+                    ),
+                ],
+                right,
+                key: channel.id.clone(),
+                ..Row::default()
+            });
+            owners.push(Some(index));
+            continue;
+        }
+
+        if here {
+            selected = Some(rows.len());
+        }
+        let open = reading.as_deref() == Some(channel.id.as_str());
+        let right = waiting(
+            app,
+            &channel.id,
+            app.channel_unread_threads(&channel.id),
+            channel.mentions,
+            channel.unread,
+        );
+        let room = width.saturating_sub(2 + room_for(&right));
+        // a name brightens as it goes unread rather than blinking on
+        let loud = app.motion.to(
+            &format!("loud:{}", channel.id),
+            f32::from(channel.unread || channel.mentions > 0),
+            400.0,
+        );
+        let color = if (here && focused) || open {
+            theme.color(Token::TextStrong)
+        } else {
+            paint::mix(theme.color(Token::Muted), theme.color(Token::Unread), loud)
+        };
+        let mut style = Style::default().fg(color);
+        if channel.unread || channel.mentions > 0 || (here && focused) {
+            style = style.add_modifier(Modifier::BOLD);
+        }
+        rows.push(Row {
+            left: vec![
+                Span::styled(format!("{} ", glyph(theme, channel)), theme.style(Token::Faint)),
+                Span::styled(fit(&channel.name, room), style),
+            ],
+            right,
+            key: channel.id.clone(),
+            quiet: open,
+            inert: false,
+        });
+        owners.push(Some(index));
+
+        if channel.is_voice {
+            let before = rows.len();
+            if app.voice.as_deref() == Some(channel.id.as_str()) {
+                call(app, &mut rows, width);
+            } else if let Some((_, people)) =
+                app.snapshot.voice_rooms.iter().find(|(id, _)| id == &channel.id)
+            {
+                // a voice channel other people are sitting in says who, so a server with
+                // four of them is not four blank lines
+                for someone in people {
+                    let mut left = vec![
+                        Span::raw("   "),
+                        Span::styled(
+                            fit(&someone.name, width.saturating_sub(9)),
+                            theme.style(Token::Muted),
+                        ),
+                    ];
+                    hushed(theme, &mut left, someone.muted, someone.deaf);
+                    rows.push(Row { left, inert: true, ..Row::default() });
+                }
+            }
+            for _ in before..rows.len() {
+                owners.push(Some(index));
+            }
+        }
+    }
+    if rows.is_empty() {
+        let said = if reading.is_none() && app.snapshot.guilds.len() > 1 {
+            "pick a server, h moves there"
+        } else {
+            "no channels here yet"
+        };
+        for (at, line) in super::wrap(said, width).into_iter().enumerate() {
+            let y = inner.y + at as u16;
+            if y < inner.bottom() {
+                paint::write(buf, inner.x + 2, y, inner.right(), &[Span::styled(line, theme.style(Token::Faint))]);
+            }
+        }
+    }
+    let offset = paint::list(buf, app, "channels", inner, &rows, selected, focused, plane);
+    *app.channel_rows.borrow_mut() = landed(&owners, app.snapshot.channels.len(), offset, inner);
+}
+
+fn room_for(right: &[Span]) -> usize {
+    match paint::width_of(right) {
+        0 => 0,
+        wide => wide + 1,
+    }
+}
+
+fn hushed(theme: &Theme, spans: &mut Vec<Span<'static>>, muted: bool, deaf: bool) {
+    if muted {
+        spans.push(Span::styled(" muted", theme.style(Token::Faint)));
+    }
+    if deaf {
+        spans.push(Span::styled(" deaf", theme.style(Token::Faint)));
+    }
+}
+
+/// the call you are in, under the channel it is in
+fn call(app: &App, rows: &mut Vec<Row<'static>>, width: usize) {
+    let theme = &app.theme;
+    for (position, member) in app.voice_members.iter().enumerate() {
+        // the person the keys act on is marked, so a key press is never a guess
+        let picked = position == app.voice_index;
+        let color = person(app, &member.name, member.user_id.parse().ok());
+        let mut left = vec![
+            Span::styled(if picked { "\u{203a}" } else { " " }, theme.style(Token::Accent)),
+            Span::raw(" "),
+            // a filled dot for someone talking, a hollow one for someone quiet, so a
+            // call can be read at a glance with the sound off
+            Span::styled(
+                if member.speaking { "\u{25cf} " } else { "\u{25cb} " },
+                theme.style(if member.speaking { Token::Ok } else { Token::Faint }),
+            ),
+            Span::styled(
+                fit(&member.name, width.saturating_sub(10)),
+                if member.speaking || picked {
+                    Style::default().fg(color).add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(color)
+                },
+            ),
+        ];
+        hushed(theme, &mut left, member.muted || member.local_muted, member.deaf);
+        let right = if member.gain != 100 {
+            vec![Span::styled(format!("{}%", member.gain), theme.style(Token::Faint))]
+        } else if member.speaking {
+            vec![Span::styled(voiceprint(app, position), theme.style(Token::Ok))]
+        } else {
+            Vec::new()
+        };
+        rows.push(Row { left, right, inert: true, ..Row::default() });
+    }
+    // the filter is the one part of a call with no sound of its own, so the channel says
+    // whether it is on rather than leaving it to be guessed
+    let mut said = vec![if app.settings.noise_suppression { "f filter on" } else { "f filter off" }];
+    if app.camera {
+        said.push("camera on");
+    }
+    if app.sharing {
+        said.push("sharing");
+    }
+    for line in said {
+        rows.push(Row {
+            left: vec![Span::raw("  "), Span::styled(line, theme.style(Token::Faint))],
+            inert: true,
+            ..Row::default()
+        });
+    }
+}
+
+/// three bars that move while somebody talks
+fn voiceprint(app: &App, seed: usize) -> String {
+    [0.0f32, 0.31, 0.67]
+        .iter()
+        .enumerate()
+        .map(|(bar, lag)| {
+            let level = match app.motion.cycle(700.0 + 130.0 * bar as f64) {
+                Some(at) => {
+                    ((at + lag + seed as f32 * 0.17) * std::f32::consts::TAU).sin().abs()
+                }
+                None => [0.45, 0.9, 0.6][bar],
+            };
+            char::from_u32(0x2582 + (level * 5.0) as u32).unwrap_or('\u{2584}')
+        })
+        .collect()
+}
+
+/// a forum's posts, in place of the channel list
+fn posts(buf: &mut Buffer, app: &App, area: Rect, look: Look, plane: Color) {
+    let theme = &app.theme;
+    let Some((_, name)) = &app.forum else {
+        return;
+    };
+    // the heading says when the list is narrowed, so a short list is never a mystery
+    let tag = app.post_filter.as_ref().and_then(|id| {
+        app.forum_tag_list.iter().find(|(known, _)| known == id).map(|(_, name)| name)
+    });
+    let heading = match tag {
+        Some(tag) => format!("# {name} \u{b7} {tag}"),
+        None => format!("# {name}"),
+    };
+    title(buf, app, Pane::Channels, area, look, &heading);
+    let inner = body(area, look);
+    let width = (inner.width as usize).saturating_sub(3);
+    let focused = app.focus == Pane::Channels;
+    let rows: Vec<Row> = app
+        .snapshot
+        .posts
+        .iter()
+        .enumerate()
+        .map(|(index, post)| {
+            // the tag is what tells one post from another at a glance, but never at the
+            // cost of the title
+            let tags = fit(&post.tags.join(", "), width / 3);
+            let right = if tags.is_empty() {
+                Vec::new()
+            } else {
+                vec![Span::styled(tags, theme.style(Token::Info))]
+            };
+            let here = index == app.post_index;
+            Row {
+                left: vec![Span::styled(
+                    fit(&post.title, width.saturating_sub(room_for(&right))),
+                    if here { theme.bold(Token::TextStrong) } else { theme.style(Token::Text) },
+                )],
+                right,
+                key: post.id.clone(),
+                ..Row::default()
+            }
+        })
+        .collect();
+    let selected = (!rows.is_empty()).then(|| app.post_index.min(rows.len() - 1));
+    let offset = paint::list(buf, app, "posts", inner, &rows, selected, focused, plane);
+    let owners: Vec<Option<usize>> = (0..rows.len()).map(Some).collect();
+    *app.post_rows.borrow_mut() = landed(&owners, rows.len(), offset, inner);
+    app.channel_rows.borrow_mut().clear();
+}
+
+/// what the member list says about its dots while the connection is down
+///
+/// a presence dot is a claim about somebody else right now, so it is the one thing in
+/// the lists that is actively misleading when it is old. an unread count is a count of
+/// what already arrived, which stays true whether or not the socket is up.
+fn presence_note(app: &App, width: usize) -> Option<&'static str> {
+    match &app.snapshot.connection {
+        Connection::Reconnecting { .. } | Connection::Offline { .. } => {
+            Some(if width >= 18 { "presence is old" } else { "dots are old" })
+        }
+        _ => None,
+    }
+}
+
+/// the people in the server, under the highest role each of them has
+pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
+    let theme = &app.theme;
+    let focused = app.focus == Pane::Members;
+    let plane = plane(app, Pane::Members, Token::Surface);
+    paint::fill(buf, area, plane);
+    if app.dragging_members.get() {
+        for y in area.top()..area.bottom() {
+            buf[(area.x, y)].set_symbol("\u{258f}").set_fg(theme.color(Token::Accent));
+        }
+    }
+    let shown = app.snapshot.members.len();
+    let total = (app.snapshot.member_count as usize).max(shown);
+    let people = if total == 1 { "1 person".to_owned() } else { format!("{total} people") };
+    title(buf, app, Pane::Members, area, look, &people);
+    let mut inner = body(area, look);
+
+    if let Some(said) = presence_note(app, area.width as usize) {
+        if inner.height > 3 {
+            paint::write(
+                buf,
+                inner.x + 2,
+                inner.y,
+                inner.right(),
+                &[Span::styled(said, theme.style(Token::Warn))],
+            );
+            inner = Rect { y: inner.y + 2, height: inner.height - 2, ..inner };
+        }
+    }
+
+    let width = (inner.width as usize).saturating_sub(3);
+    let mut rows: Vec<Row> = Vec::new();
+    let mut owners: Vec<Option<usize>> = Vec::new();
+    let mut selected = None;
+    let mut group: Option<(bool, String)> = None;
+    for (index, member) in app.snapshot.members.iter().enumerate() {
+        let here = member.status != "offline";
+        let role = member.roles.first().cloned().unwrap_or_default();
+        // the members arrive sorted this way, so a heading only changes when the group
+        // does: a role says what somebody is, and everyone who is out is out whatever
+        // they are
+        let key = (here, if here { role.clone() } else { String::new() });
+        if group.as_ref() != Some(&key) {
+            let count = app
+                .snapshot
+                .members
+                .iter()
+                .skip(index)
+                .take_while(|other| {
+                    (other.status != "offline") == here
+                        && (!here || other.roles.first().cloned().unwrap_or_default() == role)
+                })
+                .count();
+            let label = match (here, role.is_empty()) {
+                (false, _) => "OFFLINE",
+                (true, true) => "ONLINE",
+                (true, false) => role.as_str(),
+            };
+            let style = match (here && !role.is_empty(), member.role_color) {
+                (true, Some((r, g, b))) => {
+                    let color = Color::Rgb(r, g, b);
+                    Style::default()
+                        .fg(paint::legible(color, plane, theme.color(Token::TextStrong)))
+                        .add_modifier(Modifier::BOLD)
+                }
+                _ => theme.bold(Token::Faint),
+            };
+            if !rows.is_empty() {
+                rows.push(Row { inert: true, ..Row::default() });
+                owners.push(None);
+            }
+            let room = width.saturating_sub(count.to_string().len() + 1);
+            rows.push(Row {
+                left: vec![
+                    Span::styled(fit(label, room), style),
+                    Span::styled(format!(" {count}"), theme.style(Token::Faint)),
+                ],
+                inert: true,
+                ..Row::default()
+            });
+            owners.push(None);
+            group = Some(key);
+        }
+        if index == app.member_index {
+            selected = Some(rows.len());
+        }
+        let (dot, token) = presence(theme, &member.status);
+        let color = person(app, &member.name, member.id.parse().ok());
+        // somebody who is out keeps their colour, with the light off
+        let color = if here { color } else { paint::mix(color, plane, 0.5) };
+        let right = if member.bot {
+            vec![Span::styled(theme.icons.bot, theme.style(Token::Faint))]
+        } else {
+            Vec::new()
+        };
+        rows.push(Row {
+            left: vec![
+                Span::styled(format!("{dot} "), theme.style(token)),
+                Span::styled(
+                    fit(&member.name, width.saturating_sub(2 + room_for(&right))),
+                    Style::default().fg(color),
+                ),
+            ],
+            right,
+            key: member.id.clone(),
+            ..Row::default()
+        });
+        owners.push(Some(index));
+    }
+    // the server is usually bigger than the page of people the gateway has sent, and a
+    // list that looks complete when it is not is the thing this row exists to stop
+    if total > shown {
+        let said = format!(
+            "{} more, {} loads them",
+            total - shown,
+            app.keymap.keys_label(Binding::MembersMore)
+        );
+        rows.push(Row { inert: true, ..Row::default() });
+        rows.push(Row {
+            left: vec![Span::styled(fit(&said, width + 1), theme.style(Token::Faint))],
+            inert: true,
+            ..Row::default()
+        });
+    }
+    let offset = paint::list(buf, app, "members", inner, &rows, selected, focused, plane);
+    *app.member_rows.borrow_mut() = landed(&owners, shown, offset, inner);
+}
+
+/// the dot beside a person, a different shape for each state as well as a colour
+pub(super) fn presence(theme: &Theme, status: &str) -> (&'static str, Token) {
+    match status {
+        "online" => (theme.icons.online, Token::Ok),
+        "idle" => (theme.icons.idle, Token::Warn),
+        "dnd" => (theme.icons.dnd, Token::Danger),
+        _ => (theme.icons.offline, Token::Faint),
+    }
+}

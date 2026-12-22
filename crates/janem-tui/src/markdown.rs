@@ -34,7 +34,7 @@ pub struct Flags {
 impl Flags {
     fn style(self, theme: &Theme) -> Style {
         let mut style = if self.code {
-            theme.style(Token::Code)
+            theme.style(Token::Code).bg(theme.color(Token::Bg))
         } else if self.link {
             theme.style(Token::Info)
         } else {
@@ -98,7 +98,9 @@ pub fn inline(text: &str) -> Vec<Run> {
     }
 
     while index < chars.len() {
-        let rest: String = chars[index..].iter().collect();
+        // two characters decide it. collecting the rest of the line for every character
+        // of it made a long message cost its length squared, on every frame
+        let rest: String = chars[index..].iter().take(2).collect();
 
         // (the marker, how long it is, which flag it flips, is that flag on)
         let marker: Option<(&str, usize, fn(&mut Flags), bool)> = if rest.starts_with("**") {
@@ -310,28 +312,40 @@ fn blocks(text: &str) -> Vec<Block> {
 
 /// parse a message into lines that fit `width`, styled for `theme`
 pub fn lines(text: &str, theme: &Theme, width: usize) -> Vec<Line<'static>> {
-    let width = width.max(4);
+    lines_after(text, theme, width, width)
+}
+
+/// the same, with the first line held to a width of its own, for a message whose first
+/// line shares its row with something else
+///
+/// a line that is code carries its tone on the line rather than on the words, so
+/// whoever draws it can lay that tone under the whole width
+pub fn lines_after(text: &str, theme: &Theme, first: usize, rest: usize) -> Vec<Line<'static>> {
     let mut out: Vec<Line<'static>> = Vec::new();
 
     for block in blocks(text) {
+        let width = if out.is_empty() { first } else { rest }.max(4);
+        let wrap_runs = |runs: &[Run], theme: &Theme, first: &str, after: &str| {
+            wrap_runs(runs, width, rest.max(4), theme, first, after)
+        };
         match block {
             Block::Code(code, language) => {
                 // code is never reflowed: the spaces are the meaning, and the
                 // words are coloured by what the fence said the block is
                 let mut spans = vec![Span::styled("\u{258e}", theme.style(Token::Code))];
                 spans.extend(crate::syntax::line(&code, &language, theme, width));
-                out.push(Line::from(spans));
+                out.push(Line::from(spans).style(Style::default().bg(theme.color(Token::Bg))));
             }
-            Block::Text(runs) => out.extend(wrap_runs(&runs, width, theme, "", "")),
-            Block::Quote(runs) => out.extend(wrap_runs(&runs, width, theme, "▏", "▏")),
-            Block::Bullet(runs) => out.extend(wrap_runs(&runs, width, theme, "• ", "  ")),
+            Block::Text(runs) => out.extend(wrap_runs(&runs, theme, "", "")),
+            Block::Quote(runs) => out.extend(wrap_runs(&runs, theme, "▏", "▏")),
+            Block::Bullet(runs) => out.extend(wrap_runs(&runs, theme, "• ", "  ")),
             Block::Heading(runs, level) => {
                 let mut bold = runs.clone();
                 for run in &mut bold {
                     run.flags.bold = true;
                 }
                 let prefix = if level == 1 { "" } else { "" };
-                out.extend(wrap_runs(&bold, width, theme, prefix, prefix));
+                out.extend(wrap_runs(&bold, theme, prefix, prefix));
             }
         }
     }
@@ -339,7 +353,15 @@ pub fn lines(text: &str, theme: &Theme, width: usize) -> Vec<Line<'static>> {
 }
 
 /// wrap runs to a width, keeping each run's style across the break
-fn wrap_runs(runs: &[Run], width: usize, theme: &Theme, first: &str, rest: &str) -> Vec<Line<'static>> {
+fn wrap_runs(
+    runs: &[Run],
+    width: usize,
+    after: usize,
+    theme: &Theme,
+    first: &str,
+    rest: &str,
+) -> Vec<Line<'static>> {
+    let mut width = width;
     let mut lines: Vec<Line<'static>> = Vec::new();
     let mut current: Vec<Span<'static>> = Vec::new();
     let mut used = 0usize;
@@ -347,16 +369,43 @@ fn wrap_runs(runs: &[Run], width: usize, theme: &Theme, first: &str, rest: &str)
 
     for run in runs {
         for word in run.text.split_inclusive(' ') {
-            let length = word.chars().count();
-            if used > 0 && used + length > width {
+            // the space after the last word on a line can hang over the edge
+            let length = crate::ui::cell_width(word);
+            let seen = crate::ui::cell_width(word.trim_end());
+            if used > 0 && used + seen > width {
                 lines.push(Line::from(std::mem::take(&mut current)));
                 used = 0;
                 indent = rest;
+                width = after;
             }
             if used == 0 && !indent.is_empty() {
                 let prefix = indent.to_owned();
                 used += prefix.chars().count();
                 current.push(Span::styled(prefix, theme.style(Token::Faint)));
+            }
+            // a word wider than the line, which is a url or somebody leaning on a key, is
+            // broken where it has to be rather than running off the edge
+            if used + seen > width {
+                for ch in word.chars() {
+                    let wide = crate::ui::cell_width(ch.encode_utf8(&mut [0; 4]));
+                    if used + wide > width && ch != ' ' {
+                        lines.push(Line::from(std::mem::take(&mut current)));
+                        used = 0;
+                        width = after;
+                        if !rest.is_empty() {
+                            used = crate::ui::cell_width(rest);
+                            current.push(Span::styled(rest.to_owned(), theme.style(Token::Faint)));
+                        }
+                    }
+                    match current.last_mut() {
+                        Some(last) if last.style == run.flags.style(theme) && used > 0 => {
+                            last.content.to_mut().push(ch);
+                        }
+                        _ => current.push(Span::styled(ch.to_string(), run.flags.style(theme))),
+                    }
+                    used += wide;
+                }
+                continue;
             }
             used += length;
             current.push(Span::styled(word.to_owned(), run.flags.style(theme)));

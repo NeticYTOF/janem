@@ -2900,7 +2900,12 @@ fn download_failed(app: &mut App, message_id: &str, reason: &str) {
 ///
 /// the picture has to be on disk already: one that is still coming down says so rather
 /// than opening on a blank pane
-fn view_attachment(app: &mut App) -> Action {
+pub fn view_attachment(app: &mut App) -> Action {
+    // a file held in the composer is the one about to be sent, so that is what to look
+    // at first: seeing it before it goes is the point of holding it
+    if let Some(path) = app.pending_files.first().cloned() {
+        return open_picture(app, &path);
+    }
     let Some(message) = app.selected_message() else {
         app.notice = Some("there is no message under the cursor".to_owned());
         return Action::None;
@@ -2916,11 +2921,16 @@ fn view_attachment(app: &mut App) -> Action {
         });
         return Action::None;
     };
-    let name = std::path::Path::new(&path)
+    open_picture(app, &path)
+}
+
+/// open the viewer on one file, titled with its name
+fn open_picture(app: &mut App, path: &str) -> Action {
+    let name = std::path::Path::new(path)
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "picture".to_owned());
-    app.viewing = Some(path);
+    app.viewing = Some(path.to_owned());
     let mut overlay = crate::app::Overlay::of(OverlayKind::Viewer, Vec::new());
     overlay.title = Some(name);
     app.overlay = Some(overlay);
@@ -5453,6 +5463,28 @@ mod tests {
             "{:?}",
             app.notice
         );
+    }
+
+    #[test]
+    fn a_file_held_in_the_composer_is_the_one_the_viewer_opens() {
+        let mut app = main_app();
+        app.message_index = 0;
+        app.snapshot.messages[0].medias = vec!["/tmp/from-the-message.png".to_owned()];
+        app.pending_files = vec!["/tmp/held-picture.png".to_owned()];
+
+        // what is about to be sent wins over what is on screen
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('V'))), Action::None);
+        assert_eq!(app.viewing.as_deref(), Some("/tmp/held-picture.png"));
+        assert_eq!(
+            app.overlay.as_ref().and_then(|overlay| overlay.title.as_deref()),
+            Some("held-picture.png")
+        );
+
+        // with nothing held it falls back to the picture on the message
+        app.pending_files.clear();
+        app.close_overlay();
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('V'))), Action::None);
+        assert_eq!(app.viewing.as_deref(), Some("/tmp/from-the-message.png"));
     }
 
     #[test]

@@ -153,6 +153,12 @@ fn main() -> anyhow::Result<()> {
             // the one a person actually sees
             if kind == "prompt" {
                 app.edit_activity();
+            } else if kind == "preview" {
+                // a held file drawn by the same path the composer uses, so the frame is
+                // the preview and not a copy of what the preview would draw
+                app.pending_files =
+                    vec![r"C:\\Users\\aarav\\.instinct\\viewer-fixture.png".to_owned()];
+                let _ = janem_tui::run::view_attachment(&mut app);
             } else if kind == "viewer" {
                 // a dump has no message under a cursor and nothing fetched, so the frame
                 // is drawn on a picture the laptop writes beside the other captures

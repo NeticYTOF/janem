@@ -97,7 +97,7 @@ that is his call, but the file says so instead of implying it away.
 | last channel per server remembered | done (reading a channel writes it into the config's ui table under last_channels, one entry per server, and moving onto a server puts the cursor back on it. the dms are not remembered, since they are not a server) |
 | member list with presence and role colours | done (render verified) (account route) |
 | member actions: profile, dm, mention | done (the card shows name, status, roles and join date; dm opens the channel through /users/@me/channels and refreshes the dm list; mention arms the composer) (account route) |
-| notification inbox | partial (ctrl+i lists unread mentions and dms from the cache; picking one jumps if it is in the open server) (account route) |
+| notification inbox | partial (ctrl+i lists unread mentions and dms from the cache; picking one switches to its channel and lands the cursor on the message. a channel that was not open has no page yet, so the jump waits for the page to arrive and then lands on it; a message older than the page loaded says so rather than landing at the bottom. a row in another server is refused with what to do about it, since the channel list only holds the open server) (account route) |
 | per server mentions only | done (the rail counts mentions per server, shift+a marks a whole server read and clears its badges, and the inbox narrows to one server with tab, saying in its title which question it is answering. a direct message is never in a server's list) (account route) |
 
 ## interface

@@ -1388,6 +1388,9 @@ pub struct App {
     pub regions: std::cell::Cell<Regions>,
     /// the channel whose slash commands have been asked for
     pub commands_for: Option<String>,
+    /// a message an inbox row pointed at, kept until the channel's page arrives, as
+    /// (channel id, message id)
+    pub jump_to: Option<(String, String)>,
     /// the forum whose posts the channel list is showing, as (id, name)
     pub forum: Option<(String, String)>,
     /// the post under the cursor inside that forum
@@ -1536,6 +1539,7 @@ impl App {
             gif_searched: None,
             regions: std::cell::Cell::new(Regions::default()),
             commands_for: None,
+            jump_to: None,
             forum: None,
             post_index: 0,
     forum_tag_list: Vec::new(),
@@ -2444,6 +2448,37 @@ impl App {
         if let Some(overlay) = &mut self.overlay {
             overlay.query = query;
         }
+    }
+
+    /// land on the message an inbox row pointed at, once the channel it is in is open
+    ///
+    /// the page for a channel arrives after the switch, so a jump is kept until then
+    /// instead of being dropped because the message was not on screen yet. an empty list
+    /// is a page still on its way; a list with messages in it that does not hold this one
+    /// means it is older than what was loaded, and saying so is better than landing at
+    /// the bottom with no explanation
+    pub fn settle_jump(&mut self) {
+        let Some((channel, message)) = self.jump_to.clone() else {
+            return;
+        };
+        if self.selected_channel().map(|row| row.id.as_str()) != Some(channel.as_str()) {
+            return;
+        }
+        if let Some(position) = self
+            .snapshot
+            .messages
+            .iter()
+            .position(|row| row.id == message)
+        {
+            self.message_index = position;
+            self.jump_to = None;
+            return;
+        }
+        if self.snapshot.messages.is_empty() {
+            return;
+        }
+        self.jump_to = None;
+        self.notice = Some("that message is further back than the messages loaded".to_owned());
     }
 
     /// close whatever is on top

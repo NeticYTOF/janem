@@ -463,6 +463,9 @@ impl Live {
             self.latency_ms,
         );
         app.snapshot = next;
+        // a jump from the inbox lands here, because this is where the page for the
+        // channel it pointed at first exists
+        app.settle_jump();
         // put back every picture that has already been fetched, so scrolling and
         // rebuilding the snapshot does not throw the images away
         for row in &mut app.snapshot.messages {
@@ -2637,8 +2640,13 @@ fn pick_inbox(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
         Some(index) => {
             app.channel_index = index;
             app.thread_open = None;
+            // a message in a channel that is not open yet is not on screen to point at,
+            // and its page has not been asked for, so the jump waits for the page rather
+            // than landing at the bottom of the channel with nothing said
             if let Some(position) = app.snapshot.messages.iter().position(|row| row.id == message) {
                 app.message_index = position;
+            } else {
+                app.jump_to = Some((channel.clone(), message));
             }
             Action::SelectChannel(channel)
         }
@@ -6133,6 +6141,48 @@ mod tests {
             Action::SelectChannel(id) => assert_eq!(id, channel),
             other => panic!("expected a channel switch, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_jump_from_the_inbox_waits_for_the_page_it_is_in() {
+        let mut app = main_app();
+        let channel = app.snapshot.channels[0].id.clone();
+        app.snapshot.inbox[0].channel = channel.clone();
+        app.snapshot.inbox[0].message_id = "far-back".into();
+        app.open_overlay(OverlayKind::Inbox);
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::SelectChannel(_)
+        ));
+        // nothing is on screen to point at yet, so the jump is kept
+        assert_eq!(app.jump_to, Some((channel.clone(), "far-back".to_owned())));
+
+        // the page arrives holding it: the cursor lands on that message
+        let mut older = app.snapshot.messages[0].clone();
+        older.id = "far-back".into();
+        app.snapshot.messages = vec![older, app.snapshot.messages[1].clone()];
+        app.settle_jump();
+        assert_eq!(app.message_index, 0);
+        assert_eq!(app.jump_to, None);
+    }
+
+    #[test]
+    fn a_jump_to_a_message_older_than_the_page_says_so() {
+        let mut app = main_app();
+        let channel = app.snapshot.channels[0].id.clone();
+        app.snapshot.inbox[0].channel = channel.clone();
+        app.snapshot.inbox[0].message_id = "far-back".into();
+        app.open_overlay(OverlayKind::Inbox);
+        handle_key(&mut app, key(KeyCode::Enter));
+
+        // the page arrives without it, which means it is further back than what loaded
+        app.settle_jump();
+        assert_eq!(app.jump_to, None);
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("further back"),
+            "{:?}",
+            app.notice
+        );
     }
 
     #[test]

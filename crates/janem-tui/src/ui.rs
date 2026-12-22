@@ -2949,6 +2949,14 @@ mod tests {
     }
 
     #[test]
+    fn a_jump_that_could_not_land_says_so_on_screen() {
+        let mut app = main_app();
+        app.notice = Some("that message is further back than the messages loaded".to_owned());
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("further back than the messages loaded"), "{frame}");
+    }
+
+    #[test]
     fn the_frame_shows_what_the_command_wants() {
         let mut app = main_app();
         app.composer = "/remind ship ".into();

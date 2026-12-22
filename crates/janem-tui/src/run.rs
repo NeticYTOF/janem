@@ -126,17 +126,10 @@ impl Live {
                     app.snapshot.search_results = messages
                         .iter()
                         .map(|message| {
-                            // the words, not the markers: a list row is one line on a
-                            // narrow overlay, the same as an inbox row
-                            let body = crate::markdown::plain(&message.content);
-                            let line = if body.chars().count() > 60 {
-                                body.chars().take(59).collect::<String>() + "..."
-                            } else {
-                                body
-                            };
-                            (
-                                message.id.to_string(),
-                                format!("{}: {line}", message.author.display_name()),
+                            hit_row(
+                                message.author.display_name().to_string(),
+                                &message.content,
+                                &message.id.to_string(),
                             )
                         })
                         .collect();
@@ -146,9 +139,10 @@ impl Live {
                         .as_ref()
                         .map(|overlay| overlay.query.clone())
                         .unwrap_or_default();
-                    let mut overlay = crate::app::overlay_for(OverlayKind::Search, &app.snapshot, &app.keymap);
-                    overlay.query = query;
-                    app.overlay = Some(overlay);
+                    app.open_overlay(OverlayKind::Search);
+                    if let Some(overlay) = &mut app.overlay {
+                        overlay.query = query;
+                    }
                 }
                 janem_discord::ClientEvent::GuildAcked { .. } => {
                     self.dirty = true;
@@ -341,7 +335,7 @@ impl Live {
                     app.snapshot.pins = messages
                         .iter()
                         .map(|message| {
-                            pin_row(
+                            hit_row(
                                 message.author.display_name().to_string(),
                                 &message.content,
                                 &message.id.to_string(),
@@ -677,6 +671,13 @@ pub enum Action {
         channel: String,
         /// the oldest message id, which is where the next page starts
         before: String,
+    },
+    /// ask for the page of messages around one message, so a jump to it has company
+    JumpToMessage {
+        /// where
+        channel: String,
+        /// the message to land on
+        message: String,
     },
     /// open the dm with someone
     OpenDirectMessage {
@@ -2705,19 +2706,24 @@ fn pick_search(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Actio
     let Some(item) = picked else {
         return Action::None;
     };
-    let Some(id) = item.description.as_deref() else {
+    let Some(id) = item.description.clone() else {
         return Action::None;
     };
-    match app.snapshot.messages.iter().position(|row| row.id == id) {
-        Some(index) => {
-            app.message_index = index;
-            Action::None
-        }
-        None => {
-            app.notice = Some("that message is further back than the messages loaded".to_owned());
-            Action::None
-        }
+    // a hit on screen is landed on now; a hit further back asks for the page around it
+    // rather than refusing, because the list offered it and a row that cannot be gone
+    // to is a row that should not have been offered
+    if let Some(index) = app.snapshot.messages.iter().position(|row| row.id == id) {
+        app.focus = Pane::Messages;
+        app.message_index = index;
+        return Action::None;
     }
+    let Some(channel) = app.reading_channel() else {
+        app.notice = Some("pick a channel first, j and k walk the channel list".to_owned());
+        return Action::None;
+    };
+    app.jump_to = Some((channel.clone(), id.clone()));
+    app.notice = Some("fetching the messages around that hit".to_owned());
+    Action::JumpToMessage { channel, message: id }
 }
 
 /// walking the file picker: a folder opens, a file is sent
@@ -2857,10 +2863,10 @@ fn pick_inbox(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
 }
 
 /// jump to a pinned message when it is in the channel being read
-/// one line for the pins list: the author, a colon, and as much of the words as fits
-/// the narrowest box the list opens in, so the author's name cannot push the sentence
-/// out of the box and the sentence cannot push the author out
-fn pin_row(author: String, content: &str, id: &str) -> (String, String) {
+/// one line for a list that shows a message: the author, a colon, and as much of the
+/// words as fits the narrowest box the list opens in, so the author's name cannot push
+/// the sentence out of the box and the sentence cannot push the author out
+fn hit_row(author: String, content: &str, id: &str) -> (String, String) {
     let room = 58usize.saturating_sub(author.chars().count() + 2).max(12);
     // the words, not the markers: a list row is one line, the same as an inbox row
     let body = crate::markdown::plain(content);
@@ -5302,16 +5308,68 @@ mod tests {
     }
 
     #[test]
+    fn a_search_hit_on_screen_is_landed_on_now() {
+        let mut app = main_app();
+        let id = app.snapshot.messages[1].id.clone();
+        app.focus = Pane::Channels;
+        app.snapshot.search_results = vec![(id, "agneya: the box is back up".to_owned())];
+        app.open_overlay(OverlayKind::Search);
+        let picked = app.overlay.as_ref().expect("hits").items[0].clone();
+        assert_eq!(pick_search(&mut app, Some(&picked)), Action::None);
+        assert_eq!(app.focus, Pane::Messages);
+        assert_eq!(app.message_index, 1);
+        assert_eq!(app.jump_to, None);
+    }
+
+    #[test]
+    fn a_search_hit_further_back_is_fetched_instead_of_refused() {
+        let mut app = main_app();
+        app.thread_open = Some(("900000000000000001".to_owned(), "a thread".to_owned()));
+        app.snapshot.search_results = vec![("far-back".to_owned(), "agneya: older".to_owned())];
+        app.open_overlay(OverlayKind::Search);
+        let picked = app.overlay.as_ref().expect("hits").items[0].clone();
+        assert_eq!(
+            pick_search(&mut app, Some(&picked)),
+            Action::JumpToMessage {
+                channel: "900000000000000001".to_owned(),
+                message: "far-back".to_owned(),
+            }
+        );
+        // the jump is kept until the page arrives, and the line says what is happening
+        assert_eq!(
+            app.jump_to,
+            Some(("900000000000000001".to_owned(), "far-back".to_owned()))
+        );
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("fetching"),
+            "{:?}",
+            app.notice
+        );
+    }
+
+    #[test]
+    fn landing_a_jump_puts_the_cursor_in_the_conversation() {
+        let mut app = main_app();
+        let channel = app.snapshot.channels[0].id.clone();
+        app.focus = Pane::Channels;
+        app.jump_to = Some((channel, app.snapshot.messages[1].id.clone()));
+        app.settle_jump();
+        assert_eq!(app.focus, Pane::Messages);
+        assert_eq!(app.message_index, 1);
+        assert_eq!(app.jump_to, None);
+    }
+
+    #[test]
     fn a_pin_row_fits_the_narrowest_box_the_list_opens_in() {
-        let (_, label) = pin_row("agneya".to_owned(), &"word ".repeat(60), "m1");
+        let (_, label) = hit_row("agneya".to_owned(), &"word ".repeat(60), "m1");
         assert!(label.chars().count() <= 58, "{label}");
         assert!(label.ends_with("..."), "{label}");
         // a long name takes its room from the sentence rather than pushing it out
-        let (_, long) = pin_row("a".repeat(40), &"word ".repeat(60), "m1");
+        let (_, long) = hit_row("a".repeat(40), &"word ".repeat(60), "m1");
         assert!(long.chars().count() <= 58, "{long}");
         assert!(long.starts_with(&"a".repeat(40)), "{long}");
         // a short one keeps every word
-        let (_, label) = pin_row("agneya".to_owned(), "the box is back up", "m1");
+        let (_, label) = hit_row("agneya".to_owned(), "the box is back up", "m1");
         assert!(!label.ends_with("..."), "{label}");
     }
 

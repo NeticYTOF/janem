@@ -2150,8 +2150,10 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
         | OverlayKind::Settings
         | OverlayKind::Theme
         | OverlayKind::Gifs
-        // a pin row is an author and a sentence, so it needs the room a palette has
-        | OverlayKind::Pins => (
+        // a pin row and a search hit are an author and a sentence, so they need the
+        // room a palette has
+        | OverlayKind::Pins
+        | OverlayKind::Search => (
             ((area.width as u32 * 6 / 10).max(40)) as u16,
             content_height.min(max_height),
         ),
@@ -2168,8 +2170,7 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
         | OverlayKind::Actions
         | OverlayKind::Reactions
         | OverlayKind::Profile
-        | OverlayKind::Inbox
-        | OverlayKind::Search => {
+        | OverlayKind::Inbox => {
             (44, content_height.min(max_height))
         }
         // the file list needs room for names, which are longer than a sentence
@@ -3660,6 +3661,16 @@ mod tests {
         // a subcommand with nothing inside it has nothing left to ask for
         app.composer = "/thread list ".into();
         assert_eq!(command_hint(&app), None);
+    }
+
+    #[test]
+    fn the_search_box_says_which_channel_it_searched() {
+        let mut app = main_app();
+        let name = app.snapshot.channel_name.clone();
+        assert!(!name.is_empty(), "the test app reads a named channel");
+        app.open_overlay(OverlayKind::Search);
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains(&format!("search in #{name}")), "{frame}");
     }
 
     #[test]

@@ -555,6 +555,12 @@ impl Rest {
         query
     }
 
+    /// the query for a page around one message: one message in the middle, and the
+    /// same number either side of it, up to the hundred discord will answer with
+    fn around_page(around: MessageId, limit: u8) -> String {
+        format!("around={around}&limit={}", limit.clamp(1, 100))
+    }
+
     /// a page of messages, newest first, before the given id when one is passed
     ///
     /// `after` pages the other way, which is how a thread's first message is asked
@@ -568,6 +574,25 @@ impl Rest {
         limit: u8,
     ) -> Result<Vec<crate::model::Message>, Error> {
         let path = format!("/channels/{channel}/messages?{}", Rest::message_page(before, after, limit));
+        self.request(Method::Get, Route::ChannelMessages, &path, Some(channel.0), None, None)
+            .await
+    }
+
+    /// a page of messages with one message in the middle of it
+    ///
+    /// this is what a jump to an old message needs: the page is asked for around the
+    /// message rather than before or after it, so the conversation either side of it
+    /// comes with it instead of the message arriving alone at the edge of a page
+    pub async fn channel_messages_around(
+        &self,
+        channel: ChannelId,
+        around: MessageId,
+        limit: u8,
+    ) -> Result<Vec<crate::model::Message>, Error> {
+        let path = format!(
+            "/channels/{channel}/messages?{}",
+            Rest::around_page(around, limit)
+        );
         self.request(Method::Get, Route::ChannelMessages, &path, Some(channel.0), None, None)
             .await
     }
@@ -1334,6 +1359,9 @@ mod tests {
         // forward page is the one a post's first message needs
         assert_eq!(Rest::message_page(before, after, 1), "limit=1&after=0");
         // and the limit is what discord accepts
+        assert_eq!(Rest::around_page(MessageId(10), 50), "around=10&limit=50");
+        assert_eq!(Rest::around_page(MessageId(10), 0), "around=10&limit=1");
+        assert_eq!(Rest::around_page(MessageId(10), 200), "around=10&limit=100");
         assert_eq!(Rest::message_page(None, None, 0), "limit=1");
         assert_eq!(Rest::message_page(None, None, 200), "limit=100");
     }

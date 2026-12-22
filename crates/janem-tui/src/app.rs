@@ -2588,6 +2588,17 @@ impl App {
                 });
                 overlay
             }
+            OverlayKind::Search => {
+                let mut overlay = overlay_for(kind, &self.snapshot, &self.keymap);
+                // search runs over one channel's messages, so the box says which one: a
+                // list of hits with no channel attached reads as the whole server
+                overlay.title = Some(if self.snapshot.channel_name.is_empty() {
+                    "search".to_owned()
+                } else {
+                    format!("search in #{}", self.snapshot.channel_name)
+                });
+                overlay
+            }
             OverlayKind::Pins => {
                 let mut overlay = overlay_for(kind, &self.snapshot, &self.keymap);
                 // pins belong to one channel, and the list can still be open after the
@@ -2672,6 +2683,9 @@ impl App {
             .iter()
             .position(|row| row.id == message)
         {
+            // the cursor goes to the conversation as well as to the message: a jump
+            // that moves a cursor in a pane nobody is looking at is a jump nobody sees
+            self.focus = Pane::Messages;
             self.message_index = position;
             self.jump_to = None;
             return;

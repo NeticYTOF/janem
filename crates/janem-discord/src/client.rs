@@ -192,6 +192,15 @@ pub enum Command {
         /// how many, 1 to 100
         limit: u8,
     },
+    /// fetch the page around one message, so a jump to an old one has company
+    JumpToMessage {
+        /// where
+        channel_id: ChannelId,
+        /// the message to put in the middle of the page
+        message_id: MessageId,
+        /// how many either side, 1 to 100
+        limit: u8,
+    },
     /// load a guild's members
     FetchMembers {
         /// which guild
@@ -1697,6 +1706,31 @@ async fn handle_command(
                     }
                     let _ = events
                         .send(ClientEvent::HistoryPage { channel_id, messages, more })
+                        .await;
+                }
+                Err(error) => fail(String::new(), error).await,
+            }
+        }
+        Command::JumpToMessage { channel_id, message_id, limit } => {
+            match rest.channel_messages_around(channel_id, message_id, limit).await {
+                Ok(mut messages) => {
+                    messages.reverse();
+                    // the cache is what the interface draws from, so the page goes in
+                    // there rather than down the event stream: the next frame has it,
+                    // and the jump that asked for it lands on it
+                    {
+                        let writer = cache.writer();
+                        let mut guard = writer.write().expect("cache lock poisoned");
+                        for message in &messages {
+                            let body = serde_json::to_value(message).unwrap_or(Value::Null);
+                            let _ = guard.apply("MESSAGE_CREATE", &body);
+                            if let Some(store) = &store {
+                                let _ = store.append(message);
+                            }
+                        }
+                    }
+                    let _ = events
+                        .send(ClientEvent::CommandOk { nonce: String::new(), message: None })
                         .await;
                 }
                 Err(error) => fail(String::new(), error).await,

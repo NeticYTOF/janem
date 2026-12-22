@@ -694,6 +694,28 @@ fn run_tui(
                     }
                 }
             }
+            Action::JumpToMessage { channel, message } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                let (Ok(channel_id), Ok(message_id)) = (channel.parse::<u64>(), message.parse::<u64>())
+                else {
+                    return None;
+                };
+                // the page around the message, so the conversation it belongs to comes
+                // with it: landing on a message with nothing around it is a jump into a
+                // blank channel
+                let command = Command::JumpToMessage {
+                    channel_id: janem_discord::ChannelId(channel_id),
+                    message_id: janem_discord::MessageId(message_id),
+                    limit: 50,
+                };
+                match runtime_handle.block_on(sender.send(command)) {
+                    Ok(()) => None,
+                    Err(err) => Some(format!("could not jump to that message: {}", err.message())),
+                }
+            }
             Action::LoadOlder { channel, before } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {

@@ -33,6 +33,10 @@ pub enum Route {
     CreateThread,
     /// change a thread: what it is called, or whether it is still open
     ThreadModify,
+    /// the account's own settings, which is where the server folders live
+    UserSettings,
+    /// write the account's settings back
+    UserSettingsWrite,
     /// mark a whole guild read
     GuildAck,
     /// one guild
@@ -107,6 +111,8 @@ impl Route {
             Self::CreateDm => "POST /users/@me/channels",
             Self::CreateThread => "POST /channels/{channel}/messages/{message}/threads",
             Self::ThreadModify => "PATCH /channels/{channel}",
+            Self::UserSettings => "GET /users/@me/settings",
+            Self::UserSettingsWrite => "PATCH /users/@me/settings",
             Self::GuildAck => "POST /guilds/{guild}/ack",
             Self::Guild => "GET /guilds/{guild}",
             Self::GuildChannels => "GET /guilds/{guild}/channels",
@@ -830,6 +836,38 @@ impl Rest {
             &path,
             Some(channel.0),
             Some(serde_json::Value::Object(body)),
+            None,
+        )
+        .await
+    }
+
+    /// the account's own settings, which is where the rail's folders are kept
+    pub async fn user_settings(&self) -> Result<crate::model::UserSettings, Error> {
+        self.request(
+            Method::Get,
+            Route::UserSettings,
+            "/users/@me/settings",
+            None,
+            None,
+            None,
+        )
+        .await
+    }
+
+    /// write the folders back, in the order the rail should draw them
+    ///
+    /// discord keeps the rail's order in this same list, so writing the folders is
+    /// also how a server is moved up or down
+    pub async fn update_guild_folders(
+        &self,
+        folders: &[crate::model::GuildFolder],
+    ) -> Result<(), Error> {
+        self.request(
+            Method::Patch,
+            Route::UserSettingsWrite,
+            "/users/@me/settings",
+            None,
+            Some(serde_json::json!({ "guild_folders": folders })),
             None,
         )
         .await
@@ -1613,6 +1651,37 @@ mod tests {
         // other changes a thread for everyone, so they cannot share a bucket
         assert_eq!(Route::ThreadModify.key(), "PATCH /channels/{channel}");
         assert_ne!(Route::ThreadModify.key(), Route::LeaveGroup.key());
+        // reading the folders and writing them are the same path with different methods,
+        // so they must not share a bucket either
+        assert_eq!(Route::UserSettings.key(), "GET /users/@me/settings");
+        assert_eq!(Route::UserSettingsWrite.key(), "PATCH /users/@me/settings");
+        assert_ne!(Route::UserSettings.key(), Route::UserSettingsWrite.key());
+    }
+
+    #[test]
+    fn the_rail_folders_read_back_and_write_the_shape_discord_expects() {
+        // a named folder of two servers, then one server standing on its own
+        let settings: crate::model::UserSettings = serde_json::from_str(
+            r#"{"guild_folders":[{"id":1,"name":"work","color":3447003,"guild_ids":["10","11"]},{"guild_ids":["12"]}]}"#,
+        )
+        .expect("the settings parse");
+        let folders = settings.guild_folders.expect("there are folders");
+        assert_eq!(folders.len(), 2);
+        assert_eq!(folders[0].id, Some(1));
+        assert_eq!(folders[0].name.as_deref(), Some("work"));
+        assert_eq!(folders[0].color, Some(3_447_003));
+        assert_eq!(folders[0].guild_ids, vec!["10".to_owned(), "11".to_owned()]);
+        assert_eq!(folders[1].id, None);
+
+        // a folder is labelled by its name, a lone server by its own
+        assert_eq!(folders[0].label(|_| "unused".to_owned()), "work");
+        assert_eq!(folders[1].label(|id| format!("server {id}")), "server 12");
+
+        // writing one back sends no nulls: discord leaves a field alone when it is absent
+        let written = serde_json::to_value(&folders[1]).expect("a folder writes");
+        assert_eq!(written["guild_ids"][0], "12");
+        assert!(written.get("name").is_none(), "{written}");
+        assert!(written.get("id").is_none(), "{written}");
     }
 
     #[test]

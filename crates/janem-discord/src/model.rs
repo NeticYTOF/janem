@@ -275,6 +275,57 @@ pub struct AppCommand {
     pub options: Vec<CommandOption>,
 }
 
+/// one entry in the account's `guild_folders` setting
+///
+/// discord stores the rail's order here too, not only its grouping: a folder with no
+/// id and a single server in it is a server that is not in a folder, sitting where it
+/// sits in the list
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GuildFolder {
+    /// the folder's own number, or nothing for a server standing on its own
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<u64>,
+    /// what the folder is called, when it is called anything
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// the colour it is drawn in, as 0xRRGGBB
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<u32>,
+    /// the servers in it, in the order they are drawn
+    #[serde(default)]
+    pub guild_ids: Vec<String>,
+}
+
+impl GuildFolder {
+    /// a server on its own, which is what discord calls an unnamed folder of one
+    pub fn single(guild_id: &str) -> Self {
+        Self {
+            guild_ids: vec![guild_id.to_owned()],
+            ..Self::default()
+        }
+    }
+
+    /// what a rail row says: the folder's name, or the one server in it
+    pub fn label(&self, name_of: impl Fn(&str) -> String) -> String {
+        match self.name.as_deref().map(str::trim) {
+            Some(name) if !name.is_empty() => name.to_owned(),
+            _ => self
+                .guild_ids
+                .first()
+                .map(|id| name_of(id))
+                .unwrap_or_default(),
+        }
+    }
+}
+
+/// the account settings janem reads: the folders today, more if it needs them
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+pub struct UserSettings {
+    /// the rail's folders, in order, when the account has any
+    #[serde(default)]
+    pub guild_folders: Option<Vec<GuildFolder>>,
+}
+
 impl AppCommand {
     /// the options a person has to give, in the order they are asked for
     pub fn wanted(&self) -> Vec<&CommandOption> {

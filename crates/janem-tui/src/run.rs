@@ -524,13 +524,16 @@ impl Live {
         app.snapshot = next;
         // a list built from the snapshot is only as fresh as the snapshot, so one that is
         // open on screen is rebuilt with it: a mention that arrives while the inbox is
-        // open, or a thread that starts while the list is open, appears instead of
-        // waiting for the list to be closed and opened again. the cursor and the typed
-        // filter stay where the reader put them
+        // open, a thread that starts while the thread list is open, or a channel that
+        // goes unread while the switcher is open, appears instead of waiting for the list
+        // to be closed and opened again. the cursor and the typed filter stay where the
+        // reader put them
         if let Some(overlay) = &app.overlay {
             if matches!(
                 overlay.kind,
-                crate::app::OverlayKind::Inbox | crate::app::OverlayKind::Threads
+                crate::app::OverlayKind::Inbox
+                    | crate::app::OverlayKind::Threads
+                    | crate::app::OverlayKind::Switcher
             ) {
                 let kind = overlay.kind;
                 let selected = overlay.selected;
@@ -5609,6 +5612,34 @@ mod tests {
                     Some("in #off-topic".to_owned())
                 ),
             ]
+        );
+    }
+
+    #[test]
+    fn a_switcher_that_is_open_is_rebuilt_when_the_snapshot_changes() {
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (sender, events) = tokio::sync::mpsc::channel(4);
+        let mut live = Live::new(cache, events);
+        let mut app = main_app();
+        app.guild_index = 1;
+        app.open_overlay(OverlayKind::Switcher);
+        let shown = app.overlay.as_ref().map(|overlay| overlay.items.len()).unwrap_or(0);
+        assert!(shown > 0, "the fixture's channels and threads");
+
+        // an event wakes the snapshot, and the open list follows it rather than going
+        // stale behind it: the cache is empty here, so the list empties with it
+        sender
+            .try_send(janem_discord::ClientEvent::ThreadsChanged(janem_discord::GuildId(1)))
+            .expect("the event channel has room");
+        live.pump(&mut app);
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Switcher)
+        );
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.items.len()),
+            Some(0),
+            "the open switcher followed the snapshot"
         );
     }
 

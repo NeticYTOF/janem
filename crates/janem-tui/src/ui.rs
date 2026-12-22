@@ -1839,6 +1839,24 @@ fn draw_members(frame: &mut Frame, app: &App, area: Rect) {
     // the list scrolls with the selection, so a server of two hundred people keeps the
     // person the keys are on in view. the selection is the row the person landed on,
     // which is not their index once a heading is in the list above them
+    // the server is usually bigger than the page of people the gateway has sent, and a
+    // list that looks complete when it is not is the thing this row exists to stop
+    let shown = app.snapshot.members.len();
+    let total = app.snapshot.member_count as usize;
+    if total > shown {
+        items.push(ListItem::new(Line::from(Span::styled(
+            fit(
+                &format!(
+                    "{} more, {} loads them",
+                    total - shown,
+                    app.keymap.keys_label(crate::keymap::Binding::MembersMore)
+                ),
+                inner.width as usize,
+            ),
+            theme.dim(Token::Faint),
+        ))));
+    }
+
     let mut state = ratatui::widgets::ListState::default();
     state.select(selected_item.or_else(|| Some(items.len().saturating_sub(1))));
     frame.render_stateful_widget(List::new(items), inner, &mut state);
@@ -3243,7 +3261,23 @@ mod tests {
     }
 
     #[test]
-    fn the_member_list_says_who_is_here_and_who_is_not() {
+    fn the_member_list_says_when_it_is_showing_only_some_of_the_server() {
+        let mut app = main_app();
+        let frame = crate::dump_frame(&app, 140, 40);
+        let left = app.snapshot.member_count as usize - app.snapshot.members.len();
+        assert!(left > 0, "the mock server is bigger than its page of people");
+        assert!(
+            frame.contains(&format!("{left} more, n loads them")),
+            "the list looks complete when it is not:\n{frame}"
+        );
+        // when everybody is there, the row goes
+        app.snapshot.member_count = app.snapshot.members.len() as u32;
+        let frame = crate::dump_frame(&app, 140, 40);
+        assert!(!frame.contains("loads them"), "{frame}");
+    }
+
+    #[test]
+    fn the_member_list_says_which_role_each_person_is_under() {
         let mut app = main_app();
         app.focus = crate::app::Pane::Members;
         let frame = crate::dump_frame(&app, 140, 40);

@@ -60,7 +60,10 @@ people on the right, one line of status at the bottom.
   `OFFLINE 1` whatever their roles are, because a role says what somebody is and not
   whether they are here. the order of the role headings is the server's own role order,
   highest first, and the order inside a group is the server's member order. a heading
-  with nobody under it is not drawn, and the cursor walks people, never a heading. while the
+  with nobody under it is not drawn, and the cursor walks people, never a heading. when
+  the server has more people than the page the gateway has sent, a last row says how many
+  are missing and names the key that asks for them (`18 more, n loads them`), because a
+  list that looks complete when it is not is worse than one that says it is short. while the
   connection is down its presence dots are the last thing discord said rather than
   the truth, so the pane's top row says `presence is old`, or `dots are old` when
   the pane is too narrow for the longer words. an unread count needs no such note:

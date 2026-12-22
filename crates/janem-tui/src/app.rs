@@ -342,6 +342,9 @@ pub struct Snapshot {
     pub messages: Vec<MessageRow>,
     /// the member list
     pub members: Vec<MemberRow>,
+    /// how many people the server has altogether, which is more than the list until
+    /// every page of them has been asked for
+    pub member_count: u32,
     /// who is sitting in voice, by channel id, for every channel but the one in the call
     pub voice_rooms: Vec<(String, Vec<VoiceElsewhere>)>,
     /// the channel's pins, as (message id, one line about it)
@@ -3136,6 +3139,9 @@ pub fn mock_snapshot() -> Snapshot {
     Snapshot {
         connection: Connection::Ready,
         me: "aarav".into(),
+        // a server bigger than the page of people the mock carries, so the list has to
+        // say that there are more
+        member_count: 24,
         guilds,
         // two of the server's own emoji, so the pickers show the custom path
         emojis: vec![

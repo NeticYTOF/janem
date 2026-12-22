@@ -264,6 +264,10 @@ pub fn snapshot(
                 crate::app::group_members(&mut members);
                 members
             },
+            member_count: guild
+                .and_then(|id| cache.guild(id))
+                .and_then(|guild| guild.member_count)
+                .unwrap_or(0),
             voice_rooms,
             typing,
             channel_name,

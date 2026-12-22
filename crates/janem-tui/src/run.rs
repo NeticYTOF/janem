@@ -31,6 +31,8 @@ pub struct Live {
     media: std::collections::HashMap<String, Vec<String>>,
     /// the direct messages, as the backend last sent them
     dms: Vec<janem_discord::model::Channel>,
+    /// the active threads of the server last asked about
+    threads: Vec<janem_discord::model::Channel>,
     /// the channel the last snapshot was built for, so a page arriving for another one
     /// can be told from a list that grew under the cursor
     channel: Option<janem_discord::ChannelId>,
@@ -50,6 +52,7 @@ impl Live {
             dirty: true,
             media: std::collections::HashMap::new(),
             dms: Vec::new(),
+            threads: Vec::new(),
             channel: None,
         }
     }
@@ -153,6 +156,12 @@ impl Live {
                 }
                 janem_discord::ClientEvent::MembersFetched { guild_id, count } => {
                     let _ = (guild_id, count);
+                    self.dirty = true;
+                }
+                janem_discord::ClientEvent::Threads { threads, .. } => {
+                    // the list is replaced rather than added to: discord answers with the
+                    // threads that are active now, so one that has gone quiet is gone
+                    self.threads = threads;
                     self.dirty = true;
                 }
                 janem_discord::ClientEvent::DirectMessages { channels } => {
@@ -462,6 +471,7 @@ impl Live {
         let next = crate::adapter::snapshot(
             &self.cache,
             &self.dms,
+            &self.threads,
             guild,
             channel,
             &self.connection,
@@ -671,6 +681,11 @@ pub enum Action {
         channel: String,
         /// the oldest message id, which is where the next page starts
         before: String,
+    },
+    /// ask for the threads of a server, so the switcher can list them
+    FetchThreads {
+        /// which server
+        guild: String,
     },
     /// ask for the page of messages around one message, so a jump to it has company
     JumpToMessage {
@@ -1353,7 +1368,15 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
         }
         Binding::Switcher => {
             app.open_overlay(OverlayKind::Switcher);
-            Action::None
+            // the threads are not in the cache: they are asked for when the list opens,
+            // so a thread can be listed beside the channel it hangs off. the dm list has
+            // no threads, and asking for a guild with no id would be asking for nothing
+            match app.snapshot.guilds.get(app.guild_index) {
+                Some(guild) if guild.id != "dm" => Action::FetchThreads {
+                    guild: guild.id.clone(),
+                },
+                _ => Action::None,
+            }
         }
         Binding::Inbox => {
             app.open_overlay(OverlayKind::Inbox);
@@ -3134,6 +3157,17 @@ fn pick_switcher(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
                         ))
         })
         .map(|row| row.id.clone());
+    // a thread is a row of its own, and going to one is opening its channel: the row is
+    // matched whole, with the thread glyph or without it
+    if let Some(thread) = app.snapshot.threads.iter().find(|row| {
+        item.label == row.name || item.label == format!("{} {}", app.theme.icons.thread, row.name)
+    }) {
+        app.thread_open = Some((thread.id.clone(), thread.name.clone()));
+        return Action::OpenThread {
+            id: thread.id.clone(),
+            name: thread.name.clone(),
+        };
+    }
     match found {
         Some(id) => {
             app.remember_channel(&id);
@@ -5316,6 +5350,59 @@ mod tests {
             handle_key(&mut app, key(KeyCode::Char('j'))),
             Action::FetchForumPosts { channel: "c3".to_owned() }
         );
+    }
+
+    #[test]
+    fn the_switcher_lists_the_threads_and_picking_one_opens_it() {
+        let mut app = main_app();
+        app.guild_index = 1;
+        app.open_overlay(OverlayKind::Switcher);
+        let overlay = app.overlay.as_ref().expect("switcher");
+        let labels: Vec<&str> = overlay.items.iter().map(|item| item.label.as_str()).collect();
+        let glyph = app.theme.icons.thread;
+        let wanted = format!("{glyph} the homelab box");
+        assert!(labels.contains(&wanted.as_str()), "{labels:?}");
+        // a thread row says which channel it hangs off, and whether it is unread
+        assert!(
+            overlay
+                .items
+                .iter()
+                .any(|item| item.description.as_deref() == Some("unread in #general")),
+            "{:?}",
+            overlay.items.iter().map(|item| &item.description).collect::<Vec<_>>()
+        );
+
+        // picking it opens the thread rather than the parent channel
+        let index = labels
+            .iter()
+            .position(|label| *label == wanted.as_str())
+            .expect("the thread row");
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = index;
+        }
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::OpenThread {
+                id: "900000000000000001".to_owned(),
+                name: "the homelab box".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn opening_the_switcher_asks_for_the_threads_of_the_server_being_read() {
+        let mut app = main_app();
+        app.guild_index = 1;
+        let ctrl_p = KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL);
+        assert_eq!(
+            handle_key(&mut app, ctrl_p),
+            Action::FetchThreads {
+                guild: "1".to_owned()
+            }
+        );
+        // the dm list has no threads to ask about
+        app.guild_index = 0;
+        assert_eq!(handle_key(&mut app, ctrl_p), Action::None);
     }
 
     #[test]

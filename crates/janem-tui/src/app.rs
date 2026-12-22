@@ -116,6 +116,19 @@ pub struct ChannelRow {
     pub slow_mode: u64,
 }
 
+/// a thread the server says is active, as the switcher lists it
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ThreadRow {
+    /// the thread's own channel id
+    pub id: String,
+    /// what it is called
+    pub name: String,
+    /// the channel it hangs off, so a row can say where it lives
+    pub parent: String,
+    /// unread
+    pub unread: bool,
+}
+
 /// one post in a forum, as the channel list draws it
 #[derive(Debug, Clone, Default)]
 pub struct PostRow {
@@ -360,6 +373,8 @@ pub struct Snapshot {
     pub commands: Vec<CommandRow>,
     /// the posts of the forum being read
     pub posts: Vec<PostRow>,
+    /// the active threads of the server being read
+    pub threads: Vec<ThreadRow>,
     /// mentions and dms that want attention, newest first
     pub inbox: Vec<InboxRow>,
     /// what the last search found, as (message id, one line about it)
@@ -2628,6 +2643,21 @@ impl App {
                     })
                     .collect();
                 let mut overlay = Overlay::of(kind, rows);
+                // a thread hangs off a channel, so its row says which one: a list of
+                // thread names with no parent attached is a list of names that could be
+                // anywhere in the server
+                for thread in &self.snapshot.threads {
+                    overlay.items.push(OverlayItem {
+                        label: format!("{} {}", self.theme.icons.thread, thread.name),
+                        key: None,
+                        description: Some(match (thread.unread, thread.parent.is_empty()) {
+                            (true, false) => format!("unread in #{}", thread.parent),
+                            (false, false) => format!("in #{}", thread.parent),
+                            (true, true) => "unread".to_owned(),
+                            (false, true) => "thread".to_owned(),
+                        }),
+                    });
+                }
                 // the list holds one server's channels, so the title is where the server
                 // is named: a list of channel names with no server attached is a list of
                 // names that could belong anywhere
@@ -3229,6 +3259,20 @@ pub fn mock_snapshot() -> Snapshot {
         channels,
         messages,
         search_results: vec![("m1".into(), "agneya: the homelab box is back up".into())],
+        threads: vec![
+            ThreadRow {
+                id: "900000000000000001".into(),
+                name: "the homelab box".into(),
+                parent: "general".into(),
+                unread: true,
+            },
+            ThreadRow {
+                id: "900000000000000002".into(),
+                name: "fan noise".into(),
+                parent: "off-topic".into(),
+                unread: false,
+            },
+        ],
         inbox: vec![
             InboxRow {
                 guild: "1".into(),

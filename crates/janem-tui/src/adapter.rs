@@ -11,6 +11,7 @@ use janem_discord::{CacheView, Channel, ConnectionState};
 
 use crate::app::{
     ChannelRow, Connection, EmojiRow, GuildRow, InboxRow, MemberRow, MessageRow, Snapshot,
+    ThreadRow,
 };
 
 /// mentions and unread dms, newest first, for the inbox
@@ -95,6 +96,7 @@ fn inbox_preview(content: &str) -> String {
 pub fn snapshot(
     cache: &CacheView,
     dms: &[Channel],
+    threads: &[Channel],
     guild: Option<GuildId>,
     channel: Option<ChannelId>,
     connection: &ConnectionState,
@@ -272,6 +274,22 @@ pub fn snapshot(
         gifs: Vec::new(),
         commands: Vec::new(),
         posts: Vec::new(),
+        // the threads of the server being read: a thread that belongs to another server
+        // is not this list's business, and the row says which channel it hangs off
+        threads: threads
+            .iter()
+            .filter(|thread| thread.guild_id == guild)
+            .map(|thread| ThreadRow {
+                id: thread.id.to_string(),
+                name: thread.display_name(),
+                parent: thread
+                    .parent_id
+                    .and_then(|id| cache.channel(id))
+                    .and_then(|channel| channel.name.clone())
+                    .unwrap_or_default(),
+                unread: cache.is_unread(thread.id),
+            })
+            .collect(),
             inbox,
             search_results: Vec::new(),
             members: {

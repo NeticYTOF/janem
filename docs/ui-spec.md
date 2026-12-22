@@ -215,7 +215,7 @@ history.
 | overlay | opened by | contents |
 | --- | --- | --- |
 | command palette | `ctrl+k` | fuzzy list of every action with its key |
-| channel switcher | `ctrl+p` | the channels of the server being read, each drawn with the rail's own glyph (`# general`, `♪ lounge`) and its unread state or mention count in words down the right; the title names the server (`go to a channel in hack club`) or says `go to a dm` in the dm list. threads and dms are not in this list yet |
+| channel switcher | `ctrl+p` | the channels of the server being read, each drawn with the rail's own glyph (`# general`, `♪ lounge`) and its unread state or mention count in words down the right; the title names the server (`go to a channel in hack club`) or says `go to a dm` in the dm list; the server's active threads follow the channels, each row shaped `<thread glyph> name` with `in #parent` or `unread in #parent` down the right, and picking one opens the thread. dms are not in this list yet |
 | search | `/` | query box, filters (from, in, has, before, after), result list |
 | message actions | `enter` on a message | reply, edit, delete, react, thread, copy, pin, open link, try the picture again |
 | reaction picker | `r` | recent, guild emoji, unicode, search |

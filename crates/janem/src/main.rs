@@ -694,6 +694,23 @@ fn run_tui(
                     }
                 }
             }
+            Action::FetchThreads { guild } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                let Ok(guild_id) = guild.parse::<u64>() else {
+                    return None;
+                };
+                let command = Command::FetchThreads {
+                    nonce: nonce(),
+                    guild_id: janem_discord::GuildId(guild_id),
+                };
+                match runtime_handle.block_on(sender.send(command)) {
+                    Ok(()) => None,
+                    Err(err) => Some(format!("could not load the threads: {}", err.message())),
+                }
+            }
             Action::JumpToMessage { channel, message } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {

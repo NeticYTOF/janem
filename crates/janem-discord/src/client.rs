@@ -201,6 +201,13 @@ pub enum Command {
         /// how many either side, 1 to 100
         limit: u8,
     },
+    /// the threads of a guild that are still active
+    FetchThreads {
+        /// the command's correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+    },
     /// load a guild's members
     FetchMembers {
         /// which guild
@@ -448,6 +455,14 @@ pub enum ClientEvent {
         guild_id: GuildId,
     },
     /// a thread was created, and here it is
+    Threads {
+        /// the command's correlation id
+        nonce: String,
+        /// which guild they belong to
+        guild_id: GuildId,
+        /// the threads themselves, which are channels with a parent
+        threads: Vec<Channel>,
+    },
     ThreadCreated {
         /// the thread's own channel id
         thread_id: ChannelId,
@@ -1709,6 +1724,27 @@ async fn handle_command(
                         .await;
                 }
                 Err(error) => fail(String::new(), error).await,
+            }
+        }
+        Command::FetchThreads { nonce, guild_id } => {
+            match rest.guild_active_threads(guild_id).await {
+                Ok(threads) => {
+                    // a thread is a channel with a parent, so the cache learns it the way
+                    // it learns any channel, and opening one then reads it like anything
+                    // else
+                    {
+                        let writer = cache.writer();
+                        let mut guard = writer.write().expect("cache lock poisoned");
+                        for thread in &threads {
+                            let body = serde_json::to_value(thread).unwrap_or(Value::Null);
+                            let _ = guard.apply("CHANNEL_CREATE", &body);
+                        }
+                    }
+                    let _ = events
+                        .send(ClientEvent::Threads { nonce, guild_id, threads })
+                        .await;
+                }
+                Err(error) => fail(nonce, error).await,
             }
         }
         Command::JumpToMessage { channel_id, message_id, limit } => {

@@ -37,6 +37,8 @@ pub enum Route {
     Guild,
     /// a guild's channels
     GuildChannels,
+    /// the threads in a guild that are still active
+    GuildActiveThreads,
     /// a guild's members, paginated
     GuildMembers,
     /// member search in one guild
@@ -87,6 +89,7 @@ impl Route {
             Self::GuildAck => "POST /guilds/{guild}/ack",
             Self::Guild => "GET /guilds/{guild}",
             Self::GuildChannels => "GET /guilds/{guild}/channels",
+            Self::GuildActiveThreads => "GET /guilds/{guild}/threads/active",
             Self::GuildMembers => "GET /guilds/{guild}/members",
             Self::GuildMemberSearch => "GET /guilds/{guild}/members/search",
             Self::Channel => "GET /channels/{channel}",
@@ -156,6 +159,14 @@ pub struct Rest {
     token: String,
     base: String,
     limiter: RateLimiter,
+}
+
+/// what discord answers with when it is asked for a guild's active threads: the
+/// threads, and the members who joined them, which are not read here
+#[derive(Debug, serde::Deserialize)]
+struct ActiveThreads {
+    #[serde(default)]
+    threads: Vec<crate::model::Channel>,
 }
 
 impl Rest {
@@ -559,6 +570,22 @@ impl Rest {
     /// same number either side of it, up to the hundred discord will answer with
     fn around_page(around: MessageId, limit: u8) -> String {
         format!("around={around}&limit={}", limit.clamp(1, 100))
+    }
+
+    /// the threads of a guild that are still active
+    ///
+    /// discord answers with the threads and the members who have joined them, so the
+    /// page is decoded for its threads and the member list is left alone: a thread is
+    /// opened by reading it, which asks for its messages and not for its members
+    pub async fn guild_active_threads(
+        &self,
+        guild: GuildId,
+    ) -> Result<Vec<crate::model::Channel>, Error> {
+        let path = format!("/guilds/{guild}/threads/active");
+        let page: ActiveThreads = self
+            .request(Method::Get, Route::GuildActiveThreads, &path, Some(guild.0), None, None)
+            .await?;
+        Ok(page.threads)
     }
 
     /// a page of messages, newest first, before the given id when one is passed

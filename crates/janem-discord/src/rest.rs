@@ -1486,6 +1486,14 @@ mod tests {
     fn route_keys_are_stable_strings() {
         assert_eq!(Route::ChannelMessages.key(), "GET /channels/{channel}/messages");
         assert_eq!(Method::Post.as_str(), "POST");
+        // the relationship calls share a path but not a bucket: a put, a delete and
+        // a post on one path would otherwise throttle each other
+        assert_eq!(Route::Relationships.key(), "GET /users/@me/relationships");
+        assert_eq!(Route::FriendRequest.key(), "PUT /users/@me/relationships/{user}");
+        assert_eq!(Route::RemoveRelationship.key(), "DELETE /users/@me/relationships/{user}");
+        assert_eq!(Route::AddFriendByName.key(), "POST /users/@me/relationships");
+        assert_eq!(Route::UserProfile.key(), "GET /users/{user}/profile");
+        assert_ne!(Route::FriendRequest.key(), Route::AddFriendByName.key());
     }
 }
 

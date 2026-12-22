@@ -338,7 +338,7 @@ reading.
 | react | `r` | emoji glyph, shortcode and meaning, from the same table the composer completes from | reacts |
 | member | `enter` on a member | name, presence, dm, mention, roles, join date, bot tag | opens a dm, or arms the composer with a mention |
 | pinned | `shift+p` | author and first line of each pin | jumps to it when it is loaded |
-| inbox | `ctrl+i` | unread mentions and dms, newest first | jumps to it, or says it is in another server |
+| inbox | `ctrl+i` | unread mentions and dms, newest first, each row naming its server. `tab` narrows the list to the server the rail is on and back to everywhere, and the title says which it is (`inbox everywhere, tab for one server` / `inbox in hack club, tab for everywhere`); on the dms row there is no server to narrow to and the notice says so | jumps to it, or says it is in another server |
 | search | `/` | results, "author: first line" | jumps to it when it is loaded |
 | gifs | `g` | tenor results, title, size and url; opens on trending | `enter` on a new search searches, `enter` on the search that is showing sends the gif under the cursor |
 | settings | `,` or `ctrl+n` | version, account (press enter to switch or add), connection, latency, counts, image protocol, status, messages kept per channel, config and cache paths, the keymap path and any problem in it | `status` and `messages kept per channel` open a list of values, `custom status` opens a line to type, and all three write the config file when picked; `reload keys` rereads the keymap file; the rest are facts about the running client |

@@ -37,6 +37,11 @@ pub fn inbox(cache: &janem_discord::Cache, dms: &[Channel], limit: usize) -> Vec
             }
             let preview = inbox_preview(&message.content);
             rows.push(InboxRow {
+                guild: if direct {
+                    "dm".to_owned()
+                } else {
+                    channel.guild_id.map(|id| id.to_string()).unwrap_or_default()
+                },
                 channel: channel.id.to_string(),
                 channel_name: channel.display_name(),
                 author: message.author.display_name().to_owned(),

@@ -118,7 +118,7 @@ the next one each press and clearing them once all are on, so a tag is never stu
 post with no way to take it off.
 | `switcher` | `ctrl+p` | go to a channel |
 | `palette` | `ctrl+k` | every command, with its key |
-| `inbox` | `ctrl+i` | mentions and unreads |
+| `inbox` | `ctrl+i` | mentions and unreads. `tab` in the list asks the other question: everywhere, or only the server the rail is on, with the title saying which and the rows carrying their server |
 | `settings` | `,`, `ctrl+n` | settings, including this file's path |
 | `help` | `?` | this list, drawn from the file |
 | `leader` | `space` | open the leader window, a short list of single letters |

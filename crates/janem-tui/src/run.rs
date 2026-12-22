@@ -840,6 +840,12 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
     // an open overlay takes the keyboard first
     if let Some(kind) = app.overlay.as_ref().map(|overlay| overlay.kind) {
         match key.code {
+            // the inbox answers "what is waiting" for everywhere or for one server, and
+            // tab asks the other question
+            KeyCode::Tab if kind == OverlayKind::Inbox => {
+                app.toggle_inbox_scope();
+                return Action::None;
+            }
             KeyCode::Esc => {
                 app.close_overlay();
                 app.cancel_edit();
@@ -4962,12 +4968,51 @@ mod tests {
 
     fn inbox_row(channel: &str, message_id: &str, preview: &str) -> crate::app::InboxRow {
         crate::app::InboxRow {
+            guild: "1".to_owned(),
             channel: channel.to_owned(),
             channel_name: "general".to_owned(),
             author: "agneya".to_owned(),
             preview: preview.to_owned(),
             message_id: message_id.to_owned(),
         }
+    }
+
+    #[test]
+    fn the_inbox_can_be_asked_about_one_server() {
+        let mut app = main_app();
+        app.snapshot = crate::app::mock_snapshot();
+        // the rail starts on the dms row, which has no server to narrow to
+        app.guild_index = 0;
+        app.open_overlay(OverlayKind::Inbox);
+        assert!(app.overlay.is_some(), "the inbox opens");
+        let title = app.overlay.as_ref().and_then(|o| o.title.clone()).unwrap_or_default();
+        assert!(title.contains("everywhere"), "{title}");
+        let all = app.overlay.as_ref().map(|o| o.items.len()).unwrap_or(0);
+        assert_eq!(all, 3, "every row to begin with");
+
+        // on a server, tab narrows to it, and the direct messages are not in it
+        app.close_overlay();
+        app.guild_index = 1;
+        app.open_overlay(OverlayKind::Inbox);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Tab)), Action::None);
+        let title = app.overlay.as_ref().and_then(|o| o.title.clone()).unwrap_or_default();
+        assert!(title.contains("in hack club"), "{title}");
+        let labels: Vec<String> = app
+            .overlay
+            .as_ref()
+            .expect("the inbox")
+            .items
+            .iter()
+            .map(|item| item.label.clone())
+            .collect();
+        assert_eq!(labels.len(), 1, "{labels:?}");
+        assert!(labels[0].contains("general"), "{labels:?}");
+
+        // and tab again asks everywhere
+        assert_eq!(handle_key(&mut app, key(KeyCode::Tab)), Action::None);
+        let title = app.overlay.as_ref().and_then(|o| o.title.clone()).unwrap_or_default();
+        assert!(title.contains("everywhere"), "{title}");
+        assert_eq!(app.overlay.as_ref().map(|o| o.items.len()).unwrap_or(0), 3);
     }
 
     #[test]
@@ -5930,8 +5975,11 @@ mod tests {
         let mut app = main_app();
         app.open_overlay(OverlayKind::Inbox);
         let overlay = app.overlay.as_ref().expect("no inbox");
-        assert_eq!(overlay.items.len(), 1);
+        assert_eq!(overlay.items.len(), 3);
         assert!(overlay.items[0].label.contains("general"));
+        // each row carries the server it came from, which is what the scope narrows on
+        assert_eq!(overlay.items[0].key.as_deref(), Some("1"));
+        assert_eq!(overlay.items[2].key.as_deref(), Some("dm"));
     }
 
     #[test]

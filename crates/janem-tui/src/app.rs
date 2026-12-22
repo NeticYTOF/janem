@@ -211,6 +211,9 @@ impl Autocomplete {
 /// one thing worth telling someone about: a mention, or a dm
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InboxRow {
+    /// the server it happened in, or `dm` for a direct message, so the list can be
+    /// asked about one server
+    pub guild: String,
     /// the channel it happened in
     pub channel: String,
     /// what that channel is called
@@ -1321,6 +1324,9 @@ pub struct App {
     /// whether the build in the call can carry sound at all. a call that is up and
     /// silent looks exactly like a call that works, so the screen has to say which
     pub voice_sound: bool,
+    /// the server the inbox is narrowed to, when it is narrowed: the question you have
+    /// while looking at one server is about that server
+    pub inbox_server: Option<String>,
     /// the files picked and not yet sent: they wait here so the sentence that goes
     /// with them can be typed first, and they are dropped when the channel changes,
     /// because a file sent to the wrong channel is worse than picking it again
@@ -1433,6 +1439,7 @@ impl App {
     read_marks_path: None,
     reconnecting_since: None,
     voice_sound: true,
+    inbox_server: None,
     pending_files: Vec::new(),
     sending_files: None,
     sending_text: None,
@@ -2257,6 +2264,26 @@ impl App {
                 });
                 overlay
             }
+            OverlayKind::Inbox => {
+                let mut overlay = overlay_for(kind, &self.snapshot, &self.keymap);
+                // a narrowed inbox says so in its title, because a list that is missing
+                // things without saying why is the worst kind of list
+                let name = self
+                    .inbox_server
+                    .as_ref()
+                    .and_then(|id| self.snapshot.guilds.iter().find(|row| &row.id == id))
+                    .map(|row| row.name.clone());
+                if let Some(id) = self.inbox_server.clone() {
+                    overlay
+                        .items
+                        .retain(|item| item.key.as_deref() == Some(id.as_str()));
+                }
+                overlay.title = Some(match name {
+                    Some(name) => format!("inbox in {name}, tab for everywhere"),
+                    None => "inbox everywhere, tab for one server".to_owned(),
+                });
+                overlay
+            }
             OverlayKind::Settings => Overlay::of(kind, settings_items(self)),
             OverlayKind::Accounts => Overlay::of(kind, account_items(self)),
             OverlayKind::Leader => Overlay::of(kind, leader_items(self)),
@@ -2267,6 +2294,34 @@ impl App {
             }
             _ => overlay_for(kind, &self.snapshot, &self.keymap),
         });
+    }
+
+    /// ask the inbox about everywhere, or about the server the rail is on
+    ///
+    /// the typed filter is kept, since narrowing the list is not a reason to lose what
+    /// was being looked for in it
+    pub fn toggle_inbox_scope(&mut self) {
+        let here = self
+            .selected_guild()
+            .filter(|row| row.id != "dm")
+            .map(|row| row.id.clone());
+        match (&self.inbox_server, here) {
+            (None, Some(id)) => self.inbox_server = Some(id),
+            (Some(_), _) => self.inbox_server = None,
+            (None, None) => {
+                self.notice = Some("the inbox has no server to narrow to: pick one on the rail".to_owned());
+                return;
+            }
+        }
+        let query = self
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.query.clone())
+            .unwrap_or_default();
+        self.open_overlay(OverlayKind::Inbox);
+        if let Some(overlay) = &mut self.overlay {
+            overlay.query = query;
+        }
     }
 
     /// close whatever is on top
@@ -2550,11 +2605,28 @@ pub fn mock_snapshot() -> Snapshot {
         search_results: vec![("m1".into(), "agneya: the homelab box is back up".into())],
         inbox: vec![
             InboxRow {
+                guild: "1".into(),
                 channel: "100".into(),
                 channel_name: "general".into(),
                 author: "agneya".into(),
                 preview: "yeah it is, uptime 14 days".into(),
                 message_id: "m3".into(),
+            },
+            InboxRow {
+                guild: "2".into(),
+                channel: "200".into(),
+                channel_name: "loadout".into(),
+                author: "orry".into(),
+                preview: "the new keyboard arrived".into(),
+                message_id: "m9".into(),
+            },
+            InboxRow {
+                guild: "dm".into(),
+                channel: "300".into(),
+                channel_name: "sleepy".into(),
+                author: "sleepy".into(),
+                preview: "did you see the build".into(),
+                message_id: "m10".into(),
             },
         ],
         pins: vec![
@@ -2944,7 +3016,9 @@ pub(crate) fn overlay_for(
             .iter()
             .map(|row| OverlayItem {
                 label: format!("{} in {}: {}", row.author, row.channel_name, row.preview),
-                key: None,
+                // the key is the server, which is what the scope narrows on. a pick
+                // goes by the description, so nothing else reads it
+                key: Some(row.guild.clone()),
                 description: Some(format!("{}:{}", row.channel, row.message_id)),
             })
             .collect(),

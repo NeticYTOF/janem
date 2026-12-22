@@ -867,6 +867,8 @@ pub enum OverlayKind {
     Switcher,
     /// every active thread in the server, unread first
     Threads,
+    /// the links on one message, to pick one to open
+    Links,
     /// what you can do to one message
     Actions,
     /// emoji to react with
@@ -914,6 +916,7 @@ impl OverlayKind {
             Self::Palette => "commands",
             Self::Switcher => "go to",
             Self::Threads => "threads",
+            Self::Links => "links",
             Self::Actions => "message",
             Self::Reactions => "react",
             Self::Profile => "member",
@@ -2594,6 +2597,20 @@ impl App {
     /// open one of the overlays with the rows that fit the current state
     pub fn open_overlay(&mut self, kind: OverlayKind) {
         self.overlay = Some(match kind {
+            OverlayKind::Links => {
+                // the rows are the links on the message under the cursor, in the order
+                // they appear, because the order is the only clue to which is which
+                let items = self
+                    .selected_message()
+                    .map(|message| {
+                        crate::markdown::links(&message.body)
+                            .into_iter()
+                            .map(|url| OverlayItem { label: url, key: None, description: None })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                Overlay::of(kind, items)
+            }
             OverlayKind::Profile => Overlay::of(kind, profile_items(self)),
             OverlayKind::People => Overlay::of(kind, people_items(self)),
             OverlayKind::Actions => Overlay::of(kind, action_items(self)),
@@ -4109,6 +4126,8 @@ pub(crate) fn overlay_for(
         // the thread list is built where it is opened, because every row carries the
         // thread glyph from the theme and the title names the server being read
         OverlayKind::Threads => Vec::new(),
+        // the link list is built where it is opened, from the message under the cursor
+        OverlayKind::Links => Vec::new(),
         // every key here comes from the keymap, so a remapped key shows the key
         // that actually fires it instead of the one it shipped with
         OverlayKind::Palette => {

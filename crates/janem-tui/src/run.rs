@@ -1069,6 +1069,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                     OverlayKind::Palette => pick_palette(app, picked.as_ref()),
                     OverlayKind::Confirm => pick_confirm(app, picked.as_ref()),
                     OverlayKind::Pins => pick_pin(app, picked.as_ref()),
+                    OverlayKind::Links => pick_link(app, picked.as_ref()),
                     OverlayKind::Inbox => pick_inbox(app, picked.as_ref()),
                     OverlayKind::Profile => pick_profile(app, picked.as_ref()),
                     OverlayKind::Search => pick_search(app, picked.as_ref()),
@@ -2804,7 +2805,15 @@ fn open_selected(app: &mut App) -> Action {
     if let Some(url) = message.attachment_urls.first().cloned() {
         return Action::OpenUrl { url };
     }
-    match crate::markdown::links(&message.body).into_iter().next() {
+    // a message with more than one link is a message with a question in it: the
+    // links are listed and the row under the cursor opens. one link opens
+    // directly, which is what o has always meant
+    let links = crate::markdown::links(&message.body);
+    if links.len() > 1 {
+        app.open_overlay(OverlayKind::Links);
+        return Action::None;
+    }
+    match links.into_iter().next() {
         Some(url) => Action::OpenUrl { url },
         None => {
             app.notice = Some("nothing on that message to open".to_owned());
@@ -3078,6 +3087,17 @@ fn hit_row(author: String, content: &str, id: &str) -> (String, String) {
 /// whether a pins list that just arrived is about the channel being read
 fn pins_are_here(app: &App, channel_id: &str) -> bool {
     app.reading_channel().as_deref() == Some(channel_id)
+}
+
+/// open the link picked out of a message's list
+///
+/// the row carries the url itself, so the pick is the url and there is nothing
+/// to look up afterwards
+fn pick_link(_app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
+    match picked {
+        Some(item) => Action::OpenUrl { url: item.label.clone() },
+        None => Action::None,
+    }
 }
 
 fn pick_pin(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
@@ -5665,6 +5685,48 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn a_message_with_two_links_lists_them_instead_of_opening_the_first() {
+        let mut app = main_app();
+        app.message_index = 0;
+        app.snapshot.messages[0].body =
+            "see https://example.com/one and also https://example.com/two".to_owned();
+        app.snapshot.messages[0].medias.clear();
+        app.snapshot.messages[0].attachment_urls.clear();
+
+        let action = open_selected(&mut app);
+        assert!(matches!(action, Action::None), "nothing opens until one is picked");
+        let (kind, items) = {
+            let overlay = app.overlay.as_ref().expect("the links are listed");
+            (overlay.kind, overlay.items.clone())
+        };
+        assert_eq!(kind, OverlayKind::Links);
+        assert_eq!(items.len(), 2, "both links, in the order they appear");
+        assert_eq!(items[0].label, "https://example.com/one");
+
+        // the row is the url, so picking it is the url that opens
+        let picked = items[1].clone();
+        match pick_link(&mut app, Some(&picked)) {
+            Action::OpenUrl { url } => assert_eq!(url, "https://example.com/two"),
+            _ => panic!("the picked row is the link that opens"),
+        }
+    }
+
+    #[test]
+    fn a_message_with_one_link_still_opens_it_directly() {
+        let mut app = main_app();
+        app.message_index = 0;
+        app.snapshot.messages[0].body = "see https://example.com/one".to_owned();
+        app.snapshot.messages[0].medias.clear();
+        app.snapshot.messages[0].attachment_urls.clear();
+
+        match open_selected(&mut app) {
+            Action::OpenUrl { url } => assert_eq!(url, "https://example.com/one"),
+            _ => panic!("one link opens without a list"),
+        }
+        assert!(app.overlay.is_none(), "no box for a single link");
     }
 
     #[test]

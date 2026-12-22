@@ -1345,6 +1345,7 @@ fn overlay_kind(kind: &str) -> janem_tui::OverlayKind {
         "theme" => janem_tui::OverlayKind::Theme,
         "actions" => janem_tui::OverlayKind::Actions,
         "pins" => janem_tui::OverlayKind::Pins,
+        "links" => janem_tui::OverlayKind::Links,
         "inbox" => janem_tui::OverlayKind::Inbox,
         "search" => janem_tui::OverlayKind::Search,
         "reactions" => janem_tui::OverlayKind::Reactions,

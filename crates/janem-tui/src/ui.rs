@@ -2278,7 +2278,8 @@ fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
         | OverlayKind::Pins
         | OverlayKind::Search
         | OverlayKind::Threads
-        | OverlayKind::Inbox => (
+        | OverlayKind::Inbox
+        | OverlayKind::Links => (
             ((area.width as u32 * 6 / 10).max(40)) as u16,
             content_height.min(max_height),
         ),

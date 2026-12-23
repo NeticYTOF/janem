@@ -2147,7 +2147,7 @@ async fn handle_command(
                                 for message in &known {
                                     let body =
                                         serde_json::to_value(message).unwrap_or(Value::Null);
-                                    let _ = guard.apply("MESSAGE_CREATE", &body);
+                                    let _ = guard.keep_message(&body);
                                 }
                             }
                             let _ = events
@@ -2171,7 +2171,7 @@ async fn handle_command(
                         let mut guard = writer.write().expect("cache lock poisoned");
                         for message in &messages {
                             let body = serde_json::to_value(message).unwrap_or(Value::Null);
-                            let _ = guard.apply("MESSAGE_CREATE", &body);
+                            let _ = guard.keep_message(&body);
                         }
                     }
                     if let Some(store) = &store {
@@ -2203,7 +2203,7 @@ async fn handle_command(
                         let mut guard = writer.write().expect("cache lock poisoned");
                         for message in &messages {
                             let body = serde_json::to_value(message).unwrap_or(Value::Null);
-                            let _ = guard.apply("MESSAGE_CREATE", &body);
+                            let _ = guard.keep_message(&body);
                         }
                     }
                     if let Some(store) = &store {
@@ -2221,6 +2221,8 @@ async fn handle_command(
         Command::AckMessage { channel_id, message_id } => {
             match rest.ack(channel_id, message_id).await {
                 Ok(()) => {
+                    let body = serde_json::json!({ "channel_id": channel_id.to_string(), "message_id": message_id.to_string() });
+                    let _ = cache.writer().write().expect("cache lock poisoned").apply("MESSAGE_ACK", &body);
                     let _ = events
                         .send(ClientEvent::ReadStateUpdated {
                             channel_id,

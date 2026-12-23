@@ -20,20 +20,12 @@ use crate::app::{
 /// was meant for me. it reads the cache only, so it is cheap enough to rebuild on
 /// every event.
 pub fn inbox(cache: &janem_discord::Cache, dms: &[Channel], limit: usize) -> Vec<InboxRow> {
-    let me = cache.me().map(|user| user.id);
     let mut rows: Vec<InboxRow> = Vec::new();
 
     let mut consider = |channel: &Channel, server: Option<&str>| {
-        for message in cache.newest(channel.id).take(50) {
+        for message in cache.waiting_for_me(channel.id).take(50) {
             if rows.len() >= limit {
                 return;
-            }
-            if me == Some(message.author.id) {
-                continue;
-            }
-            let for_me = server.is_none() || me.is_some_and(|id| message.mentions_user(id));
-            if !for_me {
-                continue;
             }
             rows.push(InboxRow {
                 guild: match server {
@@ -795,6 +787,28 @@ mod extras_tests {
         assert_eq!(with_times("<t:soon> and <t:"), "<t:soon> and <t:");
         assert_eq!(ago(120), "in 2 minutes");
         assert_eq!(ago(-3600), "1 hour ago");
+    }
+
+    #[test]
+    fn the_inbox_leaves_out_what_was_read_and_who_was_muted() {
+        let mut cache = janem_discord::Cache::new();
+        let body = serde_json::json!({
+            "user": { "id": "1", "username": "me" }, "guilds": [],
+            "private_channels": [{ "id": "70", "type": 1, "last_message_id": "5" }],
+            "read_state": { "entries": [{ "id": "70", "last_message_id": "5", "mention_count": 0 }] }
+        });
+        cache.apply("READY", &body).unwrap();
+        for id in [4u64, 5, 6] {
+            let said = serde_json::json!({ "id": id.to_string(), "channel_id": "70", "content": format!("word {id}"),
+                "author": { "id": "9", "username": "somebody" }, "timestamp": "2026-12-20T17:00:00+00:00" });
+            cache.apply("MESSAGE_CREATE", &said).unwrap();
+        }
+        let dms = [cache.channel(ChannelId(70)).unwrap().clone()];
+        let said: Vec<String> = inbox(&cache, &dms, 40).into_iter().map(|row| row.preview).collect();
+        assert_eq!(said, ["word 6"], "4 and 5 were read already");
+        let quiet = serde_json::json!({ "guild_id": null, "channel_overrides": [{ "channel_id": "70", "muted": true }] });
+        cache.apply("USER_GUILD_SETTINGS_UPDATE", &quiet).unwrap();
+        assert!(inbox(&cache, &dms, 40).is_empty(), "a muted conversation does not ask to be read");
     }
 
     #[test]

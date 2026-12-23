@@ -396,11 +396,24 @@ impl Cache {
         if quiet(Some(channel.0)) || quiet(row.parent_id.map(|id| id.0)) || quiet(row.guild_id.map(|id| id.0)) {
             return false;
         }
-        let read = self.read_state.get(&channel).and_then(|r| r.last_message_id).map(|id| id.0);
+        row.last_message_id.is_some_and(|last| last.0 > self.read_to(row))
+    }
+
+    /// the last message this account has read in a channel, as an id
+    fn read_to(&self, channel: &Channel) -> u64 {
+        let read = self.read_state.get(&channel.id).and_then(|r| r.last_message_id).map(|id| id.0);
         // a channel that was never opened is new from when the account joined, not from the
         // beginning of the server
-        let read = read.or_else(|| self.joined.get(&row.guild_id?).copied()).unwrap_or(0);
-        row.last_message_id.is_some_and(|last| last.0 > read)
+        read.or_else(|| self.joined.get(&channel.guild_id?).copied()).unwrap_or(0)
+    }
+
+    /// what was said to this account in a channel and has not been read yet, newest first, out
+    /// of the messages held
+    pub fn waiting_for_me(&self, channel: ChannelId) -> impl Iterator<Item = &Message> {
+        let read = self.channels.get(&channel).filter(|_| self.is_unread(channel)).map(|row| self.read_to(row));
+        self.newest(channel)
+            .take_while(move |message| read.is_some_and(|read| message.id.0 > read))
+            .filter(|message| self.calls_me(message))
     }
 
     /// unread and mention counts for one guild
@@ -525,7 +538,10 @@ impl Cache {
             "CHANNEL_RECIPIENT_ADD" | "CHANNEL_RECIPIENT_REMOVE" => {
                 self.apply_recipient(body, name == "CHANNEL_RECIPIENT_ADD")
             }
-            "MESSAGE_CREATE" => self.apply_message_create(body)?,
+            "MESSAGE_CREATE" => {
+                self.count_arrival(body);
+                self.keep_message(body)?
+            }
             "MESSAGE_UPDATE" => self.apply_message_update(body)?,
             "MESSAGE_DELETE" => self.apply_message_delete(body)?,
             "MESSAGE_DELETE_BULK" => self.apply_delete_bulk(body),
@@ -937,7 +953,56 @@ impl Cache {
         }
     }
 
-    fn apply_message_create(&mut self, body: &Value) -> Result<(), Error> {
+    /// whether a message is one this account is told about by name: a dm, a mention of it,
+    /// of everyone or of a role it has. its own words and a blocked person's never are
+    fn calls_me(&self, message: &Message) -> bool {
+        let Some(me) = self.me.as_ref().map(|me| me.id) else { return false };
+        if message.author.id == me || self.is_blocked(message.author.id) {
+            return false;
+        }
+        if message.mention_everyone == Some(true) || message.mentions_user(me) {
+            return true;
+        }
+        match self.channels.get(&message.channel_id).map(|channel| channel.guild_id) {
+            Some(Some(guild)) => self
+                .own(guild)
+                .is_some_and(|own| own.roles.iter().any(|role| message.mention_roles.contains(role))),
+            // a conversation outside a server is always about whoever is in it
+            Some(None) => true,
+            None => false,
+        }
+    }
+
+    /// what somebody just said does to how far a channel has been read. discord sends the
+    /// count of mentions once, at the start, and leaves keeping it up to the client. only a
+    /// message that is new moves it: a page of history goes through `keep_message` alone
+    fn count_arrival(&mut self, body: &Value) {
+        let Ok(message) = Message::deserialize(body) else { return };
+        let newest = self.channels.get(&message.channel_id).and_then(|channel| channel.last_message_id);
+        let read = self.read_state.get(&message.channel_id).and_then(|state| state.last_message_id);
+        if newest.max(read).is_some_and(|known| message.id <= known) {
+            return;
+        }
+        let mine = self.me.as_ref().is_some_and(|me| me.id == message.author.id);
+        if !mine && !self.calls_me(&message) {
+            return;
+        }
+        let state = self.read_state.entry(message.channel_id).or_insert(ReadState {
+            id: message.channel_id,
+            last_message_id: None,
+            mention_count: 0,
+        });
+        if mine {
+            // answering somewhere, here or on a phone, is having read what is above it
+            state.last_message_id = Some(message.id);
+            state.mention_count = 0;
+        } else {
+            state.mention_count = state.mention_count.saturating_add(1);
+        }
+    }
+
+    /// put a message where it belongs among the ones held, new or out of the history
+    pub(crate) fn keep_message(&mut self, body: &Value) -> Result<(), Error> {
         let message = Message::deserialize(body)
             .map_err(|e| Error::Protocol(format!("message: {e}")))?;
         self.remember_user(&message.author);
@@ -1315,10 +1380,24 @@ impl Cache {
             last_message_id: None,
             mention_count: 0,
         });
+        // marking a channel unread from another client goes back on purpose and says so. any
+        // other marker behind this one is an old answer that took its time
+        let back = body.get("manual").and_then(Value::as_bool) == Some(true);
+        if !back && message_id.is_some() && message_id < entry.last_message_id {
+            return Ok(());
+        }
         if message_id.is_some() {
             entry.last_message_id = message_id;
         }
-        entry.mention_count = 0;
+        // what was said while the answer was on its way has not been read by it
+        let since = message_id.map_or(0, |read| {
+            let held = self.messages.get(&channel_id).into_iter().flatten();
+            held.filter(|message| message.id > read && self.calls_me(message)).count() as u32
+        });
+        let said = body.get("mention_count").and_then(Value::as_u64).map(|count| count as u32);
+        if let Some(state) = self.read_state.get_mut(&channel_id) {
+            state.mention_count = said.unwrap_or(since);
+        }
         Ok(())
     }
 
@@ -2062,6 +2141,52 @@ mod tests {
             .apply("MESSAGE_DELETE", &json!({ "id": "11", "channel_id": "200" }))
             .unwrap();
         assert!(cache.messages(ChannelId(200), 10).is_empty());
+    }
+
+    #[test]
+    fn a_mention_is_counted_as_it_arrives_and_once() {
+        let mut cache = ready(json!([server("10", json!([{ "id": "12", "type": 0 }]), json!([]))]));
+        let count = |cache: &Cache| cache.read_state(ChannelId(12)).map_or(0, |state| state.mention_count);
+        let say = |cache: &mut Cache, id: u64, more: Value| {
+            let mut body = message_json(id, 12, "hey");
+            body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            cache.apply("MESSAGE_CREATE", &body).unwrap();
+        };
+        say(&mut cache, 100, json!({}));
+        assert_eq!(count(&cache), 0, "nobody was named");
+        let named = json!({ "mentions": [{ "id": "1", "username": "me" }] });
+        say(&mut cache, 101, named.clone());
+        say(&mut cache, 101, named.clone());
+        assert_eq!(count(&cache), 1, "the same message twice is one mention");
+        say(&mut cache, 102, json!({ "mention_roles": ["31"] }));
+        say(&mut cache, 103, json!({ "mention_roles": ["32"] }));
+        say(&mut cache, 104, json!({ "mention_everyone": true }));
+        assert_eq!(count(&cache), 3, "a role this account has, not one it lacks, and everyone");
+        assert_eq!(cache.guild_summary(GuildId(10)).mentions, 3, "and the server's row says so");
+        let waiting: Vec<u64> = cache.waiting_for_me(ChannelId(12)).map(|message| message.id.0).collect();
+        assert_eq!(waiting, [104, 102, 101]);
+
+        // the history has these in it as well, and reading it is not being told again
+        let mut old = message_json(90, 12, "before");
+        old.as_object_mut().unwrap().extend(named.as_object().unwrap().clone());
+        cache.keep_message(&old).unwrap();
+        assert_eq!(count(&cache), 3);
+
+        // an answer to an older ack leaves what was said after it
+        cache.apply("MESSAGE_ACK", &json!({ "channel_id": "12", "message_id": "103" })).unwrap();
+        assert_eq!(count(&cache), 1);
+        assert_eq!(cache.waiting_for_me(ChannelId(12)).count(), 1, "what was read is not waiting");
+        // and one that is behind that changes nothing, unless it was asked for
+        cache.apply("MESSAGE_ACK", &json!({ "channel_id": "12", "message_id": "100" })).unwrap();
+        assert_eq!(cache.read_state(ChannelId(12)).unwrap().last_message_id, Some(MessageId(103)));
+        let back = json!({ "channel_id": "12", "message_id": "100", "manual": true, "mention_count": 3 });
+        cache.apply("MESSAGE_ACK", &back).unwrap();
+        assert_eq!(count(&cache), 3);
+
+        // saying something is having read the rest
+        say(&mut cache, 105, json!({ "author": { "id": "1", "username": "me" } }));
+        assert_eq!(count(&cache), 0);
+        assert!(!cache.is_unread(ChannelId(12)));
     }
 
     #[test]

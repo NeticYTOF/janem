@@ -505,7 +505,7 @@ fn run_tui(
                     .map(janem_discord::ChannelId);
                 match channel {
                     Some(channel_id) => {
-                        let nonce = format!("local-{}", app.snapshot.messages.len());
+                        let nonce = nonce();
                         let reply_to = app
                             .reply_to
                             .take()
@@ -514,8 +514,7 @@ fn run_tui(
                         // the words are remembered against the nonce until discord
                         // answers, so a refusal can put them back in the box
                         let sent = nonce.clone();
-                        app.sending_text =
-                            Some((sent.clone(), channel_id.0.to_string(), text.clone()));
+                        app.sending_text.push((sent.clone(), channel_id.0.to_string(), text.clone()));
                         let command = Command::SendMessage {
                             nonce,
                             channel_id,
@@ -575,7 +574,7 @@ fn run_tui(
                 // the words and the message they change are remembered against the
                 // nonce, so a refusal puts both back in the box
                 let sent = nonce();
-                app.sending_edit = Some((
+                app.sending_edit.push((
                     sent.clone(),
                     channel.clone(),
                     message.clone(),
@@ -872,10 +871,11 @@ fn run_tui(
                 // the files are remembered against the nonce until discord answers, so
                 // a refusal can put them back where they were
                 let sent = nonce();
-                app.sending_files = Some((
+                app.sending_files.push((
                     sent.clone(),
                     channel_id.0.to_string(),
                     paths.clone(),
+                    content.clone(),
                 ));
                 let command = Command::SendAttachment {
                     nonce: sent.clone(),

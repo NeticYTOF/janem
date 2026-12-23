@@ -6481,18 +6481,19 @@ mod tests {
             "C:\\shots\\one.png".to_owned(),
             "C:\\shots\\two.png".to_owned(),
         ];
-        app.sending_files = Some(("nonce-1".to_owned(), channel.clone(), files.clone()));
+        app.sending_files = vec![("nonce-1".to_owned(), channel.clone(), files.clone(), "look".to_owned())];
 
         // a refusal for another command leaves them alone
         assert_eq!(app.files_refused("nonce-2"), crate::app::Refusal::NotMine);
         assert!(app.pending_files.is_empty());
-        assert!(app.sending_files.is_some(), "the send is still out");
+        assert!(!app.sending_files.is_empty(), "the send is still out");
 
         // the send's own refusal brings the files back, and the box with them, so the
         // enter the sentence promises is the next key
         assert_eq!(app.files_refused("nonce-1"), crate::app::Refusal::Back);
         assert_eq!(app.pending_files, files);
-        assert!(app.sending_files.is_none(), "the send is answered");
+        assert_eq!(app.composer, "look", "and what was written with them");
+        assert!(app.sending_files.is_empty(), "the send is answered");
         assert!(app.editing, "the box takes the cursor");
 
         // and the banner says they are waiting again
@@ -6502,14 +6503,14 @@ mod tests {
         // a refusal that arrives after the channel changed drops them rather than
         // putting them under a box they were never sent from
         app.pending_files.clear();
-        app.sending_files = Some(("nonce-3".to_owned(), "somewhere else".to_owned(), files.clone()));
+        app.sending_files = vec![("nonce-3".to_owned(), "somewhere else".to_owned(), files.clone(), "look".to_owned())];
         assert_eq!(app.files_refused("nonce-3"), crate::app::Refusal::Gone);
         assert!(app.pending_files.is_empty(), "{:?}", app.pending_files);
 
         // an answer that landed takes the files out of the waiting state for good
-        app.sending_files = Some(("nonce-4".to_owned(), channel, files));
+        app.sending_files = vec![("nonce-4".to_owned(), channel, files, "look".to_owned())];
         app.files_accepted("nonce-4");
-        assert!(app.sending_files.is_none());
+        assert!(app.sending_files.is_empty());
         assert!(app.pending_files.is_empty(), "a send that landed is not put back");
     }
 
@@ -6549,12 +6550,11 @@ mod tests {
     fn a_refused_edit_puts_the_words_and_the_message_back() {
         let mut app = main_app();
         let channel = app.selected_channel().expect("a channel").id.clone();
-        app.sending_edit = Some((
+        app.sending_edit = vec![(
             "edit-1".to_owned(),
             channel.clone(),
             "m2".to_owned(),
-            "fixed the typo".to_owned(),
-        ));
+            "fixed the typo".to_owned(),)];
 
         // a refusal for another command leaves the box alone
         assert_eq!(app.edit_refused("edit-2"), crate::app::Refusal::NotMine);
@@ -6570,50 +6570,69 @@ mod tests {
         // a box with something else in it keeps the words as a draft instead
         app.composer = "something newer".to_owned();
         app.edit_target = None;
-        app.sending_edit = Some((
+        app.sending_edit = vec![(
             "edit-3".to_owned(),
             channel.clone(),
             "m2".to_owned(),
-            "the lost edit".to_owned(),
-        ));
+            "the lost edit".to_owned(),)];
         assert_eq!(app.edit_refused("edit-3"), crate::app::Refusal::Gone);
         assert_eq!(app.composer, "something newer", "the newer words stay");
         assert_eq!(app.drafts.get(&channel).map(String::as_str), Some("the lost edit"));
 
         // and an edit that landed leaves nothing waiting
-        app.sending_edit = Some((
+        app.sending_edit = vec![(
             "edit-4".to_owned(),
             channel,
             "m2".to_owned(),
-            "saved".to_owned(),
-        ));
+            "saved".to_owned(),)];
         app.edit_accepted("edit-4");
-        assert!(app.sending_edit.is_none());
+        assert!(app.sending_edit.is_empty());
+    }
+
+    #[test]
+    fn two_messages_on_their_way_are_both_kept_until_they_land() {
+        let mut app = main_app();
+        app.thread_open = Some(("77".to_owned(), "a thread".to_owned()));
+        app.loaded_channel = Some("77".to_owned());
+        for (sent, words) in [("a", "first"), ("b", "second"), ("c", "third")] {
+            app.sending_text.push((sent.to_owned(), "77".to_owned(), words.to_owned()));
+        }
+        app.text_accepted("c");
+        // refused in the thread they were written in, so that is where they come back
+        assert_eq!(app.text_refused("a"), crate::app::Refusal::Back);
+        assert_eq!(app.composer, "first");
+        // the box is taken now, so this one waits, and leaving does not lose it
+        assert_eq!(app.text_refused("b"), crate::app::Refusal::Gone);
+        app.stash_draft();
+        assert_eq!(app.drafts["77"], "second\nfirst");
+        app.restore_draft();
+        assert_eq!(app.composer, "second\nfirst");
+        assert!(app.sending_text.is_empty());
     }
 
     #[test]
     fn a_refused_message_puts_the_words_back() {
         let mut app = main_app();
         let channel = app.selected_channel().expect("a channel").id.clone();
-        app.sending_text = Some(("local-1".to_owned(), channel.clone(), "hello there".to_owned()));
+        app.sending_text = vec![("local-1".to_owned(), channel.clone(), "hello there".to_owned())];
 
         // a refusal for another command leaves the box alone
         assert_eq!(app.text_refused("local-2"), crate::app::Refusal::NotMine);
         assert!(app.composer.is_empty());
-        assert!(app.sending_text.is_some(), "the send is still out");
+        assert!(!app.sending_text.is_empty(), "the send is still out");
 
         // its own refusal puts the words back, and the box with them, so the next enter
         // is the retry
         assert_eq!(app.text_refused("local-1"), crate::app::Refusal::Back);
         assert_eq!(app.composer, "hello there");
         assert!(app.editing, "the box takes the cursor");
-        assert!(app.sending_text.is_none());
+        assert!(app.sending_text.is_empty());
 
         // words typed since are not pushed aside: the refused message is kept as that
         // channel's draft instead
         app.composer.clear();
         app.editing = false;
-        app.sending_text = Some(("local-3".to_owned(), channel.clone(), "the lost words".to_owned()));
+        app.sending_text = vec![("local-3".to_owned(), channel.clone(), "the lost words".to_owned())];
         app.composer = "something newer".to_owned();
         assert_eq!(app.text_refused("local-3"), crate::app::Refusal::Gone);
         assert_eq!(app.composer, "something newer", "the newer words stay");
@@ -6622,15 +6641,15 @@ mod tests {
         // and a refusal that arrives after the channel changed is kept there too
         app.drafts.clear();
         app.composer.clear();
-        app.sending_text = Some(("local-4".to_owned(), "somewhere else".to_owned(), "elsewhere".to_owned()));
+        app.sending_text = vec![("local-4".to_owned(), "somewhere else".to_owned(), "elsewhere".to_owned())];
         assert_eq!(app.text_refused("local-4"), crate::app::Refusal::Gone);
         assert!(app.composer.is_empty());
         assert_eq!(app.drafts.get("somewhere else").map(String::as_str), Some("elsewhere"));
 
         // an answer that landed leaves nothing waiting
-        app.sending_text = Some(("local-5".to_owned(), channel, "sent".to_owned()));
+        app.sending_text = vec![("local-5".to_owned(), channel, "sent".to_owned())];
         app.text_accepted("local-5");
-        assert!(app.sending_text.is_none());
+        assert!(app.sending_text.is_empty());
         assert!(app.composer.is_empty(), "a send that landed is not put back");
     }
 

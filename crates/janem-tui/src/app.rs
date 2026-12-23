@@ -2090,13 +2090,13 @@ pub struct App {
     /// the files a send is carrying, with the nonce it went out under and the channel
     /// it was sent to, so a refusal puts them back under the box instead of making them
     /// be picked again, and never into a different channel's box
-    pub sending_files: Option<(String, String, Vec<String>)>,
+    pub sending_files: Vec<(String, String, Vec<String>, String)>,
     /// the words a send is carrying, with its nonce and channel, for the same reason:
     /// a refusal that eats what was typed is worse than the refusal
-    pub sending_text: Option<(String, String, String)>,
+    pub sending_text: Vec<(String, String, String)>,
     /// an edit a send is carrying: its nonce, the channel, the message it changes and
     /// the words, so a refusal puts the words and the message back in the box
-    pub sending_edit: Option<(String, String, String, String)>,
+    pub sending_edit: Vec<(String, String, String, String)>,
     /// which messages were on screen in the last frame, in reading order, so their
     /// pictures can be asked for without waiting for the cursor to reach them
     pub visible_messages: std::cell::RefCell<Vec<usize>>,
@@ -2292,9 +2292,9 @@ impl App {
     threads_channel: None,
     pending_files: Vec::new(),
     chord: None,
-    sending_files: None,
-    sending_text: None,
-    sending_edit: None,
+    sending_files: Vec::new(),
+    sending_text: Vec::new(),
+    sending_edit: Vec::new(),
     files_at: std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")),
     visible_messages: std::cell::RefCell::new(Vec::new()),
     message_rows: std::cell::RefCell::new(Vec::new()),
@@ -3274,19 +3274,24 @@ impl App {
     /// arrives after the cursor has moved on drops the files rather than putting them
     /// under a box they were never sent from
     pub fn files_refused(&mut self, nonce: &str) -> Refusal {
-        let (channel, files) = match &self.sending_files {
-            Some((sent, channel, files)) if sent == nonce => (channel.clone(), files.clone()),
-            _ => return Refusal::NotMine,
+        let Some(at) = self.sending_files.iter().position(|(sent, ..)| sent == nonce) else {
+            return Refusal::NotMine;
         };
-        self.sending_files = None;
-        let here = self
-            .selected_channel()
-            .map(|row| row.id == channel)
-            .unwrap_or(false);
+        let (_, channel, files, said) = self.sending_files.remove(at);
+        let here = self.composer_channel().as_ref() == Some(&channel);
+        // what was written with them comes back the same way as words sent on their own
+        if here && self.composer.trim().is_empty() {
+            self.composer = said;
+            self.composer_at = None;
+        } else {
+            self.keep_words(channel, said);
+        }
         if !here {
             return Refusal::Gone;
         }
-        self.pending_files = files;
+        // more may have been picked since
+        let picked = std::mem::replace(&mut self.pending_files, files);
+        self.pending_files.extend(picked);
         // the box takes the cursor as well, so the next key can be the enter that the
         // sentence promises
         self.focus = Pane::Messages;
@@ -3300,15 +3305,11 @@ impl App {
     /// empty box. otherwise they are kept as that channel's draft, because pushing them
     /// in front of what is being typed now would lose the newer words instead
     pub fn text_refused(&mut self, nonce: &str) -> Refusal {
-        let (channel, text) = match &self.sending_text {
-            Some((sent, channel, text)) if sent == nonce => (channel.clone(), text.clone()),
-            _ => return Refusal::NotMine,
+        let Some(at) = self.sending_text.iter().position(|(sent, ..)| sent == nonce) else {
+            return Refusal::NotMine;
         };
-        self.sending_text = None;
-        let here = self
-            .selected_channel()
-            .map(|row| row.id == channel)
-            .unwrap_or(false);
+        let (_, channel, text) = self.sending_text.remove(at);
+        let here = self.composer_channel().as_ref() == Some(&channel);
         if here && self.composer.trim().is_empty() {
             self.composer = text;
             self.composer_at = None;
@@ -3316,14 +3317,7 @@ impl App {
             self.editing = true;
             return Refusal::Back;
         }
-        let draft_free = self
-            .drafts
-            .get(&channel)
-            .map(|draft| draft.trim().is_empty())
-            .unwrap_or(true);
-        if draft_free {
-            self.drafts.insert(channel, text);
-        }
+        self.keep_words(channel, text);
         Refusal::Gone
     }
 
@@ -3333,17 +3327,11 @@ impl App {
     /// box is free, the rule a refused message follows: anything else keeps the words as
     /// a draft rather than pushing them in front of something newer
     pub fn edit_refused(&mut self, nonce: &str) -> Refusal {
-        let (channel, message, body) = match &self.sending_edit {
-            Some((sent, channel, message, body)) if sent == nonce => {
-                (channel.clone(), message.clone(), body.clone())
-            }
-            _ => return Refusal::NotMine,
+        let Some(at) = self.sending_edit.iter().position(|(sent, ..)| sent == nonce) else {
+            return Refusal::NotMine;
         };
-        self.sending_edit = None;
-        let here = self
-            .selected_channel()
-            .map(|row| row.id == channel)
-            .unwrap_or(false);
+        let (_, channel, message, body) = self.sending_edit.remove(at);
+        let here = self.composer_channel().as_ref() == Some(&channel);
         if here && self.composer.trim().is_empty() && self.edit_target.is_none() {
             self.composer = body;
             self.composer_at = None;
@@ -3352,50 +3340,24 @@ impl App {
             self.editing = true;
             return Refusal::Back;
         }
-        let draft_free = self
-            .drafts
-            .get(&channel)
-            .map(|draft| draft.trim().is_empty())
-            .unwrap_or(true);
-        if draft_free {
-            self.drafts.insert(channel, body);
-        }
+        self.keep_words(channel, body);
         Refusal::Gone
     }
 
     /// the edit landed, so it is not waiting to be tried again
     pub fn edit_accepted(&mut self, nonce: &str) {
-        if self
-            .sending_edit
-            .as_ref()
-            .map(|(sent, _, _, _)| sent == nonce)
-            .unwrap_or(false)
-        {
-            self.sending_edit = None;
-        }
+        self.sending_edit.retain(|(sent, ..)| sent != nonce);
     }
 
     /// the send landed, so its words are not waiting to be tried again
     pub fn text_accepted(&mut self, nonce: &str) {
-        if self
-            .sending_text
-            .as_ref()
-            .map(|(sent, _, _)| sent == nonce)
-            .unwrap_or(false)
-        {
-            self.sending_text = None;
-        }
+        self.sending_text.retain(|(sent, ..)| sent != nonce);
     }
 
     /// the send landed, so its files are no longer waiting to be tried again
     pub fn files_accepted(&mut self, nonce: &str) {
-        if self
-            .sending_files
-            .as_ref()
-            .map(|(sent, _, _)| sent == nonce)
-            .unwrap_or(false)
-        {
-            for path in self.sending_files.take().into_iter().flat_map(|(_, _, files)| files) {
+        if let Some(at) = self.sending_files.iter().position(|(sent, ..)| sent == nonce) {
+            for path in self.sending_files.remove(at).2 {
                 crate::outside::drop_pasted(&path);
             }
         }
@@ -3442,6 +3404,19 @@ impl App {
         std::mem::take(&mut self.composer)
     }
 
+    /// keep words that could not be sent and have nowhere to go yet, after any that are kept
+    /// for the same channel already
+    fn keep_words(&mut self, channel: String, words: String) {
+        if words.trim().is_empty() {
+            return;
+        }
+        let kept = self.drafts.entry(channel).or_default();
+        if !kept.trim().is_empty() {
+            kept.push('\n');
+        }
+        kept.push_str(&words);
+    }
+
     /// put the box's text away under the channel it was being written for
     ///
     /// an edit or a forum post is not a draft: those belong to the message or the
@@ -3471,11 +3446,9 @@ impl App {
             self.composer_at = None;
             return;
         }
-        if self.composer.trim().is_empty() {
-            self.drafts.remove(&channel);
-        } else {
-            self.drafts.insert(channel, self.composer.clone());
-        }
+        // opening a channel takes its draft out, so one that is there by now is words that
+        // came back while something else was being written, and they stay
+        self.keep_words(channel, self.composer.clone());
         self.composer.clear();
         self.composer_at = None;
     }

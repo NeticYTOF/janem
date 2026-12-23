@@ -1180,6 +1180,14 @@ async fn run_loop(
                         if dm_list_changed(&name, &body) {
                             refresh_direct_messages(Arc::clone(&rest), events.clone());
                         }
+                        // the account's own status was changed somewhere else. the
+                        // socket keeps announcing what it was last told, so the new
+                        // one goes out from here, with whatever is being played kept
+                        if let Some(status) = own_status_changed(&name, &body) {
+                            presence = gateway::presence_update(status, None);
+                            let _ = outbound
+                                .send(crate::playing::with(presence.clone(), playing.as_ref()));
+                        }
                         // a server's slash commands changed. what is held here is
                         // what a typed /name is turned into, so it is asked for again
                         // rather than left saying what was true before the change
@@ -1528,6 +1536,16 @@ fn dm_list_changed(name: &str, body: &Value) -> bool {
         }
         _ => false,
     }
+}
+
+/// the status the account says it now has, when a settings change names one. a
+/// status picked on another client is a settings change here, and the socket has to
+/// be told again or it keeps announcing the old one
+fn own_status_changed<'a>(name: &str, body: &'a Value) -> Option<&'a str> {
+    if name != "USER_SETTINGS_UPDATE" {
+        return None;
+    }
+    body.get("status").and_then(Value::as_str)
 }
 
 /// the server whose slash commands changed, when a dispatch says one did. the list
@@ -2390,6 +2408,24 @@ mod tests {
             }
             other => panic!("wrong event: {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_status_changed_elsewhere_is_the_one_announced_next() {
+        assert_eq!(
+            own_status_changed("USER_SETTINGS_UPDATE", &json!({ "status": "invisible" })),
+            Some("invisible")
+        );
+        // a settings change that says nothing about the status leaves it alone
+        assert_eq!(
+            own_status_changed("USER_SETTINGS_UPDATE", &json!({ "theme": "dark" })),
+            None
+        );
+        // and another dispatch carrying a status is not the account's own
+        assert_eq!(
+            own_status_changed("PRESENCE_UPDATE", &json!({ "status": "idle" })),
+            None
+        );
     }
 
     #[test]

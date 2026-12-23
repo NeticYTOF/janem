@@ -1,17 +1,16 @@
 # Concord's actions against janem's keys
 
 Made from `src/tui/keybindings/actions.rs` in the reference (v2.8.0, 79cc3c4) and
-`crates/janem-tui/src/keymap.rs` at 12a79bf. Concord names an action for every area of its
-screen; janem keeps one flat table of 50 bindings. This says, for each of Concord's action
+`crates/janem-tui/src/keymap.rs` as of UI pass 3. Concord names an action for every area of its
+screen; janem keeps one flat table of 70 bindings. This says, for each of Concord's action
 names, whether janem does that thing and how. `gap` means janem has nothing for it, not
 that the name is spelled differently.
 
 ## Gaps, alphabetical
 
-Worth doing first, because they are the ones a person reaches for: CopyUrl, DownloadSelected,
-PlaySelected and the zoom keys in the attachment viewer; OpenInEditor and PasteClipboard in
-the composer; HalfPageDown and HalfPageUp in the message view; TogglePinned in the emoji
-picker.
+The ones a person reaches for are done: the viewer's link, save, play and zoom keys, the
+editor and the clipboard in the composer, half a page in the message view, and pinning in
+the emoji picker. What is left is below.
 
 - Activate
 - ActivateShortcut
@@ -19,18 +18,10 @@ picker.
 - AdjustVolume
 - ClearInput
 - CommitFilter
-- CopyUrl
-- DownloadSelected
 - EditText
-- HalfPageDown
-- HalfPageUp
 - JumpTop
 - Navigate
 - OpenFocusedPaneFilter
-- OpenInEditor
-- Page
-- PasteClipboard
-- PlaySelected
 - RemoveLastAttachment
 - Save
 - Scroll
@@ -41,14 +32,10 @@ picker.
 - StartFilter
 - StartOrCommitEdit
 - ToggleEmojiPin
-- TogglePinned
 - ToggleReplyPing
 - ToggleSelected
 - ToggleShortcut
-- ToggleZoom
 - Translate
-- ZoomIn
-- ZoomOut
 
 ## Everything, by area
 
@@ -107,8 +94,8 @@ picker.
 | OpenFocusedPaneFilter | gap |  |
 | ResizePaneLeft | binding | pane_wider / pane_narrower |
 | ResizePaneRight | binding | pane_wider / pane_narrower |
-| HalfPageDown | gap |  |
-| HalfPageUp | gap |  |
+| HalfPageDown | binding | half_page_down |
+| HalfPageUp | binding | half_page_up |
 | JumpTop | gap |  |
 | JumpBottom | binding | newest |
 | ScrollViewportDown | gap |  |
@@ -158,7 +145,7 @@ picker.
 | Concord action | how janem does it | note |
 | --- | --- | --- |
 | Select | binding | down / up, per pane |
-| Page | gap |  |
+| Page | binding | half_page_down / half_page_up |
 | Close | binding | dismiss |
 | ActivateSelected | binding | open_selected |
 | NextField | inside the input | tab |
@@ -183,12 +170,12 @@ picker.
 | Previous | binding | up |
 | Next | binding | down |
 | OpenSelected | binding | open_selected |
-| CopyUrl | gap |  |
-| PlaySelected | gap |  |
-| DownloadSelected | gap |  |
-| ToggleZoom | gap |  |
-| ZoomIn | gap |  |
-| ZoomOut | gap |  |
+| CopyUrl | binding | viewer_copy_url |
+| PlaySelected | binding | viewer_play |
+| DownloadSelected | binding | viewer_save |
+| ToggleZoom | binding | zoom_toggle |
+| ZoomIn | binding | zoom_in |
+| ZoomOut | binding | zoom_out |
 
 ### ProfilePopupAction
 
@@ -200,7 +187,7 @@ picker.
 | PreviousField | inside the input | shift-tab |
 | SwitchTab | binding | pane_next |
 | StartOrCommitEdit | gap |  |
-| PasteClipboard | gap |  |
+| PasteClipboard | binding | paste_clipboard, in the status prompt |
 | Save | gap |  |
 | SignOut | binding | settings |
 | EditText | gap |  |
@@ -232,7 +219,7 @@ picker.
 | InsertFilterChar | inside the input | typed |
 | ActivateSelected | binding | open_selected |
 | ActivateShortcut | gap |  |
-| TogglePinned | gap |  |
+| TogglePinned | binding | pin_emoji |
 
 ### PollVotePickerAction
 
@@ -283,9 +270,9 @@ picker.
 | Concord action | how janem does it | note |
 | --- | --- | --- |
 | OpenGifPicker | binding | gifs |
-| OpenInEditor | gap |  |
+| OpenInEditor | binding | open_in_editor |
 | OpenFilePicker | binding | attach |
-| PasteClipboard | gap |  |
+| PasteClipboard | binding | paste_clipboard |
 | InsertNewline | binding | newline |
 | Submit | binding | send |
 | Close | binding | dismiss |
@@ -361,5 +348,5 @@ picker.
 ## Counts
 
 - Concord action names: 161
-- janem bindings: 50
-- gaps: 36
+- janem bindings: 70
+- gaps: 24

@@ -17,6 +17,7 @@ pub mod markdown;
 pub mod media;
 pub mod motion;
 pub mod notify;
+pub mod outside;
 pub mod paint;
 pub mod run;
 pub mod syntax;

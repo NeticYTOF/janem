@@ -161,18 +161,29 @@ pub struct Row<'a> {
     pub fill: Option<Color>,
     /// a line of air, a heading or anything else the cursor never lands on
     pub inert: bool,
+    /// a heading the cursor can land on. it lights up without being filled, so it is never
+    /// taken for the thing that is selected
+    pub heading: bool,
 }
 
 /// where a list is scrolled to
 ///
-/// the row under the cursor sits in the middle of the pane until the list runs out in
-/// either direction, so there is always something to see on both sides of it
-pub fn window(selected: usize, total: usize, rows: usize) -> usize {
+/// it stays where it `was` until the cursor comes within two rows of its edge, and then
+/// moves by as much as it takes to keep those two in sight. so a key press moves the
+/// cursor or the list and never both, and there is always something to see past the
+/// cursor. a list seen for the first time has the cursor in the middle of it
+pub fn window(was: Option<usize>, selected: usize, total: usize, rows: usize) -> usize {
     if total <= rows {
-        0
-    } else {
-        selected.saturating_sub(rows / 2).min(total - rows)
+        return 0;
     }
+    let most = total - rows;
+    let Some(was) = was else {
+        return selected.saturating_sub(rows / 2).min(most);
+    };
+    let margin = 2.min(rows.saturating_sub(1) / 2);
+    let lowest = (selected + margin + 1).saturating_sub(rows);
+    let highest = selected.saturating_sub(margin);
+    was.clamp(lowest.min(highest), highest).min(most)
 }
 
 /// the tone of a row that is open or picked while the keys are somewhere else: a step
@@ -222,7 +233,9 @@ pub fn list(
     if height == 0 || area.width < 3 {
         return 0;
     }
-    let offset = window(selected.unwrap_or(0), rows.len(), height);
+    let was = app.list_offsets.borrow().get(name).copied();
+    let offset = window(was, selected.unwrap_or(0), rows.len(), height);
+    app.list_offsets.borrow_mut().insert(name.to_owned(), offset);
     let lit = raised(theme, plane);
     for (index, row) in rows.iter().enumerate().skip(offset).take(height) {
         let line = Rect { y: area.y + (index - offset) as u16, height: 1, ..area };
@@ -248,12 +261,28 @@ pub fn list(
         let limit = if right > 0 { edge.saturating_sub(right + 1) } else { edge };
         write(buf, area.x + 2, line.y, limit, &row.left);
         write(buf, edge.saturating_sub(right), line.y, edge, &row.right);
-        if here && focused {
+        if here && focused && row.heading {
+            let accent = theme.color(Token::Accent);
+            buf.set_style(line, Style::default().fg(accent));
+            mark(buf, theme, line);
+        } else if row.quiet && !(here && focused) {
+            // what is open keeps an edge of saffron when the keys are elsewhere, which a
+            // step of tone on its own is too quiet to say
+            mark(buf, theme, line);
+        }
+        if here && focused && !row.heading {
             ink(buf, theme, line, ground, row.fill.unwrap_or(theme.color(Token::Accent)));
         }
     }
     thumb(buf, theme, area, offset, rows.len(), plane);
     offset
+}
+
+/// the edge of a row that is open, or a heading the keys are on
+fn mark(buf: &mut Buffer, theme: &Theme, line: Rect) {
+    buf[(line.x, line.y)]
+        .set_symbol(theme.icons.selection.trim_end())
+        .set_fg(theme.color(Token::Accent));
 }
 
 /// how far down a long list the window is, on the edge of the list
@@ -322,12 +351,34 @@ mod tests {
     }
 
     #[test]
+    fn a_list_stays_still_until_the_cursor_nears_its_edge() {
+        // forty rows in ten, seen from the top
+        let mut at = 0;
+        for selected in 0..8 {
+            at = window(Some(at), selected, 40, 10);
+            assert_eq!(at, 0, "the list moved under a cursor on row {selected}");
+        }
+        at = window(Some(at), 8, 40, 10);
+        assert_eq!(at, 1);
+        // and turning round moves the cursor back up through it, not the list
+        for selected in (3..8).rev() {
+            assert_eq!(window(Some(at), selected, 40, 10), 1);
+        }
+        assert_eq!(window(Some(at), 2, 40, 10), 0);
+    }
+
+    #[test]
     fn a_window_keeps_the_cursor_in_it() {
         for total in [3usize, 10, 40] {
             for rows in [1usize, 5, 12] {
                 for selected in 0..total {
-                    let from = window(selected, total, rows);
-                    assert!(selected >= from && selected < from + rows, "{selected} {total} {rows}");
+                    for was in [None, Some(0), Some(selected), Some(total)] {
+                        let from = window(was, selected, total, rows);
+                        assert!(
+                            selected >= from && selected < from + rows,
+                            "{was:?} {selected} {total} {rows}"
+                        );
+                    }
                 }
             }
         }

@@ -57,6 +57,9 @@ Four colours have one job each, and that is the whole idea:
   colour of their name.
 - saffron is you. the row the keys are on is filled with it, and no other row is, so
   there is never a question of where a key will land. mentions of you are written in it.
+- one channel is open and one row has the keys. when the keys are elsewhere the open row
+  keeps a saffron edge and a lighter ground. a category heading is never either: it has no
+  fill, and when it is folded and the keys are on it only its words light up.
 - paper is where letters go. the composer turns to paper while it is being typed in and a
   popup's filter is always paper, and nothing else on the screen is light, so whether `j`
   is a letter or a key can be seen rather than remembered.
@@ -64,8 +67,11 @@ Four colours have one job each, and that is the whole idea:
 The conversation is set like a script. The plate hangs against the start of the words,
 every line starts in the same column, and the clock keeps the right. The gutter is 16
 cells in a pane of 88, 13 from 66 and 10 from 48; under that the plate sits on a line of
-its own above the words. When the top of the window cuts a message, the plate stays on
-the first row that shows. The composer is the next line of the script, with your plate
+its own above the words. The window
+opens on the start of a message, never on the tail of one: a name over half a sentence
+reads as if that was all they said. A message too tall to fit shows its start and its end
+with a row between them saying how many lines are folded, and `ctrl+u` and `ctrl+d` read
+through it. The window stays where it is while the cursor moves inside it. The composer is the next line of the script, with your plate
 beside it, and the menus about a message line up with the same column.
 
 - servers: all of them while there are few. a long list gets a quarter of the height, and
@@ -94,8 +100,8 @@ beside it, and the menus about a message line up with the same column.
 A category in the channel list is a row of its own, marked `▾` when it is open and
 `▸` when it is folded shut. `z` folds the category the cursor is in and opens it again.
 The cursor moves onto the category when it folds, because the row it was on is no longer
-drawn, and the keys step over the hidden rows rather than landing on one that is not
-there. A folded row carries the mentions and unreads of the channels inside it
+drawn. The keys step over hidden rows and over the headings of open categories, so the
+cursor is on a channel unless the category it is on is folded. A folded row carries the mentions and unreads of the channels inside it
 (`▸ TEXT CHANNELS 2`), because a fold that hides a mention would be worse than no fold.
 Which categories are shut is written to the config's ui table as `folded`, so the list
 comes back the way it was left, and a channel being read stays open when its category
@@ -232,7 +238,7 @@ history.
 | settings | `,` | theme, keymap, notifications, cache, about |
 | keymap help | `?` | every binding, grouped, searchable |
 | notifications inbox | `ctrl+n` | mentions and unreads, jump on enter |
-| image viewer | `o` on an attachment | fits the pane, half-block or graphics protocol |
+| image viewer | `o` on an attachment | fits the pane, half-block or graphics protocol. `j`/`k` walk the files of the message, `+`/`-`/`z` zoom, `y` copies the link, `s` saves, `p` opens it outside |
 | confirm | any destructive action | yes/no, destructive action highlighted `danger` |
 
 Where a popup opens says what it is about. Everything that is a list to look through is a
@@ -241,7 +247,9 @@ composer was on, so whatever is being typed is typed in one place and does not m
 the list over it changes. A drawer that is typed in keeps the height of its whole list
 while it is filtered. It leaves the index alone. A menu about a message opens against that
 message, which stays lit, and a person's card opens beside their row in the member list. A
-popup scrolls when its rows do not fit. `esc` closes the topmost one and nothing else.
+popup scrolls when its rows do not fit. A row too long for the popup is cut, and said whole
+under the list while the cursor is on it. Letters type wherever there is a line to type
+in, and the arrows walk the list. `esc` closes the topmost one and nothing else.
 
 ## motion
 
@@ -312,6 +320,9 @@ shows its new key in the help, in the palette and in every hint.
 | `d` | delete your own message |
 | `t` | open the thread on the selected message |
 | `M` | start a thread on the selected message |
+| `ctrl+d` / `ctrl+u`, page keys | half a page down or up |
+| `ctrl+e` | write the message in your editor |
+| `ctrl+v` | paste |
 | `u` | the first message that arrived since you were last here, or a line saying nothing is new |
 | `P` | pinned messages in this channel |
 | `A` | mark this server read |
@@ -356,9 +367,9 @@ sentence is never lost by looking at something else. It is dropped once it is se
 an edit or a forum post is not kept this way, because those belong to the message or
 the post they are about.
 
-Two things this paragraph used to promise are not built: `shift+enter` arrives as a
-plain enter in these terminals and so sends, and there is no external editor for long
-messages yet.
+`ctrl+e` opens the draft in `$VISUAL` or `$EDITOR` and brings back what was saved without
+sending it, and `ctrl+v` pastes. `shift+enter` arrives as a plain enter in these terminals
+and so sends.
 
 ## forums
 
@@ -400,6 +411,8 @@ and `ctrl+shift+c` copies, so nothing is lost.
 - the conversation is the exception to clicking: its rows are as tall as their text,
   so a click there focuses the pane and leaves the message selection alone rather
   than guessing at which message was meant
+- while a popup is open the mouse is the popup's: the wheel walks its list, a click picks
+  a row and a click outside closes it. in the viewer the wheel zooms
 - double click and right click are not wired yet
 
 ## overlays, as built
@@ -430,8 +443,8 @@ the newest`), because a channel that has grown under the window otherwise looks 
 as a quiet one. It goes away, and the list gets its row back, as soon as the cursor is on
 the newest message. Every
 other list - the rail, the channel list, the member list, a forum's posts, an overlay -
-scrolls with its cursor the same way, so a list longer than its pane never hides the row
-the keys are on. When the day changes between two messages, a line says which day the
+stays still until the cursor is within two rows of its edge and then scrolls a row at a
+time, so the rows do not slide under the eye and the row the keys are on is never hidden. When the day changes between two messages, a line says which day the
 messages under it belong to - `today`, `yesterday`, or the date - in the accent colour,
 the same way the line for what arrived since the last visit is drawn.
 

@@ -898,6 +898,33 @@ pub fn name_of(path: &str) -> String {
         .unwrap_or_else(|| path.to_owned())
 }
 
+/// the name of the file a link points at, safe to save under
+///
+/// discord signs its links, so the name is followed by a question mark and a signature
+/// that no file system wants, and the name itself was chosen by a stranger
+pub fn name_in_url(url: &str) -> String {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    let name: String = path
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .map(|ch| if ch.is_control() || "\\:*\"<>|".contains(ch) { '_' } else { ch })
+        .collect();
+    if name.trim_matches(['.', ' ']).is_empty() { "attachment".to_owned() } else { name }
+}
+
+/// one file the viewer can show
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ViewFile {
+    /// what it is called
+    pub name: String,
+    /// where it is on this machine, once it is
+    pub path: Option<String>,
+    /// where discord has it, for a file that came with a message
+    pub url: Option<String>,
+}
+
 /// what became of a send that came back refused
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
@@ -988,6 +1015,43 @@ pub enum OverlayKind {
 }
 
 impl OverlayKind {
+    /// whether the popup always has a line to type in. on that line every letter is a
+    /// letter, and the arrows walk the list over it
+    pub const fn typed(self) -> bool {
+        matches!(
+            self,
+            Self::Palette
+                | Self::Switcher
+                | Self::Keymap
+                | Self::Prompt
+                | Self::Search
+                | Self::Files
+                | Self::Threads
+                | Self::Gifs
+                | Self::Reactions
+        )
+    }
+
+    /// whether typing narrows the list. a short menu is picked from rather than searched,
+    /// so a letter there is one of its keys or nothing
+    pub const fn filters(self) -> bool {
+        self.typed()
+            || matches!(
+                self,
+                Self::Pins
+                    | Self::Inbox
+                    | Self::Settings
+                    | Self::Theme
+                    | Self::Colours
+                    | Self::Accounts
+                    | Self::People
+                    | Self::Stickers
+                    | Self::Downloads
+                    | Self::Folders
+                    | Self::Links
+            )
+    }
+
     /// the title drawn on the frame
     pub const fn title(self) -> &'static str {
         match self {
@@ -1033,7 +1097,10 @@ impl OverlayKind {
         let pick = keymap.keys_label(Binding::Open);
         let close = keymap.keys_label(Binding::Dismiss);
         match self {
-            Self::Confirm => format!("{pick} yes   {close} no"),
+            Self::Confirm => format!("y deletes it   {close} keeps it"),
+            Self::Reactions => {
+                format!("{pick} pick   {} pin   {close} close", keymap.first_label(Binding::PinEmoji))
+            }
             Self::Prompt => format!("{pick} saves   {close} cancels   empty clears it"),
             // a card that only reads has nothing to pick, so it does not offer a key
             // that would do nothing
@@ -1354,21 +1421,25 @@ fn json_string(text: &str) -> String {
 /// built here rather than in the table so it can offer to go to the message this one
 /// answers, which only exists when it is a reply
 fn action_items(app: &App) -> Vec<OverlayItem> {
+    use crate::keymap::Binding;
     let item = |label: String, key: Option<&str>, description: Option<&str>| OverlayItem {
         label,
         key: key.map(str::to_owned),
         description: description.map(str::to_owned),
     };
+    // the letters are the ones that do the same thing with no menu up, and every letter
+    // shown here runs its row
+    let key = |binding| app.keymap.first_label(binding);
     let mut items = vec![
-        item("reply".to_owned(), Some("shift+r"), None),
-        item("react".to_owned(), Some("r"), None),
-        item("open thread".to_owned(), Some("t"), None),
+        item("reply".to_owned(), Some(&key(Binding::MessageReply)), None),
+        item("react".to_owned(), Some(&key(Binding::React)), None),
+        item("open thread".to_owned(), Some(&key(Binding::ThreadOpen)), None),
         item("copy text".to_owned(), Some("y"), None),
-        item("copy link".to_owned(), None, None),
-        item("edit".to_owned(), Some("e"), Some("yours only")),
-        item("delete".to_owned(), Some("d d"), Some("yours only")),
-        item("pin".to_owned(), Some("shift+p"), Some("needs perms")),
-        item("copy message id".to_owned(), Some("shift+i"), None),
+        item("copy link".to_owned(), Some("L"), None),
+        item("edit".to_owned(), Some(&key(Binding::MessageEdit)), Some("yours only")),
+        item("delete".to_owned(), Some(&key(Binding::MessageDelete)), Some("yours only")),
+        item("pin".to_owned(), Some(&key(Binding::Pins)), Some("needs perms")),
+        item("copy message id".to_owned(), Some("I"), None),
     ];
     // a picture that is not on screen can be tried again from here, which is where a
     // person looks when a message is not what they expected
@@ -1491,6 +1562,12 @@ impl Overlay {
             .iter()
             .filter(|item| item.label.to_lowercase().contains(&needle))
             .collect()
+    }
+
+    /// whether letters are letters here: there is a line to type in, or one opened when
+    /// somebody started typing over a list
+    pub fn typing(&self) -> bool {
+        self.kind.typed() || !self.query.is_empty()
     }
 
     /// move the selection, clamped
@@ -1656,6 +1733,11 @@ pub struct App {
     pub downloads: Vec<DownloadRow>,
     /// the picture the viewer is drawing, by the path it is cached at
     pub viewing: Option<String>,
+    /// the message whose files the viewer is walking, when they are a message's rather than
+    /// the ones held under the box
+    pub viewer_message: Option<String>,
+    /// which of those files is up
+    pub viewer_at: usize,
     /// how much closer the viewer is looking: 0 fits the pane, and each step doubles the
     /// cells the picture is drawn in and shows the middle of them
     pub viewer_zoom: u8,
@@ -1757,6 +1839,21 @@ pub struct App {
     pub preview_big: bool,
     /// the clock everything that moves is asked by, still until the loop starts it
     pub motion: crate::motion::Motion,
+    /// how far into a message taller than the window it is being read, as (message id,
+    /// lines): the cursor moves by messages, so this is what reaches the end of a long one
+    pub reading_into: Option<(String, usize)>,
+    /// set when the draft should be opened in an editor, which only the loop can do because
+    /// the editor needs the terminal
+    pub editor_wanted: bool,
+    /// the emoji kept at the top of the picker, by what is sent for each
+    pub pinned_emoji: Vec<String>,
+    /// how far each list was scrolled last frame, so a list stays still while the cursor
+    /// walks about inside it
+    pub list_offsets: std::cell::RefCell<std::collections::HashMap<String, usize>>,
+    /// where the popup is, and the row each of its entries was drawn on, for the mouse
+    pub popup_area: std::cell::Cell<ratatui::layout::Rect>,
+    /// the screen row and the entry on it
+    pub popup_rows: std::cell::RefCell<Vec<(u16, usize)>>,
     /// what the conversation looked like last frame, so the next one can move from it
     pub talk: std::cell::RefCell<crate::ui::Memory>,
     /// the row each server was drawn on, for the mouse
@@ -1837,6 +1934,14 @@ impl App {
             downloads: Vec::new(),
             viewing: None,
             viewer_zoom: 0,
+            viewer_message: None,
+            viewer_at: 0,
+            reading_into: None,
+            editor_wanted: false,
+            pinned_emoji: Vec::new(),
+            list_offsets: Default::default(),
+            popup_area: Default::default(),
+            popup_rows: Default::default(),
             folders: Vec::new(),
             naming_folder: None,
             open_folders: Vec::new(),
@@ -2737,6 +2842,72 @@ impl App {
         // a channel opens on the newest message, the way every chat client does, and
         // walking up from there is what moves the window
         self.message_index = self.snapshot.messages.len().saturating_sub(1);
+        // and the cursor starts on a channel rather than on the heading over it
+        self.skip_hidden(1);
+    }
+
+    /// the files the viewer walks: what is held under the box, or what came with a message
+    pub fn viewer_files(&self) -> Vec<ViewFile> {
+        let Some(id) = &self.viewer_message else {
+            return self
+                .pending_files
+                .iter()
+                .map(|path| ViewFile { name: name_of(path), path: Some(path.clone()), url: None })
+                .collect();
+        };
+        let Some(row) = self.snapshot.messages.iter().find(|row| &row.id == id) else {
+            return Vec::new();
+        };
+        (0..row.attachment_urls.len().max(row.medias.len()))
+            .map(|at| {
+                let url = row.attachment_urls.get(at).cloned();
+                let path = row.medias.get(at).cloned();
+                let name = match (&url, &path) {
+                    (Some(url), _) => name_in_url(url),
+                    (None, Some(path)) => name_of(path),
+                    (None, None) => "file".to_owned(),
+                };
+                ViewFile { name, path, url }
+            })
+            .collect()
+    }
+
+    /// put an emoji at the top of the picker, or take it off again, and write it down
+    pub fn toggle_pinned_emoji(&mut self, emoji: &str) -> bool {
+        let pinned = match self.pinned_emoji.iter().position(|known| known == emoji) {
+            Some(at) => {
+                self.pinned_emoji.remove(at);
+                false
+            }
+            None => {
+                self.pinned_emoji.push(emoji.to_owned());
+                true
+            }
+        };
+        let list: Vec<String> =
+            self.pinned_emoji.iter().map(|emoji| toml::Value::from(emoji.as_str()).to_string()).collect();
+        // with no config file it still holds for this session
+        if self.config_path.is_some() {
+            self.save_setting("ui", "pinned_emoji", &format!("[{}]", list.join(", ")));
+        }
+        pinned
+    }
+
+    /// read back the emoji that were pinned, from the config the settings are written to
+    pub fn load_pinned_emoji(&mut self) {
+        let read = self
+            .config_path
+            .as_ref()
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .and_then(|text| toml::from_str::<toml::Table>(&text).ok());
+        let Some(list) = read
+            .as_ref()
+            .and_then(|table| table.get("ui")?.get("pinned_emoji")?.as_array())
+        else {
+            return;
+        };
+        self.pinned_emoji =
+            list.iter().filter_map(|emoji| emoji.as_str().map(str::to_owned)).collect();
     }
 
     /// open one of the overlays with the rows that fit the current state
@@ -2760,7 +2931,13 @@ impl App {
                     .unwrap_or_default();
                 Overlay::of(kind, items)
             }
-            OverlayKind::Profile => Overlay::of(kind, profile_items(self)),
+            OverlayKind::Profile => {
+                let mut overlay = Overlay::of(kind, profile_items(self));
+                // the first row is who it is, and the cursor starts on the first thing that
+                // can be done
+                overlay.selected = usize::from(overlay.items.len() > 1);
+                overlay
+            }
             OverlayKind::People => Overlay::of(kind, people_items(self)),
             OverlayKind::Actions => Overlay::of(kind, action_items(self)),
             OverlayKind::Files => {
@@ -3140,6 +3317,25 @@ impl App {
                 });
                 overlay
             }
+            OverlayKind::Reactions => {
+                let mut overlay = overlay_for(kind, &self.snapshot, &self.keymap);
+                // the pinned ones come first, in the order they were pinned. an emoji of
+                // another server is not here to be offered
+                let place = |item: &OverlayItem| {
+                    let sent = item.description.as_deref();
+                    self.pinned_emoji
+                        .iter()
+                        .position(|emoji| Some(emoji.as_str()) == sent)
+                        .unwrap_or(usize::MAX)
+                };
+                overlay.items.sort_by_key(place);
+                for item in &mut overlay.items {
+                    if place(item) != usize::MAX {
+                        item.key = Some("pinned".to_owned());
+                    }
+                }
+                overlay
+            }
             OverlayKind::Settings => Overlay::of(kind, settings_items(self)),
             OverlayKind::Accounts => Overlay::of(kind, account_items(self)),
             OverlayKind::Leader => Overlay::of(kind, leader_items(self)),
@@ -3217,7 +3413,11 @@ impl App {
         if let Some((id, _)) = &self.thread_open {
             return Some(id.clone());
         }
-        self.selected_channel().map(|row| row.id.clone())
+        match self.selected_channel() {
+            // nothing can be said to a category
+            Some(row) if row.is_category => self.reading_channel(),
+            row => row.map(|row| row.id.clone()),
+        }
     }
 
     /// land on the message an inbox row pointed at, once the channel it is in is open
@@ -3283,7 +3483,11 @@ impl App {
         }
         match self.selected_channel() {
             Some(row) if !row.is_category => Some(row.id.clone()),
-            _ => None,
+            // the cursor on a folded category is about the list. the channel that was
+            // open under it is still the one being read
+            _ => self.loaded_channel.clone().filter(|id| {
+                self.snapshot.channels.iter().any(|row| &row.id == id && !row.is_category)
+            }),
         }
     }
 
@@ -3502,8 +3706,13 @@ fn newest_first(a: &str, b: &str) -> std::cmp::Ordering {
     /// drawn. the list of folds is written to the config, so the channel list comes back
     /// the way it was left
     pub fn toggle_fold(&mut self) -> Option<String> {
+        self.toggle_fold_at(self.channel_index)
+    }
+
+    /// the same for the category over any row, which is what a click on one is
+    pub fn toggle_fold_at(&mut self, index: usize) -> Option<String> {
         let (id, name) = {
-            let section = self.section_of(self.channel_index)?;
+            let section = self.section_of(index)?;
             (section.id.clone(), section.name.clone())
         };
         let closed = match self.settings.folded.iter().position(|known| known == &id) {
@@ -3517,9 +3726,23 @@ fn newest_first(a: &str, b: &str) -> std::cmp::Ordering {
                 true
             }
         };
-        if closed {
+        if closed && self.hidden_by_fold(self.channel_index) {
             if let Some(at) = self.snapshot.channels.iter().position(|row| row.id == id) {
                 self.channel_index = at;
+            }
+        } else if !closed && self.selected_channel().is_some_and(|row| row.id == id) {
+            // an open category is a heading, so the cursor goes back to the channel that
+            // was being read, or to the first one under it
+            let reading = self.reading_channel();
+            let back = self
+                .snapshot
+                .channels
+                .iter()
+                .position(|row| Some(&row.id) == reading.as_ref())
+                .filter(|at| !self.hidden_by_fold(*at));
+            match back {
+                Some(at) => self.channel_index = at,
+                None => self.skip_hidden(1),
             }
         }
         self.save_folds();
@@ -3554,22 +3777,34 @@ fn newest_first(a: &str, b: &str) -> std::cmp::Ordering {
         self.save_setting("ui", "folded", &value);
     }
 
-    /// step over the rows a fold has hidden, so a key press never lands on a row that is
-    /// not drawn
-    fn skip_hidden(&mut self, delta: isize) {
+    /// whether the cursor has no business on a row: a fold hides it, or it is the heading
+    /// of an open category. a folded category is the one heading the cursor lands on,
+    /// because it stands in for the channels inside it and is how they are got back
+    fn passed_over(&self, index: usize) -> bool {
+        self.hidden_by_fold(index)
+            || self
+                .snapshot
+                .channels
+                .get(index)
+                .is_some_and(|row| row.is_category && !self.folded(&row.id))
+    }
+
+    /// step over the rows that are hidden and the ones that are headings, so a key press
+    /// lands on something that can be opened
+    pub fn skip_hidden(&mut self, delta: isize) {
         let len = self.snapshot.channels.len();
         if len == 0 {
             return;
         }
         let step = if delta >= 0 { 1 } else { -1 };
         let mut at = self.channel_index as isize;
-        while at >= 0 && (at as usize) < len && self.hidden_by_fold(at as usize) {
+        while at >= 0 && (at as usize) < len && self.passed_over(at as usize) {
             at += step;
         }
         if at < 0 || at as usize >= len {
             // nothing shown that way, so the cursor stays on the last row that is
             at = self.channel_index as isize - step;
-            while at >= 0 && (at as usize) < len && self.hidden_by_fold(at as usize) {
+            while at >= 0 && (at as usize) < len && self.passed_over(at as usize) {
                 at -= step;
             }
         }
@@ -3617,7 +3852,10 @@ fn newest_first(a: &str, b: &str) -> std::cmp::Ordering {
         let (index, len) = match self.focus {
             Pane::Guilds => (&mut self.guild_index, self.snapshot.guilds.len()),
             Pane::Channels => (&mut self.channel_index, self.snapshot.channels.len()),
-            Pane::Messages => (&mut self.message_index, self.snapshot.messages.len()),
+            Pane::Messages => {
+                self.reading_into = None;
+                (&mut self.message_index, self.snapshot.messages.len())
+            }
             Pane::Members => (&mut self.member_index, self.snapshot.members.len()),
         };
         if len == 0 {
@@ -4297,6 +4535,15 @@ mod tests {
             Binding::Complete,
             Binding::SuggestNext,
             Binding::SuggestPrev,
+            // these only mean something over a file or an emoji, and the popups they belong
+            // to name them
+            Binding::PinEmoji,
+            Binding::ViewerCopyUrl,
+            Binding::ViewerSave,
+            Binding::ViewerPlay,
+            Binding::ZoomIn,
+            Binding::ZoomOut,
+            Binding::ZoomToggle,
         ];
         let missing: Vec<&str> = Binding::ALL
             .iter()
@@ -4465,6 +4712,64 @@ pub(crate) fn fit_words(prefix: &str, words: &str, room: usize) -> String {
     }
 }
 
+/// every action the command list offers: what it says, what it runs, and what it is about.
+/// the row and the action are one line here, so a row that does nothing cannot be written
+pub(crate) const PALETTE: &[(&str, crate::keymap::Binding, &str)] = {
+    use crate::keymap::Binding;
+    &[
+        ("go to a channel", Binding::Switcher, "switch"),
+        ("widen the list you are in", Binding::PaneWider, "pane"),
+        ("narrow the list you are in", Binding::PaneNarrower, "pane"),
+        ("search this channel", Binding::Search, "search"),
+        ("send a message", Binding::Compose, "compose"),
+        ("write it in your editor", Binding::OpenInEditor, "compose"),
+        ("paste what you copied", Binding::PasteClipboard, "compose"),
+        ("reply to a message", Binding::MessageReply, "message"),
+        ("edit your message", Binding::MessageEdit, "message"),
+        ("delete your message", Binding::MessageDelete, "message"),
+        ("react", Binding::React, "message"),
+        ("open the thread", Binding::ThreadOpen, "message"),
+        ("start a thread", Binding::ThreadNew, "message"),
+        ("rename or archive the thread", Binding::ThreadEdit, "thread"),
+        ("downloads", Binding::Downloads, "files"),
+        ("what janem thinks", Binding::Debug, "client"),
+        ("view the picture", Binding::ViewAttachment, "picture"),
+        ("folders", Binding::Folders, "servers"),
+        ("put this server in a folder", Binding::MoveToFolder, "servers"),
+        ("open the folder this server is in", Binding::FoldFolder, "servers"),
+        ("who is sharing a screen", Binding::Streams, "voice"),
+        ("every thread in this server", Binding::Threads, "thread"),
+        ("mark channel read", Binding::Acknowledge, "channel"),
+        ("jump to the first message you have not read", Binding::JumpUnread, "channel"),
+        ("jump to the newest message", Binding::Newest, "channel"),
+        ("half a page up", Binding::HalfPageUp, "channel"),
+        ("half a page down", Binding::HalfPageDown, "channel"),
+        ("fold the category you are in", Binding::Fold, "channel"),
+        ("load more members", Binding::MembersMore, "channel"),
+        ("pins in this channel", Binding::Pins, "message"),
+        ("find a gif", Binding::Gifs, "any"),
+        ("send a sticker", Binding::Stickers, "any"),
+        ("join or leave voice", Binding::Voice, "voice"),
+        ("hold to talk", Binding::PushToTalk, "voice"),
+        ("share your screen", Binding::ShareScreen, "voice"),
+        ("send your camera", Binding::Camera, "voice"),
+        ("turn the noise filter on or off", Binding::NoiseFilter, "voice"),
+        ("attach a file", Binding::AttachFile, "message"),
+        ("pick the next person in the call", Binding::VoiceNext, "voice"),
+        ("pick the previous person", Binding::VoicePrev, "voice"),
+        ("mute or unmute that person", Binding::VoiceMute, "voice"),
+        ("turn that person up", Binding::VoiceLouder, "voice"),
+        ("turn that person down", Binding::VoiceQuieter, "voice"),
+        ("make a share big", Binding::PreviewBig, "voice"),
+        ("filter a forum by a tag", Binding::ForumFilter, "forum"),
+        ("notifications", Binding::Inbox, "inbox"),
+        ("the leader window", Binding::Leader, "app"),
+        ("settings", Binding::Settings, "app"),
+        ("show keys", Binding::Help, "help"),
+        ("quit", Binding::Quit, "app"),
+    ]
+};
+
 /// the rows an overlay shows, built from what is on screen
 pub(crate) fn overlay_for(
     kind: OverlayKind,
@@ -4486,84 +4791,12 @@ pub(crate) fn overlay_for(
         // every key here comes from the keymap, so a remapped key shows the key
         // that actually fires it instead of the one it shipped with
         OverlayKind::Palette => {
-            use crate::keymap::Binding;
-            let keys = |binding: Binding| keymap.keys_label(binding);
-            vec![
-                item("go to a channel", Some(&keys(Binding::Switcher)), Some("switch")),
-                item("widen the list you are in", Some(&keys(Binding::PaneWider)), Some("pane")),
-                item("narrow the list you are in", Some(&keys(Binding::PaneNarrower)), Some("pane")),
-                item("search this channel", Some(&keys(Binding::Search)), Some("search")),
-                item("send a message", Some(&keys(Binding::Compose)), Some("compose")),
-                item("reply to a message", Some(&keys(Binding::MessageReply)), Some("message")),
-                item("edit your message", Some(&keys(Binding::MessageEdit)), Some("message")),
-                item("delete your message", Some(&keys(Binding::MessageDelete)), Some("message")),
-                item("react", Some(&keys(Binding::React)), Some("message")),
-                item("open the thread", Some(&keys(Binding::ThreadOpen)), Some("message")),
-                item("start a thread", Some(&keys(Binding::ThreadNew)), Some("message")),
-                item(
-                    "rename or archive the thread",
-                    Some(&keys(Binding::ThreadEdit)),
-                    Some("thread"),
-                ),
-                item("downloads", Some(&keys(Binding::Downloads)), Some("files")),
-                item(
-                    "what janem thinks",
-                    Some(&keys(Binding::Debug)),
-                    Some("client"),
-                ),
-                item(
-                    "view the picture",
-                    Some(&keys(Binding::ViewAttachment)),
-                    Some("picture"),
-                ),
-                item("folders", Some(&keys(Binding::Folders)), Some("servers")),
-                item(
-                    "put this server in a folder",
-                    Some(&keys(Binding::MoveToFolder)),
-                    Some("servers"),
-                ),
-                item(
-                    "open the folder this server is in",
-                    Some(&keys(Binding::FoldFolder)),
-                    Some("servers"),
-                ),
-                item(
-                    "who is sharing a screen",
-                    Some(&keys(Binding::Streams)),
-                    Some("voice"),
-                ),
-                item(
-                    "every thread in this server",
-                    Some(&keys(Binding::Threads)),
-                    Some("thread"),
-                ),
-                item("mark channel read", Some(&keys(Binding::Acknowledge)), Some("channel")),
-                item("jump to the first message you have not read", Some(&keys(Binding::JumpUnread)), Some("channel")),
-                item("jump to the newest message", Some(&keys(Binding::Newest)), Some("channel")),
-                item("fold the category you are in", Some(&keys(Binding::Fold)), Some("channel")),
-                item("load more members", Some(&keys(Binding::MembersMore)), Some("channel")),
-                item("pins in this channel", Some(&keys(Binding::Pins)), Some("message")),
-                item("find a gif", Some(&keys(Binding::Gifs)), Some("any")),
-                item("send a sticker", Some(&keys(Binding::Stickers)), Some("any")),
-                item("join or leave voice", Some(&keys(Binding::Voice)), Some("voice")),
-                item("hold to talk", Some(&keys(Binding::PushToTalk)), Some("voice")),
-                item("share your screen", Some(&keys(Binding::ShareScreen)), Some("voice")),
-                item("send your camera", Some(&keys(Binding::Camera)), Some("voice")),
-                item("turn the noise filter on or off", Some(&keys(Binding::NoiseFilter)), Some("voice")),
-                item("attach a file", Some(&keys(Binding::AttachFile)), Some("message")),
-                item("pick the next person in the call", Some(&keys(Binding::VoiceNext)), Some("voice")),
-                item("pick the previous person", Some(&keys(Binding::VoicePrev)), Some("voice")),
-                item("mute or unmute that person", Some(&keys(Binding::VoiceMute)), Some("voice")),
-                item("turn that person up", Some(&keys(Binding::VoiceLouder)), Some("voice")),
-                item("turn that person down", Some(&keys(Binding::VoiceQuieter)), Some("voice")),
-                item("make a share big", Some(&keys(Binding::PreviewBig)), Some("voice")),
-                item("filter a forum by a tag", Some(&keys(Binding::ForumFilter)), Some("forum")),
-                item("notifications", Some(&keys(Binding::Inbox)), Some("inbox")),
-                item("the leader window", Some(&keys(Binding::Leader)), Some("app")),
-                item("settings", Some(&keys(Binding::Settings)), Some("app")),
-                item("show keys", Some(&keys(Binding::Help)), Some("help")),
-                item("quit", Some(&keys(Binding::Quit)), Some("app")),
-            ]
+PALETTE
+                .iter()
+                .map(|(label, binding, group)| {
+                    item(label, Some(&keymap.keys_label(*binding)), Some(group))
+                })
+                .collect()
         }
         OverlayKind::Switcher => snapshot
             .channels
@@ -4618,25 +4851,19 @@ pub(crate) fn overlay_for(
         // the same table the composer completes from, so a glyph you can type is a
         // glyph you can react with
         OverlayKind::Reactions => {
-            let mut items: Vec<OverlayItem> = crate::emoji::search("", 10)
-                .into_iter()
-                .map(|emoji| {
-                    OverlayItem {
-                        // the glyph and its name, once each: the description carries the
-                        // glyph to send and is not drawn, so the row does not say it twice
-                        label: format!("{} {}", emoji.glyph, emoji.name),
-                        key: None,
-                        description: Some(emoji.glyph.to_owned()),
-                    }
-                })
+            let mut items: Vec<OverlayItem> = crate::emoji::ALL
+                .iter()
+                // the glyph and its name, once each: the description carries the glyph to
+                // send and is not drawn, so the row does not say it twice
+                .map(|emoji| item(&format!("{} {}", emoji.glyph, emoji.name), None, Some(emoji.glyph)))
                 .collect();
             // this server's own emoji come after the unicode ones, and send as name:id
-            for emoji in snapshot.emojis.iter().take(10) {
-                items.push(OverlayItem {
-                    label: format!(":{}:  this server", emoji.name),
-                    key: None,
-                    description: Some(emoji.reaction()),
-                });
+            for emoji in &snapshot.emojis {
+                items.push(item(
+                    &format!(":{}:  this server", emoji.name),
+                    None,
+                    Some(&emoji.reaction()),
+                ));
             }
             items
         }
@@ -4687,17 +4914,17 @@ pub(crate) fn overlay_for(
                 ));
             }
             rows.push(item("ctrl+c", None, Some("quit, always")));
-            rows.push(item("/attach", None, Some("send a file: the path, or nothing for a file list")));
+            rows.push(item("/attach", None, Some("send a file, or pick one from a list")));
             rows.push(item(
                 "keymap.toml",
                 None,
-                Some("every key above can be changed there, or in settings"),
+                Some("every key above can be changed there"),
             ));
             rows
         }
         OverlayKind::Confirm => vec![
-            item("no, keep it", Some("esc"), Some("nothing happens")),
-            item("yes, delete", Some("enter"), Some("it goes for everyone")),
+            item("no, keep it", Some("n"), Some("nothing happens")),
+            item("yes, delete", Some("y"), Some("it goes for everyone")),
         ],
     };
 

@@ -374,11 +374,12 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, look: Look, plane: Colo
                     ),
                     Span::styled(
                         fit(&channel.name, room),
-                        theme.bold(if here && focused { Token::TextStrong } else { Token::Faint }),
+                        theme.bold(Token::Faint),
                     ),
                 ],
                 right,
                 key: channel.id.clone(),
+                heading: true,
                 ..Row::default()
             });
             owners.push(Some(index));

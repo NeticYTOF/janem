@@ -137,6 +137,28 @@ pub enum Binding {
     SuggestNext,
     /// the suggestion before this one
     SuggestPrev,
+    /// half a page further down the conversation, or a list
+    HalfPageDown,
+    /// half a page further up it
+    HalfPageUp,
+    /// write what is in the composer in the editor this machine is set up with
+    OpenInEditor,
+    /// put what is on the clipboard in the composer
+    PasteClipboard,
+    /// keep the emoji under the cursor at the top of the picker, or let it go
+    PinEmoji,
+    /// put the link to the file in the viewer on the clipboard
+    ViewerCopyUrl,
+    /// save the file in the viewer where the browser would
+    ViewerSave,
+    /// play the file in the viewer, or open it, outside janem
+    ViewerPlay,
+    /// look closer at the picture in the viewer
+    ZoomIn,
+    /// step back from it
+    ZoomOut,
+    /// go between the whole picture and a close look
+    ZoomToggle,
 }
 
 /// what the letters typed after the leader so far mean
@@ -168,7 +190,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 59] = [
+    pub const ALL: [Binding; 70] = [
         Binding::MoveDown,
         Binding::MoveUp,
         Binding::PaneNext,
@@ -227,6 +249,17 @@ impl Binding {
         Binding::Complete,
         Binding::SuggestNext,
         Binding::SuggestPrev,
+        Binding::OpenInEditor,
+        Binding::PasteClipboard,
+        Binding::HalfPageDown,
+        Binding::HalfPageUp,
+        Binding::PinEmoji,
+        Binding::ViewerCopyUrl,
+        Binding::ViewerSave,
+        Binding::ViewerPlay,
+        Binding::ZoomIn,
+        Binding::ZoomOut,
+        Binding::ZoomToggle,
         Binding::Quit,
     ];
 
@@ -292,6 +325,17 @@ impl Binding {
             Binding::Complete => "complete",
             Binding::SuggestNext => "suggest_next",
             Binding::SuggestPrev => "suggest_prev",
+            Binding::HalfPageDown => "half_page_down",
+            Binding::HalfPageUp => "half_page_up",
+            Binding::OpenInEditor => "open_in_editor",
+            Binding::PasteClipboard => "paste_clipboard",
+            Binding::PinEmoji => "pin_emoji",
+            Binding::ViewerCopyUrl => "viewer_copy_url",
+            Binding::ViewerSave => "viewer_save",
+            Binding::ViewerPlay => "viewer_play",
+            Binding::ZoomIn => "zoom_in",
+            Binding::ZoomOut => "zoom_out",
+            Binding::ZoomToggle => "zoom_toggle",
         }
     }
 
@@ -321,8 +365,8 @@ impl Binding {
         Binding::VoiceQuieter => "turn the person picked in the call down",
         Binding::VoiceNext => "pick the next person in the call",
         Binding::VoicePrev => "pick the previous person in the call",
-        Binding::PaneWider => "make the list the cursor is in wider",
-        Binding::PaneNarrower => "make the list the cursor is in narrower",
+        Binding::PaneWider => "widen the list you are in",
+        Binding::PaneNarrower => "narrow the list you are in",
         Binding::ShareScreen => "start or stop sharing your screen into the call",
         Binding::Camera => "start or stop sending your camera into the call",
         Binding::NoiseFilter => "turn the room filter on or off in a call",
@@ -339,7 +383,7 @@ impl Binding {
             Binding::ViewAttachment => "draw the picture on this message across the pane",
             Binding::Folders => "name the folders the servers are grouped in",
             Binding::MoveToFolder => "put this server in a folder, or take it out",
-            Binding::FoldFolder => "open the folder this server is in, or close it again",
+            Binding::FoldFolder => "open or close the folder this server is in",
             Binding::Streams => "who is sharing a screen or showing a camera here",
             Binding::ThreadOpen => "open the thread",
             Binding::MessageEdit => "edit your message",
@@ -357,13 +401,27 @@ impl Binding {
             Binding::Complete => "take the suggestion picked",
             Binding::SuggestNext => "the suggestion after this one",
             Binding::SuggestPrev => "the suggestion before this one",
+            Binding::HalfPageDown => "half a page down",
+            Binding::HalfPageUp => "half a page up",
+            Binding::OpenInEditor => "write it in your editor",
+            Binding::PasteClipboard => "paste the clipboard",
+            Binding::PinEmoji => "keep this emoji on top, or let it go",
+            Binding::ViewerCopyUrl => "copy the link to this file",
+            Binding::ViewerSave => "save this file",
+            Binding::ViewerPlay => "play it, or open it outside janem",
+            Binding::ZoomIn => "look closer",
+            Binding::ZoomOut => "step back",
+            Binding::ZoomToggle => "the whole picture, or a close look",
         }
     }
 
     /// the heading this binding is listed under
     pub const fn group(self) -> &'static str {
         match self {
-            Binding::MoveDown | Binding::MoveUp => "move",
+            Binding::MoveDown
+            | Binding::MoveUp
+            | Binding::HalfPageDown
+            | Binding::HalfPageUp => "move",
             Binding::PaneNext
             | Binding::PanePrev
             | Binding::PaneWider
@@ -385,7 +443,16 @@ impl Binding {
             | Binding::Newline
             | Binding::Complete
             | Binding::SuggestNext
-            | Binding::SuggestPrev => "composer",
+            | Binding::SuggestPrev
+            | Binding::OpenInEditor
+            | Binding::PasteClipboard => "composer",
+            Binding::PinEmoji => "emoji",
+            Binding::ViewerCopyUrl
+            | Binding::ViewerSave
+            | Binding::ViewerPlay
+            | Binding::ZoomIn
+            | Binding::ZoomOut
+            | Binding::ZoomToggle => "viewer",
             _ => "any",
         }
     }
@@ -403,8 +470,44 @@ impl Binding {
                 | Binding::Complete
                 | Binding::SuggestNext
                 | Binding::SuggestPrev
+                | Binding::OpenInEditor
+                | Binding::PasteClipboard
                 | Binding::Dismiss
         )
+    }
+
+    /// whether this binding is only read while the picture viewer is up
+    pub const fn viewer_only(self) -> bool {
+        matches!(
+            self,
+            Binding::ViewerCopyUrl
+                | Binding::ViewerSave
+                | Binding::ViewerPlay
+                | Binding::ZoomIn
+                | Binding::ZoomOut
+                | Binding::ZoomToggle
+        )
+    }
+
+    /// whether this binding fires in the picture viewer, which has a file up and no list,
+    /// so its letters mean things to do to the file
+    pub const fn in_viewer(self) -> bool {
+        self.viewer_only()
+            || matches!(
+                self,
+                Binding::MoveDown
+                    | Binding::MoveUp
+                    | Binding::PaneNext
+                    | Binding::PanePrev
+                    | Binding::OpenSelected
+                    | Binding::Dismiss
+            )
+    }
+
+    /// whether this binding fires in the emoji picker, where letters are the filter
+    pub const fn in_emoji_picker(self) -> bool {
+        matches!(self, Binding::PinEmoji | Binding::Open | Binding::Dismiss)
+            || matches!(self, Binding::HalfPageDown | Binding::HalfPageUp)
     }
 
     /// whether this binding fires out in the panes and the popups
@@ -416,7 +519,10 @@ impl Binding {
                 | Binding::Complete
                 | Binding::SuggestNext
                 | Binding::SuggestPrev
-        )
+                | Binding::OpenInEditor
+                | Binding::PasteClipboard
+                | Binding::PinEmoji
+        ) && !self.viewer_only()
     }
 
     /// the binding a name refers to, for reading the file
@@ -708,6 +814,22 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         set(Binding::Complete, &[plain(KeyCode::Tab)]);
         set(Binding::SuggestNext, &[plain(KeyCode::Down)]);
         set(Binding::SuggestPrev, &[plain(KeyCode::Up)]);
+        let ctrl = |ch| Key { code: KeyCode::Char(ch), ctrl: true, alt: false };
+        // e for the editor, and v because that is what paste is everywhere
+        set(Binding::OpenInEditor, &[ctrl('e')]);
+        set(Binding::PasteClipboard, &[ctrl('v')]);
+        // d and u are half a page in vim and less, and the page keys are for everybody else
+        set(Binding::HalfPageDown, &[ctrl('d'), plain(KeyCode::PageDown)]);
+        set(Binding::HalfPageUp, &[ctrl('u'), plain(KeyCode::PageUp)]);
+        // f for a favourite. a letter would be typed into the filter
+        set(Binding::PinEmoji, &[ctrl('f')]);
+        set(Binding::ViewerCopyUrl, &[plain(KeyCode::Char('y'))]);
+        set(Binding::ViewerSave, &[plain(KeyCode::Char('s'))]);
+        set(Binding::ViewerPlay, &[plain(KeyCode::Char('p')), plain(KeyCode::Enter)]);
+        // equals is plus without the shift
+        set(Binding::ZoomIn, &[plain(KeyCode::Char('+')), plain(KeyCode::Char('='))]);
+        set(Binding::ZoomOut, &[plain(KeyCode::Char('-'))]);
+        set(Binding::ZoomToggle, &[plain(KeyCode::Char('z'))]);
         let leader = DEFAULT_LEADER
             .iter()
             .map(|(ch, binding)| (ch.to_string(), *binding))
@@ -771,6 +893,21 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         self.lookup_where(event, Binding::in_composer)
     }
 
+    /// the binding this key fires while the picture viewer is up
+    pub fn lookup_in_viewer(&self, event: &KeyEvent) -> Option<Binding> {
+        self.lookup_where(event, Binding::in_viewer)
+    }
+
+    /// the binding this key fires in the emoji picker
+    pub fn lookup_in_emoji_picker(&self, event: &KeyEvent) -> Option<Binding> {
+        self.lookup_where(event, Binding::in_emoji_picker)
+    }
+
+    /// the first key a binding has, for a hint with no room for the others
+    pub fn first_label(&self, binding: Binding) -> String {
+        self.keys(binding).first().map(Key::label).unwrap_or_default()
+    }
+
     /// the first binding in `place` that this key fires
     fn lookup_where(&self, event: &KeyEvent, place: fn(Binding) -> bool) -> Option<Binding> {
         Binding::ALL
@@ -787,7 +924,9 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
                 // two keys only clash where both can be read: enter sending a message
                 // and enter opening a row are the same key in two different places
                 if !((first.in_lists() && second.in_lists())
-                    || (first.in_composer() && second.in_composer()))
+                    || (first.in_composer() && second.in_composer())
+                    || (first.in_viewer() && second.in_viewer())
+                    || (first.in_emoji_picker() && second.in_emoji_picker()))
                 {
                     continue;
                 }

@@ -1180,6 +1180,28 @@ async fn run_loop(
                         if dm_list_changed(&name, &body) {
                             refresh_direct_messages(Arc::clone(&rest), events.clone());
                         }
+                        // a server's slash commands changed. what is held here is
+                        // what a typed /name is turned into, so it is asked for again
+                        // rather than left saying what was true before the change
+                        if let Some(guild) = command_index_guild(&name, &body)
+                            && let Some(channel) = cache.read(|cache| cache.seat(guild))
+                        {
+                            let rest = Arc::clone(&rest);
+                            let events = events.clone();
+                            let offered = Arc::clone(&offered);
+                            tokio::spawn(async move {
+                                if let Ok(list) = rest.commands(Some(guild), channel).await {
+                                    *offered.lock().expect("commands lock poisoned") =
+                                        Some((guild.0, Arc::new(list.clone())));
+                                    let _ = events
+                                        .send(ClientEvent::Commands {
+                                            channel_id: channel,
+                                            commands: list,
+                                        })
+                                        .await;
+                                }
+                            });
+                        }
                         // the rail's folders live in the account's settings, not in the
                         // ready payload, so they are asked for once the socket is up and
                         // a failure here is logged rather than killing the session
@@ -1506,6 +1528,15 @@ fn dm_list_changed(name: &str, body: &Value) -> bool {
         }
         _ => false,
     }
+}
+
+/// the server whose slash commands changed, when a dispatch says one did. the list
+/// held here is what a typed /name is turned into, so a change means asking again
+fn command_index_guild(name: &str, body: &Value) -> Option<GuildId> {
+    if name != "GUILD_APPLICATION_COMMAND_INDEX_UPDATE" {
+        return None;
+    }
+    GuildId::parse(body.get("guild_id")?.as_str()?).ok()
 }
 
 /// ask the server for the direct message list again, since the rail is built from
@@ -2359,6 +2390,23 @@ mod tests {
             }
             other => panic!("wrong event: {other:?}"),
         }
+    }
+
+    #[test]
+    fn only_the_command_index_dispatch_names_a_server_to_ask_again() {
+        assert_eq!(
+            command_index_guild(
+                "GUILD_APPLICATION_COMMAND_INDEX_UPDATE",
+                &json!({ "guild_id": "100", "applications": [], "application_commands": [] })
+            ),
+            Some(GuildId(100))
+        );
+        // a dispatch that says nothing about a server's commands is not one
+        assert_eq!(command_index_guild("MESSAGE_CREATE", &json!({ "guild_id": "100" })), None);
+        assert_eq!(
+            command_index_guild("GUILD_APPLICATION_COMMAND_INDEX_UPDATE", &json!({})),
+            None
+        );
     }
 
     #[test]

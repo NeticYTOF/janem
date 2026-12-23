@@ -148,6 +148,13 @@ pub enum Command {
         /// what the profile should say, empty to clear it
         bio: String,
     },
+    /// change the picture on this account's profile
+    EditAvatar {
+        /// correlation id
+        nonce: String,
+        /// the picture as a data uri, the shape discord takes
+        data_uri: String,
+    },
     /// change the name discord shows for this account
     EditDisplayName {
         /// correlation id
@@ -1795,6 +1802,14 @@ async fn handle_command(
                 Err(error) => fail(nonce, error).await,
             }
         }
+        Command::EditAvatar { nonce, data_uri } => match rest.edit_avatar(&data_uri).await {
+            Ok(_) => {
+                // the gateway sends the change back as well, so nothing is patched
+                // into the cache here: one answer, from one place
+                let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
         Command::EditDisplayName { nonce, name } => {
             match rest.edit_display_name(&name).await {
                 Ok(_) => {

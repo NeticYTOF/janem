@@ -884,6 +884,11 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
             key: Some("enter".to_owned()),
             description: Some("across discord".to_owned()),
         });
+        items.push(OverlayItem {
+            label: "change your picture".to_owned(),
+            key: Some("enter".to_owned()),
+            description: Some("the path to a png, jpeg, gif or webp".to_owned()),
+        });
     }
     if member.bot {
         items.push(OverlayItem {
@@ -1852,6 +1857,8 @@ pub struct App {
     pub renaming_self: bool,
     /// a prompt is open to change the bio on this account's profile
     pub editing_bio: bool,
+    /// the prompt that sets the picture on this account's profile is open
+    pub editing_avatar: bool,
     /// has the direct message list been asked for yet
     pub dm_requested: bool,
     /// the servers whose threads have been asked for, so a channel row can say when a
@@ -2154,6 +2161,7 @@ impl App {
             renaming_thread: None,
     renaming_self: false,
     editing_bio: false,
+    editing_avatar: false,
             dm_requested: false,
         threads_asked: std::collections::HashSet::new(),
             autocomplete: None,
@@ -2311,6 +2319,47 @@ impl App {
         if let Some(overlay) = &mut self.overlay {
             overlay.title = Some("your bio".to_owned());
             // empty, and an empty answer clears it: discord takes a blank bio
+            overlay.query = String::new();
+        }
+    }
+
+    /// the picture a profile can carry, as the data uri discord takes
+    ///
+    /// the shape comes from the file's own name, because discord reads the header of
+    /// the uri rather than the bytes; a name it does not know is refused here instead
+    /// of being sent to be refused there
+    pub fn avatar_data_uri(path: &str) -> Result<String, String> {
+        const TYPES: [(&str, &str); 5] = [
+            ("png", "image/png"),
+            ("jpg", "image/jpeg"),
+            ("jpeg", "image/jpeg"),
+            ("gif", "image/gif"),
+            ("webp", "image/webp"),
+        ];
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            return Err("a picture needs a path".to_owned());
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        let Some((_, kind)) = TYPES.iter().find(|(ext, _)| lower.ends_with(&format!(".{ext}"))) else {
+            return Err("that is not a png, a jpeg, a gif or a webp".to_owned());
+        };
+        let bytes = std::fs::read(trimmed).map_err(|error| format!("could not read that picture: {error}"))?;
+        if bytes.is_empty() {
+            return Err("that picture is empty".to_owned());
+        }
+        use base64::Engine;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        Ok(format!("data:{kind};base64,{encoded}"))
+    }
+
+    /// the prompt that sets the picture on this account's profile
+    pub fn avatar_prompt(&mut self) {
+        self.editing_avatar = true;
+        self.open_overlay(OverlayKind::Prompt);
+        if let Some(overlay) = &mut self.overlay {
+            overlay.title = Some("the path to your picture".to_owned());
+            // empty: the card behind it already draws the picture that is there
             overlay.query = String::new();
         }
     }

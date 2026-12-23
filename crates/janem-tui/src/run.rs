@@ -870,6 +870,11 @@ pub enum Action {
         /// what the profile should say, empty to clear it
         bio: String,
     },
+    /// change the picture on this account's profile
+    EditAvatar {
+        /// the picture as a data uri, the shape discord takes
+        data_uri: String,
+    },
     /// change the name discord shows for this account
     EditDisplayName {
         /// the name to carry from now on
@@ -2972,6 +2977,17 @@ fn pick_prompt(app: &mut App, text: &str) -> Action {
     if std::mem::take(&mut app.editing_bio) {
         return Action::EditBio { bio: text.trim().chars().take(190).collect() };
     }
+    // a prompt opened to set your picture answers with its path, and the file is read
+    // here so a path that does not open says so instead of sending nothing
+    if std::mem::take(&mut app.editing_avatar) {
+        return match crate::app::App::avatar_data_uri(text) {
+            Ok(data_uri) => Action::EditAvatar { data_uri },
+            Err(reason) => {
+                app.notice = Some(reason);
+                Action::None
+            }
+        };
+    }
     // a prompt opened to change your own name answers that, and nothing else
     if std::mem::take(&mut app.renaming_self) {
         let name = text.trim();
@@ -4481,6 +4497,11 @@ fn pick_profile(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
             .unwrap_or_default();
         app.close_overlay();
         app.rename_self_prompt(&current);
+        return Action::None;
+    }
+    if item.label == "change your picture" {
+        app.close_overlay();
+        app.avatar_prompt();
         return Action::None;
     }
     if item.label == "start a group dm" {
@@ -7658,6 +7679,57 @@ mod tests {
             handle_key(&mut app, key(KeyCode::Enter)),
             Action::EditBio { bio: String::new() }
         );
+    }
+
+    #[test]
+    fn your_own_card_can_change_the_picture_on_it() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me = me;
+        app.member_index = 0;
+        app.open_overlay(OverlayKind::Profile);
+        let labels: Vec<String> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|item| item.label.clone()).collect())
+            .unwrap_or_default();
+        assert!(labels.contains(&"change your picture".to_owned()), "{labels:?}");
+        let at = labels.iter().position(|label| label == "change your picture").unwrap_or(0);
+        if let Some(overlay) = app.overlay.as_mut() {
+            overlay.selected = at;
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.editing_avatar, "the prompt is open for the picture");
+        // a file that does not open is said here, and nothing is sent
+        for ch in "no-such-file.png".chars() {
+            let _ = handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(!app.editing_avatar);
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("could not read that picture"),
+            "{:?}",
+            app.notice
+        );
+        // and a real picture goes as the data uri discord takes
+        let dir = std::env::temp_dir().join("janem-avatar-test");
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("me.png");
+        std::fs::write(&path, [1u8, 2, 3, 4]).expect("write");
+        app.avatar_prompt();
+        for ch in path.to_string_lossy().chars() {
+            let _ = handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::EditAvatar { data_uri: "data:image/png;base64,AQIDBA==".to_owned() }
+        );
+        assert!(!app.editing_avatar);
     }
 
     #[test]

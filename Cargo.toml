@@ -21,6 +21,8 @@ crossterm = "0.29"
 dirs = "6"
 flate2 = "1"
 futures-util = "0.3"
+# in the tree already, for the names in addresses
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 getrandom = { version = "0.4", features = ["sys_rng"] }
 qrcode = { version = "0.15", default-features = false }
 rand = "0.9"

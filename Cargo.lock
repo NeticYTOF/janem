@@ -2377,6 +2377,7 @@ dependencies = [
  "chrono",
  "color_quant",
  "crossterm",
+ "icu_normalizer",
  "image",
  "janem-discord",
  "ratatui",

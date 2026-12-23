@@ -12,6 +12,7 @@ base64.workspace = true
 chrono.workspace = true
 color_quant = "1.1"
 crossterm.workspace = true
+icu_normalizer.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 ratatui.workspace = true
 serde.workspace = true

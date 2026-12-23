@@ -740,7 +740,7 @@ fn label(
         _ => {}
     }
     // the part of the name that was typed, lit up
-    let needle = overlay.query.to_lowercase();
+    let needle = crate::plain::plain(&overlay.query);
     if !needle.is_empty() && overlay.kind.typed() && words.is_ascii() {
         if let Some(at) = words.to_lowercase().find(&needle) {
             let (before, rest) = words.split_at(at);

@@ -21,6 +21,7 @@ pub mod motion;
 pub mod notify;
 pub mod outside;
 pub mod paint;
+pub mod plain;
 pub mod run;
 pub mod scenery;
 pub mod sharp;

@@ -432,7 +432,7 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
                     if under.is_category {
                         break;
                     }
-                    if under.name.to_lowercase().contains(wanted) {
+                    if crate::plain::plain(&under.name).contains(wanted) {
                         kept = true;
                         break;
                     }
@@ -440,7 +440,7 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
                 if !kept {
                     continue;
                 }
-            } else if !channel.name.to_lowercase().contains(wanted) {
+            } else if !crate::plain::plain(&channel.name).contains(wanted) {
                 continue;
             }
         }

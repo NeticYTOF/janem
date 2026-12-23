@@ -5,6 +5,7 @@
 //! screen, raw mode, a tick, and a restore that runs even when a draw fails.
 
 
+use crate::plain::plain;
 use crossterm::event::{
     self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
     MouseEventKind,
@@ -3290,19 +3291,19 @@ fn pick_prompt(app: &mut App, text: &str) -> Action {
     // the channel list's filter: what was typed narrows the list, and an empty line
     // takes the narrowing off again
     if std::mem::take(&mut app.filtering_channels) {
-        let wanted = text.trim().to_lowercase();
+        let wanted = plain(text.trim());
         app.channel_filter = (!wanted.is_empty()).then_some(wanted);
         // the cursor goes to the first channel that is still there, so the list is never
         // narrowed to nothing with the cursor somewhere unseen
         if app.channel_filter.is_some()
             && !app.snapshot.channels.get(app.channel_index).is_some_and(|row| {
-                !row.is_category && row.name.to_lowercase().contains(
+                !row.is_category && plain(&row.name).contains(
                     app.channel_filter.as_deref().unwrap_or_default(),
                 )
             })
         {
             let first = app.snapshot.channels.iter().position(|row| {
-                !row.is_category && row.name.to_lowercase().contains(
+                !row.is_category && plain(&row.name).contains(
                     app.channel_filter.as_deref().unwrap_or_default(),
                 )
             });
@@ -3818,11 +3819,11 @@ pub fn suggest(app: &mut App) {
         let open = args.match_indices('"').filter(|(at, _)| args[..*at].chars().next_back().is_none_or(char::is_whitespace));
         let open = open.last().map(|(at, _)| &args[at..]).filter(|word| word.matches('"').count() == 1);
         let word = open.or_else(|| args.rsplit(char::is_whitespace).next()).unwrap_or("");
-        let needle = word.trim_start_matches('"').to_lowercase();
+        let needle = plain(word.trim_start_matches('"'));
         let items: Vec<(String, String)> = values
             .iter()
             .filter(|choice| {
-                let lower = choice.to_lowercase();
+                let lower = plain(choice);
                 lower.starts_with(&needle) && lower != needle
             })
             .take(8)
@@ -3883,11 +3884,11 @@ fn suggest_offered(app: &mut App) {
         return;
     }
     // what was offered for less of the word stays while it still fits, until there is more
-    let needle = typed.trim().to_lowercase();
-    if names.iter().any(|name| name.to_lowercase() == needle) {
+    let needle = plain(typed.trim());
+    if names.iter().any(|name| plain(name) == needle) {
         return;
     }
-    let fits = |name: &&String| name.to_lowercase().contains(&needle);
+    let fits = |name: &&String| plain(name).contains(&needle);
     let fresh = app.choice_search.as_ref().is_some_and(|search| search.asked && search.line == app.composer[..app.composer_cursor_byte()]);
     let items: Vec<_> = names
         .iter()
@@ -3965,16 +3966,16 @@ fn suggest_names(app: &mut App, start: usize) {
         return;
     };
 
-    let needle = query.to_lowercase();
+    let needle = plain(&query);
     let mut items: Vec<(String, String)> = Vec::new();
     let mut codes: Vec<String> = Vec::new();
     match trigger {
         '@' => {
             for member in app.snapshot.members.iter().chain(&app.snapshot.party) {
                 // somebody can be known by the name of their account, and is shown with it then
-                let label = if member.name.to_lowercase().starts_with(&needle) {
+                let label = if plain(&member.name).starts_with(&needle) {
                     member.name.clone()
-                } else if member.username.to_lowercase().starts_with(&needle) {
+                } else if plain(&member.username).starts_with(&needle) {
                     format!("{}  {}", member.name, member.username)
                 } else {
                     continue;
@@ -3988,7 +3989,7 @@ fn suggest_names(app: &mut App, start: usize) {
             // a role comes after the people, when it is one that can be called
             let any = app.holds(janem_discord::permission::MENTION_EVERYONE);
             let roles = app.snapshot.roles.iter().filter(|role| any || role.mentionable);
-            for role in roles.filter(|role| role.name.to_lowercase().starts_with(&needle)).take(4) {
+            for role in roles.filter(|role| plain(&role.name).starts_with(&needle)).take(4) {
                 items.push((format!("{}  a role", role.name), format!("@{} ", role.name)));
                 codes.push(format!("<@&{}>", role.id));
             }
@@ -4004,7 +4005,7 @@ fn suggest_names(app: &mut App, start: usize) {
                 if channel.is_category {
                     continue;
                 }
-                if channel.name.to_lowercase().starts_with(&needle) {
+                if plain(&channel.name).starts_with(&needle) {
                     items.push((channel.name.clone(), format!("#{} ", channel.name)));
                     codes.push(format!("<#{}>", channel.id));
                 }
@@ -13229,6 +13230,30 @@ mod tests {
         let across = app.regions.get().channels.x + 3;
         handle_mouse(&mut app, click(across, row));
         assert_eq!((app.channel_index, app.focus, app.editing), (help, Pane::Messages, true));
+    }
+
+    #[test]
+    fn a_name_is_found_without_its_accents_or_its_lettering() {
+        let mut app = main_app();
+        app.editing = true;
+        app.guild_index = 1;
+        app.snapshot.members[0].name = "Zo\u{eb}".into();
+        app.snapshot.members[1].name = "\u{1d4ea}\u{1d4f7}\u{1d4f7}\u{1d4ea}".into();
+        for (typed, name) in [("@zoe", "@Zo\u{eb} "), ("@ann", "@\u{1d4ea}\u{1d4f7}\u{1d4f7}\u{1d4ea} ")] {
+            (app.composer, app.composer_at) = (String::new(), None);
+            for ch in typed.chars() {
+                handle_key(&mut app, key(KeyCode::Char(ch)));
+            }
+            handle_key(&mut app, key(KeyCode::Tab));
+            assert_eq!(app.composer, name);
+        }
+        // and the list of channels is narrowed the same way
+        app.editing = false;
+        let at = app.snapshot.channels.iter().position(|row| !row.is_category && !row.is_voice).unwrap();
+        app.snapshot.channels[at].name = "\u{262}\u{1d07}\u{274}\u{1d07}\u{280}\u{1d00}\u{29f}".into();
+        app.filtering_channels = true;
+        pick_prompt(&mut app, "gener");
+        assert_eq!(app.channel_index, at);
     }
 
     #[test]

@@ -6,6 +6,7 @@
 //! has focus, which row is selected, what is in the composer, and what is on
 //! screen right now.
 
+use crate::plain::plain;
 use crate::theme::Theme;
 
 /// which pane has the keyboard
@@ -1880,24 +1881,24 @@ impl Overlay {
         if self.kind == OverlayKind::Switcher {
             return self.found();
         }
-        let needle = self.query.to_lowercase();
+        let needle = plain(&self.query);
         self.items
             .iter()
-            .filter(|item| item.label.to_lowercase().contains(&needle))
+            .filter(|item| plain(&item.label).contains(&needle))
             .collect()
     }
 
     /// what was typed, looked for in the names of places and the servers they are in. a name
     /// that starts with it comes first, then a word that does, then anywhere
     fn found(&self) -> Vec<&OverlayItem> {
-        let typed = self.query.to_lowercase();
+        let typed = plain(&self.query);
         let words: Vec<&str> = typed.split_whitespace().collect();
         let mut hits: Vec<(u8, &OverlayItem)> = Vec::new();
         for item in &self.items {
-            let label = item.label.to_lowercase();
+            let label = plain(&item.label);
             // the glyph in front of a name is not part of it
             let name = label.trim_start_matches(|ch: char| !ch.is_alphanumeric());
-            let place = item.description.as_deref().unwrap_or_default().to_lowercase();
+            let place = plain(item.description.as_deref().unwrap_or_default());
             if !words.iter().all(|word| label.contains(word) || place.contains(word)) {
                 continue;
             }

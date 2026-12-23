@@ -6290,6 +6290,76 @@ mod tests {
     }
 
     #[test]
+    fn a_long_run_of_random_keys_never_leaves_the_app_broken() {
+        // the keys a person actually presses, including the ones that open and close
+        // things, in an order nobody would write down. a seed makes a failure replayable
+        let mut app = main_app();
+        let mut seed = 0x5eed_1234_u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut keys: Vec<(KeyCode, KeyModifiers)> = Vec::new();
+        for ch in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/?.,;:'+-=[]{}()<>*&^%$#@!~`|\\\"".chars() {
+            keys.push((KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        keys.extend([
+            (KeyCode::Char(' '), KeyModifiers::NONE),
+            (KeyCode::Char('x'), KeyModifiers::CONTROL),
+            (KeyCode::Char('f'), KeyModifiers::CONTROL),
+            (KeyCode::Char('u'), KeyModifiers::CONTROL),
+            (KeyCode::Char('k'), KeyModifiers::CONTROL),
+            (KeyCode::Enter, KeyModifiers::NONE),
+            (KeyCode::Esc, KeyModifiers::NONE),
+            (KeyCode::Tab, KeyModifiers::NONE),
+            (KeyCode::Backspace, KeyModifiers::NONE),
+            (KeyCode::Up, KeyModifiers::NONE),
+            (KeyCode::Down, KeyModifiers::NONE),
+            (KeyCode::Left, KeyModifiers::NONE),
+            (KeyCode::Right, KeyModifiers::NONE),
+            (KeyCode::PageUp, KeyModifiers::NONE),
+            (KeyCode::PageDown, KeyModifiers::NONE),
+            (KeyCode::Home, KeyModifiers::NONE),
+            (KeyCode::End, KeyModifiers::NONE),
+            (KeyCode::BackTab, KeyModifiers::NONE),
+            (KeyCode::Delete, KeyModifiers::NONE),
+        ]);
+        for step in 0..20000 {
+            let at = (next() % keys.len() as u64) as usize;
+            let (code, modifiers) = keys[at];
+            let _ = handle_key(&mut app, KeyEvent::new(code, modifiers));
+            let channels = app.snapshot.channels.len();
+            assert!(
+                channels == 0 || app.channel_index < channels,
+                "step {step}: the channel cursor left the list at {code:?}"
+            );
+            let members = app.snapshot.members.len();
+            assert!(
+                members == 0 || app.member_index < members,
+                "step {step}: the member cursor left the list at {code:?}"
+            );
+            if let Some(overlay) = &app.overlay {
+                assert!(
+                    overlay.items.is_empty() || overlay.selected < overlay.items.len(),
+                    "step {step}: the popup cursor left its rows at {code:?}"
+                );
+            }
+            assert!(
+                app.composer.chars().count() < 100_000,
+                "step {step}: the box ran away at {code:?}"
+            );
+            // and what comes out of the drawing is a frame, not a panic, at a size small
+            // enough that every pane has to fight for its room
+            if step % 250 == 0 {
+                let narrow = crate::dump_frame(&app, 60, 18);
+                assert!(!narrow.is_empty(), "step {step}: nothing came out of the drawing");
+            }
+        }
+    }
+
+    #[test]
     fn your_own_card_can_change_the_name_discord_shows() {
         let mut app = main_app();
         let me = app

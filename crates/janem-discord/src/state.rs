@@ -505,6 +505,18 @@ impl Cache {
                 }
             }
         }
+        crate::diary::note(|| {
+            let me = self.me.as_ref().map(|me| me.id);
+            let own = |g: &&Guild| me.is_some_and(|me| self.members.get(&g.id).is_some_and(|m| m.contains_key(&me)));
+            let keys: Vec<&str> = body.as_object().into_iter().flatten().map(|(key, _)| key.as_str()).collect();
+            format!(
+                "signed in: {} servers, own roles known in {}, {} closed channels, sent {}",
+                self.guilds.len(),
+                self.guilds.iter().filter(own).count(),
+                self.hidden.len(),
+                keys.join(" ")
+            )
+        });
         let states = body.get("read_state").map(|states| states.get("entries").unwrap_or(states));
         if let Some(states) = states.and_then(|v| v.as_array()) {
             for raw in states {

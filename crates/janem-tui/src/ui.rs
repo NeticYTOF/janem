@@ -11,7 +11,7 @@ mod forum;
 pub(crate) mod grid;
 mod login;
 mod popup;
-mod side;
+pub(crate) mod side;
 mod status;
 mod talk;
 mod text;

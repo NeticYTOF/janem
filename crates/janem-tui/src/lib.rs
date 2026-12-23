@@ -167,6 +167,7 @@ mod tests {
                 guilds: vec!["3".to_owned()],
             },
         ];
+        app.closed_folders = app.folders.iter().filter_map(|folder| folder.id.clone()).collect();
         let frame = dump_frame(&app, 100, 30);
         // the folder is a row of its own and the servers inside it are behind it
         assert!(frame.contains("work"), "{frame}");

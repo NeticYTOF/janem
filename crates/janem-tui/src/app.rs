@@ -1809,10 +1809,10 @@ pub struct App {
     pub folders: Vec<FolderRow>,
     /// the folder whose name is being typed, by its place in the list
     pub naming_folder: Option<usize>,
-    /// the folders the rail has open, by folder id: an open folder shows the servers
-    /// inside it under its own row. kept here rather than on the snapshot for the same
+    /// the folders somebody closed, by folder id: any other shows the servers inside it
+    /// under its own row. kept here rather than on the snapshot for the same
     /// reason the folders are
-    pub open_folders: Vec<String>,
+    pub closed_folders: Vec<String>,
     /// when a message last went out of each channel, so a slow mode can be respected
     /// here rather than learned from a refusal
     pub last_sent: std::collections::HashMap<String, std::time::Instant>,
@@ -2028,7 +2028,7 @@ impl App {
             popup_rows: Default::default(),
             folders: Vec::new(),
             naming_folder: None,
-            open_folders: Vec::new(),
+            closed_folders: Vec::new(),
             last_sent: std::collections::HashMap::new(),
             retry_at: std::collections::HashMap::new(),
             voice_overlay_path: None,
@@ -4042,8 +4042,16 @@ fn newest_first(a: &str, b: &str) -> std::cmp::Ordering {
             }
             return;
         }
+        // moving onto another server puts the cursor back where it was left there
+        if self.focus == Pane::Guilds {
+            if let Some(next) = crate::ui::side::walk(self, delta) {
+                self.guild_index = next;
+                self.restore_remembered_channel();
+            }
+            return;
+        }
         let (index, len) = match self.focus {
-            Pane::Guilds => (&mut self.guild_index, self.snapshot.guilds.len()),
+            Pane::Guilds => return,
             Pane::Channels => (&mut self.channel_index, self.snapshot.channels.len()),
             Pane::Messages => {
                 self.reading_into = None;
@@ -4060,10 +4068,6 @@ fn newest_first(a: &str, b: &str) -> std::cmp::Ordering {
         // than landing on a row that is not drawn
         if self.focus == Pane::Channels {
             self.skip_hidden(delta);
-        }
-        // moving onto another server puts the cursor back where it was left there
-        if self.focus == Pane::Guilds {
-            self.restore_remembered_channel();
         }
     }
 

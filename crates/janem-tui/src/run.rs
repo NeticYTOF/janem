@@ -623,7 +623,13 @@ impl Live {
         let following = app.at_bottom();
         let was_last = app.snapshot.messages.last().map(|row| row.id.clone());
         let was_on = app.snapshot.messages.get(app.message_index).map(|row| row.id.clone());
+        // a server joined or left moves the others along, and the cursor stays on its own
+        let on = app.selected_guild().map(|row| row.id.clone());
         app.snapshot = next;
+        if let Some(at) = on.and_then(|id| app.snapshot.guilds.iter().position(|row| row.id == id)) {
+            app.guild_index = at;
+        }
+        app.guild_index = app.guild_index.min(app.snapshot.guilds.len().saturating_sub(1));
         app.skip_hidden(1);
         // a list built from the snapshot is only as fresh as the snapshot, so one that is
         // open on screen is rebuilt with it: a mention that arrives while the inbox is
@@ -2101,6 +2107,8 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
             app.focus_next(false);
             Action::None
         }
+        // a closed folder under the cursor is the thing to open
+        Binding::Open if app.focus == Pane::Guilds && in_closed_folder(app) => toggle_folder(app),
         Binding::Open => {
             app.open_overlay(match app.focus {
                 Pane::Messages => OverlayKind::Actions,
@@ -2936,6 +2944,9 @@ fn mouse_event(app: &mut App, mouse: MouseEvent) -> Action {
             match pane {
                 Pane::Guilds => {
                     app.guild_index = found;
+                    if in_closed_folder(app) {
+                        let _ = toggle_folder(app);
+                    }
                     // the cursor goes back to the channel last read there, the way it
                     // does when the server is reached with the keys
                     app.restore_remembered_channel();
@@ -3665,6 +3676,15 @@ fn call_audio_step(app: &mut App, up: bool) -> Action {
     Action::PersonVolume { user_id: who, louder: up }
 }
 
+/// whether the row under the cursor in the server list is a closed folder
+fn in_closed_folder(app: &App) -> bool {
+    let Some(guild) = app.selected_guild() else { return false };
+    app.folders.iter().any(|folder| {
+        folder.guilds.contains(&guild.id)
+            && folder.id.as_ref().is_some_and(|id| app.closed_folders.contains(id))
+    })
+}
+
 /// open the folder the server under the cursor is in, or close it again
 ///
 /// a folder row stands for the first server inside it, so the row and the servers in it
@@ -3684,11 +3704,11 @@ fn toggle_folder(app: &mut App) -> Action {
         app.notice = Some("this server is in no folder".to_owned());
         return Action::None;
     };
-    match app.open_folders.iter().position(|open| open == &id) {
+    match app.closed_folders.iter().position(|closed| closed == &id) {
         Some(at) => {
-            app.open_folders.remove(at);
+            app.closed_folders.remove(at);
         }
-        None => app.open_folders.push(id),
+        None => app.closed_folders.push(id),
     }
     Action::None
 }
@@ -7055,7 +7075,7 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_opens_to_the_servers_inside_it_and_closes_again() {
+    fn a_folder_closes_over_the_servers_inside_it_and_opens_again() {
         let mut app = main_app();
         app.folders = vec![
             crate::app::FolderRow {
@@ -7071,19 +7091,57 @@ mod tests {
                 guilds: vec!["3".to_owned()],
             },
         ];
-        // the cursor is on a server inside the folder
+        // the cursor is on a server inside the folder, which starts out open
         app.guild_index = 1;
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('Z'))), Action::None);
-        assert_eq!(app.open_folders, vec!["1".to_owned()]);
-        // and the same key closes it again
+        assert_eq!(app.closed_folders, vec!["1".to_owned()]);
+        // and the same key opens it again
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('Z'))), Action::None);
-        assert!(app.open_folders.is_empty());
+        assert!(app.closed_folders.is_empty());
 
         // a server in no folder has nothing to open, and says so rather than doing nothing
         app.guild_index = 3;
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('Z'))), Action::None);
-        assert!(app.open_folders.is_empty());
+        assert!(app.closed_folders.is_empty());
         assert_eq!(app.notice.as_deref(), Some("this server is in no folder"));
+    }
+
+    #[test]
+    fn the_keys_walk_the_servers_in_the_order_they_are_drawn() {
+        let mut app = main_app();
+        let folder = |id: Option<&str>, inside: &[&str]| crate::app::FolderRow {
+            id: id.map(str::to_owned),
+            name: id.map(|_| "work".to_owned()),
+            color: None,
+            guilds: inside.iter().map(|id| (*id).to_owned()).collect(),
+        };
+        // nothing like the order the servers came in, and one the folders do not mention
+        let ids: Vec<String> = app.snapshot.guilds.iter().map(|row| row.id.clone()).collect();
+        assert_eq!((ids[0].as_str(), ids.len()), ("dm", 5), "the made up servers changed");
+        app.folders = vec![folder(None, &[&ids[4]]), folder(Some("9"), &[&ids[3], &ids[1]])];
+        app.focus = Pane::Guilds;
+        app.guild_index = 0;
+        let walk = |app: &mut App, press: char, times: usize| -> Vec<usize> {
+            (0..times)
+                .map(|_| {
+                    handle_key(app, key(KeyCode::Char(press)));
+                    app.guild_index
+                })
+                .collect()
+        };
+        assert_eq!(walk(&mut app, 'j', 5), [4, 3, 1, 2, 2]);
+        assert_eq!(walk(&mut app, 'k', 5), [1, 3, 4, 0, 0]);
+        // every step is one row down the screen
+        let _ = crate::dump_frame(&app, 140, 40);
+        let rows = app.guild_rows.borrow().clone();
+        let tops: Vec<u16> = [0, 4, 3, 1, 2].iter().map(|at| rows[*at].expect("a row").0).collect();
+        assert!(tops.is_sorted_by(|above, below| above < below), "{tops:?}");
+        // a closed folder is one row, and enter opens it
+        app.closed_folders = vec!["9".to_owned()];
+        assert_eq!(walk(&mut app, 'j', 3), [4, 3, 2]);
+        assert_eq!(walk(&mut app, 'k', 1), [3]);
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert!(app.closed_folders.is_empty() && app.overlay.is_none());
     }
 
     #[test]

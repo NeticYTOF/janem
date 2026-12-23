@@ -127,8 +127,10 @@ fn rail(app: &App) -> Vec<RailEntry> {
     if app.folders.is_empty() {
         return plain();
     }
-    let mut out: Vec<RailEntry> = Vec::new();
-    let mut placed = std::collections::HashSet::new();
+    // the folders say nothing about the dms, which are above every server
+    let mut out: Vec<RailEntry> = plain();
+    out.retain(|entry| entry.row.id == "dm");
+    let mut placed: std::collections::HashSet<usize> = out.iter().map(|entry| entry.first).collect();
     for folder in &app.folders {
         let inside: Vec<usize> = folder
             .guilds
@@ -157,12 +159,12 @@ fn rail(app: &App) -> Vec<RailEntry> {
                 mentions: inside.iter().map(|at| app.snapshot.guilds[*at].mentions).sum(),
             }
         };
-        // a folder somebody opened shows the servers inside it under its own row, and
-        // the folder row keeps the place and the counts of everything in it
+        // a folder shows the servers inside it under its own row until somebody closes it,
+        // and the folder row keeps the place and the counts of everything in it
         let open = folder
             .id
             .as_deref()
-            .is_some_and(|id| app.open_folders.iter().any(|open| open == id));
+            .is_some_and(|id| !app.closed_folders.iter().any(|closed| closed == id));
         // a folder says which way it is with a caret in its own row, the way a tree
         // does, and the counts stay where they are: the count is what a folder row is for
         let caret = (!alone).then_some(if open { '\u{25be}' } else { '\u{25b8}' });
@@ -203,6 +205,17 @@ fn rail(app: &App) -> Vec<RailEntry> {
         }
     }
     out
+}
+
+/// where the server list goes from here: the next row that can be read, the way the rows are
+/// drawn, so the keys never go anywhere the eye does not. a closed folder is one row
+pub(crate) fn walk(app: &App, delta: isize) -> Option<usize> {
+    let rows: Vec<RailEntry> = rail(app).into_iter().filter(|entry| !entry.inside.is_empty()).collect();
+    let here = rows.iter().position(|entry| entry.holds(app.guild_index));
+    let last = rows.len().checked_sub(1)?;
+    let next = here.map_or(0, |here| here.saturating_add_signed(delta).min(last));
+    // staying on a closed folder stays on the server that was being read in it
+    Some(if here == Some(next) { app.guild_index } else { rows[next].first })
 }
 
 /// a server in two letters, for a rail with no room for names: the first of its first two

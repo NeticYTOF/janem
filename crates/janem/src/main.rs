@@ -196,8 +196,8 @@ fn main() -> anyhow::Result<()> {
                 janem_tui::app::FolderRow { id: None, name: None, color: None, guilds: vec!["3".to_owned()] },
                 janem_tui::app::FolderRow { id: None, name: None, color: None, guilds: vec!["4".to_owned()] },
             ];
-            if cli.open_folder {
-                app.open_folders = vec!["1".to_owned()];
+            if !cli.open_folder {
+                app.closed_folders = vec!["1".to_owned()];
             }
         }
         if let Some(kind) = &cli.overlay {

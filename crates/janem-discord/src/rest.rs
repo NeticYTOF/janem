@@ -582,6 +582,13 @@ impl Rest {
             .await
     }
 
+    /// change the bio on this account's profile
+    pub async fn edit_bio(&self, bio: &str) -> Result<crate::model::User, Error> {
+        let body = serde_json::json!({ "bio": bio });
+        self.request(Method::Patch, Route::CurrentUser, "/users/@me", None, Some(body), None)
+            .await
+    }
+
     /// the guilds this account is in
     pub async fn current_user_guilds(&self) -> Result<Vec<Value>, Error> {
         self.request(Method::Get, Route::CurrentUserGuilds, "/users/@me/guilds", None, None, None)

@@ -828,6 +828,11 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
     }
     if member.id == app.snapshot.me {
         items.push(OverlayItem {
+            label: "change your bio".to_owned(),
+            key: Some("enter".to_owned()),
+            description: Some("empty clears it".to_owned()),
+        });
+        items.push(OverlayItem {
             label: "change your name".to_owned(),
             key: Some("enter".to_owned()),
             description: Some("across discord".to_owned()),
@@ -1663,6 +1668,8 @@ pub struct App {
     pub renaming_thread: Option<String>,
     /// a prompt is open to change the name discord shows for this account
     pub renaming_self: bool,
+    /// a prompt is open to change the bio on this account's profile
+    pub editing_bio: bool,
     /// has the direct message list been asked for yet
     pub dm_requested: bool,
     /// the servers whose threads have been asked for, so a channel row can say when a
@@ -1920,6 +1927,7 @@ impl App {
             thread_open: None,
             renaming_thread: None,
     renaming_self: false,
+    editing_bio: false,
             dm_requested: false,
         threads_asked: std::collections::HashSet::new(),
             autocomplete: None,
@@ -2050,6 +2058,17 @@ impl App {
     /// the hint is the box's own, because an empty answer here keeps the name rather
     /// than clearing anything, and one place builds this prompt so the menu and the
     /// frame a render draws cannot say different things
+    /// the prompt that changes the bio on this account's profile
+    pub fn bio_prompt(&mut self) {
+        self.editing_bio = true;
+        self.open_overlay(OverlayKind::Prompt);
+        if let Some(overlay) = &mut self.overlay {
+            overlay.title = Some("your bio".to_owned());
+            // empty, and an empty answer clears it: discord takes a blank bio
+            overlay.query = String::new();
+        }
+    }
+
     /// the prompt that changes the name discord shows for this account
     pub fn rename_self_prompt(&mut self, current: &str) {
         self.renaming_self = true;

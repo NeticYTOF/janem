@@ -640,7 +640,7 @@ fn run_tui(
                     Err(err) => Some(format!("could not react: {}", err.message())),
                 }
             }
-            Action::Ask(_) | Action::Nickname { .. } | Action::Note { .. } | Action::Aloud { .. } => {
+            Action::Ask(_) | Action::Nickname { .. } | Action::GuildPronouns { .. } | Action::Note { .. } | Action::Aloud { .. } => {
                 let (Some(sender), Some(runtime)) = (sender.as_ref(), runtime_handle.as_ref()) else {
                     return Some("not connected yet".to_owned());
                 };
@@ -651,6 +651,11 @@ fn run_tui(
                         nonce: nonce(),
                         guild_id: janem_discord::GuildId(id),
                         nick,
+                    }),
+                    Action::GuildPronouns { guild, pronouns } => number(&guild).map(|id| Command::GuildPronouns {
+                        nonce: nonce(),
+                        guild_id: janem_discord::GuildId(id),
+                        pronouns,
                     }),
                     Action::Note { user, note } => number(&user).map(|id| Command::Note {
                         nonce: nonce(),

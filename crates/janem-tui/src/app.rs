@@ -900,6 +900,11 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
                 key: Some("enter".to_owned()),
                 description: Some("empty puts your name back".to_owned()),
             });
+            items.push(OverlayItem {
+                label: "change your pronouns here".to_owned(),
+                key: Some("enter".to_owned()),
+                description: Some("empty clears them".to_owned()),
+            });
         }
     }
     if member.bot {
@@ -1875,6 +1880,8 @@ pub struct App {
     pub editing_pronouns: bool,
     /// the prompt that changes your nickname in the open server is open
     pub editing_nickname: bool,
+    /// the prompt that changes the pronouns this server shows for you is open
+    pub editing_guild_pronouns: bool,
     /// has the direct message list been asked for yet
     pub dm_requested: bool,
     /// the servers whose threads have been asked for, so a channel row can say when a
@@ -2180,6 +2187,7 @@ impl App {
     editing_avatar: false,
     editing_pronouns: false,
     editing_nickname: false,
+    editing_guild_pronouns: false,
             dm_requested: false,
         threads_asked: std::collections::HashSet::new(),
             autocomplete: None,
@@ -2369,6 +2377,16 @@ impl App {
         use base64::Engine;
         let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
         Ok(format!("data:{kind};base64,{encoded}"))
+    }
+
+    /// the prompt that changes the pronouns this server shows on your profile
+    pub fn guild_pronouns_prompt(&mut self) {
+        self.editing_guild_pronouns = true;
+        self.open_overlay(OverlayKind::Prompt);
+        if let Some(overlay) = &mut self.overlay {
+            overlay.title = Some("your pronouns here".to_owned());
+            overlay.query = String::new();
+        }
     }
 
     /// the prompt that changes your nickname in the server being read

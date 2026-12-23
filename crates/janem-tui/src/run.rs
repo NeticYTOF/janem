@@ -786,6 +786,8 @@ pub enum Action {
     Ask(janem_discord::Ask),
     /// what this account is called in the server being read
     Nickname { guild: String, nick: String },
+    /// the pronouns this server shows on your profile in it
+    GuildPronouns { guild: String, pronouns: String },
     /// the private note on somebody
     Note { user: String, note: String },
     /// a message read aloud
@@ -2988,6 +2990,15 @@ fn pick_prompt(app: &mut App, text: &str) -> Action {
             }
         };
     }
+    // a prompt opened to change the pronouns this server shows answers that, and an
+    // empty line clears them
+    if std::mem::take(&mut app.editing_guild_pronouns) {
+        let Some(guild) = app.selected_guild().map(|row| row.id.clone()) else {
+            app.notice = Some("guild pronouns belong to a server".to_owned());
+            return Action::None;
+        };
+        return Action::GuildPronouns { guild, pronouns: text.trim().chars().take(40).collect() };
+    }
     // a prompt opened to change your nickname answers that, and it belongs to the server
     // that is open, which is the one the card was drawn in
     if std::mem::take(&mut app.editing_nickname) {
@@ -4510,6 +4521,11 @@ fn pick_profile(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
             .unwrap_or_default();
         app.close_overlay();
         app.rename_self_prompt(&current);
+        return Action::None;
+    }
+    if item.label == "change your pronouns here" {
+        app.close_overlay();
+        app.guild_pronouns_prompt();
         return Action::None;
     }
     if item.label == "change your nickname here" {
@@ -7833,6 +7849,47 @@ mod tests {
         assert_eq!(
             handle_key(&mut app, key(KeyCode::Enter)),
             Action::Nickname { guild: app.selected_guild().map(|row| row.id.clone()).unwrap_or_default(), nick: String::new() }
+        );
+    }
+
+    #[test]
+    fn your_own_card_can_change_the_pronouns_this_server_shows() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me = me;
+        app.member_index = 0;
+        let guild = app.selected_guild().map(|row| row.id.clone()).expect("a server to be open");
+        app.open_overlay(OverlayKind::Profile);
+        let labels: Vec<String> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|item| item.label.clone()).collect())
+            .unwrap_or_default();
+        assert!(labels.contains(&"change your pronouns here".to_owned()), "{labels:?}");
+        let at = labels.iter().position(|label| label == "change your pronouns here").unwrap_or(0);
+        if let Some(overlay) = app.overlay.as_mut() {
+            overlay.selected = at;
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.editing_guild_pronouns, "the prompt is open for the guild pronouns");
+        for ch in "she/her".chars() {
+            let _ = handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::GuildPronouns { guild: guild.clone(), pronouns: "she/her".to_owned() }
+        );
+        assert!(!app.editing_guild_pronouns);
+        // an empty answer clears them here, and the account's own pronouns are untouched
+        app.guild_pronouns_prompt();
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::GuildPronouns { guild, pronouns: String::new() }
         );
     }
 

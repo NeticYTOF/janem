@@ -55,6 +55,8 @@ pub enum Command {
     Ask { nonce: String, ask: crate::Ask },
     /// what this account is called in one server
     Nickname { nonce: String, guild_id: GuildId, nick: String },
+    /// change the pronouns this server shows on your profile in it
+    GuildPronouns { nonce: String, guild_id: GuildId, pronouns: String },
     /// the private note on somebody
     Note { nonce: String, user_id: crate::ids::UserId, note: String },
     /// a message read aloud
@@ -2156,6 +2158,12 @@ async fn handle_command(
             Err(error) => fail(nonce, error).await,
         },
         Command::Nickname { nonce, guild_id, nick } => match rest.nickname(guild_id, &nick).await {
+            Ok(()) => {
+                let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
+        Command::GuildPronouns { nonce, guild_id, pronouns } => match rest.guild_pronouns(guild_id, &pronouns).await {
             Ok(()) => {
                 let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
             }

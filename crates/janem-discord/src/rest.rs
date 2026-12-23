@@ -1244,6 +1244,14 @@ impl Rest {
         Ok(())
     }
 
+    /// change the pronouns this server shows on your profile in it
+    pub async fn guild_pronouns(&self, guild: GuildId, pronouns: &str) -> Result<(), Error> {
+        let path = format!("/guilds/{guild}/members/@me");
+        let body = serde_json::json!({ "pronouns": pronouns });
+        let _: Value = self.request(Method::Patch, Route::Chore, &path, None, Some(body), None).await?;
+        Ok(())
+    }
+
     /// the note only you can see on somebody
     pub async fn set_note(&self, user: crate::ids::UserId, note: &str) -> Result<(), Error> {
         let path = format!("/users/@me/notes/{user}");

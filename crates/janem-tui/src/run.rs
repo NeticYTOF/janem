@@ -155,19 +155,22 @@ impl Live {
                     // stops being about a nonce, which means nothing to a person
                     if let janem_discord::Error::RateLimit { retry_after_ms, .. } = &error {
                         let seconds = retry_after_ms.div_ceil(1000);
-                        if let Some(channel) = app.selected_channel().map(|row| row.id.clone()) {
+                        // only a message that was held says anything about sending more there
+                        if let Some(channel) = app.sending_to(&nonce) {
                             app.hold_channel(&channel, seconds);
                         }
                     }
                     // a refused file send puts its files back under the box, because the
                     // sentence on its own leaves walking the picker again as the only way
                     // to try once more
+                    let sent = app.sending_to(&nonce).is_some();
                     let files = app.files_refused(&nonce);
                     let words = app.text_refused(&nonce);
                     let edit = app.edit_refused(&nonce);
                     let said = match &error {
                         janem_discord::Error::RateLimit { retry_after_ms, .. } => format!(
-                            "discord is holding this channel for {}s",
+                            "discord {} for {}s",
+                            if sent { "is holding this channel" } else { "wants no more of that" },
                             retry_after_ms.div_ceil(1000)
                         ),
                         // the transport's own words are a url and a rust error, and
@@ -1730,10 +1733,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 // last one, so the box waits here rather than letting discord say no.
                 // an edit is not a new message and is not held by it
                 if app.edit_target.is_none() {
-                    let channel = app
-                        .selected_channel()
-                        .map(|row| row.id.clone())
-                        .unwrap_or_default();
+                    let channel = app.composer_channel().unwrap_or_default();
                     if let Some(wait) = crate::app::slow_mode_wait(app, &channel) {
                         app.notice = Some(if crate::app::rate_limited(app, &channel) {
                             format!(
@@ -1751,9 +1751,6 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                         app.editing = true;
                         return Action::None;
                     }
-                    if !channel.is_empty() {
-                        app.last_sent.insert(channel, std::time::Instant::now());
-                    }
                 }
                 // a send while the socket is down would come back as a raw network
                 // error and cost the wait for the reconnect, so the box says what is
@@ -1769,6 +1766,12 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                     app.composer_at = None;
                     app.editing = true;
                     return Action::None;
+                }
+                // it goes out now, and that is what the next one waits from
+                if app.edit_target.is_none()
+                    && let Some(channel) = app.composer_channel()
+                {
+                    app.last_sent.insert(channel, std::time::Instant::now());
                 }
                 // files picked from the list go out with whatever was typed above
                 // them, which is the whole reason they are held rather than sent at
@@ -12480,6 +12483,61 @@ mod tests {
             Action::Send(text) => assert_eq!(text, "hello again"),
             other => panic!("expected a send, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_reaction_asked_for_too_fast_does_not_hold_the_box() {
+        let (sender, events) = tokio::sync::mpsc::channel(4);
+        let mut live =
+            Live::new(janem_discord::CacheView::new(janem_discord::Cache::new()), events);
+        let mut app = main_app();
+        app.channel_index = app.snapshot.channels.iter().position(|row| !row.is_category).unwrap();
+        let here = app.selected_channel().unwrap().id.clone();
+        let refuse = |nonce: &str| {
+            let error = janem_discord::Error::RateLimit { retry_after_ms: 60_000, global: false };
+            let nonce = nonce.to_owned();
+            sender.try_send(janem_discord::ClientEvent::CommandFailed { nonce, error }).unwrap();
+        };
+        refuse("a reaction");
+        live.pump(&mut app);
+        assert!(!crate::app::rate_limited(&app, &here));
+        // a message held where it was sent holds that channel and not the one on screen
+        app.sending_text.push(("m".to_owned(), "77".to_owned(), "hello".to_owned()));
+        refuse("m");
+        live.pump(&mut app);
+        assert!(crate::app::rate_limited(&app, "77"));
+        assert!(!crate::app::rate_limited(&app, &here));
+    }
+
+    #[test]
+    fn a_slow_mode_counts_from_what_was_really_said() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.channel_index = app.snapshot.channels.iter().position(|row| !row.is_category).unwrap();
+        app.snapshot.channels[app.channel_index].slow_mode = 21600;
+        let channel = app.selected_channel().unwrap().id.clone();
+        let enter = |app: &mut App| {
+            app.editing = true;
+            app.composer = "hello".to_owned();
+            handle_key(app, key(KeyCode::Enter))
+        };
+        // with no connection nothing goes out
+        app.snapshot.connection = crate::app::Connection::Offline { reason: "gone".to_owned() };
+        assert_eq!(enter(&mut app), Action::None);
+        app.snapshot.connection = crate::app::Connection::Ready;
+        assert_eq!(enter(&mut app), Action::Send("hello".to_owned()));
+        assert_eq!(enter(&mut app), Action::None, "and now there is a wait");
+        // one that was refused was not said either
+        app.sending_text.push(("a".to_owned(), channel, "hello".to_owned()));
+        app.text_refused("a");
+        assert_eq!(enter(&mut app), Action::Send("hello".to_owned()));
+        // a thread has a slow mode of its own, and some people are never held
+        app.thread_open = Some(("77".to_owned(), "a thread".to_owned()));
+        assert_eq!(enter(&mut app), Action::Send("hello".to_owned()));
+        app.thread_open = None;
+        assert_eq!(enter(&mut app), Action::None);
+        app.granted = Some(janem_discord::permission::BYPASS_SLOW_MODE | janem_discord::permission::SEND);
+        assert_eq!(enter(&mut app), Action::Send("hello".to_owned()));
     }
 
     #[test]

@@ -957,7 +957,7 @@ pub fn slow_mode_wait(app: &App, channel: &str) -> Option<u64> {
         }
     }
     let row = app.snapshot.channels.iter().find(|row| row.id == channel)?;
-    if row.slow_mode == 0 {
+    if row.slow_mode == 0 || app.holds(janem_discord::permission::BYPASS_SLOW_MODE) {
         return None;
     }
     let last = app.last_sent.get(channel)?;
@@ -3267,6 +3267,13 @@ impl App {
             .map(|row| (row.id.clone(), row.body.clone()))
     }
 
+    /// the channel a message on its way was sent to, when that is what a number stands for
+    pub fn sending_to(&self, nonce: &str) -> Option<String> {
+        let text = self.sending_text.iter().map(|(sent, channel, _)| (sent, channel));
+        let files = self.sending_files.iter().map(|(sent, channel, ..)| (sent, channel));
+        text.chain(files).find(|(sent, _)| *sent == nonce).map(|(_, channel)| channel.clone())
+    }
+
     /// put a refused send's files back under the box, and say what became of them
     ///
     /// the nonce is checked, so a refusal for some other command does not bring back a
@@ -3278,6 +3285,8 @@ impl App {
             return Refusal::NotMine;
         };
         let (_, channel, files, said) = self.sending_files.remove(at);
+        // nothing was said there after all, so there is nothing for a slow mode to count from
+        self.last_sent.remove(&channel);
         let here = self.composer_channel().as_ref() == Some(&channel);
         // what was written with them comes back the same way as words sent on their own
         if here && self.composer.trim().is_empty() {
@@ -3309,6 +3318,7 @@ impl App {
             return Refusal::NotMine;
         };
         let (_, channel, text) = self.sending_text.remove(at);
+        self.last_sent.remove(&channel);
         let here = self.composer_channel().as_ref() == Some(&channel);
         if here && self.composer.trim().is_empty() {
             self.composer = text;

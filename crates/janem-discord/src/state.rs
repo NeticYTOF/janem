@@ -54,6 +54,8 @@ pub mod permission {
     pub const SEND_IN_THREADS: u64 = 1 << 38;
     /// pin a message
     pub const PIN: u64 = 1 << 51;
+    /// not be held by a slow mode
+    pub const BYPASS_SLOW_MODE: u64 = 1 << 52;
 }
 
 /// a guild as the interface needs it: a rail entry with its counts

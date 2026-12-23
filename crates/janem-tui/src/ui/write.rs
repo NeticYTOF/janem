@@ -91,18 +91,23 @@ fn banner(app: &App) -> Option<(String, Token)> {
     }
     // a channel with a slow mode is worth knowing about before the send that waits,
     // because a box that refuses for no visible reason looks broken
-    if let Some(row) = app.selected_channel() {
-        if let Some(wait) = crate::app::slow_mode_wait(app, &row.id) {
+    if let Some(channel) = app.composer_channel() {
+        if let Some(wait) = crate::app::slow_mode_wait(app, &channel) {
             // the wait is named for what caused it: a channel with no slow mode of its
             // own that says "slow mode" is a sentence about the wrong thing
-            let said = if crate::app::rate_limited(app, &row.id) {
+            let said = if crate::app::rate_limited(app, &channel) {
                 format!("discord is holding this channel for {wait}s")
             } else {
                 format!("slow mode: {wait}s left before the next message")
             };
             return Some((said, Token::Warn));
         }
-        if row.slow_mode > 0 {
+        // a thread is not held by the channel it hangs off, and some people are never held
+        if let Some(row) = app.selected_channel()
+            && row.id == channel
+            && row.slow_mode > 0
+            && !app.holds(janem_discord::permission::BYPASS_SLOW_MODE)
+        {
             let said = format!("slow mode: one message every {}s", row.slow_mode);
             return Some((said, Token::Muted));
         }

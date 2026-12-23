@@ -885,7 +885,20 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
     /// the keys that fire a binding, written the way the overlay shows them
     pub fn keys_label(&self, binding: Binding) -> String {
         let labels: Vec<String> = self.keys(binding).iter().map(Key::label).collect();
+        if labels.is_empty() {
+            // a binding that only runs from a chord shows the chord, so a list of keys
+            // never has a blank where one belongs
+            return self.chord_label(binding).unwrap_or_default();
+        }
         labels.join(" / ")
+    }
+
+    /// the chord that runs a binding, written the way a person presses it, if it has one
+    pub fn chord_label(&self, binding: Binding) -> Option<String> {
+        self.chords
+            .iter()
+            .find(|(_, runs)| **runs == binding)
+            .map(|((prefix, letter), _)| format!("{prefix} {letter}"))
     }
 
     /// what the leader window answers to, by chord
@@ -959,15 +972,11 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
 
     /// the first key a binding has, for a hint with no room for the others
     pub fn first_label(&self, binding: Binding) -> String {
-        self.keys(binding).first().map(Key::label).unwrap_or_else(|| {
-            // a binding that only runs from a chord shows the chord, so a list of keys
-            // never has a blank where one belongs
-            self.chords
-                .iter()
-                .find(|(_, runs)| **runs == binding)
-                .map(|((prefix, letter), _)| format!("{prefix} {letter}"))
-                .unwrap_or_default()
-        })
+        self.keys(binding)
+            .first()
+            .map(Key::label)
+            .or_else(|| self.chord_label(binding))
+            .unwrap_or_default()
     }
 
     /// the first binding in `place` that this key fires
@@ -1312,6 +1321,19 @@ mod tests {
 
     fn press_ctrl(ch: char) -> KeyEvent {
         KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL)
+    }
+
+    #[test]
+    fn a_binding_that_only_runs_from_a_chord_shows_its_chord() {
+        let keymap = Keymap::defaults();
+        assert_eq!(
+            keymap.keys_label(Binding::RemoveLastAttachment),
+            "ctrl+x a",
+            "a list of keys shows the chord rather than a blank"
+        );
+        assert_eq!(keymap.first_label(Binding::RemoveLastAttachment), "ctrl+x a");
+        // and it is still not fired by any key on its own
+        assert!(keymap.keys(Binding::RemoveLastAttachment).is_empty());
     }
 
     #[test]

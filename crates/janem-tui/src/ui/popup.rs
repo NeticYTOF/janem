@@ -103,7 +103,14 @@ fn person_row(app: &App) -> Option<u16> {
 fn place(app: &App, kind: OverlayKind, wide: u16, tall: u16, drawer: bool) -> Place {
     let regions = app.regions.get();
     let pane = regions.messages;
-    let mut card = Rect { x: pane.x, y: pane.bottom().saturating_sub(tall), width: wide, height: tall };
+    // a drawer is as wide as the conversation; on a wide screen that is wider than the
+    // drawer itself, so it sits in the middle of the pane rather than hugging its left edge
+    let mut card = Rect {
+        x: pane.x + pane.width.saturating_sub(wide) / 2,
+        y: pane.bottom().saturating_sub(tall),
+        width: wide,
+        height: tall,
+    };
     if drawer {
         return Place { card, drawer };
     }

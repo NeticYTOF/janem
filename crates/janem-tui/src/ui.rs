@@ -241,17 +241,27 @@ fn conversation(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
         Constraint::Length(write::height(app, column)),
     ])
     .split(area);
-    talk::messages(buf, app, rows[1], column);
+    // on a wide screen the words stop at a readable measure rather than running the whole
+    // pane. what is left over is split evenly either side, so the column sits in the middle
+    // of the pane instead of hugging its left edge, and the box under it lines up with it
+    let block = column.text + column.measure + 2;
+    let inset = area.width.saturating_sub(block) / 2;
+    let inside = |row: Rect| Rect {
+        x: row.x + inset,
+        width: row.width.saturating_sub(inset * 2),
+        ..row
+    };
+    talk::messages(buf, app, inside(rows[1]), column);
     paint::fill(buf, rows[0], app.theme.color(Token::Surface));
     talk::header(buf, app, look.title(rows[0]));
-    talk::typing(buf, app, rows[2], column);
-    write::count(buf, app, rows[2]);
+    talk::typing(buf, app, inside(rows[2]), column);
+    write::count(buf, app, inside(rows[2]));
     if strip > 0 {
         talk::call_strip(buf, app, rows[3]);
     }
-    write::composer(buf, app, rows[4], column);
-    write::suggestions(buf, app, rows[1].union(rows[2]), column);
-    talk::notice(buf, app, rows[1]);
+    write::composer(buf, app, inside(rows[4]), column);
+    write::suggestions(buf, app, inside(rows[1].union(rows[2])), column);
+    talk::notice(buf, app, inside(rows[1]));
 }
 
 /// the picture of a share being watched

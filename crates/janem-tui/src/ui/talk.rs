@@ -598,6 +598,7 @@ fn settle(app: &App, spans: &[(usize, usize)], target: usize, bottom: usize, hei
         if memory.newest != newest_id && known && !memory.newest_pending {
             for row in messages.iter().rev().take_while(|row| row.id != memory.newest).take(8) {
                 app.motion.fire(&format!("landed:{}", row.id), 320.0);
+                app.motion.fire("stir", 2600.0);
             }
         }
     }

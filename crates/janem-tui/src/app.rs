@@ -1931,6 +1931,10 @@ pub struct App {
     pub scenery: bool,
     /// the moment the scene is at, which holds still while the window is not looked at
     pub scene_at: std::cell::Cell<f32>,
+    /// what the clock said when the scene was last drawn, and nothing before it has been
+    pub scene_clock: std::cell::Cell<f32>,
+    /// where in its hour the scene starts, so that it is not the same one at every start
+    pub scene_from: f32,
     /// what lives in the scene, and where
     pub(crate) world: std::cell::RefCell<crate::scenery::World>,
     /// the look to go back to while another is being tried on in the list
@@ -2063,6 +2067,8 @@ impl App {
             post_rows: std::cell::RefCell::default(),
             scenery: false,
             scene_at: std::cell::Cell::new(4.0),
+            scene_clock: std::cell::Cell::new(f32::NAN),
+            scene_from: 0.0,
             world: std::cell::RefCell::default(),
             look_before: None,
         }

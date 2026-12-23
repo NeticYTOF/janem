@@ -28,8 +28,11 @@ fn about_a_message(kind: OverlayKind) -> bool {
 
 /// where the message under the cursor is on screen
 fn message_rows(app: &App) -> Option<Rect> {
+    if app.regions.get().messages.width < 20 {
+        return None;
+    }
     let (top, bottom) = app.message_rows.borrow().get(app.message_index).copied()?;
-    let pane = app.regions.get().messages;
+    let pane = pane(app);
     (top <= bottom && pane.height > 0).then(|| {
         Rect { y: top, height: bottom - top + 1, ..pane }.intersection(pane)
     })
@@ -46,7 +49,7 @@ struct Place {
 /// the drawer is as wide as the conversation. where that is narrow because the people are
 /// out, it goes over them as well, since nobody is reading that list with a popup up
 fn shape(app: &App, kind: OverlayKind, area: Rect) -> (u16, bool) {
-    let pane = app.regions.get().messages;
+    let pane = pane(app);
     if about_a_message(kind) && message_rows(app).is_some() {
         return (50.min(pane.width.saturating_sub(2)), false);
     }
@@ -63,10 +66,21 @@ fn person_row(app: &App) -> Option<u16> {
     (app.regions.get().members.width > 0).then_some(row.0)
 }
 
+/// what a popup is laid over: the conversation, or the whole window when that is so narrow
+/// that the conversation is not on it, or is still sliding in
+fn pane(app: &App) -> Rect {
+    let regions = app.regions.get();
+    if regions.window < 60 {
+        Rect { x: 0, width: regions.window, ..regions.messages }
+    } else {
+        regions.messages
+    }
+}
+
 /// where a popup goes, once it is known how big it is
 fn place(app: &App, kind: OverlayKind, wide: u16, tall: u16, drawer: bool) -> Place {
     let regions = app.regions.get();
-    let pane = regions.messages;
+    let pane = pane(app);
     let mut card = Rect {
         x: pane.x,
         y: pane.bottom().saturating_sub(tall),
@@ -121,7 +135,10 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     };
 
     let title = overlay.title.clone().unwrap_or_else(|| kind.title().to_owned());
-    let hint = overlay.hint.clone().unwrap_or_else(|| kind.hint(&app.keymap));
+    let most = pane(app).height.saturating_sub(1).min((area.height * 4 / 5).max(22));
+    // in a very short window the list comes before the keys that work on it
+    let short = most < 9;
+    let hint = if short { String::new() } else { overlay.hint.clone().unwrap_or_else(|| kind.hint(&app.keymap)) };
     let hint_wide = cell_width(&hint);
     // the keys share the title's row when they both fit and get one of their own when not,
     // with room kept for a long list to say where in itself it is
@@ -130,13 +147,14 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     let field = overlay.typing();
     // the top edge, the title, the keys, a row of air; then the list; then either the
     // line to type in with its edges or one row to end on
-    let head = 3 + u16::from(stacked);
+    let head = if short { 2 } else { 3 + u16::from(stacked) };
     let foot = if field { 3 } else { 1 };
     // when something in the list does not fit its row, the row the cursor is on is said
     // whole under the list. the room for it is there for every row or for none, so the box
     // does not change size as the cursor walks
     let said = if cut > 0 { cut as u16 + 1 } else { 0 };
-    let most = app.regions.get().messages.height.saturating_sub(1).min((area.height * 4 / 5).max(22));
+    // and it is only said where that still leaves a list to walk
+    let (cut, said) = if most < head + foot + said + 9 { (0, 0) } else { (cut, said) };
     // a drawer that is typed in keeps the height of the whole list while it is filtered:
     // the rows change under the eye and the box they are in does not
     let kept = if field && kind != OverlayKind::Prompt { overlay.items.len() } else { 0 };

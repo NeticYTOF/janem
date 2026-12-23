@@ -6,56 +6,70 @@
 use std::f32::consts::{PI, TAU};
 
 use super::canvas::{Canvas, Point, Rgb, chance, cloud, mix, noise, rgb, smooth};
-use super::{Home, Patch, Room, World};
+use super::{Home, Patch, Room, World, zoom};
 use crate::looks::Scene;
 
 const WHITE: Rgb = [1.0, 1.0, 1.0];
 
 /// how much room each scene's inhabitants want
-pub(super) fn room(scene: Scene) -> Room {
+pub(super) fn room(scene: Scene, zoom: f32) -> Room {
     let (least, most, count) = match scene {
-        Scene::Garden => ((10, 5), (44, 10), 7),
-        Scene::Petals => ((24, 8), (50, 15), 2),
+        Scene::Garden => ((10, 5), (56, 15), 5),
+        Scene::Petals => ((24, 8), (66, 18), 1),
         Scene::Bamboo => ((10, 9), (34, 20), 6),
-        Scene::Hills => ((14, 6), (38, 11), 4),
-        Scene::Pond => ((22, 6), (46, 11), 7),
-        Scene::Ocean => ((14, 7), (24, 9), 1),
+        Scene::Hills => ((14, 5), (38, 11), 4),
+        Scene::Pond => ((14, 6), (46, 12), 7),
+        Scene::Ocean => ((12, 5), (26, 10), 1),
         Scene::Glow => ((9, 7), (22, 16), 6),
         Scene::Veins | Scene::Seigaiha | Scene::Rainfall | Scene::Curtains | Scene::Cracks => ((1, 1), (1, 1), 0),
     };
-    Room { least, most, count }
+    // the sky of the two that have a sky
+    let down = match scene {
+        Scene::Hills => 0.74,
+        Scene::Ocean => 0.66,
+        _ => 1.0,
+    };
+    let most = ((most.0 as f32 * zoom) as usize, (most.1 as f32 * zoom) as usize);
+    Room { least, most, count, down }
 }
 
 pub(super) fn paint(c: &mut Canvas, world: &mut World, scene: Scene, t: f32) {
+    let zoom = zoom((c.w as usize / 2, c.h as usize / 4));
     let homes = std::mem::take(&mut world.homes);
     match scene {
-        Scene::Garden => each(c, &homes, |c, home| garden(c, home, t)),
-        Scene::Veins => inlay(c, &mut world.still, t, &DAY),
-        Scene::Seigaiha => seigaiha(c, t),
-        Scene::Petals => {
-            each(c, &homes, |c, home| bough(c, home, t));
-            petals(c, t);
+        Scene::Garden => {
+            drift(c, t, &POLLEN, zoom);
+            each(c, &homes, |c, home| garden(c, home, t, zoom));
         }
-        Scene::Bamboo => each(c, &homes, |c, home| grove(c, home, t)),
+        Scene::Veins => inlay(c, &mut world.still, t, &DAY),
+        Scene::Seigaiha => seigaiha(c, t, zoom),
+        Scene::Petals => {
+            each(c, &homes, |c, home| bough(c, home, t, zoom));
+            drift(c, t, &BLOSSOM, zoom);
+        }
+        Scene::Bamboo => {
+            drift(c, t, &LEAVES, zoom);
+            each(c, &homes, |c, home| grove(c, home, t, zoom));
+        }
         Scene::Hills => {
             // the first home is the sun's, and it goes down behind the hills
-            each(c, &homes, |c, home| sky(c, home, t));
-            hills(c, t);
+            each(c, &homes, |c, home| sky(c, home, t, zoom));
+            hills(c, t, zoom);
         }
         Scene::Pond => {
             shimmer(c, t);
-            each(c, &homes, |c, home| pond(c, home, t));
+            each(c, &homes, |c, home| pond(c, home, t, zoom));
         }
         Scene::Ocean => {
             stars(c, t, 0.62, rgb(0xcfe0ff));
-            each(c, &homes, |c, home| moon(c, home, t));
-            ocean(c, t);
+            each(c, &homes, |c, home| moon(c, home, t, zoom));
+            ocean(c, t, zoom);
         }
         Scene::Rainfall => rain(c, t),
-        Scene::Curtains => aurora(c, t),
+        Scene::Curtains => aurora(c, t, zoom),
         Scene::Glow => {
             deep(c, t);
-            each(c, &homes, |c, home| jelly(c, home, t));
+            each(c, &homes, |c, home| jelly(c, home, t, zoom));
         }
         Scene::Cracks => cracks(c, &mut world.still, t),
     }
@@ -99,23 +113,25 @@ fn flower(c: &mut Canvas, at: Point, r: f32, turn: f32, count: usize, colors: (R
 
 // ---- creme ----
 
-fn butterfly(c: &mut Canvas, at: Point, t: f32, seed: usize, lean: f32) {
+fn butterfly(c: &mut Canvas, at: Point, t: f32, seed: usize, lean: f32, big: f32) {
     let wings = [(0xe4572e, 0xf7b538), (0x2f6db5, 0x86c5e8), (0xc9447c, 0xf6a6b8), (0x1f8a80, 0x9bdcc0)][seed % 4];
     let (edge, inner) = (rgb(wings.0), rgb(wings.1));
     let open = 0.3 + 0.7 * (t * 7.5 + seed as f32).sin().abs();
     for side in [-1.0, 1.0] {
-        let to = |out: f32, up: f32| (at.0 + side * out * open + lean * up * 0.2, at.1 - up);
-        c.leaf(at, to(7.0, 5.5), 5.6, 0.66, (inner, edge), 1.0);
-        c.leaf(at, to(5.2, -4.4), 4.4, 0.62, (inner, mix(edge, inner, 0.25)), 1.0);
-        c.disc(to(4.8, 3.9), 0.8, mix(inner, WHITE, 0.6), open);
+        let to = |out: f32, up: f32| (at.0 + (side * out * open + lean * up * 0.2) * big, at.1 - up * big);
+        c.leaf(at, to(7.0, 5.5), 5.6 * big, 0.66, (inner, edge), 1.0);
+        c.leaf(at, to(5.2, -4.4), 4.4 * big, 0.62, (inner, mix(edge, inner, 0.25)), 1.0);
+        c.disc(to(4.8, 3.9), 0.8 * big, mix(inner, WHITE, 0.6), open);
     }
     let dark = rgb(0x3b2f2a);
-    c.stroke((at.0 + lean * 0.5, at.1 - 2.6), (at.0 - lean * 0.5, at.1 + 3.0), (1.3, 0.9), dark, 1.0);
+    c.stroke((at.0 + lean * 0.5, at.1 - 2.6 * big), (at.0 - lean * 0.5, at.1 + 3.0 * big), (1.3 * big, 0.9 * big), dark, 1.0);
 }
 
-fn garden(c: &mut Canvas, home: &Home, t: f32) {
+fn garden(c: &mut Canvas, home: &Home, t: f32, zoom: f32) {
     let Patch { x, y, w, h } = home.patch;
     let foot = y + h;
+    // a bigger bed has bigger flowers in it rather than more
+    let big = (h / 34.0).clamp(1.0, 1.55 * zoom);
     let (stem, leaf) = (rgb(0x3f8f6b), rgb(0x86bf74));
     // grass, the back of it paler
     for blade in 0..(w / 2.6) as usize {
@@ -126,42 +142,46 @@ fn garden(c: &mut Canvas, home: &Home, t: f32) {
         c.stroke((bx, foot), tip, (1.3, 0.4), mix(leaf, stem, chance(seed, 4)), 0.4 + chance(seed, 5) * 0.4);
     }
     let kinds = [(0xf08a5d, 0xe2492d), (0xf9cf63, 0xf0a019), (0xf4a3bd, 0xd2497e), (0x8fb8e6, 0x3a6cb6), (0xb9a2e0, 0x7a55b5)];
-    let beds = ((w - 12.0) / 15.0).max(1.0) as usize;
+    // the flowers leave the air over them to the butterfly, where there is one
+    let flown = h >= 34.0 && w >= 34.0 && home.slot % 3 != 2;
+    let air = if flown { 14.0 * zoom } else { 0.0 };
+    let beds = ((w - 12.0) / (15.0 * big)).max(1.0) as usize;
     for i in 0..beds {
         let seed = home.seed * 31 + i;
         let bx = x + 7.5 + (i as f32 + 0.5) * (w - 15.0) / beds as f32 + (chance(seed, 6) - 0.5) * 4.0;
-        let tall = (h - 8.0).min(13.0 + chance(seed, 7) * 14.0);
+        let tall = (h - 7.0 * big - air).min((13.0 + chance(seed, 7) * 14.0) * big);
         let sway = wind(t, bx) * tall * 0.075;
         let middle = (bx + sway * 0.3, foot - tall * 0.55);
         let head = (bx + sway, foot - tall);
-        c.stroke((bx, foot), middle, (1.7, 1.4), stem, 1.0);
-        c.stroke(middle, head, (1.4, 1.1), stem, 1.0);
+        c.stroke((bx, foot), middle, (1.7 * big, 1.4 * big), stem, 1.0);
+        c.stroke(middle, head, (1.4 * big, 1.1 * big), stem, 1.0);
         for (side, up) in [(1.0, 0.24), (-1.0, 0.4)] {
             let from = (bx + sway * up * 0.5, foot - tall * up);
             let droop = wind(t + 0.3, bx) * 0.6;
-            c.leaf(from, (from.0 + side * 6.5 + droop, from.1 - 3.6 - droop), 2.9, 0.45, (stem, leaf), 1.0);
+            c.leaf(from, (from.0 + side * 6.5 * big + droop, from.1 - 3.6 * big - droop), 2.9 * big, 0.45, (stem, leaf), 1.0);
         }
         let (inner, outer) = kinds[(home.seed * 2 + i * 3 + i / 5) % 5];
         let colors = (rgb(inner), rgb(outer));
-        let grown = 5.0 + chance(seed, 8) * 1.3;
+        let grown = (5.0 + chance(seed, 8) * 1.3) * big;
         if seed % 3 == 1 {
             // a tulip: two outer petals folded round a paler one
             let tilt = sway * 0.4;
             for (lean, colors) in [(0.0, (colors.1, colors.0)), (-2.6, colors), (2.6, colors)] {
-                c.leaf((head.0 + lean * 0.35, head.1 + 3.2), (head.0 + lean + tilt, head.1 - 4.8), 4.6, 0.42, colors, 1.0);
+                let lean = lean * big;
+                c.leaf((head.0 + lean * 0.35, head.1 + 3.2 * big), (head.0 + lean + tilt, head.1 - 4.8 * big), 4.6 * big, 0.42, colors, 1.0);
             }
         } else {
             let heart = if outer == 0xf0a019 { rgb(0x8a4b1c) } else { rgb(0xf5b83a) };
             flower(c, head, grown, sway * 0.12 + seed as f32, [5, 8][seed % 2], colors, heart);
         }
     }
-    if h >= 26.0 && w >= 34.0 && home.slot % 3 != 2 {
+    if flown {
         let lag = home.slot as f32 * 2.1;
         let at = (
-            x + w / 2.0 + ((t * 0.31 + lag).sin() * 0.72 + (t * 0.83 + lag).sin() * 0.28) * (w / 2.0 - 9.0),
-            y + 8.0 + ((t * 0.9 + lag).sin() * 0.5 + 0.5) * (h * 0.22) + (t * 7.5 + lag).cos() * 0.5,
+            x + w / 2.0 + ((t * 0.31 + lag).sin() * 0.72 + (t * 0.83 + lag).sin() * 0.28) * (w / 2.0 - 9.0 * zoom),
+            y + 8.0 * zoom + ((t * 0.9 + lag).sin() * 0.5 + 0.5) * (h * 0.06) + (t * 7.5 + lag).cos() * 0.5,
         );
-        butterfly(c, at, t, home.seed, (t * 0.31 + lag).cos());
+        butterfly(c, at, t, home.seed, (t * 0.31 + lag).cos(), zoom);
     }
 }
 
@@ -255,11 +275,11 @@ fn inlay(c: &mut Canvas, still: &mut Vec<[f32; 4]>, t: f32, stone: &Stone) {
 
 // ---- porcelain ----
 
-fn seigaiha(c: &mut Canvas, t: f32) {
+fn seigaiha(c: &mut Canvas, t: f32, zoom: f32) {
     let (w, h) = (c.w, c.h);
-    let (r, step) = (15.0f32, 6.6f32);
+    let (r, step) = (15.0 * zoom, 6.6 * zoom);
     let (ink, wash, pale) = (rgb(0x1f4fa8), rgb(0x5b8bd8), rgb(0xdce8f8));
-    let tall = (h * 0.5).clamp(24.0, 96.0);
+    let tall = (h * 0.5).clamp(24.0, 96.0 * zoom);
     c.wash(|x, y| {
         // the sea is deepest at the foot and its top edge comes and goes like a tide
         let edge = tall * (0.78 + 0.22 * (x * 0.017 + t * 0.35).sin() * (x * 0.006 - t * 0.13).cos());
@@ -312,11 +332,13 @@ fn gull(c: &mut Canvas, at: Point, span: f32, t: f32, color: Rgb, much: f32) {
 
 // ---- sakura ----
 
-fn bough(c: &mut Canvas, home: &Home, t: f32) {
+fn bough(c: &mut Canvas, home: &Home, t: f32, zoom: f32) {
     let Patch { x, y, w, h } = home.patch;
     let (bark, lit) = (rgb(0x6d4350), rgb(0xa67583));
-    let reach = (w - 10.0).min(84.0);
-    let joints = 5;
+    let reach = (w - 12.0).min(118.0 * zoom);
+    let joints = ((reach / 13.0 / zoom) as usize).max(4);
+    // a longer bough has bigger flowers on it
+    let big = (reach / 80.0).clamp(0.85, 1.3 * zoom);
     let at = |i: usize| {
         let p = i as f32 / joints as f32;
         let sway = wind(t, x + w) * p * p * 1.6;
@@ -325,7 +347,7 @@ fn bough(c: &mut Canvas, home: &Home, t: f32) {
     let mut flowers = Vec::new();
     for i in 0..joints {
         let (from, to) = (at(i), at(i + 1));
-        let thick = |i: usize| 4.2 * (1.0 - i as f32 / joints as f32) + 0.9;
+        let thick = |i: usize| (3.4 + reach * 0.016) * (1.0 - i as f32 / joints as f32) + 0.9;
         c.stroke(from, to, (thick(i), thick(i + 1)), bark, 1.0);
         c.stroke((from.0, from.1 - 0.8), (to.0, to.1 - 0.6), (thick(i) * 0.35, thick(i + 1) * 0.35), lit, 0.9);
         // a twig off each joint, one up and the next down
@@ -336,9 +358,9 @@ fn bough(c: &mut Canvas, home: &Home, t: f32) {
         let end = (to.0 - 5.0 - chance(seed, 10) * 5.0 + sway, (to.1 + long).clamp(y + 5.5, y + h - 6.0));
         c.stroke(to, end, (1.6, 0.8), bark, 1.0);
         if i % 2 == 0 {
-            flowers.push(((to.0, to.1 + 1.0), 4.0, seed));
+            flowers.push(((to.0, to.1 + 1.0), 4.2 * big, seed));
         }
-        flowers.push((end, 5.2, seed + 50));
+        flowers.push((end, 5.4 * big, seed + 50));
         // and a bud
         let bud = (from.0 * 0.4 + to.0 * 0.6 + 2.0, from.1 * 0.4 + to.1 * 0.6 - 3.0);
         c.leaf((bud.0, bud.1 + 2.0), (bud.0 - 1.0, bud.1 - 2.0), 2.6, 0.5, (rgb(0xb84c74), rgb(0xe98fae)), 1.0);
@@ -349,32 +371,53 @@ fn bough(c: &mut Canvas, home: &Home, t: f32) {
     }
 }
 
-fn petals(c: &mut Canvas, t: f32) {
+/// what the wind carries, and how it carries it
+struct Drift {
+    /// one of them to so many dots, and never more than so many
+    sparse: f32,
+    most: usize,
+    long: f32,
+    /// how wide it is for its length
+    wide: f32,
+    /// how fast it falls, for how fast it is blown along
+    heavy: f32,
+    colors: [Rgb; 3],
+}
+
+const BLOSSOM: Drift =
+    Drift { sparse: 620.0, most: 260, long: 2.0, wide: 1.5, heavy: 1.0, colors: [rgb(0xe8799d), rgb(0xf9c3d2), rgb(0xf3a2ba)] };
+const LEAVES: Drift =
+    Drift { sparse: 2600.0, most: 60, long: 2.9, wide: 0.75, heavy: 0.8, colors: [rgb(0x7fa544), rgb(0xb9cf7c), rgb(0xd3b45e)] };
+/// loose petals over a garden, few and small
+const POLLEN: Drift =
+    Drift { sparse: 2300.0, most: 70, long: 1.5, wide: 1.5, heavy: 0.6, colors: [rgb(0xf2b04a), rgb(0xf6c56f), rgb(0xf3a48f)] };
+
+fn drift(c: &mut Canvas, t: f32, what: &Drift, zoom: f32) {
     let (w, h) = (c.w, c.h);
-    for petal in 0..((w * h / 620.0) as usize).min(260) {
+    for petal in 0..((w * h / what.sparse / zoom) as usize).min(what.most) {
         // the near ones are bigger and fall faster
         let near = chance(petal, 21);
         let run = h + 16.0;
-        let fall = t * (4.5 + near * 6.0) + chance(petal, 22) * run;
+        let fall = t * (4.5 + near * 6.0) * what.heavy + chance(petal, 22) * run;
         let turn = (fall / run).floor() as usize;
         let y = fall % run - 8.0;
-        let drift = t * (4.0 + near * 5.0) + chance(petal, 23 + turn % 7) * (w + 20.0);
-        let x = w + 10.0 - (drift + (t * 1.1 + petal as f32).sin() * 5.0).rem_euclid(w + 20.0);
+        let along = t * (4.0 + near * 5.0) + chance(petal, 23 + turn % 7) * (w + 20.0);
+        let x = w + 10.0 - (along + (t * 1.1 + petal as f32).sin() * 5.0).rem_euclid(w + 20.0);
         let spin = t * (0.8 + chance(petal, 24) * 1.4) + petal as f32;
-        let r = 2.0 + near * 1.6;
+        let r = (what.long + near * 1.6) * zoom.sqrt();
         let (dx, dy) = (spin.cos() * r, spin.sin() * r * 0.75);
         let flat = 0.45 + 0.55 * (spin * 1.7).sin().abs();
-        let colors = (rgb(0xe8799d), mix(rgb(0xf9c3d2), rgb(0xf3a2ba), chance(petal, 25)));
-        c.leaf((x - dx, y - dy), (x + dx, y + dy), r * 1.5 * flat, 0.6, colors, 0.5 + near * 0.5);
+        let colors = (what.colors[0], mix(what.colors[1], what.colors[2], chance(petal, 25)));
+        c.leaf((x - dx, y - dy), (x + dx, y + dy), r * what.wide * flat, 0.6, colors, 0.5 + near * 0.5);
     }
 }
 
 // ---- matcha ----
 
-fn grove(c: &mut Canvas, home: &Home, t: f32) {
+fn grove(c: &mut Canvas, home: &Home, t: f32, zoom: f32) {
     let Patch { x, y, w, h } = home.patch;
     let foot = y + h;
-    let canes = ((w - 14.0) / 15.0).max(1.0) as usize;
+    let canes = ((w - 14.0) / (15.0 * zoom)).max(1.0) as usize;
     // the far canes first, paler than the near ones
     for depth in [0.0, 1.0] {
         for i in (0..canes).filter(|i| (i + home.seed) % 2 == depth as usize) {
@@ -385,9 +428,9 @@ fn grove(c: &mut Canvas, home: &Home, t: f32) {
             let tall = (h - 4.0) * (0.66 + chance(seed, 2) * 0.34);
             let bend = wind(t, bx) * tall * 0.035 + (chance(seed, 3) - 0.5) * 5.0;
             let lean = |up: f32| bx + bend * (up / tall).powi(2);
-            let thick = 1.6 + near * 1.6;
+            let thick = (1.6 + near * 1.6) * zoom;
             let (dark, body, light) = (rgb(0x4f7a2a), rgb(0x86ad4b), rgb(0xc9dc93));
-            let node = 9.5 + chance(seed, 4) * 3.0;
+            let node = (9.5 + chance(seed, 4) * 3.0) * zoom;
             let mut up = 0.0;
             let mut joint = 0;
             while up < tall {
@@ -402,12 +445,12 @@ fn grove(c: &mut Canvas, home: &Home, t: f32) {
                 if joint > 1 && !(joint + seed).is_multiple_of(3) {
                     let side = if (joint + seed).is_multiple_of(2) { 1.0 } else { -1.0 };
                     let flutter = (t * 2.1 + up * 0.3 + seed as f32).sin() * 0.7 + wind(t, bx + up) * 0.9;
-                    let twig = (b.0 + side * 4.0, b.1 - 2.4);
+                    let twig = (b.0 + side * 4.0 * zoom, b.1 - 2.4 * zoom);
                     c.stroke(b, twig, (0.9, 0.7), dark, fade);
                     for (long, drop) in [(8.5, -4.6), (11.0, 0.6), (8.0, 6.4)] {
-                        let tip = (twig.0 + side * long, twig.1 + drop + flutter);
+                        let tip = (twig.0 + side * long * zoom, twig.1 + drop * zoom + flutter);
                         let greens = if drop > 0.0 { (rgb(0x5d8a2f), rgb(0xa9c96b)) } else { (rgb(0x456f1f), rgb(0x86b04a)) };
-                        c.leaf(twig, tip, 2.1, 0.4, greens, fade);
+                        c.leaf(twig, tip, 2.1 * zoom, 0.4, greens, fade);
                     }
                 }
                 up = next;
@@ -415,33 +458,31 @@ fn grove(c: &mut Canvas, home: &Home, t: f32) {
             // the top of a cane is a spray of its own
             let crown = (lean(tall), foot - tall);
             for (out, rise) in [(-6.5, 1.0), (6.0, 0.4), (1.2, 3.8)] {
-                let tip = (crown.0 + out + wind(t, bx) * 1.4, crown.1 - rise);
-                c.leaf(crown, tip, 2.0, 0.4, (rgb(0x5d8a2f), rgb(0xa9c96b)), fade);
+                let tip = (crown.0 + out * zoom + wind(t, bx) * 1.4, crown.1 - rise * zoom);
+                c.leaf(crown, tip, 2.0 * zoom, 0.4, (rgb(0x5d8a2f), rgb(0xa9c96b)), fade);
             }
         }
     }
-    // a leaf coming down now and again
-    let (turn, at) = round(t, 9.0, chance(home.seed, 5));
-    let fall = (x + 8.0 + chance(home.seed + turn, 6) * (w - 16.0) + (at * 14.0).sin() * 4.0, y + 3.0 + at * (h - 6.0));
-    let tilt = (at * 14.0).cos();
-    let much = smooth(0.0, 0.1, at) * smooth(1.0, 0.9, at);
-    c.leaf((fall.0 - 3.5, fall.1 - tilt), (fall.0 + 3.5, fall.1 + tilt), 2.2, 0.4, (rgb(0xb98a3e), rgb(0xd9bd6a)), much);
+    // a stand with a line of words under it has no ground to be in: its foot goes into mist
+    if foot < c.h - 6.0 {
+        c.mist((x, foot - (h * 0.4).min(20.0 * zoom)), (x + w, foot));
+    }
 }
 
 // ---- dusk ----
 
-fn sky(c: &mut Canvas, home: &Home, t: f32) {
+fn sky(c: &mut Canvas, home: &Home, t: f32, zoom: f32) {
     let Patch { x, y, w, h } = home.patch;
     let middle = (x + w / 2.0, y + h / 2.0);
     if home.slot == 0 {
-        let r = (h.min(w) * 0.34).min(15.0);
+        let r = (h.min(w) * 0.34).min(15.0 * zoom);
         let sun = (middle.0, middle.1 + (t * 0.2).sin() * 1.0);
         c.glow(sun, (h.min(w) * 0.5).min(r * 1.9), rgb(0xffa36b), 0.55 + (t * 0.8).sin() * 0.06);
         c.shape((sun.0 - r - 1.0, sun.1 - r - 1.0), (sun.0 + r + 1.0, sun.1 + r + 1.0), |px, py| {
             let down = (py - sun.1) / r;
             let color = mix(rgb(0xffc65c), rgb(0xe2476a), smooth(-0.9, 0.9, down));
             // bands of haze across the lower half, sinking slowly
-            let band = ((py - t * 0.9) * TAU / 5.5).sin();
+            let band = ((py - t * 0.9) * TAU / (5.5 * zoom)).sin();
             let haze = smooth(0.1, 0.9, down) * smooth(0.35, 0.8, band) * 0.75;
             (color, (r - (px - sun.0).hypot(py - sun.1) + 0.5).clamp(0.0, 1.0) * (1.0 - haze))
         });
@@ -453,15 +494,15 @@ fn sky(c: &mut Canvas, home: &Home, t: f32) {
     }
     if home.slot % 2 == 1 {
         // a skein going home, over and over, each time a little higher or lower
-        let (turn, at) = round(t, w / 9.0 + 6.0, chance(home.seed, 3));
+        let (turn, at) = round(t, w / 9.0 + 6.0, home.slot as f32 * 0.29);
         let much = smooth(0.0, 0.16, at) * smooth(1.0, 0.84, at);
-        let lead = (x + 26.0 + at * (w - 36.0), middle.1 + (chance(turn, 4) - 0.5) * h * 0.2 - at * 4.0);
+        let lead = (x + 24.0 * zoom + at * (w - 30.0 * zoom), middle.1 + (chance(turn, 4) - 0.5) * h * 0.2 - at * 4.0);
         c.group((x, y), (x + w, y + h), much, |c| {
             for bird in 0..5usize {
                 let back = bird.div_ceil(2) as f32;
                 let side = if bird % 2 == 0 { 1.0 } else { -1.0 };
-                let at = (lead.0 - back * 8.0, lead.1 + side * back * 3.6 + (t + bird as f32).sin() * 0.7);
-                gull(c, at, 4.6, t + back * 0.17, rgb(0x6b3f73), 1.0);
+                let at = (lead.0 - back * 8.0 * zoom, lead.1 + side * back * 3.6 * zoom + (t + bird as f32).sin() * 0.7);
+                gull(c, at, 4.6 * zoom, t + back * 0.17, rgb(0x6b3f73), 1.0);
             }
         });
         return;
@@ -481,16 +522,16 @@ fn streak(c: &mut Canvas, at: Point, long: f32, color: Rgb) {
     }
 }
 
-fn hills(c: &mut Canvas, t: f32) {
+fn hills(c: &mut Canvas, t: f32, zoom: f32) {
     let (w, h) = (c.w as usize, c.h);
     let colors = [rgb(0xf6b48f), rgb(0xe58b8d), rgb(0xb5688f), rgb(0x74487f)];
-    let tall = (h * 0.34).min(64.0);
+    let tall = (h * 0.34).min(64.0 * zoom);
     // far hills drift more slowly than near ones, as they do from a train
     let tops: Vec<[f32; 4]> = (0..w)
         .map(|x| {
             std::array::from_fn(|k| {
                 let near = k as f32;
-                let at = x as f32 * (0.012 + near * 0.004) + t * (0.012 + near * 0.012) + near * 21.0;
+                let at = x as f32 / zoom * (0.012 + near * 0.004) + t * (0.012 + near * 0.012) + near * 21.0;
                 h - tall * (0.95 - near * 0.23) * (0.12 + 0.9 * smooth(0.1, 0.9, noise(at * 1.7, near))) - (noise(at * 9.0, near) - 0.5) * 3.0
             })
         })
@@ -525,7 +566,7 @@ fn shimmer(c: &mut Canvas, t: f32) {
 
 /// a koi from above. it is worked out in the fish's own measure, nose to tail, and the
 /// whole of it bends along one wave
-fn koi(c: &mut Canvas, at: Point, angle: f32, t: f32, kind: usize) {
+fn koi(c: &mut Canvas, at: Point, angle: f32, t: f32, kind: usize, big: f32) {
     let (white, orange, ink) = (rgb(0xfdf3e6), rgb(0xf4622a), rgb(0x1d2430));
     let (base, patch, spots) = match kind % 4 {
         0 => (white, orange, false),
@@ -533,25 +574,25 @@ fn koi(c: &mut Canvas, at: Point, angle: f32, t: f32, kind: usize) {
         2 => (white, rgb(0xe2452b), true),
         _ => (rgb(0xf0713a), rgb(0xfcefe0), false),
     };
-    let long = 27.0;
-    let fan = 11.0;
+    let long = 27.0 * big;
+    let fan = 11.0 * big;
     let (sin, cos) = angle.sin_cos();
     // how far to the side the spine is, so far back from the nose
     let bend = |back: f32| {
         let s = back / long;
-        (t * 5.2 - s * 3.4).sin() * (0.35 + s * s * 2.5)
+        (t * 5.2 - s * 3.4).sin() * (0.35 + s * s * 2.5) * big
     };
     let world = |back: f32, side: f32| {
         let (u, v) = (long * 0.45 - back, side + bend(back));
         (at.0 + u * cos - v * sin, at.1 + u * sin + v * cos)
     };
     // its shadow on the bottom
-    c.oval((at.0 + 3.0, at.1 + 6.0), 14.0, 3.4, angle, rgb(0x040f0e), 0.4);
+    c.oval((at.0 + 3.0 * big, at.1 + 6.0 * big), 14.0 * big, 3.4 * big, angle, rgb(0x040f0e), 0.4);
     let fin = mix(base, WHITE, 0.25);
     let scull = (t * 2.6).sin() * 1.6;
     for side in [-1.0, 1.0] {
-        c.leaf(world(8.0, side * 3.4), world(13.5 + scull * side, side * 10.0), 5.4, 0.66, (fin, mix(fin, base, 0.4)), 0.82);
-        c.leaf(world(17.5, side * 2.6), world(21.5, side * 6.0), 3.0, 0.6, (fin, base), 0.75);
+        c.leaf(world(8.0 * big, side * 3.4 * big), world((13.5 + scull * side) * big, side * 10.0 * big), 5.4 * big, 0.66, (fin, mix(fin, base, 0.4)), 0.82);
+        c.leaf(world(17.5 * big, side * 2.6 * big), world(21.5 * big, side * 6.0 * big), 3.0 * big, 0.6, (fin, base), 0.75);
     }
     let far = long + fan;
     c.shape((at.0 - far, at.1 - far * 0.7), (at.0 + far, at.1 + far * 0.7), |x, y| {
@@ -565,12 +606,12 @@ fn koi(c: &mut Canvas, at: Point, angle: f32, t: f32, kind: usize) {
         if s > 0.94 {
             // the tail: two lobes of thin silk
             let p = (back - long * 0.94) / (fan + long * 0.06);
-            let half = 0.9 + p * 5.6;
+            let half = (0.9 + p * 5.6) * big;
             let notch = 1.0 - smooth(0.45, 1.0, p) * smooth(2.6, 0.0, side.abs());
             let ray = 0.8 + 0.2 * (side * 2.2).sin();
             return (mix(patch, fin, 0.3 + p * 0.6), (half - side.abs() + 0.5).clamp(0.0, 1.0) * notch * smooth(1.05, 0.7, p) * ray * 0.95);
         }
-        let half = if s < 0.3 { 5.1 * (s / 0.3 * PI / 2.0).sin().max(0.0).powf(0.62) } else { 5.1 * (1.0 - ((s - 0.3) / 0.7).powf(1.55) * 0.82) };
+        let half = big * if s < 0.3 { 5.1 * (s / 0.3 * PI / 2.0).sin().max(0.0).powf(0.62) } else { 5.1 * (1.0 - ((s - 0.3) / 0.7).powf(1.55) * 0.82) };
         let inside = (half - side.abs() + 0.5).clamp(0.0, 1.0);
         let mark = noise(back * 0.21 + kind as f32 * 7.3, side * 0.16 + kind as f32 * 3.1 + 20.0);
         let mut color = mix(base, patch, smooth(0.47, 0.56, mark));
@@ -582,7 +623,7 @@ fn koi(c: &mut Canvas, at: Point, angle: f32, t: f32, kind: usize) {
         color = mix(color, mix(color, ink, 0.5), smooth(0.45, 1.05, edge) * 0.7);
         let ridge = smooth(0.9, 0.2, side.abs()) * smooth(0.3, 0.4, s) * smooth(0.72, 0.6, s);
         color = mix(color, mix(patch, ink, 0.25), ridge * 0.6);
-        let eye = (back - 3.6).hypot(side.abs() - 2.7);
+        let eye = (back - 3.6 * big).hypot(side.abs() - 2.7 * big);
         (mix(color, ink, smooth(1.2, 0.5, eye)), inside)
     });
 }
@@ -606,13 +647,13 @@ fn pad(c: &mut Canvas, at: Point, r: f32, turn: f32) {
     });
 }
 
-fn pond(c: &mut Canvas, home: &Home, t: f32) {
+fn pond(c: &mut Canvas, home: &Home, t: f32, zoom: f32) {
     let Patch { x, y, w, h } = home.patch;
     let middle = y + h / 2.0;
     if home.slot % 3 == 2 {
         // lilies, with a flower on the biggest
         let float = |n: f32| ((t * 0.35 + n).sin() * 1.0, (t * 0.5 + n * 2.0).cos() * 0.6);
-        let r = (h * 0.36).min(9.5);
+        let r = (h * 0.36).min(9.5 * zoom);
         let main = (x + w * 0.4 + float(0.0).0, middle + float(0.0).1);
         let (_, age) = round(t, 6.0, chance(home.seed, 5));
         for ring in 0..2 {
@@ -637,18 +678,25 @@ fn pond(c: &mut Canvas, home: &Home, t: f32) {
         flower(c, heart, r * 0.46 * open, 0.6, 6, (rgb(0xf7a3c0), WHITE), rgb(0xf9cf5e));
         return;
     }
-    // across and gone, and a while later another comes the other way
-    let life = (w - 40.0).max(6.0) / 7.0 + 5.0;
+    // along the longer way and gone, and a while later another comes from the other end
+    let tall = h > w;
+    let (along, across) = if tall { (h, w) } else { (w, h) };
+    let big = (along / 48.0).min(across / 21.0).clamp(0.58, 1.12 * zoom);
+    let travel = (along - 42.0 * big).max(2.0);
+    let life = travel / (7.0 * big.max(1.0)) + 5.0;
     let (turn, p) = round(t, life, 0.25 + chance(home.seed, 6) * 0.4);
     let way = if (turn + home.seed).is_multiple_of(2) { 1.0 } else { -1.0 };
-    let travel = (w - 44.0).max(2.0);
-    let sway = (h / 2.0 - 11.0).clamp(0.0, 9.0);
+    let sway = (across / 2.0 - 11.0 * big).clamp(0.0, 9.0).min(travel * 0.12);
     let lag = chance(turn, home.seed) * TAU;
-    let path = |p: f32| (x + w / 2.0 + way * (p - 0.5) * travel, middle + (p * TAU * 0.8 + lag).sin() * sway);
+    let path = |p: f32| {
+        // there is more of a fish behind its middle than in front of it
+        let (on, off) = (way * ((p - 0.5) * travel + 6.5 * big), (p * TAU * 0.8 + lag).sin() * sway);
+        if tall { (x + w / 2.0 + off, middle + on) } else { (x + w / 2.0 + on, middle + off) }
+    };
     let (from, at, to) = (path(p - 0.02), path(p), path(p + 0.02));
     let angle = (to.1 - from.1).atan2(to.0 - from.0);
     let much = smooth(0.0, 0.14, p) * smooth(1.0, 0.86, p);
-    c.group((x, y), (x + w, y + h), much, |c| koi(c, at, angle, t + home.seed as f32, home.slot + turn));
+    c.group((x, y), (x + w, y + h), much, |c| koi(c, at, angle, t + home.seed as f32, home.slot + turn, big));
 }
 
 // ---- tide ----
@@ -672,14 +720,14 @@ fn stars(c: &mut Canvas, t: f32, down: f32, color: Rgb) {
     }
 }
 
-fn moon(c: &mut Canvas, home: &Home, t: f32) {
+fn moon(c: &mut Canvas, home: &Home, t: f32, zoom: f32) {
     let Patch { x, y, w, h } = home.patch;
-    let r = (h.min(w) * 0.3).min(11.0);
+    let r = (h.min(w) * 0.3).min(11.0 * zoom);
     let at = (x + w / 2.0, y + h / 2.0);
     c.glow(at, h.min(w) * 0.5, rgb(0x9cc4f5), 0.42 + (t * 0.5).sin() * 0.05);
     c.shape((at.0 - r - 1.0, at.1 - r - 1.0), (at.0 + r + 1.0, at.1 + r + 1.0), |px, py| {
         let (dx, dy) = ((px - at.0) / r, (py - at.1) / r);
-        let sea = smooth(0.5, 0.68, cloud(px * 0.16 + 3.0, py * 0.16 + 8.0));
+        let sea = smooth(0.5, 0.68, cloud((px - at.0) * 1.7 / r + 3.0, (py - at.1) * 1.7 / r + 8.0));
         let color = mix(rgb(0xfdf3d3), rgb(0xcfc3a4), sea * 0.75);
         let shade = smooth(0.25, 1.15, dx * 0.75 + dy * 0.55);
         (mix(color, rgb(0x5a6a92), shade * 0.85), ((1.0 - dx.hypot(dy)) * r + 0.5).clamp(0.0, 1.0))
@@ -689,14 +737,14 @@ fn moon(c: &mut Canvas, home: &Home, t: f32) {
     c.oval((at.0 + drift, at.1 + r * 0.5), w * 0.27, 1.5, 0.0, rgb(0x5f7fb6), 0.5);
 }
 
-fn ocean(c: &mut Canvas, t: f32) {
+fn ocean(c: &mut Canvas, t: f32, zoom: f32) {
     let (w, h) = (c.w as usize, c.h);
-    let tall = (h * 0.34).min(60.0);
+    let tall = (h * 0.34).min(60.0 * zoom);
     let colors = [rgb(0x16305f), rgb(0x1d4480), rgb(0x265f9f), rgb(0x2f7fb8), rgb(0x3d9cc6)];
     let swell = |x: f32, k: f32| {
-        let run = x * (0.052 - k * 0.006) + t * (0.5 + k * 0.16);
+        let run = x / zoom * (0.052 - k * 0.006) + t * (0.5 + k * 0.16);
         let lean = run + run.sin() * 0.45;
-        lean.sin() * (2.0 + k * 0.7) + (run * 0.41 + k * 3.0).sin() * (1.2 + k * 0.5)
+        lean.sin() * (2.0 + k * 0.7) * zoom + (run * 0.41 + k * 3.0).sin() * (1.2 + k * 0.5) * zoom
     };
     let tops: Vec<[f32; 5]> = (0..w)
         .map(|x| std::array::from_fn(|k| h - tall * (1.0 - k as f32 * 0.19) + 6.0 + swell(x as f32, k as f32)))
@@ -715,7 +763,7 @@ fn ocean(c: &mut Canvas, t: f32) {
             let foam = smooth(1.9, 0.3, under) * smooth(0.3, 0.75, noise(x * 0.07 + t * (0.7 + k as f32 * 0.2), k as f32 * 5.0));
             color = mix(color, rgb(0xdff4ff), foam * (0.4 + k as f32 * 0.13));
             let glint = noise(x * 0.16 - t * 0.5, y * 0.9 + k as f32 * 9.0 + t * 0.35);
-            color = mix(color, rgb(0xa9dcf5), smooth(0.8, 0.95, glint) * 0.45);
+            color = mix(color, rgb(0xa9dcf5), smooth(0.8, 0.97, glint) * 0.3);
             out = (mix(out.0, color, there), out.1.max(there));
         }
         out
@@ -758,25 +806,15 @@ fn rain(c: &mut Canvas, t: f32) {
     for ring in 0..(w / 20.0) as usize {
         let (turn, age) = round(t, 1.3 + chance(ring, 5) * 0.8, chance(ring, 6));
         let at = (chance(ring, 7 + turn % 997) * w, h - 2.0 - chance(ring, 8 + turn % 991) * 13.0);
-        let wide = 1.0 + (1.0 - (1.0 - age).powi(2)) * 11.0;
+        let wide = 3.0 + (1.0 - (1.0 - age).powi(2)) * 10.0;
         let much = (1.0 - age).powf(1.4);
-        c.ring(at, wide, wide * 0.32, 0.9, rgb(0xb4cfe6), much * 0.8);
-        if age > 0.15 {
-            c.ring(at, wide * 0.55, wide * 0.18, 0.8, rgb(0x86a8c8), much * 0.6);
-        }
-        if age < 0.28 {
-            let up = (age / 0.28 * PI).sin();
-            for side in [-1.0, 0.0, 1.0] {
-                let spray = (at.0 + side * (1.0 + age * 12.0), at.1 - up * (5.0 - side.abs() * 1.8));
-                c.disc(spray, 0.7, rgb(0xe2f0fb), 0.85 * (1.0 - age * 2.5));
-            }
-        }
+        c.ring(at, wide, wide * 0.3, 0.8, rgb(0x9dbcd8), much * 0.6);
     }
 }
 
 // ---- aurora ----
 
-fn aurora(c: &mut Canvas, t: f32) {
+fn aurora(c: &mut Canvas, t: f32, zoom: f32) {
     let (w, h) = (c.w as usize, c.h);
     stars(c, t, 0.8, rgb(0xdfe6ff));
     // one falling star every so often
@@ -823,14 +861,14 @@ fn aurora(c: &mut Canvas, t: f32) {
         if all <= 0.004 { (green, 0.0) } else { (color.map(|part| part / all), all.min(0.92) * 0.9) }
     });
     // the ridge under it, snow on the tops, and light on the snow
-    let tall = (h * 0.24).min(46.0);
+    let tall = (h * 0.24).min(46.0 * zoom);
     let ridge: Vec<[f32; 2]> = (0..w)
         .map(|x| {
             let x = x as f32;
             let jag = |x: f32, s: f32| 1.0 - (noise(x, s) * 2.0 - 1.0).abs();
             [
-                h - tall * (0.3 + 0.7 * jag(x * 0.014 + 3.0, 5.0)) - jag(x * 0.07, 6.0) * 4.0,
-                h - tall * (0.12 + 0.4 * jag(x * 0.02 + 9.0, 2.0)) - jag(x * 0.11, 3.0) * 3.0,
+                h - tall * (0.3 + 0.7 * jag(x / zoom * 0.014 + 3.0, 5.0)) - jag(x * 0.07, 6.0) * 4.0,
+                h - tall * (0.12 + 0.4 * jag(x / zoom * 0.02 + 9.0, 2.0)) - jag(x * 0.11, 3.0) * 3.0,
             ]
         })
         .collect();
@@ -891,12 +929,12 @@ fn deep(c: &mut Canvas, t: f32) {
     }
 }
 
-fn jelly(c: &mut Canvas, home: &Home, t: f32) {
+fn jelly(c: &mut Canvas, home: &Home, t: f32, zoom: f32) {
     let Patch { x, y, w, h } = home.patch;
     let seed = home.seed;
     let hues = [(0x4ff2e0, 0x2a7fd8), (0xf08be0, 0x7a4fe0), (0x8fa2ff, 0x4a45c8), (0x8ff5c6, 0x1f9fa8)][home.slot % 4];
     let (bright, dark) = (rgb(hues.0), rgb(hues.1));
-    let big = (h.min(w * 1.5) * 0.17).clamp(5.0, 9.5);
+    let big = (h.min(w * 1.5) * 0.17).clamp(5.0, 9.5 * zoom);
     let beat = t * 1.9 + seed as f32 * 1.7;
     // the bell shuts quickly and opens slowly, and each shutting is a push upward
     let squeeze = (beat + beat.sin() * 0.5).sin();
@@ -918,7 +956,7 @@ fn jelly(c: &mut Canvas, home: &Home, t: f32) {
             let p = part as f32 / 7.0;
             let trail = (beat * 0.8 - p * 3.2 + side * 1.1).sin() * p * 2.8;
             let to = (at.0 + side * rx * (0.84 - p * 0.24) + trail, at.1 + ry * 0.12 + long * p);
-            let wide = if frill { 2.3 * (1.0 - p) + 0.7 } else { 0.8 };
+            let wide = if frill { 2.3 * (1.0 - p) + 0.7 } else { 0.8 } * (big / 9.5).max(1.0);
             c.stroke(from, to, (wide, wide), mix(bright, dark, p * 0.8), (1.0 - p * 0.85) * if frill { 0.75 } else { 0.6 });
             from = to;
         }

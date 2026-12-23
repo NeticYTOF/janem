@@ -1,9 +1,9 @@
 //! What a look looks like, without a terminal: one frame as `x y glyph fg bg` lines for a
 //! program that draws pictures.
 //!
-//! `cargo run --release --example look -- creme 130x36 4.0 [bare|looks|menu|login]`
+//! `cargo run --release --example look -- creme 130x36 4.0 [bare|talk|people|looks|menu|login|Palette|..]`
 
-use janem_tui::app::{App, OverlayKind, Screen, mock_snapshot};
+use janem_tui::app::{App, OverlayKind, Pane, Screen, mock_snapshot};
 use janem_tui::{Look, Theme};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -24,10 +24,24 @@ fn main() {
         app.snapshot.members.clear();
     }
     match args.get(3).map(String::as_str) {
+        Some("talk") => app.focus = Pane::Messages,
+        Some("people") => app.focus = Pane::Members,
         Some("looks") => app.open_overlay(OverlayKind::Looks),
         Some("menu") => app.open_overlay(OverlayKind::Settings),
         Some("login") => app.screen = Screen::Login(Default::default()),
-        _ => {}
+        // any other popup, by the name it has in the code
+        Some(name) => {
+            use OverlayKind::*;
+            let all = [
+                Palette, Switcher, Threads, Links, Actions, Reactions, Profile, Pins, Inbox, Search, Keymap, Gifs,
+                Stickers, Leader, Theme, Colours, Accounts, Choice, Prompt, Confirm, People, Files, ThreadEdit,
+                Downloads, Debug, Folders, MoveToFolder, Streams, CallAudio,
+            ];
+            if let Some(kind) = all.into_iter().find(|kind| format!("{kind:?}") == name) {
+                app.open_overlay(kind);
+            }
+        }
+        None => {}
     }
     app.scenery = true;
     let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("a test terminal");

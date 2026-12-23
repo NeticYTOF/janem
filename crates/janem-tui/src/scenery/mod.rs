@@ -21,6 +21,12 @@ use canvas::{Canvas, Cell, block, smooth};
 
 static BLOCKS: LazyLock<[char; 256]> = LazyLock::new(|| std::array::from_fn(|bits| block(bits as u8)));
 
+/// how much bigger than usual the scenery is in a window this big, so a wall of a window is
+/// a big picture and not a big sheet with a small picture in the middle
+fn zoom((columns, rows): (usize, usize)) -> f32 {
+    (columns as f32 / 170.0).min(rows as f32 / 44.0).clamp(1.0, 2.6)
+}
+
 /// an empty stretch of the window, in dots
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Patch {
@@ -36,6 +42,8 @@ struct Room {
     least: (usize, usize),
     most: (usize, usize),
     count: usize,
+    /// how much of the window, from the top, is theirs: a moon does not hang in the sea
+    down: f32,
 }
 
 /// somewhere something lives
@@ -61,6 +69,9 @@ pub struct World {
     then: f32,
     /// what was free when room was last looked for, so it is not looked for again in vain
     searched: Vec<bool>,
+    /// what was free last frame, and for how long it has been just that
+    lately: Vec<bool>,
+    quiet: f32,
     /// what the terminal was last given
     sent: Vec<Option<Cell>>,
     /// what a scene worked out once and only has to light from then on
@@ -141,7 +152,7 @@ fn roomiest(free: &[bool], (columns, rows): (usize, usize), room: Room) -> Optio
     let mut heights = vec![0usize; columns];
     let mut best = None;
     let mut most = 0;
-    for row in 0..rows {
+    for row in 0..(rows as f32 * room.down) as usize {
         for (x, height) in heights.iter_mut().enumerate() {
             *height = if free[row * columns + x] { *height + 1 } else { 0 };
         }
@@ -165,6 +176,11 @@ fn roomiest(free: &[bool], (columns, rows): (usize, usize), room: Room) -> Optio
 }
 
 impl World {
+    /// a world whose first inhabitants are these ones and not the usual ones
+    pub(crate) fn begin(born: usize) -> Self {
+        Self { born, ..Self::default() }
+    }
+
     /// see that everything still has its room, and find some for what has not
     fn settle(&mut self, free: &[bool], room: Room, passed: f32) {
         let columns = self.size.0;
@@ -179,7 +195,15 @@ impl World {
             home.here = (home.here + toward).clamp(0.0, 1.0);
         }
         self.homes.retain(|home| !home.leaving || home.here > 0.0);
-        if self.searched == free {
+        // while a page is being scrolled nothing new moves in, or the window would be full of
+        // things that come up only to go away again
+        if self.lately == free {
+            self.quiet += passed;
+        } else {
+            self.lately = free.to_vec();
+            self.quiet = if passed > 100.0 { passed } else { 0.0 };
+        }
+        if self.searched == free || self.quiet < 0.35 {
             return;
         }
         let mut left = free.to_vec();
@@ -207,8 +231,9 @@ impl World {
     /// paint the look's scene wherever the window has nothing to say
     ///
     /// `shown` is how much of it has arrived, nought to one: it comes up out of the paper
-    /// when a look is first put on. `moving` is whether there will be a next frame
-    pub(crate) fn draw(&mut self, buf: &mut Buffer, theme: &Theme, area: Rect, seconds: f32, shown: f32, moving: bool) {
+    /// when a look is first put on. `clock` is the time things come and go by, which runs on
+    /// while the scene holds still, and is nothing when there will be no next frame
+    pub(crate) fn draw(&mut self, buf: &mut Buffer, theme: &Theme, area: Rect, seconds: f32, shown: f32, clock: Option<f32>) {
         let area = area.intersection(buf.area);
         if area.width < 3 || area.height < 3 {
             return;
@@ -216,12 +241,15 @@ impl World {
         let size = (area.width as usize, area.height as usize);
         let look = theme.look();
         // a still picture is a whole one: everything in it has already arrived
-        let mut passed = if moving { (seconds - self.then).clamp(0.0, 0.1) } else { 1000.0 };
-        if self.size != size || self.look != Some(look) || !moving {
-            *self = Self { look: Some(look), size, ..Self::default() };
+        let mut passed = clock.map_or(1000.0, |clock| (clock - self.then).clamp(0.0, 0.1));
+        let same = self.size == size && self.look == Some(look);
+        if !same || clock.is_none() {
+            let still = if same { std::mem::take(&mut self.still) } else { Vec::new() };
+            let born = if clock.is_some() { self.born } else { 0 };
+            *self = Self { look: Some(look), size, still, born, ..Self::default() };
             passed = 1000.0;
         }
-        self.then = seconds;
+        self.then = clock.unwrap_or(seconds);
 
         let far = survey(buf, area);
         let mut open = vec![0.0; far.len()];
@@ -239,19 +267,22 @@ impl World {
             Color::Rgb(r, g, b) => [r, g, b].map(|part| f32::from(part) / 255.0),
             _ => canvas::rgb(if look.recipe().light { 0xffffff } else { 0 }),
         };
-        self.settle(&free, scenes::room(look.recipe().scene), passed);
+        self.settle(&free, scenes::room(look.recipe().scene, zoom(size)), passed);
         let mut canvas = Canvas::new(size, paper, &open);
         scenes::paint(&mut canvas, self, look.recipe().scene, seconds);
 
         self.sent.resize(size.0 * size.1, None);
-        for at in 0..open.len() {
-            let mut now = if clear[at] { canvas.cell(at % size.0, at / size.0, theme.coarse, shown) } else { None };
-            if let (Some(new), Some(old)) = (&now, &self.sent[at])
-                && new.like(old)
-            {
-                now = Some(*old);
+        canvas::share(&mut self.sent, size.0, 8_000, |first, sent| {
+            for (at, sent) in sent.iter_mut().enumerate() {
+                let at = first + at;
+                let now = if clear[at] { canvas.cell(at % size.0, at / size.0, theme.coarse, shown) } else { None };
+                // what nobody could tell from the last frame is left as it was
+                if !matches!((&now, &*sent), (Some(new), Some(old)) if new.like(old)) {
+                    *sent = now;
+                }
             }
-            self.sent[at] = now;
+        });
+        for (at, now) in self.sent.iter().enumerate() {
             let Some(now) = now else { continue };
             let color = |[r, g, b]: [u8; 3]| Color::Rgb(r, g, b);
             let cell = &mut buf[(area.x + (at % size.0) as u16, area.y + (at / size.0) as u16)];
@@ -305,7 +336,7 @@ mod tests {
     fn paint(look: Look, area: Rect, seconds: f32) -> Buffer {
         let mut buf = Buffer::empty(area);
         buf.set_string(10, 25, "hello there", Style::default());
-        World::default().draw(&mut buf, &Theme::of(look), area, seconds, 1.0, false);
+        World::default().draw(&mut buf, &Theme::of(look), area, seconds, 1.0, None);
         buf
     }
 
@@ -340,7 +371,7 @@ mod tests {
             if let Some((x, y)) = words {
                 buf.set_string(x, y, "a word", Style::default());
             }
-            world.draw(&mut buf, &theme, area, at, 1.0, true);
+            world.draw(&mut buf, &theme, area, at, 1.0, Some(at));
             world.homes.iter().map(|home| (home.seed, home.patch, home.leaving)).collect::<Vec<_>>()
         };
         let first = frame(1.0, None);
@@ -354,6 +385,46 @@ mod tests {
             frame(1.05 + step as f32 * 0.016, Some(inside));
         }
         assert!(frame(1.8, Some(inside)).iter().all(|(seed, ..)| *seed != first[0].0));
+    }
+
+    #[test]
+    fn nothing_moves_in_while_a_page_is_scrolled() {
+        let area = Rect::new(0, 0, 100, 30);
+        let theme = Theme::of(Look::Creme);
+        let mut world = World::default();
+        let mut at = 1.0;
+        let mut frame = |world: &mut World, row: u16| {
+            let mut buf = Buffer::empty(area);
+            buf.set_string(4, row, "a line of a page that goes by and is as wide as all of this window is, or near to it", Style::default());
+            at += 0.016;
+            world.draw(&mut buf, &theme, area, 1.0, 1.0, Some(at));
+        };
+        frame(&mut world, 0);
+        let born = world.born;
+        for row in 0..60 {
+            frame(&mut world, 5 + row % 20);
+        }
+        assert_eq!(world.born, born);
+        for _ in 0..40 {
+            frame(&mut world, 15);
+        }
+        assert!(world.born > born, "and when it stops they come back");
+    }
+
+    #[test]
+    fn a_small_window_has_a_fish_in_it_and_a_big_one_has_its_moon_in_the_sky() {
+        let homes = |look: Look, w: u16, h: u16| {
+            let area = Rect::new(0, 0, w, h);
+            let mut world = World::default();
+            world.draw(&mut Buffer::empty(area), &Theme::of(look), area, 1.0, 1.0, None);
+            world.homes
+        };
+        assert!(!homes(Look::Koi, 24, 14).is_empty());
+        for (w, h) in [(80, 24), (130, 36), (200, 50), (400, 110)] {
+            let sky = homes(Look::Tide, w, h);
+            assert_eq!(sky.len(), 1, "{w}x{h}");
+            assert!(sky[0].patch.y + sky[0].patch.h <= f32::from(h) * 4.0 * 0.67, "{w}x{h}: {:?}", sky[0].patch);
+        }
     }
 
     #[test]
@@ -371,7 +442,7 @@ mod tests {
             let mut theme = Theme::of(look);
             theme.coarse = true;
             let mut buf = Buffer::empty(area);
-            World::default().draw(&mut buf, &theme, area, 1.0, 1.0, false);
+            World::default().draw(&mut buf, &theme, area, 1.0, 1.0, None);
             for cell in &buf.content {
                 let glyph = cell.symbol().chars().next().unwrap_or(' ');
                 assert!(glyph == ' ' || ('\u{2580}'..='\u{259f}').contains(&glyph), "{} {glyph:?}", look.name());
@@ -385,7 +456,7 @@ mod tests {
             for (w, h) in [(1u16, 1u16), (3, 3), (40, 12), (260, 70)] {
                 let area = Rect::new(0, 0, w, h);
                 let mut buf = Buffer::empty(area);
-                World::default().draw(&mut buf, &Theme::of(look), area, 1234.5, 1.0, false);
+                World::default().draw(&mut buf, &Theme::of(look), area, 1234.5, 1.0, None);
                 gleam(&mut buf, &Theme::of(look), area, 1234.5);
             }
         }

@@ -340,6 +340,6 @@ mod tests {
     fn a_tiny_terminal_gets_one_clear_message() {
         let app = App::new(Theme::default());
         let text = dump_frame(&app, 30, 8);
-        assert!(text.contains("40x12"), "{text}");
+        assert!(text.contains("30x10"), "{text}");
     }
 }

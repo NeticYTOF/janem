@@ -110,8 +110,9 @@ four voice channels otherwise says nothing about three of them. The call you are
 its own list instead, with speaking dots and each person's volume, so the same people are
 never listed twice.
 
-Below 60x20 the client shows a single centred line saying the terminal is too
-small, with the size it needs. It does not try to cram the layout.
+Below 60 columns there is one pane at a time, the one the keys are in, and moving between
+panes slides from one to the next. Below 24x9 (30x10 to sign in) the client says in one
+centred line which size it needs.
 
 ## themes
 

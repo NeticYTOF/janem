@@ -54,11 +54,30 @@ pub(super) fn cloud(x: f32, y: f32) -> f32 {
     noise(x, y) * 0.57 + noise(x * 2.1 + 9.2, y * 2.1 + 3.7) * 0.29 + noise(x * 4.3 + 1.7, y * 4.3 + 8.1) * 0.14
 }
 
+/// go over a long list in pieces of so many whole rows, on every hand there is when it is
+/// long enough to be worth handing out
+pub(super) fn share<T: Send>(list: &mut [T], row: usize, worth: usize, work: impl Fn(usize, &mut [T]) + Sync) {
+    if list.len() < worth {
+        work(0, list);
+        return;
+    }
+    let hands = std::thread::available_parallelism().map_or(1, |n| n.get().min(12));
+    let piece = (list.len() / row).div_ceil(hands).max(1) * row;
+    std::thread::scope(|scope| {
+        for (at, part) in list.chunks_mut(piece).enumerate() {
+            let work = &work;
+            scope.spawn(move || work(at * piece, part));
+        }
+    });
+}
+
 pub(super) struct Canvas {
     pub w: f32,
     pub h: f32,
     pub paper: Rgb,
     dots: Vec<Rgb>,
+    /// what may be painted on just now, from one corner to the other
+    within: (i32, i32, i32, i32),
     /// how much of the painting shows at each dot: none beside a word, all of it well away
     veil: Vec<f32>,
 }
@@ -69,30 +88,33 @@ impl Canvas {
         let (columns, rows) = cells;
         let (w, h) = (columns * 2, rows * 4);
         let mut veil = vec![0.0; w * h];
-        for y in 0..h {
-            // the middles of the cells either side of this dot
-            let down = (y as f32 + 0.5) / 4.0 - 0.5;
-            let (above, fy) = (down.floor(), down - down.floor());
-            let above_row = above.max(0.0) as usize;
-            let below_row = ((above + 1.0) as usize).min(rows - 1);
-            for x in 0..w {
-                let own = open[y / 4 * columns + x / 2];
-                if own <= 0.0 {
-                    continue;
+        share(&mut veil, w, 40_000, |first, veil| {
+            for (line, veil) in veil.chunks_mut(w).enumerate() {
+                let y = first / w + line;
+                // the middles of the cells either side of this dot
+                let down = (y as f32 + 0.5) / 4.0 - 0.5;
+                let (above, fy) = (down.floor(), down - down.floor());
+                let above_row = above.max(0.0) as usize;
+                let below_row = ((above + 1.0) as usize).min(rows - 1);
+                for (x, veil) in veil.iter_mut().enumerate() {
+                    if open[y / 4 * columns + x / 2] <= 0.0 {
+                        continue;
+                    }
+                    let along = (x as f32 + 0.5) / 2.0 - 0.5;
+                    let (left, fx) = (along.floor(), along - along.floor());
+                    let (l, r) = (left.max(0.0) as usize, ((left + 1.0) as usize).min(columns - 1));
+                    let row = |row: usize| open[row * columns + l] * (1.0 - fx) + open[row * columns + r] * fx;
+                    *veil = row(above_row) * (1.0 - fy) + row(below_row) * fy;
                 }
-                let along = (x as f32 + 0.5) / 2.0 - 0.5;
-                let (left, fx) = (along.floor(), along - along.floor());
-                let (l, r) = (left.max(0.0) as usize, ((left + 1.0) as usize).min(columns - 1));
-                let row = |row: usize| open[row * columns + l] * (1.0 - fx) + open[row * columns + r] * fx;
-                veil[y * w + x] = row(above_row) * (1.0 - fy) + row(below_row) * fy;
             }
-        }
-        Self { w: w as f32, h: h as f32, paper, dots: vec![paper; w * h], veil }
+        });
+        Self { w: w as f32, h: h as f32, paper, dots: vec![paper; w * h], within: (0, 0, w as i32, h as i32), veil }
     }
 
     /// lay a colour over one dot
     pub fn dot(&mut self, x: i32, y: i32, color: Rgb, much: f32) {
-        if x < 0 || y < 0 || x >= self.w as i32 || y >= self.h as i32 || much <= 0.003 {
+        let (x0, y0, x1, y1) = self.within;
+        if x < x0 || y < y0 || x >= x1 || y >= y1 || much <= 0.003 {
             return;
         }
         let at = y as usize * self.w as usize + x as usize;
@@ -103,8 +125,9 @@ impl Canvas {
 
     /// paint every dot of a rectangle with whatever `ink` says is there: a colour, and how much
     pub fn shape(&mut self, from: Point, to: Point, ink: impl Fn(f32, f32) -> (Rgb, f32)) {
-        let (x0, y0) = (from.0.floor().max(0.0) as i32, from.1.floor().max(0.0) as i32);
-        let (x1, y1) = (to.0.ceil().min(self.w) as i32, to.1.ceil().min(self.h) as i32);
+        let within = self.within;
+        let (x0, y0) = ((from.0.floor() as i32).max(within.0), (from.1.floor() as i32).max(within.1));
+        let (x1, y1) = ((to.0.ceil() as i32).min(within.2), (to.1.ceil() as i32).min(within.3));
         for y in y0..y1 {
             for x in x0..x1 {
                 if self.veil[y as usize * self.w as usize + x as usize] > 0.0 {
@@ -117,29 +140,16 @@ impl Canvas {
 
     /// paint the whole canvas the same way, on as many threads as it is worth
     pub fn wash(&mut self, ink: impl Fn(f32, f32) -> (Rgb, f32) + Sync) {
-        let w = self.w as usize;
-        let paint = |first: usize, dots: &mut [Rgb], veil: &[f32]| {
-            for (at, (dot, veil)) in dots.iter_mut().zip(veil).enumerate() {
-                if *veil > 0.0 {
-                    let (color, much) = ink((at % w) as f32 + 0.5, (first + at / w) as f32 + 0.5);
+        let (w, veil) = (self.w as usize, &self.veil);
+        share(&mut self.dots, w, 40_000, |first, dots| {
+            for (at, dot) in dots.iter_mut().enumerate() {
+                let at = first + at;
+                if veil[at] > 0.0 {
+                    let (color, much) = ink((at % w) as f32 + 0.5, (at / w) as f32 + 0.5);
                     if much > 0.003 {
                         *dot = mix(*dot, color, much);
                     }
                 }
-            }
-        };
-        let rows = self.h as usize;
-        if w * rows < 60_000 {
-            paint(0, &mut self.dots, &self.veil);
-            return;
-        }
-        let hands = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
-        let share = rows.div_ceil(hands);
-        std::thread::scope(|scope| {
-            let parts = self.dots.chunks_mut(share * w).zip(self.veil.chunks(share * w));
-            for (at, (dots, veil)) in parts.enumerate() {
-                let paint = &paint;
-                scope.spawn(move || paint(at * share, dots, veil));
             }
         });
     }
@@ -148,16 +158,9 @@ impl Canvas {
     pub fn once(&self, of: impl Fn(f32, f32) -> [f32; 4] + Sync) -> Vec<[f32; 4]> {
         let (w, h) = (self.w as usize, self.h as usize);
         let mut out = vec![[0.0; 4]; w * h];
-        let hands = std::thread::available_parallelism().map_or(1, |n| n.get().min(16));
-        let share = h.div_ceil(hands);
-        std::thread::scope(|scope| {
-            for (part, dots) in out.chunks_mut(share * w).enumerate() {
-                let of = &of;
-                scope.spawn(move || {
-                    for (at, dot) in dots.iter_mut().enumerate() {
-                        *dot = of((at % w) as f32, (part * share + at / w) as f32);
-                    }
-                });
+        share(&mut out, w, 0, |first, dots| {
+            for (at, dot) in dots.iter_mut().enumerate() {
+                *dot = of(((first + at) % w) as f32, ((first + at) / w) as f32);
             }
         });
         out
@@ -171,16 +174,38 @@ impl Canvas {
         }
         let (x0, y0) = (from.0.max(0.0) as usize, from.1.max(0.0) as usize);
         let (x1, y1) = (to.0.clamp(0.0, self.w) as usize, to.1.clamp(0.0, self.h) as usize);
-        if much >= 0.997 || x0 >= x1 || y0 >= y1 {
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        // nothing sticks out of its own place, where it would not come and go with the rest
+        let all = self.within;
+        self.within =
+            (all.0.max(x0 as i32), all.1.max(y0 as i32), all.2.min(x1 as i32), all.3.min(y1 as i32));
+        if much >= 0.997 {
             paint(self);
+            self.within = all;
             return;
         }
         let w = self.w as usize;
         let was: Vec<Rgb> = (y0..y1).flat_map(|y| self.dots[y * w + x0..y * w + x1].to_vec()).collect();
         paint(self);
+        self.within = all;
         for (y, was) in (y0..y1).zip(was.chunks(x1 - x0)) {
             for (dot, was) in self.dots[y * w + x0..y * w + x1].iter_mut().zip(was) {
                 *dot = mix(*was, *dot, much);
+            }
+        }
+    }
+
+    /// thin out what stands here towards its foot, down to the paper, as if into mist
+    pub fn mist(&mut self, from: Point, to: Point) {
+        let (x0, x1) = (from.0.max(0.0) as usize, to.0.clamp(0.0, self.w) as usize);
+        let (y0, y1) = (from.1.max(0.0) as usize, to.1.clamp(0.0, self.h) as usize);
+        let (w, paper) = (self.w as usize, self.paper);
+        for y in y0..y1 {
+            let much = smooth(from.1, to.1, y as f32 + 1.0);
+            for dot in self.dots[y * w..(y + 1) * w].iter_mut().take(x1).skip(x0) {
+                *dot = mix(*dot, paper, much);
             }
         }
     }

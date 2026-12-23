@@ -90,13 +90,13 @@ fn paint(buf: &mut Buffer, app: &App, area: Rect) {
     let theme = &app.theme;
     paint::fill(buf, area, theme.color(Token::Canvas));
     let least = match app.screen {
-        Screen::Login(_) => (40, 12),
-        Screen::Main => (60, 20),
+        Screen::Login(_) => (30, 10),
+        Screen::Main => (24, 9),
     };
     if area.width < least.0 || area.height < least.1 {
         let said = [
-            format!("janem needs at least {}x{}", least.0, least.1),
-            format!("this terminal is {}x{}", area.width, area.height),
+            format!("needs at least {}x{}", least.0, least.1),
+            format!("this is {}x{}", area.width, area.height),
         ];
         for (at, line) in said.iter().enumerate() {
             let x = area.x + area.width.saturating_sub(cell_width(line) as u16) / 2;
@@ -118,6 +118,12 @@ fn paint(buf: &mut Buffer, app: &App, area: Rect) {
             main(buf, app, area);
         }
     }
+    // the first time a screen is seen it comes up out of the paper
+    let dawn = match app.screen {
+        Screen::Login(_) => 1.0,
+        Screen::Main => app.motion.enter("dawn", 700.0),
+    };
+    paint::veil(buf, area, theme.paper(), 1.0 - dawn);
     // a popup that opens again starts at the top of itself
     let open = app.overlay.as_ref().map(|overlay| format!("popup:{:?}", overlay.kind));
     app.list_offsets
@@ -153,14 +159,28 @@ fn paint(buf: &mut Buffer, app: &App, area: Rect) {
 /// the look's scene, in whatever the screen has left empty
 fn scene(buf: &mut Buffer, app: &App, area: Rect) {
     if app.scenery {
-        if app.focused {
-            app.scene_at.set(app.motion.seconds());
+        // a message that lands stirs whatever is in the scene: it goes a few times as fast for a
+        // moment, and settles
+        let clock = app.motion.seconds();
+        let (then, stir) = (app.scene_clock.replace(clock), 1.0 - app.motion.fired("stir"));
+        if !app.motion.on() || then.is_nan() {
+            app.scene_at.set(if app.motion.on() { clock + app.scene_from } else { clock });
+        } else if app.focused {
+            let passed = (clock - then).clamp(0.0, 0.1) * (1.0 + stir * 2.5);
+            app.scene_at.set((app.scene_at.get() + passed) % 3600.0);
         }
         let now = app.scene_at.get();
         // a look put on comes up out of its paper
         let shown = app.motion.enter(&format!("scene:{}", app.theme.look().name()), 1100.0);
         crate::scenery::gleam(buf, &app.theme, area, now);
-        app.world.borrow_mut().draw(buf, &app.theme, area, now, shown, app.motion.on());
+        // the clock goes back to nothing once an hour, and the scene goes out for it and comes
+        // back rather than jumping
+        let turn = if app.motion.on() { (now / 1.5).min((3600.0 - now) / 1.5).clamp(0.0, 1.0) } else { 1.0 };
+        let shown = shown * turn;
+        // the row of titles is kept clear
+        let title = u16::from(matches!(app.screen, Screen::Main));
+        let area = Rect { y: area.y + title, height: area.height.saturating_sub(title), ..area };
+        app.world.borrow_mut().draw(buf, &app.theme, area, now, shown, app.motion.on().then(|| app.motion.seconds()));
     }
 }
 
@@ -170,7 +190,9 @@ fn main(buf: &mut Buffer, app: &App, area: Rect) {
     let main = rows[0];
 
     // the lists glide when one comes or goes, and the conversation is whatever is between
-    let grid = grid::Grid::of(main.width, app.channel_width.get(), app.member_width.get(), app.focus);
+    // what is being written is what has to be seen, wherever the keys were before
+    let focus = if app.editing { crate::app::Pane::Messages } else { app.focus };
+    let grid = grid::Grid::of(main.width, app.channel_width.get(), app.member_width.get(), focus);
     let glide = |name: &str, wide: u16| app.motion.to(name, f32::from(wide), 180.0).round() as u16;
     let rail = glide("rail", grid.rail);
     let index = glide("channels", grid.channels);
@@ -197,10 +219,19 @@ fn main(buf: &mut Buffer, app: &App, area: Rect) {
         look_button: None,
     });
 
-    side::guilds(buf, app, columns[0]);
-    side::channels(buf, app, columns[1]);
-    conversation(buf, app, columns[2]);
-    if columns[3].width > 0 {
+    // a pane that is only a sliver, on its way in or out, is paper until there is room in it
+    if columns[0].width >= 6 {
+        side::guilds(buf, app, columns[0]);
+    }
+    if columns[1].width >= 12 {
+        side::channels(buf, app, columns[1]);
+    }
+    if columns[2].width >= 20 {
+        conversation(buf, app, columns[2]);
+    } else {
+        app.message_rows.borrow_mut().clear();
+    }
+    if columns[3].width >= 12 {
         side::members(buf, app, columns[3]);
     }
     status::draw(buf, app, rows[1]);
@@ -314,6 +345,88 @@ mod tests {
         (0..area.height)
             .filter(|y| (0..area.width).filter(|x| buffer[(*x, *y)].bg == color).count() >= 7)
             .collect()
+    }
+
+    #[test]
+    fn every_size_draws_with_every_pane_and_every_popup() {
+        use OverlayKind::*;
+        let kinds = [
+            Palette, Switcher, Threads, Links, Actions, Reactions, Profile, Settings, Pins, Inbox, Search, Keymap,
+            Gifs, Stickers, Leader, Looks, Theme, Colours, Accounts, Choice, Prompt, Confirm, People, Files,
+            ThreadEdit, Downloads, Debug, Viewer, Folders, MoveToFolder, Streams, CallAudio,
+        ];
+        let sizes = [
+            (1u16, 1u16), (2, 40), (200, 2), (23, 9), (24, 8), (24, 9), (25, 60), (30, 10), (41, 13), (59, 11),
+            (59, 50), (60, 9), (61, 12), (73, 15), (91, 10), (111, 9), (420, 9), (500, 130),
+        ];
+        for (width, height) in sizes {
+            for pane in [Pane::Guilds, Pane::Channels, Pane::Messages, Pane::Members] {
+                for editing in [false, true] {
+                    let mut app = main_app();
+                    app.scenery = true;
+                    (app.focus, app.editing) = (pane, editing);
+                    if editing {
+                        app.composer = "a message that is long enough to need a second row of the box".to_owned();
+                    }
+                    cells(&app, width, height);
+                }
+            }
+            if width > 400 {
+                continue;
+            }
+            for (at, kind) in kinds.into_iter().enumerate() {
+                let mut app = main_app();
+                app.focus = [Pane::Messages, Pane::Channels, Pane::Members][at % 3];
+                app.motion.advance(16.0);
+                cells(&app, width, height);
+                app.open_overlay(kind);
+                for _ in 0..3 {
+                    app.motion.advance(60.0);
+                    cells(&app, width, height);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_message_that_lands_stirs_the_scene_and_it_settles_again() {
+        let mut app = main_app();
+        app.scenery = true;
+        app.motion.advance(16.0);
+        cells(&app, 130, 36);
+        let mut steps = |app: &crate::app::App, count: usize| {
+            let from = app.scene_at.get();
+            for _ in 0..count {
+                app.motion.advance(16.0);
+                cells(app, 130, 36);
+            }
+            app.scene_at.get() - from
+        };
+        let calm = steps(&app, 10);
+        let mut new = app.snapshot.messages.last().unwrap().clone();
+        // the last one is still on its way out, and an answer to that is not an arrival
+        (new.id, new.pending) = ("one".to_owned(), false);
+        app.snapshot.messages.push(new.clone());
+        steps(&app, 1);
+        new.id = "another".to_owned();
+        app.snapshot.messages.push(new);
+        let stirred = steps(&app, 10);
+        assert!(stirred > calm * 1.5, "{calm} {stirred}");
+        steps(&app, 200);
+        assert!((steps(&app, 10) - calm).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_very_narrow_window_shows_the_page_being_read_and_the_box_being_written_in() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        assert!(crate::dump_frame(&app, 40, 16).contains("sending the new build"));
+        app.focus = Pane::Channels;
+        let list = crate::dump_frame(&app, 40, 16);
+        assert!(list.contains("off-topic") && !list.contains("sending the new build"), "{list}");
+        app.editing = true;
+        app.composer = "words".to_owned();
+        assert!(crate::dump_frame(&app, 40, 16).contains("words"));
     }
 
     #[test]

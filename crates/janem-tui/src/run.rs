@@ -4667,6 +4667,10 @@ pub fn run(
     // a terminal that will not change its own background gets the paper painted on
     app.theme.fill |= crate::backdrop::deaf_here();
     app.theme.coarse = !crate::backdrop::fine_here();
+    // and every start is a new arrangement of whatever the look has in it
+    let lot = std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), 0u8);
+    app.scene_from = (lot % 3000) as f32;
+    app.world.replace(crate::scenery::World::begin((lot >> 32) as usize % 1000));
     let mut worn = String::new();
     let mut shown_title = String::new();
     let mut signing_in = LoginDriver::default();

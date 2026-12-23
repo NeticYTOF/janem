@@ -14,6 +14,9 @@ const PEOPLE_FROM: u16 = 110;
 const NAMES_FROM: u16 = 92;
 /// the narrowest window with the servers in it at all
 const RAIL_FROM: u16 = 72;
+/// the narrowest window with two things side by side. under it there is one at a time, the
+/// one the keys are in, the way a phone shows it
+const TWO_FROM: u16 = 60;
 /// how wide the servers are as initials: an edge, two letters, and a count of two digits
 const INITIALS: u16 = 8;
 /// how wide the people are when they are called up in a window too narrow to keep them
@@ -94,6 +97,16 @@ impl Grid {
     /// a list the keys are in is on screen whatever the width, because a cursor nobody can
     /// see is worse than a tight column
     pub fn of(window: u16, channels: u16, people: u16, focus: Pane) -> Self {
+        if window < TWO_FROM {
+            let none = Self { rail: 0, channels: 0, talk: 0, people: 0 };
+            return match focus {
+                // the servers bring their channels with them, which is what they are for
+                Pane::Guilds => Self { rail: INITIALS, channels: window.saturating_sub(INITIALS), ..none },
+                Pane::Channels => Self { channels: window, ..none },
+                Pane::Messages => Self { talk: window, ..none },
+                Pane::Members => Self { people: window, ..none },
+            };
+        }
         let mut rail = match window {
             NAMES_FROM.. => share(window, 12, 14),
             RAIL_FROM.. => INITIALS,
@@ -163,6 +176,18 @@ mod tests {
             last = now;
         }
         assert_eq!(last, 0);
+    }
+
+    #[test]
+    fn a_very_narrow_window_shows_what_the_keys_are_in_and_nothing_else() {
+        for window in 24..TWO_FROM {
+            for focus in [Pane::Guilds, Pane::Channels, Pane::Messages, Pane::Members] {
+                let Grid { rail, channels, talk, people } = Grid::of(window, 40, 40, focus);
+                assert_eq!(rail + channels + talk + people, window);
+                let widest = [channels, talk, people].into_iter().filter(|wide| *wide > 0).count();
+                assert_eq!(widest, 1, "{window} {focus:?}");
+            }
+        }
     }
 
     #[test]

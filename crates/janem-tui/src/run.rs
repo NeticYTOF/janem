@@ -936,6 +936,38 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
         return Action::Quit;
     }
 
+    // a key that opens a chord does nothing on its own: it waits for its letter, and the
+    // press after it is read as the chord rather than as text in the box
+    if app.chord.is_none() {
+        if let Some(prefix) = app.keymap.chord_prefix(&key) {
+            app.notice = Some(format!("{prefix} then a letter, ? lists the keys"));
+            app.chord = Some(prefix);
+            return Action::None;
+        }
+    }
+    if let Some(prefix) = app.chord.take() {
+        let letter = match key.code {
+            KeyCode::Char(ch) if !ctrl && !key.modifiers.contains(KeyModifiers::ALT) => ch,
+            _ => {
+                app.notice = Some(format!("{prefix} then a letter, ? lists the keys"));
+                return Action::None;
+            }
+        };
+        return match app.keymap.chord(&prefix, letter) {
+            Some(crate::keymap::Binding::RemoveLastAttachment) => take_last_file(app),
+            Some(other) => {
+                app.notice = Some(format!("{} has no chord yet", other.name()));
+                Action::None
+            }
+            None => {
+                app.notice = Some(format!(
+                    "{prefix} then {letter} is not a chord, ? lists the keys"
+                ));
+                Action::None
+            }
+        };
+    }
+
     // the leader window takes the next key, whatever else that key would do. the row
     // under the cursor runs on enter, so the window can be walked with the arrows too
     if app.leader {
@@ -1748,6 +1780,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
             Action::None
         }
         Binding::PasteClipboard => paste_clipboard(app),
+        Binding::RemoveLastAttachment => take_last_file(app),
         Binding::ClearInput => {
             // the box is emptied, nothing else: what was attached is not text and stays
             // until it is taken off by its own key
@@ -3054,6 +3087,21 @@ fn wanted_direct_messages(app: &mut App) -> Action {
 /// drew is looked at, so a channel of screenshots fills in as it is read rather than
 /// only where the cursor happens to sit. one picture a frame, because a burst of
 /// twenty requests for a busy channel is not a thing to do to a rate limit
+/// take the last file off the message being written
+fn take_last_file(app: &mut App) -> Action {
+    match app.pending_files.pop() {
+        Some(path) => {
+            let name = std::path::Path::new(&path)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.clone());
+            app.notice = Some(format!("took {name} off the message"));
+        }
+        None => app.notice = Some("there is no file on the message".to_owned()),
+    }
+    Action::None
+}
+
 fn wanted_attachment(app: &mut App) -> Action {
     // the cursor's message goes first, so what a person is looking at arrives before
     // what is merely nearby
@@ -6212,6 +6260,30 @@ mod tests {
             }
             other => panic!("a move saves the list, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn ctrl_x_then_a_takes_the_last_file_off_the_message() {
+        let mut app = main_app();
+        app.editing = true;
+        app.pending_files =
+            vec!["C:\\pics\\one.png".to_owned(), "C:\\pics\\two.png".to_owned()];
+        // the prefix does nothing on its own, and puts nothing in the box
+        assert_eq!(
+            handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL)),
+            Action::None
+        );
+        assert!(app.chord.is_some());
+        assert!(app.composer.is_empty());
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('a'))), Action::None);
+        assert!(app.chord.is_none());
+        assert_eq!(app.pending_files, vec!["C:\\pics\\one.png".to_owned()]);
+        assert!(app.composer.is_empty(), "the letter is the chord, not text");
+        // a letter that runs nothing says so and takes nothing off
+        let _ = handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('z'))), Action::None);
+        assert_eq!(app.pending_files.len(), 1);
+        assert!(app.composer.is_empty());
     }
 
     #[test]

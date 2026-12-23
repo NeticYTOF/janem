@@ -151,6 +151,8 @@ pub enum Binding {
     PasteClipboard,
     /// empty the box without sending it
     ClearInput,
+    /// take the last file off the message being written
+    RemoveLastAttachment,
     /// keep the emoji under the cursor at the top of the picker, or let it go
     PinEmoji,
     /// put the link to the file in the viewer on the clipboard
@@ -196,7 +198,8 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 73] = [
+    pub const ALL: [Binding; 74] = [
+        Binding::RemoveLastAttachment,
         Binding::MoveDown,
         Binding::MoveUp,
         Binding::PaneNext,
@@ -341,6 +344,7 @@ impl Binding {
             Binding::OpenInEditor => "open_in_editor",
             Binding::PasteClipboard => "paste_clipboard",
             Binding::ClearInput => "clear_input",
+        Binding::RemoveLastAttachment => "remove_last_attachment",
             Binding::PinEmoji => "pin_emoji",
             Binding::ViewerCopyUrl => "viewer_copy_url",
             Binding::ViewerSave => "viewer_save",
@@ -383,6 +387,7 @@ impl Binding {
         Binding::Camera => "start or stop sending your camera into the call",
         Binding::NoiseFilter => "turn the room filter on or off in a call",
         Binding::AttachFile => "pick a file to send with the next message",
+        Binding::RemoveLastAttachment => "take the last file off the message",
         Binding::ForumFilter => "filter a forum's posts by one of its tags",
         Binding::PreviewBig => "make a watched screen share big, or small again",
             Binding::MembersMore => "load more members",
@@ -460,7 +465,8 @@ impl Binding {
             | Binding::SuggestNext
             | Binding::SuggestPrev
             | Binding::OpenInEditor
-            | Binding::PasteClipboard => "composer",
+            | Binding::PasteClipboard
+            | Binding::RemoveLastAttachment => "composer",
             Binding::PinEmoji => "emoji",
             Binding::ViewerCopyUrl
             | Binding::ViewerSave
@@ -488,6 +494,7 @@ impl Binding {
                 | Binding::OpenInEditor
                 | Binding::PasteClipboard
                 | Binding::ClearInput
+                | Binding::RemoveLastAttachment
                 | Binding::Dismiss
         )
     }
@@ -714,6 +721,10 @@ pub struct Keymap {
     /// the chords the leader window answers to, and what each one does. a chord is one
     /// letter, or several with a space between them, the way the file writes them
     leader: BTreeMap<String, Binding>,
+    /// keys that open a chord: a key with a modifier held, then one letter. kept apart
+    /// from the bindings so a prefix can never fire something on its own, and so a letter
+    /// typed after one is read as the chord rather than as text
+    chords: BTreeMap<(String, char), Binding>,
 }
 
 impl Default for Keymap {
@@ -855,7 +866,15 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
             .iter()
             .map(|(ch, binding)| (ch.to_string(), *binding))
             .collect();
-        Self { bindings, leader }
+        // ctrl+x then a takes the last file off the message. a chord rather than a key of
+        // its own because every plain key in the composer is text, and ctrl+backspace is
+        // already delete-word everywhere else
+        // it has no key of its own, so the file writes it as an empty list and the chord
+        // table below is what runs it
+        set(Binding::RemoveLastAttachment, &[]);
+        let mut chords = BTreeMap::new();
+        chords.insert(("ctrl+x".to_owned(), 'a'), Binding::RemoveLastAttachment);
+        Self { bindings, leader, chords }
     }
 
     /// the keys that fire a binding, which may be none
@@ -896,6 +915,20 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         if waiting { LeaderStep::Waiting } else { LeaderStep::Nothing }
     }
 
+    /// the key that opens a chord, if this press is one. a prefix does nothing on its own
+    pub fn chord_prefix(&self, event: &KeyEvent) -> Option<String> {
+        self.chords
+            .keys()
+            .map(|(prefix, _)| prefix)
+            .find(|prefix| Key::parse(prefix).is_some_and(|key| key.matches(event)))
+            .cloned()
+    }
+
+    /// what the letter after `prefix` runs, if anything
+    pub fn chord(&self, prefix: &str, letter: char) -> Option<Binding> {
+        self.chords.get(&(prefix.to_owned(), letter)).copied()
+    }
+
     /// change a binding
     pub fn set(&mut self, binding: Binding, keys: Vec<Key>) {
         self.bindings.insert(binding, keys);
@@ -926,7 +959,15 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
 
     /// the first key a binding has, for a hint with no room for the others
     pub fn first_label(&self, binding: Binding) -> String {
-        self.keys(binding).first().map(Key::label).unwrap_or_default()
+        self.keys(binding).first().map(Key::label).unwrap_or_else(|| {
+            // a binding that only runs from a chord shows the chord, so a list of keys
+            // never has a blank where one belongs
+            self.chords
+                .iter()
+                .find(|(_, runs)| **runs == binding)
+                .map(|((prefix, letter), _)| format!("{prefix} {letter}"))
+                .unwrap_or_default()
+        })
     }
 
     /// the first binding in `place` that this key fires
@@ -976,6 +1017,46 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
             }
         };
         for (name, value) in table {
+            // the chord table: a prefix key and the letter after it, then the action
+            if name == "chords" {
+                let Some(chords) = value.as_table() else {
+                    warnings.push(
+                        "chords should be a table, like [chords] then \"ctrl+x a\" = \"remove_last_attachment\""
+                            .to_owned(),
+                    );
+                    continue;
+                };
+                let mut parsed = BTreeMap::new();
+                for (key, target) in chords {
+                    let parts: Vec<&str> = key.split_whitespace().collect();
+                    if parts.len() != 2 || parts[1].chars().count() != 1 {
+                        warnings.push(format!(
+                            "chords: {key} should be a key and one letter, like \"ctrl+x a\""
+                        ));
+                        continue;
+                    }
+                    if Key::parse(parts[0]).is_none() {
+                        warnings.push(format!("chords: {} is not a key i know", parts[0]));
+                        continue;
+                    }
+                    let Some(letter) = parts[1].chars().next() else {
+                        continue;
+                    };
+                    let Some(target) = target.as_str() else {
+                        warnings.push(format!("chords: {key} should name a binding"));
+                        continue;
+                    };
+                    match Binding::from_name(target) {
+                        Some(binding) => {
+                            parsed.insert((parts[0].to_owned(), letter), binding);
+                        }
+                        None => warnings
+                            .push(format!("chords: {key} names no binding called {target}")),
+                    }
+                }
+                keymap.chords = parsed;
+                continue;
+            }
             // the leader's letters are their own table, since each line is a letter
             // rather than a list of keys
             if name == "leader_chords" {
@@ -1101,6 +1182,14 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         );
         for (ch, binding) in &self.leader {
             out.push_str(&format!("\"{ch}\" = \"{}\"\n", binding.name()));
+        }
+        out.push_str(
+            "\n# keys that open a chord: a key with ctrl+ or alt+ in front, then one letter.\n\
+             # write it the same way as a key above, a space, then the letter.\n\
+             [chords]\n",
+        );
+        for ((prefix, letter), binding) in &self.chords {
+            out.push_str(&format!("\"{prefix} {letter}\" = \"{}\"\n", binding.name()));
         }
         out
     }
@@ -1228,8 +1317,14 @@ mod tests {
     #[test]
     fn every_binding_has_a_default_key() {
         let keymap = Keymap::defaults();
+        let chords = &keymap.chords;
         for binding in Binding::ALL {
-            assert!(!keymap.keys(binding).is_empty(), "{} has no key", binding.name());
+            let by_chord = chords.values().any(|chord| *chord == binding);
+            assert!(
+                !keymap.keys(binding).is_empty() || by_chord,
+                "{} has no key and no chord",
+                binding.name()
+            );
         }
     }
 

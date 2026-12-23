@@ -1813,6 +1813,9 @@ pub struct App {
     /// with them can be typed first, and they are dropped when the channel changes,
     /// because a file sent to the wrong channel is worse than picking it again
     pub pending_files: Vec<String>,
+    /// the key that opened a chord and is waiting for its letter, so the next press is
+    /// read as the chord's second half rather than as text
+    pub chord: Option<String>,
     /// the files a send is carrying, with the nonce it went out under and the channel
     /// it was sent to, so a refusal puts them back under the box instead of making them
     /// be picked again, and never into a different channel's box
@@ -1980,6 +1983,7 @@ impl App {
     inbox_server: None,
     threads_channel: None,
     pending_files: Vec::new(),
+    chord: None,
     sending_files: None,
     sending_text: None,
     sending_edit: None,
@@ -4773,6 +4777,11 @@ pub(crate) const PALETTE: &[(&str, crate::keymap::Binding, &str)] = {
         ("write it in your editor", Binding::OpenInEditor, "compose"),
         ("paste what you copied", Binding::PasteClipboard, "compose"),
         ("empty the box without sending it", Binding::ClearInput, "compose"),
+        (
+            "take the last file off the message",
+            Binding::RemoveLastAttachment,
+            "compose",
+        ),
         ("reply to a message", Binding::MessageReply, "message"),
         ("edit your message", Binding::MessageEdit, "message"),
         ("delete your message", Binding::MessageDelete, "message"),

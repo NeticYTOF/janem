@@ -824,17 +824,17 @@ async fn join_call(
         tracing::info!("voice: playing to {}", output.device_line());
         // the same socket carries sound both ways, so the listener gets a handle to
         // it rather than a second socket the server does not know about
-        let listener = tokio::spawn(crate::voice::receive::run(
+        // leaving drops this where it stands, and the listener has to go with it, or the
+        // call that was left is still playing under the next one
+        let _listener = Ends(tokio::spawn(crate::voice::receive::run(
             call.socket_handle(),
             call.key_bytes(),
             output,
             call.dave.clone(),
             call.callers.clone(),
             events.clone(),
-        ));
-        let sent = crate::voice::sender::run(call, microphone, gate, noise).await;
-        listener.abort();
-        sent
+        )));
+        crate::voice::sender::run(call, microphone, gate, noise).await
     }
     #[cfg(not(feature = "audio"))]
     {
@@ -966,11 +966,7 @@ async fn run_loop(
             _ = tokio::time::sleep_until(join_due), if join_deadline.is_some() => {
                 join_deadline = None;
                 ticket = crate::voice::VoiceTicket::default();
-                voice_open = false;
-                if let Some(task) = voice_task.take() {
-                    task.abort();
-                }
-                callers_now = None;
+                hang_up(&mut voice_open, &mut voice_task, &mut callers_now);
                 let _ = events
                     .send(ClientEvent::Voice {
                         state: crate::voice::VoiceState::Closed(
@@ -1025,34 +1021,38 @@ async fn run_loop(
                         if name == "VOICE_STATE_UPDATE" {
                             let mine = body.get("user_id").and_then(|id| id.as_str()).map(str::to_owned);
                             if mine == me {
-                                match crate::voice::session_from_state(&body) {
-                                    Some(session) => {
-                                        ticket.session_id = session;
-                                        ticket.guild_id = body
-                                            .get("guild_id")
-                                            .and_then(|id| id.as_str())
-                                            .unwrap_or_default()
-                                            .to_owned();
-                                        ticket.channel_id = body
-                                            .get("channel_id")
-                                            .and_then(|id| id.as_str())
-                                            .unwrap_or_default()
-                                            .to_owned();
+                                let said = |key: &str| {
+                                    body.get(key).and_then(Value::as_str).unwrap_or_default().to_owned()
+                                };
+                                let channel = said("channel_id");
+                                // leaving comes with a session like everything else, and with no
+                                // channel. one that comes while a join is waited for is about the
+                                // call before it
+                                let session = crate::voice::session_from_state(&body).filter(|_| !channel.is_empty());
+                                match session {
+                                    // the call goes on in another client, which is where it is now
+                                    Some(session) if voice_open && session != ticket.session_id => {
+                                        ticket = crate::voice::VoiceTicket::default();
+                                        hang_up(&mut voice_open, &mut voice_task, &mut callers_now);
+                                        let why = "the call was taken up somewhere else".to_owned();
+                                        let state = crate::voice::VoiceState::Closed(why);
+                                        let _ = events.send(ClientEvent::Voice { state }).await;
                                     }
-                                    // a state update with no channel is us leaving
+                                    Some(session) => {
+                                        // moved to another channel, which is another call
+                                        if voice_open && channel != ticket.channel_id {
+                                            hang_up(&mut voice_open, &mut voice_task, &mut callers_now);
+                                        }
+                                        ticket.session_id = session;
+                                        ticket.guild_id = said("guild_id");
+                                        ticket.channel_id = channel;
+                                    }
+                                    None if join_deadline.is_some() => {}
                                     None => {
                                         ticket = crate::voice::VoiceTicket::default();
-                                        voice_open = false;
-                                        join_deadline = None;
-                                        if let Some(task) = voice_task.take() {
-                                            task.abort();
-                                        }
-                                        callers_now = None;
-                                        let _ = events
-                                            .send(ClientEvent::Voice {
-                                                state: crate::voice::VoiceState::Idle,
-                                            })
-                                            .await;
+                                        hang_up(&mut voice_open, &mut voice_task, &mut callers_now);
+                                        let state = crate::voice::VoiceState::Idle;
+                                        let _ = events.send(ClientEvent::Voice { state }).await;
                                     }
                                 }
                             }
@@ -1060,6 +1060,10 @@ async fn run_loop(
                         if name == "VOICE_SERVER_UPDATE"
                             && let Some((endpoint, token)) = crate::voice::server_from_update(&body)
                         {
+                            // the call was moved to another machine, and goes on there
+                            if voice_open && (&endpoint, &token) != (&ticket.endpoint, &ticket.token) {
+                                hang_up(&mut voice_open, &mut voice_task, &mut callers_now);
+                            }
                             ticket.endpoint = endpoint;
                             ticket.token = token;
                             if ticket.guild_id.is_empty() {
@@ -1355,16 +1359,15 @@ async fn run_loop(
                     } else {
                         None
                     };
+                    // the ticket is thrown away either way, so the next call starts from nothing
+                    // instead of an old server and an old token
+                    if !channel_id.is_some_and(|channel| channel.to_string() == ticket.channel_id && voice_open) {
+                        ticket = crate::voice::VoiceTicket::default();
+                        hang_up(&mut voice_open, &mut voice_task, &mut callers_now);
+                    }
                     let state = if channel_id.is_some() {
                         crate::voice::VoiceState::Requesting
                     } else {
-                        // leaving throws the ticket away, so the next join starts from
-                        // nothing instead of an old server and an old token
-                        ticket = crate::voice::VoiceTicket::default();
-                        voice_open = false;
-                        if let Some(task) = voice_task.take() {
-                            task.abort();
-                        }
                         // and a share goes with the call, rather than on filming the screen
                         #[cfg(feature = "video")]
                         {
@@ -1374,7 +1377,6 @@ async fn run_loop(
                         if let Some(task) = share_task.take() {
                             task.abort();
                         }
-                        callers_now = None;
                         crate::voice::VoiceState::Idle
                     };
                     let _ = events.send(ClientEvent::Voice { state }).await;
@@ -1611,6 +1613,30 @@ fn refresh_direct_messages(rest: Arc<Rest>, events: mpsc::Sender<ClientEvent>) {
                 .await;
         }
     });
+}
+
+/// a task that is over when whoever started it is
+#[cfg(any(feature = "audio", test))]
+struct Ends<T>(tokio::task::JoinHandle<T>);
+
+#[cfg(any(feature = "audio", test))]
+impl<T> Drop for Ends<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// let go of the connection a call was on, so that the next one can be opened
+fn hang_up(
+    open: &mut bool,
+    task: &mut Option<tokio::task::JoinHandle<()>>,
+    callers: &mut Option<crate::voice::CallersHandle>,
+) {
+    *open = false;
+    if let Some(task) = task.take() {
+        task.abort();
+    }
+    *callers = None;
 }
 
 /// fold one dispatch into the cache and turn it into the event the interface sees
@@ -2663,6 +2689,79 @@ mod tests {
         let left = json!({ "guild_id": "10", "channel_id": null, "user_id": "1", "session_id": "s" });
         bench.signals.send(hear("VOICE_STATE_UPDATE", left)).await.unwrap();
         assert!(listed(&mut bench).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_next_call_is_connected_to_however_the_last_one_ended() {
+        let mut bench = bench("http://127.0.0.1:9");
+        let hear = |name: &str, body: Value| GatewaySignal::Dispatch { name: name.to_owned(), body, sequence: 1 };
+        bench.signals.send(hear("READY", json!({ "user": { "id": "1", "username": "me" }, "guilds": [] }))).await.unwrap();
+        // nothing is said on these. that somebody came to them at all is what is looked at
+        let mut rooms = Vec::new();
+        for _ in 0..4 {
+            rooms.push(tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap());
+        }
+        let at = |room: usize| rooms[room].local_addr().unwrap().to_string();
+        let came = async |room: usize| {
+            let wait = std::time::Duration::from_secs(2);
+            tokio::time::timeout(wait, rooms[room].accept()).await.is_ok()
+        };
+        let sat = |channel: Option<&str>| {
+            hear("VOICE_STATE_UPDATE", json!({ "guild_id": "10", "channel_id": channel, "user_id": "1", "session_id": "s" }))
+        };
+        let server = |room: usize| {
+            hear("VOICE_SERVER_UPDATE", json!({ "guild_id": "10", "token": format!("t{room}"), "endpoint": at(room) }))
+        };
+        let join = |channel: u64| Command::JoinVoice {
+            guild_id: Some(GuildId(10)), channel_id: Some(ChannelId(channel)), self_mute: false, self_deaf: false,
+        };
+        // the event side is kept empty, or the loop waits for room in it
+        let mut events = std::mem::replace(&mut bench.events, mpsc::channel(1).1);
+        tokio::spawn(async move { while events.recv().await.is_some() {} });
+        // what a command and a dispatch do is in the order they are taken up
+        let settle = || tokio::time::sleep(std::time::Duration::from_millis(50));
+
+        bench.commands.send(join(11)).await.unwrap();
+        settle().await;
+        for signal in [sat(Some("11")), server(0)] {
+            bench.signals.send(signal).await.unwrap();
+        }
+        assert!(came(0).await, "the first call");
+        // straight from one channel into another
+        bench.commands.send(join(12)).await.unwrap();
+        settle().await;
+        for signal in [sat(Some("12")), server(1)] {
+            bench.signals.send(signal).await.unwrap();
+        }
+        assert!(came(1).await, "the second channel");
+        // discord moves the call to another machine
+        bench.signals.send(server(2)).await.unwrap();
+        assert!(came(2).await, "the new machine");
+        // somebody with the right to takes this account out, and it comes back
+        bench.signals.send(sat(None)).await.unwrap();
+        settle().await;
+        bench.commands.send(join(12)).await.unwrap();
+        settle().await;
+        for signal in [sat(Some("12")), server(3)] {
+            bench.signals.send(signal).await.unwrap();
+        }
+        assert!(came(3).await, "back after being taken out");
+    }
+
+    #[tokio::test]
+    async fn what_a_call_started_ends_with_it() {
+        let (said, mut heard) = mpsc::channel::<()>(1);
+        let call = tokio::spawn(async move {
+            let _listener = Ends(tokio::spawn(async move {
+                let _said = said;
+                std::future::pending::<()>().await
+            }));
+            std::future::pending::<()>().await
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        call.abort();
+        let over = tokio::time::timeout(std::time::Duration::from_secs(2), heard.recv()).await;
+        assert_eq!(over, Ok(None), "the listener outlived the call");
     }
 
     #[tokio::test]

@@ -87,6 +87,18 @@ impl VoiceTicket {
         !self.endpoint.is_empty() && !self.token.is_empty() && !self.session_id.is_empty()
     }
 
+    /// what the voice server knows the call by: the server it is in, or the conversation
+    /// when it is in none
+    pub fn server(&self) -> &str {
+        if self.guild_id.is_empty() { &self.channel_id } else { &self.guild_id }
+    }
+
+    /// what the people in the call share their keys under, which is the channel wherever it
+    /// is. under any other number the keys that are sent here are refused
+    pub fn key_group(&self) -> u64 {
+        self.channel_id.parse().unwrap_or(0)
+    }
+
     /// the url to open, with the version discord wants
     pub fn url(&self) -> String {
         let endpoint = self.endpoint.trim_end_matches('/');
@@ -382,7 +394,7 @@ async fn handshake(
     write
         .send(Message::Text(
             identify(
-                ticket.guild_id.as_str(),
+                ticket.server(),
                 user_id,
                 ticket.session_id.as_str(),
                 ticket.token.as_str(),
@@ -470,8 +482,7 @@ async fn handshake(
     #[cfg(feature = "dave")]
     let dave = if session.dave_version > 0 {
         let user: u64 = user_id.parse().unwrap_or(0);
-        let channel: u64 = ticket.guild_id.parse().unwrap_or(0);
-        match crate::voice::dave::Dave::new(session.dave_version, user, channel) {
+        match crate::voice::dave::Dave::new(session.dave_version, user, ticket.key_group()) {
             Ok(dave_session) => Some(std::sync::Arc::new(tokio::sync::Mutex::new(dave_session))),
             Err(error) => {
                 let _ = signals.send(VoiceState::Closed(error.message().to_owned())).await;
@@ -494,9 +505,10 @@ async fn handshake(
     // behind
     let closing = signals.clone();
     let who_is_here = callers.clone();
+    let keys = dave.clone();
     tokio::spawn(async move {
         if let Some(reason) =
-            control_loop(write, read, interval, control_rx, dave.clone(), who_is_here).await
+            control_loop(write, read, interval, control_rx, keys, who_is_here).await
         {
             let _ = closing.send(VoiceState::Closed(reason)).await;
         }
@@ -1314,6 +1326,12 @@ mod tests {
 
         ticket.session_id.clear();
         assert!(!ticket.complete());
+
+        // the call is found by its server, and its keys by its channel. between people both
+        // are the conversation
+        assert_eq!((ticket.server(), ticket.key_group()), ("1", 2));
+        ticket.guild_id.clear();
+        assert_eq!((ticket.server(), ticket.key_group()), ("2", 2));
     }
 
     #[test]

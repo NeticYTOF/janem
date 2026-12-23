@@ -312,6 +312,10 @@ impl Live {
                 self.dirty = true;
             }
             janem_discord::ClientEvent::VoiceMembers { channel_id, members } => {
+                // somebody else can move this account, and the call is where it is now
+                if app.voice.is_some() && !members.is_empty() {
+                    app.voice = Some(channel_id.to_string());
+                }
                 // the cursor stays on whoever it was on, or the wrong one is muted
                 let on = app.voice_members.get(app.voice_index).map(|row| row.user_id.clone());
                 app.voice_members = members

@@ -7,8 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 
 [features]
-# the microphone and the opus codec, for a build that can actually speak
-audio = ["janem-discord/audio"]
+# the microphone and the opus codec, for a build that can actually speak, and the
+# encryption discord wants of everybody who does
+audio = ["janem-discord/audio", "janem-discord/dave"]
 # the camera as a picture source, on top of the video path a screen share needs
 camera = ["janem-discord/camera"]
 

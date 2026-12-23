@@ -499,7 +499,7 @@ impl Cache {
             .get(&channel)
             .map(|list| {
                 list.iter()
-                    .filter(|entry| entry.since.elapsed() < TYPING_WINDOW)
+                    .filter(|entry| entry.since.elapsed() < TYPING_WINDOW && !self.is_unheard(entry.user))
                     .cloned()
                     .collect()
             })
@@ -3013,6 +3013,9 @@ mod tests {
         cache.apply("TYPING_START", &start(8, json!({}))).unwrap();
         let names = |cache: &Cache| cache.typing(ChannelId(7)).into_iter().map(|entry| entry.name).collect::<Vec<_>>();
         assert_eq!(names(&cache), ["aarav", "someone"]);
+        cache.apply("RELATIONSHIP_ADD", &json!({ "id": "9", "type": 2 })).unwrap();
+        assert_eq!(names(&cache), ["someone"], "nobody waits for what a blocked one has to say");
+        cache.apply("RELATIONSHIP_REMOVE", &json!({ "id": "9", "type": 2 })).unwrap();
         cache.apply("MESSAGE_CREATE", &message_json(1, 7, "here")).unwrap();
         assert_eq!(names(&cache), ["someone"], "what they were typing is here");
     }

@@ -391,8 +391,14 @@ impl Live {
                     let who = self.cache.read(known).unwrap_or_else(|| "somebody".to_owned());
                     let key = app.keymap.keys_label(Binding::Voice);
                     app.notice = Some(format!("{who} is calling, {key} on the conversation answers"));
-                    app.callers.push(who);
+                    app.callers.push((who, "is calling"));
                 }
+                self.dirty = true;
+            }
+            janem_discord::ClientEvent::FriendRequest { name } => {
+                let key = app.keymap.keys_label(Binding::RowActions);
+                app.notice = Some(format!("{name} wants to be friends: {key} on the dms row answers"));
+                app.callers.push((name, "wants to be friends"));
                 self.dirty = true;
             }
             janem_discord::ClientEvent::Voice { state } => {
@@ -5912,7 +5918,12 @@ fn chores(app: &App) -> Vec<(String, Action)> {
     }
     if app.focus == Pane::Guilds {
         if server.is_none() {
-            out.push(("friends and requests".to_owned(), Action::Ask(janem_discord::Ask::Friends)));
+            let waiting = |kind: i64| kind == janem_discord::model::Relationship::INCOMING;
+            let words = match app.snapshot.relations.values().filter(|(kind, _)| waiting(*kind)).count() {
+                0 => "friends and requests".to_owned(),
+                many => format!("friends and requests, {many} waiting"),
+            };
+            out.push((words, Action::Ask(janem_discord::Ask::Friends)));
         }
         out.push(("recent mentions".to_owned(), Action::Ask(janem_discord::Ask::Mentions)));
         let Some(guild) = server else { return out };
@@ -13702,6 +13713,35 @@ mod tests {
         pick(&mut app, "about wren");
         let undo = Action::Chore(janem_discord::Chore::Unrelate(janem_discord::UserId(8)));
         assert_eq!(pick(&mut app, "unblock wren"), undo);
+    }
+
+    #[test]
+    fn somebody_who_wants_to_be_friends_is_said_and_can_be_answered() {
+        use janem_discord::{Chore, ClientEvent, Row, UserId};
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (sender, events) = tokio::sync::mpsc::channel(8);
+        let asked = serde_json::json!({ "id": "8", "type": 3, "user": { "id": "8", "username": "wren" } });
+        cache.writer().write().unwrap().apply("RELATIONSHIP_ADD", &asked).unwrap();
+        let mut live = Live::new(cache, events);
+        let mut app = main_app();
+        app.take_notes();
+        sender.try_send(ClientEvent::FriendRequest { name: "wren".to_owned() }).expect("room");
+        live.pump(&mut app);
+        assert_eq!(app.notice.as_deref(), Some("wren wants to be friends: . on the dms row answers"));
+        assert!(app.take_notes().iter().any(|note| note.title == "wren" && note.body == "wants to be friends"));
+
+        app.focus = Pane::Guilds;
+        app.guild_index = 0;
+        let (words, asks) = chores(&app).into_iter().next().expect("a row");
+        assert_eq!(words, "friends and requests, 1 waiting");
+        assert_eq!(asks, Action::Ask(janem_discord::Ask::Friends));
+        let person = Some((UserId(8), "wren".to_owned()));
+        let rows = vec![Row { text: "wren, wants to be friends".to_owned(), person, ..Row::default() }];
+        sender.try_send(ClientEvent::Answer { rows }).expect("room");
+        live.pump(&mut app);
+        handle_key(&mut app, key(KeyCode::Enter));
+        let accept = handle_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(accept, Action::Chore(Chore::Accept(UserId(8))));
     }
 
     #[test]

@@ -526,6 +526,11 @@ pub enum ClientEvent {
     GuildRemoved(GuildId),
     /// a guild's channels changed
     ChannelsUpdated(GuildId),
+    /// somebody asked to be friends
+    FriendRequest {
+        /// what they are called
+        name: String,
+    },
     /// something small in the cache moved: somebody joined a call or a server, or a mute or a
     /// friend changed. it is worth drawing, and not worth hurrying for
     Moved,
@@ -1877,6 +1882,15 @@ fn apply_dispatch(cache: &CacheView, name: &str, body: &Value) -> Option<ClientE
             let channel_id = ChannelId::parse(body.get("channel_id")?.as_str()?).ok()?;
             Some(ClientEvent::Call { channel_id, ringing: cache.rings(channel_id) })
         }
+        // discord says of some of them that they are not worth saying
+        "RELATIONSHIP_ADD"
+            if body["type"].as_i64() == Some(crate::model::Relationship::INCOMING)
+                && body["should_notify"].as_bool() != Some(false)
+                && body["user_ignored"].as_bool() != Some(true) =>
+        {
+            let id = crate::ids::UserId::parse(body["id"].as_str()?).ok()?;
+            Some(ClientEvent::FriendRequest { name: cache.user(id)?.display_name().to_owned() })
+        }
         // these are only in the cache, and nothing else says that the screen is behind it
         "VOICE_STATE_UPDATE" | "GUILD_MEMBER_ADD" | "GUILD_MEMBER_UPDATE" | "GUILD_MEMBER_REMOVE"
         | "USER_UPDATE" | "USER_GUILD_SETTINGS_UPDATE" | "NOTIFICATION_SETTINGS_UPDATE"
@@ -2953,6 +2967,20 @@ mod tests {
         };
         assert_eq!(sent["d"]["guild_id"], "10");
         assert!(sent["d"]["channel_id"].is_null());
+    }
+
+    #[test]
+    fn a_friend_request_is_said_unless_discord_says_not_to() {
+        let cache = CacheView::new(Cache::new());
+        let heard = |more: Value| {
+            let mut body = json!({ "id": "8", "type": 3, "user": { "id": "8", "username": "wren" } });
+            body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            apply_dispatch(&cache, "RELATIONSHIP_ADD", &body)
+        };
+        assert!(matches!(heard(json!({})), Some(ClientEvent::FriendRequest { name }) if name == "wren"));
+        assert!(matches!(heard(json!({ "should_notify": false })), Some(ClientEvent::Moved)));
+        // one this account sent is not news to it
+        assert!(matches!(heard(json!({ "type": 4 })), Some(ClientEvent::Moved)));
     }
 
     #[tokio::test]

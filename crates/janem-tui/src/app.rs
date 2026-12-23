@@ -2061,7 +2061,7 @@ pub struct App {
     /// the calls ringing now, so that each is said once
     pub rung: std::collections::HashSet<String>,
     /// who is calling and was not told to the desktop yet
-    pub callers: Vec<String>,
+    pub callers: Vec<(String, &'static str)>,
     /// what was just said where everything is told, by the channel it was said in
     pub heard: Vec<(String, crate::notify::Note)>,
     /// whether the terminal has focus, which decides whether a mention is news
@@ -3388,7 +3388,7 @@ impl App {
         // a burst is a reconnect replaying, not four people talking at once
         notes.truncate(3);
         // a call is only news while it rings
-        notes.extend(callers.into_iter().map(|title| crate::notify::Note { title, body: "is calling".to_owned() }));
+        notes.extend(callers.into_iter().map(|(title, does)| crate::notify::Note { title, body: does.to_owned() }));
         notes
     }
 

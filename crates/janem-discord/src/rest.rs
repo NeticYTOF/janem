@@ -17,6 +17,8 @@ use crate::ratelimit::RateLimiter;
 
 /// the api base, overridable for tests
 pub const API_BASE: &str = "https://discord.com/api/v10";
+/// what janem calls itself, signed in or not
+pub(crate) const USER_AGENT: &str = "DiscordBot (https://github.com/NeticYTOF/janem, 0.1.0)";
 
 /// a route's shape, used as the limiter key before discord names its bucket
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -216,7 +218,7 @@ impl Rest {
         let mut headers = HeaderMap::new();
         headers.insert(
             reqwest::header::USER_AGENT,
-            HeaderValue::from_static("DiscordBot (https://github.com/NeticYTOF/janem, 0.1.0)"),
+            HeaderValue::from_static(USER_AGENT),
         );
         let http = reqwest::Client::builder()
             .default_headers(headers)

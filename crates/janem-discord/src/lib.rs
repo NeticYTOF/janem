@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 pub mod auth;
+pub mod login_driver;
 pub mod login_flow;
 #[cfg(feature = "login")]
 pub mod login_window;
@@ -19,14 +20,18 @@ pub mod gateway;
 pub mod gifs;
 pub mod ids;
 pub mod model;
+mod password_login;
+mod qr_login;
 pub mod ratelimit;
 pub mod rest;
 pub mod search;
+pub mod sign_in;
 pub mod state;
 pub mod store;
 pub mod voice;
 
 pub use auth::{LoginStep, TokenStore};
+pub use login_driver::LoginDriver;
 pub use login_flow::{LoginEnding, LoginWindow, capture_session};
 pub use client::{Client, ClientEvent, Command, ConnectionState, Handle};
 pub use config::Config;
@@ -35,6 +40,7 @@ pub use gateway::GatewaySignal;
 pub use gifs::Gif;
 pub use rest::Rest;
 pub use search::{Query, search};
+pub use sign_in::{LoginEvent, LoginRequest, Secret, SignIn};
 pub use state::{Cache, CacheView, GuildSummary};
 pub use store::Store;
 pub use voice::{VoiceState, VoiceTicket};

@@ -4750,6 +4750,9 @@ fn chores(app: &App) -> Vec<(String, Action)> {
         let Some(guild) = server else { return out };
         out.push(("mark the server read".to_owned(), Action::AckGuild { guild: guild.0.to_string() }));
         quieting(&mut out, Some(guild), None);
+        for (words, level) in [("notify me of everything", 0), ("notify me of mentions only", 1), ("notify me of nothing", 2)] {
+            out.push((words.to_owned(), Action::Chore(Chore::ServerNews(guild, level))));
+        }
         out.push(("leave the server".to_owned(), Action::Chore(Chore::LeaveGuild(guild))));
         return out;
     }

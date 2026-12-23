@@ -12,6 +12,8 @@ pub enum Chore {
     /// quiet a server or one channel of it: for so many minutes, 0 for until it is undone,
     /// and nothing to undo it. a dm has no server
     Mute { guild: Option<GuildId>, channel: Option<ChannelId>, minutes: Option<u32> },
+    /// what a server tells you about: 0 everything, 1 mentions, 2 nothing
+    ServerNews(GuildId, u8),
     /// leave a server
     LeaveGuild(GuildId),
     /// close a dm, or leave a group
@@ -53,6 +55,9 @@ pub(crate) fn request(chore: Chore, until: Option<String>) -> Option<(&'static s
             };
             let server = guild.map_or_else(|| "@me".to_owned(), |guild| guild.to_string());
             ("PATCH", format!("/users/@me/guilds/{server}/settings"), Some(body))
+        }
+        Chore::ServerNews(guild, level) => {
+            ("PATCH", format!("/users/@me/guilds/{guild}/settings"), Some(json!({ "message_notifications": level })))
         }
         Chore::LeaveGuild(guild) => ("DELETE", format!("/users/@me/guilds/{guild}"), Some(json!({ "lurking": false }))),
         Chore::Close(channel) | Chore::DeleteThread(channel) => ("DELETE", format!("/channels/{channel}"), None),

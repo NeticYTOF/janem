@@ -78,7 +78,11 @@ that is his call, but the file says so instead of implying it away.
 | markdown subset: bold, italic, underline, strike, code, quotes, lists, headings | done (parsed into styled runs, tested) (account route) |
 | code blocks with syntax highlighting | done for the languages listed below (blocks keep their spacing and get a bar, and the words are coloured by what the fence says the block is: comments faint, strings green, numbers blue, keywords accent, in rust, js, ts, python, sh, json, toml, go, c/c++/java/cs, sql and lua. a language it does not know is left plain, because a wrong guess reads worse than no colour) (account route) |
 | link detection and opening | done (links are found, drawn underlined, and o opens the first one) (account route) |
-| translation | not started (account route) |
+| translation | built: LibreTranslate or DeepL, named under `[translate]` in config.toml, not tried against either |
+| rich presence from other programs | built, off unless `rich_presence = true`, unit tested only (account route) |
+| who reacted, profile and note, recent mentions, closed threads, server search (`/find`) | built, parsing unit tested, not run against discord (account route) |
+| `/nick`, `/note`, `/tts`, server mute, deafen, move and disconnect, thread and server notification levels | built, not run against discord (account route) |
+| 24 hour time, pictures, typing switches | done |
 | live reactions, bulk deletes, role, emoji and read mark changes | built, unit tested, not yet seen live (account route) |
 | mark read, mute, leave a server, close a dm or leave a group, thread follow, close, lock, pin and delete (`.` or right click) | built, the menu is tested, the calls have not been run against discord (account route) |
 | `<t:>` times, /shrug /tableflip /unflip /me /spoiler, long message as a file, confirm before quit | done (account route) |

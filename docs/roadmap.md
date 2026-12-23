@@ -68,11 +68,15 @@ what janem does differently.
 
 ## next
 
-1. message translation, which is blocked on a provider: there is nothing honest to ship
-   until there is one, and a dead button is worse than an absent one.
+1. pictures drawn with the terminal's own image protocol (kitty, sixel, iterm2), and with it
+   avatars and custom emoji as pictures.
+2. menus that leave out what this account has no permission to do, and a composer that says
+   when a server's rules stop it sending.
+3. editing pronouns and avatar.
+4. video and audio handed to an outside player.
 
 ## deliberately out of scope for now
 
-- the RPC bridge that lets other programs drive the client.
+- letting other programs drive the client. what they are playing is passed on, and that is all.
 - a sign-in window on discord's own page. It was built and taken out: the three ways in
   the terminal cover it.

@@ -2192,6 +2192,18 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
             app.open_overlay(OverlayKind::CallAudio);
             Action::None
         }
+        Binding::PaneFilter => {
+            // a prompt rather than a mode of its own: the typed box already exists and
+            // already knows how to take a line and give it back
+            app.filtering_channels = true;
+            app.open_overlay(OverlayKind::Prompt);
+            if let Some(overlay) = &mut app.overlay {
+                overlay.title = Some("filter the channels".to_owned());
+                // starts empty, so pressing enter on a fresh box puts the whole list back
+                overlay.query = String::new();
+            }
+            Action::None
+        }
         Binding::MessageEdit => edit_selected(app),
         Binding::MessageDelete => delete_selected(app),
         Binding::MessageReply => {
@@ -2431,6 +2443,32 @@ fn gif_enter(app: &mut App, picked: Option<&crate::app::OverlayItem>, typed: &st
 
 /// take the typed custom status and put it to work
 fn pick_prompt(app: &mut App, text: &str) -> Action {
+    // the channel list's filter: what was typed narrows the list, and an empty line
+    // takes the narrowing off again
+    if std::mem::take(&mut app.filtering_channels) {
+        let wanted = text.trim().to_lowercase();
+        app.channel_filter = (!wanted.is_empty()).then_some(wanted);
+        // the cursor goes to the first channel that is still there, so the list is never
+        // narrowed to nothing with the cursor somewhere unseen
+        if app.channel_filter.is_some()
+            && !app.snapshot.channels.get(app.channel_index).is_some_and(|row| {
+                !row.is_category && row.name.to_lowercase().contains(
+                    app.channel_filter.as_deref().unwrap_or_default(),
+                )
+            })
+        {
+            let first = app.snapshot.channels.iter().position(|row| {
+                !row.is_category && row.name.to_lowercase().contains(
+                    app.channel_filter.as_deref().unwrap_or_default(),
+                )
+            });
+            match first {
+                Some(at) => app.channel_index = at,
+                None => app.notice = Some("nothing in this server matches that".to_owned()),
+            }
+        }
+        return Action::None;
+    }
     // a prompt opened to name a folder answers that, and the whole list goes back because
     // discord replaces the folders rather than patching one of them
     if let Some(at) = app.naming_folder.take() {
@@ -6174,6 +6212,31 @@ mod tests {
             }
             other => panic!("a move saves the list, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn the_channel_list_can_be_narrowed_and_put_back() {
+        let mut app = main_app();
+        app.focus = Pane::Channels;
+        let filter_key = KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL);
+        assert_eq!(handle_key(&mut app, filter_key), Action::None);
+        assert!(app.filtering_channels);
+        for ch in "help".chars() {
+            let _ = handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(app.channel_filter.as_deref(), Some("help"));
+        let narrowed = crate::dump_frame(&app, 100, 30);
+        assert!(narrowed.contains("# help"), "{narrowed}");
+        assert!(!narrowed.contains("showcase"), "the rest is narrowed away:\n{narrowed}");
+        assert_eq!(app.snapshot.channels[app.channel_index].name, "help");
+
+        // and an empty line puts the whole list back
+        assert_eq!(handle_key(&mut app, filter_key), Action::None);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(app.channel_filter, None);
+        let whole = crate::dump_frame(&app, 100, 30);
+        assert!(whole.contains("showcase"), "{whole}");
     }
 
     #[test]

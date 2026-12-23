@@ -1446,8 +1446,20 @@ fn build_options(
         built.push(picked);
         return Ok(built);
     }
+    // words that nothing asks for are said rather than left out of what is sent
+    let loose = |option: &crate::model::CommandOption| option.kind == 3 && option.choices.is_empty();
+    if args.len() > options.len() && !options.last().is_some_and(loose) {
+        return Err(Error::Internal(match options.len() {
+            0 => "that command takes nothing after it".to_owned(),
+            1 => "that command takes one word after it".to_owned(),
+            many => format!("that command takes {many} words after it"),
+        }));
+    }
     for (index, option) in options.iter().enumerate() {
         let Some(word) = args.get(index) else { break };
+        // the last thing a command asks for is the rest of the line, when it is text
+        let rest = (index + 1 == options.len() && loose(option)).then(|| args[index..].join(" "));
+        let word = rest.as_ref().unwrap_or(word);
         built.push(serde_json::json!({
             "type": option.kind.max(3),
             "name": option.name,
@@ -1558,6 +1570,20 @@ fn option_value(
             "false" | "no" | "n" | "off" | "0" => Ok(serde_json::json!(false)),
             _ => Err(wants("yes or no")),
         },
+        // somebody, somewhere or a role goes by its id, out of the code a name is sent as
+        6..=9 => {
+            let id = trimmed.trim_start_matches(['<', '@', '!', '&', '#']).trim_end_matches('>');
+            if !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()) {
+                return Ok(serde_json::json!(id));
+            }
+            Err(wants(match option.kind {
+                6 => "a person, @ lists them",
+                7 => "a channel, # lists them",
+                8 => "a role, @ lists them",
+                _ => "a person or a role, @ lists them",
+            }))
+        }
+        11 => Err(wants("a file, and that cannot be sent from here yet")),
         _ => Ok(serde_json::json!(word)),
     }
 }
@@ -1701,6 +1727,24 @@ mod tests {
             super::missing_required(&command, &["ship it".to_owned(), "  ".to_owned()]),
             vec!["when".to_owned()]
         );
+    }
+
+    #[test]
+    fn the_rest_of_the_line_is_said_and_people_go_by_their_ids() {
+        let words = |line: &str| line.split(' ').map(str::to_owned).collect::<Vec<_>>();
+        let ask = [option("who", 6, true), option("what", 3, true)];
+        let built = super::build_options(&ask, &words("<@!12> what is life")).unwrap();
+        assert_eq!(built[0]["value"], "12");
+        assert_eq!(built[1]["value"], "what is life");
+        for (kind, said) in [(7, "<#5>"), (8, "<@&5>"), (9, "<@5>"), (6, "5")] {
+            assert_eq!(super::option_value(&option("it", kind, true), said).unwrap(), "5");
+        }
+        let refused = super::option_value(&option("who", 6, true), "@wren").unwrap_err();
+        assert!(refused.message().contains("a person"), "{}", refused.message());
+        // what nothing asks for is not dropped without a word
+        let count = [option("many", 4, true)];
+        assert!(super::build_options(&count, &words("3 4")).unwrap_err().message().contains("one word"));
+        assert!(super::build_options(&[], &words("hello")).is_err());
     }
 
     /// a command that is really a menu: /thread add <title> [private] | list

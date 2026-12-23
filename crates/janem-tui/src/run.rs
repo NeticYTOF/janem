@@ -1786,21 +1786,27 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 }
                 // a slash command is not a message: it goes to discord as an
                 // interaction, with the words after the name as its arguments
-                if let Some(action) = own_command(app, text.trim()) {
+                if app.edit_target.is_none()
+                    && let Some(action) = own_command(app, text.trim())
+                {
                     return action;
                 }
                 let (text, plain) = match said_instead(text.trim()) {
                     Some(words) => (words, true),
                     None => (text, false),
                 };
-                if !plain && let Some((name, args)) = split_command(&text) {
+                if !plain
+                    && app.edit_target.is_none()
+                    && let Some((name, args)) = split_command(&app.as_sent(&text))
+                {
                     return Action::RunCommand { name, args };
                 }
                 // somewhere that can be read and not written in says so before anything
                 // is typed away
-                let write = match app.thread_open {
-                    Some(_) => janem_discord::permission::SEND_IN_THREADS,
-                    None => janem_discord::permission::SEND,
+                let write = if app.thread_open.is_some() || app.forum.is_some() {
+                    janem_discord::permission::SEND_IN_THREADS
+                } else {
+                    janem_discord::permission::SEND
                 };
                 if app.edit_target.is_none() && !app.may(write) {
                     app.notice = Some("you can read here but not write".to_owned());
@@ -3585,8 +3591,6 @@ pub fn suggest(app: &mut App) {
         .find(|(_, ch)| ch.is_whitespace())
         .map(|(index, ch)| index + ch.len_utf8())
         .unwrap_or(0);
-    let token = &text[start..];
-
     // a slash at the very start is a command, and its name is one word
     if let Some(rest) = text.strip_prefix('/')
         && !rest.contains(' ')
@@ -3652,6 +3656,10 @@ pub fn suggest(app: &mut App) {
             .take(8)
             .map(|choice| (choice.clone(), format!("{choice} ")))
             .collect();
+        // a person or a channel can be asked for as well, and those are listed below
+        if items.is_empty() && word.starts_with(['@', '#']) {
+            return suggest_names(app, start);
+        }
         app.autocomplete = if items.is_empty() {
             None
         } else {
@@ -3667,7 +3675,12 @@ pub fn suggest(app: &mut App) {
         };
         return;
     }
+    suggest_names(app, start);
+}
 
+/// who, where or what emoji the word at the cursor could be, when it starts like one
+fn suggest_names(app: &mut App, start: usize) {
+    let token = &app.composer[start..app.composer_cursor_byte()];
     let mut trigger = None;
     let mut query = String::new();
     for candidate in ['@', '#', ':'] {
@@ -4033,14 +4046,27 @@ fn split_attach(text: &str) -> Option<(String, String)> {
 /// these. everything else is a command an application offered, with the words after
 /// its name as its arguments.
 fn split_command(text: &str) -> Option<(String, Vec<String>)> {
-    let trimmed = text.trim();
-    let rest = trimmed.strip_prefix('/')?;
-    let mut words = rest.split_whitespace();
-    let name = words.next()?;
+    let rest = text.trim().strip_prefix('/')?;
+    let (name, mut rest) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
     if name.is_empty() || name == "attach" {
         return None;
     }
-    Some((name.to_owned(), words.map(str::to_owned).collect()))
+    // words between quotes are one word, for an option that is not the last and has a space
+    let mut words = Vec::new();
+    loop {
+        rest = rest.trim_start();
+        if rest.is_empty() {
+            break;
+        }
+        let quoted = rest.strip_prefix('"').and_then(|inside| inside.split_once('"'));
+        let (word, after) = match quoted.filter(|(_, after)| after.is_empty() || after.starts_with(char::is_whitespace)) {
+            Some(parts) => parts,
+            None => rest.split_once(char::is_whitespace).unwrap_or((rest, "")),
+        };
+        words.push(word.to_owned());
+        rest = after;
+    }
+    Some((name.to_owned(), words))
 }
 
 /// ask the backend for results when the search box has enough in it
@@ -12467,6 +12493,39 @@ mod tests {
         assert_eq!(handle_key(&mut app, key(KeyCode::Tab)), Action::None);
         assert_eq!(app.composer, "hi @agneya ");
         assert!(app.autocomplete.is_none(), "the box stayed open after a pick");
+    }
+
+    #[test]
+    fn a_command_is_given_people_and_quoted_words_and_an_edit_is_no_command() {
+        let split = |line: &str| split_command(line).map(|(_, words)| words);
+        assert_eq!(split("/ask \"the red fan\" now").unwrap(), ["the red fan", "now"]);
+        assert_eq!(split("/say 5\" wide \"open").unwrap(), ["5\"", "wide", "\"open"]);
+        assert_eq!(split("/attach a.png"), None);
+
+        let mut app = main_app();
+        app.editing = true;
+        let id = app.snapshot.members.iter().find(|row| row.name == "agneya").unwrap().id.clone();
+        for ch in "/give @agn".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert_eq!(app.autocomplete.as_ref().expect("people are offered").trigger, '@');
+        handle_key(&mut app, key(KeyCode::Enter));
+        let ran = handle_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(ran, Action::RunCommand { name: "give".to_owned(), args: vec![format!("<@{id}>")] });
+
+        // a post in a forum is a thread, and asks for what a thread asks for
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        app.granted = Some(janem_discord::permission::SEND_IN_THREADS);
+        app.editing = true;
+        app.composer = "hello".to_owned();
+        app.composer_at = None;
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::Send("hello".to_owned()));
+        app.forum = None;
+
+        // a message can be changed into one that starts with a slash
+        app.start_edit("42".to_owned(), "/shrug is a command".to_owned());
+        let saved = handle_key(&mut app, key(KeyCode::Enter));
+        assert!(matches!(saved, Action::Edit { message, .. } if message == "42"), "{:?}", app.notice);
     }
 
     #[test]

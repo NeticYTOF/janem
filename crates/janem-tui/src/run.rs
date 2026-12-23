@@ -534,12 +534,12 @@ impl Live {
                     );
                     self.dirty = true;
                 }
-                janem_discord::ClientEvent::AttachmentReady { message_id, path } => {
+                janem_discord::ClientEvent::AttachmentReady { message_id, url, path } => {
                     let id = message_id.to_string();
                     // a file asked for by a save is copied where a person looks rather
                     // than drawn: it is a log or a zip, not a picture
-                    if app.saving.as_ref().is_some_and(|(wanted, _)| *wanted == id) {
-                        let (_, name) = app.saving.take().unwrap_or_default();
+                    if let Some(at) = app.saving.iter().position(|(wanted, _)| *wanted == url) {
+                        let (_, name) = app.saving.remove(at);
                         let (state, said) = save_downloaded(&path, &name);
                         if let Some(row) = app
                             .downloads
@@ -583,14 +583,13 @@ impl Live {
                     }
                     self.dirty = true;
                 }
-                janem_discord::ClientEvent::AttachmentFailed { message_id, reason } => {
+                janem_discord::ClientEvent::AttachmentFailed { message_id, url, reason } => {
                     // a picture that was only passed by is not worth a sentence, and a file
                     // somebody asked for is
-                    let asked = message_id.to_string();
-                    if app.saving.as_ref().is_some_and(|(wanted, _)| *wanted == asked) {
+                    if app.saving.iter().any(|(wanted, _)| *wanted == url) {
                         app.notice = Some(format!("could not fetch that file: {reason}"));
                     }
-                    download_failed(app, &message_id.to_string(), &reason);
+                    download_failed(app, &url, &reason);
                     // do not ask again for any of this message's pictures, or a broken
                     // one retries forever
                     let count = app
@@ -2114,7 +2113,7 @@ fn save_viewed_into(app: &mut App, file: crate::app::ViewFile, folder: &std::pat
     };
     app.notice = Some(format!("fetching {}", file.name));
     app.downloads.push(DownloadRow { name: file.name.clone(), state: DownloadState::Fetching });
-    app.saving = Some((id.clone(), file.name.clone()));
+    app.saving.push((url.clone(), file.name.clone()));
     Action::FetchAttachment { message_id: id, url, filename: file.name }
 }
 
@@ -4166,9 +4165,9 @@ fn folder_rows(folders: &[janem_discord::GuildFolder]) -> Vec<crate::app::Folder
 
 /// a fetch that failed: the row that was waiting on it stops waiting, so nothing sits
 /// on "fetching" for ever after the server has already said no
-fn download_failed(app: &mut App, message_id: &str, reason: &str) {
-    if app.saving.as_ref().is_some_and(|(wanted, _)| wanted == message_id) {
-        let (_, name) = app.saving.take().unwrap_or_default();
+fn download_failed(app: &mut App, url: &str, reason: &str) {
+    if let Some(at) = app.saving.iter().position(|(wanted, _)| wanted == url) {
+        let (_, name) = app.saving.remove(at);
         if let Some(row) = app
             .downloads
             .iter_mut()
@@ -5070,7 +5069,7 @@ fn save_file(app: &mut App) -> Action {
         name: name.clone(),
         state: crate::app::DownloadState::Fetching,
     });
-    app.saving = Some((id.clone(), name.clone()));
+    app.saving.push((url.clone(), name.clone()));
     Action::FetchAttachment { message_id: id, url, filename: name }
 }
 
@@ -7665,20 +7664,51 @@ mod tests {
                 state: crate::app::DownloadState::Fetching,
             },
         ];
-        app.saving = Some(("m1".to_owned(), "cron.log".to_owned()));
+        app.saving.push(("https://cdn/cron.log".to_owned(), "cron.log".to_owned()));
 
         // a failure for another message leaves both alone
-        download_failed(&mut app, "m2", "not this one");
+        download_failed(&mut app, "https://cdn/other.png", "not this one");
         assert_eq!(app.downloads[0].state, crate::app::DownloadState::Fetching);
-        assert!(app.saving.is_some());
+        assert_eq!(app.saving.len(), 1);
 
-        download_failed(&mut app, "m1", "the server said no");
+        download_failed(&mut app, "https://cdn/cron.log", "the server said no");
         assert_eq!(
             app.downloads[0].state,
             crate::app::DownloadState::Failed("the server said no".to_owned())
         );
         assert_eq!(app.downloads[1].state, crate::app::DownloadState::Fetching);
-        assert!(app.saving.is_none());
+        assert!(app.saving.is_empty());
+    }
+
+    #[test]
+    fn two_files_on_their_way_at_once_both_get_somewhere() {
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (sender, events) = tokio::sync::mpsc::channel(4);
+        let mut live = Live::new(cache, events);
+        let mut app = main_app();
+        for name in ["one.log", "two.log"] {
+            app.downloads.push(crate::app::DownloadRow {
+                name: name.to_owned(),
+                state: crate::app::DownloadState::Fetching,
+            });
+            app.saving.push((format!("https://cdn/{name}"), name.to_owned()));
+        }
+        // both are on the same message, and so is a picture that is only to be drawn. nothing is
+        // where these say it is, so nothing is written to anybody's folder
+        for name in ["shot.png", "one.log", "two.log"] {
+            let came = janem_discord::ClientEvent::AttachmentReady {
+                message_id: janem_discord::MessageId(5),
+                url: format!("https://cdn/{name}"),
+                path: format!("no/such/folder/{name}"),
+            };
+            sender.try_send(came).unwrap();
+        }
+        live.pump(&mut app);
+        assert!(app.saving.is_empty());
+        for row in &app.downloads {
+            assert!(matches!(row.state, crate::app::DownloadState::Failed(_)), "{} is settled", row.name);
+        }
+        assert_eq!(live.media["5"], ["no/such/folder/shot.png"], "and the picture is a picture");
     }
 
     #[test]
@@ -12824,10 +12854,10 @@ mod tests {
             other => panic!("expected a fetch, got {other:?}"),
         }
         // the fetch is remembered, so the file that lands is copied rather than drawn
-        assert_eq!(app.saving, Some((id, name)));
+        assert_eq!(app.saving, [(url, name)]);
 
         // a message with no file says so instead of asking for nothing
-        app.saving = None;
+        app.saving.clear();
         app.snapshot.messages[index].attachment_urls.clear();
         assert_eq!(save_file(&mut app), Action::None);
         assert!(app

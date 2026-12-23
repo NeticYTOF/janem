@@ -571,6 +571,8 @@ pub enum ClientEvent {
     AttachmentReady {
         /// which message it belongs to
         message_id: MessageId,
+        /// where it was fetched from, because a message can have more than one
+        url: String,
         /// the local path, ready to draw
         path: String,
     },
@@ -585,6 +587,8 @@ pub enum ClientEvent {
     AttachmentFailed {
         /// which message it belongs to
         message_id: MessageId,
+        /// where it was to come from
+        url: String,
         /// why, in words a person can read
         reason: String,
     },
@@ -2130,14 +2134,15 @@ async fn handle_command(
         }
         Command::FetchAttachment { nonce, message_id, url, filename } => {
             let Some(store) = store.as_ref() else {
-                fail(nonce, Error::Internal("there is no cache directory to keep files in".into()))
-                    .await;
+                let reason = "there is no cache directory to keep files in".to_owned();
+                let _ = events.send(ClientEvent::AttachmentFailed { message_id, url, reason }).await;
                 return;
             };
             let directory = match store.media_dir() {
                 Ok(directory) => directory,
                 Err(error) => {
-                    fail(nonce, error).await;
+                    let reason = error.message();
+                    let _ = events.send(ClientEvent::AttachmentFailed { message_id, url, reason }).await;
                     return;
                 }
             };
@@ -2152,7 +2157,7 @@ async fn handle_command(
             let path = directory.join(format!("{message_id}-{:08x}-{safe}", which as u32));
             if path.metadata().is_ok_and(|file| file.len() > 0) {
                 let path = path.to_string_lossy().into_owned();
-                let _ = events.send(ClientEvent::AttachmentReady { message_id, path }).await;
+                let _ = events.send(ClientEvent::AttachmentReady { message_id, url, path }).await;
                 let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
                 return;
             }
@@ -2163,6 +2168,7 @@ async fn handle_command(
                             let _ = events
                                 .send(ClientEvent::AttachmentReady {
                                     message_id,
+                                    url,
                                     path: path.to_string_lossy().into_owned(),
                                 })
                                 .await;
@@ -2171,7 +2177,8 @@ async fn handle_command(
                                 .await;
                         }
                         Err(error) => {
-                            fail(nonce, Error::Io(error)).await;
+                            let reason = Error::Io(error).message();
+                            let _ = events.send(ClientEvent::AttachmentFailed { message_id, url, reason }).await;
                         }
                     }
                 }
@@ -2182,7 +2189,7 @@ async fn handle_command(
                         format!("a file from {host} did not come: {reason}")
                     });
                     let _ = events
-                        .send(ClientEvent::AttachmentFailed { message_id, reason })
+                        .send(ClientEvent::AttachmentFailed { message_id, url, reason })
                         .await;
                 }
             }

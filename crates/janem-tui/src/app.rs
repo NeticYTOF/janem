@@ -1991,9 +1991,9 @@ pub struct App {
     pub voice: Option<String>,
     /// where the voice connection is, in words, for the status line
     pub voice_state: String,
-    /// the file a save asked for, by message id and file name, so the download that
-    /// answers it is copied where a person looks instead of drawn as a picture
-    pub saving: Option<(String, String)>,
+    /// the files that saves asked for and are on their way, by address and file name, so the
+    /// download that answers one is copied where a person looks instead of drawn as a picture
+    pub saving: Vec<(String, String)>,
     /// every file fetched this session, newest last, so a save can be followed to its end
     pub downloads: Vec<DownloadRow>,
     /// the picture the viewer is drawing, by the path it is cached at
@@ -2254,7 +2254,7 @@ impl App {
             voice_state: String::new(),
             notice_since: std::time::Instant::now(),
             notice_last: None,
-            saving: None,
+            saving: Vec::new(),
             downloads: Vec::new(),
             viewing: None,
             viewer_zoom: 0,

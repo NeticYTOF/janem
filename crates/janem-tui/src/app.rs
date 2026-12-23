@@ -4736,6 +4736,7 @@ pub(crate) const PALETTE: &[(&str, crate::keymap::Binding, &str)] = {
         ("send a message", Binding::Compose, "compose"),
         ("write it in your editor", Binding::OpenInEditor, "compose"),
         ("paste what you copied", Binding::PasteClipboard, "compose"),
+        ("empty the box without sending it", Binding::ClearInput, "compose"),
         ("reply to a message", Binding::MessageReply, "message"),
         ("edit your message", Binding::MessageEdit, "message"),
         ("delete your message", Binding::MessageDelete, "message"),

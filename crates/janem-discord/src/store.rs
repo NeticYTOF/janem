@@ -215,10 +215,30 @@ mod tests {
         .unwrap()
     }
 
-    fn temp_store(name: &str) -> Store {
-        let dir = std::env::temp_dir().join(format!("janem-store-{name}"));
+    fn temp_store(name: &str) -> Temp {
+        // two runs at once do not clear each other's
+        let dir = std::env::temp_dir().join(format!("janem-store-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        Store::open(&dir).unwrap()
+        Temp { store: Store::open(&dir).unwrap(), dir }
+    }
+
+    /// a store that is gone when its test is
+    struct Temp {
+        store: Store,
+        dir: std::path::PathBuf,
+    }
+
+    impl std::ops::Deref for Temp {
+        type Target = Store;
+        fn deref(&self) -> &Store {
+            &self.store
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
     }
 
     #[test]

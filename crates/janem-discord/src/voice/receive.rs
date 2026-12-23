@@ -252,6 +252,7 @@ pub async fn run(
                             rows: picture.cells(34, 12),
                             // finer than the corner it is in, for when it is made big
                             blocks: picture.blocks(136, 72),
+                            watched: false,
                         })
                         .await;
                 }

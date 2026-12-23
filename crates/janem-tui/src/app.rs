@@ -2220,6 +2220,8 @@ pub struct App {
     pub camera: bool,
     /// the share being watched, as brightness blocks
     pub preview: Option<Preview>,
+    /// whose share is being watched, by id and name, from when it is asked for
+    pub watching: Option<(String, String)>,
     /// the newest message each channel had when it was last left, so coming back shows
     /// where the new ones start
     pub read_marks: std::collections::HashMap<String, String>,
@@ -2465,6 +2467,7 @@ impl App {
     sharing: false,
     camera: false,
     preview: None,
+    watching: None,
     read_marks: std::collections::HashMap::new(),
     read_marks_path: None,
     reconnecting_since: None,
@@ -2910,7 +2913,7 @@ impl App {
         (self.sharing, self.camera) = (false, false);
         self.voice_members.clear();
         self.voice_index = 0;
-        (self.preview, self.preview_big) = (None, false);
+        (self.preview, self.preview_big, self.watching) = (None, false, None);
     }
 
     /// let things move, or have them simply be where they are, and remember which
@@ -5491,7 +5494,7 @@ mod tests {
     fn the_call_is_written_down_for_an_overlay_and_taken_away_after_it() {
         let mut app = App::new(Theme::default());
         app.snapshot = mock_snapshot();
-        let path = std::env::temp_dir().join("janem-voice-state.json");
+        let path = std::env::temp_dir().join(format!("janem-voice-state-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&path);
         app.voice_overlay_path = Some(path.clone());
 
@@ -5672,7 +5675,7 @@ mod tests {
     #[test]
     fn a_file_too_heavy_to_send_is_refused_when_it_is_picked() {
         let mut app = App::new(Theme::default());
-        let path = std::env::temp_dir().join("janem-too-heavy.bin");
+        let path = std::env::temp_dir().join(format!("janem-too-heavy-{}.bin", std::process::id()));
         let file = std::fs::File::create(&path).expect("a file");
         // a sparse file: the size is real without writing any of it
         file.set_len(janem_discord::MAX_UPLOAD_BYTES + 1).expect("a size");
@@ -5735,6 +5738,11 @@ mod tests {
 /// discord says so on the voice state, so the card reads it off the call janem is in and
 /// off the rooms the channel list already knows about
 fn stream_items(app: &App) -> Vec<OverlayItem> {
+    streams(app).into_iter().map(|(_, item)| item).collect()
+}
+
+/// the same rows, each with who it is when their share can be watched from here
+pub(crate) fn streams(app: &App) -> Vec<(Option<String>, OverlayItem)> {
     let channel_name = |id: &str| {
         app.snapshot
             .channels
@@ -5745,29 +5753,33 @@ fn stream_items(app: &App) -> Vec<OverlayItem> {
             .unwrap_or_else(|| id.to_owned())
     };
     let mut out = Vec::new();
-    let mut add = |name: &str, stream: bool, video: bool, room: &str| {
+    let mut add = |id: Option<&str>, name: &str, stream: bool, video: bool, room: &str| {
+        let id = id.filter(|id| stream && *id != app.snapshot.me_id);
+        let watching = id.is_some() && id == app.watching.as_ref().map(|(id, _)| id.as_str());
         let what = match (stream, video) {
+            _ if watching => "being watched, enter stops",
             (true, true) => "sharing a screen, camera on",
             (true, false) => "sharing a screen",
             (false, true) => "camera on",
             (false, false) => return,
         };
-        out.push(OverlayItem {
+        let item = OverlayItem {
             label: name.to_owned(),
-            key: None,
+            key: id.map(|_| "enter".to_owned()),
             description: Some(format!("{what}  #{room}")),
-        });
+        };
+        out.push((id.map(str::to_owned), item));
     };
     if let Some(channel) = app.voice.clone() {
         let room = channel_name(&channel);
         for member in &app.voice_members {
-            add(&member.name, member.stream, member.video, &room);
+            add(Some(&member.user_id), &member.name, member.stream, member.video, &room);
         }
     }
     for (channel, people) in &app.snapshot.voice_rooms {
         let room = channel_name(channel);
         for person in people {
-            add(&person.name, person.stream, person.video, &room);
+            add(None, &person.name, person.stream, person.video, &room);
         }
     }
     out

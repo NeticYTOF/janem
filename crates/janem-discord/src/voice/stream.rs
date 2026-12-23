@@ -174,6 +174,8 @@ pub struct StreamConnection {
     control: tokio::sync::mpsc::UnboundedSender<Value>,
     /// the group the picture is encrypted with, when the server wanted one
     pub dave: Option<super::DaveSlot>,
+    /// who is behind each stream on it
+    pub callers: super::CallersHandle,
     /// why the socket ended, once it has
     ended: tokio::sync::oneshot::Receiver<String>,
 }
@@ -240,6 +242,39 @@ pub async fn connect_at(
     fps: u32,
     kbps: u32,
 ) -> Result<StreamConnection, crate::error::Error> {
+    // the status has to reach the server before the first packet does
+    let first = |ssrc, picture| {
+        vec![
+            video_status(ssrc, Some(picture), width, height, fps, kbps),
+            json!({ "op": super::op::SPEAKING, "d": { "speaking": 2, "delay": 0, "ssrc": ssrc } }),
+        ]
+    };
+    open(url, ticket, user_id, first).await
+}
+
+/// open the share of somebody else, to be sent the picture and the sound of it
+pub async fn watch(ticket: &StreamTicket, user_id: &str) -> Result<StreamConnection, crate::error::Error> {
+    watch_at(ticket.url(), ticket, user_id).await
+}
+
+/// the same against a url of the caller's choosing. nothing is announced, because whoever
+/// watches sends nothing
+pub async fn watch_at(
+    url: String,
+    ticket: &StreamTicket,
+    user_id: &str,
+) -> Result<StreamConnection, crate::error::Error> {
+    open(url, ticket, user_id, |_, _| vec![json!({ "op": super::op::SINK_WANTS, "d": { "any": 100 } })]).await
+}
+
+/// the handshake, which is the same for whoever shows and whoever watches, up to what is said
+/// `first` once there is a key: it is given the ssrc of the sound, and those of the picture
+async fn open(
+    url: String,
+    ticket: &StreamTicket,
+    user_id: &str,
+    first: impl FnOnce(u32, (u32, u32)) -> Vec<Value>,
+) -> Result<StreamConnection, crate::error::Error> {
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message;
 
@@ -298,19 +333,16 @@ pub async fn connect_at(
     let dave = super::keys_for(&session, user_id, ticket.key_group())?;
 
     let (control, control_rx) = tokio::sync::mpsc::unbounded_channel();
-    // the status has to reach the server before the first packet does
-    for said in [
-        video_status(ready.ssrc, Some(picture), width, height, fps, kbps),
-        json!({ "op": super::op::SPEAKING, "d": { "speaking": 2, "delay": 0, "ssrc": ready.ssrc } }),
-    ] {
+    for said in first(ready.ssrc, picture) {
         control
             .send(said)
             .map_err(|_| crate::error::Error::Protocol("share: the socket task did not start".into()))?;
     }
     let (over, ended) = tokio::sync::oneshot::channel();
     let keys = dave.clone();
+    let callers = super::CallersHandle::default();
+    let who = callers.clone();
     tokio::spawn(async move {
-        let who = super::CallersHandle::default();
         if let Some(why) = super::control_loop(write, read, early, interval, control_rx, keys, who).await {
             let _ = over.send(why);
         }
@@ -326,6 +358,7 @@ pub async fn connect_at(
         heartbeat: std::time::Duration::from_millis(interval),
         control,
         dave,
+        callers,
         ended,
     })
 }

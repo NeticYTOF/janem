@@ -156,6 +156,8 @@ pub mod op {
     pub const CLIENTS_DISCONNECT: u8 = 13;
     /// which ssrc carries video, and what the picture is worth sending
     pub const VIDEO: u8 = 12;
+    /// how good the pictures should be that this client is sent
+    pub const SINK_WANTS: u8 = 15;
 }
 
 /// the newest call encryption this build speaks, and none in a build without it
@@ -1127,10 +1129,17 @@ pub fn stream_set_paused(guild_id: &str, channel_id: &str, user_id: &str, paused
 
 /// stop sharing
 pub fn stream_delete(guild_id: &str, channel_id: &str, user_id: &str) -> Value {
-    json!({
-        "op": 19,
-        "d": { "stream_key": stream_key(guild_id, channel_id, user_id) }
-    })
+    stream_leave(&stream_key(guild_id, channel_id, user_id))
+}
+
+/// be done with a share by its key: one's own is over then, and somebody else's is only left
+pub fn stream_leave(key: &str) -> Value {
+    json!({ "op": 19, "d": { "stream_key": key } })
+}
+
+/// ask to watch somebody's share. what comes back is what starting one brings
+pub fn stream_watch(key: &str) -> Value {
+    json!({ "op": 20, "d": { "stream_key": key } })
 }
 
 /// the voice state that tells discord this client is sending video in a channel

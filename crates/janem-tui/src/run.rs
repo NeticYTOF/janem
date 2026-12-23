@@ -312,7 +312,17 @@ impl Live {
                     row.speaking = user_ids.iter().any(|id| *id == row.user_id);
                 }
             }
-            janem_discord::ClientEvent::Share { user_id, columns, rows, blocks } => {
+            janem_discord::ClientEvent::WatchEnded { reason } => {
+                app.watching = None;
+                (app.preview, app.preview_big) = (None, false);
+                app.notice = reason.or(app.notice.take());
+                self.dirty = true;
+            }
+            janem_discord::ClientEvent::Share { user_id, columns, rows, blocks, watched } => {
+                // there is one place to draw in, and what was asked for goes before a camera
+                if watched != app.watching.is_some() {
+                    continue;
+                }
                 // the name comes from the call roster, and a share from somebody the
                 // roster does not know still draws rather than vanishing
                 let name = user_id
@@ -322,13 +332,14 @@ impl Live {
                             .find(|row| row.user_id == id)
                             .map(|row| row.name.clone())
                     })
+                    .or_else(|| app.watching.as_ref().map(|(_, name)| name.clone()))
                     .unwrap_or_else(|| "someone".to_owned());
                 app.preview = Some(crate::app::Preview { name, columns, rows, blocks });
                 self.dirty = true;
             }
             janem_discord::ClientEvent::VoiceMembers { channel_id, members } => {
                 // a camera that was put away leaves its last picture behind otherwise
-                if !members.iter().any(|member| member.self_video && member.user_id != app.snapshot.me_id) {
+                if app.watching.is_none() && !members.iter().any(|member| member.self_video && member.user_id != app.snapshot.me_id) {
                     (app.preview, app.preview_big) = (None, false);
                 }
                 // somebody else can move this account, and the call is where it is now
@@ -1134,6 +1145,11 @@ pub enum Action {
     JoinVoice {
         /// which channel, or none to leave
         channel: Option<String>,
+    },
+    /// watch somebody's share in the call, or stop
+    WatchShare {
+        /// whose, or none to stop
+        user: Option<janem_discord::UserId>,
     },
     /// start a call in a conversation, and ring whoever is in it
     Call {
@@ -2185,6 +2201,7 @@ fn pick_overlay(app: &mut App, kind: OverlayKind) -> Action {
         OverlayKind::Pins => pick_pin(app, picked.as_ref()),
         OverlayKind::Links => pick_link(app, picked.as_ref()),
         OverlayKind::Inbox => pick_inbox(app, picked.as_ref()),
+        OverlayKind::Streams => pick_stream(app, picked.as_ref()),
         OverlayKind::Profile => pick_profile(app, picked.as_ref()),
         OverlayKind::Search => pick_search(app, picked.as_ref()),
         OverlayKind::Reactions => pick_reaction(app, picked.as_ref()),
@@ -5824,6 +5841,22 @@ fn pick_palette(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
     dispatch(app, *binding)
 }
 
+/// watch the share of whoever is on the row, or stop
+fn pick_stream(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
+    let Some(item) = picked else { return Action::None };
+    let who = crate::app::streams(app).into_iter().find(|(_, row)| row.label == item.label && row.description == item.description);
+    let Some(id) = who.and_then(|(id, _)| id) else {
+        let shares = item.description.as_deref().is_some_and(|what| what.starts_with("sharing"));
+        app.notice = Some(if shares { "a share is watched from the call it is in: join that first" } else { "there is no share to watch there" }.to_owned());
+        return Action::None;
+    };
+    let on = app.watching.as_ref().is_none_or(|(now, _)| *now != id);
+    (app.preview, app.preview_big) = (None, false);
+    app.watching = on.then(|| (id.clone(), item.label.clone()));
+    app.notice = Some(if on { format!("asking for {}'s share, S makes it big", item.label) } else { "not watching any more".to_owned() });
+    Action::WatchShare { user: id.parse().ok().filter(|_| on).map(janem_discord::UserId) }
+}
+
 /// what enter does in the delete confirmation
 fn pick_confirm(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
     let Some((channel, message)) = app.confirming.take() else {
@@ -8687,7 +8720,7 @@ mod tests {
             app.notice
         );
         // and a real picture goes as the data uri discord takes
-        let dir = std::env::temp_dir().join("janem-avatar-test");
+        let dir = std::env::temp_dir().join(format!("janem-avatar-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("temp dir");
         let path = dir.join("me.png");
         std::fs::write(&path, [1u8, 2, 3, 4]).expect("write");
@@ -8700,6 +8733,7 @@ mod tests {
             Action::EditAvatar { data_uri: "data:image/png;base64,AQIDBA==".to_owned() }
         );
         assert!(!app.editing_avatar);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -12307,6 +12341,41 @@ mod tests {
     }
 
     #[test]
+    fn a_share_is_watched_from_the_list_of_them_until_it_ends() {
+        use janem_discord::{ClientEvent, UserId};
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (sender, events) = tokio::sync::mpsc::channel(8);
+        let mut live = Live::new(cache, events);
+        let mut app = main_app();
+        app.voice = Some("6".to_owned());
+        app.voice_members =
+            vec![crate::app::VoiceRow { stream: true, ..crate::app::VoiceRow::new("8".into(), "zoetrope".into(), false, false) }];
+        let picks = |app: &mut App| {
+            app.open_overlay(OverlayKind::Streams);
+            handle_key(app, key(KeyCode::Enter))
+        };
+        assert_eq!(picks(&mut app), Action::WatchShare { user: Some(UserId(8)) });
+        let picture = |watched: bool, light: u8| {
+            let blocks = vec![vec![light; 34]; 12];
+            sender.try_send(ClientEvent::Share { user_id: None, columns: 34, rows: 12, blocks, watched }).unwrap();
+        };
+        // a camera in the same call does not flicker through it
+        picture(true, 70);
+        picture(false, 10);
+        live.pump(&mut app);
+        let shown = app.preview.clone().expect("a picture");
+        assert_eq!((shown.name.as_str(), shown.blocks[0][0]), ("zoetrope", 70));
+        assert_eq!(picks(&mut app), Action::WatchShare { user: None }, "enter on it again stops");
+        assert!(app.preview.is_none() && app.watching.is_none());
+
+        picks(&mut app);
+        sender.try_send(ClientEvent::WatchEnded { reason: Some("share: it was ended".to_owned()) }).unwrap();
+        live.pump(&mut app);
+        assert!(app.watching.is_none());
+        assert_eq!(app.notice.as_deref(), Some("share: it was ended"));
+    }
+
+    #[test]
     fn the_picture_of_a_camera_goes_when_it_is_put_away() {
         let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
         let (sender, events) = tokio::sync::mpsc::channel(8);
@@ -12320,7 +12389,7 @@ mod tests {
         };
         said(true);
         let blocks = vec![vec![50u8; 34]; 12];
-        sender.try_send(janem_discord::ClientEvent::Share { user_id: Some("8".to_owned()), columns: 34, rows: 12, blocks }).unwrap();
+        sender.try_send(janem_discord::ClientEvent::Share { user_id: Some("8".to_owned()), columns: 34, rows: 12, blocks, watched: false }).unwrap();
         live.pump(&mut app);
         assert!(app.preview.is_some());
         said(false);
@@ -14536,12 +14605,12 @@ mod tests {
     #[test]
     fn a_picture_can_be_saved_out_of_the_client() {
         let mut app = main_app();
-        let folder = std::env::temp_dir().join("janem-saved-pictures");
+        let folder = std::env::temp_dir().join(format!("janem-saved-pictures-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).expect("make the folder");
 
         // a picture the client already has on disk
-        let source = std::env::temp_dir().join("janem-to-save.png");
+        let source = std::env::temp_dir().join(format!("janem-to-save-{}.png", std::process::id()));
         std::fs::write(&source, b"pretend this is a picture").expect("write the picture");
         let index = app
             .snapshot
@@ -14554,7 +14623,7 @@ mod tests {
 
         assert_eq!(save_picture_into(&mut app, &folder), Action::None);
         assert!(
-            folder.join("janem-to-save.png").is_file(),
+            folder.join(source.file_name().unwrap()).is_file(),
             "the picture was not saved: {:?}",
             app.notice
         );

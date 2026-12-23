@@ -435,7 +435,7 @@ mod tests {
         assert!(why.contains("still downloading"), "the reason was {why:?}");
 
         // the retry forgets what was known, and a picture that is there afterwards draws
-        let file = std::env::temp_dir().join("janem-retried-picture.png");
+        let file = std::env::temp_dir().join(format!("janem-retried-picture-{}.png", std::process::id()));
         stripe().save(&file).expect("write the picture");
         cache.forget(&path);
         assert!(cache.why(&path).is_none(), "the reason survived the retry");
@@ -448,7 +448,7 @@ mod tests {
     #[test]
     fn a_file_that_is_not_a_picture_says_which_part_failed() {
         let mut cache = ImageCache::new();
-        let file = std::env::temp_dir().join("janem-junk-picture.png");
+        let file = std::env::temp_dir().join(format!("janem-junk-picture-{}.png", std::process::id()));
         std::fs::write(&file, b"this is not a picture").expect("write the junk");
         let path = file.to_string_lossy().to_string();
         assert!(cache.get(&path, 4, 2).is_none(), "junk bytes drew something");

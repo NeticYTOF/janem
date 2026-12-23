@@ -1023,6 +1023,15 @@ fn run_tui(
                     .block_on(sender.send(Command::PersonVolume { user_id, louder }));
                 None
             }
+            Action::WatchShare { user } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    app.watching = None;
+                    return Some("not connected yet, so there is nothing to watch".to_owned());
+                };
+                let _ = runtime_handle.block_on(sender.send(Command::WatchShare { user }));
+                None
+            }
             Action::ShareScreen { on } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {

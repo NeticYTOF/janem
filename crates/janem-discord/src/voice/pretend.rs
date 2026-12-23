@@ -25,7 +25,7 @@ impl Seat {
         loop {
             let wait = std::time::Duration::from_secs(5);
             let said = tokio::time::timeout(wait, self.ws.next()).await.expect("nothing was said").unwrap().unwrap();
-            if !matches!(&said, Message::Text(text) if ["\"op\":12", "\"op\":5", "\"seq_ack\""].iter().any(|beside| text.contains(beside))) {
+            if !matches!(&said, Message::Text(text) if ["\"op\":12", "\"op\":15", "\"op\":5", "\"seq_ack\""].iter().any(|beside| text.contains(beside))) {
                 return said;
             }
         }
@@ -238,7 +238,11 @@ mod encrypted {
                     channel_id: "1200".into(),
                     ..Default::default()
                 };
-                stream::connect_at(url, &ticket, user, 64, 48, 12, 1000).await
+                // the second only watches
+                match user {
+                    "1" => stream::connect_at(url, &ticket, user, 64, 48, 12, 1000).await,
+                    _ => stream::watch_at(url, &ticket, user).await,
+                }
             }));
             let (mut seat, hello) = greet(door).await;
             assert_eq!(hello["d"]["max_dave_protocol_version"], 1);

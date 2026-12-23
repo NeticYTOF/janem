@@ -370,6 +370,11 @@ pub enum Command {
         /// true to start, false to stop
         on: bool,
     },
+    /// watch what somebody in the same call is sharing, or stop watching
+    WatchShare {
+        /// whose, or none to stop
+        user: Option<UserId>,
+    },
     /// send the camera into the voice channel we are already in, or stop
     Camera {
         /// true to start, false to stop
@@ -502,6 +507,13 @@ pub enum ClientEvent {
         rows: usize,
         /// brightness per block, zero to a hundred
         blocks: Vec<Vec<u8>>,
+        /// it is the share that was asked for, and not a camera in the call
+        watched: bool,
+    },
+    /// a share being watched is over, or could not be watched. the call goes on
+    WatchEnded {
+        /// why, in words, when there is something to say
+        reason: Option<String>,
     },
     /// who is sitting in a voice channel, so the interface can show them and offer to
     /// turn each of them down
@@ -989,6 +1001,8 @@ async fn run_loop(
     let mut to_ring: Option<ChannelId> = None;
     // a screen share is its own connection, its own ticket and its own task
     let mut share_ticket = crate::voice::stream::StreamTicket::default();
+    // and so is one being watched, by the key it goes under
+    let mut watched = Watched::default();
     // a build without the video feature has nothing to put in these, so they are
     // allowed to sit unused rather than being hidden behind a cfg
     #[allow(unused_mut, unused_variables)]
@@ -1017,6 +1031,7 @@ async fn run_loop(
                 join_deadline = None;
                 ticket = crate::voice::VoiceTicket::default();
                 hang_up(&mut voice_open, &mut voice_task, &mut callers_now);
+                watched = Watched::default();
                 let _ = events
                     .send(ClientEvent::Voice {
                         state: crate::voice::VoiceState::Closed(
@@ -1085,6 +1100,7 @@ async fn run_loop(
                                         stop_share(&mut share_wanted, &mut share_ticket, &mut share_task);
                                         ticket = crate::voice::VoiceTicket::default();
                                         hang_up(&mut voice_open, &mut voice_task, &mut callers_now);
+                                        watched = Watched::default();
                                         let why = "the call was taken up somewhere else".to_owned();
                                         let state = crate::voice::VoiceState::Closed(why);
                                         let _ = events.send(ClientEvent::Voice { state }).await;
@@ -1094,6 +1110,7 @@ async fn run_loop(
                                         if voice_open && channel != ticket.channel_id {
                                             stop_share(&mut share_wanted, &mut share_ticket, &mut share_task);
                                             hang_up(&mut voice_open, &mut voice_task, &mut callers_now);
+                                            watched = Watched::default();
                                         }
                                         ticket.session_id = session;
                                         ticket.guild_id = said("guild_id");
@@ -1104,6 +1121,7 @@ async fn run_loop(
                                         stop_share(&mut share_wanted, &mut share_ticket, &mut share_task);
                                         ticket = crate::voice::VoiceTicket::default();
                                         hang_up(&mut voice_open, &mut voice_task, &mut callers_now);
+                                        watched = Watched::default();
                                         let state = crate::voice::VoiceState::Idle;
                                         let _ = events.send(ClientEvent::Voice { state }).await;
                                     }
@@ -1141,7 +1159,7 @@ async fn run_loop(
                         if name == "STREAM_SERVER_UPDATE"
                             && let Some((key, endpoint, token)) =
                                 crate::voice::stream::from_server_update(&body)
-                            && (share_ticket.key.is_empty() || key == share_ticket.key)
+                            && me.as_deref().is_some_and(|me| key.ends_with(&format!(":{me}")))
                         {
                             share_ticket.key = key;
                             share_ticket.endpoint = endpoint;
@@ -1149,6 +1167,25 @@ async fn run_loop(
                             if share_ticket.session_id.is_empty() {
                                 share_ticket.session_id = ticket.session_id.clone();
                             }
+                        }
+                        if watched.hears(&name, &body, &ticket.session_id) {
+                            watched = Watched::default();
+                            let reason = Some(crate::voice::stream::why_over(&body).to_owned());
+                            let _ = events.send(ClientEvent::WatchEnded { reason }).await;
+                        }
+                        #[cfg(all(feature = "audio", feature = "video"))]
+                        if watched.task.is_none() && watched.ticket.complete() {
+                            let work = watch_share(
+                                watched.ticket.clone(),
+                                me.clone().unwrap_or_default(),
+                                voice_devices.output.clone(),
+                                events.clone(),
+                            );
+                            let report = events.clone();
+                            watched.task = Some(Ends(tokio::spawn(async move {
+                                let reason = work.await.err().map(|error| error.message().to_owned());
+                                let _ = report.send(ClientEvent::WatchEnded { reason }).await;
+                            })));
                         }
                         // discord is done with a share that nobody here stopped
                         if name == "STREAM_DELETE"
@@ -1446,6 +1483,7 @@ async fn run_loop(
                     if !channel_id.is_some_and(|channel| channel.to_string() == ticket.channel_id && voice_open) {
                         ticket = crate::voice::VoiceTicket::default();
                         hang_up(&mut voice_open, &mut voice_task, &mut callers_now);
+                        watched = Watched::default();
                     }
                     let state = if channel_id.is_some() {
                         crate::voice::VoiceState::Requesting
@@ -1455,6 +1493,24 @@ async fn run_loop(
                         crate::voice::VoiceState::Idle
                     };
                     let _ = events.send(ClientEvent::Voice { state }).await;
+                    continue;
+                }
+                if let Command::WatchShare { user } = &command {
+                    if !watched.key.is_empty() {
+                        let _ = outbound.send(crate::voice::stream_leave(&watched.key));
+                    }
+                    watched = Watched::default();
+                    let Some(user) = user else { continue };
+                    let reason = if !cfg!(all(feature = "audio", feature = "video")) {
+                        "this build cannot watch a share: it was built without the video feature"
+                    } else if ticket.channel_id.is_empty() {
+                        "watching needs the call it is in: join that first"
+                    } else {
+                        watched.key = crate::voice::stream_key(&ticket.guild_id, &ticket.channel_id, &user.to_string());
+                        let _ = outbound.send(crate::voice::stream_watch(&watched.key));
+                        continue;
+                    };
+                    let _ = events.send(ClientEvent::WatchEnded { reason: Some(reason.to_owned()) }).await;
                     continue;
                 }
                 if let Command::ShareScreen { on } | Command::Camera { on } = &command {
@@ -1724,6 +1780,77 @@ fn stop_share(
     *ticket = Default::default();
     if let Some(task) = task.take() {
         task.abort();
+    }
+}
+
+/// a share of somebody else's, from being asked for until it is let go of
+#[derive(Default)]
+struct Watched {
+    /// what discord calls it, and nothing when none is wanted
+    key: String,
+    ticket: crate::voice::stream::StreamTicket,
+    #[cfg(all(feature = "audio", feature = "video"))]
+    task: Option<Ends<()>>,
+}
+
+impl Watched {
+    /// take what the gateway says about it, and say whether that was that it is over
+    fn hears(&mut self, name: &str, body: &Value, session: &str) -> bool {
+        use crate::voice::stream;
+        if self.key.is_empty() || body["stream_key"].as_str() != Some(&self.key) {
+            return false;
+        }
+        match name {
+            "STREAM_CREATE" => {
+                if let Some((key, server_id, channel_id)) = stream::from_create(body) {
+                    let session_id = session.to_owned();
+                    self.ticket = stream::StreamTicket { key, server_id, channel_id, session_id, ..self.ticket.clone() };
+                }
+            }
+            "STREAM_SERVER_UPDATE" => {
+                if let Some((_, endpoint, token)) = stream::from_server_update(body) {
+                    // on another machine now, which is another connection
+                    #[cfg(all(feature = "audio", feature = "video"))]
+                    if (&endpoint, &token) != (&self.ticket.endpoint, &self.ticket.token) {
+                        self.task = None;
+                    }
+                    (self.ticket.endpoint, self.ticket.token) = (endpoint, token);
+                }
+            }
+            "STREAM_DELETE" => return true,
+            _ => {}
+        }
+        false
+    }
+}
+
+/// be sent somebody's share until it ends: the sound goes to the speaker, and the picture to
+/// the interface
+#[cfg(all(feature = "audio", feature = "video"))]
+async fn watch_share(
+    ticket: crate::voice::stream::StreamTicket,
+    user_id: String,
+    speaker: Option<String>,
+    events: mpsc::Sender<ClientEvent>,
+) -> Result<(), Error> {
+    let mut share = crate::voice::stream::watch(&ticket, &user_id).await?;
+    let output = crate::voice::audio::open_output(speaker.as_deref())?;
+    let (pictures, mut seen) = mpsc::channel(8);
+    let listen = crate::voice::receive::run(
+        share.socket_handle(), share.key_bytes(), output, share.dave.clone(), share.callers.clone(), pictures,
+    );
+    // who is talking is about the call, and the sound of a film is nobody talking
+    let show = async {
+        while let Some(event) = seen.recv().await {
+            if let ClientEvent::Share { user_id, columns, rows, blocks, .. } = event {
+                let _ = events.send(ClientEvent::Share { user_id, columns, rows, blocks, watched: true }).await;
+            }
+        }
+    };
+    tokio::select! {
+        done = listen => done,
+        why = share.ended() => Err(why),
+        () = show => Ok(()),
     }
 }
 
@@ -2566,7 +2693,7 @@ async fn handle_command(
         }
         Command::JoinVoice { .. } => {}
         Command::ShareScreen { .. } => {}
-        Command::Camera { .. } => {}
+        Command::Camera { .. } | Command::WatchShare { .. } => {}
         // both are handled above, because they touch the call's map rather than the rest
         Command::MutePerson { .. } | Command::PersonVolume { .. } => {}
         Command::Talking { .. } => {}
@@ -2992,6 +3119,68 @@ mod tests {
         assert!(matches!(heard(json!({ "should_notify": false })), Some(ClientEvent::Moved)));
         // one this account sent is not news to it
         assert!(matches!(heard(json!({ "type": 4 })), Some(ClientEvent::Moved)));
+    }
+
+    #[tokio::test]
+    async fn watching_a_share_is_asked_for_in_the_call_it_is_in() {
+        let mut bench = bench("http://127.0.0.1:9");
+        let hear = |name: &str, body: Value| GatewaySignal::Dispatch { name: name.to_owned(), body, sequence: 1 };
+        bench.signals.send(hear("READY", json!({ "user": { "id": "1", "username": "me" }, "guilds": [] }))).await.unwrap();
+        let watch = |who: Option<u64>| Command::WatchShare { user: who.map(UserId) };
+        async fn over(bench: &mut Bench) -> String {
+            loop {
+                if let Some(ClientEvent::WatchEnded { reason }) = bench.events.recv().await {
+                    break reason.expect("a reason");
+                }
+            }
+        }
+        bench.commands.send(watch(Some(2))).await.unwrap();
+        let why = over(&mut bench).await;
+        if !cfg!(all(feature = "audio", feature = "video")) {
+            assert!(why.contains("without the video feature"), "{why}");
+            return;
+        }
+        assert!(why.contains("join that first"), "{why}");
+
+        let sat = json!({ "guild_id": "10", "channel_id": "11", "user_id": "1", "session_id": "s" });
+        bench.signals.send(hear("VOICE_STATE_UPDATE", sat)).await.unwrap();
+        while !matches!(bench.events.recv().await, Some(ClientEvent::Moved)) {}
+        bench.commands.send(watch(Some(2))).await.unwrap();
+        async fn asked(bench: &mut Bench, op: u64) -> Value {
+            loop {
+                let said = bench.outbound.recv().await.unwrap();
+                if said["op"] == op {
+                    break said["d"]["stream_key"].clone();
+                }
+            }
+        }
+        assert_eq!(asked(&mut bench, 20).await, "guild:10:11:2");
+        // it ends for whoever watches when it ends for whoever shows it
+        for who in ["3", "2"] {
+            let body = json!({ "stream_key": format!("guild:10:11:{who}"), "reason": "stream_ended" });
+            bench.signals.send(hear("STREAM_DELETE", body)).await.unwrap();
+        }
+        assert_eq!(over(&mut bench).await, "share: it was ended");
+        // and is left without ending it for them
+        bench.commands.send(watch(Some(2))).await.unwrap();
+        asked(&mut bench, 20).await;
+        bench.commands.send(watch(None)).await.unwrap();
+        assert_eq!(asked(&mut bench, 19).await, "guild:10:11:2");
+    }
+
+    #[test]
+    fn both_answers_are_needed_to_watch_and_only_those_about_it() {
+        let mut watched = Watched { key: "guild:10:11:2".to_owned(), ..Default::default() };
+        let mine = json!({ "stream_key": "guild:10:11:1", "rtc_server_id": "50", "endpoint": "no", "token": "no" });
+        watched.hears("STREAM_CREATE", &mine, "s");
+        watched.hears("STREAM_SERVER_UPDATE", &mine, "s");
+        assert_eq!(watched.ticket, Default::default());
+        let theirs = json!({ "stream_key": "guild:10:11:2", "rtc_server_id": "60", "endpoint": "e", "token": "t" });
+        // they come in either order
+        assert!(!watched.hears("STREAM_SERVER_UPDATE", &theirs, "s") && !watched.ticket.complete());
+        assert!(!watched.hears("STREAM_CREATE", &theirs, "s") && watched.ticket.complete());
+        assert_eq!((watched.ticket.server_id.as_str(), watched.ticket.session_id.as_str()), ("60", "s"));
+        assert!(watched.hears("STREAM_DELETE", &theirs, "s"));
     }
 
     #[cfg(feature = "video")]

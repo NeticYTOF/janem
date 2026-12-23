@@ -1334,57 +1334,6 @@ async fn run_loop(
                     let _ = events.send(ClientEvent::Voice { state }).await;
                     continue;
                 }
-                if let Command::PinMessage { nonce, channel_id, message_id, pinned } = &command {
-                    match rest.pin_message(*channel_id, *message_id, *pinned).await {
-                        Ok(()) => {
-                            // the pin list is what changed, so it is asked for again and
-                            // the picker is right the next time it opens
-                            if let Ok(messages) = rest.pins(*channel_id).await {
-                                let _ = events
-                                    .send(ClientEvent::Pins {
-                                        channel_id: *channel_id,
-                                        messages: messages.into_iter().map(Box::new).collect(),
-                                    })
-                                    .await;
-                            }
-                            let _ = events
-                                .send(ClientEvent::CommandOk {
-                                    nonce: nonce.clone(),
-                                    message: None,
-                                })
-                                .await;
-                        }
-                        Err(error) => {
-                            let _ = events
-                                .send(ClientEvent::CommandFailed { nonce: nonce.clone(), error })
-                                .await;
-                        }
-                    }
-                    continue;
-                }
-                if let Command::FetchStickers { guild_id } = &command {
-                    // the guild's own stickers first, then the packs discord ships. a
-                    // pack list that fails still leaves the guild's own on offer
-                    let mut list = Vec::new();
-                    if let Some(guild) = guild_id
-                        && let Ok(mut own) = rest.guild_stickers(*guild).await
-                    {
-                        list.append(&mut own);
-                    }
-                    if let Ok(mut packs) = rest.sticker_packs().await {
-                        list.append(&mut packs);
-                    }
-                    let _ = events.send(ClientEvent::Stickers { stickers: list }).await;
-                    continue;
-                }
-                if let Command::SendSticker { nonce, channel_id, sticker_id } = &command {
-                    if let Err(error) = rest.send_sticker(*channel_id, sticker_id, nonce).await {
-                        let _ = events
-                            .send(ClientEvent::CommandFailed { nonce: nonce.clone(), error })
-                            .await;
-                    }
-                    continue;
-                }
                 if let Command::ShareScreen { on } | Command::Camera { on } = &command {
                     // sharing is three gateway frames: the state that says this client
                     // sends video, the create that asks for a stream server, and the
@@ -1456,16 +1405,18 @@ async fn run_loop(
                         .and_then(|(_, list)| list.iter().find(|command| command.name == *name))
                         .cloned();
                     match found {
-                        Some(found) => match rest.run_command(channel_id, guild_id, &found, args, &cache.read(|cache| cache.session().to_owned())).await {
-                            Ok(()) => {
-                                let _ = events
-                                    .send(ClientEvent::CommandOk { nonce, message: None })
-                                    .await;
-                            }
-                            Err(error) => {
-                                let _ = events.send(ClientEvent::CommandFailed { nonce, error }).await;
-                            }
-                        },
+                        // nothing discord says is heard while this loop waits, so it does not
+                        Some(found) => {
+                            let session = cache.read(|cache| cache.session().to_owned());
+                            let (rest, events, args) = (Arc::clone(&rest), events.clone(), args.clone());
+                            tokio::spawn(async move {
+                                let said = match rest.run_command(channel_id, guild_id, &found, &args, &session).await {
+                                    Ok(()) => ClientEvent::CommandOk { nonce, message: None },
+                                    Err(error) => ClientEvent::CommandFailed { nonce, error },
+                                };
+                                let _ = events.send(said).await;
+                            });
+                        }
                         None => {
                             let error = Error::Internal(format!(
                                 "no command called /{name} in this channel. type / in the composer to see the ones it has"
@@ -2349,8 +2300,39 @@ async fn handle_command(
         Command::Talking { .. } => {}
         Command::NoiseSuppression { .. } => {}
         Command::FetchCommands { .. } | Command::RunCommand { .. } => {}
-        Command::FetchStickers { .. } | Command::SendSticker { .. } => {}
-        Command::PinMessage { .. } => {}
+        Command::FetchStickers { guild_id } => {
+            // the guild's own stickers first, then the packs discord ships. a
+            // pack list that fails still leaves the guild's own on offer
+            let mut stickers = Vec::new();
+            if let Some(guild) = guild_id
+                && let Ok(mut own) = rest.guild_stickers(guild).await
+            {
+                stickers.append(&mut own);
+            }
+            if let Ok(mut packs) = rest.sticker_packs().await {
+                stickers.append(&mut packs);
+            }
+            let _ = events.send(ClientEvent::Stickers { stickers }).await;
+        }
+        Command::SendSticker { nonce, channel_id, sticker_id } => {
+            if let Err(error) = rest.send_sticker(channel_id, &sticker_id, &nonce).await {
+                fail(nonce, error).await;
+            }
+        }
+        Command::PinMessage { nonce, channel_id, message_id, pinned } => {
+            match rest.pin_message(channel_id, message_id, pinned).await {
+                Ok(()) => {
+                    // the pin list is what changed, so it is asked for again and
+                    // the picker is right the next time it opens
+                    if let Ok(messages) = rest.pins(channel_id).await {
+                        let messages = messages.into_iter().map(Box::new).collect();
+                        let _ = events.send(ClientEvent::Pins { channel_id, messages }).await;
+                    }
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
         Command::SearchGifs { nonce, query } => {
             let wanted = query.trim();
             let result = if wanted.is_empty() {
@@ -2396,6 +2378,62 @@ mod tests {
                 assert_eq!(guilds[0].name, "hack club");
             }
             other => panic!("wrong event: {other:?}"),
+        }
+    }
+
+    /// the client's loop with nothing behind it but what a test puts there
+    struct Bench {
+        commands: mpsc::Sender<Command>,
+        signals: mpsc::Sender<GatewaySignal>,
+        events: mpsc::Receiver<ClientEvent>,
+        _outbound: mpsc::UnboundedReceiver<Value>,
+        _shutdown: watch::Sender<bool>,
+    }
+
+    fn bench(base: &str) -> Bench {
+        let (commands, command_rx) = mpsc::channel(16);
+        let (signals, signal_rx) = mpsc::channel(16);
+        let (event_tx, events) = mpsc::channel(64);
+        let (shutdown, shutdown_rx) = watch::channel(false);
+        let (outbound, out_rx) = mpsc::unbounded_channel();
+        let rest = Arc::new(Rest::with_base("not a token".to_owned(), base).expect("a client"));
+        tokio::spawn(run_loop(
+            rest,
+            CacheView::new(Cache::new()),
+            None,
+            command_rx,
+            signal_rx,
+            event_tx,
+            shutdown_rx,
+            outbound,
+            Value::Null,
+            crate::config::VoiceConfig::default(),
+        ));
+        Bench { commands, signals, events, _outbound: out_rx, _shutdown: shutdown }
+    }
+
+    #[tokio::test]
+    async fn a_slow_answer_does_not_hold_up_what_is_being_said() {
+        // a server that takes the call and never answers it
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", silent.local_addr().unwrap());
+        let slow = [
+            Command::FetchStickers { guild_id: Some(GuildId(1)) },
+            Command::SendSticker { nonce: "a".into(), channel_id: ChannelId(7), sticker_id: "5".into() },
+            Command::PinMessage { nonce: "b".into(), channel_id: ChannelId(7), message_id: MessageId(1), pinned: true },
+        ];
+        for command in slow {
+            let what = format!("{command:?}");
+            let mut bench = bench(&base);
+            bench.commands.send(command).await.unwrap();
+            // long enough for the loop to have taken it up
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            let body = json!({ "id": "11", "channel_id": "7", "content": "hi",
+                "author": { "id": "9", "username": "somebody" }, "timestamp": "2026-12-20T17:00:00+00:00" });
+            let name = "MESSAGE_CREATE".to_owned();
+            bench.signals.send(GatewaySignal::Dispatch { name, body, sequence: 1 }).await.unwrap();
+            let heard = tokio::time::timeout(std::time::Duration::from_secs(2), bench.events.recv()).await;
+            assert!(matches!(heard, Ok(Some(ClientEvent::MessageCreated { .. }))), "{what} held it up: {heard:?}");
         }
     }
 

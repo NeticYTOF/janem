@@ -13,7 +13,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
 
 use super::write::Paper;
-use super::{Column, cell_width, fit, person, plate, side, wrap};
+use super::{cell_width, fit, person, plate, side, wrap};
 use crate::app::{App, Overlay, OverlayItem, OverlayKind};
 use crate::keymap::Binding;
 use crate::paint::{self, Row};
@@ -81,8 +81,8 @@ fn place(app: &App, kind: OverlayKind, wide: u16, tall: u16, drawer: bool) -> Pl
         card.x = regions.members.x.saturating_sub(wide);
         card.y = person_row(app).unwrap_or(card.y).saturating_sub(1).min(card.y);
     } else if let Some(rows) = message_rows(app) {
-        // its words line up with the words of the message
-        card.x = (pane.x + Column::of(pane.width).text - 3).min(pane.right().saturating_sub(wide));
+        // against the edge of the pane, which is as near the words of the message as it goes
+        card.x = pane.x;
         card.y = if rows.bottom() + tall <= pane.bottom() {
             rows.bottom()
         } else if rows.y >= pane.y + tall {
@@ -620,7 +620,10 @@ fn label(
             let (dot, token) = side::presence(theme, &status);
             let color = person(app, &item.label, None);
             return vec![
-                plate(app, &item.label, color, room),
+                Span::styled(
+                    format!(" {} ", fit(&item.label, room.saturating_sub(2))),
+                    plate(app, "", color, 0).style,
+                ),
                 Span::styled(format!("  {dot} "), theme.style(token)),
                 Span::styled(status, theme.style(Token::Muted)),
             ];

@@ -315,6 +315,15 @@ fn mark(buf: &mut Buffer, theme: &Theme, line: Rect) {
         .set_fg(theme.color(Token::Accent));
 }
 
+/// a thin line along a row, up to `end`
+pub fn rule(buf: &mut Buffer, theme: &Theme, x: u16, y: u16, end: u16) {
+    let long = end.saturating_sub(x) as usize;
+    write(buf, x, y, end, &[Span::styled("\u{2500}".repeat(long), theme.style(Token::Border))]);
+}
+
+/// what the thumb of a long list is drawn with
+pub const THUMB: &str = "\u{2503}";
+
 /// how far down a long list the window is, on the edge of the list
 fn thumb(buf: &mut Buffer, theme: &Theme, area: Rect, offset: usize, total: usize) {
     let height = area.height as usize;
@@ -325,7 +334,7 @@ fn thumb(buf: &mut Buffer, theme: &Theme, area: Rect, offset: usize, total: usiz
     let at = offset * (height - tall) / (total - height);
     for row in at..at + tall {
         buf[(area.right() - 1, area.y + row as u16)]
-            .set_symbol("\u{2590}")
+            .set_symbol(THUMB)
             .set_fg(theme.color(Token::BorderFocus));
     }
 }

@@ -69,22 +69,17 @@ fn person(app: &App, name: &str, id: Option<u64>) -> Color {
     HUES[(hue % 8) as usize]
 }
 
-/// a person's nameplate: their name in ink on their own colour
+/// a person's nameplate: their name in ink on their own colour, and not a cell more
 fn plate(app: &App, name: &str, color: Color, room: usize) -> Span<'static> {
     let ink = app.theme.color(Token::Bg);
-    Span::styled(
-        format!(" {} ", fit(name, room.saturating_sub(2))),
-        Style::default().fg(ink).bg(color).add_modifier(Modifier::BOLD),
-    )
+    Span::styled(fit(name, room), Style::default().fg(ink).bg(color).add_modifier(Modifier::BOLD))
 }
 
 /// where the words of the conversation start and how long a line of them is. the
 /// composer, the drawer and the cards about a message all line up with it
 #[derive(Debug, Clone, Copy)]
 struct Column {
-    /// the cells the nameplates hang in, or none when they sit above the words instead
-    gutter: u16,
-    /// how far into the pane the words start
+    /// how far into the pane the words start: the two cells the marks beside them take
     text: u16,
     /// how long a line of words is
     measure: u16,
@@ -92,35 +87,9 @@ struct Column {
 
 impl Column {
     fn of(width: u16) -> Self {
-        let gutter = match width {
-            88.. => 16,
-            66.. => 13,
-            48.. => 10,
-            // too narrow to spare a gutter
-            _ => 0,
-        };
-        let text = if gutter == 0 { 3 } else { gutter + 3 };
         // a line runs to the edge of the pane, and the grid says how wide that can get
-        Self { gutter, text, measure: width.saturating_sub(text + 2).max(10) }
-    }
-}
-
-/// how much air the screen can afford
-#[derive(Debug, Clone, Copy)]
-struct Look {
-    /// a tall enough screen puts a row of air above and below every title
-    roomy: bool,
-}
-
-impl Look {
-    /// how many rows a pane's title takes, with the air around it
-    fn top(self) -> u16 {
-        if self.roomy { 3 } else { 1 }
-    }
-
-    /// the row the title itself is on
-    fn title(self, area: Rect) -> Rect {
-        Rect { y: area.y + u16::from(self.roomy), height: 1, ..area }
+        let text = 2;
+        Self { text, measure: width.saturating_sub(text + 2).max(10) }
     }
 }
 
@@ -177,7 +146,6 @@ fn paint(buf: &mut Buffer, app: &App, area: Rect) {
 fn main(buf: &mut Buffer, app: &App, area: Rect) {
     let rows = Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).split(area);
     let main = rows[0];
-    let look = Look { roomy: area.height >= 28 };
 
     // the lists glide when one comes or goes, and the conversation is whatever is between
     let grid = grid::Grid::of(main.width, app.channel_width.get(), app.member_width.get(), app.focus);
@@ -206,25 +174,25 @@ fn main(buf: &mut Buffer, app: &App, area: Rect) {
         header_threads: None,
     });
 
-    side::guilds(buf, app, columns[0], look);
-    side::channels(buf, app, columns[1], look);
-    conversation(buf, app, columns[2], look);
+    side::guilds(buf, app, columns[0]);
+    side::channels(buf, app, columns[1]);
+    conversation(buf, app, columns[2]);
     if columns[3].width > 0 {
-        side::members(buf, app, columns[3], look);
+        side::members(buf, app, columns[3]);
     }
     status::draw(buf, app, rows[1]);
     // a share goes over the panes but under a popup, and never over the status line
     preview(buf, app, main);
 }
 
-fn conversation(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
+fn conversation(buf: &mut Buffer, app: &App, area: Rect) {
     paint::fill(buf, area, app.theme.color(Token::Canvas));
     let column = Column::of(area.width);
     // on a cramped screen the people in the call are squeezed out of the channel list,
     // so the call gets a line of its own above the box: which call, and how to leave it
     let strip = u16::from(area.width < 44 && app.voice.is_some());
     let rows = Layout::vertical([
-        Constraint::Length(look.top()),
+        Constraint::Length(1),
         Constraint::Min(3),
         Constraint::Length(1),
         Constraint::Length(strip),
@@ -234,7 +202,7 @@ fn conversation(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
     // the title, the words and the box are one column, as wide as the pane
     talk::messages(buf, app, rows[1], column);
     paint::fill(buf, rows[0], app.theme.color(Token::Surface));
-    talk::header(buf, app, look.title(rows[0]));
+    talk::header(buf, app, rows[0]);
     talk::typing(buf, app, rows[2], column);
     write::count(buf, app, rows[2]);
     if strip > 0 {
@@ -312,12 +280,12 @@ mod tests {
         terminal.backend().buffer().clone()
     }
 
-    /// the rows that have a run of at least eight cells of one colour, which is how
-    /// wide the servers are as initials, behind them
+    /// the rows that have at least seven cells of one colour behind them, which is how wide
+    /// the servers are as initials, up to the line beside them
     fn rows_filled(buffer: &Buffer, color: Color) -> Vec<u16> {
         let area = buffer.area;
         (0..area.height)
-            .filter(|y| (0..area.width).filter(|x| buffer[(*x, *y)].bg == color).count() >= 8)
+            .filter(|y| (0..area.width).filter(|x| buffer[(*x, *y)].bg == color).count() >= 7)
             .collect()
     }
 
@@ -393,11 +361,54 @@ mod tests {
         }
     }
 
+    /// what a screen costs in rows, counted rather than looked at
+    #[test]
+    fn a_message_takes_five_rows_and_a_list_takes_one_to_an_entry() {
+        let mut app = main_app();
+        let row = |id: &str, author: &str, body: &str, at: i64| {
+            let mut row = app.snapshot.messages[1].clone();
+            (row.id, row.author, row.body, row.at) = (id.into(), author.into(), body.into(), Some(at));
+            row
+        };
+        let messages = vec![
+            row("a", "agneya", "one\ntwo\nthree", 1_000),
+            row("b", "aarav", "an answer", 1_010),
+            row("c", "aarav", "and a second thing", 1_020),
+            row("d", "agneya", "```\ncode\n```", 1_030),
+            row("e", "aarav", "the end", 1_040),
+        ];
+        app.snapshot.messages = messages;
+        app.message_index = 4;
+        for (width, height) in LADDER {
+            let _ = cells(&app, width, height);
+            let at = app.regions.get();
+            let tops: Vec<u16> = app.message_rows.borrow().iter().map(|(top, _)| *top).collect();
+            // plate, three lines and one row of air; then a plate and a line; then a line
+            // that follows straight on, with its air; then a plate, code and air
+            let steps: Vec<u16> = tops.windows(2).map(|pair| pair[1] - pair[0]).collect();
+            assert_eq!(steps, [5, 2, 2, 3], "{width}x{height}");
+
+            // the title is one row and the first entry is the row under it
+            let channels: Vec<u16> =
+                app.channel_rows.borrow().iter().flatten().map(|(top, _)| *top).collect();
+            // every entry is the row after the one before it, headings included. the last is
+            // a call, which owns the rows of the two people sitting in it as well
+            assert_eq!(channels, [1, 2, 3, 4, 5, 6, 7 + 2], "{width}x{height}");
+
+            // the people the same, with a heading and one row of air between two groups
+            let people: Vec<u16> =
+                app.member_rows.borrow().iter().flatten().map(|(top, _)| *top).collect();
+            if at.members.width > 0 {
+                assert_eq!(people[0], at.members.y + 2, "{width}x{height}");
+                assert_eq!(people, [2, 5, 8, 11, 12, 15], "{width}x{height}");
+            }
+        }
+    }
+
     /// the first row of the conversation that has anything on it
     fn first_said(app: &App, width: u16, height: u16) -> String {
         let text = pane(app, width, height, |regions| regions.messages);
-        let head = if height >= 28 { 3 } else { 1 };
-        text.lines().skip(head).find(|row| !row.trim().is_empty()).unwrap_or_default().to_owned()
+        text.lines().skip(1).find(|row| !row.trim().is_empty()).unwrap_or_default().to_owned()
     }
 
     #[test]
@@ -406,7 +417,7 @@ mod tests {
         // plate and lost its first words, which read as somebody saying "it:"
         let app = main_app();
         let top = first_said(&app, 80, 24);
-        assert!(top.contains("agneya") && top.contains("yeah it is"), "{top}");
+        assert!(top.contains("agneya 9:44 pm"), "{top}");
 
         // at every size, whatever the first row is, it is the start of something
         for height in 20..=44 {
@@ -435,7 +446,8 @@ mod tests {
             for (width, height) in [(80u16, 24u16), (100, 30)] {
                 let frame = crate::dump_frame(&app, width, height);
                 let top = first_said(&app, width, height);
-                assert!(top.contains("line 0 of it"), "{frame}");
+                assert!(top.contains("9:4"), "{frame}");
+                assert!(frame.contains("line 0 of it"), "{frame}");
                 assert!(frame.contains("more lines"), "{frame}");
                 assert!(!frame.contains("line 20 of it"), "{frame}");
             }
@@ -628,19 +640,21 @@ mod tests {
             let row = |y: u16| -> String {
                 (at.messages.x..at.messages.right()).map(|x| buffer[(x, y)].symbol()).collect()
             };
-            // the clocks end two cells short of the people at every size
+            // the plates start where the words do, and each has its clock right beside it
             let clocks: Vec<String> =
                 (0..height).map(&row).filter(|row| row.contains("9:4")).collect();
             assert!(!clocks.is_empty(), "{width}x{height}");
-            assert!(clocks.iter().all(|row| row.ends_with("pm  ")), "{width}x{height}: {clocks:?}");
+            for row in clocks {
+                let said: String = row.chars().skip(2).collect();
+                let beside = ["agneya 9:4", "aarav 9:4"].iter().any(|head| said.starts_with(head));
+                assert!(beside, "{width}x{height}: {row:?}");
+            }
             // the box is as wide as the pane, edge to edge
             let strip = row(height - 4);
             assert!(strip.chars().all(|ch| ch == '\u{2584}'), "{width}x{height}: {strip:?}");
-            // and the people are one tone all the way down, however few of them there are
-            let plane = app.theme.color(Token::Surface);
-            if at.members.width > 0 {
-                let x = at.members.right() - 1;
-                assert!((at.members.y + 6..at.members.bottom()).all(|y| buffer[(x, y)].bg == plane));
+            // and a line runs all the way down between one pane and the next
+            for x in [at.channels.right() - 1, at.members.x] {
+                assert!(x >= width || (1..at.channels.bottom()).all(|y| buffer[(x, y)].symbol() == "\u{2502}"));
             }
         }
     }
@@ -994,7 +1008,7 @@ mod tests {
     }
 
     #[test]
-    fn a_grouped_message_keeps_its_clock() {
+    fn a_grouped_message_says_when_it_was_said_while_the_cursor_is_on_it() {
         let mut app = main_app();
         let mut first = app.snapshot.messages[1].clone();
         first.id = "m8".into();
@@ -1009,7 +1023,11 @@ mod tests {
         app.message_index = 1;
 
         let frame = crate::dump_frame(&app, 100, 30);
-        // the name is not repeated, but the time is, on the line the message starts on
+        // neither the name nor the time is repeated while the keys are somewhere else
+        assert!(!frame.contains("9:43 pm"), "{frame}");
+        app.focus = Pane::Messages;
+        let frame = crate::dump_frame(&app, 100, 30);
+        // and the time is on the line the message starts on once the cursor is there
         let line = frame
             .lines()
             .find(|line| line.contains("and it ran again last night"))
@@ -1017,7 +1035,7 @@ mod tests {
         assert!(line.contains("9:43 pm"), "the clock should be on the line: {line}");
         assert!(
             line.find("9:43 pm") > line.find("and it ran"),
-            "the clock is at the end, under the other clocks: {line}"
+            "the clock is at the end: {line}"
         );
         assert!(!line.contains("aarav"), "and the name is still not repeated: {line}");
     }
@@ -1094,8 +1112,15 @@ mod tests {
         assert!(frame.contains("and it ran again last night"), "{frame}");
         assert!(frame.contains("the backup job was failing"), "{frame}");
 
-        // the same two, ten minutes apart, are two messages again
-        app.snapshot.messages[1].at = Some(1_000 + 601);
+        // seven minutes is still one breath, and a reply is part of it
+        app.snapshot.messages[1].at = Some(1_000 + 420);
+        app.snapshot.messages[1].reply_to = Some(("m8".into(), "aarav".into()));
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert_eq!(frame.matches("aarav 9:4").count(), 1, "{frame}");
+        app.snapshot.messages[1].reply_to = None;
+
+        // the same two, any longer apart, are two messages again
+        app.snapshot.messages[1].at = Some(1_000 + 421);
         let frame = crate::dump_frame(&app, 100, 30);
         assert_eq!(
             frame.matches("aarav").count(),
@@ -1427,6 +1452,8 @@ mod tests {
             .map(|line| {
                 let row: String =
                     line.chars().skip(area.x as usize).take(area.width as usize).collect();
+                // the line down the side of a list is not part of what the row says
+                let row = row.trim_end_matches(['\u{2502}', '\u{252c}']);
                 row.split_whitespace().collect::<Vec<_>>().join(" ") + "\n"
             })
             .collect()
@@ -2170,7 +2197,7 @@ mod tests {
         let frame = crate::dump_frame(&app, 60, 20);
         // the line wraps at this width, so the words are checked in two pieces
         assert!(frame.contains("the homelab box is"), "{frame}");
-        assert!(frame.contains("finally, moved"), "{frame}");
+        assert!(frame.contains("back up, finally"), "{frame}");
         // and with the cursor on the newest message the window is at the bottom
         app.message_index = app.snapshot.messages.len() - 1;
         let frame = crate::dump_frame(&app, 60, 20);

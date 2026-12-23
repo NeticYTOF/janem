@@ -968,6 +968,25 @@ impl Cache {
         }
     }
 
+    /// the posts of a forum in the order they are read in: the pinned ones, the ones going on,
+    /// and then the ones that are over. discord only lists the last kind when it is asked, and
+    /// says which are going on over the gateway
+    pub(crate) fn posts(&self, forum: ChannelId, over: Vec<Channel>, by_activity: bool) -> Vec<Channel> {
+        let guild = self.channel(forum).and_then(|forum| forum.guild_id);
+        let mut posts = guild.map(|guild| self.threads(guild)).unwrap_or_default();
+        posts.retain(|post| post.parent_id == Some(forum));
+        if !by_activity {
+            posts.sort_by_key(|post| std::cmp::Reverse(post.id));
+        }
+        for post in over {
+            if posts.iter().all(|known| known.id != post.id) {
+                posts.push(post);
+            }
+        }
+        posts.sort_by_key(|post| post.flags & 2 == 0);
+        posts
+    }
+
     /// the threads of a server that are going on, the newest first
     pub fn threads(&self, guild: GuildId) -> Vec<Channel> {
         let over = |thread: &Channel| {

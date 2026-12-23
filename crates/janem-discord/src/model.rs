@@ -611,6 +611,9 @@ pub struct Channel {
     pub name: Option<String>,
     #[serde(default)]
     pub topic: Option<String>,
+    /// for a post in a forum, whether it is pinned there
+    #[serde(default, deserialize_with = "or_default")]
+    pub flags: u64,
     #[serde(default)]
     pub position: Option<i32>,
     #[serde(default)]

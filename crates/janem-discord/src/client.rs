@@ -1493,6 +1493,12 @@ async fn run_loop(
                     }
                     continue;
                 }
+                // and so is opening a forum, which is how discord comes to say what goes on in it
+                if let Command::FetchForumPosts { channel_id, .. } = &command
+                    && let Some(guild) = cache.read(|cache| cache.channel(*channel_id).and_then(|c| c.guild_id))
+                {
+                    let _ = outbound.send(gateway::look_at(&guild.to_string(), &channel_id.to_string(), 0));
+                }
                 // opening a channel is looking at it
                 if let Command::FetchHistory { channel_id, before: None, after: None, .. } = &command
                     && let Some(guild) =
@@ -2359,7 +2365,6 @@ async fn handle_command(
         Command::FetchForumPosts { nonce, channel_id } => {
             match rest.forum_posts(channel_id).await {
                 Ok(posts) => {
-                    let posts = posts.into_iter().map(Box::new).collect();
                     // the forum itself carries the tags and the sort order. a forum
                     // whose channel will not load still lists its posts, just without
                     // tag names to show
@@ -2367,6 +2372,8 @@ async fn handle_command(
                         Ok(channel) => (channel.available_tags.clone(), channel.sorts_by_activity()),
                         Err(_) => (Vec::new(), true),
                     };
+                    let posts = cache.read(|cache| cache.posts(channel_id, posts, by_activity));
+                    let posts = posts.into_iter().map(Box::new).collect();
                     let _ = events
                         .send(ClientEvent::ForumPosts { channel_id, posts, tags, by_activity })
                         .await;
@@ -2699,6 +2706,37 @@ mod tests {
                 assert_eq!(counts(&bench), after);
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_forum_lists_what_is_going_on_in_it_and_not_only_what_is_over() {
+        let (base, _asked) = answering(&[(
+            "GET /channels/11/threads/archived/public",
+            r#"{ "threads": [{ "id": "50", "type": 11, "name": "old", "parent_id": "11" },
+                { "id": "51", "type": 11, "name": "rules", "parent_id": "11", "flags": 2 }] }"#,
+        )])
+        .await;
+        let mut bench = bench(&base);
+        let hear = |name: &str, body: Value| GatewaySignal::Dispatch { name: name.to_owned(), body, sequence: 1 };
+        let place = json!({ "id": "10", "name": "x", "channels": [{ "id": "11", "type": 15 }, { "id": "12", "type": 0 }] });
+        bench.signals.send(hear("READY", json!({ "user": { "id": "1", "username": "me" }, "guilds": [place] }))).await.unwrap();
+        let thread = |id: &str, parent: &str| json!({ "id": id, "type": 11, "name": id, "parent_id": parent });
+        let sync = json!({ "guild_id": "10", "threads": [thread("60", "11"), thread("61", "11"), thread("62", "12")] });
+        bench.signals.send(hear("THREAD_LIST_SYNC", sync)).await.unwrap();
+        while bench.cache.read(|cache| cache.channel(ChannelId(62)).is_none()) {
+            bench.events.recv().await.unwrap();
+        }
+        bench.commands.send(Command::FetchForumPosts { nonce: "f".into(), channel_id: ChannelId(11) }).await.unwrap();
+        let posts = loop {
+            if let Some(ClientEvent::ForumPosts { posts, .. }) = bench.events.recv().await {
+                break posts;
+            }
+        };
+        assert_eq!(posts.iter().map(|post| post.id.0).collect::<Vec<_>>(), [51, 61, 60, 50]);
+        let looked = std::iter::from_fn(|| bench.outbound.try_recv().ok()).any(|sent| {
+            sent["op"] == 14 && sent["d"]["channels"].get("11").is_some()
+        });
+        assert!(looked, "discord was never asked to say what goes on in it");
     }
 
     #[tokio::test]

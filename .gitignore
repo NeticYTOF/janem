@@ -4,3 +4,7 @@
 *.log
 config.local.toml
 .instinct-session
+
+# notes for whoever is working on it, kept on their own machine
+/HANDOFF.md
+/AGENTS.md

@@ -221,6 +221,18 @@ pub fn find_people(guild: &str, query: &str, limit: u16) -> Value {
     })
 }
 
+/// the address to come back to, asked for in the same words as the first one
+///
+/// discord gives only the host. without the version it answers in the oldest one it has, where
+/// half of what is in a server has another shape
+fn way_back(back: &str, first: &str) -> String {
+    let asked = first.split_once('?').map_or("", |(_, asked)| asked);
+    if back.contains('?') || asked.is_empty() {
+        return back.to_owned();
+    }
+    format!("{}/?{asked}", back.trim_end_matches('/'))
+}
+
 /// one heartbeat
 pub fn heartbeat(sequence: Option<u64>) -> Value {
     json!({ "op": op::HEARTBEAT, "d": sequence })
@@ -272,7 +284,10 @@ pub async fn run(
         if *shutdown.borrow() {
             return;
         }
-        let target = session.resume_url.clone().unwrap_or_else(|| url.clone());
+        let target = match &session.resume_url {
+            Some(back) => way_back(back, &url),
+            None => url.clone(),
+        };
 
         match connect_once(
             &token,
@@ -594,6 +609,16 @@ mod tests {
         for status in STATUSES {
             assert_eq!(clean_status(status), status);
         }
+    }
+
+    #[test]
+    fn coming_back_asks_for_the_same_version() {
+        let first = crate::config::DEFAULT_GATEWAY;
+        let wanted = "wss://gateway-us-east1-b.discord.gg/?v=10&encoding=json";
+        assert_eq!(way_back("wss://gateway-us-east1-b.discord.gg", first), wanted);
+        assert_eq!(way_back("wss://gateway-us-east1-b.discord.gg/", first), wanted);
+        assert_eq!(way_back(wanted, first), wanted);
+        assert_eq!(way_back("ws://127.0.0.1:1", "ws://127.0.0.1:1"), "ws://127.0.0.1:1");
     }
 
     #[test]

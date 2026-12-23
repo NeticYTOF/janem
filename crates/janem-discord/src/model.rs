@@ -58,7 +58,7 @@ where
     Option::<T>::deserialize(d).map(Option::unwrap_or_default)
 }
 
-/// a set of permissions, which some accounts are sent as a number and others as its digits
+/// a set of permissions, which discord's older versions write as a number and this one as its digits
 fn bits<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     Ok(match Value::deserialize(d)? {
         Value::String(text) => text,

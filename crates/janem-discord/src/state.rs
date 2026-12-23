@@ -1403,7 +1403,7 @@ mod tests {
         };
         let channels = json!([
             { "id": "11", "type": 0, "position": 1 },
-            // as numbers, which is how a person's own account is sent them
+            // as numbers, which is how discord's older versions write them
             { "id": "12", "type": 0, "position": 2, "permission_overwrites": [{ "id": "10", "type": 0, "allow": 0, "deny": 1024 }] },
             { "id": "13", "type": 0, "position": 3, "permission_overwrites": shut(json!([{ "id": "31", "type": 0, "allow": "1024", "deny": "0" }])) },
             { "id": "14", "type": 0, "position": 4, "permission_overwrites": shut(json!([{ "id": "1", "type": 1, "allow": "1024", "deny": "0" }])) },

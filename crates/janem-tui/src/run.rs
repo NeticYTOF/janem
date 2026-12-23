@@ -4340,14 +4340,18 @@ fn pick_message_action(app: &mut App, picked: Option<&crate::app::OverlayItem>) 
             Action::None
         }
         "open thread" => open_thread(app),
-        "who reacted" => {
+        "who reacted" | "translate" => {
             let message = app.selected_message().and_then(|row| row.id.parse().ok());
             let channel = app.reading_channel().and_then(|id| id.parse().ok());
             match (channel, message) {
-                (Some(channel), Some(message)) => Action::Ask(janem_discord::Ask::Reactors(
-                    janem_discord::ChannelId(channel),
-                    janem_discord::MessageId(message),
-                )),
+                (Some(channel), Some(message)) => {
+                    let (channel, message) = (janem_discord::ChannelId(channel), janem_discord::MessageId(message));
+                    Action::Ask(if item.label == "translate" {
+                        janem_discord::Ask::Translate(channel, message)
+                    } else {
+                        janem_discord::Ask::Reactors(channel, message)
+                    })
+                }
                 _ => Action::None,
             }
         }

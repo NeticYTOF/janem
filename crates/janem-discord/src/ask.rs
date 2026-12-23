@@ -8,6 +8,8 @@ use crate::ids::{ChannelId, GuildId, MessageId, UserId};
 /// one question
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ask {
+    /// a message in your own language
+    Translate(ChannelId, MessageId),
     /// who put each reaction on a message
     Reactors(ChannelId, MessageId),
     /// somebody's profile, and the note you keep on them

@@ -1522,6 +1522,7 @@ fn action_items(app: &App) -> Vec<OverlayItem> {
         item("delete".to_owned(), Some(&key(Binding::MessageDelete)), Some("yours only")),
         item("pin".to_owned(), Some(&key(Binding::Pins)), Some("needs perms")),
         item("copy message id".to_owned(), Some("I"), None),
+        item("translate".to_owned(), Some("T"), None),
     ];
     if app.selected_message().is_some_and(|message| !message.reactions.is_empty()) {
         items.push(item("who reacted".to_owned(), Some("w"), None));

@@ -35,6 +35,22 @@ pub struct Config {
     pub ui: toml::Value,
     /// which microphone and speaker a call should use
     pub voice: VoiceConfig,
+    /// show what other programs on this machine say they are doing
+    pub rich_presence: bool,
+    /// who translates a message when asked
+    pub translate: TranslateConfig,
+}
+
+/// a translation service, and the language to get back
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TranslateConfig {
+    /// the whole address to post to
+    pub url: String,
+    /// its key, when it wants one
+    pub key: String,
+    /// a two letter language, english when empty
+    pub to: String,
 }
 
 /// the sound devices a call should use. empty means the system default, which is what
@@ -75,6 +91,8 @@ impl Default for Config {
             presence: Presence::default(),
             ui: toml::Value::Table(Default::default()),
             voice: VoiceConfig::default(),
+            rich_presence: false,
+            translate: TranslateConfig::default(),
         }
     }
 }

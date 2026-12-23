@@ -49,6 +49,8 @@ pub enum ConnectionState {
 /// everything the interface can ask the backend to do
 #[derive(Debug)]
 pub enum Command {
+    /// what another program says it is doing, or that it stopped
+    Playing(Option<Value>),
     /// a question whose answer is a list
     Ask { nonce: String, ask: crate::Ask },
     /// what this account is called in one server
@@ -830,6 +832,11 @@ impl Client {
             outbound_rx,
         ));
 
+        crate::translate::use_service(&config.translate);
+        if config.rich_presence {
+            crate::playing::start(Arc::clone(&rest), command_tx.clone());
+        }
+
         tokio::spawn(run_loop(
             rest,
             cache.clone(),
@@ -866,6 +873,7 @@ async fn run_loop(
     voice_devices: crate::config::VoiceConfig,
 ) {
     let mut connected_once = false;
+    let mut playing: Option<Value> = None;
     // the slash commands of the server being read, or of the conversation outside one, so a
     // typed /name can be turned into the interaction discord wants without asking again
     let offered: Offered = Arc::default();
@@ -944,7 +952,7 @@ async fn run_loop(
                         connected_once = true;
                         // the status goes with the connection, so a reconnect puts
                         // janem back to whatever it was set to
-                        let _ = outbound.send(presence.clone());
+                        let _ = outbound.send(crate::playing::with(presence.clone(), playing.as_ref()));
                         let _ = events.send(ClientEvent::Connection(ConnectionState::Ready)).await;
                     }
                     GatewaySignal::Latency(duration) => {
@@ -1430,7 +1438,12 @@ async fn run_loop(
                 // the command handler
                 if let Command::SetPresence { status, activity } = &command {
                     presence = gateway::presence_update(status, activity.as_deref());
-                    let _ = outbound.send(presence.clone());
+                    let _ = outbound.send(crate::playing::with(presence.clone(), playing.as_ref()));
+                    continue;
+                }
+                if let Command::Playing(now) = &command {
+                    playing = now.clone();
+                    let _ = outbound.send(crate::playing::with(presence.clone(), playing.as_ref()));
                     continue;
                 }
                 let rest = Arc::clone(&rest);
@@ -1575,6 +1588,14 @@ async fn answer(rest: &Rest, cache: &CacheView, ask: crate::Ask) -> Result<Vec<c
     use crate::ask::{message_row, person_rows, reactor_rows, search_query, search_rows, thread_rows};
     use crate::{Ask, Row};
     let mut rows = match ask {
+        Ask::Translate(channel, message) => {
+            let text = cache.read(|cache| cache.message(channel, message).map(|found| found.content.clone()));
+            let text = text.filter(|text| !text.trim().is_empty());
+            match text {
+                Some(text) => crate::translate::translate(&text).await?.lines().map(Row::said).collect(),
+                None => vec![Row::said("that message has no words")],
+            }
+        }
         Ask::Reactors(channel, message) => {
             let emoji: Vec<String> = cache.read(|cache| {
                 let reactions = cache.message(channel, message).and_then(|found| found.reactions.as_ref());
@@ -2187,7 +2208,7 @@ async fn handle_command(
                 Err(error) => fail(nonce, error).await,
             }
         }
-        Command::SetPresence { .. } => {}
+        Command::SetPresence { .. } | Command::Playing(_) => {}
         Command::Shutdown => {}
     }
 }

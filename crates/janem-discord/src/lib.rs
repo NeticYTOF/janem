@@ -12,6 +12,8 @@ pub mod auth;
 pub mod login_driver;
 mod ask;
 mod chore;
+mod playing;
+mod translate;
 pub mod client;
 pub mod config;
 mod diary;

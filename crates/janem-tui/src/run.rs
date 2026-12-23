@@ -785,6 +785,10 @@ impl Live {
             let known = channel.into_iter().chain(forum).find_map(|id| cache.channel(id));
             guild.and_then(|guild| cache.granted(guild, known))
         });
+        let rows = app.snapshot.channels.iter().map(|row| row.id.as_str());
+        let thread = app.thread_open.as_ref().map(|(id, _)| id.as_str());
+        let ids = rows.chain(thread).filter_map(|id| id.parse().ok()).chain(guild.map(|guild| guild.0));
+        app.standings = self.cache.read(|cache| ids.filter_map(|id| Some((id, cache.standing(id)?))).collect());
         (app.locked, app.needs_tag) = self.cache.read(|cache| {
             let known = |id| cache.channel(id);
             let locked = channel.and_then(known).is_some_and(janem_discord::Channel::is_locked);
@@ -5769,13 +5773,41 @@ fn pick_confirm(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
 /// the list of what can be done to the thing the keys are on
 fn open_chores(app: &mut App) -> Action {
     app.chore_asked = None;
-    app.chores = chores(app);
+    app.chores = chores(app).into_iter().filter_map(|(words, action)| as_it_stands(app, words, action)).collect();
     if app.chores.is_empty() {
         app.notice = Some("there is nothing to do to this".to_owned());
     } else {
         app.open_overlay(OverlayKind::RowActions);
     }
     Action::None
+}
+
+/// a row of that list, unless it is about making something what it is already. of a few that
+/// go together, the one that holds now says so
+fn as_it_stands(app: &App, words: String, action: Action) -> Option<(String, Action)> {
+    use janem_discord::Chore;
+    let Action::Chore(chore) = &action else { return Some((words, action)) };
+    let at = |id: u64| app.standings.get(&id);
+    let (known, already) = match *chore {
+        Chore::Mute { guild, channel, minutes } => {
+            let id = channel.map(|id| id.0).or(guild.map(|id| id.0));
+            (id.and_then(at), id.and_then(at).is_some_and(|now| now.muted == minutes.is_some()))
+        }
+        Chore::Follow(id, on) => (at(id.0), at(id.0).is_some_and(|now| now.followed == on)),
+        Chore::Archive(id, on) => (at(id.0), at(id.0).is_some_and(|now| now.closed == on)),
+        Chore::Lock(id, on) => (at(id.0), at(id.0).is_some_and(|now| now.locked == on)),
+        Chore::PinPost(id, on) => (at(id.0), at(id.0).is_some_and(|now| now.pinned == on)),
+        Chore::ServerNews(id, level) => {
+            let now = at(id.0).is_some_and(|now| now.level.map(u32::from) == Some(u32::from(level)));
+            return Some((if now { format!("{words} (now)") } else { words }, action));
+        }
+        Chore::ThreadNews(id, flag) => {
+            let now = at(id.0).and_then(|now| now.level).is_some_and(|level| 2u64 << level == u64::from(flag));
+            return Some((if now { format!("{words} (now)") } else { words }, action));
+        }
+        _ => (None, false),
+    };
+    (known.is_none() || !already).then_some((words, action))
 }
 
 /// what can be done to the server, channel or thread under the keys, as the rows say it
@@ -10270,6 +10302,40 @@ mod tests {
             (row.guild, row.channel_name) = ("dm".to_owned(), called.to_owned());
             app.snapshot.inbox.push(row);
             assert_eq!(app.take_notes()[0].title, title);
+        }
+    }
+
+    #[test]
+    fn only_what_would_change_something_is_offered() {
+        use janem_discord::Standing;
+        let mut app = main_app();
+        app.snapshot.guilds[app.guild_index].id = "10".to_owned();
+        let rows = |app: &mut App| {
+            open_chores(app);
+            app.overlay = None;
+            app.chores.iter().map(|(words, _)| words.clone()).collect::<Vec<_>>()
+        };
+        let has = |rows: &[String], words: &str| rows.iter().any(|row| row == words);
+        app.focus = Pane::Guilds;
+        // nothing is known, so nothing is left out
+        let all = rows(&mut app);
+        assert!(has(&all, "unmute") && has(&all, "mute for 1 hour") && has(&all, "notify me of nothing"));
+        app.standings.insert(10, Standing { level: Some(2), ..Standing::default() });
+        let now = rows(&mut app);
+        assert!(!has(&now, "unmute") && has(&now, "mute for 1 hour") && has(&now, "notify me of nothing (now)"), "{now:?}");
+        app.standings.insert(10, Standing { muted: true, ..Standing::default() });
+        let now = rows(&mut app);
+        assert!(has(&now, "unmute") && !has(&now, "mute for 1 hour"), "{now:?}");
+
+        app.focus = Pane::Messages;
+        app.thread_open = Some(("22".to_owned(), "fans".to_owned()));
+        app.standings.insert(22, Standing { followed: true, locked: true, level: Some(1), ..Standing::default() });
+        let now = rows(&mut app);
+        for words in ["stop following", "close the thread", "unlock", "pin in the forum", "tell me mentions only (now)"] {
+            assert!(has(&now, words), "{words}: {now:?}");
+        }
+        for words in ["follow this thread", "reopen the thread", "lock", "unpin from the forum"] {
+            assert!(!has(&now, words), "{words}: {now:?}");
         }
     }
 

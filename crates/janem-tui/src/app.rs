@@ -2166,6 +2166,8 @@ pub struct App {
     pub granted: Option<u64>,
     /// what keeps this account from writing in the server being read, whatever its roles say
     pub barred: Option<janem_discord::Barred>,
+    /// how the server, its channels and the thread being read stand, by their ids
+    pub standings: std::collections::HashMap<u64, janem_discord::Standing>,
     /// the thread being read is locked
     pub locked: bool,
     /// the forum being read takes no post without a tag
@@ -2426,6 +2428,7 @@ impl App {
             wheel: std::cell::RefCell::new(None),
             granted: None,
             barred: None,
+            standings: std::collections::HashMap::new(),
             locked: false,
             needs_tag: false,
             player: "mpv".to_owned(),

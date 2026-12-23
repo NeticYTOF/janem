@@ -79,6 +79,19 @@ pub struct GuildSummary {
     pub mentions: u32,
 }
 
+/// how a server, a channel or a thread stands for this account
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Standing {
+    pub muted: bool,
+    /// how much it asked to be told of there: 0 everything, 1 only mentions, 2 nothing
+    pub level: Option<u8>,
+    /// what follows is about a thread
+    pub followed: bool,
+    pub locked: bool,
+    pub closed: bool,
+    pub pinned: bool,
+}
+
 /// how long a typing line is worth showing
 ///
 /// discord sends one event when somebody starts typing and nothing at all when they
@@ -478,6 +491,22 @@ impl Cache {
     /// say when a mute of a set length runs out, so the end it was given is looked at here
     fn is_muted(&self, id: u64) -> bool {
         self.muted.get(&id).is_some_and(|until| until.is_none_or(|until| until > chrono::Utc::now()))
+    }
+
+    /// how one of the servers, channels or threads held here stands
+    pub fn standing(&self, id: u64) -> Option<Standing> {
+        let row = self.channels.get(&ChannelId(id));
+        if row.is_none() && !self.guilds.iter().any(|guild| guild.id.0 == id) {
+            return None;
+        }
+        Some(Standing {
+            muted: self.is_muted(id),
+            level: self.levels.get(&id).copied(),
+            followed: self.followed.contains(&ChannelId(id)),
+            locked: row.is_some_and(Channel::is_locked),
+            closed: row.is_some_and(is_over),
+            pinned: row.is_some_and(|row| row.flags & (1 << 1) != 0),
+        })
     }
 
     /// does this channel have anything newer than its read marker

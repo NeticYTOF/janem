@@ -105,6 +105,8 @@ pub enum Binding {
     FoldFolder,
     /// who is sharing a screen or showing a camera here
     Streams,
+    /// everyone in the call, and how loud each one is
+    CallAudio,
     /// edit your own message
     MessageEdit,
     /// delete your own message
@@ -192,7 +194,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 71] = [
+    pub const ALL: [Binding; 72] = [
         Binding::MoveDown,
         Binding::MoveUp,
         Binding::PaneNext,
@@ -213,6 +215,7 @@ impl Binding {
         Binding::MoveToFolder,
         Binding::FoldFolder,
         Binding::Streams,
+        Binding::CallAudio,
         Binding::MessageReply,
         Binding::MessageEdit,
         Binding::MessageDelete,
@@ -312,6 +315,7 @@ impl Binding {
             Binding::MoveToFolder => "move_to_folder",
             Binding::FoldFolder => "fold_folder",
             Binding::Streams => "streams",
+            Binding::CallAudio => "call_audio",
             Binding::ThreadOpen => "thread_open",
             Binding::MessageEdit => "message_edit",
             Binding::MessageDelete => "message_delete",
@@ -389,6 +393,7 @@ impl Binding {
             Binding::MoveToFolder => "put this server in a folder, or take it out",
             Binding::FoldFolder => "open or close the folder this server is in",
             Binding::Streams => "who is sharing a screen or showing a camera here",
+            Binding::CallAudio => "how loud each person in the call is",
             Binding::ThreadOpen => "open the thread",
             Binding::MessageEdit => "edit your message",
             Binding::MessageDelete => "delete your message",
@@ -751,6 +756,7 @@ impl Keymap {
         // z folds a category of channels, so Z folds the folder the server is in
         set(Binding::FoldFolder, &[plain(KeyCode::Char('Z'))]);
         set(Binding::Streams, &[plain(KeyCode::Char('W'))]);
+        set(Binding::CallAudio, &[plain(KeyCode::Char('L'))]);
         set(Binding::MessageReply, &[plain(KeyCode::Char('R'))]);
         set(Binding::MessageEdit, &[plain(KeyCode::Char('e'))]);
         set(Binding::MessageDelete, &[plain(KeyCode::Char('d'))]);

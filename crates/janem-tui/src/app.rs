@@ -1012,6 +1012,8 @@ pub enum OverlayKind {
     MoveToFolder,
     /// who in this server is sharing a screen or showing a camera
     Streams,
+    /// everyone in the call, and how loud each one is here
+    CallAudio,
 }
 
 impl OverlayKind {
@@ -1085,6 +1087,7 @@ impl OverlayKind {
             Self::Folders => "folders",
             Self::MoveToFolder => "put this server in",
             Self::Streams => "sharing here",
+            Self::CallAudio => "the call",
         }
     }
 
@@ -1105,6 +1108,12 @@ impl OverlayKind {
             // a card that only reads has nothing to pick, so it does not offer a key
             // that would do nothing
             Self::Streams | Self::Debug | Self::Keymap => format!("{close} close"),
+            // the card is the one read-only popup with keys of its own, so it says them
+            Self::CallAudio => format!(
+                "{} louder   {} quieter   {close} close",
+                keymap.keys_label(Binding::VoiceLouder),
+                keymap.keys_label(Binding::VoiceQuieter)
+            ),
             _ => format!("{pick} pick   {close} close"),
         }
     }
@@ -3344,6 +3353,7 @@ impl App {
             OverlayKind::Accounts => Overlay::of(kind, account_items(self)),
             OverlayKind::Leader => Overlay::of(kind, leader_items(self)),
             OverlayKind::Streams => Overlay::of(kind, stream_items(self)),
+            OverlayKind::CallAudio => Overlay::of(kind, call_items(self)),
             OverlayKind::Theme => Overlay::of(kind, theme_items(self)),
             OverlayKind::Colours => Overlay::of(kind, colour_items(self)),
             OverlayKind::Choice => {
@@ -4670,6 +4680,26 @@ fn stream_items(app: &App) -> Vec<OverlayItem> {
     out
 }
 
+/// everyone in the call, and how loud each one is here
+///
+/// the volume is janem's own setting rather than the server's, so it is the only place
+/// that can say what a person is set to without leaving the conversation
+pub(crate) fn call_items(app: &App) -> Vec<OverlayItem> {
+    app.voice_members
+        .iter()
+        .map(|member| {
+            let mut what = format!("{}%", member.gain);
+            if member.local_muted {
+                what.push_str(", silenced here");
+            }
+            if member.muted {
+                what.push_str(", muted on their end");
+            }
+            OverlayItem { label: member.name.clone(), key: None, description: Some(what) }
+        })
+        .collect()
+}
+
 fn inbox_items(snapshot: &Snapshot, show_server: bool) -> Vec<OverlayItem> {
     snapshot
         .inbox
@@ -4751,6 +4781,7 @@ pub(crate) const PALETTE: &[(&str, crate::keymap::Binding, &str)] = {
         ("put this server in a folder", Binding::MoveToFolder, "servers"),
         ("open the folder this server is in", Binding::FoldFolder, "servers"),
         ("who is sharing a screen", Binding::Streams, "voice"),
+        ("how loud each person in the call is", Binding::CallAudio, "voice"),
         ("every thread in this server", Binding::Threads, "thread"),
         ("mark channel read", Binding::Acknowledge, "channel"),
         ("jump to the first message you have not read", Binding::JumpUnread, "channel"),
@@ -4847,6 +4878,8 @@ PALETTE
         OverlayKind::Actions => Vec::new(),
         // and who is sharing, because it reads the app's own call as well as the snapshot
         OverlayKind::Streams => Vec::new(),
+        // and the call's own levels, for the same reason
+        OverlayKind::CallAudio => Vec::new(),
         // so is the file list, because it depends on the folder being looked at
         OverlayKind::Files => Vec::new(),
         // and the thread menu, because it is about the thread that is open

@@ -217,6 +217,14 @@ fn main() -> anyhow::Result<()> {
                     },
                 ];
                 app.open_overlay(janem_tui::OverlayKind::Downloads);
+            } else if kind == "call-audio" {
+                // a call with two people in it, so the card has something to say
+                app.voice = app.snapshot.channels.first().map(|row| row.id.clone());
+                app.voice_members = vec![
+                    janem_tui::app::VoiceRow::new("7".into(), "agneya".into(), false, false),
+                    janem_tui::app::VoiceRow::new("8".into(), "orry".into(), true, false),
+                ];
+                app.open_overlay(janem_tui::OverlayKind::CallAudio);
             } else if kind == "thread-rename" {
                 // the prompt a rename puts on screen, so the frame shows that box and not
                 // only the menu that opens it
@@ -1486,6 +1494,7 @@ fn overlay_kind(kind: &str) -> janem_tui::OverlayKind {
     "folders" => janem_tui::OverlayKind::Folders,
     "move-to-folder" => janem_tui::OverlayKind::MoveToFolder,
     "streams" => janem_tui::OverlayKind::Streams,
+    "call-audio" => janem_tui::OverlayKind::CallAudio,
         "confirm" => janem_tui::OverlayKind::Confirm,
         _ => janem_tui::OverlayKind::Palette,
     }

@@ -1060,6 +1060,9 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
         if kind == OverlayKind::Viewer {
             return viewer_key(app, &key);
         }
+        if kind == OverlayKind::CallAudio {
+            return call_audio_key(app, &key);
+        }
         // where there is a line to type in a letter is always a letter, whatever it does
         // out in the panes: a filter that cannot be given a j is not a filter
         let letter = match key.code {
@@ -1499,6 +1502,16 @@ fn pick_overlay(app: &mut App, kind: OverlayKind) -> Action {
         OverlayKind::Stickers => pick_sticker(app, picked.as_ref()),
         _ => Action::None,
     }
+}
+
+/// the keys of the call's card: how loud the person under the cursor is
+fn call_audio_key(app: &mut App, key: &KeyEvent) -> Action {
+    match app.keymap.lookup(key) {
+        Some(Binding::VoiceLouder) => return call_audio_step(app, true),
+        Some(Binding::VoiceQuieter) => return call_audio_step(app, false),
+        _ => {}
+    }
+    Action::None
 }
 
 /// the keys of the picture viewer, which has a file up and no list
@@ -2173,6 +2186,10 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         Binding::FoldFolder => toggle_folder(app),
         Binding::Streams => {
             app.open_overlay(OverlayKind::Streams);
+            Action::None
+        }
+        Binding::CallAudio => {
+            app.open_overlay(OverlayKind::CallAudio);
             Action::None
         }
         Binding::MessageEdit => edit_selected(app),
@@ -3328,6 +3345,32 @@ fn pick_move_folder(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> 
     }
     app.close_overlay();
     Action::SetFolders { folders: app.folders.clone() }
+}
+
+/// set how loud the person under the cursor in the call's card is
+///
+/// the same setting the voice keys change, reached from the card so a person can see what
+/// everyone is set to instead of stepping one at a time and guessing
+fn call_audio_step(app: &mut App, up: bool) -> Action {
+    let Some(at) = app.overlay.as_ref().map(|overlay| overlay.selected) else {
+        return Action::None;
+    };
+    let Some(member) = app.voice_members.get_mut(at) else {
+        return Action::None;
+    };
+    member.gain = if up {
+        member.gain.saturating_add(10)
+    } else {
+        member.gain.saturating_sub(10)
+    }
+    .min(200);
+    let who = member.user_id.clone();
+    // the card is built from the rows, so it says the number it was just set to
+    let items = crate::app::call_items(app);
+    if let Some(overlay) = &mut app.overlay {
+        overlay.items = items;
+    }
+    Action::PersonVolume { user_id: who, louder: up }
 }
 
 /// open the folder the server under the cursor is in, or close it again
@@ -6131,6 +6174,39 @@ mod tests {
             }
             other => panic!("a move saves the list, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn the_call_card_shows_what_each_person_is_set_to_and_changes_it() {
+        let mut app = main_app();
+        app.voice = Some(app.snapshot.channels[0].id.clone());
+        app.voice_members = vec![
+            crate::app::VoiceRow::new("7".into(), "sam".into(), false, false),
+            crate::app::VoiceRow::new("8".into(), "kim".into(), true, false),
+        ];
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('L'))), Action::None);
+        let overlay = app.overlay.as_ref().expect("the card is up");
+        assert_eq!(overlay.kind, OverlayKind::CallAudio);
+        assert_eq!(overlay.items.len(), 2);
+        assert_eq!(overlay.items[0].label, "sam");
+        assert_eq!(overlay.items[0].description.as_deref(), Some("100%"));
+
+        // the person under the cursor is turned up, and the card says the new number
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Char('+'))),
+            Action::PersonVolume { user_id: "7".to_owned(), louder: true }
+        );
+        assert_eq!(app.voice_members[0].gain, 110);
+        assert_eq!(
+            app.overlay.as_ref().unwrap().items[0].description.as_deref(),
+            Some("110%")
+        );
+        // and down to nothing without wrapping round, leaving the next person alone
+        for _ in 0..14 {
+            let _ = handle_key(&mut app, key(KeyCode::Char('-')));
+        }
+        assert_eq!(app.voice_members[0].gain, 0);
+        assert_eq!(app.voice_members[1].gain, 100, "the other person is untouched");
     }
 
     #[test]

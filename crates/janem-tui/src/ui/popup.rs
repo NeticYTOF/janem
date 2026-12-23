@@ -704,6 +704,7 @@ pub(super) fn empty_line(kind: OverlayKind) -> String {
         OverlayKind::Downloads => "nothing fetched yet, save a file from a message",
         OverlayKind::Folders => "no folders yet: discord keeps them in your account settings",
         OverlayKind::Streams => "nobody here is sharing a screen or showing a camera",
+        OverlayKind::CallAudio => "nobody is in the call, v joins a voice channel",
         OverlayKind::Palette => "no commands match",
         OverlayKind::Keymap => "no keys match",
         OverlayKind::Reactions => "no emoji to react with",

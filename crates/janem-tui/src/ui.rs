@@ -196,7 +196,16 @@ fn scene(buf: &mut Buffer, app: &App, area: Rect) {
         // the row of titles is kept clear
         let title = u16::from(matches!(app.screen, Screen::Main));
         let area = Rect { y: area.y + title, height: area.height.saturating_sub(title), ..area };
-        app.world.borrow_mut().draw(buf, &app.theme, area, now, shown, app.motion.on().then(|| app.motion.seconds()));
+        // it goes on behind the conversation, but not behind the box or the line over it
+        let regions = app.regions.get();
+        let talk = regions.messages;
+        let page = match app.screen {
+            Screen::Main if regions.composer.height > 0 => {
+                Rect { height: regions.composer.y.saturating_sub(talk.y + 1), ..talk }
+            }
+            _ => Rect::ZERO,
+        };
+        app.world.borrow_mut().draw(buf, &app.theme, area, page, now, shown, app.motion.on().then(|| app.motion.seconds()));
     }
 }
 

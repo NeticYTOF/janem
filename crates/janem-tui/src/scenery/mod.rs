@@ -1,9 +1,11 @@
-//! What moves in the empty parts of the window: a small living scene to each look.
+//! What moves behind the window: a small living scene to each look.
 //!
-//! It is painted last and only where nothing is written, and it fades away before it gets
-//! to a word, so nothing that is being read is ever crowded. What lives in it - a fish, a
-//! flower, a jellyfish - is given an empty stretch of the window for a home and stays there
-//! until somebody writes in it. Then it fades out, and another finds room elsewhere.
+//! It is painted last. In the lists it is only where nothing is written, and it fades away
+//! before it gets to a word. Behind the conversation it goes on under what was said, softly,
+//! and never so much of it that a word is harder to read. What lives in it - a fish, a
+//! flower, a jellyfish - is given a stretch of the window for a home and stays there: words
+//! go by over one that lives in the conversation, and one that lives anywhere else fades out
+//! when somebody writes on it, and another finds room elsewhere.
 
 mod canvas;
 mod scenes;
@@ -12,7 +14,7 @@ use std::sync::LazyLock;
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Color;
+use ratatui::style::{Color, Modifier};
 
 use crate::looks::Look;
 use crate::paint;
@@ -25,6 +27,30 @@ static BLOCKS: LazyLock<[char; 256]> = LazyLock::new(|| std::array::from_fn(|bit
 /// a big picture and not a big sheet with a small picture in the middle
 fn zoom((columns, rows): (usize, usize)) -> f32 {
     (columns as f32 / 170.0).min(rows as f32 / 44.0).clamp(1.0, 2.6)
+}
+
+/// how much of the painting shows behind what was said
+const UNDER: f32 = 0.5;
+
+/// whether a word on the paper can have the painting behind it: what has a colour of its own
+/// behind it already, a picture or a card or the message that is picked, keeps that
+fn afloat(buf: &Buffer, x: u16, y: u16) -> bool {
+    let cell = &buf[(x, y)];
+    cell.bg == Color::Reset && cell.fg != Color::Indexed(0) && !cell.modifier.contains(Modifier::REVERSED)
+}
+
+/// as much of a colour as can be behind a word that is no harder to read for it
+fn behind(word: Color, paper: Color, color: Color) -> Color {
+    let plain = paint::contrast(word, paper);
+    let least = if plain > 5.2 { (plain * 0.62).max(4.6) } else { plain * 0.88 };
+    let mut share = 1.0;
+    loop {
+        let ground = paint::mix(paper, color, share);
+        if share < 0.05 || paint::contrast(word, ground) >= least {
+            return ground;
+        }
+        share -= 0.08;
+    }
 }
 
 /// an empty stretch of the window, in dots
@@ -175,6 +201,50 @@ fn roomiest(free: &[bool], (columns, rows): (usize, usize), room: Room) -> Optio
     best
 }
 
+/// a place in the conversation, where the emptier the better but not only the emptiest, or
+/// everything would live in the same corner
+fn among(open: &[bool], blank: &[bool], (columns, rows): (usize, usize), room: Room, seed: usize) -> Option<(usize, usize, usize, usize)> {
+    // how many of the cells above and to the left are so, which makes any rectangle four sums
+    let sums = |of: &[bool]| {
+        let mut sums = vec![0usize; (columns + 1) * (rows + 1)];
+        for y in 0..rows {
+            let mut line = 0;
+            for x in 0..columns {
+                line += usize::from(of[y * columns + x]);
+                sums[(y + 1) * (columns + 1) + x + 1] = sums[y * (columns + 1) + x + 1] + line;
+            }
+        }
+        sums
+    };
+    let (open, blank) = (sums(open), sums(blank));
+    let count = |of: &[usize], x: usize, y: usize, w: usize, h: usize| {
+        let at = |x: usize, y: usize| of[y * (columns + 1) + x];
+        at(x + w, y + h) + at(x, y) - at(x + w, y) - at(x, y + h)
+    };
+    let deep = (rows as f32 * room.down) as usize;
+    // as big as it likes to be, and then smaller until there is somewhere to put it
+    for size in [1.0, 0.75, 0.5, 0.0f32] {
+        let part = |least: usize, most: usize| least + ((most.max(least) - least) as f32 * size) as usize;
+        let (w, h) = (part(room.least.0, room.most.0), part(room.least.1, room.most.1));
+        let mut best = None;
+        for y in 0..(deep + 1).saturating_sub(h) {
+            for x in (0..(columns + 1).saturating_sub(w)).step_by(2) {
+                if count(&open, x, y, w, h) == w * h {
+                    let empty = count(&blank, x, y, w, h) as f32 / (w * h) as f32;
+                    let score = empty * 0.6 + canvas::chance(y * columns + x, seed + 77);
+                    if best.is_none_or(|(most, _)| score > most) {
+                        best = Some((score, (x, y, w, h)));
+                    }
+                }
+            }
+        }
+        if let Some((_, place)) = best {
+            return Some(place);
+        }
+    }
+    None
+}
+
 impl World {
     /// a world whose first inhabitants are these ones and not the usual ones
     pub(crate) fn begin(born: usize) -> Self {
@@ -182,7 +252,9 @@ impl World {
     }
 
     /// see that everything still has its room, and find some for what has not
-    fn settle(&mut self, free: &[bool], room: Room, passed: f32) {
+    ///
+    /// `free` is where nothing is written, and `page` where it does not matter if it is
+    fn settle(&mut self, free: &[bool], page: &[bool], room: Room, passed: f32) {
         let columns = self.size.0;
         let cells = |patch: &Patch| {
             let (x, y) = (patch.x as usize / 2, patch.y as usize / 4);
@@ -190,7 +262,7 @@ impl World {
         };
         for home in &mut self.homes {
             let (x, y, w, h) = cells(&home.patch);
-            home.leaving |= !(y..y + h).all(|row| free[row * columns + x..row * columns + x + w].iter().all(|free| *free));
+            home.leaving |= !(y..y + h).all(|row| (row * columns + x..row * columns + x + w).all(|at| free[at] || page[at]));
             let toward = if home.leaving { -passed / 0.35 } else { passed / 0.9 };
             home.here = (home.here + toward).clamp(0.0, 1.0);
         }
@@ -207,19 +279,34 @@ impl World {
             return;
         }
         let mut left = free.to_vec();
+        let mut talk = page.to_vec();
         for home in &self.homes {
             let (x, y, w, h) = cells(&home.patch);
             for row in y.saturating_sub(1)..(y + h + 1).min(self.size.1) {
-                left[row * columns + x.saturating_sub(2)..row * columns + (x + w + 2).min(columns)].fill(false);
+                let there = row * columns + x.saturating_sub(2)..row * columns + (x + w + 2).min(columns);
+                left[there.clone()].fill(false);
+                talk[there].fill(false);
             }
         }
         while self.homes.len() < room.count {
-            let Some((x, y, w, h)) = roomiest(&left, self.size, room) else {
+            // about half of them live in the conversation, and the rest where nobody writes
+            let inside = |home: &Home| {
+                let (x, y, w, h) = cells(&home.patch);
+                page[(y + h / 2) * columns + x + w / 2]
+            };
+            let in_page = self.homes.iter().filter(|home| inside(home)).count();
+            let place = (in_page * 2 < room.count)
+                .then(|| among(&talk, free, self.size, room, self.born))
+                .flatten()
+                .or_else(|| roomiest(&left, self.size, room));
+            let Some((x, y, w, h)) = place else {
                 self.searched = free.to_vec();
                 break;
             };
             for row in y.saturating_sub(1)..(y + h + 1).min(self.size.1) {
-                left[row * columns + x.saturating_sub(2)..row * columns + (x + w + 2).min(columns)].fill(false);
+                let there = row * columns + x.saturating_sub(2)..row * columns + (x + w + 2).min(columns);
+                left[there.clone()].fill(false);
+                talk[there].fill(false);
             }
             let patch = Patch { x: x as f32 * 2.0, y: y as f32 * 4.0, w: w as f32 * 2.0, h: h as f32 * 4.0 };
             let slot = (0..room.count).find(|slot| self.homes.iter().all(|home| home.slot != *slot)).unwrap_or(0);
@@ -228,12 +315,14 @@ impl World {
         }
     }
 
-    /// paint the look's scene wherever the window has nothing to say
+    /// paint the look's scene wherever the window has nothing to say, and behind what is said
+    /// on the `page`
     ///
     /// `shown` is how much of it has arrived, nought to one: it comes up out of the paper
     /// when a look is first put on. `clock` is the time things come and go by, which runs on
     /// while the scene holds still, and is nothing when there will be no next frame
-    pub(crate) fn draw(&mut self, buf: &mut Buffer, theme: &Theme, area: Rect, seconds: f32, shown: f32, clock: Option<f32>) {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn draw(&mut self, buf: &mut Buffer, theme: &Theme, area: Rect, page: Rect, seconds: f32, shown: f32, clock: Option<f32>) {
         let area = area.intersection(buf.area);
         if area.width < 3 || area.height < 3 {
             return;
@@ -255,6 +344,7 @@ impl World {
         let mut open = vec![0.0; far.len()];
         let mut clear = vec![false; far.len()];
         let mut free = vec![false; far.len()];
+        let mut under = vec![false; far.len()];
         for (at, far) in far.iter().enumerate() {
             let (x, y) = (area.x + (at % size.0) as u16, area.y + (at / size.0) as u16);
             // a painting goes on past a drawn line, though none of it is put on the line
@@ -262,12 +352,17 @@ impl World {
             let blank = bare(buf, x, y);
             clear[at] = open[at] > 0.0 && (blank || (buf[(x, y)].bg == Color::Reset && line(buf[(x, y)].symbol())));
             free[at] = blank && *far >= 3.5;
+            if page.contains((x, y).into()) && afloat(buf, x, y) {
+                under[at] = true;
+                clear[at] = true;
+                open[at] = UNDER + (1.0 - UNDER) * open[at];
+            }
         }
         let paper = match theme.paper() {
             Color::Rgb(r, g, b) => [r, g, b].map(|part| f32::from(part) / 255.0),
             _ => canvas::rgb(if look.recipe().light { 0xffffff } else { 0 }),
         };
-        self.settle(&free, scenes::room(look.recipe().scene, zoom(size)), passed);
+        self.settle(&free, &under, scenes::room(look.recipe().scene, zoom(size)), passed);
         let mut canvas = Canvas::new(size, paper, &open);
         scenes::paint(&mut canvas, self, look.recipe().scene, seconds);
 
@@ -286,11 +381,12 @@ impl World {
             let Some(now) = now else { continue };
             let color = |[r, g, b]: [u8; 3]| Color::Rgb(r, g, b);
             let cell = &mut buf[(area.x + (at % size.0) as u16, area.y + (at / size.0) as u16)];
-            if line(cell.symbol()) {
+            if line(cell.symbol()) || cell.symbol() != " " {
                 // a drawn line crosses the painting instead of cutting it in two
                 let share = now.bits.count_ones() as f32 / 8.0;
                 let under = now.ground.map_or(theme.paper(), color);
-                cell.set_bg(paint::mix(under, color(now.ink), share));
+                let ground = paint::mix(under, color(now.ink), share);
+                cell.set_bg(if line(cell.symbol()) { ground } else { behind(cell.fg, theme.paper(), ground) });
                 continue;
             }
             cell.set_char(BLOCKS[usize::from(now.bits)]).set_fg(color(now.ink));
@@ -331,12 +427,13 @@ pub(crate) fn gleam(buf: &mut Buffer, theme: &Theme, area: Rect, seconds: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::Token;
     use ratatui::style::Style;
 
     fn paint(look: Look, area: Rect, seconds: f32) -> Buffer {
         let mut buf = Buffer::empty(area);
         buf.set_string(10, 25, "hello there", Style::default());
-        World::default().draw(&mut buf, &Theme::of(look), area, seconds, 1.0, None);
+        World::default().draw(&mut buf, &Theme::of(look), area, Rect::ZERO, seconds, 1.0, None);
         buf
     }
 
@@ -371,7 +468,7 @@ mod tests {
             if let Some((x, y)) = words {
                 buf.set_string(x, y, "a word", Style::default());
             }
-            world.draw(&mut buf, &theme, area, at, 1.0, Some(at));
+            world.draw(&mut buf, &theme, area, Rect::ZERO, at, 1.0, Some(at));
             world.homes.iter().map(|home| (home.seed, home.patch, home.leaving)).collect::<Vec<_>>()
         };
         let first = frame(1.0, None);
@@ -387,6 +484,51 @@ mod tests {
         assert!(frame(1.8, Some(inside)).iter().all(|(seed, ..)| *seed != first[0].0));
     }
 
+    /// a page of talk with the whole of a scene behind it
+    fn talk(look: Look, at: f32, world: &mut World, scrolled: u16) -> (Buffer, Buffer) {
+        let area = Rect::new(0, 0, 100, 30);
+        let theme = Theme::of(look);
+        let mut buf = Buffer::empty(area);
+        for y in 0..30 {
+            let ink = theme.style([Token::Text, Token::Muted, Token::Faint][usize::from(y + scrolled) % 3]);
+            buf.set_string(2, y, "what somebody said, and then what somebody else had to say about it all", ink);
+        }
+        let plain = buf.clone();
+        world.draw(&mut buf, &theme, area, area, at, 1.0, Some(at));
+        (plain, buf)
+    }
+
+    #[test]
+    fn a_scene_goes_on_behind_what_was_said_and_every_word_still_reads() {
+        for look in Look::ALL {
+            let paper = Theme::of(look).paper();
+            let (plain, seen) = talk(look, 6.0, &mut World::default(), 0);
+            let mut behind = 0;
+            for (was, is) in plain.content.iter().zip(&seen.content).filter(|(was, _)| was.symbol() != " ") {
+                assert_eq!((was.symbol(), was.fg), (is.symbol(), is.fg), "{}", look.name());
+                if is.bg != Color::Reset {
+                    behind += 1;
+                    let (before, after) = (paint::contrast(was.fg, paper), paint::contrast(is.fg, is.bg));
+                    assert!(after >= 4.5 || after >= before * 0.85, "{} {before} {after}", look.name());
+                }
+            }
+            assert!(behind > 20, "{} is behind {behind} letters", look.name());
+        }
+    }
+
+    #[test]
+    fn what_lives_in_the_conversation_stays_while_it_is_scrolled() {
+        let mut world = World::default();
+        talk(Look::Koi, 1.0, &mut world, 0);
+        let seeds = |world: &World| world.homes.iter().map(|home| (home.seed, home.leaving)).collect::<Vec<_>>();
+        let first = seeds(&world);
+        assert!(!first.is_empty());
+        for step in 1..60 {
+            talk(Look::Koi, 1.0 + f32::from(step) * 0.016, &mut world, step);
+        }
+        assert_eq!(seeds(&world)[..first.len()], first);
+    }
+
     #[test]
     fn nothing_moves_in_while_a_page_is_scrolled() {
         let area = Rect::new(0, 0, 100, 30);
@@ -397,7 +539,7 @@ mod tests {
             let mut buf = Buffer::empty(area);
             buf.set_string(4, row, "a line of a page that goes by and is as wide as all of this window is, or near to it", Style::default());
             at += 0.016;
-            world.draw(&mut buf, &theme, area, 1.0, 1.0, Some(at));
+            world.draw(&mut buf, &theme, area, Rect::ZERO, 1.0, 1.0, Some(at));
         };
         frame(&mut world, 0);
         let born = world.born;
@@ -416,7 +558,7 @@ mod tests {
         let homes = |look: Look, w: u16, h: u16| {
             let area = Rect::new(0, 0, w, h);
             let mut world = World::default();
-            world.draw(&mut Buffer::empty(area), &Theme::of(look), area, 1.0, 1.0, None);
+            world.draw(&mut Buffer::empty(area), &Theme::of(look), area, Rect::ZERO, 1.0, 1.0, None);
             world.homes
         };
         assert!(!homes(Look::Koi, 24, 14).is_empty());
@@ -442,7 +584,7 @@ mod tests {
             let mut theme = Theme::of(look);
             theme.coarse = true;
             let mut buf = Buffer::empty(area);
-            World::default().draw(&mut buf, &theme, area, 1.0, 1.0, None);
+            World::default().draw(&mut buf, &theme, area, Rect::ZERO, 1.0, 1.0, None);
             for cell in &buf.content {
                 let glyph = cell.symbol().chars().next().unwrap_or(' ');
                 assert!(glyph == ' ' || ('\u{2580}'..='\u{259f}').contains(&glyph), "{} {glyph:?}", look.name());
@@ -456,7 +598,7 @@ mod tests {
             for (w, h) in [(1u16, 1u16), (3, 3), (40, 12), (260, 70)] {
                 let area = Rect::new(0, 0, w, h);
                 let mut buf = Buffer::empty(area);
-                World::default().draw(&mut buf, &Theme::of(look), area, 1234.5, 1.0, None);
+                World::default().draw(&mut buf, &Theme::of(look), area, area, 1234.5, 1.0, None);
                 gleam(&mut buf, &Theme::of(look), area, 1234.5);
             }
         }

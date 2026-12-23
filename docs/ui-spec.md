@@ -152,7 +152,7 @@ is on while the cursor is there, `enter` keeps it (`look = "koi"` in `theme.toml
 puts the old one back. until one is kept, or with `look = "random"`, janem
 opens in a random theme every time.
 
-the scenery is a painting: two dots by four to a cell, any colour to a dot, soft at the edges.
+the scenery is a painting that goes on behind the conversation at half strength, never so much of it that a word drops under the contrast it is held to, and keeps clear of the words everywhere else: two dots by four to a cell, any colour to a dot, soft at the edges.
 each cell shows the two colours that say most about its dots. it fades out before it reaches a
 word and never goes in a box; a drawn line crosses it. what lives in it (a koi, a flower) has an
 empty stretch of the window for a home, stays until somebody writes there, then fades. while the

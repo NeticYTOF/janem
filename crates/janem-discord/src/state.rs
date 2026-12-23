@@ -517,26 +517,7 @@ impl Cache {
                     if body.get("unavailable").and_then(Value::as_bool) == Some(true) {
                         return Ok(());
                     }
-                    self.guilds.retain(|g| g.id != id);
-                    // everything that was only about this server goes with it
-                    let (messages, typing, read) =
-                        (&mut self.messages, &mut self.typing, &mut self.read_state);
-                    self.channels.retain(|channel, c| {
-                        let stays = c.guild_id != Some(id);
-                        if !stays {
-                            messages.remove(channel);
-                            typing.remove(channel);
-                            read.remove(channel);
-                        }
-                        stays
-                    });
-                    let channels = &self.channels;
-                    self.hidden.retain(|channel| channels.contains_key(channel));
-                    self.members.remove(&id);
-                    self.joined.remove(&id);
-                    self.crowds.remove(&id);
-                    self.presences.retain(|(guild, _), _| *guild != id);
-                    self.voice.retain(|(guild, _), _| *guild != id);
+                    self.leave(id);
                 }
             }
             // a thread is a channel with a parent, so the same body lands the same way
@@ -567,8 +548,15 @@ impl Cache {
             "MESSAGE_REACTION_ADD" => self.apply_reaction(body, Some(true)),
             "MESSAGE_REACTION_REMOVE" => self.apply_reaction(body, Some(false)),
             "MESSAGE_REACTION_REMOVE_ALL" | "MESSAGE_REACTION_REMOVE_EMOJI" => self.apply_reaction(body, None),
-            "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" => self.apply_role(body),
-            "GUILD_ROLE_DELETE" => self.apply_role_delete(body),
+            "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" | "GUILD_ROLE_DELETE" => {
+                if name == "GUILD_ROLE_DELETE" { self.apply_role_delete(body) } else { self.apply_role(body) }
+                // what a role may do decides which channels there are to look into, and its name
+                // and colour are on everybody who has it
+                if let Some(guild) = id_in(body, "guild_id").map(GuildId) {
+                    self.look(guild, None);
+                    self.stir(guild);
+                }
+            }
             "GUILD_EMOJIS_UPDATE" => self.apply_emojis(body),
             "CHANNEL_UNREAD_UPDATE" => self.apply_unreads(body),
             "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" => self.apply_relationship(body)?,
@@ -618,7 +606,26 @@ impl Cache {
         self.me = Some(user);
         self.session = body.get("session_id").and_then(Value::as_str).unwrap_or_default().to_owned();
 
+        // this can be the second time: a session that could not be picked up where it was. what
+        // happened in between was sent to nobody, so what is held may be out of date
+        self.muted.clear();
+        self.relationships.clear();
+        for raw in body.get("relationships").and_then(Value::as_array).into_iter().flatten() {
+            if let Ok(known) = Relationship::deserialize(raw) {
+                self.relationships.push(known);
+            }
+        }
+        // a page that was read before has a hole after it now. the one on screen is asked for
+        // again at once, and is joined up when it comes
+        let reading = self.opened.back().copied();
+        self.messages.retain(|channel, _| Some(*channel) == reading);
         if let Some(guilds) = body.get("guilds").and_then(|v| v.as_array()) {
+            // a server that was left in the meantime is not in the list
+            let still: HashSet<u64> = guilds.iter().filter_map(|raw| id_in(raw, "id")).collect();
+            let left = self.guilds.iter().map(|guild| guild.id).filter(|id| !still.contains(&id.0));
+            for guild in left.collect::<Vec<_>>() {
+                self.leave(guild);
+            }
             for raw in guilds {
                 // one that is down has only its id, and is sent again when it is back
                 if raw.get("unavailable").and_then(Value::as_bool) == Some(true) {
@@ -1259,6 +1266,48 @@ impl Cache {
             self.relationships.retain(|row| row.id != id);
         }
         Ok(())
+    }
+
+    /// a server this account is not in any more, and everything that was only about it
+    fn leave(&mut self, id: GuildId) {
+        self.guilds.retain(|g| g.id != id);
+        let (messages, typing, read) = (&mut self.messages, &mut self.typing, &mut self.read_state);
+        self.channels.retain(|channel, c| {
+            let stays = c.guild_id != Some(id);
+            if !stays {
+                messages.remove(channel);
+                typing.remove(channel);
+                read.remove(channel);
+            }
+            stays
+        });
+        let channels = &self.channels;
+        self.hidden.retain(|channel| channels.contains_key(channel));
+        self.members.remove(&id);
+        self.joined.remove(&id);
+        self.crowds.remove(&id);
+        self.presences.retain(|(guild, _), _| *guild != id);
+        self.voice.retain(|(guild, _), _| *guild != id);
+    }
+
+    /// the channel being read
+    pub(crate) fn reading(&self) -> Option<ChannelId> {
+        self.opened.back().copied()
+    }
+
+    /// the newest page of a channel is about to be put with what is held of it. when the page
+    /// does not reach back to that, there is a hole nobody would see, and going up from the
+    /// oldest message would never fill it: so what is behind the page is let go, and is asked
+    /// for again on the way up. and what is held but not in the page, where the page has been,
+    /// was deleted while nobody was listening. `more` is whether anything is behind the page
+    pub(crate) fn join_page(&mut self, channel: ChannelId, page: &[Message], more: bool) {
+        let ids: HashSet<MessageId> = page.iter().map(|message| message.id).collect();
+        let (Some(oldest), Some(newest)) = (ids.iter().min(), ids.iter().max()) else { return };
+        let Some(list) = self.messages.get_mut(&channel) else { return };
+        let joined = more && list.iter().any(|message| message.id == *oldest);
+        list.retain(|message| {
+            message.id > *newest || ids.contains(&message.id) || joined && message.id < *oldest
+        });
     }
 
     /// somebody who has just said something is not still typing it
@@ -2214,6 +2263,54 @@ mod tests {
         assert_eq!(names(&cache), ["aarav", "someone"]);
         cache.apply("MESSAGE_CREATE", &message_json(1, 7, "here")).unwrap();
         assert_eq!(names(&cache), ["someone"], "what they were typing is here");
+    }
+
+    #[test]
+    fn a_page_that_does_not_reach_what_is_held_leaves_no_hole() {
+        let mut cache = Cache::new();
+        let held = |cache: &Cache| cache.messages(ChannelId(7), 99).iter().map(|m| m.id.0).collect::<Vec<_>>();
+        let page = |ids: &[u64]| -> Vec<Message> {
+            ids.iter().map(|id| Message::deserialize(message_json(*id, 7, "hey")).unwrap()).collect()
+        };
+        for id in [1, 2, 3, 4, 90] {
+            cache.keep_message(&message_json(id, 7, "hey")).unwrap();
+        }
+        cache.join_page(ChannelId(7), &page(&[3, 5, 6]), true);
+        assert_eq!(held(&cache), [1, 2, 3, 90], "it reaches back to 3, and 4 has been deleted");
+        cache.join_page(ChannelId(7), &page(&[50, 51]), true);
+        assert_eq!(held(&cache), [90], "4 to 49 were never seen, and 90 came after the page");
+        cache.keep_message(&message_json(60, 7, "hey")).unwrap();
+        cache.join_page(ChannelId(7), &page(&[61, 90]), false);
+        assert_eq!(held(&cache), [90], "the page is all there is, so 60 is gone");
+    }
+
+    #[test]
+    fn a_second_ready_forgets_what_it_missed() {
+        let mut cache = ready(json!([server("10", json!([{ "id": "11", "type": 0 }]), json!([])),
+            server("20", json!([{ "id": "21", "type": 0 }]), json!([]))]));
+        cache.open(ChannelId(11));
+        for channel in [11, 21] {
+            cache.keep_message(&message_json(1, channel, "hey")).unwrap();
+        }
+        let enemy = json!([{ "id": "9", "type": 2, "user": { "id": "9", "username": "x" } }]);
+        cache.apply("READY", &json!({ "user": { "id": "1", "username": "me" }, "relationships": enemy,
+            "guilds": [server("10", json!([{ "id": "11", "type": 0 }]), json!([]))] })).unwrap();
+        assert_eq!(cache.guilds().len(), 1, "one was left while nobody was listening");
+        assert!(cache.channel(ChannelId(21)).is_none());
+        assert_eq!(cache.messages(ChannelId(11), 9).len(), 1, "what is on screen stays there");
+        assert!(cache.is_blocked(UserId(9)), "who is blocked comes with it");
+    }
+
+    #[test]
+    fn a_role_that_changes_opens_and_closes_channels() {
+        let role = |can: &str| json!({ "id": "31", "name": "in", "permissions": can, "color": 0, "position": 1 });
+        let rooms = json!([{ "id": "11", "type": 0, "name": "general" }]);
+        let mut cache = ready(json!([server("10", rooms, json!([role("0")]))]));
+        assert!(cache.channels(GuildId(10)).is_empty(), "the role sees nothing");
+        cache.apply("GUILD_ROLE_UPDATE", &json!({ "guild_id": "10", "role": role("1024") })).unwrap();
+        assert_eq!(cache.channels(GuildId(10)).len(), 1, "and now it does");
+        cache.apply("GUILD_ROLE_UPDATE", &json!({ "guild_id": "10", "role": role("0") })).unwrap();
+        assert!(cache.channels(GuildId(10)).is_empty());
     }
 
     #[test]

@@ -902,6 +902,8 @@ async fn run_loop(
     voice_devices: crate::config::VoiceConfig,
 ) {
     let mut connected_once = false;
+    // a second READY is a session that could not be picked up where it was left
+    let mut begun = false;
     let mut playing: Option<Value> = None;
     // the slash commands of the server being read, or of the conversation outside one, so a
     // typed /name can be turned into the interaction discord wants without asking again
@@ -1172,6 +1174,16 @@ async fn run_loop(
                             && let Ok(message) = serde_json::from_value::<Message>(body.clone())
                         {
                             let _ = store.append(&message);
+                        }
+                        // what was said since the old session ended was sent to nobody, so the
+                        // conversation on screen is read again
+                        if name == "READY" && std::mem::replace(&mut begun, true)
+                            && let Some(channel_id) = cache.read(Cache::reading)
+                        {
+                            let again = Command::FetchHistory { channel_id, before: None, after: None, limit: 50 };
+                            tokio::spawn(handle_command(
+                                Arc::clone(&rest), cache.clone(), store.clone(), again, events.clone(),
+                            ));
                         }
                         if let Some(command) = answered(&name, &body, &mut ran)
                             && name == "INTERACTION_FAILURE"
@@ -2181,6 +2193,9 @@ async fn handle_command(
                     {
                         let writer = cache.writer();
                         let mut guard = writer.write().expect("cache lock poisoned");
+                        if before.is_none() && after.is_none() {
+                            guard.join_page(channel_id, &messages, more);
+                        }
                         for message in &messages {
                             let body = serde_json::to_value(message).unwrap_or(Value::Null);
                             let _ = guard.keep_message(&body);
@@ -2588,6 +2603,31 @@ mod tests {
         };
         assert_eq!(sent["d"]["guild_id"], "10");
         assert!(sent["d"]["channel_id"].is_null());
+    }
+
+    #[tokio::test]
+    async fn a_session_that_starts_over_reads_the_open_channel_again() {
+        let (base, mut asked) = answering(&[("GET /channels/7/messages", "[]")]).await;
+        let mut bench = bench(&base);
+        let ready = || GatewaySignal::Dispatch {
+            name: "READY".to_owned(),
+            body: json!({ "user": { "id": "1", "username": "me" }, "guilds": [] }),
+            sequence: 1,
+        };
+        bench.signals.send(ready()).await.unwrap();
+        assert!(matches!(bench.events.recv().await, Some(ClientEvent::Ready { .. })));
+        let open = Command::FetchHistory { channel_id: ChannelId(7), before: None, after: None, limit: 50 };
+        bench.commands.send(open).await.unwrap();
+        let mut page = async || loop {
+            let wait = std::time::Duration::from_secs(2);
+            let said = tokio::time::timeout(wait, asked.recv()).await.expect("the page was not asked for").unwrap();
+            if said.starts_with("GET /channels/7/messages") {
+                break;
+            }
+        };
+        page().await;
+        bench.signals.send(ready()).await.unwrap();
+        page().await;
     }
 
     #[tokio::test]

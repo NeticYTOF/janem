@@ -1150,6 +1150,17 @@ async fn run_loop(
                                 share_ticket.session_id = ticket.session_id.clone();
                             }
                         }
+                        // discord is done with a share that nobody here stopped
+                        if name == "STREAM_DELETE"
+                            && share_wanted
+                            && let Some(me) = &me
+                            && body["stream_key"].as_str().is_some_and(|key| key.ends_with(&format!(":{me}")))
+                        {
+                            stop_share(&mut share_wanted, &mut share_ticket, &mut share_task);
+                            let _ = outbound.send(crate::voice::voice_state_video(&ticket.guild_id, &ticket.channel_id, false));
+                            let reason = crate::voice::stream::why_over(&body).to_owned();
+                            let _ = events.send(ClientEvent::ShareEnded { reason }).await;
+                        }
                         #[cfg(feature = "video")]
                         if share_wanted && share_task.is_none() && share_ticket.complete() {
                             let share = share_ticket.clone();
@@ -2981,6 +2992,35 @@ mod tests {
         assert!(matches!(heard(json!({ "should_notify": false })), Some(ClientEvent::Moved)));
         // one this account sent is not news to it
         assert!(matches!(heard(json!({ "type": 4 })), Some(ClientEvent::Moved)));
+    }
+
+    #[cfg(feature = "video")]
+    #[tokio::test]
+    async fn a_share_that_discord_ends_is_over_here_too() {
+        let mut bench = bench("http://127.0.0.1:9");
+        let hear = |name: &str, body: Value| GatewaySignal::Dispatch { name: name.to_owned(), body, sequence: 1 };
+        bench.signals.send(hear("READY", json!({ "user": { "id": "1", "username": "me" }, "guilds": [] }))).await.unwrap();
+        let sat = json!({ "guild_id": "10", "channel_id": "11", "user_id": "1", "session_id": "s" });
+        bench.signals.send(hear("VOICE_STATE_UPDATE", sat)).await.unwrap();
+        while !matches!(bench.events.recv().await, Some(ClientEvent::Moved)) {}
+        bench.commands.send(Command::ShareScreen { on: true }).await.unwrap();
+        while bench.outbound.recv().await.unwrap()["op"] != 18 {}
+        // somebody else's share ending is theirs
+        for who in ["2", "1"] {
+            let body = json!({ "stream_key": format!("guild:10:11:{who}"), "reason": "stream_full" });
+            bench.signals.send(hear("STREAM_DELETE", body)).await.unwrap();
+        }
+        let reason = loop {
+            if let Some(ClientEvent::ShareEnded { reason }) = bench.events.recv().await {
+                break reason;
+            }
+        };
+        assert!(reason.contains("all the people"), "{reason}");
+        let said = bench.outbound.recv().await.unwrap();
+        assert_eq!((said["op"].as_u64(), said["d"]["self_video"].as_bool()), (Some(4), Some(false)));
+        // and another can be started
+        bench.commands.send(Command::ShareScreen { on: true }).await.unwrap();
+        while bench.outbound.recv().await.unwrap()["op"] != 18 {}
     }
 
     #[tokio::test]

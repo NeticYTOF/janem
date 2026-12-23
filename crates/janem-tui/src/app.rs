@@ -2899,13 +2899,18 @@ impl App {
     /// a call that ended, whether it never started or it dropped, with the reason on
     /// the notice line where it survives the call it was about
     pub fn voice_closed(&mut self, reason: &str) {
-        self.voice = None;
-        self.sharing = false;
-        self.camera = false;
-        self.voice_members.clear();
-        self.voice_index = 0;
+        self.out_of_call();
         self.voice_state = format!("voice: {reason}");
         self.notice = Some(format!("voice: {reason}"));
+    }
+
+    /// a call that is over, and everything that was only there with it
+    pub fn out_of_call(&mut self) {
+        self.voice = None;
+        (self.sharing, self.camera) = (false, false);
+        self.voice_members.clear();
+        self.voice_index = 0;
+        (self.preview, self.preview_big) = (None, false);
     }
 
     /// let things move, or have them simply be where they are, and remember which

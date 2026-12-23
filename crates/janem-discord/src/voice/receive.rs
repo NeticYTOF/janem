@@ -249,8 +249,9 @@ pub async fn run(
                         .send(crate::client::ClientEvent::Share {
                             user_id,
                             columns: 34,
-                            rows: 12,
-                            blocks: picture.blocks(34, 12),
+                            rows: picture.cells(34, 12),
+                            // finer than the corner it is in, for when it is made big
+                            blocks: picture.blocks(136, 72),
                         })
                         .await;
                 }

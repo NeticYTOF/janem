@@ -163,6 +163,12 @@ impl Picture {
         (self.rgb[at], self.rgb[at + 1], self.rgb[at + 2])
     }
 
+    /// how many rows of cells the picture takes at a width, a cell being twice as tall as it
+    /// is wide
+    pub fn cells(&self, columns: usize, most: usize) -> usize {
+        (columns * self.height / self.width.max(1) / 2).clamp(3, most)
+    }
+
     /// how bright each block of the picture is, on a scale of zero to a hundred, which
     /// is what a terminal cell can show
     pub fn blocks(&self, columns: usize, rows: usize) -> Vec<Vec<u8>> {
@@ -186,7 +192,7 @@ impl Picture {
                         count += 1;
                     }
                 }
-                *cell = if count == 0 { 0 } else { (total / count).min(100) as u8 };
+                *cell = if count == 0 { 0 } else { (total * 100 / 255 / count) as u8 };
             }
         }
         out
@@ -272,6 +278,18 @@ mod tests {
             blocks[5][19] > blocks[5][0],
             "the right of the picture is brighter than the left"
         );
+    }
+
+    #[cfg(feature = "video")]
+    #[test]
+    fn grey_is_grey_and_a_wide_picture_is_wide() {
+        let flat = |light: u8, width: usize, height: usize| Picture { width, height, rgb: vec![light; width * height * 3] };
+        for (light, seen) in [(0, 0), (128, 50), (200, 78), (255, 100)] {
+            let said = flat(light, 32, 16).blocks(4, 2);
+            assert_eq!(said, vec![vec![seen; 4]; 2], "{light} of 255");
+        }
+        assert_eq!(flat(0, 640, 360).cells(34, 12), 9);
+        assert_eq!(flat(0, 360, 640).cells(34, 12), 12, "a phone held up does not run off the screen");
     }
 
     #[cfg(feature = "video")]

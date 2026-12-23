@@ -327,6 +327,10 @@ impl Live {
                 self.dirty = true;
             }
             janem_discord::ClientEvent::VoiceMembers { channel_id, members } => {
+                // a camera that was put away leaves its last picture behind otherwise
+                if !members.iter().any(|member| member.self_video && member.user_id != app.snapshot.me_id) {
+                    (app.preview, app.preview_big) = (None, false);
+                }
                 // somebody else can move this account, and the call is where it is now
                 if app.voice.is_some() && !members.is_empty() {
                     app.voice = Some(channel_id.to_string());
@@ -406,9 +410,7 @@ impl Live {
                     // taken out of the call by somebody else. one that is only now being
                     // joined is not the one that ended
                     if state == janem_discord::VoiceState::Idle && app.voice_state != "joining voice" {
-                        app.voice = None;
-                        app.sharing = false;
-                        app.voice_members.clear();
+                        app.out_of_call();
                     }
                     app.voice_state = match &state {
                         janem_discord::VoiceState::Idle => "voice: not in a call".to_owned(),
@@ -2941,8 +2943,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
             // v joins the voice channel under the cursor, and leaves when there is
             // already a call going: one key, two directions, whichever makes sense
             if app.voice.is_some() {
-                app.voice = None;
-                app.sharing = false;
+                app.out_of_call();
                 app.voice_state = "left voice".to_owned();
                 return Action::JoinVoice { channel: None };
             }
@@ -12299,6 +12300,32 @@ mod tests {
         assert_eq!(app.notice.as_deref(), Some("the share fills the screen, S puts it back"));
         handle_key(&mut app, key(KeyCode::Char('S')));
         assert!(!app.preview_big, "and shrinks again");
+        // it goes when the call does, or it is the last picture for ever
+        app.voice = Some("c6".to_owned());
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('v'))), Action::JoinVoice { channel: None });
+        assert!(app.preview.is_none());
+    }
+
+    #[test]
+    fn the_picture_of_a_camera_goes_when_it_is_put_away() {
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (sender, events) = tokio::sync::mpsc::channel(8);
+        let mut live = Live::new(cache, events);
+        let mut app = main_app();
+        app.voice = Some("6".to_owned());
+        let said = |on: bool| {
+            let state = serde_json::json!({ "channel_id": "6", "user_id": "8", "self_video": on });
+            let members = vec![janem_discord::voice::member_from_state(&state).unwrap()];
+            sender.try_send(janem_discord::ClientEvent::VoiceMembers { channel_id: "6".to_owned(), members }).unwrap();
+        };
+        said(true);
+        let blocks = vec![vec![50u8; 34]; 12];
+        sender.try_send(janem_discord::ClientEvent::Share { user_id: Some("8".to_owned()), columns: 34, rows: 12, blocks }).unwrap();
+        live.pump(&mut app);
+        assert!(app.preview.is_some());
+        said(false);
+        live.pump(&mut app);
+        assert!(app.preview.is_none());
     }
 
 

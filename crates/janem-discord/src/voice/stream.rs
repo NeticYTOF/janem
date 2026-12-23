@@ -70,6 +70,17 @@ pub fn from_server_update(body: &Value) -> Option<(String, String, String)> {
     Some((key, endpoint, token))
 }
 
+/// why discord ended a share, or would not start one
+pub fn why_over(body: &Value) -> &'static str {
+    match body.get("reason").and_then(Value::as_str) {
+        _ if body.get("unavailable").and_then(Value::as_bool) == Some(true) => "share: discord lost the server it was on",
+        Some("stream_full") => "share: it has all the people watching that it can have",
+        Some("unauthorized") => "share: discord does not allow it in this channel",
+        Some("safety_guild_rate_limited") => "share: discord has stopped shares in this server for now",
+        _ => "share: it was ended",
+    }
+}
+
 /// identify on the share socket. `server_id` is the media server from the create
 /// answer, not the guild, and the stream list is what makes the server expect a picture.
 pub fn identify(ticket: &StreamTicket, user_id: &str) -> Value {

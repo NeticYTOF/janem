@@ -166,7 +166,7 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     // when something in the list does not fit its row, the row the cursor is on is said
     // whole under the list. the room for it is there for every row or for none, so the box
     // does not change size as the cursor walks
-    let said = if cut { 3 } else { 0 };
+    let said = if cut > 0 { cut as u16 + 1 } else { 0 };
     let most = app.regions.get().messages.height.saturating_sub(1).min((area.height * 4 / 5).max(22));
     // a drawer that is typed in keeps the height of the whole list while it is filtered:
     // the rows change under the eye and the box they are in does not
@@ -233,7 +233,7 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
             })
             .collect();
     }
-    if cut {
+    if cut > 0 {
         let lines = wrap(&whole, room);
         for (at, line) in lines.iter().take(2).enumerate() {
             // two rows is what there is, so a third line's worth ends in dots
@@ -455,9 +455,10 @@ struct Listed {
     owners: Vec<Option<usize>>,
     /// the row the cursor is on, once headings are counted
     selected: usize,
-    /// whether anything in the whole list was too long for its row
-    cut: bool,
-    /// everything the row under the cursor has to say
+    /// how many lines the longest row that was cut needs to be said whole, two at most
+    /// and none when every row fits
+    cut: usize,
+    /// everything the row under the cursor has to say, when its row had no room for it
     whole: String,
 }
 
@@ -484,7 +485,7 @@ fn rows(
     let mut out: Vec<Row> = Vec::new();
     let mut owners = Vec::new();
     let mut selected = 0;
-    let mut cut = false;
+    let mut cut = 0;
     let mut whole_words = String::new();
     let mut group = String::new();
     for (index, item) in items.iter().enumerate() {
@@ -511,7 +512,6 @@ fn rows(
         }
         if here {
             selected = out.len();
-            whole_words = if described && !place { description.clone() } else { item.label.clone() };
         }
 
         let mut right: Vec<Span<'static>> = Vec::new();
@@ -557,16 +557,30 @@ fn rows(
         let whole = kind == OverlayKind::Profile && index == 0;
         let label_room = if whole { room / 2 } else { column.min(room.saturating_sub(gap)) };
         let mut left = label(app, overlay, item, index, here, label_room);
+        // a row that fits has said everything already, so nothing under the list repeats it
+        let short = !place && !whole && cell_width(&item.label) + swatch > label_room;
+        let mut long = false;
         if described && !place && !description.is_empty() {
             let used = paint::width_of(&left);
             left.push(Span::raw(" ".repeat((column + 2).saturating_sub(used).max(2))));
             let used = paint::width_of(&left);
             let token = if kind == OverlayKind::Keymap { Token::Text } else { Token::Muted };
-            cut |= cell_width(&description) > room.saturating_sub(used + gap);
+            long = cell_width(&description) > room.saturating_sub(used + gap);
             left.push(Span::styled(
                 fit(&description, room.saturating_sub(used + gap)),
                 theme.style(token),
             ));
+        }
+        if short || long {
+            let words = match (short, long) {
+                (true, true) => format!("{}  {description}", item.label),
+                (true, false) => item.label.clone(),
+                _ => description.clone(),
+            };
+            cut = cut.max(wrap(&words, room).len().min(2));
+            if here {
+                whole_words = words;
+            }
         }
         owners.resize(out.len(), None);
         owners.push(Some(index));

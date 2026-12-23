@@ -1073,6 +1073,10 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
         } else {
             app.keymap.lookup(&key)
         };
+        // what was copied goes on the line in the popup, never in the box under it
+        if kind.typed() && app.keymap.lookup_in_composer(&key) == Some(Binding::PasteClipboard) {
+            return paste_clipboard(app);
+        }
         let page = (app.popup_rows.borrow().len() / 2).max(1) as isize;
         let step = match (wanted, key.code) {
             (Some(Binding::MoveUp), _) | (_, KeyCode::Up) => Some(-1),
@@ -1643,9 +1647,9 @@ fn paste(app: &mut App, text: &str) -> Action {
         return Action::None;
     }
     if let Some(overlay) = &mut app.overlay {
-        // a filter is one line, and the first line is the one that was meant
+        // a filter is one line, and the first line with words on it is the one that was meant
         if overlay.kind.filters() {
-            overlay.query.push_str(text.lines().next().unwrap_or_default());
+            overlay.query.push_str(text.trim_start().lines().next().unwrap_or_default());
             overlay.selected = 0;
             return search_action(app);
         }
@@ -9002,13 +9006,24 @@ mod tests {
     }
 
     #[test]
+    fn the_paste_key_over_a_popup_leaves_the_box_under_it_alone() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Palette);
+        // whatever this machine has copied, or nothing at all, it is not the box's
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('v'), KeyModifiers::CONTROL));
+        assert!(app.composer.is_empty() && !app.editing);
+        let overlay = app.overlay.as_ref().unwrap();
+        assert!(!overlay.query.is_empty() || app.notice.is_some());
+    }
+
+    #[test]
     fn a_paste_goes_where_the_typing_is_and_never_sends_itself() {
         let mut app = main_app();
         assert_eq!(paste(&mut app, "one\r\ntwo"), Action::None);
         assert!(app.editing);
         assert_eq!(app.composer, "one\ntwo");
         app.open_overlay(OverlayKind::Palette);
-        paste(&mut app, "quit\nnow");
+        paste(&mut app, "\nquit\nnow");
         assert_eq!(app.overlay.as_ref().unwrap().query, "quit");
     }
 

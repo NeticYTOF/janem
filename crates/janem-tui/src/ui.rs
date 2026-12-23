@@ -498,6 +498,10 @@ mod tests {
         app.overlay.as_mut().unwrap().selected = at.expect("the motion row");
         let frame = crate::dump_frame(&app, 80, 24);
         assert!(frame.contains("on - lists glide and popups open"), "{frame}");
+        // and a row that fits is not said twice
+        app.overlay.as_mut().unwrap().selected = 0;
+        let frame = crate::dump_frame(&app, 80, 24);
+        assert_eq!(frame.matches("0.1.0").count(), 1, "{frame}");
     }
 
     #[test]

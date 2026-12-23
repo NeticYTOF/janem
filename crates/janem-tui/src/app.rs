@@ -4723,7 +4723,7 @@ pub(crate) const PALETTE: &[(&str, crate::keymap::Binding, &str)] = {
         ("search this channel", Binding::Search, "search"),
         ("send a message", Binding::Compose, "compose"),
         ("write it in your editor", Binding::OpenInEditor, "compose"),
-        ("paste the clipboard into the box", Binding::PasteClipboard, "compose"),
+        ("paste what you copied", Binding::PasteClipboard, "compose"),
         ("reply to a message", Binding::MessageReply, "message"),
         ("edit your message", Binding::MessageEdit, "message"),
         ("delete your message", Binding::MessageDelete, "message"),
@@ -4914,11 +4914,11 @@ PALETTE
                 ));
             }
             rows.push(item("ctrl+c", None, Some("quit, always")));
-            rows.push(item("/attach", None, Some("send a file: the path, or nothing for a file list")));
+            rows.push(item("/attach", None, Some("send a file, or pick one from a list")));
             rows.push(item(
                 "keymap.toml",
                 None,
-                Some("every key above can be changed there, or in settings"),
+                Some("every key above can be changed there"),
             ));
             rows
         }

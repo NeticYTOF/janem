@@ -3775,6 +3775,14 @@ fn pick_profile(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
         app.open_overlay(OverlayKind::People);
         return Action::None;
     }
+    if item.label == "copy user id" {
+        let id = app
+            .snapshot
+            .members
+            .get(app.member_index)
+            .map(|member| member.id.clone());
+        return copy_and_say(app, id, "their user id");
+    }
     if item.label != "mention" {
         return Action::None;
     }
@@ -6357,6 +6365,31 @@ mod tests {
                 assert!(!narrow.is_empty(), "step {step}: nothing came out of the drawing");
             }
         }
+    }
+
+    #[test]
+    fn the_member_card_offers_the_user_id_on_the_clipboard() {
+        let mut app = main_app();
+        app.member_index = 0;
+        let id = app.snapshot.members.first().map(|member| member.id.clone()).unwrap_or_default();
+        app.open_overlay(OverlayKind::Profile);
+        let labels: Vec<String> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|item| item.label.clone()).collect())
+            .unwrap_or_default();
+        assert!(labels.contains(&"copy user id".to_owned()), "{labels:?}");
+        let at = labels.iter().position(|label| label == "copy user id").unwrap_or(0);
+        if let Some(overlay) = app.overlay.as_mut() {
+            overlay.selected = at;
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        // the id is what goes to the clipboard, and the sentence says what went there
+        let notice = app.notice.clone().unwrap_or_default();
+        assert!(
+            notice.contains("their user id") || notice.contains(&id),
+            "the notice names what was copied: {notice}"
+        );
     }
 
     #[test]

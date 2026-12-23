@@ -79,6 +79,9 @@ that is his call, but the file says so instead of implying it away.
 | code blocks with syntax highlighting | done for the languages listed below (blocks keep their spacing and get a bar, and the words are coloured by what the fence says the block is: comments faint, strings green, numbers blue, keywords accent, in rust, js, ts, python, sh, json, toml, go, c/c++/java/cs, sql and lua. a language it does not know is left plain, because a wrong guess reads worse than no colour) (account route) |
 | link detection and opening | done (links are found, drawn underlined, and o opens the first one) (account route) |
 | translation | not started (account route) |
+| live reactions, bulk deletes, role, emoji and read mark changes | built, unit tested, not yet seen live (account route) |
+| mark read, mute, leave a server, close a dm or leave a group, thread follow, close, lock, pin and delete (`.` or right click) | built, the menu is tested, the calls have not been run against discord (account route) |
+| `<t:>` times, /shrug /tableflip /unflip /me /spoiler, long message as a file, confirm before quit | done (account route) |
 | bot and slash commands in the composer | done for text commands (the channel's command list is suggested as you type and `/name args` runs it; see the slash commands row for what is still missing) (account route) |
 | typing indicators | done (TYPING_START from the gateway lands in the cache with the moment it arrived and the line under the composer names who is typing; the mock shows the same line. the line goes on its own ten seconds later, because discord sends nothing when somebody stops, and a line that waited for an event would stay on screen for the rest of the session) (account route) |
 

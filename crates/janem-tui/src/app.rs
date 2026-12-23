@@ -3123,7 +3123,14 @@ impl App {
             OverlayKind::Actions => Overlay::of(kind, action_items(self)),
             OverlayKind::RowActions => Overlay::of(
                 kind,
-                self.chores.iter().map(|(words, _)| OverlayItem { label: words.clone(), key: None, description: None }).collect(),
+                self.chores
+                    .iter()
+                    .map(|(words, _)| OverlayItem {
+                        label: words.clone(),
+                        key: (words == "no").then(|| "n".to_owned()).or_else(|| words.starts_with("yes").then(|| "y".to_owned())),
+                        description: None,
+                    })
+                    .collect(),
             ),
             OverlayKind::Files => {
                 // the box names the folder it is showing, because a list of names with no

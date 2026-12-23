@@ -361,7 +361,7 @@ fn message_row(message: &Message, me: Option<UserId>) -> MessageRow {
             .referenced_message
             .as_ref()
             .map(|answered| (answered.id.to_string(), answered.author.display_name().to_owned())),
-        body: message.content.clone(),
+        body: with_times(&message.content),
         edited: message.is_edited(),
         mentions_me: me.is_some_and(|id| message.mentions_user(id)),
         pending: false,
@@ -640,6 +640,58 @@ mod size_tests {
     }
 }
 
+/// `<t:1700000000:R>` is how discord writes a moment so each reader sees their own clock
+fn with_times(content: &str) -> String {
+    use chrono::{Local, TimeZone};
+    let mut out = String::new();
+    let mut rest = content;
+    while let Some(at) = rest.find("<t:") {
+        let (before, from) = rest.split_at(at);
+        out.push_str(before);
+        let said = from.find('>').and_then(|end| {
+            let mut parts = from[3..end].split(':');
+            let when = Local.timestamp_opt(parts.next()?.parse().ok()?, 0).single()?;
+            let format = match parts.next() {
+                Some("t") => "%-I:%M %p",
+                Some("T") => "%-I:%M:%S %p",
+                Some("d") => "%-d/%-m/%Y",
+                Some("D") => "%-d %B %Y",
+                Some("F") => "%A %-d %B %Y %-I:%M %p",
+                Some("R") => return Some((ago(when.timestamp() - Local::now().timestamp()), end)),
+                _ => "%-d %B %Y %-I:%M %p",
+            };
+            Some((when.format(format).to_string(), end))
+        });
+        match said {
+            Some((words, end)) => {
+                out.push_str(&words);
+                rest = &from[end + 1..];
+            }
+            None => {
+                out.push_str("<t:");
+                rest = &from[3..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// how far off a moment is, `seconds` from now
+fn ago(seconds: i64) -> String {
+    let far = seconds.unsigned_abs();
+    let (count, unit) = match far {
+        0..60 => (far, "second"),
+        60..3600 => (far / 60, "minute"),
+        3600..86_400 => (far / 3600, "hour"),
+        86_400..2_592_000 => (far / 86_400, "day"),
+        2_592_000..31_536_000 => (far / 2_592_000, "month"),
+        _ => (far / 31_536_000, "year"),
+    };
+    let unit = if count == 1 { unit.to_owned() } else { format!("{unit}s") };
+    if seconds > 0 { format!("in {count} {unit}") } else { format!("{count} {unit} ago") }
+}
+
 pub fn clock(timestamp: &str) -> String {
     use chrono::{DateTime, Local};
     match DateTime::parse_from_rfc3339(timestamp) {
@@ -656,6 +708,15 @@ mod extras_tests {
 
     fn parse(raw: serde_json::Value) -> Message {
         serde_json::from_value(raw).expect("a message")
+    }
+
+    #[test]
+    fn a_moment_reads_as_a_time_and_a_broken_one_is_left_alone() {
+        assert!(with_times("at <t:1700000000:D>.").starts_with("at 1"), "{}", with_times("at <t:1700000000:D>."));
+        assert!(with_times("<t:1700000000:R>").ends_with(" ago"));
+        assert_eq!(with_times("<t:soon> and <t:"), "<t:soon> and <t:");
+        assert_eq!(ago(120), "in 2 minutes");
+        assert_eq!(ago(-3600), "1 hour ago");
     }
 
     #[test]

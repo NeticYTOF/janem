@@ -1352,7 +1352,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
             return search_action(app);
         }
         // a menu shows a key beside its rows, and the key runs the row
-        if matches!(kind, OverlayKind::Actions | OverlayKind::Confirm) {
+        if matches!(kind, OverlayKind::Actions | OverlayKind::Confirm | OverlayKind::RowActions) {
             let row = app.overlay.as_ref().and_then(|overlay| {
                 overlay.items.iter().position(|item| {
                     item.key
@@ -1498,7 +1498,11 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 }
                 // a slash command is not a message: it goes to discord as an
                 // interaction, with the words after the name as its arguments
-                if let Some((name, args)) = split_command(&text) {
+                let (text, plain) = match said_instead(text.trim()) {
+                    Some(words) => (words, true),
+                    None => (text, false),
+                };
+                if !plain && let Some((name, args)) = split_command(&text) {
                     return Action::RunCommand { name, args };
                 }
                 // a file goes up with the same enter, because remembering a second
@@ -1528,6 +1532,13 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                     app.composer = text;
                     app.composer_at = None;
                     app.editing = true;
+                    // or it can go as a file, which has no limit to speak of
+                    let file = std::env::temp_dir().join("janem-message.txt");
+                    if app.edit_target.is_none() && std::fs::write(&file, &app.composer).is_ok() {
+                        let paths = vec![file.to_string_lossy().into_owned()];
+                        app.editing = false;
+                        ask_first(app, "send it as a file", Action::SendAttachment { paths, content: String::new() });
+                    }
                     return Action::None;
                 }
                 // a channel with a slow mode refuses a message sent too soon after the
@@ -2039,7 +2050,11 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
             }
             Action::None
         }
-        Binding::Quit => Action::Quit,
+        // a stray q should not close the client: ctrl+c still does it at once
+        Binding::Quit => {
+            ask_first(app, "quit janem", Action::Quit);
+            Action::None
+        }
         Binding::Compose => {
             app.editing = true;
             Action::None
@@ -4688,6 +4703,29 @@ fn chores(app: &App) -> Vec<(String, Action)> {
     out
 }
 
+/// say what is about to happen and do it only on a yes
+fn ask_first(app: &mut App, what: &str, action: Action) {
+    app.chores = vec![("no".to_owned(), Action::None), (format!("yes, {what}"), Action::None)];
+    app.open_overlay(OverlayKind::RowActions);
+    app.chore_asked = Some(action);
+}
+
+/// what is typed with a slash and never leaves as a command: discord's own clients turn these
+/// into ordinary words before sending
+fn said_instead(text: &str) -> Option<String> {
+    let (name, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+    let rest = rest.trim();
+    let after = |face: &str| if rest.is_empty() { face.to_owned() } else { format!("{rest} {face}") };
+    Some(match name.trim_end() {
+        "/shrug" => after("\u{af}\\_(\u{30c4})\\_/\u{af}"),
+        "/tableflip" => after("(\u{256f}\u{b0}\u{25a1}\u{b0})\u{256f}\u{fe35} \u{253b}\u{2501}\u{253b}"),
+        "/unflip" => after("\u{252c}\u{2500}\u{252c} \u{30ce}( \u{309c}-\u{309c}\u{30ce})"),
+        "/me" if !rest.is_empty() => format!("*{rest}*"),
+        "/spoiler" if !rest.is_empty() => format!("||{rest}||"),
+        _ => return None,
+    })
+}
+
 /// enter on a row of that list. what cannot be taken back asks once more first
 fn pick_chore(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
     use janem_discord::Chore;
@@ -4696,15 +4734,21 @@ fn pick_chore(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
         return Action::None;
     };
     if let Some(action) = asked {
-        return if label.starts_with("yes") { action } else { Action::None };
+        if !label.starts_with("yes") {
+            return Action::None;
+        }
+        // the words are in the file now
+        if matches!(action, Action::SendAttachment { .. }) {
+            app.composer.clear();
+            app.composer_at = None;
+        }
+        return action;
     }
     let Some(action) = app.chores.iter().find(|(words, _)| *words == label).map(|(_, action)| action.clone()) else {
         return Action::None;
     };
     if matches!(action, Action::Chore(Chore::LeaveGuild(_) | Chore::Close(_) | Chore::DeleteThread(_))) {
-        app.chores = vec![("no, keep it".to_owned(), Action::None), (format!("yes, {label}"), Action::None)];
-        app.open_overlay(OverlayKind::RowActions);
-        app.chore_asked = Some(action);
+        ask_first(app, &label, action);
         return Action::None;
     }
     app.notice = Some(format!("{label}: asked"));
@@ -6609,7 +6653,8 @@ mod tests {
     #[test]
     fn q_quits_from_the_client_but_types_in_the_composer() {
         let mut app = main_app();
-        assert_eq!(handle_key(&mut app, key(KeyCode::Char('q'))), Action::Quit);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('q'))), Action::None);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('y'))), Action::Quit);
         handle_key(&mut app, key(KeyCode::Char('i')));
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('q'))), Action::None);
         assert_eq!(app.composer, "q");
@@ -6628,7 +6673,8 @@ mod tests {
     fn a_remapped_key_does_what_the_file_says() {
         let mut app = main_app();
         // q quits until the file says something else
-        assert_eq!(handle_key(&mut app, key(KeyCode::Char('q'))), Action::Quit);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('q'))), Action::None);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('y'))), Action::Quit);
 
         let (keymap, warnings) = crate::keymap::Keymap::from_toml("quit = [\"ctrl+q\"]\n");
         assert!(warnings.is_empty(), "{warnings:?}");
@@ -6636,7 +6682,8 @@ mod tests {
 
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('q'))), Action::None);
         let ctrl_q = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL);
-        assert_eq!(handle_key(&mut app, ctrl_q), Action::Quit);
+        assert_eq!(handle_key(&mut app, ctrl_q), Action::None);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('y'))), Action::Quit);
     }
 
     #[test]
@@ -7309,7 +7356,7 @@ mod tests {
         ));
         let _ = handle_key(&mut app, key(KeyCode::Char('.')));
         assert_eq!(pick(&mut app, "leave the server"), Action::None);
-        assert_eq!(pick(&mut app, "no, keep it"), Action::None);
+        assert_eq!(pick(&mut app, "no"), Action::None);
         assert!(app.overlay.is_none());
         let _ = handle_key(&mut app, key(KeyCode::Char('.')));
         assert_eq!(pick(&mut app, "leave the server"), Action::None);
@@ -9601,7 +9648,8 @@ mod tests {
         assert_eq!(overlay.kind, OverlayKind::Leader);
         assert!(!overlay.items.is_empty(), "it lists the letters it answers to");
         // q is a leader chord for quit, and it runs quit rather than typing a q
-        assert_eq!(handle_key(&mut app, key(KeyCode::Char('q'))), Action::Quit);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('q'))), Action::None);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('y'))), Action::Quit);
         assert!(!app.leader);
         assert!(app.overlay.is_none(), "the window closes behind the key");
     }
@@ -11184,6 +11232,9 @@ mod tests {
         // the words stay in the box, so nothing typed is lost to a refusal
         assert_eq!(app.composer.chars().count(), crate::app::MESSAGE_LIMIT + 1);
 
+        // a file is offered, and saying no leaves the words where they are
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('n'))), Action::None);
+        app.editing = true;
         // one character under it sends as usual
         app.composer = "a".repeat(crate::app::MESSAGE_LIMIT);
         match handle_key(&mut app, key(KeyCode::Enter)) {

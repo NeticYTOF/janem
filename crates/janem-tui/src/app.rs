@@ -3987,6 +3987,23 @@ impl App {
         }
     }
 
+    /// the posts of the open forum that carry the tag it is narrowed to, or all of them
+    pub fn sift_posts(&mut self) {
+        let wanted = self.post_filter.as_ref();
+        let name = wanted.and_then(|id| self.forum_tag_list.iter().find(|(tag, _)| tag == id)).map(|(_, name)| name);
+        let fits = |post: &&PostRow| name.is_none_or(|name| post.tags.contains(name));
+        self.snapshot.posts = self.all_posts.iter().filter(fits).cloned().collect();
+    }
+
+    /// back from a forum's posts to the channels
+    pub fn leave_forum(&mut self) {
+        if self.forum.take().is_some() {
+            self.snapshot.posts.clear();
+            self.all_posts.clear();
+            self.post_index = 0;
+        }
+    }
+
     /// the channel the composer is talking to
     ///
     /// a thread is what is on screen when one is open, so a message typed there answers
@@ -3996,6 +4013,10 @@ impl App {
     pub fn composer_channel(&self) -> Option<String> {
         if let Some((id, _)) = &self.thread_open {
             return Some(id.clone());
+        }
+        // what is said in a forum is said in the post that is open
+        if self.forum.is_some() {
+            return self.reading_channel();
         }
         match self.selected_channel() {
             // nothing can be said to a category

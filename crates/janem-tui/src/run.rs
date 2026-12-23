@@ -54,6 +54,9 @@ pub struct Live {
     channel: Option<janem_discord::ChannelId>,
     /// a thread was made or archived since the list of active threads was last asked for
     threads_dirty: bool,
+    /// the posts of the open forum that the cache knew of last time, so one that is deleted
+    /// can be told from an old one it never knew
+    posts_known: std::collections::HashSet<String>,
     /// when that list was last asked for, so a burst of thread events is one request
     threads_asked_at: Option<std::time::Instant>,
     /// somebody else pinned or unpinned a message in the channel being read
@@ -92,6 +95,7 @@ impl Live {
             threads: Vec::new(),
             channel: None,
             threads_dirty: false,
+            posts_known: std::collections::HashSet::new(),
             threads_asked_at: None,
             pins_dirty: false,
             pins_asked_at: None,
@@ -374,6 +378,12 @@ impl Live {
                     tags,
                     by_activity: _,
                 } => {
+                    // somebody who has gone on since is not taken back to it
+                    let here = app.selected_channel().is_some_and(|row| row.id == channel_id.to_string());
+                    if !here || app.thread_open.is_some() {
+                        continue;
+                    }
+                    self.posts_known.clear();
                     let name = app
                         .snapshot
                         .channels
@@ -595,6 +605,12 @@ impl Live {
             }
         }
 
+        // the list of posts belongs to the forum the cursor is on, in the server it is in
+        let away = self.built.is_some_and(|(guild, _)| guild != selected(app).0);
+        let on = app.selected_channel().map(|row| row.id.as_str());
+        if app.forum.as_ref().is_some_and(|(forum, _)| away || on != Some(forum.as_str())) {
+            app.leave_forum();
+        }
         // a server or a channel that was just moved to is shown now, out of what is held of
         // it already, rather than when discord next says something
         self.dirty |= self.built.is_some_and(|built| built != selected(app));
@@ -684,9 +700,16 @@ impl Live {
         // a server joined or left moves the others along, and the cursor stays on its own
         let on = app.selected_guild().map(|row| row.id.clone());
         let reading = app.selected_channel().map(|row| row.id.clone());
-        app.snapshot = next;
+        // these were asked for and are not in the cache, so they are carried over
+        let was = std::mem::replace(&mut app.snapshot, next);
+        app.snapshot.posts = was.posts;
+        app.snapshot.commands = was.commands;
+        app.snapshot.stickers = was.stickers;
+        self.freshen_posts(app);
         app.granted = self.cache.read(|cache| {
-            let known = channel.and_then(|id| cache.channel(id));
+            // an old post is not known, and what goes in it is up to its forum
+            let forum = app.forum.as_ref().and_then(|(id, _)| id.parse().ok()).map(janem_discord::ChannelId);
+            let known = channel.into_iter().chain(forum).find_map(|id| cache.channel(id));
             guild.and_then(|guild| cache.granted(guild, known))
         });
         if let Some(at) = on.and_then(|id| app.snapshot.guilds.iter().position(|row| row.id == id)) {
@@ -771,6 +794,54 @@ impl Live {
     }
 }
 
+impl Live {
+    /// posts that were written, renamed or deleted since the forum was opened
+    fn freshen_posts(&mut self, app: &mut App) {
+        let Some(forum) = app.forum.as_ref().and_then(|(id, _)| id.parse().ok()).map(janem_discord::ChannelId) else {
+            return;
+        };
+        let on = app.snapshot.posts.get(app.post_index).map(|post| post.id.clone());
+        let tags = &app.forum_tag_list;
+        let posts = &mut app.all_posts;
+        self.cache.read(|cache| {
+            let known = |id: &str| id.parse().ok().and_then(|id| cache.channel(janem_discord::ChannelId(id)));
+            let before = &self.posts_known;
+            posts.retain(|post| !before.contains(&post.id) || known(&post.id).is_some());
+            let row = |post: &janem_discord::Channel| crate::app::PostRow {
+                id: post.id.to_string(),
+                title: post.display_name(),
+                tags: post
+                    .applied_tags
+                    .iter()
+                    .filter_map(|id| tags.iter().find(|(tag, _)| tag == id).map(|(_, name)| name.clone()))
+                    .collect(),
+            };
+            for post in posts.iter_mut() {
+                if let Some(now) = known(&post.id) {
+                    *post = row(now);
+                }
+            }
+            // a new one goes under the ones that are pinned
+            let pinned = posts.iter().take_while(|post| known(&post.id).is_some_and(|post| post.flags & 2 != 0));
+            let top = pinned.count();
+            let going = forum_guild(cache, forum).map(|guild| cache.threads(guild)).unwrap_or_default();
+            let new = going.iter().filter(|post| post.parent_id == Some(forum)).map(row);
+            let new: Vec<_> = new.filter(|new| posts.iter().all(|post| post.id != new.id)).collect();
+            posts.splice(top..top, new);
+            self.posts_known =
+                posts.iter().filter(|post| known(&post.id).is_some()).map(|post| post.id.clone()).collect();
+        });
+        app.sift_posts();
+        let at = on.and_then(|id| app.snapshot.posts.iter().position(|post| post.id == id));
+        app.post_index = at.unwrap_or(app.post_index).min(app.snapshot.posts.len().saturating_sub(1));
+    }
+}
+
+/// the server a forum is in
+fn forum_guild(cache: &janem_discord::Cache, forum: janem_discord::ChannelId) -> Option<janem_discord::GuildId> {
+    cache.channel(forum)?.guild_id
+}
+
 /// the server and the channel that are being read, by id
 fn selected(app: &App) -> (Option<janem_discord::GuildId>, Option<janem_discord::ChannelId>) {
     let guild = app
@@ -783,6 +854,10 @@ fn selected(app: &App) -> (Option<janem_discord::GuildId>, Option<janem_discord:
     // same path and the same cache
     let channel = match &app.thread_open {
         Some((id, _)) => id.parse::<u64>().ok().map(janem_discord::ChannelId),
+        // in a forum it is the post under the cursor
+        None if app.forum.is_some() && app.reading_channel().is_some() => {
+            app.reading_channel().and_then(|id| id.parse::<u64>().ok()).map(janem_discord::ChannelId)
+        }
         // a folded category under the cursor leaves the channel that was open on screen
         None if app.selected_channel().is_some_and(|row| row.is_category) => {
             app.loaded_channel.as_ref().and_then(|id| id.parse::<u64>().ok()).map(janem_discord::ChannelId)
@@ -2588,15 +2663,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
                 }
             };
             app.post_filter = next.as_ref().map(|(id, _)| id.clone());
-            app.snapshot.posts = match &next {
-                None => app.all_posts.clone(),
-                Some((_, name)) => app
-                    .all_posts
-                    .iter()
-                    .filter(|post| post.tags.iter().any(|known| known == name))
-                    .cloned()
-                    .collect(),
-            };
+            app.sift_posts();
             app.post_index = 0;
             app.notice = Some(match &next {
                 Some((_, name)) => format!("showing posts tagged {name}"),
@@ -2793,9 +2860,8 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
                 return Action::None;
             }
             // a forum's post list is one step in, so esc goes back to the channels
-            if app.forum.take().is_some() {
-                app.snapshot.posts.clear();
-                app.post_index = 0;
+            if app.forum.is_some() {
+                app.leave_forum();
                 app.loaded_channel = None;
                 return Action::None;
             }
@@ -3409,6 +3475,8 @@ fn wanted_commands(app: &mut App) -> Action {
     }
     let id = channel.id.clone();
     app.commands_for = Some(id.clone());
+    // the ones of the channel before are not for this one
+    app.snapshot.commands.clear();
     Action::FetchCommands { channel: id }
 }
 
@@ -3678,6 +3746,11 @@ fn wanted_channel(app: &mut App) -> Action {
     // the newest is what somebody opening a conversation came for
     app.message_index = app.snapshot.messages.len().saturating_sub(1);
     app.restore_draft();
+    // a forum has posts and no messages of its own, and asking it for them is refused
+    let bare = app.thread_open.is_none() && app.forum.is_none();
+    if bare && app.selected_channel().is_some_and(|row| row.is_forum && row.id == channel) {
+        return Action::None;
+    }
     Action::SelectChannel(channel)
 }
 
@@ -4234,10 +4307,7 @@ fn go_to(app: &mut App, guild: &str, channel: &str) -> Action {
         app.guild_index = at;
     }
     app.thread_open = None;
-    if app.forum.take().is_some() {
-        app.snapshot.posts.clear();
-        app.post_index = 0;
-    }
+    app.leave_forum();
     if channel.is_empty() {
         app.editing = false;
         app.focus = Pane::Channels;
@@ -4289,7 +4359,7 @@ fn step_channel(app: &mut App, by: isize) -> Action {
             let editing = app.editing;
             app.cancel_edit();
             app.editing = editing;
-            app.forum = None;
+            app.leave_forum();
             app.channel_index = at;
             app.stepping = true;
         }
@@ -11491,6 +11561,90 @@ mod tests {
         live.rebuilt = None;
         live.pump(&mut app);
         assert!(app.snapshot.dms.is_empty(), "one that is closed is gone");
+    }
+
+    #[test]
+    fn a_forum_stays_open_while_other_things_happen_and_its_posts_are_read() {
+        use serde_json::json;
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (sender, events) = tokio::sync::mpsc::channel(16);
+        let mut live = Live::new(cache.clone(), events);
+        let mut app = App::new(Theme::default());
+        app.enter_main();
+        let hear = |name: &str, body: serde_json::Value| {
+            cache.writer().write().unwrap().apply(name, &body).unwrap();
+        };
+        let post = |id: &str, name: &str| json!({ "id": id, "guild_id": "10", "parent_id": "12", "type": 11,
+            "name": name, "last_message_id": id });
+        hear("READY", json!({ "user": { "id": "1", "username": "me" }, "guilds": [{ "id": "10", "name": "home",
+            "channels": [{ "id": "11", "type": 0, "name": "talk", "position": 0 },
+                { "id": "12", "type": 15, "name": "help", "position": 1 }],
+            "threads": [post("30", "first"), post("31", "second")] }] }));
+        let said = |id: &str| json!({ "id": id, "channel_id": id, "author": { "id": "9", "username": "wren" },
+            "content": format!("words {id}"), "timestamp": "2026-01-01T00:00:00+00:00" });
+        hear("MESSAGE_CREATE", said("30"));
+        hear("MESSAGE_CREATE", said("31"));
+        let turn = |live: &mut Live, app: &mut App, event| {
+            sender.try_send(event).unwrap();
+            live.rebuilt = None;
+            live.pump(app);
+        };
+        let moved = || janem_discord::ClientEvent::Moved;
+        turn(&mut live, &mut app, moved());
+        app.guild_index = app.snapshot.guilds.iter().position(|row| row.id == "10").unwrap();
+        turn(&mut live, &mut app, moved());
+        let at = |app: &App, id: &str| app.snapshot.channels.iter().position(|row| row.id == id).unwrap();
+        let posts = || {
+            let posts = cache.read(|cache| cache.threads(janem_discord::GuildId(10)));
+            janem_discord::ClientEvent::ForumPosts { channel_id: janem_discord::ChannelId(12),
+                posts: posts.into_iter().map(Box::new).collect(), tags: Vec::new(), by_activity: true }
+        };
+        // an answer that comes after somebody has gone on does not take them back
+        app.channel_index = at(&app, "11");
+        turn(&mut live, &mut app, posts());
+        assert!(app.forum.is_none());
+
+        app.channel_index = at(&app, "12");
+        turn(&mut live, &mut app, posts());
+        turn(&mut live, &mut app, moved());
+        let titles = |app: &App| app.snapshot.posts.iter().map(|post| post.title.clone()).collect::<Vec<_>>();
+        assert_eq!(titles(&app), ["second", "first"], "the list outlives the next thing that happens");
+        app.post_index = 1;
+        turn(&mut live, &mut app, moved());
+        let read = |app: &App| app.snapshot.messages.iter().map(|row| row.id.clone()).collect::<Vec<_>>();
+        assert_eq!(read(&app), ["30"], "the post under the cursor is the one on screen");
+        assert_eq!(app.composer_channel().as_deref(), Some("30"), "and the one that is answered");
+
+        // a post somebody writes comes in above, one that is renamed says so, one that is
+        // deleted goes, and the cursor stays where it was
+        hear("THREAD_CREATE", post("32", "third"));
+        hear("THREAD_UPDATE", post("30", "first, solved"));
+        turn(&mut live, &mut app, moved());
+        assert_eq!(titles(&app), ["third", "second", "first, solved"]);
+        assert_eq!(app.reading_channel().as_deref(), Some("30"));
+        hear("THREAD_DELETE", json!({ "id": "31" }));
+        turn(&mut live, &mut app, moved());
+        assert_eq!(titles(&app), ["third", "first, solved"]);
+        assert_eq!(app.reading_channel().as_deref(), Some("30"));
+
+        // going somewhere else in the server shuts it
+        app.channel_index = at(&app, "11");
+        turn(&mut live, &mut app, moved());
+        assert!(app.forum.is_none() && app.snapshot.posts.is_empty());
+        assert_eq!(app.reading_channel().as_deref(), Some("11"));
+    }
+
+    #[test]
+    fn slash_commands_and_stickers_outlive_the_next_thing_that_happens() {
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (sender, events) = tokio::sync::mpsc::channel(4);
+        let mut live = Live::new(cache, events);
+        let mut app = main_app();
+        app.snapshot.commands = vec![Default::default()];
+        app.snapshot.stickers = vec![("a wave".to_owned(), "5".to_owned())];
+        sender.try_send(janem_discord::ClientEvent::Moved).unwrap();
+        live.pump(&mut app);
+        assert_eq!((app.snapshot.commands.len(), app.snapshot.stickers.len()), (1, 1));
     }
 
     #[test]

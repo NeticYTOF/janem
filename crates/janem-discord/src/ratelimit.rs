@@ -289,6 +289,32 @@ mod tests {
     }
 
     #[test]
+    fn an_edit_or_a_delete_is_not_throttled_by_a_read() {
+        let limiter = RateLimiter::with_clock(TestClock::new());
+        let read = crate::rest::Route::Message.key();
+        let edit = crate::rest::Route::MessageEdit.key();
+        let delete = crate::rest::Route::MessageDelete.key();
+        assert_ne!(read, edit, "discord counts these apart");
+        assert_ne!(read, delete);
+        assert_ne!(
+            crate::rest::Route::Pins.key(),
+            crate::rest::Route::PinChange.key(),
+            "reading the pin list is not pinning"
+        );
+
+        // the bucket for reading one message runs dry
+        limiter.observe(read, Some(1), None, Some(1), Some(0), Some(Duration::from_secs(10)));
+        assert!(limiter.reserve(read, Some(1)).wait > Duration::ZERO);
+        // and the writes to that same message are not held up by it
+        assert_eq!(limiter.reserve(edit, Some(1)).wait, Duration::ZERO, "an edit is not a read");
+        assert_eq!(
+            limiter.reserve(delete, Some(1)).wait,
+            Duration::ZERO,
+            "a delete is not a read"
+        );
+    }
+
+    #[test]
     fn refund_gives_a_slot_back() {
         let limiter = RateLimiter::with_clock(TestClock::new());
         limiter.observe(

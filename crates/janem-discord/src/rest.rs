@@ -58,6 +58,11 @@ pub enum Route {
     ChannelMessages,
     /// one message
     Message,
+    /// changing one message's words. a different bucket from reading it, which is
+    /// how discord counts them, so an edit is never throttled by a read
+    MessageEdit,
+    /// taking one message away
+    MessageDelete,
     /// reactions on one message
     Reactions,
     /// typing indicator in a channel
@@ -66,6 +71,8 @@ pub enum Route {
     ReadAck,
     /// pinned messages in a channel
     Pins,
+    /// pinning one message, or taking the pin off it
+    PinChange,
     /// a forum's posts
     ForumPosts,
     /// a new post in a forum
@@ -125,10 +132,13 @@ impl Route {
             Self::Channel => "GET /channels/{channel}",
             Self::ChannelMessages => "GET /channels/{channel}/messages",
             Self::Message => "GET /channels/{channel}/messages/{message}",
+            Self::MessageEdit => "PATCH /channels/{channel}/messages/{message}",
+            Self::MessageDelete => "DELETE /channels/{channel}/messages/{message}",
             Self::Reactions => "PUT /channels/{channel}/messages/{message}/reactions",
             Self::Typing => "POST /channels/{channel}/typing",
             Self::ReadAck => "POST /channels/{channel}/messages/{message}/ack",
             Self::Pins => "GET /channels/{channel}/pins",
+            Self::PinChange => "PUT /channels/{channel}/pins/{message}",
             Self::ForumPosts => "GET /channels/{channel}/threads/archived/public",
             Self::ForumPost => "POST /channels/{channel}/threads",
             Self::PollVote => "PUT /channels/{channel}/polls/{message}/answers/{answer}",
@@ -1164,7 +1174,7 @@ impl Rest {
     ) -> Result<crate::model::Message, Error> {
         let path = format!("/channels/{channel}/messages/{message}");
         let body = serde_json::json!({ "content": content });
-        self.request(Method::Patch, Route::Message, &path, Some(channel.0), Some(body), None)
+        self.request(Method::Patch, Route::MessageEdit, &path, Some(channel.0), Some(body), None)
             .await
     }
 
@@ -1176,7 +1186,7 @@ impl Rest {
     ) -> Result<(), Error> {
         let path = format!("/channels/{channel}/messages/{message}");
         let _: Value = self
-            .request(Method::Delete, Route::Message, &path, Some(channel.0), None, None)
+            .request(Method::Delete, Route::MessageDelete, &path, Some(channel.0), None, None)
             .await?;
         Ok(())
     }
@@ -1303,8 +1313,9 @@ impl Rest {
     ) -> Result<(), Error> {
         let path = format!("/channels/{channel}/pins/{message}");
         let method = if pinned { Method::Put } else { Method::Delete };
+        // pinning writes, and reading the pin list is its own bucket
         let _: Value = self
-            .request(method, Route::Pins, &path, Some(channel.0), None, None)
+            .request(method, Route::PinChange, &path, Some(channel.0), None, None)
             .await?;
         Ok(())
     }

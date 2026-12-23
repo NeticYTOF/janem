@@ -592,6 +592,15 @@ impl Rest {
             .await
     }
 
+    /// change the pronouns on this account's profile
+    pub async fn edit_pronouns(&self, pronouns: &str) -> Result<(), Error> {
+        let body = serde_json::json!({ "pronouns": pronouns });
+        let _: Value = self
+            .request(Method::Patch, Route::CurrentUser, "/users/@me/profile", None, Some(body), None)
+            .await?;
+        Ok(())
+    }
+
     /// change the bio on this account's profile
     pub async fn edit_bio(&self, bio: &str) -> Result<crate::model::User, Error> {
         let body = serde_json::json!({ "bio": bio });

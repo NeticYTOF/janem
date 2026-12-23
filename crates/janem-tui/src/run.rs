@@ -835,6 +835,16 @@ pub enum Action {
         /// the whole list, in the order the rail draws it
         folders: Vec<crate::app::FolderRow>,
     },
+    /// a video or a sound, in a player of its own
+    Play {
+        /// where it is
+        url: String,
+    },
+    /// change the pronouns on this account's profile
+    EditPronouns {
+        /// what they should say, empty to clear them
+        pronouns: String,
+    },
     /// change the bio on this account's profile
     EditBio {
         /// what the profile should say, empty to clear it
@@ -4357,6 +4367,10 @@ fn pick_message_action(app: &mut App, picked: Option<&crate::app::OverlayItem>) 
             Action::None
         }
         "open thread" => open_thread(app),
+        "play it" => match app.selected_message().and_then(crate::app::playable) {
+            Some(url) => Action::Play { url },
+            None => Action::None,
+        },
         "who reacted" | "translate" => {
             let message = app.selected_message().and_then(|row| row.id.parse().ok());
             let channel = app.reading_channel().and_then(|id| id.parse().ok());
@@ -4836,6 +4850,8 @@ fn own_command(app: &mut App, text: &str) -> Option<Action> {
                 Action::None
             }
         },
+        // discord keeps forty characters of them
+        "/pronouns" => Action::EditPronouns { pronouns: rest.chars().take(40).collect() },
         "/note" => match app.snapshot.members.get(app.member_index) {
             Some(member) => {
                 app.notice = Some(format!("note on {}: saving", member.name));
@@ -4850,7 +4866,7 @@ fn own_command(app: &mut App, text: &str) -> Option<Action> {
         "/find" if !rest.is_empty() => {
             let channel = janem_discord::ChannelId(app.reading_channel()?.parse().ok()?);
             let guild = server.and_then(|id| id.parse().ok()).map(janem_discord::GuildId);
-            Action::Ask(janem_discord::Ask::Search { guild, channel, words: rest })
+            Action::Ask(janem_discord::Ask::Search { guild, channel, words: rest, page: 0 })
         }
         _ => return None,
     })
@@ -4862,6 +4878,11 @@ fn pick_answer(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Actio
         return Action::None;
     };
     let Some(row) = app.answers.get(at).cloned() else { return Action::None };
+    if let Some(more) = row.more {
+        app.notice = Some("looking further back".to_owned());
+        app.close_overlay();
+        return Action::Ask(more);
+    }
     let Some(channel) = row.channel.map(|id| id.to_string()) else { return Action::None };
     app.close_overlay();
     if row.thread {
@@ -5392,6 +5413,10 @@ pub fn run(
                 if let Err(why) = crate::outside::open(&url) {
                     app.notice = Some(why);
                 }
+                continue;
+            }
+            Action::Play { url } => {
+                app.notice = Some(crate::outside::play(&app.player, &url));
                 continue;
             }
             Action::Quit => return Ok(Outcome::Quit),
@@ -11764,5 +11789,20 @@ mod tests {
         assert!(!app.may(permission::SEND) && !app.holds(permission::MANAGE_MESSAGES));
         app.granted = None;
         assert!(app.may(permission::SEND) && !app.holds(permission::MANAGE_MESSAGES));
+    }
+
+    #[test]
+    fn a_video_offers_a_player_and_a_long_answer_offers_the_rest() {
+        let mut app = App::new(Theme::default());
+        app.snapshot = crate::app::mock_snapshot();
+        let mut row = app.snapshot.messages[0].clone();
+        row.attachment_urls = vec!["https://cdn.discordapp.com/a/b.png".into()];
+        assert_eq!(crate::app::playable(&row), None);
+        row.attachment_urls.push("https://cdn.discordapp.com/a/clip.MP4?ex=1".into());
+        assert!(crate::app::playable(&row).is_some_and(|url| url.contains("clip")));
+        let more = janem_discord::Ask::Mentions;
+        app.answers = vec![janem_discord::Row { more: Some(more.clone()), ..Default::default() }];
+        let picked = crate::app::OverlayItem { label: String::new(), key: None, description: Some("0".into()) };
+        assert_eq!(pick_answer(&mut app, Some(&picked)), Action::Ask(more));
     }
 }

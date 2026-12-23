@@ -139,6 +139,8 @@ pub enum Command {
         /// the whole list, because discord replaces it rather than patching one folder
         folders: Vec<crate::model::GuildFolder>,
     },
+    /// change the pronouns on this account's profile, empty to clear them
+    EditPronouns { nonce: String, pronouns: String },
     /// change the bio on this account's profile
     EditBio {
         /// correlation id
@@ -1630,15 +1632,22 @@ async fn answer(rest: &Rest, cache: &CacheView, ask: crate::Ask) -> Result<Vec<c
         Ask::Archived(channel) => {
             thread_rows(&rest.read(&format!("/channels/{channel}/threads/archived/public?limit=50")).await?)
         }
-        Ask::Search { guild, channel, words } => {
+        Ask::Search { guild, channel, words, page } => {
             let query = search_query(&words, |name| cache.read(|cache| cache.user_named(name)));
+            let offset = crate::ask::search_offset(page);
             let path = match guild {
-                Some(guild) => format!("/guilds/{guild}/messages/search?{query}"),
-                None => format!("/channels/{channel}/messages/search?{query}"),
+                Some(guild) => format!("/guilds/{guild}/messages/search?{query}&offset={offset}"),
+                None => format!("/channels/{channel}/messages/search?{query}&offset={offset}"),
             };
-            let mut rows = search_rows(&rest.read(&path).await?);
+            let body: Value = rest.read(&path).await?;
+            let mut rows = search_rows(&body);
             for row in &mut rows {
                 row.guild = row.guild.or(guild);
+            }
+            if let Some(total) = crate::ask::search_more(&body, page) {
+                let seen = offset + 25;
+                let more = Some(Ask::Search { guild, channel, words, page: page + 1 });
+                rows.push(Row { more, ..Row::said(format!("more, {seen} of {total} so far")) });
             }
             rows
         }
@@ -1760,6 +1769,12 @@ async fn handle_command(
                 Err(error) => fail(nonce, error).await,
             }
         }
+        Command::EditPronouns { nonce, pronouns } => match rest.edit_pronouns(&pronouns).await {
+            Ok(()) => {
+                let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
         Command::EditBio { nonce, bio } => {
             match rest.edit_bio(&bio).await {
                 Ok(_) => {

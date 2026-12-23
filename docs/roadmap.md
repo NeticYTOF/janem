@@ -70,8 +70,7 @@ what janem does differently.
 
 1. pictures drawn with the terminal's own image protocol (kitty, sixel, iterm2), and with it
    avatars and custom emoji as pictures.
-2. editing pronouns and avatar.
-3. video and audio handed to an outside player.
+2. editing the account's avatar.
 
 ## deliberately out of scope for now
 

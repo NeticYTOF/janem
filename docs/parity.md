@@ -80,8 +80,10 @@ that is his call, but the file says so instead of implying it away.
 | link detection and opening | done (links are found, drawn underlined, and o opens the first one) (account route) |
 | translation | built: LibreTranslate or DeepL, named under `[translate]` in config.toml, not tried against either |
 | rich presence from other programs | built, off unless `rich_presence = true`, unit tested only (account route) |
-| who reacted, profile and note, recent mentions, closed threads, server search (`/find`) | built, parsing unit tested, not run against discord (account route) |
-| `/nick`, `/note`, `/tts`, server mute, deafen, move and disconnect, thread and server notification levels | built, not run against discord (account route) |
+| who reacted, profile and note, recent mentions, closed threads, server search a page at a time (`/find`) | built, parsing unit tested, not run against discord (account route) |
+| `/nick`, `/note`, `/tts`, `/pronouns`, server mute, deafen, move and disconnect, thread and server notification levels | built, not run against discord (account route) |
+| menus without what the account may not do, and a box that says when it cannot write here | built, unit tested, not run against discord (account route) |
+| videos and sounds in an outside player (`player` under `[ui]`, `mpv` unless set, the browser when it is missing) | built, picking the link is unit tested |
 | 24 hour time, pictures, typing switches | done |
 | live reactions, bulk deletes, role, emoji and read mark changes | built, unit tested, not yet seen live (account route) |
 | mark read, mute, leave a server, close a dm or leave a group, thread follow, close, lock, pin and delete (`.` or right click) | built, the menu is tested, the calls have not been run against discord (account route) |

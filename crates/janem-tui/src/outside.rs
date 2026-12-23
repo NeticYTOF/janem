@@ -113,6 +113,30 @@ pub fn edit(draft: &str, editor: &str) -> Result<String, String> {
     out
 }
 
+/// play a link in the player named, or in whatever opens links when there is no such
+/// program, and say which it was
+pub fn play(player: &str, url: &str) -> String {
+    // only ever a web address, so nothing said in a message can become an argument
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return "that is not something a player can open".to_owned();
+    }
+    let (program, args) = split(player);
+    let ran = Command::new(&program)
+        .args(&args)
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    match ran {
+        Ok(_) => format!("playing in {program}"),
+        Err(_) => match open(url) {
+            Ok(()) => format!("no {program} here, so the browser has it. player in the config names another"),
+            Err(why) => why,
+        },
+    }
+}
+
 /// hand a link or a file to whatever opens it
 pub fn open(target: &str) -> Result<(), String> {
     let link = target.starts_with("https://") || target.starts_with("http://");

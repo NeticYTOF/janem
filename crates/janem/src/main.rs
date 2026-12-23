@@ -374,6 +374,9 @@ fn run_tui(
     app.load_keymap();
     // and the settings screen edits the same config the backend was started from
     app.config_path = config_path;
+    if let Some(player) = config.ui.get("player").and_then(|value| value.as_str()).filter(|name| !name.trim().is_empty()) {
+        app.player = player.to_owned();
+    }
     app.settings = janem_tui::app::Settings {
         status: config.presence.status.clone(),
         activity: config.presence.activity.clone(),
@@ -832,21 +835,7 @@ fn run_tui(
                 None
             }
             Action::OpenUrl { url } => {
-                // the same shell call a terminal would make; a failure is worth
-                // saying out loud because the person pressed a key and nothing happened
-                let opened = if cfg!(windows) {
-                    std::process::Command::new("cmd")
-                        .args(["/C", "start", "", &url])
-                        .spawn()
-                } else if cfg!(target_os = "macos") {
-                    std::process::Command::new("open").arg(&url).spawn()
-                } else {
-                    std::process::Command::new("xdg-open").arg(&url).spawn()
-                };
-                match opened {
-                    Ok(_) => None,
-                    Err(err) => Some(format!("could not open that: {err}")),
-                }
+                janem_tui::outside::open(&url).err()
             }
             Action::SendAttachment { paths, content } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
@@ -1312,6 +1301,16 @@ fn run_tui(
                 match runtime_handle.block_on(sender.send(command)) {
                     Ok(()) => None,
                     Err(err) => Some(format!("could not save the folders: {}", err.message())),
+                }
+            }
+            Action::Play { url } => Some(janem_tui::outside::play(&app.player, &url)),
+            Action::EditPronouns { pronouns } => {
+                let (Some(sender), Some(runtime)) = (sender.as_ref(), runtime_handle.as_ref()) else {
+                    return Some("not connected yet".to_owned());
+                };
+                match runtime.block_on(sender.send(Command::EditPronouns { nonce: nonce(), pronouns })) {
+                    Ok(()) => Some("asked discord to change your pronouns".to_owned()),
+                    Err(err) => Some(format!("could not change your pronouns: {}", err.message())),
                 }
             }
             Action::EditBio { bio } => {

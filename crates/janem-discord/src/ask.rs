@@ -19,7 +19,7 @@ pub enum Ask {
     /// the closed threads of a channel
     Archived(ChannelId),
     /// discord's own search of a server, or of one dm
-    Search { guild: Option<GuildId>, channel: ChannelId, words: String },
+    Search { guild: Option<GuildId>, channel: ChannelId, words: String, page: u32 },
 }
 
 /// one line of an answer, and where enter on it goes
@@ -31,6 +31,8 @@ pub struct Row {
     pub message: Option<MessageId>,
     /// the channel is a thread, which is opened rather than looked up in the list
     pub thread: bool,
+    /// enter asks this instead of going anywhere, for the rest of a long answer
+    pub more: Option<Ask>,
 }
 
 impl Row {
@@ -65,6 +67,7 @@ pub(crate) fn message_row(message: &Value) -> Row {
         channel: number(message, "channel_id").map(ChannelId),
         message: number(message, "id").map(MessageId),
         thread: false,
+        more: None,
     }
 }
 
@@ -112,6 +115,7 @@ pub(crate) fn thread_rows(body: &Value) -> Vec<Row> {
             channel: number(thread, "id").map(ChannelId),
             message: None,
             thread: true,
+            more: None,
         })
         .collect()
 }
@@ -122,6 +126,22 @@ pub(crate) fn search_rows(body: &Value) -> Vec<Row> {
         return vec![Row::said("discord is still reading this server, ask again in a moment")];
     };
     found.iter().filter_map(|around| around.get(0)).map(message_row).collect()
+}
+
+/// how many hits discord puts on a page, and the furthest in it will go
+const PAGE: u64 = 25;
+const FURTHEST: u64 = 9975;
+
+/// where a page starts
+pub(crate) fn search_offset(page: u32) -> u64 {
+    (u64::from(page) * PAGE).min(FURTHEST)
+}
+
+/// whether there is another page after this one, and how many hits there are in all
+pub(crate) fn search_more(body: &Value, page: u32) -> Option<u64> {
+    let total = body.get("total_results")?.as_u64()?;
+    let next = (u64::from(page) + 1) * PAGE;
+    (next < total && next <= FURTHEST).then_some(total)
 }
 
 /// `from:name` and `has:image` narrow a search, and everything else is looked for
@@ -167,6 +187,9 @@ mod tests {
         let body = json!({ "messages": [[{ "id": "3", "channel_id": "2", "content": "a\nb", "author": { "username": "wren" } }]] });
         let rows = search_rows(&body);
         assert_eq!((rows[0].text.as_str(), rows[0].channel, rows[0].message), ("wren: a b", Some(ChannelId(2)), Some(MessageId(3))));
+        assert_eq!(search_more(&json!({ "total_results": 60 }), 1), Some(60));
+        assert_eq!(search_more(&json!({ "total_results": 50 }), 1), None);
+        assert_eq!(search_more(&json!({ "total_results": 90_000 }), 399), None);
         assert!(search_rows(&json!({ "code": 110000 }))[0].text.contains("still reading"));
         assert_eq!(reactor_rows("cat:5", &json!([{ "username": "wren" }]))[0].text, "cat  wren");
     }

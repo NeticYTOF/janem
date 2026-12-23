@@ -1498,6 +1498,17 @@ fn json_string(text: &str) -> String {
     out
 }
 
+/// the first video or sound on a message
+#[must_use]
+pub fn playable(row: &MessageRow) -> Option<String> {
+    let plays = |url: &&String| {
+        let path = url.split(['?', '#']).next().unwrap_or_default();
+        let kind = path.rsplit('.').next().unwrap_or_default().to_ascii_lowercase();
+        ["mp4", "webm", "mov", "mkv", "mp3", "ogg", "wav", "flac", "m4a", "opus"].contains(&kind.as_str())
+    };
+    row.attachment_urls.iter().find(plays).cloned()
+}
+
 /// what can be done to the message under the cursor
 ///
 /// built here rather than in the table so it can offer to go to the message this one
@@ -1530,6 +1541,9 @@ fn action_items(app: &App) -> Vec<OverlayItem> {
     ];
     if !app.may(permission::PIN | permission::MANAGE_MESSAGES) {
         items.retain(|item| item.label != "pin");
+    }
+    if app.selected_message().and_then(playable).is_some() {
+        items.push(item("play it".to_owned(), Some("m"), Some("in a player")));
     }
     if app.selected_message().is_some_and(|message| !message.reactions.is_empty()) {
         items.push(item("who reacted".to_owned(), Some("w"), None));
@@ -1864,6 +1878,8 @@ pub struct App {
     /// what this account may do in the channel being read. nothing in a dm, or when the
     /// server has not said enough to know
     pub granted: Option<u64>,
+    /// the program that plays videos and sounds, with any arguments it wants
+    pub player: String,
     /// when a message last went out of each channel, so a slow mode can be respected
     /// here rather than learned from a refusal
     pub last_sent: std::collections::HashMap<String, std::time::Instant>,
@@ -2084,6 +2100,7 @@ impl App {
             answers: Vec::new(),
             chore_asked: None,
             granted: None,
+            player: "mpv".to_owned(),
             last_sent: std::collections::HashMap::new(),
             retry_at: std::collections::HashMap::new(),
             voice_overlay_path: None,

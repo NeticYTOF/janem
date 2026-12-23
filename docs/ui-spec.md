@@ -36,16 +36,25 @@ on top, so both have room for whole names and the conversation has the width tha
 server rail would take.
 
 ```
- servers ----------+  hack club --------+  # general  topic ---- threads -+ 24 people --
- dms              2|  v TEXT CHANNELS   |  [agneya] 9:41 pm                | owner 1
- hack club        2|    # general      .|  what was said                   | . aarav
- loadout           |    # help         2|  more of what was said           |
-                   |                    |                                  | online 2
-                   |                    |  [aarav] 9:42 pm                 | . someone
-                   |                    |  an answer                       |
-                   |                    | [ message #general, i to type  ] | 18 more (n)
- . ready 38ms  aarav                            j/k move  i type  ? keys
+ servers           |  hack club         |  # general  topic      1 thread  | 24 people
+                   |                    |                                  |
+ dms             2 |  text channels     |  yesterday ----------------------| owner 1
+                   |  general           |  [agneya] 9:41 pm                | . aarav
+ hack club       2 |  help            2 |  what was said                   |
+ > 4 servers       |  showcase        = |                                  | online 2
+ loadout           |                    |  [aarav] 9:42 pm                 | . someone
+                   |  voice             |  an answer                       |
+                   |  lounge          ~ | [ message #general, i to type  ] | 18 more (n)
+ . aarav  creme  f2                      enter write here  esc servers  ? keys
 ```
+
+The lists are kept quiet, because a real account has fifty servers in it:
+
+- a row says one thing beside its name at most: a count of what is for you, or else what kind
+  of place it is when it is not a text channel. unread is a brighter name, never a dot.
+- names lose the emoji and lines servers put round them, and headings are not in capitals.
+- air divides things before a line does. titles have no rule under them.
+- the bottom line names three or four keys. `?` has the rest.
 
 Three things hold in every theme:
 
@@ -190,17 +199,17 @@ fields; adding a set is adding one struct.
 | --- | --- |
 | going in and out | enter on a server goes to its channels, enter on a channel to the box, esc comes back one step at a time. a channel being walked past opens when the cursor rests on it |
 | channel list | discord's order: no category first, then each category, text above voice. air over a heading, no emoji in front of a name, people without a glyph, one mark to a row |
-| server row | the whole name, how many mentions or dms are waiting, bright when unread, lit when open. a folder is a row with a caret in the colour the folder was given, open until somebody closes it. the keys walk the rows as drawn |
-| channel row | type glyph, name, the thread glyph when a thread under it is unread and the count beside it (`<glyph>3`) when more than one is, unread dot or mention count, thread indent, voice user rows beneath. a category row carries the same marker when a thread under any of its channels is unread, counting them all, so a fold never hides one and never rounds two waiting threads down to one |
+| server row | the whole name, how many mentions or dms are waiting, bright when unread, lit when open. a folder is a row with a caret in the colour the folder was given, shut until somebody opens it with `enter`, a click or `Z`. one with no name says how many servers it holds. the keys walk the rows as drawn |
+| channel row | name, a glyph at the end for voice and forums, the thread glyph when a thread under it is unread and the count beside it (`<glyph>3`) when more than one is, bold when unread, mention count, voice user rows beneath. a category row carries the same marker when a thread under any of its channels is unread, counting them all, so a fold never hides one and never rounds two waiting threads down to one |
 | channel header | name, topic on the right when it fits, and the channel's thread count at the right edge with one cell of air before the pane's edge (`<thread glyph> 3 threads, 2 unread`). the count is left off when the channel holds none, so a quiet channel's header says nothing rather than saying zero, and it is left off while a thread is open, because there it would be a count of the channel underneath. the topic gives way to the count rather than the other way round, so a long topic cannot push it off the line. a click on the count opens the thread list already narrowed to that channel, which is the question the number raises, and the click stops there rather than also landing on the conversation underneath. connection pill. while a thread is open the name is the thread's own with the thread glyph, followed by `in #<parent>` in `faint`, so the reader is told which channel the messages belong under; the line above the composer then reads `<thread> in #<parent> - esc leaves`, and the placeholder reads `message <thread glyph> <thread>, i to type` rather than naming the channel underneath |
 | message row | the author's plate, the clock and `edited` or `sending` on one row, then the reply preview, body, embeds, attachments and reactions. the picked message is lit with a saffron edge, and the status line names what can be done to it. one that mentions you has a saffron bar |
 | message group | consecutive messages from one author inside 7 minutes share one header |
 | composer | multi-line, mention autocomplete above it, attachment tray, char counter when over 1800 |
-| member row | status dot, name in role colour, bot tag, group headers by role |
+| member row | status dot, name in role colour or plain when they have none, bot tag, group headers by role |
 | popup frame | a drawer that stands on the status line, or a card beside what it is about. the title is at the top with the keys at the right of it, or under it when they do not both fit. nothing behind it changes |
 | list row | primary text, right-aligned meta. filled with saffron and written in ink when the keys are on it, a step lighter when it is picked or open and the keys are elsewhere. picking a row that deletes something fills it with `danger` instead |
 | notice | a card at the top right of the conversation, gone after a few seconds or on the next key that does something |
-| status line | connection state, latency while the connection is ready (the number is a measurement of a socket that is not there once it drops, so it is left off rather than sitting beside `reconnecting for 42s`), rate limit state, unread total, mode hint, and in a call where the join has got to (`asking to join`, `opening the socket`, `handshaking`, then the count of people in it) beside whether the microphone is open. a build without the audio feature keeps the call up and sends nothing, so the microphone slot says `no sound in this build` instead of claiming a microphone it cannot use: a silent call that looks fine is the one thing this line must never do |
+| status line | a dot for the connection and who is signed in, or in words what is wrong with it. latency is in the settings. the theme and its key, rate limit state, unread total, mode hint, and in a call where the join has got to (`asking to join`, `opening the socket`, `handshaking`, then the count of people in it) beside whether the microphone is open. a build without the audio feature keeps the call up and sends nothing, so the microphone slot says `no sound in this build` instead of claiming a microphone it cannot use: a silent call that looks fine is the one thing this line must never do |
 | slow mode | a channel with a slow mode says so in the line above the box (`slow mode: one message every 30s`, then `slow mode: 12s left before the next message` once a message has gone out). enter inside the wait refuses the send, keeps the words, and says how long is left. an edit is not held by it. a wait that came from discord's own rate limit counts the same way and is named for what it is (`discord is holding this channel for 5s`, and `discord is holding #general for 5s` on the notice line), because a channel with no slow mode of its own saying "slow mode" is a sentence about the wrong thing |
 | composer limit | past 1800 characters the row above the box carries the count and what it means: `1850/2000, 150 left` in `warn` until the limit, then `2007/2000, 7 over` in `danger`. a box too narrow for the sentence falls back to the bare count rather than cutting it in half. past the limit the line above the box says `7 over - enter will not send it`, ahead of every other banner, because that is the one thing that stops the next enter. enter over the limit refuses the send, keeps the words in the box, and the notice says how many characters it is and what to do about it |
 | terminal window title | `janem - #channel`, with ` (n)` when n channels are waiting, rewritten only when it changes, and cleared when janem exits. it is the one part of the interface visible while you are looking at another window |

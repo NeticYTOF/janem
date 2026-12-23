@@ -40,6 +40,12 @@ pub(super) struct Grid {
     pub people: u16,
 }
 
+/// how many rows a pane's title takes: with a row of air under it when the window is tall
+/// enough to have one to spare. every pane asks this, so their first rows line up
+pub(super) fn title(height: u16) -> u16 {
+    if height >= 24 { 2 } else { 1.min(height) }
+}
+
 /// whether the servers are initials rather than names at this width of theirs
 pub(super) fn initials(rail: u16) -> bool {
     rail <= INITIALS
@@ -108,7 +114,7 @@ impl Grid {
             };
         }
         let mut rail = match window {
-            NAMES_FROM.. => share(window, 12, 14),
+            NAMES_FROM.. => share(window, 15, 18),
             RAIL_FROM.. => INITIALS,
             _ if focus == Pane::Guilds => INITIALS,
             _ => 0,
@@ -205,7 +211,7 @@ mod tests {
         for window in [160u16, 200, 240, 320, 400] {
             let Grid { rail, channels, talk, people } = at(window);
             let near = |cells: u16, percent: u16| (cells * 100 / window).abs_diff(percent) <= 1;
-            assert!(near(rail, 12) && near(channels, 16) && near(people, 12) && near(talk, 60));
+            assert!(near(rail, 15) && near(channels, 16) && near(people, 12) && near(talk, 57));
         }
     }
 

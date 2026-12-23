@@ -26,13 +26,13 @@ pub fn fit(text: &str, width: usize) -> String {
         out.push(ch);
         used += wide;
     }
-    // a cut goes between words, unless that would throw most of the line away: half a word
-    // reads as a different word
+    // a cut goes between words when there is a gap close by. further back than that it throws
+    // away more of the name than it tidies
     let next = text[out.len()..].chars().next();
     let breaks = |ch: char| ch.is_whitespace() || ch == '-' || ch == '_';
     if !next.is_some_and(char::is_whitespace)
         && let Some((at, ch)) = out.char_indices().rev().find(|(_, ch)| breaks(*ch))
-        && cell_width(&out[..at]) * 3 >= width
+        && cell_width(&out[at..]) <= if width > 40 { width / 3 } else { 4 }
     {
         out.truncate(at + if ch.is_whitespace() { 0 } else { ch.len_utf8() });
     }

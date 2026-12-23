@@ -400,10 +400,12 @@ fn thumb(buf: &mut Buffer, theme: &Theme, area: Rect, offset: usize, total: usiz
     }
     let tall = (height * height / total).max(1);
     let at = offset * (height - tall) / (total - height);
+    // it says how far down the list is to somebody who looks for it, and nothing to anybody else
+    let color = mix(theme.paper(), theme.color(Token::BorderFocus), 0.5);
     for row in at..at + tall {
         buf[(area.right() - 1, area.y + row as u16)]
             .set_symbol(THUMB)
-            .set_fg(theme.color(Token::BorderFocus));
+            .set_fg(color);
     }
 }
 

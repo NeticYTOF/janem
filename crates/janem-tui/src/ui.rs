@@ -253,7 +253,8 @@ fn conversation(buf: &mut Buffer, app: &App, area: Rect) {
     // so the call gets a line of its own above the box: which call, and how to leave it
     let strip = u16::from(area.width < 44 && app.voice.is_some());
     let rows = Layout::vertical([
-        Constraint::Length(1),
+        // the title, and the same row of air under it that the lists have
+        Constraint::Length(grid::title(area.height)),
         Constraint::Min(3),
         Constraint::Length(1),
         Constraint::Length(strip),
@@ -335,7 +336,6 @@ mod tests {
     use super::write::command_hint;
     use super::*;
     use crate::app::{Connection, OverlayKind, Pane};
-    use crate::theme::Theme;
 
     fn cells(app: &crate::app::App, width: u16, height: u16) -> Buffer {
         let backend = ratatui::backend::TestBackend::new(width, height);
@@ -560,19 +560,20 @@ mod tests {
             let steps: Vec<u16> = tops.windows(2).map(|pair| pair[1] - pair[0]).collect();
             assert_eq!(steps, [5, 2, 2, 3], "{width}x{height}");
 
-            // the title is one row and the first entry is the row under it
+            // the title is one row, with a row of air under it when there is room
+            let top = grid::title(at.channels.height) - 1;
             let channels: Vec<u16> =
                 app.channel_rows.borrow().iter().flatten().map(|(top, _)| *top).collect();
             // every entry is the row after the one before it, with one row of air over a heading.
             // the last is a call, which owns the rows of the two people sitting in it as well
-            assert_eq!(channels, [1, 2, 3, 4, 5, 7, 8 + 2], "{width}x{height}");
+            assert_eq!(channels, [1, 2, 3, 4, 5, 7, 8 + 2].map(|row| row + top), "{width}x{height}");
 
             // the people the same, with a heading and one row of air between two groups
             let people: Vec<u16> =
                 app.member_rows.borrow().iter().flatten().map(|(top, _)| *top).collect();
             if at.members.width > 0 {
-                assert_eq!(people[0], at.members.y + 2, "{width}x{height}");
-                assert_eq!(people, [2, 5, 8, 11, 12, 15], "{width}x{height}");
+                assert_eq!(people[0], at.members.y + 2 + top, "{width}x{height}");
+                assert_eq!(people, [2, 5, 8, 11, 12, 15].map(|row| row + top), "{width}x{height}");
             }
         }
     }
@@ -689,13 +690,13 @@ mod tests {
                     .map(|(row, _, _)| row)
                     .collect();
                 assert_eq!(marked.len(), 1, "{width}x{height} {focus:?}: {marked:?}");
-                assert!(marked[0].contains("# general"), "{marked:?}");
+                assert!(marked[0].contains("general"), "{marked:?}");
                 // and a heading the keys are on is lit, but is never the filled row
                 app.toggle_fold();
                 app.focus = Pane::Channels;
                 let rows = look(&app);
                 let (_, edge, cell) =
-                    rows.iter().find(|(row, _, _)| row.contains("TEXT CHANNELS")).expect("the heading");
+                    rows.iter().find(|(row, _, _)| row.contains("text channels")).expect("the heading");
                 assert_eq!(edge.fg, accent);
                 assert_ne!(cell.bg, accent);
             }
@@ -946,11 +947,11 @@ mod tests {
     }
 
     #[test]
-    fn a_latency_is_not_shown_for_a_connection_that_is_down() {
+    fn the_bottom_line_says_how_the_connection_is_and_never_a_number() {
         let mut app = main_app();
         app.snapshot.latency_ms = Some(38);
         let frame = crate::dump_frame(&app, 100, 30);
-        assert!(frame.contains("38ms"), "a ready connection keeps its number:\n{frame}");
+        assert!(!frame.contains("38ms"), "the bottom line is no place for a number nobody asked for:\n{frame}");
 
         // the number was a measurement of a socket that is not there any more
         app.snapshot.connection = Connection::Reconnecting { resumable: true };
@@ -1078,9 +1079,7 @@ mod tests {
         let mut app = main_app();
         app.focus = Pane::Channels;
         let wide = crate::dump_frame(&app, 140, 40);
-        assert!(wide.contains("enter write in it") && wide.contains("f2 theme"), "{wide}");
-        assert!(wide.contains(" join voice"), "{wide}");
-
+        assert!(wide.contains("enter write here") && wide.contains("  f2"), "{wide}");
         // a narrow screen keeps the short hint, since the long one would be cut off
         // before the keys that matter
         let narrow = crate::dump_frame(&app, 100, 30);
@@ -1165,7 +1164,7 @@ mod tests {
         let mut app = main_app();
         app.snapshot.messages[1].attachments =
             vec!["first.png (1.4 MB)".to_owned(), "second.zip (812 KB)".to_owned()];
-        let frame = crate::dump_frame(&app, 100, 30);
+        let frame = crate::dump_frame(&app, 100, 34);
         assert!(frame.contains("first.png (1.4 MB)"), "{frame}");
         assert!(frame.contains("second.zip (812 KB)"), "{frame}");
         // one line each, in the order they were sent
@@ -1207,8 +1206,8 @@ mod tests {
         assert!(!line.contains("aarav"), "and the name is still not repeated: {line}");
     }
 
-    /// the row under the title: where the conversation area starts
-    const FIRST: u16 = 1;
+    /// the row under the title and its air: where the conversation area starts
+    const FIRST: u16 = 2;
 
     #[test]
     fn a_short_conversation_starts_on_the_first_row_and_the_rest_is_empty_under_it() {
@@ -1816,17 +1815,17 @@ mod tests {
         app.channel_index = at;
         let before = sidebar(&app);
         assert!(
-            before.contains("# help 2"),
+            row_with(&before, "help").trim_end().ends_with('2'),
             "the channel is listed to begin with:\n{before}"
         );
 
         app.toggle_fold();
         let frame = sidebar(&app);
         assert!(
-            row_with(&frame, "\u{25b8} TEXT CHANNELS").ends_with(" 2"),
+            row_with(&frame, "\u{25b8} text channels").trim_end().ends_with(" 2"),
             "the folded category does not carry the mention count:\n{frame}"
         );
-        assert!(!frame.contains("# help"), "the hidden channel is still listed:\n{frame}");
+        assert!(!frame.contains("help"), "the hidden channel is still listed:\n{frame}");
         // the channel that was open stays open: a fold is about the list, not about what
         // is being read
         assert!(crate::dump_frame(&app, 100, 30).contains("# general  ship things"), "{frame}");
@@ -1834,8 +1833,8 @@ mod tests {
         // and opening it again brings the rows back
         app.toggle_fold();
         let frame = sidebar(&app);
-        assert!(frame.contains("# help 2"), "{frame}");
-        assert!(frame.contains("TEXT CHANNELS") && !frame.contains('\u{25b8}'), "{frame}");
+        assert!(row_with(&frame, "help").trim_end().ends_with('2'), "{frame}");
+        assert!(frame.contains("text channels") && !frame.contains('\u{25b8}'), "{frame}");
     }
 
     #[test]
@@ -2086,7 +2085,7 @@ mod tests {
         let glyph = app.theme.icons.thread;
         let wanted = format!("{glyph}2");
 
-        let row = row_with(&sidebar(&app), "# general");
+        let row = row_with(&sidebar(&app), "general");
         assert!(row.contains(&wanted), "{row}");
 
         // and a shut category counts them the same way
@@ -2103,7 +2102,7 @@ mod tests {
         assert!(row.contains(&wanted), "{row}");
         // the count rides beside the marker rather than on top of the name: a category
         // that had room for both keeps its whole name
-        assert!(row.contains("TEXT CHANNELS"), "{row}");
+        assert!(row.contains("text channels"), "{row}");
     }
 
     #[test]
@@ -2125,7 +2124,7 @@ mod tests {
         let frame = crate::dump_frame(&app, 100, 30);
         let row = frame
             .lines()
-            .find(|line| line.contains("# a-name"))
+            .find(|line| line.contains("  a-name"))
             .unwrap_or_default()
             .to_owned();
         // the name gives way with a cut, and the badge that says why the channel matters
@@ -2155,7 +2154,7 @@ mod tests {
             .to_owned();
         // the fold carries the marker, and the rows it stands in for are not drawn
         assert!(row.contains(glyph), "{row}");
-        assert!(!frame.contains("# general"), "{frame}");
+        assert!(!frame.contains("general"), "{frame}");
 
         // opened again, the channel row carries it and the category does not: two
         // markers for one thread would be noise
@@ -2163,11 +2162,11 @@ mod tests {
         let open = sidebar(&app);
         let row = open
             .lines()
-            .find(|line| line.contains("TEXT CHANNELS"))
+            .find(|line| line.contains("text channels"))
             .unwrap_or_default()
             .to_owned();
         assert!(!row.contains(glyph), "{row}");
-        assert!(open.contains("# general"), "{open}");
+        assert!(open.contains("general"), "{open}");
     }
 
     #[test]
@@ -2178,7 +2177,7 @@ mod tests {
             (row.unread, row.mentions) = (false, 0);
         }
         let glyph = app.theme.icons.thread;
-        let rail_row = |text: &str| row_with(text, "# general");
+        let rail_row = |text: &str| row_with(text, "general");
         let before = sidebar(&app);
         assert!(rail_row(&before).contains(glyph), "{before}");
 
@@ -2259,9 +2258,15 @@ mod tests {
             .iter()
             .position(|row| row.id == channel)
             .expect("the row");
-        let dot = Theme::default().icons.unread;
+        // an unread channel is bold and a read one is not, which is all that says so
+        let bold = |app: &App| {
+            let buffer = cells(app, 100, 30);
+            let list = app.regions.get().channels;
+            let y = app.channel_rows.borrow()[index].expect("the row is on screen").0;
+            buffer[(list.x + 2, y)].modifier.contains(Modifier::BOLD)
+        };
         // the rail's own row for the channel, not the header above the messages
-        let rail_row = |text: &str| row_with(text, "# general");
+        let rail_row = |text: &str| row_with(text, "general");
 
         // the server has not answered the ack yet, so the row still counts mentions
         app.snapshot.channels[index].unread = true;
@@ -2276,16 +2281,15 @@ mod tests {
         assert!(!rail_row(&after).contains(" 3"), "{after}");
         assert_eq!(app.snapshot.channels[index].mentions, 0);
 
-        // a dot with no mention count goes the same way
+        // being unread with nothing for you in it goes the same way
         app.snapshot.channels[index].unread = true;
         app.snapshot.channels[index].mentions = 0;
-        let before = sidebar(&app);
-        assert!(rail_row(&before).contains(dot), "{before}");
+        app.focus = crate::app::Pane::Messages;
+        assert!(bold(&app));
         app.keep_acked();
-        let after = sidebar(&app);
-        assert!(!rail_row(&after).contains(dot), "{after}");
+        assert!(!bold(&app));
 
-        // something newer arrives: the dot belongs back until that is acked too
+        // something newer arrives: it is unread until that is acked too
         let mut newer = app.snapshot.messages.last().expect("messages").clone();
         newer.id = "brand-new".into();
         app.snapshot.messages.push(newer);
@@ -2429,7 +2433,7 @@ mod tests {
             "the cursor walked off the screen:\n{frame}"
         );
         assert!(
-            !frame.contains("TEXT CHANNELS"),
+            !frame.contains("text channels"),
             "the top of the list should have scrolled away:\n{frame}"
         );
     }
@@ -2493,7 +2497,7 @@ mod tests {
     fn a_jump_that_could_not_land_says_so_on_screen() {
         let mut app = main_app();
         app.notice = Some("that message is further back than the messages loaded".to_owned());
-        let frame = crate::dump_frame(&app, 100, 30);
+        let frame = crate::dump_frame(&app, 130, 30);
         assert!(frame.contains("further back than the messages loaded"), "{frame}");
     }
 

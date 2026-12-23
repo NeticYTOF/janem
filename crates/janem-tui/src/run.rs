@@ -521,7 +521,13 @@ impl Live {
                     self.dirty = true;
                 }
                 janem_discord::ClientEvent::UserSettings { folders } => {
+                    // they start shut, the way a drawer does: a list of everything at once is
+                    // not a list anybody can read. after that they stay how they were left
+                    let first = app.folders.is_empty();
                     app.folders = folder_rows(&folders);
+                    if first {
+                        app.closed_folders = app.folders.iter().filter_map(|folder| folder.id.clone()).collect();
+                    }
                     self.dirty = true;
                 }
                 janem_discord::ClientEvent::AttachmentFailed { message_id, reason } => {
@@ -3750,7 +3756,7 @@ fn go_in(app: &mut App) -> Action {
 }
 
 /// whether the row under the cursor in the server list is a closed folder
-fn in_closed_folder(app: &App) -> bool {
+pub(crate) fn in_closed_folder(app: &App) -> bool {
     let Some(guild) = app.selected_guild() else { return false };
     app.folders.iter().any(|folder| {
         folder.guilds.contains(&guild.id)
@@ -7016,13 +7022,13 @@ mod tests {
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
         assert_eq!(app.channel_filter.as_deref(), Some("help"));
         let narrowed = crate::dump_frame(&app, 100, 30);
-        assert!(narrowed.contains("# help"), "{narrowed}");
+        assert!(narrowed.contains("help"), "{narrowed}");
         // the heading it belongs to stays, so a text channel never reads as a direct message
-        assert!(narrowed.contains("TEXT CHANNELS"), "the heading stays:\n{narrowed}");
+        assert!(narrowed.contains("text channels"), "the heading stays:\n{narrowed}");
         assert!(!narrowed.contains("showcase"), "the rest is narrowed away:\n{narrowed}");
         assert!(!narrowed.contains("off-topic"), "the rest is narrowed away:\n{narrowed}");
         // and a section with nothing left in it takes its heading with it
-        assert!(!narrowed.contains("VOICE"), "an empty section goes:\n{narrowed}");
+        assert!(!narrowed.contains("voice"), "an empty section goes:\n{narrowed}");
         assert_eq!(app.snapshot.channels[app.channel_index].name, "help");
 
         // and an empty line puts the whole list back

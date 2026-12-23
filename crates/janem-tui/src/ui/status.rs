@@ -21,17 +21,14 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, area: Rect) {
             "\u{25cf} ",
             ratatui::style::Style::default().fg(paint::mix(theme.color(Token::Border), theme.color(token), pulse)),
         ),
-        Span::styled(label, theme.style(if ready { Token::Muted } else { token })),
+        // while it is working the dot says so, and the words are who is signed in. how fast
+        // the connection is can be looked up, and is not worth a place on every screen
+        if ready && !app.snapshot.me.is_empty() {
+            Span::styled(app.snapshot.me.clone(), theme.style(Token::Muted))
+        } else {
+            Span::styled(label, theme.style(if ready { Token::Muted } else { token }))
+        },
     ];
-    // the latency is a measurement of a socket that is not there while the connection is
-    // down, so the number is left off rather than sitting beside "reconnecting for 42s"
-    // as if it still meant something
-    if ready && let Some(latency) = app.snapshot.latency_ms {
-        spans.push(Span::styled(format!(" {latency}ms"), theme.style(Token::Faint)));
-    }
-    if !app.snapshot.me.is_empty() {
-        spans.push(Span::styled(format!("  {}", app.snapshot.me), theme.style(Token::Muted)));
-    }
     if app.voice.is_some() {
         call(app, &mut spans);
     }
@@ -39,20 +36,22 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, area: Rect) {
     // better things to say
     if area.width >= 100 && app.overlay.is_none() {
         let made = theme.look().recipe();
-        let name = format!("{} {}", made.mark, made.name);
+        let key = app.keymap.keys_label(Binding::NextLook);
+        let name = format!("{} {}  {key}", made.mark, made.name);
         let from = area.x + 1 + paint::width_of(&spans) as u16 + 2;
         let mut regions = app.regions.get();
         regions.look_button = Some((area.y, from, from + cell_width(&name) as u16 - 1));
         app.regions.set(regions);
         spans.push(Span::raw("  "));
-        spans.push(Span::styled(name, theme.style(Token::Accent)));
+        spans.push(Span::styled(format!("{} {}", made.mark, made.name), theme.style(Token::Accent)));
+        spans.push(Span::styled(format!("  {key}"), theme.style(Token::Faint)));
     }
     let used = paint::width_of(&spans) + 2;
     paint::write(buf, area.x + 1, area.y, area.right(), &spans);
 
     // the keys sit at the far end, where they stay put while the left side changes. a
     // hint that does not fit gives way whole keys at a time, never half a word
-    let hint = hint(app, area.width);
+    let hint = hint(app);
     let mut parts: Vec<&str> = hint.split("  ").collect();
     while !parts.is_empty() {
         let said = parts.join("  ");
@@ -121,18 +120,15 @@ fn call(app: &App, spans: &mut Vec<Span<'static>>) {
 }
 
 /// the keys worth naming, given where the keys are going
-fn hint(app: &App, width: u16) -> String {
+fn hint(app: &App) -> String {
     let key = |binding| app.keymap.keys_label(binding);
     if app.overlay.is_some() {
         // the popup names its own keys, and two sets of keys on screen is one too many
         return String::new();
     }
     match app.focus {
-        Pane::Guilds => format!(
-            "up/down pick a server  enter its channels  {} go to  {} theme  ? keys",
-            key(Binding::Switcher),
-            key(Binding::NextLook),
-        ),
+        Pane::Guilds if crate::run::in_closed_folder(app) => "enter opens the folder  ? keys".to_owned(),
+        Pane::Guilds => format!("enter its channels  {} go to  ? keys", key(Binding::Switcher)),
         // in a call the channel pane also drives the people in it
         Pane::Channels if !app.voice_members.is_empty() => format!(
             "[/] pick  m mute  +/- vol  s share  {} talk  v leave",
@@ -145,15 +141,7 @@ fn hint(app: &App, width: u16) -> String {
             key(Binding::ThreadNew),
             key(Binding::ForumFilter),
         ),
-        Pane::Channels if width >= 120 => format!(
-            "up/down pick a channel  enter write in it  esc servers  {} go to  {} join voice  {} theme  ? keys",
-            key(Binding::Switcher),
-            key(Binding::Voice),
-            key(Binding::NextLook),
-        ),
-        Pane::Channels => {
-            format!("enter write here  esc servers  {} theme  ? keys", key(Binding::NextLook))
-        }
+        Pane::Channels => format!("enter write here  esc servers  {} go to  ? keys", key(Binding::Switcher)),
         // the grid is a view of the list beside it, so the hint says where the keys that
         // walk it live rather than pretending the tiles are the thing
         Pane::Messages if app.forum.is_some() && app.snapshot.messages.is_empty() && !app.editing => {
@@ -166,19 +154,12 @@ fn hint(app: &App, width: u16) -> String {
         }
         // what can be done to the message the cursor is on, at every width: a line this
         // short gives up whole keys from the end, so the ones people reach for come first
-        Pane::Messages if width >= 120 => format!(
-            "up/down scroll  i type  {} reply  {} react  {} open  {} more  esc channels  ? keys",
-            key(Binding::MessageReply),
-            key(Binding::React),
-            key(Binding::OpenSelected),
-            key(Binding::Open),
-        ),
         Pane::Messages => format!(
             "i type  {} reply  {} react  {} more  esc channels  ? keys",
             key(Binding::MessageReply),
             key(Binding::React),
             key(Binding::Open),
         ),
-        Pane::Members => "up/down pick a member  enter opens them  esc back".to_owned(),
+        Pane::Members => "enter opens them  esc back  ? keys".to_owned(),
     }
 }

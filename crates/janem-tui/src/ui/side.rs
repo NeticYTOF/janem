@@ -12,11 +12,11 @@ use crate::keymap::Binding;
 use crate::paint::{self, Row};
 use crate::theme::{Theme, Token};
 
-/// the first row of a pane: what the pane is a list of, and the line that is its top edge
+/// the first row of a pane: what the pane is a list of. air under it tells it from the list,
+/// so there is no line to box it in
 fn title(buf: &mut Buffer, app: &App, area: Rect, words: &str, keys: bool) {
     let theme = &app.theme;
     let room = (area.width as usize).saturating_sub(4);
-    let mut at = area.x;
     if !words.is_empty() {
         // the list the keys are in wears the look's mark, so where you are is never a guess
         let words = if keys {
@@ -26,22 +26,22 @@ fn title(buf: &mut Buffer, app: &App, area: Rect, words: &str, keys: bool) {
         } else {
             [Span::styled(fit(words, room), theme.bold(Token::TextStrong))]
         };
-        at = paint::write(buf, area.x + 2, area.y, area.right(), &words) + 1;
+        paint::write(buf, area.x + 2, area.y, area.right(), &words);
     }
-    paint::rule(buf, theme, at, area.y, area.right());
 }
 
 /// the line down one side of a list, between it and the pane beside it. the row that is
 /// filled stops at it
 fn edge(buf: &mut Buffer, app: &App, area: Rect, x: u16, pulled: bool) {
-    let color = app.theme.color(if pulled { Token::Accent } else { Token::Border });
+    let plane = app.theme.color(Token::Surface);
+    // quiet enough to divide without being looked at, until it is being pulled
+    let color = if pulled { app.theme.color(Token::Accent) } else { paint::mix(app.theme.paper(), app.theme.color(Token::Border), 0.45) };
     for y in area.top()..area.bottom() {
         let cell = &mut buf[(x, y)];
         // the thumb of a long list runs on the same line and is what that part of it says
         if cell.symbol() != paint::THUMB {
-            let line = if y == area.y { "\u{252c}" } else { paint::upright() };
             cell.reset();
-            cell.set_symbol(line).set_fg(color).set_bg(app.theme.color(Token::Surface));
+            cell.set_symbol(paint::upright()).set_fg(color).set_bg(plane);
         }
     }
 }
@@ -52,9 +52,9 @@ fn holds(app: &App, pane: Pane) -> bool {
     app.focus == pane && app.overlay.is_none()
 }
 
-/// what is left of a pane under its title
+/// what is left of a pane under its title, and under a row of air when there is one to spare
 fn body(area: Rect) -> Rect {
-    let top = 1.min(area.height);
+    let top = super::grid::title(area.height);
     Rect { y: area.y + top, height: area.height - top, ..area }
 }
 
@@ -154,7 +154,7 @@ fn rail(app: &App) -> Vec<RailEntry> {
                     .name
                     .clone()
                     .filter(|name| !name.trim().is_empty())
-                    .unwrap_or_else(|| first.name.clone()),
+                    .unwrap_or_else(|| format!("{} servers", inside.len())),
                 unread: inside.iter().map(|at| app.snapshot.guilds[*at].unread).sum(),
                 mentions: inside.iter().map(|at| app.snapshot.guilds[*at].mentions).sum(),
             }
@@ -253,8 +253,12 @@ pub(super) fn guilds(buf: &mut Buffer, app: &App, area: Rect) {
         if here {
             selected = Some(rows.len());
         }
-        let style = if here || guild.unread > 0 || guild.mentions > 0 {
-            theme.bold(if here { Token::TextStrong } else { Token::Unread })
+        // most servers have something new in them most of the time, so that is a step of tone
+        // and no more. bold is for the one that is open
+        let style = if here {
+            theme.bold(Token::TextStrong)
+        } else if guild.unread > 0 || guild.mentions > 0 {
+            theme.style(Token::Text)
         } else {
             theme.style(Token::Faint)
         };
@@ -293,15 +297,21 @@ pub(super) fn guilds(buf: &mut Buffer, app: &App, area: Rect) {
             owners.push(Some(entry.first));
             continue;
         }
-        let base = (area.width as usize).saturating_sub(3 + paint::width_of(&left));
-        // the count gives way before the name is cut: a stub of a name beside a number is
-        // worse than the name on its own
-        if !right.is_empty() && paint::width_of(&right) + guild.name.chars().count() >= base {
+        let base = (area.width as usize).saturating_sub(4 + paint::width_of(&left));
+        let name = plain(&guild.name);
+        // in a tight list the count gives way before the name is cut: a stub of a name beside
+        // a number is worse than the name on its own
+        if !right.is_empty() && base < 14 && paint::width_of(&right) + name.chars().count() >= base {
             right.clear();
         }
-        left.push(Span::styled(fit(&guild.name, base.saturating_sub(room_for(&right))), style));
-        rows.push(Row { left, right, key: guild.id.clone(), quiet: here, ..Row::default() });
+        left.push(Span::styled(fit(name, base.saturating_sub(room_for(&right))), style));
+        rows.push(Row { left, right: off_the_edge(right), key: guild.id.clone(), quiet: here, ..Row::default() });
         owners.push(Some(entry.first));
+        // people and servers are two different things to look for
+        if guild.id == "dm" && super::grid::title(area.height) > 1 {
+            rows.push(Row { inert: true, ..Row::default() });
+            owners.push(None);
+        }
     }
     let offset = paint::list(buf, app, "guilds", inner, &rows, selected, focused, plane);
     edge(buf, app, area, area.right() - 1, false);
@@ -330,6 +340,20 @@ fn plain(name: &str) -> &str {
     if bare.is_empty() { name } else { bare }
 }
 
+/// a category's name, said rather than shouted: nearly every server writes them in capitals
+fn spoken(name: &str) -> String {
+    let bare = plain(name);
+    if bare.chars().any(char::is_lowercase) { bare.to_owned() } else { bare.to_lowercase() }
+}
+
+/// a cell of air between what is at the end of a row and the line beside the list
+fn off_the_edge(mut right: Vec<Span<'static>>) -> Vec<Span<'static>> {
+    if !right.is_empty() {
+        right.push(Span::raw(" "));
+    }
+    right
+}
+
 /// what is waiting in a channel, against the right edge so a column of them can be read
 fn waiting(app: &App, key: &str, threads: u32, mentions: u32, unread: bool) -> Vec<Span<'static>> {
     let theme = &app.theme;
@@ -337,7 +361,9 @@ fn waiting(app: &App, key: &str, threads: u32, mentions: u32, unread: bool) -> V
     let tail = if mentions > 0 {
         Some(badge(app, key, mentions))
     } else if unread {
-        Some(Span::styled(theme.icons.unread, theme.style(Token::Unread)))
+        // the name is bright and bold, which says it. a dot beside it would say it twice, on
+        // nearly every row
+        None
     } else {
         // one mark to a row, and the channel's own news says more than its threads'
         Some(thread_badge(theme, threads)).filter(|said| !said.is_empty()).map(|said| Span::styled(said, theme.style(Token::Info)))
@@ -386,7 +412,7 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
     };
     title(buf, app, area, server, focused);
     let inner = body(area);
-    let width = (inner.width as usize).saturating_sub(3);
+    let width = (inner.width as usize).saturating_sub(4);
     let reading = app.reading_channel();
 
     let mut rows: Vec<Row> = Vec::new();
@@ -446,12 +472,17 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
             // only a shut one needs a mark, to say there is something in it
             let mark = if folded { "\u{25b8} " } else { "" };
             let room = width.saturating_sub(mark.chars().count() + room_for(&right));
+            let tone = if folded && unread {
+                theme.color(Token::Unread)
+            } else {
+                paint::mix(theme.color(Token::Faint), theme.color(Token::Accent), 0.5)
+            };
             rows.push(Row {
                 left: vec![
                     Span::styled(mark, theme.style(Token::Faint)),
-                    Span::styled(fit(plain(&channel.name), room), theme.style(Token::Faint)),
+                    Span::styled(fit(&spoken(&channel.name), room), Style::default().fg(tone)),
                 ],
-                right,
+                right: off_the_edge(right),
                 key: channel.id.clone(),
                 heading: true,
                 ..Row::default()
@@ -464,7 +495,7 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
             selected = Some(rows.len());
         }
         let open = reading.as_deref() == Some(channel.id.as_str());
-        let right = waiting(
+        let mut right = waiting(
             app,
             &channel.id,
             app.channel_unread_threads(&channel.id),
@@ -473,9 +504,13 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
         );
         // a person is their name, and has nothing in front of it
         let people = dms && app.snapshot.dms.iter().any(|dm| dm.id == channel.id);
-        let glyph = if people { String::new() } else { format!("{} ", glyph(theme, channel)) };
+        // nearly everything is a place to talk, so only what is not says what it is, at the end
+        // of its row where it leaves the names in one straight column
+        if right.is_empty() && (channel.is_voice || channel.is_forum) {
+            right.push(Span::styled(glyph(theme, channel), theme.style(Token::Faint)));
+        }
         let name = if people { channel.name.as_str() } else { plain(&channel.name) };
-        let room = width.saturating_sub(glyph.chars().count() + room_for(&right));
+        let room = width.saturating_sub(room_for(&right));
         // a name brightens as it goes unread rather than blinking on
         let loud = app.motion.to(
             &format!("loud:{}", channel.id),
@@ -492,11 +527,8 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
             style = style.add_modifier(Modifier::BOLD);
         }
         rows.push(Row {
-            left: vec![
-                Span::styled(glyph, theme.style(Token::Faint)),
-                Span::styled(fit(name, room), style),
-            ],
-            right,
+            left: vec![Span::styled(fit(name, room), style)],
+            right: off_the_edge(right),
             key: channel.id.clone(),
             quiet: open,
             ..Row::default()
@@ -702,7 +734,12 @@ fn presence_note(app: &App, width: usize) -> Option<&'static str> {
 fn person_row<'a>(app: &App, member: &crate::app::MemberRow, width: usize) -> Row<'a> {
     let theme = &app.theme;
     let (dot, token) = presence(theme, &member.status);
-    let color = super::tint(app, Some(member), &member.name, member.id.parse().ok());
+    // a colour here is a role somebody was given. a made up one for everybody else would be a
+    // column of confetti
+    let color = match member.role_color {
+        Some(_) => super::tint(app, Some(member), &member.name, member.id.parse().ok()),
+        None => theme.color(Token::Text),
+    };
     // somebody who is out keeps their colour, with the light off
     let color = if member.status != "offline" {
         color
@@ -855,5 +892,33 @@ pub(super) fn presence(theme: &Theme, status: &str) -> (&'static str, Token) {
         "idle" => (theme.icons.idle, Token::Warn),
         "dnd" => (theme.icons.dnd, Token::Danger),
         _ => (theme.icons.offline, Token::Faint),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_is_said_without_what_a_server_dressed_it_in() {
+        assert_eq!(plain("\u{1f4ac}\u{2503}general"), "general");
+        assert_eq!(plain("\u{2728}Starfall\u{2728}"), "Starfall");
+        assert_eq!(plain("\u{1f33f}"), "\u{1f33f}", "a name that is only a picture stays");
+        assert_eq!(spoken("\u{2500}\u{2500} COMMUNITY \u{2500}\u{2500}"), "community");
+        assert_eq!(spoken("Off Topic"), "Off Topic", "a name nobody shouted is left alone");
+    }
+
+    #[test]
+    fn a_folder_with_no_name_says_how_many_are_in_it() {
+        let mut app = App::new(Theme::default());
+        app.snapshot = crate::app::mock_snapshot();
+        app.folders = vec![crate::app::FolderRow {
+            id: Some("9".into()),
+            name: None,
+            color: None,
+            guilds: vec!["1".into(), "2".into()],
+        }];
+        app.closed_folders = vec!["9".into()];
+        assert!(rail(&app).iter().any(|entry| entry.row.name == "2 servers"));
     }
 }

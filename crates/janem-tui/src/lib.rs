@@ -143,7 +143,7 @@ mod tests {
         assert_eq!(lines.len(), 30);
         assert!(text.contains("general"), "{text}");
         assert!(text.contains("agneya"), "{text}");
-        assert!(text.contains("ready"), "{text}");
+        assert!(text.contains("general  ship"), "{text}");
     }
 
     #[test]
@@ -190,7 +190,7 @@ mod tests {
         for server in ["dm", "hc", "lo", "id", "sh"] {
             assert!(frame.lines().any(|line| line.chars().skip(2).take(2).eq(server.chars())), "{frame}");
         }
-        assert!(frame.contains("# off-topic"), "{frame}");
+        assert!(frame.contains("off-topic"), "{frame}");
     }
 
     #[test]
@@ -268,7 +268,7 @@ mod tests {
         assert!(text.contains("help"), "{text}");
         assert!(text.contains("which keyboard"), "{text}");
         // the channel list it replaced is gone
-        assert!(!text.contains("# off-topic"), "{text}");
+        assert!(!text.contains("off-topic"), "{text}");
     }
 
 

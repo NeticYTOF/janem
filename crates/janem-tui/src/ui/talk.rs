@@ -142,9 +142,7 @@ pub(super) fn header(buf: &mut Buffer, app: &App, area: Rect) {
             spans.push(Span::styled(format!("  {}", fit(line, room)), theme.style(Token::Muted)));
         }
     }
-    // the line that is the top edge of the pane runs on from the words
-    let at = paint::write(buf, from, area.y, area.right(), &spans) + 1;
-    paint::rule(buf, theme, at, area.y, area.right());
+    paint::write(buf, from, area.y, area.right(), &spans);
     if right > 0 && used + right + 4 < area.width as usize {
         let x = area.right() - right as u16 - 2;
         // where it landed, so a click on it can be answered rather than landing on the

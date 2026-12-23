@@ -12,15 +12,15 @@ use serde::Deserialize;
 /// every colour the interface uses, by name
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Token {
-    /// the deepest plane: the status line, code, the dark behind a popup, and the ink that is written on saffron, on paper and on a nameplate
+    /// the ink: what is written on saffron, on paper and on a nameplate, and the dark a picture is looked at on
     Bg,
-    /// the cobalt of the index and the header
+    /// the lists either side of the conversation. the terminal's own background unless a theme says otherwise
     Surface,
-    /// the page: the conversation and the people in it
+    /// everything else that is not a panel. the terminal's own background unless a theme says otherwise
     Canvas,
     /// the picked message, the composer while nobody is typing in it
     SurfaceAlt,
-    /// popups and menus, the same glaze as the index
+    /// popups and menus
     Overlay,
     /// thin rules and the empty part of a bar
     Border,
@@ -48,7 +48,7 @@ pub enum Token {
     Info,
     /// inline code and code blocks
     Code,
-    /// a message that mentions you
+    /// behind a message that mentions you. the terminal's own background unless a theme says otherwise
     MentionBg,
     /// unread markers
     Unread,
@@ -59,24 +59,22 @@ impl Token {
     pub const fn default_color(self) -> Color {
         match self {
             Self::Bg => Color::Rgb(0x0a, 0x11, 0x28),
-            Self::Surface => Color::Rgb(0x1a, 0x38, 0x80),
-            Self::Canvas => Color::Rgb(0x0f, 0x18, 0x36),
+            Self::Surface | Self::Canvas | Self::MentionBg => Color::Reset,
             Self::SurfaceAlt => Color::Rgb(0x25, 0x34, 0x6a),
             Self::Overlay => Color::Rgb(0x1f, 0x3f, 0x8e),
             Self::Border => Color::Rgb(0x3a, 0x4d, 0x8a),
             Self::BorderFocus => Color::Rgb(0x6f, 0x87, 0xcc),
             Self::Text => Color::Rgb(0xe4, 0xe2, 0xdd),
             Self::TextStrong => Color::Rgb(0xfb, 0xf5, 0xe6),
-            Self::Muted => Color::Rgb(0xc0, 0xcb, 0xe8),
-            Self::Faint => Color::Rgb(0x9d, 0xad, 0xd8),
-            Self::Accent => Color::Rgb(0xff, 0xc2, 0x47),
+            Self::Muted => Color::Rgb(0xc4, 0xce, 0xe8),
+            Self::Faint => Color::Rgb(0xb8, 0xc2, 0xdc),
+            Self::Accent => Color::Rgb(0xff, 0xc5, 0x4f),
             Self::AccentDim => Color::Rgb(0xb9, 0x8a, 0x3a),
-            Self::Ok => Color::Rgb(0x7f, 0xe0, 0xa0),
-            Self::Warn => Color::Rgb(0xff, 0xa5, 0x66),
-            Self::Danger => Color::Rgb(0xff, 0x9a, 0x94),
-            Self::Info => Color::Rgb(0x62, 0xd6, 0xd0),
+            Self::Ok => Color::Rgb(0x85, 0xe1, 0xa4),
+            Self::Warn => Color::Rgb(0xfe, 0xc2, 0x94),
+            Self::Danger => Color::Rgb(0xfd, 0xbf, 0xb6),
+            Self::Info => Color::Rgb(0x85, 0xdd, 0xd5),
             Self::Code => Color::Rgb(0xcf, 0xe3, 0xb0),
-            Self::MentionBg => Color::Rgb(0x23, 0x26, 0x40),
             Self::Unread => Color::Rgb(0xfb, 0xf5, 0xe6),
         }
     }
@@ -251,6 +249,7 @@ pub fn colour_text(color: Color) -> String {
         Color::LightMagenta => "lightmagenta".to_owned(),
         Color::LightCyan => "lightcyan".to_owned(),
         Color::White => "white".to_owned(),
+        Color::Reset => "terminal_default".to_owned(),
         other => format!("{other:?}").to_lowercase(),
     }
 }
@@ -325,13 +324,17 @@ mod tests {
     fn defaults_are_the_spec_palette() {
         let theme = Theme::default();
         assert_eq!(theme.color(Token::Bg), Color::Rgb(0x0a, 0x11, 0x28));
-        assert_eq!(theme.color(Token::Accent), Color::Rgb(0xff, 0xc2, 0x47));
+        assert_eq!(theme.color(Token::Accent), Color::Rgb(0xff, 0xc5, 0x4f));
+        // the default surface is whatever the terminal has behind it
+        for token in [Token::Surface, Token::Canvas, Token::MentionBg] {
+            assert_eq!(theme.color(token), Color::Reset, "{}", token.name());
+        }
     }
 
     #[test]
     fn every_word_can_be_read_on_every_plane_it_is_written_on() {
         use crate::paint::contrast;
-        let planes = [Token::Bg, Token::Surface, Token::Canvas, Token::Overlay, Token::MentionBg];
+        let planes = [Token::Bg, Token::SurfaceAlt, Token::Overlay].map(Token::default_color);
         let words = [
             Token::Text,
             Token::TextStrong,
@@ -346,12 +349,22 @@ mod tests {
         ];
         for plane in planes {
             for word in words {
-                let ratio = contrast(word.default_color(), plane.default_color());
-                // the faintest words are still words; everything else clears the bar
-                // for body text
-                let least = if word == Token::Faint { 3.9 } else { 4.5 };
-                assert!(ratio >= least, "{} on {} is {ratio:.2}", word.name(), plane.name());
+                let ratio = contrast(word.default_color(), plane);
+                assert!(ratio >= 4.5, "{} on {plane:?} is {ratio:.2}", word.name());
             }
+        }
+        // outside a panel there is no plane, only the terminal, so the same words are held
+        // to a black one and to a middle grey one. white itself is only 3.95 on that grey
+        for word in words {
+            let color = word.default_color();
+            let (black, grey) = (contrast(color, crate::paint::BLACK), contrast(color, crate::paint::GREY));
+            let least = match word {
+                Token::Text | Token::TextStrong => 3.0,
+                Token::Faint => 2.2,
+                _ => 2.49,
+            };
+            assert!(black >= 7.0, "{} on black is {black:.2}", word.name());
+            assert!(grey >= least, "{} on grey is {grey:.2}", word.name());
         }
         // ink is read on the three light things: the row the keys are on, the paper that
         // is typed on, and everybody's nameplate

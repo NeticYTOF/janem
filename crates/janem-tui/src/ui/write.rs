@@ -1,14 +1,14 @@
 //! The box you type in, and the suggestions above it.
 //!
-//! It is set as the next line of the conversation: your plate in the gutter, and beside it
-//! the words, on a strip as wide as the column that turns to paper while letters are letters.
+//! It is set as the next line of the conversation: the words start in the same column, on a
+//! strip as wide as the pane that turns to paper while letters are letters.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 
-use super::{Column, cell_width, draft_rows, fit, fit_tail, person, plate, wrap};
+use super::{Column, cell_width, draft_rows, fit, fit_tail, person, wrap};
 use crate::app::{App, MESSAGE_LIMIT, Pane};
 use crate::keymap::Binding;
 use crate::paint::{self, Row};
@@ -190,7 +190,7 @@ impl Paper {
             tone: part(Token::SurfaceAlt, paper),
             words: part(Token::Text, ink),
             quiet: part(Token::Faint, paint::mix(paper, ink, 0.62)),
-            cursor: part(Token::Accent, theme.color(Token::Surface)),
+            cursor: part(Token::Accent, theme.color(Token::Overlay)),
         }
     }
 }
@@ -235,16 +235,6 @@ pub(super) fn composer(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
     if input.height == 0 {
         return;
     }
-    // your plate, where it will hang once this is said
-    if column.gutter > 0 && !app.snapshot.me.is_empty() {
-        let color = person(app, &app.snapshot.me, None);
-        let mine = plate(app, &app.snapshot.me, color, column.gutter as usize);
-        let wide = cell_width(&mine.content) as u16;
-        let at = Rect { x: from - 1 - wide, y: input.y, width: wide, height: 1 };
-        paint::write(buf, at.x, at.y, at.right(), &[mine]);
-        paint::veil(buf, at, paper.tone, (1.0 - awake) * 0.55);
-    }
-
     if app.composer.is_empty() {
         let key = app.keymap.keys_label(Binding::Compose);
         let (place, name) = match &app.thread_open {

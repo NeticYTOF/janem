@@ -37,24 +37,24 @@ on top, so both have room for whole names and the conversation has the width tha
 server rail would take.
 
 ```
- dms               2 | # general  topic            threads   24 people
- hack club         2 |
- loadout             |  [agneya] what was said          9:41 pm  owner 1
- hack club           |           more of what was said           . aarav
- v TEXT CHANNELS     |
- # general         . |   [aarav] an answer              9:42 pm  online 2
- # help            2 |                                           . someone
-                     |   [aarav] [ message #general, i to type ]
+ servers ----------+  hack club --------+  # general  topic ---- threads -+ 24 people --
+ dms              2|  v TEXT CHANNELS   |  [agneya] 9:41 pm                | owner 1
+ hack club        2|    # general      .|  what was said                   | . aarav
+ loadout           |    # help         2|  more of what was said           |
+                   |                    |                                  | online 2
+                   |                    |  [aarav] 9:42 pm                 | . someone
+                   |                    |  an answer                       |
+                   |                    | [ message #general, i to type  ] | 18 more (n)
  . ready 38ms  aarav                            j/k move  i type  ? keys
 ```
 
 Four colours have one job each, and that is the whole idea:
 
-- cobalt is the client: the index, the header, every popup. the talk is on ink.
+- the terminal's own background is behind everything, and only a panel is filled: the row
+  the keys are on, nameplates, the box that is typed in, popups. cobalt is the popups.
 - a person is a tile. everybody has one colour, their role colour when they have one and
   one of eight picked by their id when they do not. in the conversation it is a plate
-  with their name on it in ink, hung in a gutter beside the words; elsewhere it is the
-  colour of their name.
+  exactly as wide as their name, in ink; elsewhere it is the colour of their name.
 - saffron is you. the row the keys are on is filled with it, and no other row is, so
   there is never a question of where a key will land. mentions of you are written in it.
 - one channel is open and one row has the keys. when the keys are elsewhere the open row
@@ -64,21 +64,24 @@ Four colours have one job each, and that is the whole idea:
   popup's filter is always paper, and nothing else on the screen is light, so whether `j`
   is a letter or a key can be seen rather than remembered.
 
-The conversation is set like a script. The plate hangs against the start of the words,
-every line starts in the same column, and the clock keeps the right. The gutter is 16
-cells in a pane of 88, 13 from 66 and 10 from 48; under that the plate sits on a line of
-its own above the words. The window
+A message is a plate with its clock one cell beside it, its words on the rows under that,
+and one row of air before somebody else speaks. What the same person says within seven
+minutes goes straight under, a reply included, with no plate, no clock and no air; its
+clock shows at the end of its first line while the cursor is on it. Plates and words start
+two cells into the pane, and the two cells hold the marks beside a message. A day line has
+air before it and none after. Every title, channel, person and divider is one row, and the
+only air in a list is the row between two groups of people. These are concord's numbers
+(`MESSAGE_ROW_GAP`, `MESSAGE_SELECTION_PREFIX_WIDTH`, `AUTHOR_GROUP_MAX_GAP`). The window
 opens on the start of a message, never on the tail of one: a name over half a sentence
 reads as if that was all they said. A message too tall to fit shows its start and its end
 with a row between them saying how many lines are folded, and `ctrl+u` and `ctrl+d` read
-through it. The window stays where it is while the cursor moves inside it. The composer is the next line of the script, with your plate
-beside it, and the menus about a message line up with the same column.
+through it. The window stays where it is while the cursor moves inside it. The composer's words start in the same
+column.
 
 - servers: all of them while there are few. a long list gets a quarter of the height, and
   up to six tenths while it is focused.
 - index: 23 cells, any width from 12 to 40 a person drags it to, and never more than two
   fifths of the screen.
-- under 28 rows the air around the headers goes, so a short terminal keeps its messages.
 - member list: 24 cells from 110 cols. under that it opens at 18 while it is focused and closes behind you. the people who
   are around are grouped under their highest role, the heading wearing that role's own
   colour and counting the people under it (`owner 1`, `maintainer 1`), and everyone with
@@ -126,30 +129,32 @@ default so a partial theme is valid.
 
 | token | default | used for |
 | --- | --- | --- |
-| `bg` | `#0a1128` | the status line, code, and the ink on every plate, saffron row and strip of paper |
-| `surface` | `#1a3880` | the index and the header |
-| `canvas` | `#0f1836` | the conversation and the people |
+| `bg` | `#0a1128` | the ink on every plate, saffron row and strip of paper, and the dark behind a picture |
+| `surface` | the terminal's | behind the lists |
+| `canvas` | the terminal's | behind everything else that is not a panel |
 | `surface_alt` | `#25346a` | the picked message, the composer while nobody types in it |
 | `overlay` | `#1f3f8e` | popups |
 | `border` | `#3a4d8a` | thin rules, the empty part of a poll bar |
-| `border_focus` | `#6f87cc` | scroll thumbs, reaction chips |
+| `border_focus` | `#6f87cc` | scroll thumbs |
 | `text` | `#e4e2dd` | message bodies, list items |
 | `text_strong` | `#fbf5e6` | titles, and the paper that is typed on |
-| `muted` | `#c0cbe8` | secondary text |
-| `faint` | `#9dadd8` | timestamps, placeholders, headings |
-| `accent` | `#ffc247` | you: the row the keys are on, mentions |
-| `accent_dim` | `#b98a3a` | the edge of a message that mentions you |
-| `ok` | `#7fe0a0` | online, connected |
-| `warn` | `#ffa566` | idle, degraded, rate limited |
-| `danger` | `#ff9a94` | errors, dnd, destructive actions |
-| `info` | `#62d6d0` | links, tags, threads |
+| `muted` | `#c4cee8` | secondary text |
+| `faint` | `#b8c2dc` | timestamps, placeholders, headings |
+| `accent` | `#ffc54f` | you: the row the keys are on, mentions |
+| `accent_dim` | `#b98a3a` | the picked forum tile while the keys are elsewhere |
+| `ok` | `#85e1a4` | online, connected |
+| `warn` | `#fec294` | idle, degraded, rate limited |
+| `danger` | `#fdbfb6` | errors, dnd, destructive actions |
+| `info` | `#85ddd5` | links, tags, threads |
 | `code` | `#cfe3b0` | code |
-| `mention_bg` | `#232640` | a message that mentions you |
+| `mention_bg` | the terminal's | behind a message that mentions you |
 | `unread` | `#fbf5e6` | unread names and dots |
 
 A role colour too close to the tone behind it is moved towards `text_strong` until it
 reaches a contrast of 4.5, and one that already reads is left as it was chosen. A test
-holds the text tokens to a readable contrast on the planes they are drawn on.
+holds the text tokens to 4.5 on the panels, and off them, where there is only the
+terminal, to 7 on black and on `#808080` to 3 for text, 2.5 for the rest and 2.2 for
+`faint`. White is 3.95 on that grey. A theme file can give `surface` and `canvas` a colour.
 
 ### text
 
@@ -161,8 +166,7 @@ theme it is often past reading.
 
 ### spacing
 
-One unit is one cell. Panes touch, and the change of tone is the edge; the people, who are on the
-same page as the talk, get a thin rule. A slab - the composer, a card, a forum tile -
+One unit is one cell. Panes touch, with a thin line between them. A slab - the composer, a card -
 ends in half a cell at the top and bottom, which gives it padding without spending a whole
 row. A line of a message is never longer than 84 cells, however wide the terminal is.
 
@@ -181,11 +185,11 @@ fields; adding a set is adding one struct.
 | server row | the whole name, how many mentions or dms are waiting, bright when unread, lit when open. a folder is a row with a caret in the colour the folder was given |
 | channel row | type glyph, name, the thread glyph when a thread under it is unread and the count beside it (`<glyph>3`) when more than one is, unread dot or mention count, thread indent, voice user rows beneath. a category row carries the same marker when a thread under any of its channels is unread, counting them all, so a fold never hides one and never rounds two waiting threads down to one |
 | channel header | name, topic on the right when it fits, and the channel's thread count at the right edge with one cell of air before the pane's edge (`<thread glyph> 3 threads, 2 unread`). the count is left off when the channel holds none, so a quiet channel's header says nothing rather than saying zero, and it is left off while a thread is open, because there it would be a count of the channel underneath. the topic gives way to the count rather than the other way round, so a long topic cannot push it off the line. a click on the count opens the thread list already narrowed to that channel, which is the question the number raises, and the click stops there rather than also landing on the conversation underneath. connection pill. while a thread is open the name is the thread's own with the thread glyph, followed by `in #<parent>` in `faint`, so the reader is told which channel the messages belong under; the line above the composer then reads `<thread> in #<parent> - esc leaves`, and the placeholder reads `message <thread glyph> <thread>, i to type` rather than naming the channel underneath |
-| message row | the author's plate in the gutter, body, attachments, embeds, reactions, reply preview, and the clock at the right end of the first line with `edited` or `sending` before it. the picked message is lit with a saffron edge, and the status line names what can be done to it. one that mentions you has a dim saffron edge |
-| message group | consecutive messages from one author inside 5 minutes share one header |
+| message row | the author's plate, the clock and `edited` or `sending` on one row, then the reply preview, body, embeds, attachments and reactions. the picked message is lit with a saffron edge, and the status line names what can be done to it. one that mentions you has a saffron bar |
+| message group | consecutive messages from one author inside 7 minutes share one header |
 | composer | multi-line, mention autocomplete above it, attachment tray, char counter when over 1800 |
 | member row | status dot, name in role colour, bot tag, group headers by role |
-| popup frame | a drawer that stands on the status line, or a card beside what it is about. the title is at the top with the keys at the right of it, or under it when they do not both fit. the screen behind it is dimmed, all but the message it is about |
+| popup frame | a drawer that stands on the status line, or a card beside what it is about. the title is at the top with the keys at the right of it, or under it when they do not both fit. nothing behind it changes |
 | list row | primary text, right-aligned meta. filled with saffron and written in ink when the keys are on it, a step lighter when it is picked or open and the keys are elsewhere. picking a row that deletes something fills it with `danger` instead |
 | notice | a card at the top right of the conversation, gone after a few seconds or on the next key that does something |
 | status line | connection state, latency while the connection is ready (the number is a measurement of a socket that is not there once it drops, so it is left off rather than sitting beside `reconnecting for 42s`), rate limit state, unread total, mode hint, and in a call where the join has got to (`asking to join`, `opening the socket`, `handshaking`, then the count of people in it) beside whether the microphone is open. a build without the audio feature keeps the call up and sends nothing, so the microphone slot says `no sound in this build` instead of claiming a microphone it cannot use: a silent call that looks fine is the one thing this line must never do |
@@ -246,7 +250,7 @@ drawer: it comes up out of the composer, and the line that filters it is on the 
 composer was on, so whatever is being typed is typed in one place and does not move while
 the list over it changes. A drawer that is typed in keeps the height of its whole list
 while it is filtered. It leaves the index alone. A menu about a message opens against that
-message, which stays lit, and a person's card opens beside their row in the member list. A
+message, and a person's card opens beside their row in the member list. A
 popup scrolls when its rows do not fit. A row too long for the popup is cut, and said whole
 under the list while the cursor is on it. Letters type wherever there is a line to type
 in, and the arrows walk the list. `esc` closes the topmost one and nothing else.

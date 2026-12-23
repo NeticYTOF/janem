@@ -6,28 +6,48 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 
-use super::{Look, fit, person};
+use super::{fit, person};
 use crate::app::{App, ChannelRow, Connection, Pane};
 use crate::keymap::Binding;
 use crate::paint::{self, Row};
 use crate::theme::{Theme, Token};
 
-/// the first row of a pane: what the pane is a list of
-fn title(buf: &mut Buffer, app: &App, area: Rect, look: Look, words: &str) {
-    let area = look.title(area);
-    let room = (area.width as usize).saturating_sub(3);
-    paint::write(
-        buf,
-        area.x + 2,
-        area.y,
-        area.right(),
-        &[Span::styled(fit(words, room), app.theme.bold(Token::TextStrong))],
-    );
+/// the first row of a pane: what the pane is a list of, and the line that is its top edge
+fn title(buf: &mut Buffer, app: &App, area: Rect, words: &str) {
+    let theme = &app.theme;
+    let room = (area.width as usize).saturating_sub(4);
+    let mut at = area.x;
+    if !words.is_empty() {
+        let words = [Span::styled(fit(words, room), theme.bold(Token::TextStrong))];
+        at = paint::write(buf, area.x + 2, area.y, area.right(), &words) + 1;
+    }
+    paint::rule(buf, theme, at, area.y, area.right());
+}
+
+/// the line down one side of a list, between it and the pane beside it. the row that is
+/// filled stops at it
+fn edge(buf: &mut Buffer, app: &App, area: Rect, x: u16, pulled: bool) {
+    let color = app.theme.color(if pulled { Token::Accent } else { Token::Border });
+    for y in area.top()..area.bottom() {
+        let cell = &mut buf[(x, y)];
+        // the thumb of a long list runs on the same line and is what that part of it says
+        if cell.symbol() != paint::THUMB {
+            let line = if y == area.y { "\u{252c}" } else { "\u{2502}" };
+            cell.reset();
+            cell.set_symbol(line).set_fg(color).set_bg(app.theme.color(Token::Surface));
+        }
+    }
+}
+
+/// whether the keys are in this list. under a popup they are in the popup, and only one row
+/// on the screen is ever filled with saffron
+fn holds(app: &App, pane: Pane) -> bool {
+    app.focus == pane && app.overlay.is_none()
 }
 
 /// what is left of a pane under its title
-fn body(area: Rect, look: Look) -> Rect {
-    let top = look.top().min(area.height);
+fn body(area: Rect) -> Rect {
+    let top = 1.min(area.height);
     Rect { y: area.y + top, height: area.height - top, ..area }
 }
 
@@ -191,22 +211,18 @@ fn initials(name: &str) -> String {
 }
 
 /// every server, the open one lit: by name, or by its initials when the rail is narrow
-pub(super) fn guilds(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
+pub(super) fn guilds(buf: &mut Buffer, app: &App, area: Rect) {
     let theme = &app.theme;
     if area.width == 0 {
         app.guild_rows.borrow_mut().clear();
         return;
     }
-    let focused = app.focus == Pane::Guilds;
+    let focused = holds(app, Pane::Guilds);
     let short = super::grid::initials(area.width);
-    // the servers are a deeper glaze than the channels beside them, and that step is the
-    // only edge between the two
-    let plane = paint::mix(theme.color(Token::Surface), theme.color(Token::Bg), 0.38);
+    let plane = theme.color(Token::Surface);
     paint::fill(buf, area, plane);
-    if !short {
-        title(buf, app, area, look, "servers");
-    }
-    let inner = body(area, look);
+    title(buf, app, area, if short { "" } else { "servers" });
+    let inner = body(area);
     let entries = rail(app);
     let mut rows: Vec<Row> = Vec::new();
     let mut owners = Vec::new();
@@ -268,6 +284,7 @@ pub(super) fn guilds(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
         owners.push(Some(entry.first));
     }
     let offset = paint::list(buf, app, "guilds", inner, &rows, selected, focused, plane);
+    edge(buf, app, area, area.right() - 1, false);
     // the owners are guild indices, so the table is as long as the server list, not as
     // long as the rows: a folder row owns the first server inside it
     *app.guild_rows.borrow_mut() = landed(&owners, app.snapshot.guilds.len(), offset, inner);
@@ -321,7 +338,7 @@ pub(super) fn glyph(theme: &Theme, channel: &ChannelRow) -> &'static str {
 }
 
 /// the channel list, or a forum's posts when one is open
-pub(super) fn channels(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
+pub(super) fn channels(buf: &mut Buffer, app: &App, area: Rect) {
     if area.width == 0 {
         app.channel_rows.borrow_mut().clear();
         app.post_rows.borrow_mut().clear();
@@ -330,31 +347,25 @@ pub(super) fn channels(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
     let plane = app.theme.color(Token::Surface);
     paint::fill(buf, area, plane);
     if app.forum.is_some() {
-        posts(buf, app, area, look, plane);
+        posts(buf, app, area, plane);
     } else {
-        channel_list(buf, app, area, look, plane);
+        channel_list(buf, app, area, plane);
     }
     // the edge between the list and the conversation can be pulled, and says so while it
     // is being pulled
-    if app.dragging.get() {
-        for y in area.top()..area.bottom() {
-            buf[(area.right() - 1, y)]
-                .set_symbol("\u{2595}")
-                .set_fg(app.theme.color(Token::Accent));
-        }
-    }
+    edge(buf, app, area, area.right() - 1, app.dragging.get());
 }
 
-fn channel_list(buf: &mut Buffer, app: &App, area: Rect, look: Look, plane: Color) {
+fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
     let theme = &app.theme;
-    let focused = app.focus == Pane::Channels;
+    let focused = holds(app, Pane::Channels);
     let server = match app.snapshot.guilds.get(app.guild_index) {
         Some(guild) if guild.id == "dm" => "direct messages",
         Some(guild) => guild.name.as_str(),
         None => "channels",
     };
-    title(buf, app, area, look, server);
-    let inner = body(area, look);
+    title(buf, app, area, server);
+    let inner = body(area);
     let width = (inner.width as usize).saturating_sub(3);
     let reading = app.reading_channel();
 
@@ -363,6 +374,9 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, look: Look, plane: Colo
     // click on the call
     let mut owners: Vec<Option<usize>> = Vec::new();
     let mut selected = None;
+    // what is under a category starts a step in from it, which is what tells the sections
+    // apart now that there is no row of air between them
+    let mut under = 0;
     for (index, channel) in app.snapshot.channels.iter().enumerate() {
         // a filter narrows the list to what matches. a category stays when something
         // under it survived, and goes when nothing did: a channel must never end up
@@ -393,10 +407,7 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, look: Look, plane: Colo
         }
         let here = index == app.channel_index;
         if channel.is_category {
-            if !rows.is_empty() {
-                rows.push(Row { inert: true, ..Row::default() });
-                owners.push(None);
-            }
+            under = 2;
             if here {
                 selected = Some(rows.len());
             }
@@ -442,7 +453,7 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, look: Look, plane: Colo
             channel.mentions,
             channel.unread,
         );
-        let room = width.saturating_sub(2 + room_for(&right));
+        let room = width.saturating_sub(2 + under + room_for(&right));
         // a name brightens as it goes unread rather than blinking on
         let loud = app.motion.to(
             &format!("loud:{}", channel.id),
@@ -460,6 +471,7 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, look: Look, plane: Colo
         }
         rows.push(Row {
             left: vec![
+                Span::raw(" ".repeat(under)),
                 Span::styled(format!("{} ", glyph(theme, channel)), theme.style(Token::Faint)),
                 Span::styled(fit(&channel.name, room), style),
             ],
@@ -473,7 +485,7 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, look: Look, plane: Colo
         if channel.is_voice {
             let before = rows.len();
             if app.voice.as_deref() == Some(channel.id.as_str()) {
-                call(app, &mut rows, width);
+                call(app, &mut rows, width, under);
             } else if let Some((_, people)) =
                 app.snapshot.voice_rooms.iter().find(|(id, _)| id == &channel.id)
             {
@@ -481,9 +493,9 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, look: Look, plane: Colo
                 // four of them is not four blank lines
                 for someone in people {
                     let mut left = vec![
-                        Span::raw("   "),
+                        Span::raw(" ".repeat(under + 2)),
                         Span::styled(
-                            fit(&someone.name, width.saturating_sub(9)),
+                            fit(&someone.name, width.saturating_sub(under + 8)),
                             theme.style(Token::Muted),
                         ),
                     ];
@@ -530,13 +542,14 @@ fn hushed(theme: &Theme, spans: &mut Vec<Span<'static>>, muted: bool, deaf: bool
 }
 
 /// the call you are in, under the channel it is in
-fn call(app: &App, rows: &mut Vec<Row<'static>>, width: usize) {
+fn call(app: &App, rows: &mut Vec<Row<'static>>, width: usize, under: usize) {
     let theme = &app.theme;
     for (position, member) in app.voice_members.iter().enumerate() {
         // the person the keys act on is marked, so a key press is never a guess
         let picked = position == app.voice_index;
         let color = person(app, &member.name, member.user_id.parse().ok());
         let mut left = vec![
+            Span::raw(" ".repeat(under)),
             Span::styled(if picked { "\u{203a}" } else { " " }, theme.style(Token::Accent)),
             Span::raw(" "),
             // a filled dot for someone talking, a hollow one for someone quiet, so a
@@ -546,7 +559,7 @@ fn call(app: &App, rows: &mut Vec<Row<'static>>, width: usize) {
                 theme.style(if member.speaking { Token::Ok } else { Token::Faint }),
             ),
             Span::styled(
-                fit(&member.name, width.saturating_sub(10)),
+                fit(&member.name, width.saturating_sub(under + 10)),
                 if member.speaking || picked {
                     Style::default().fg(color).add_modifier(Modifier::BOLD)
                 } else {
@@ -575,7 +588,7 @@ fn call(app: &App, rows: &mut Vec<Row<'static>>, width: usize) {
     }
     for line in said {
         rows.push(Row {
-            left: vec![Span::raw("  "), Span::styled(line, theme.style(Token::Faint))],
+            left: vec![Span::raw(" ".repeat(under + 2)), Span::styled(line, theme.style(Token::Faint))],
             inert: true,
             ..Row::default()
         });
@@ -600,7 +613,7 @@ fn voiceprint(app: &App, seed: usize) -> String {
 }
 
 /// a forum's posts, in place of the channel list
-fn posts(buf: &mut Buffer, app: &App, area: Rect, look: Look, plane: Color) {
+fn posts(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
     let theme = &app.theme;
     let Some((_, name)) = &app.forum else {
         return;
@@ -613,10 +626,10 @@ fn posts(buf: &mut Buffer, app: &App, area: Rect, look: Look, plane: Color) {
         Some(tag) => format!("{} {name} \u{b7} {tag}", theme.icons.forum_channel),
         None => format!("{} {name}", theme.icons.forum_channel),
     };
-    title(buf, app, area, look, &heading);
-    let inner = body(area, look);
+    title(buf, app, area, &heading);
+    let inner = body(area);
     let width = (inner.width as usize).saturating_sub(3);
-    let focused = app.focus == Pane::Channels;
+    let focused = holds(app, Pane::Channels);
     let rows: Vec<Row> = app
         .snapshot
         .posts
@@ -665,21 +678,16 @@ fn presence_note(app: &App, width: usize) -> Option<&'static str> {
 }
 
 /// the people in the server, under the highest role each of them has
-pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
+pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect) {
     let theme = &app.theme;
-    let focused = app.focus == Pane::Members;
-    // the people are a pane from the header to the status line, in the tone of the channels
-    // on the other side, so a short list ends inside something rather than in the open
+    let focused = holds(app, Pane::Members);
     let plane = theme.color(Token::Surface);
     paint::fill(buf, area, plane);
     let shown = app.snapshot.members.len();
     let total = (app.snapshot.member_count as usize).max(shown);
     let people = if total == 1 { "1 person".to_owned() } else { format!("{total} people") };
-    let mut inner = body(area, look);
-    title(buf, app, area, look, &people);
-    let page = inner;
-    inner = Rect { y: inner.y + u16::from(look.roomy), height: inner.height - u16::from(look.roomy), ..inner };
-
+    let mut inner = body(area);
+    title(buf, app, area, &people);
     if let Some(said) = presence_note(app, area.width as usize) {
         if inner.height > 3 {
             paint::write(
@@ -689,7 +697,7 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
                 inner.right(),
                 &[Span::styled(said, theme.style(Token::Warn))],
             );
-            inner = Rect { y: inner.y + 2, height: inner.height - 2, ..inner };
+            inner = Rect { y: inner.y + 1, height: inner.height - 1, ..inner };
         }
     }
 
@@ -752,7 +760,7 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
         let (dot, token) = presence(theme, &member.status);
         let color = person(app, &member.name, member.id.parse().ok());
         // somebody who is out keeps their colour, with the light off
-        let color = if here { color } else { paint::mix(color, plane, 0.5) };
+        let color = if here { color } else { paint::mix(color, theme.color(Token::Faint), 0.7) };
         let right = if member.bot {
             vec![Span::styled(theme.icons.bot, theme.style(Token::Faint))]
         } else {
@@ -785,22 +793,18 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
         } else {
             long
         };
-        // it is the foot of the pane, on the line the box beside it is typed on, so it is
-        // there however long the list is
+        // it is the last row of the pane, so it is there however long the list is
         if inner.height > 5 {
-            let y = area.bottom() - 2;
+            let y = area.bottom() - 1;
             let words = [Span::styled(fit(&said, width + 1), theme.style(Token::Faint))];
             paint::write(buf, area.x + 2, y, area.right(), &words);
-            inner.height -= 3;
+            inner.height -= 1;
         }
     }
     let offset = paint::list(buf, app, "members", inner, &rows, selected, focused, plane);
     *app.member_rows.borrow_mut() = landed(&owners, shown, offset, inner);
     // the edge can be pulled, so there is something there to pull
-    let edge = if app.dragging_members.get() { Token::Accent } else { Token::Border };
-    for y in page.top()..page.bottom() {
-        buf[(area.x, y)].set_symbol("\u{258f}").set_fg(theme.color(edge));
-    }
+    edge(buf, app, area, area.x, app.dragging_members.get());
 }
 
 /// the dot beside a person, a different shape for each state as well as a colour

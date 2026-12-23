@@ -469,6 +469,8 @@ impl Cache {
     pub fn apply(&mut self, name: &str, body: &Value) -> Result<(), Error> {
         match name {
             "READY" => self.apply_ready(body)?,
+            // the rest of what ready could not fit, sent as a second frame
+            "READY_SUPPLEMENTAL" => self.apply_supplemental(body)?,
             "GUILD_CREATE" | "GUILD_UPDATE" => self.apply_guild(body)?,
             "GUILD_DELETE" => {
                 if let Some(id) = body.get("id").and_then(|v| v.as_str()) {
@@ -600,16 +602,40 @@ impl Cache {
                 self.channels.insert(channel.id, channel);
             }
         }
+        self.take_settings(body);
+        self.take_read_state(body);
+        Ok(())
+    }
+
+    /// what this account has muted, as ready sends it and as a change to it arrives
+    fn take_settings(&mut self, body: &Value) {
         let quiet = body.get("user_guild_settings").map(|all| all.get("entries").unwrap_or(all));
         for raw in quiet.and_then(Value::as_array).into_iter().flatten() {
             self.apply_quiet(raw);
         }
+    }
+
+    /// how far this account has read in each channel
+    fn take_read_state(&mut self, body: &Value) {
         let states = body.get("read_state").map(|states| states.get("entries").unwrap_or(states));
         if let Some(states) = states.and_then(|v| v.as_array()) {
             for raw in states {
                 if let Ok(state) = ReadState::deserialize(raw) {
                     self.read_state.insert(state.id, state);
                 }
+            }
+        }
+    }
+
+    /// the snapshot discord sends after ready on an account with more than fits in one
+    /// frame: the servers, the settings and the read state, each landing where ready
+    /// would have put it. without it a big account opens with nothing marked unread
+    fn apply_supplemental(&mut self, body: &Value) -> Result<(), Error> {
+        self.take_settings(body);
+        self.take_read_state(body);
+        for raw in body.get("guilds").and_then(Value::as_array).into_iter().flatten() {
+            if let Ok(guild) = Guild::deserialize(raw) {
+                self.ingest_guild(guild);
             }
         }
         Ok(())
@@ -1834,6 +1860,37 @@ mod tests {
         assert_eq!(unread(&cache), [true, false, false]);
         cache.apply("USER_GUILD_SETTINGS_UPDATE", &quiet(true, false)).unwrap();
         assert_eq!(unread(&cache), [false, false, false]);
+    }
+
+    #[test]
+    fn the_snapshot_that_follows_ready_reaches_the_read_state() {
+        let mut home = server("10", json!([
+            { "id": "11", "type": 0, "last_message_id": "1300000000000000000" },
+            { "id": "12", "type": 0, "last_message_id": "1300000000000000000" },
+        ]), json!([]));
+        home["members"][0]["joined_at"] = json!("2023-01-01T00:00:00+00:00");
+        let mut cache = ready(json!([home]));
+        let unread = |cache: &Cache| [11, 12].map(|id| cache.is_unread(ChannelId(id)));
+        assert_eq!(unread(&cache), [true, true], "nothing has been read yet");
+
+        // the second frame carries what the first was too big to hold: how far this
+        // account has read in 11, and that it has muted the server
+        cache
+            .apply(
+                "READY_SUPPLEMENTAL",
+                &json!({
+                    "read_state": { "entries": [
+                        { "id": "11", "last_message_id": "1300000000000000000", "mention_count": 0 }
+                    ] },
+                    "user_guild_settings": { "entries": [ { "guild_id": "10", "muted": true } ] },
+                }),
+            )
+            .expect("the snapshot");
+        assert_eq!(
+            cache.read_state(ChannelId(11)).map(|state| state.last_message_id),
+            Some(Some(MessageId(1300000000000000000)))
+        );
+        assert_eq!(unread(&cache), [false, false], "the read state and the mute landed");
     }
 
     #[test]

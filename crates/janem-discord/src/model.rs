@@ -223,6 +223,11 @@ pub struct Member {
     /// when a timeout on this person ends, if they are in one
     #[serde(default)]
     pub communication_disabled_until: Option<String>,
+    /// they have not accepted the rules of the server yet
+    #[serde(default, deserialize_with = "or_default")]
+    pub pending: bool,
+    #[serde(default, deserialize_with = "or_default")]
+    pub flags: u64,
     #[serde(default)]
     pub raw: Raw,
 }
@@ -917,6 +922,9 @@ pub struct Guild {
     pub voice_states: Vec<GuildVoiceState>,
     #[serde(default, deserialize_with = "each")]
     pub features: Vec<String>,
+    /// how much discord wants to know of somebody before they can write, from 0 to 4
+    #[serde(default, deserialize_with = "or_default")]
+    pub verification_level: u8,
     #[serde(default)]
     pub raw: Raw,
 }

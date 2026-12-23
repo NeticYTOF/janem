@@ -2092,6 +2092,8 @@ pub struct App {
     /// what this account may do in the channel being read. nothing in a dm, or when the
     /// server has not said enough to know
     pub granted: Option<u64>,
+    /// what keeps this account from writing in the server being read, whatever its roles say
+    pub barred: Option<janem_discord::Barred>,
     /// the program that plays videos and sounds, with any arguments it wants
     pub player: String,
     /// when a message last went out of each channel, so a slow mode can be respected
@@ -2338,6 +2340,7 @@ impl App {
             box_for: None,
             wheel: std::cell::RefCell::new(None),
             granted: None,
+            barred: None,
             player: "mpv".to_owned(),
             last_sent: std::collections::HashMap::new(),
             retry_at: std::collections::HashMap::new(),
@@ -2937,6 +2940,28 @@ impl App {
     #[must_use]
     pub fn holds(&self, any: u64) -> bool {
         self.granted.is_some_and(|can| can & any != 0)
+    }
+
+    /// why nothing can be written where the box is, when it is known that nothing can
+    #[must_use]
+    pub fn read_only(&self) -> Option<String> {
+        use janem_discord::permission;
+        if let Some(barred) = self.barred {
+            return Some(barred.said(self.clock()));
+        }
+        // a new post is a message in the forum, and an answer is one in a thread
+        let answering = self.thread_open.is_some() || self.forum.is_some();
+        if self.posting.is_some() {
+            return (!self.may(permission::SEND)).then(|| "you can answer posts here but not make one".to_owned());
+        }
+        let write = if answering { permission::SEND_IN_THREADS } else { permission::SEND };
+        (!self.may(write)).then(|| "you can read here but not write".to_owned())
+    }
+
+    /// what the time is, which moves on while nothing else does
+    pub(crate) fn clock(&self) -> i64 {
+        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        since.map_or(self.now, |since| since.as_secs() as i64)
     }
 
     /// flip one of the plain yes or no settings, by the name its row has

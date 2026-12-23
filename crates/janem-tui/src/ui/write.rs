@@ -89,6 +89,10 @@ fn banner(app: &App) -> Option<(String, Token)> {
         );
         return Some((said, Token::Muted));
     }
+    // nothing typed here will go out, which is better known before it is typed
+    if let Some(why) = app.composer_channel().and_then(|_| app.read_only()) {
+        return Some((why, if app.barred.is_some() { Token::Warn } else { Token::Muted }));
+    }
     // a channel with a slow mode is worth knowing about before the send that waits,
     // because a box that refuses for no visible reason looks broken
     if let Some(channel) = app.composer_channel() {

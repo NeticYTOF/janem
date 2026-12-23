@@ -670,6 +670,8 @@ impl Live {
         // conversation nothing else would come to take the line down
         let waited = self.rebuilt.is_none_or(|at| at.elapsed() >= Self::TYPING);
         self.stale |= waited && !app.snapshot.typing.is_empty();
+        // nor when a timeout is over
+        self.dirty |= app.barred.and_then(janem_discord::Barred::until).is_some_and(|at| at <= app.clock());
         if self.dirty || (self.stale && due) {
             let arrived = self.arrived;
             self.refresh(app);
@@ -771,6 +773,7 @@ impl Live {
             let known = channel.into_iter().chain(forum).find_map(|id| cache.channel(id));
             guild.and_then(|guild| cache.granted(guild, known))
         });
+        app.barred = guild.and_then(|guild| self.cache.read(|cache| cache.barred(guild, app.clock())));
         if let Some(at) = on.and_then(|id| app.snapshot.guilds.iter().position(|row| row.id == id)) {
             app.guild_index = at;
         }
@@ -1805,6 +1808,15 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 }
                 // a post in a forum is a title and a body, and the title is the
                 // first line, because asking for two boxes would be a worse trade
+                if app.posting.is_some()
+                    && let Some(why) = app.read_only()
+                {
+                    app.notice = Some(why);
+                    app.composer = text;
+                    app.composer_at = None;
+                    app.editing = true;
+                    return Action::None;
+                }
                 if let Some(forum) = app.posting.take() {
                     let (title, body) = match text.split_once('\n') {
                         Some((title, body)) => (title.trim().to_owned(), body.trim().to_owned()),
@@ -1848,13 +1860,10 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 }
                 // somewhere that can be read and not written in says so before anything
                 // is typed away
-                let write = if app.thread_open.is_some() || app.forum.is_some() {
-                    janem_discord::permission::SEND_IN_THREADS
-                } else {
-                    janem_discord::permission::SEND
-                };
-                if app.edit_target.is_none() && !app.may(write) {
-                    app.notice = Some("you can read here but not write".to_owned());
+                if app.edit_target.is_none()
+                    && let Some(why) = app.read_only()
+                {
+                    app.notice = Some(why);
                     app.composer = text;
                     app.composer_at = None;
                     app.editing = true;
@@ -2862,6 +2871,10 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
             // composer asks for one before it sends anything
             if let Some((forum, name)) = app.forum.clone() {
                 app.posting = Some(forum);
+                if let Some(why) = app.read_only() {
+                    (app.posting, app.notice) = (None, Some(why));
+                    return Action::None;
+                }
                 app.editing = true;
                 app.composer.clear();
                 app.notice = Some(format!(
@@ -10908,6 +10921,42 @@ mod tests {
         assert!(app.snapshot.posts.is_empty());
         // the notice is a step further back than the forum
         assert!(app.notice.is_some());
+    }
+
+    #[test]
+    fn a_box_nothing_can_be_written_in_says_why_and_keeps_the_words() {
+        use janem_discord::{Barred, permission};
+        let drawn = |app: &App| {
+            let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+            terminal.draw(|frame| crate::ui::draw(frame, app)).unwrap();
+            terminal.backend().to_string()
+        };
+        let mut app = main_app();
+        let press_enter = |app: &mut App| {
+            (app.editing, app.composer, app.composer_at) = (true, "hello".to_owned(), None);
+            handle_key(app, key(KeyCode::Enter))
+        };
+        app.granted = Some(permission::VIEW);
+        assert!(drawn(&app).contains("you can read here but not write"));
+        assert_eq!(press_enter(&mut app), Action::None);
+
+        // the reason is said when there is a better one than that
+        app.barred = Some(Barred::Rules);
+        assert!(drawn(&app).contains("accept this server's rules"));
+        app.granted = Some(permission::VIEW | permission::SEND);
+        assert_eq!(press_enter(&mut app), Action::None);
+        assert_eq!(app.composer, "hello");
+        app.barred = None;
+        assert_eq!(press_enter(&mut app), Action::Send("hello".to_owned()));
+
+        // a forum somebody may only answer in
+        app.focus = Pane::Channels;
+        app.editing = false;
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        app.granted = Some(permission::VIEW | permission::SEND_IN_THREADS);
+        handle_key(&mut app, key(KeyCode::Char('M')));
+        assert!(app.posting.is_none() && !app.editing);
+        assert!(app.notice.as_deref().is_some_and(|said| said.contains("not make one")), "{:?}", app.notice);
     }
 
     #[test]

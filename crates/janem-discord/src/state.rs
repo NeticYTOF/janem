@@ -168,6 +168,8 @@ pub struct Cache {
     followed: HashSet<ChannelId>,
     /// what kind of nitro this account has, as discord numbers them
     premium: u64,
+    /// whether its email and its phone are verified, when discord said
+    verified: (Option<bool>, Option<bool>),
     /// how big a file each server takes from anybody
     takes: HashMap<GuildId, u64>,
     max_messages: usize,
@@ -748,6 +750,8 @@ impl Cache {
         self.remember_user(&user);
         self.me = Some(user);
         self.premium = body.pointer("/user/premium_type").and_then(Value::as_u64).unwrap_or(0);
+        self.verified = (None, None);
+        self.take_verified(body.get("user").unwrap_or(&Value::Null));
         self.session = body.get("session_id").and_then(Value::as_str).unwrap_or_default().to_owned();
 
         // this can be the second time: a session that could not be picked up where it was. what
@@ -886,6 +890,8 @@ impl Cache {
                 if !guild.roles.is_empty() {
                     existing.roles = guild.roles;
                     existing.emojis = guild.emojis;
+                    existing.features = guild.features;
+                    existing.verification_level = guild.verification_level;
                 }
                 // a server that is renamed does not say how many are in it
                 existing.member_count = guild.member_count.or(existing.member_count);
@@ -1067,12 +1073,26 @@ impl Cache {
             lay(&|rule| rule.kind == 1 && me.is_some_and(|me| me.0 == rule.id));
         }
         // somebody in a timeout may look and nothing else
-        let held = own.communication_disabled_until.as_deref();
-        let held = held.and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok());
-        if held.is_some_and(|until| until > chrono::Utc::now()) {
+        let held = crate::barred::seconds(own.communication_disabled_until.as_deref());
+        if held.is_some_and(|until| until > chrono::Utc::now().timestamp()) {
             can &= permission::VIEW | permission::HISTORY;
         }
         Some(can)
+    }
+
+    /// what keeps this account from writing in a server whatever its roles say. nothing is held
+    /// against it that discord has not said
+    #[must_use]
+    pub fn barred(&self, guild: GuildId, now: i64) -> Option<crate::Barred> {
+        let server = self.guilds.iter().find(|g| g.id == guild)?;
+        // the owner and the administrators are held by none of it
+        if self.granted(guild, None) == Some(u64::MAX) {
+            return None;
+        }
+        let made = ((self.me.as_ref()?.id.0 >> 22) + 1_420_070_400_000) / 1000;
+        let (email, phone) = self.verified;
+        let account = crate::barred::Account { made: made as i64, email, phone };
+        crate::barred::barred(server, self.own(guild)?, account, now)
     }
 
     /// work out again which channels of a server this account may look into: all of them, or one
@@ -1632,11 +1652,22 @@ impl Cache {
         self.remember_user(&user);
         if mine {
             self.me = Some(user);
+            self.take_verified(body);
             if let Some(premium) = body.get("premium_type").and_then(Value::as_u64) {
                 self.premium = premium;
             }
         }
         Ok(())
+    }
+
+    fn take_verified(&mut self, user: &Value) {
+        if let Some(email) = user.get("verified").and_then(Value::as_bool) {
+            self.verified.0 = Some(email);
+        }
+        // no number is said as null, which is not the same as nothing being said
+        if let Some(phone) = user.get("phone") {
+            self.verified.1 = Some(phone.as_str().is_some_and(|number| !number.is_empty()));
+        }
     }
 
     fn apply_relationship_remove(&mut self, body: &Value) -> Result<(), Error> {
@@ -3142,6 +3173,62 @@ mod tests {
     fn an_unknown_event_is_ignored_not_an_error() {
         let mut cache = Cache::new();
         cache.apply("SOMETHING_NEW", &json!({ "whatever": true })).unwrap();
+    }
+
+    #[test]
+    fn what_a_server_wants_first_is_known_before_it_refuses() {
+        use crate::Barred;
+        let now = 1_800_000_000;
+        let everyone = json!([{ "id": "10", "name": "@everyone", "permissions": "3072" }]);
+        let mut cache = ready(json!([server("10", json!([]), everyone.clone())]));
+        let own = |more: Value| {
+            let mut own = json!({ "guild_id": "10", "user": { "id": "1", "username": "me" }, "roles": [] });
+            own.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            own
+        };
+        let level = |cache: &mut Cache, level: u8, features: Value| {
+            let body = json!({ "id": "10", "name": "somewhere", "owner_id": "77", "roles": everyone, "verification_level": level, "features": features });
+            cache.apply("GUILD_UPDATE", &body).unwrap();
+        };
+        let me = |cache: &mut Cache, verified: bool, phone: Value| {
+            let body = json!({ "id": "1", "username": "me", "verified": verified, "phone": phone });
+            cache.apply("USER_UPDATE", &body).unwrap();
+        };
+        let why = |cache: &Cache| cache.barred(GuildId(10), now);
+
+        // the rules hold only while the server still asks for them
+        cache.apply("GUILD_MEMBER_UPDATE", &own(json!({ "pending": true }))).unwrap();
+        assert_eq!(why(&cache), None);
+        level(&mut cache, 0, json!(["MEMBER_VERIFICATION_GATE_ENABLED"]));
+        assert_eq!(why(&cache), Some(Barred::Rules));
+        cache.apply("GUILD_MEMBER_UPDATE", &own(json!({ "pending": false }))).unwrap();
+        assert_eq!(why(&cache), None);
+
+        // what discord did not say about the account is not held against it
+        level(&mut cache, 4, json!([]));
+        assert_eq!(why(&cache), None);
+        me(&mut cache, false, Value::Null);
+        assert_eq!(why(&cache), Some(Barred::Phone));
+        level(&mut cache, 1, json!([]));
+        assert_eq!(why(&cache), Some(Barred::Email));
+        me(&mut cache, true, Value::Null);
+        assert_eq!(why(&cache), None);
+
+        // somebody new waits ten minutes, unless they have a role
+        level(&mut cache, 3, json!([]));
+        let joined = chrono::DateTime::from_timestamp(now - 60, 0).unwrap().to_rfc3339();
+        cache.apply("GUILD_MEMBER_UPDATE", &own(json!({ "joined_at": joined }))).unwrap();
+        let held = why(&cache).expect("held");
+        assert_eq!(held, Barred::NewMember(now + 540));
+        assert_eq!(held.said(now), "you just joined, and can write here in 9m");
+        cache.apply("GUILD_MEMBER_UPDATE", &own(json!({ "joined_at": joined, "roles": ["31"] }))).unwrap();
+        assert_eq!(why(&cache), None);
+
+        // a timeout holds whoever has a role too, until it is over
+        let until = chrono::DateTime::from_timestamp(now + 90, 0).unwrap().to_rfc3339();
+        cache.apply("GUILD_MEMBER_UPDATE", &own(json!({ "roles": ["31"], "communication_disabled_until": until }))).unwrap();
+        assert_eq!(why(&cache), Some(Barred::Timeout(now + 90)));
+        assert_eq!(cache.barred(GuildId(10), now + 90), None);
     }
 
     #[test]

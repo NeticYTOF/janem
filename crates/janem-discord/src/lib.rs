@@ -14,6 +14,7 @@ mod ask;
 mod chore;
 mod playing;
 mod translate;
+pub mod barred;
 pub mod client;
 pub mod config;
 mod diary;
@@ -34,6 +35,7 @@ pub mod voice;
 
 pub use auth::TokenStore;
 pub use login_driver::LoginDriver;
+pub use barred::Barred;
 pub use client::{Client, ClientEvent, Command, ConnectionState, Handle};
 pub use ask::{Ask, Row};
 pub use chore::Chore;

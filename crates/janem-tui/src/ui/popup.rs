@@ -236,18 +236,13 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     // up as it does
     let open = app.motion.enter(&format!("popup:{kind:?}"), 170.0);
     paint::veil(&mut page, Rect { y: 1, height: list.bottom() - 1, ..sheet }, tone, 1.0 - open);
-    let shown = ((tall as f32 * (0.35 + 0.65 * open)).round() as u16).clamp(3.min(tall), tall);
+    let fixed = if drawer { foot } else { 1 };
+    let shown = ((tall as f32 * (0.35 + 0.65 * open)).round() as u16).clamp((fixed + 2).min(tall), tall);
     let upward = drawer || message_rows(app).is_some_and(|rows| about_a_message(kind) && card.bottom() <= rows.y);
     for row in 0..shown {
-        let from = if drawer {
-            // the bottom of a drawer is where it is typed in, so that is there first, and
-            // the top edge is always the first row on screen
-            if row == 0 { 0 } else { tall - shown + row }
-        } else if row + 1 == shown {
-            tall - 1
-        } else {
-            row
-        };
+        // the last rows are there from the first frame - the edge of a card, the line to
+        // type in of a drawer - and the title and the picked row come out from behind them
+        let from = if row + fixed >= shown { tall - shown + row } else { row };
         let y = if upward { card.bottom() - shown + row } else { card.y + row };
         for x in 0..wide {
             let mut cell = page[(x, from)].clone();
@@ -292,7 +287,8 @@ fn typing_line(page: &mut Buffer, theme: &Theme, overlay: &Overlay, area: Rect) 
 /// handing the file to whatever the operating system opens pictures with
 pub(super) fn draw_picture(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     let theme = &app.theme;
-    let tone = theme.color(Token::Overlay);
+    // a picture is looked at on the darkest thing there is, with nothing beside it
+    let tone = theme.color(Token::Bg);
     // the status line is the one row the viewer leaves alone, so the connection and the
     // clock stay readable while a picture is up
     let card = Rect { height: area.height.saturating_sub(1), ..area };
@@ -540,6 +536,12 @@ fn label(
                 Span::styled(format!("  {dot} "), theme.style(token)),
                 Span::styled(status, theme.style(Token::Muted)),
             ];
+        }
+        // a person is their colour wherever they are named, and the last row is not one
+        OverlayKind::People if app.snapshot.members.iter().any(|m| item.label.ends_with(&m.name)) => {
+            let known = app.snapshot.members.iter().find(|m| item.label.ends_with(&m.name));
+            let color = person(app, known.map(|m| m.name.as_str()).unwrap_or(&item.label), None);
+            return vec![Span::styled(words, Style::default().fg(color))];
         }
         // a colour is shown as well as named
         OverlayKind::Theme | OverlayKind::Colours => {

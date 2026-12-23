@@ -55,7 +55,8 @@ fn person(app: &App, name: &str, id: Option<u64>) -> Color {
     if let Some((r, g, b)) = member.and_then(|member| member.role_color) {
         return paint::legible(
             Color::Rgb(r, g, b),
-            app.theme.color(Token::SurfaceAlt),
+            // the lightest thing a name is written on
+            app.theme.color(Token::Overlay),
             app.theme.color(Token::TextStrong),
         );
     }
@@ -307,6 +308,84 @@ mod tests {
     use super::*;
     use crate::app::{Connection, OverlayKind};
     use crate::theme::Theme;
+
+    fn cells(app: &crate::app::App, width: u16, height: u16) -> Buffer {
+        let backend = ratatui::backend::TestBackend::new(width, height);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, app)).unwrap();
+        terminal.backend().buffer().clone()
+    }
+
+    /// the rows that have a run of at least ten cells of one colour behind them
+    fn rows_filled(buffer: &Buffer, color: Color) -> Vec<u16> {
+        let area = buffer.area;
+        (0..area.height)
+            .filter(|y| (0..area.width).filter(|x| buffer[(*x, *y)].bg == color).count() >= 10)
+            .collect()
+    }
+
+    #[test]
+    fn one_row_is_filled_and_it_is_the_one_the_keys_are_on() {
+        let mut app = main_app();
+        let accent = app.theme.color(Token::Accent);
+        for (width, height) in [(80u16, 24u16), (100, 30), (140, 40)] {
+            for pane in [Pane::Guilds, Pane::Channels, Pane::Members] {
+                app.focus = pane;
+                let rows = rows_filled(&cells(&app, width, height), accent);
+                assert_eq!(rows.len(), 1, "{pane:?} at {width}x{height}: {rows:?}");
+            }
+            app.focus = Pane::Messages;
+            assert!(rows_filled(&cells(&app, width, height), accent).is_empty());
+        }
+    }
+
+    #[test]
+    fn paper_is_only_there_while_letters_are_letters_and_always_in_one_place() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        let paper = app.theme.color(Token::TextStrong);
+        for (width, height) in [(80u16, 24u16), (100, 30), (140, 40)] {
+            app.editing = false;
+            assert!(rows_filled(&cells(&app, width, height), paper).is_empty());
+            app.editing = true;
+            let box_at = rows_filled(&cells(&app, width, height), paper);
+            assert_eq!(box_at.len(), 1, "{width}x{height}");
+            // a drawer is typed in on the row the box was on, whatever it is a list of
+            app.editing = false;
+            for kind in [OverlayKind::Palette, OverlayKind::Threads, OverlayKind::Gifs] {
+                app.open_overlay(kind);
+                assert_eq!(rows_filled(&cells(&app, width, height), paper), box_at, "{kind:?}");
+                app.close_overlay();
+            }
+        }
+    }
+
+    #[test]
+    fn a_message_cut_by_the_top_of_the_window_still_says_whose_it_is() {
+        let app = main_app();
+        let frame = crate::dump_frame(&app, 80, 24);
+        let top = frame.lines().nth(1).unwrap_or_default();
+        assert!(!frame.contains("yeah it is"), "the message starts above the window:\n{frame}");
+        assert!(top.contains("agneya"), "{frame}");
+    }
+
+    #[test]
+    fn a_long_list_of_servers_leaves_the_channels_room() {
+        let mut app = main_app();
+        for at in 0..40 {
+            let mut row = app.snapshot.guilds[2].clone();
+            row.id = format!("70{at}");
+            row.name = format!("server-{at}");
+            app.snapshot.guilds.push(row);
+        }
+        app.guild_index = app.snapshot.guilds.len() - 1;
+        for focus in [Pane::Guilds, Pane::Channels] {
+            app.focus = focus;
+            let frame = crate::dump_frame(&app, 80, 24);
+            assert!(frame.contains("server-39"), "the open server is off the screen:\n{frame}");
+            assert!(app.regions.get().channels.height >= 8, "{frame}");
+        }
+    }
 
     #[test]
     fn a_list_with_nothing_in_it_says_why() {

@@ -57,7 +57,9 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, area: Rect) {
             paint::write(buf, x, area.y, area.right(), &paint::keys(theme, &said));
             break;
         }
-        parts.pop();
+        // the key that lists every other key is the last one to go
+        let last = parts.len() - 1;
+        parts.remove(if last > 0 && parts[last] == "? keys" { last - 1 } else { last });
     }
 }
 

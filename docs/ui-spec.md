@@ -31,41 +31,53 @@ below.
 
 ## the frame
 
-One screen, five regions, no tabs. Discord's own layout is already the right
-one: servers on the left, channels next to them, the conversation in the middle,
-people on the right, one line of status at the bottom.
+One screen: an index of places on the left, a page of talk, the people on the right, and
+one line of status at the bottom. The servers and the channels share the index, servers
+on top, so both have room for whole names and the conversation has the width that a
+server rail would take.
 
 ```
- dm 2 | hack club            | # general  topic           threads | 24 people
-      |                      |                                    |
- hc 2 | v TEXT CHANNELS      | | agneya                   9:44 pm | owner 1
- lo   | | # general       .  | | what was said                    | . aarav
- id   |   # help          2  |                                    |
-      |                      | [ message #general, i to type    ] |
+ dms               2 | # general  topic            threads   24 people
+ hack club         2 |
+ loadout             |  [agneya] what was said          9:41 pm  owner 1
+ hack club           |           more of what was said           . aarav
+ v TEXT CHANNELS     |
+ # general         . |   [aarav] an answer              9:42 pm  online 2
+ # help            2 |                                           . someone
+                     |   [aarav] [ message #general, i to type ]
  . ready 38ms  aarav                            j/k move  i type  ? keys
 ```
 
-The lines in that drawing are not on the screen. Panes are planes of tone that sit
-beside each other, with no box or rule between them: the rail and the status line are the
-darkest, the lists are a step up, the conversation is a step up again, and a popup is
-lighter than all of them.
+Four colours have one job each, and that is the whole idea:
 
-The colour belongs to the people. Everybody has one hue, their role colour when they have
-one and one of eight picked by their id when they do not, and it is the same wherever
-their name is drawn. In the conversation it also runs down the left of everything they
-said, so who is talking can be read without reading a name. The accent is kept for you:
-the cursor, a mention of you, the box while you are typing in it.
+- cobalt is the client: the index, the header, every popup. the talk is on ink.
+- a person is a tile. everybody has one colour, their role colour when they have one and
+  one of eight picked by their id when they do not. in the conversation it is a plate
+  with their name on it in ink, hung in a gutter beside the words; elsewhere it is the
+  colour of their name.
+- saffron is you. the row the keys are on is filled with it, and no other row is, so
+  there is never a question of where a key will land. mentions of you are written in it.
+- paper is where letters go. the composer turns to paper while it is being typed in and a
+  popup's filter is always paper, and nothing else on the screen is light, so whether `j`
+  is a letter or a key can be seen rather than remembered.
 
-- guild rail: 7 cells of two letter names with the unread count beside them. it opens to
-  20 cells with the whole names while it is focused (from 80 columns), and stays open when
-  the terminal is wide enough for it.
-- channel list: 23 cells, and any width a person drags it to.
+The conversation is set like a script. The plate hangs against the start of the words,
+every line starts in the same column, and the clock keeps the right. The gutter is 16
+cells in a pane of 88, 13 from 66 and 10 from 48; under that the plate sits on a line of
+its own above the words. When the top of the window cuts a message, the plate stays on
+the first row that shows. The composer is the next line of the script, with your plate
+beside it, and the menus about a message line up with the same column.
+
+- servers: all of them while there are few. a long list gets a quarter of the height, and
+  up to six tenths while it is focused.
+- index: 23 cells, any width from 12 to 40 a person drags it to, and never more than two
+  fifths of the screen.
 - under 28 rows the air around the headers goes, so a short terminal keeps its messages.
 - member list: 24 cells from 110 cols. under that it opens at 18 while it is focused and closes behind you. the people who
   are around are grouped under their highest role, the heading wearing that role's own
   colour and counting the people under it (`owner 1`, `maintainer 1`), and everyone with
-  no role under `ONLINE 2`; the people who are out are one group at the end under
-  `OFFLINE 1` whatever their roles are, because a role says what somebody is and not
+  no role under `online 2`; the people who are out are one group at the end under
+  `offline 1` whatever their roles are, because a role says what somebody is and not
   whether they are here. the order of the role headings is the server's own role order,
   highest first, and the order inside a group is the server's member order. a heading
   with nobody under it is not drawn, and the cursor walks people, never a heading. when
@@ -76,7 +88,7 @@ the cursor, a mention of you, the box while you are typing in it.
   the truth, so the pane's top row says `presence is old`, or `dots are old` when
   the pane is too narrow for the longer words. an unread count needs no such note:
   it counts what already arrived and stays true either way
-- composer: a slab with one line in it when empty, ten rows at most, then it scrolls.
+- composer: a strip with one line in it when empty, ten rows at most, then it scrolls.
 - status line: always present, 1 cell, full width.
 
 A category in the channel list is a row of its own, marked `▾` when it is open and
@@ -108,26 +120,26 @@ default so a partial theme is valid.
 
 | token | default | used for |
 | --- | --- | --- |
-| `bg` | `#0c1514` | the rail, the status line, code |
-| `surface` | `#111e1c` | the channel and member lists |
-| `canvas` | `#172624` | the conversation |
-| `surface_alt` | `#27403b` | selected rows, the composer |
-| `overlay` | `#1d312d` | popups |
-| `border` | `#2c433e` | the notice card, the empty part of a poll bar, resting dots |
-| `border_focus` | `#567a71` | scroll thumbs, reaction chips |
-| `text` | `#d2ded9` | message bodies, list items |
-| `text_strong` | `#f3f8f5` | titles, the selected row |
-| `muted` | `#a2b6af` | secondary text |
-| `faint` | `#7f958d` | timestamps, placeholders, headings |
-| `accent` | `#f7a8c4` | you: the cursor, mentions, the box being typed in |
-| `accent_dim` | `#a8708a` | the cursor of a pane that is not focused |
-| `ok` | `#8ed8a4` | online, connected |
-| `warn` | `#efc76c` | idle, degraded, rate limited |
-| `danger` | `#f58467` | errors, dnd, destructive actions |
-| `info` | `#8fc4f2` | links, tags, threads |
-| `code` | `#cfe0a4` | code |
-| `mention_bg` | `#2e2b31` | a message that mentions you |
-| `unread` | `#f3f8f5` | unread names and dots |
+| `bg` | `#0a1128` | the status line, code, and the ink on every plate, saffron row and strip of paper |
+| `surface` | `#1a3880` | the index and the header |
+| `canvas` | `#0f1836` | the conversation and the people |
+| `surface_alt` | `#25346a` | the picked message, the composer while nobody types in it |
+| `overlay` | `#1f3f8e` | popups |
+| `border` | `#3a4d8a` | thin rules, the empty part of a poll bar |
+| `border_focus` | `#6f87cc` | scroll thumbs, reaction chips |
+| `text` | `#e4e2dd` | message bodies, list items |
+| `text_strong` | `#fbf5e6` | titles, and the paper that is typed on |
+| `muted` | `#c0cbe8` | secondary text |
+| `faint` | `#9dadd8` | timestamps, placeholders, headings |
+| `accent` | `#ffc247` | you: the row the keys are on, mentions |
+| `accent_dim` | `#b98a3a` | the edge of a message that mentions you |
+| `ok` | `#7fe0a0` | online, connected |
+| `warn` | `#ffa566` | idle, degraded, rate limited |
+| `danger` | `#ff9a94` | errors, dnd, destructive actions |
+| `info` | `#62d6d0` | links, tags, threads |
+| `code` | `#cfe3b0` | code |
+| `mention_bg` | `#232640` | a message that mentions you |
+| `unread` | `#fbf5e6` | unread names and dots |
 
 A role colour too close to the tone behind it is moved towards `text_strong` until it
 reaches a contrast of 4.5, and one that already reads is left as it was chosen. A test
@@ -143,10 +155,10 @@ theme it is often past reading.
 
 ### spacing
 
-One unit is one cell. Panes touch, and the change of tone is the edge. A slab - the
-composer, a popup, a forum tile - ends in half a cell at the top and bottom, which gives
-it padding without spending a whole row. Messages are never wider than 92 cells, however
-wide the terminal is.
+One unit is one cell. Panes touch, and the change of tone is the edge; the people, who are on the
+same page as the talk, get a thin rule. A slab - the composer, a card, a forum tile -
+ends in half a cell at the top and bottom, which gives it padding without spending a whole
+row. A line of a message is never longer than 84 cells, however wide the terminal is.
 
 ### glyphs
 
@@ -160,15 +172,15 @@ fields; adding a set is adding one struct.
 
 | component | notes |
 | --- | --- |
-| guild rail item | two letters or the whole name, mention badge, bright when unread, selected state |
+| server row | the whole name, how many mentions or dms are waiting, bright when unread, lit when open. a folder is a row with a caret in the colour the folder was given |
 | channel row | type glyph, name, the thread glyph when a thread under it is unread and the count beside it (`<glyph>3`) when more than one is, unread dot or mention count, thread indent, voice user rows beneath. a category row carries the same marker when a thread under any of its channels is unread, counting them all, so a fold never hides one and never rounds two waiting threads down to one |
 | channel header | name, topic on the right when it fits, and the channel's thread count at the right edge with one cell of air before the pane's edge (`<thread glyph> 3 threads, 2 unread`). the count is left off when the channel holds none, so a quiet channel's header says nothing rather than saying zero, and it is left off while a thread is open, because there it would be a count of the channel underneath. the topic gives way to the count rather than the other way round, so a long topic cannot push it off the line. a click on the count opens the thread list already narrowed to that channel, which is the question the number raises, and the click stops there rather than also landing on the conversation underneath. connection pill. while a thread is open the name is the thread's own with the thread glyph, followed by `in #<parent>` in `faint`, so the reader is told which channel the messages belong under; the line above the composer then reads `<thread> in #<parent> - esc leaves`, and the placeholder reads `message <thread glyph> <thread>, i to type` rather than naming the channel underneath |
-| message row | the spine in the author's colour, author, body, attachments, embeds, reactions, reply preview, and the clock at the right end of the first line with `edited` or `sending` before it. the picked message names its keys there too |
+| message row | the author's plate in the gutter, body, attachments, embeds, reactions, reply preview, and the clock at the right end of the first line with `edited` or `sending` before it. the picked message is lit with a saffron edge, and the status line names what can be done to it. one that mentions you has a dim saffron edge |
 | message group | consecutive messages from one author inside 5 minutes share one header |
 | composer | multi-line, mention autocomplete above it, attachment tray, char counter when over 1800 |
 | member row | status dot, name in role colour, bot tag, group headers by role |
-| popup frame | a lighter slab with the title at the top and the keys at the bottom right. the screen behind it is dimmed, all but the message it is about |
-| list row | selection marker, primary text, right-aligned meta, selected and hover states |
+| popup frame | a drawer that stands on the status line, or a card beside what it is about. the title is at the top with the keys at the right of it, or under it when they do not both fit. the screen behind it is dimmed, all but the message it is about |
+| list row | primary text, right-aligned meta. filled with saffron and written in ink when the keys are on it, a step lighter when it is picked or open and the keys are elsewhere. picking a row that deletes something fills it with `danger` instead |
 | notice | a card at the top right of the conversation, gone after a few seconds or on the next key that does something |
 | status line | connection state, latency while the connection is ready (the number is a measurement of a socket that is not there once it drops, so it is left off rather than sitting beside `reconnecting for 42s`), rate limit state, unread total, mode hint, and in a call where the join has got to (`asking to join`, `opening the socket`, `handshaking`, then the count of people in it) beside whether the microphone is open. a build without the audio feature keeps the call up and sends nothing, so the microphone slot says `no sound in this build` instead of claiming a microphone it cannot use: a silent call that looks fine is the one thing this line must never do |
 | slow mode | a channel with a slow mode says so in the line above the box (`slow mode: one message every 30s`, then `slow mode: 12s left before the next message` once a message has gone out). enter inside the wait refuses the send, keeps the words, and says how long is left. an edit is not held by it. a wait that came from discord's own rate limit counts the same way and is named for what it is (`discord is holding this channel for 5s`, and `discord is holding #general for 5s` on the notice line), because a channel with no slow mode of its own saying "slow mode" is a sentence about the wrong thing |
@@ -181,8 +193,9 @@ fields; adding a set is adding one struct.
 
 ### login
 
-The name in large letters, and under it one thing to press. No card, no menu, no fields,
-no token box. The dot of the j hops while janem is waiting for something.
+The name on five glazed tiles, a letter to each, and under it one thing to press. No card,
+no menu, no fields, no token box. The dot of the j hops while janem is waiting for
+something.
 
 States, all of them drawn:
 
@@ -222,23 +235,24 @@ history.
 | image viewer | `o` on an attachment | fits the pane, half-block or graphics protocol |
 | confirm | any destructive action | yes/no, destructive action highlighted `danger` |
 
-Where a popup opens says what it is about. A menu about a message opens against that
-message, above or below it, and stays over the conversation. The profile card opens beside
-the row in the member list. A list with a line to type in hangs from near the top, so the
-line does not move while the list under it gets shorter. A popup is as tall as its rows
-and scrolls when they do not fit. `esc` closes the topmost one and nothing else.
+Where a popup opens says what it is about. Everything that is a list to look through is a
+drawer: it comes up out of the composer, and the line that filters it is on the row the
+composer was on, so whatever is being typed is typed in one place and does not move while
+the list over it changes. A drawer that is typed in keeps the height of its whole list
+while it is filtered. It leaves the index alone. A menu about a message opens against that
+message, which stays lit, and a person's card opens beside their row in the member list. A
+popup scrolls when its rows do not fit. `esc` closes the topmost one and nothing else.
 
 ## motion
 
 Things move to say where they came from or where they went, and never make anybody wait:
 a key acts at once, whatever is still moving.
 
-- the cursor's row lights at once, the one it left cools over 220ms, and the marker
-  slides between them in eighths of a cell
+- the cursor's row fills at once, and the one it left cools over 220ms
 - the conversation scrolls to where it is going rather than jumping, and is remembered
   against a message, so older history loading above does not move what is being read
-- a popup unrolls from the edge nearest what it is about, the rail and the member list
-  slide open, and a channel comes up from half its brightness
+- a drawer rises out of the line that is typed in and a card opens from the edge nearest
+  what it is about, the servers and the member list slide open, and a channel comes up from half its brightness
 - the typing dots, a picture on its way and the sign-in dot are the only things that loop
 
 `motion` in settings turns all of it off, and is kept in the config as `motion` in the ui
@@ -377,7 +391,7 @@ and `ctrl+shift+c` copies, so nothing is lost.
   channel list and the member list. it lands on what is drawn there rather than on the
   entry with that index: both lists record the row each entry took in the last frame,
   because they draw rows that are not entries (a category heading, a folded category
-  that hides rows, the people sitting in a voice channel, an `ONLINE` heading). a click
+  that hides rows, the people sitting in a voice channel, an `online` heading). a click
   on a category row folds or opens it, a click on somebody sitting in a voice channel
   picks that channel, and a click on a heading picks nothing at all
 - the wheel walks whatever list the cursor is over and focuses it, so a hand on the
@@ -391,7 +405,7 @@ and `ctrl+shift+c` copies, so nothing is lost.
 ## overlays, as built
 
 Every overlay is the same widget: a title, an optional filter line, rows, and a hint
-at the bottom right. `enter` picks, `esc` closes exactly one, `j`/`k`
+beside the title. `enter` picks, `esc` closes exactly one, `j`/`k`
 or the arrows move, typing filters. They are drawn over the conversation, never
 instead of it, and they never reflow the frame behind them. A row that carries a
 machine value to act on, a message id to jump to, a url to send, a glyph to react

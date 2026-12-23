@@ -6363,8 +6363,9 @@ mod tests {
         let _ = crate::dump_frame(&app, 140, 40);
         let regions = app.regions.get();
         let before = app.guild_index;
-        // far down the rail, past the servers that exist
-        handle_mouse(&mut app, click(regions.rail.x + 1, regions.rail.y + 20));
+        // the row of air under the last server, which is still the servers' own pane
+        handle_mouse(&mut app, click(regions.rail.x + 1, regions.rail.bottom() - 1));
+        assert_eq!(app.focus, Pane::Guilds);
         assert_eq!(app.guild_index, before);
     }
 

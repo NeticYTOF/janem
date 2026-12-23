@@ -482,6 +482,7 @@ impl Rest {
         command: &crate::model::AppCommand,
         args: &[String],
         session: &str,
+        nonce: &str,
     ) -> Result<(), Error> {
         // a required option with nothing after it is refused here, with the names in
         // the sentence, rather than letting discord say the command was invalid
@@ -510,7 +511,7 @@ impl Rest {
             "channel_id": channel.to_string(),
             "session_id": session,
             "data": data,
-            "nonce": nonce(),
+            "nonce": nonce,
         });
         if let Some(guild) = guild {
             payload["guild_id"] = serde_json::json!(guild.to_string());
@@ -1531,7 +1532,7 @@ fn option_value(
 ///
 /// discord only asks that it be unique per send, so the clock in milliseconds
 /// padded past the epoch is enough and needs no random source
-fn nonce() -> String {
+pub(crate) fn nonce() -> String {
     let millis = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|since| since.as_millis())

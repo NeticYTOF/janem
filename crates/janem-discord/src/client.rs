@@ -903,6 +903,9 @@ async fn run_loop(
     // the slash commands of the server being read, or of the conversation outside one, so a
     // typed /name can be turned into the interaction discord wants without asking again
     let offered: Offered = Arc::default();
+    // the commands that were run and not heard of again, by the number each was sent with, so
+    // that one that fails can be named
+    let mut ran: Vec<(String, String)> = Vec::new();
     // the two halves of a voice ticket arrive as separate dispatches, and the socket
     // opens once both are here
     let mut ticket = crate::voice::VoiceTicket::default();
@@ -1167,6 +1170,12 @@ async fn run_loop(
                         {
                             let _ = store.append(&message);
                         }
+                        if let Some(command) = answered(&name, &body, &mut ran)
+                            && name == "INTERACTION_FAILURE"
+                        {
+                            let error = Error::Internal(why_it_failed(&command, &body));
+                            let _ = events.send(ClientEvent::CommandFailed { nonce: String::new(), error }).await;
+                        }
                         let ready = starts_the_session(&name);
                         if let Some(event) = apply_dispatch(&cache, &name, &body)
                             && events.send(event).await.is_err()
@@ -1409,8 +1418,14 @@ async fn run_loop(
                         Some(found) => {
                             let session = cache.read(|cache| cache.session().to_owned());
                             let (rest, events, args) = (Arc::clone(&rest), events.clone(), args.clone());
+                            let sent = crate::rest::nonce();
+                            // one that is never answered at all is not remembered for ever
+                            if ran.len() >= 16 {
+                                ran.remove(0);
+                            }
+                            ran.push((sent.clone(), found.name.clone()));
                             tokio::spawn(async move {
-                                let said = match rest.run_command(channel_id, guild_id, &found, &args, &session).await {
+                                let said = match rest.run_command(channel_id, guild_id, &found, &args, &session, &sent).await {
                                     Ok(()) => ClientEvent::CommandOk { nonce, message: None },
                                     Err(error) => ClientEvent::CommandFailed { nonce, error },
                                 };
@@ -1472,6 +1487,32 @@ async fn run_loop(
             else => return,
         }
     }
+}
+
+/// the command an answer from the gateway is about, which is then done with. a failure for one
+/// that was not run here is somebody else's, and is given no name
+fn answered(name: &str, body: &Value, ran: &mut Vec<(String, String)>) -> Option<String> {
+    if !matches!(name, "INTERACTION_SUCCESS" | "INTERACTION_FAILURE") {
+        return None;
+    }
+    // it is sent as words and can come back as a number
+    let sent = match body.get("nonce")? {
+        Value::String(nonce) => nonce.clone(),
+        other => other.to_string(),
+    };
+    let at = ran.iter().position(|(nonce, _)| *nonce == sent)?;
+    Some(ran.remove(at).1)
+}
+
+/// what to say about a command that discord took and that then came to nothing
+fn why_it_failed(command: &str, body: &Value) -> String {
+    let why = match body.get("reason_code").and_then(Value::as_u64) {
+        Some(2) => "the app behind it did not answer in time",
+        Some(3) => "the app behind it is not there any more",
+        Some(16..=20) => "it opens an activity, which needs discord itself",
+        _ => "the app behind it could not do that",
+    };
+    format!("/{command} did not work: {why}")
 }
 
 /// whether a dispatch changes the list of direct messages the rail is built from.
@@ -2410,6 +2451,72 @@ mod tests {
             crate::config::VoiceConfig::default(),
         ));
         Bench { commands, signals, events, _outbound: out_rx, _shutdown: shutdown }
+    }
+
+    /// answer every request with what is under its first line, and give back what was sent
+    async fn answering(answers: &'static [(&'static str, &'static str)]) -> (String, mpsc::Receiver<String>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let (heard, asked) = mpsc::channel(16);
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut said = Vec::new();
+                let mut chunk = [0u8; 4096];
+                loop {
+                    let Ok(size @ 1..) = socket.read(&mut chunk).await else { break };
+                    said.extend_from_slice(&chunk[..size]);
+                    let text = String::from_utf8_lossy(&said).to_lowercase();
+                    let Some((head, body)) = text.split_once("\r\n\r\n") else { continue };
+                    let wants = head.lines().find_map(|line| line.strip_prefix("content-length: "));
+                    if body.len() >= wants.and_then(|size| size.parse().ok()).unwrap_or(0) {
+                        break;
+                    }
+                }
+                let said = String::from_utf8_lossy(&said).into_owned();
+                let answer = answers.iter().find(|(path, _)| said.starts_with(path)).map_or("null", |(_, answer)| *answer);
+                let reply = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}", answer.len());
+                let _ = socket.write_all(reply.as_bytes()).await;
+                let _ = heard.send(said).await;
+            }
+        });
+        (base, asked)
+    }
+
+    #[tokio::test]
+    async fn a_command_that_comes_to_nothing_says_which_and_why() {
+        let (base, mut asked) = answering(&[(
+            "GET /channels/7/application-command-index",
+            r#"{ "application_commands": [{ "id": "1", "name": "ping", "application_id": "2", "type": 1 }] }"#,
+        )])
+        .await;
+        let mut bench = bench(&base);
+        bench.commands.send(Command::FetchCommands { nonce: "a".into(), channel_id: ChannelId(7) }).await.unwrap();
+        assert!(matches!(bench.events.recv().await, Some(ClientEvent::Commands { .. })));
+        let run = Command::RunCommand {
+            nonce: "b".into(), channel_id: ChannelId(7), guild_id: None, name: "ping".into(), args: Vec::new(),
+        };
+        bench.commands.send(run).await.unwrap();
+        assert!(matches!(bench.events.recv().await, Some(ClientEvent::CommandOk { .. })));
+        asked.recv().await.unwrap();
+        let sent = asked.recv().await.unwrap();
+        let sent: Value = serde_json::from_str(sent.split_once("\r\n\r\n").unwrap().1).unwrap();
+        let nonce = sent["nonce"].as_str().expect("a number for the answer to come back with").to_owned();
+
+        let fail = |nonce: Value| GatewaySignal::Dispatch {
+            name: "INTERACTION_FAILURE".to_owned(),
+            body: json!({ "id": "9", "nonce": nonce, "reason_code": 2 }),
+            sequence: 1,
+        };
+        // one from somewhere else is not about anything here
+        bench.signals.send(fail(json!("12"))).await.unwrap();
+        bench.signals.send(fail(json!(nonce.parse::<u64>().unwrap()))).await.unwrap();
+        match bench.events.recv().await {
+            Some(ClientEvent::CommandFailed { error, .. }) => {
+                assert_eq!(error.message(), "/ping did not work: the app behind it did not answer in time");
+            }
+            other => panic!("nothing was said about it: {other:?}"),
+        }
     }
 
     #[tokio::test]

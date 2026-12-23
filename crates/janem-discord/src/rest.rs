@@ -523,18 +523,47 @@ impl Rest {
             )));
         }
         let options = build_options(&command.options, args)?;
+        self.interact(2, (channel, guild), command, options, session, nonce).await
+    }
+
+    /// ask the app behind a command what the last of these words could be. the answer comes over
+    /// the gateway, with the same nonce
+    pub async fn complete_command(
+        &self,
+        place: (ChannelId, Option<GuildId>),
+        command: &crate::model::AppCommand,
+        args: &[String],
+        session: &str,
+        nonce: &str,
+    ) -> Result<(), Error> {
+        let options = partial_options(&command.options, args);
+        self.interact(4, place, command, options, session, nonce).await
+    }
+
+    async fn interact(
+        &self,
+        kind: u8,
+        (channel, guild): (ChannelId, Option<GuildId>),
+        command: &crate::model::AppCommand,
+        options: Vec<Value>,
+        session: &str,
+        nonce: &str,
+    ) -> Result<(), Error> {
         let mut data = serde_json::json!({
+            "version": command.version,
             "id": command.id,
             "name": command.name,
             "type": 1,
             "options": options,
         });
-        if command.kind == 2 || command.kind == 3 {
-            // a user or message command takes its target as the only option
-            data["target_id"] = serde_json::json!(args.first().cloned().unwrap_or_default());
+        if kind == 2 {
+            data["attachments"] = serde_json::json!([]);
+        }
+        if let Some(home) = &command.guild_id {
+            data["guild_id"] = serde_json::json!(home);
         }
         let mut payload = serde_json::json!({
-            "type": 2,
+            "type": kind,
             "application_id": command.application_id,
             "channel_id": channel.to_string(),
             "session_id": session,
@@ -1447,7 +1476,9 @@ fn build_options(
         return Ok(built);
     }
     // words that nothing asks for are said rather than left out of what is sent
-    let loose = |option: &crate::model::CommandOption| option.kind == 3 && option.choices.is_empty();
+    let loose = |option: &crate::model::CommandOption| {
+        option.kind == 3 && (option.choices.is_empty() || option.autocomplete)
+    };
     if args.len() > options.len() && !options.last().is_some_and(loose) {
         return Err(Error::Internal(match options.len() {
             0 => "that command takes nothing after it".to_owned(),
@@ -1467,6 +1498,31 @@ fn build_options(
         }));
     }
     Ok(built)
+}
+
+/// the options as far as they are typed, the last of the words being the one asked about
+fn partial_options(options: &[crate::model::CommandOption], args: &[String]) -> Vec<Value> {
+    if options.iter().any(is_subcommand) {
+        let named = |word: &String| options.iter().find(|option| option.name.eq_ignore_ascii_case(word.trim()));
+        let Some(sub) = args.first().and_then(named) else { return Vec::new() };
+        let inside = partial_options(&sub.options, &args[1..]);
+        return vec![serde_json::json!({ "type": sub.kind, "name": sub.name, "options": inside })];
+    }
+    let mut built = Vec::new();
+    for (at, (option, word)) in options.iter().zip(args).enumerate() {
+        let mut one = serde_json::json!({ "type": option.kind.max(3), "name": option.name });
+        if at + 1 == args.len() {
+            one["value"] = serde_json::json!(word);
+            one["focused"] = serde_json::json!(true);
+        } else if let Ok(value) = option_value(option, word) {
+            one["value"] = value;
+        } else {
+            // one that is wrong so far is said when the command is sent
+            continue;
+        }
+        built.push(one);
+    }
+    built
 }
 
 /// whether an option is a subcommand, which makes the level it sits in a menu
@@ -1540,21 +1596,23 @@ fn option_value(
                     .is_some_and(|value| value == typed)
                 || choice.value.to_string() == trimmed
         });
-        return match found {
-            Some(choice) => Ok(choice.value.clone()),
+        match found {
+            Some(choice) => return Ok(choice.value.clone()),
+            // what an app offers while somebody types is not all that it takes
+            None if option.autocomplete => {}
             None => {
                 let names: Vec<&str> = option
                     .choices
                     .iter()
                     .map(|choice| choice.name.as_str())
                     .collect();
-                Err(Error::Internal(format!(
+                return Err(Error::Internal(format!(
                     "the {} option takes {}",
                     option.name,
                     names.join(", ")
-                )))
+                )));
             }
-        };
+        }
     }
     match option.kind {
         4 => trimmed

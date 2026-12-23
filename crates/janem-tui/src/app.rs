@@ -436,6 +436,18 @@ pub struct NameSearch {
     pub shut: bool,
 }
 
+/// a word being typed that the app behind a command has choices for
+#[derive(Debug, Clone)]
+pub struct ChoiceSearch {
+    /// the line up to the cursor
+    pub line: String,
+    /// when it came to be that
+    pub since: std::time::Instant,
+    pub asked: bool,
+    /// the suggestions were closed, and stay closed
+    pub shut: bool,
+}
+
 /// everything the interface draws, in one plain struct
 #[derive(Debug, Clone, Default)]
 pub struct Snapshot {
@@ -523,7 +535,57 @@ pub enum Wanted<'a> {
     Menu(&'a [CommandOptionRow]),
 }
 
+/// the words after a command's name, each with where it starts and whether it is done. words
+/// between quotes are one word, and a quote that is still open holds everything after it
+fn command_words(args: &str) -> Vec<(usize, &str, bool)> {
+    let mut words = Vec::new();
+    let mut at = 0;
+    loop {
+        at += args[at..].len() - args[at..].trim_start().len();
+        let rest = &args[at..];
+        if rest.is_empty() {
+            return words;
+        }
+        let spaced = |after: &str| after.starts_with(char::is_whitespace);
+        let (word, long) = match rest.strip_prefix('"').map(|inside| (inside, inside.split_once('"'))) {
+            Some((inside, None)) => (inside, rest.len()),
+            Some((_, Some((word, after)))) if after.is_empty() || spaced(after) => (word, rest.len() - after.len()),
+            _ => {
+                let word = rest.split(char::is_whitespace).next().unwrap_or(rest);
+                (word, word.len())
+            }
+        };
+        words.push((at, word, spaced(&rest[long..])));
+        at += long;
+    }
+}
+
 impl CommandRow {
+    /// the option at the end of the line that the app behind the command has words for: where in
+    /// the line its value starts, and what of it is there
+    pub fn completing<'a>(&self, args: &'a str) -> Option<(&CommandOptionRow, usize, &'a str)> {
+        let words = command_words(args);
+        let mut level: &[CommandOptionRow] = &self.options;
+        let mut at = 0;
+        while level.iter().any(CommandOptionRow::is_subcommand) {
+            let (_, word, _) = words.get(at).filter(|(.., done)| *done)?;
+            level = &level.iter().find(|option| option.name.eq_ignore_ascii_case(word))?.options;
+            at += 1;
+        }
+        let done = words.iter().filter(|(.., done)| *done).count();
+        let last = level.len().checked_sub(1)?;
+        let (option, start) = if done - at <= last {
+            (&level[done - at], words.get(done).map_or(args.len(), |(start, ..)| *start))
+        } else {
+            // the last thing a command asks for is the rest of the line, unless that was quoted
+            let (start, ..) = *words.get(at + last)?;
+            let whole = level[last].kind == 3 && !args[start..].starts_with('"');
+            (level.get(last).filter(|_| whole)?, start)
+        };
+        let typed = &args[start..];
+        Some((option, start, typed.strip_prefix('"').unwrap_or(typed))).filter(|(option, ..)| option.autocomplete)
+    }
+
     /// what the words after the name still want
     ///
     /// a word with no space after it is the one being typed, and a word followed by a
@@ -531,12 +593,9 @@ impl CommandRow {
     /// that one holds is asked for in the words after it, so a command that is really a
     /// menu is answered a level at a time instead of all at once
     pub fn wanted(&self, args: &str) -> Option<Wanted<'_>> {
-        let words: Vec<&str> = args.split_whitespace().collect();
-        let done = if args.is_empty() || args.ends_with(char::is_whitespace) {
-            words.len()
-        } else {
-            words.len().saturating_sub(1)
-        };
+        let words = command_words(args);
+        let done = words.iter().filter(|(.., done)| *done).count();
+        let words: Vec<&str> = words.iter().map(|(_, word, _)| *word).collect();
         let mut level: &[CommandOptionRow] = &self.options;
         let mut at = 0;
         loop {
@@ -608,6 +667,8 @@ pub struct CommandOptionRow {
     pub kind: u8,
     /// whether the command will run without it
     pub required: bool,
+    /// the app behind it has words to offer, which depend on what is typed
+    pub autocomplete: bool,
     /// the values it will take, when it only takes some
     pub choices: Vec<String>,
     /// what a subcommand asks for, once it is picked
@@ -1941,6 +2002,10 @@ pub struct App {
     pub names_asked: std::collections::HashSet<(String, String)>,
     /// the name being typed after an @, when it is one
     pub name_search: Option<NameSearch>,
+    pub choice_search: Option<ChoiceSearch>,
+    /// what was offered last for a word in a command: where in the line it starts, the line up
+    /// to there, and the names
+    pub offered: Option<(usize, String, Vec<String>)>,
     /// what the composer is suggesting, when it is suggesting anything
     pub autocomplete: Option<Autocomplete>,
     /// who and where was picked by name, as the words in the box and what discord calls it
@@ -2262,6 +2327,8 @@ impl App {
         threads_asked: std::collections::HashSet::new(),
         names_asked: std::collections::HashSet::new(),
         name_search: None,
+        choice_search: None,
+        offered: None,
             autocomplete: None,
             named: Vec::new(),
             acked: std::collections::HashSet::new(),
@@ -5050,6 +5117,7 @@ pub fn mock_snapshot() -> Snapshot {
                         name: "what".into(),
                         kind: 3,
                         required: true,
+                        autocomplete: false,
                         choices: Vec::new(),
                         options: Vec::new(),
                     },
@@ -5057,6 +5125,7 @@ pub fn mock_snapshot() -> Snapshot {
                         name: "when".into(),
                         kind: 3,
                         required: true,
+                        autocomplete: false,
                         choices: vec!["now".into(), "later".into()],
                         options: Vec::new(),
                     },
@@ -5072,12 +5141,14 @@ pub fn mock_snapshot() -> Snapshot {
                         name: "add".into(),
                         kind: 1,
                         required: true,
+                        autocomplete: false,
                         choices: Vec::new(),
                         options: vec![
                             CommandOptionRow {
                                 name: "title".into(),
                                 kind: 3,
                                 required: true,
+                                autocomplete: false,
                                 choices: Vec::new(),
                                 options: Vec::new(),
                             },
@@ -5085,6 +5156,7 @@ pub fn mock_snapshot() -> Snapshot {
                                 name: "private".into(),
                                 kind: 5,
                                 required: false,
+                                autocomplete: false,
                                 choices: Vec::new(),
                                 options: Vec::new(),
                             },
@@ -5094,6 +5166,7 @@ pub fn mock_snapshot() -> Snapshot {
                         name: "list".into(),
                         kind: 1,
                         required: false,
+                        autocomplete: false,
                         choices: Vec::new(),
                         options: Vec::new(),
                     },

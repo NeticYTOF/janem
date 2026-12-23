@@ -1176,6 +1176,15 @@ fn run_tui(
                 let _ = runtime_handle.block_on(sender.send(command));
                 None
             }
+            Action::CompleteCommand { name, args, line } => {
+                let (sender, runtime_handle) = (sender.as_ref()?, runtime_handle.as_ref()?);
+                let channel_id = janem_discord::ChannelId(app.composer_channel()?.parse().ok()?);
+                let guild = app.selected_guild().filter(|row| row.id != "dm").and_then(|row| row.id.parse().ok());
+                let guild_id = guild.map(janem_discord::GuildId);
+                let command = Command::CompleteCommand { channel_id, guild_id, name, args, line };
+                let _ = runtime_handle.block_on(sender.send(command));
+                None
+            }
             Action::RunCommand { name, args } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {

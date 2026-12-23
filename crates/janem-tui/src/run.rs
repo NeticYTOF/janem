@@ -469,6 +469,7 @@ impl Live {
                         app.snapshot.commands = commands.iter().map(command_row).collect();
                     }
                 }
+                janem_discord::ClientEvent::Choices { line, names } => take_choices(app, &line, names),
                 janem_discord::ClientEvent::Stickers { stickers } => {
                     app.snapshot.stickers = stickers
                         .iter()
@@ -1155,6 +1156,15 @@ pub enum Action {
         /// where
         channel: String,
     },
+    /// ask what the word being typed in a command could be
+    CompleteCommand {
+        /// the command, without the slash
+        name: String,
+        /// what was typed after it, the word being typed last
+        args: Vec<String>,
+        /// the line up to the cursor
+        line: String,
+    },
     /// run a slash command
     RunCommand {
         /// its name, without the slash
@@ -1697,6 +1707,9 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
         return match key.code {
             _ if wanted == Some(crate::keymap::Binding::Dismiss) => {
                 // esc closes the suggestions first, and only then leaves the composer
+                if let Some(search) = &mut app.choice_search {
+                    search.shut = true;
+                }
                 if let Some(search) = &mut app.name_search {
                     search.shut = true;
                 }
@@ -3631,6 +3644,7 @@ fn command_option_row(option: &janem_discord::CommandOption) -> crate::app::Comm
         name: option.name.clone(),
         kind: option.kind,
         required: option.required,
+        autocomplete: option.autocomplete,
         choices: option.choices.iter().map(|choice| choice.name.clone()).collect(),
         options: option.options.iter().map(command_option_row).collect(),
     }
@@ -3694,6 +3708,9 @@ pub fn suggest(app: &mut App) {
     {
         let name = &rest[..at];
         let args = rest[at..].trim_start();
+        if completing(app).is_some() {
+            return suggest_offered(app);
+        }
         let offered = app
             .snapshot
             .commands
@@ -3702,9 +3719,11 @@ pub fn suggest(app: &mut App) {
             .and_then(|command| command.values_for(args));
         let (title, values) = offered.unwrap_or_default();
         // the word being typed is the tail of the line, so the list replaces from where
-        // it starts rather than from the last space
-        let word = args.rsplit(char::is_whitespace).next().unwrap_or("");
-        let needle = word.to_lowercase();
+        // it starts rather than from the last space. one between quotes starts at the quote
+        let open = args.match_indices('"').filter(|(at, _)| args[..*at].chars().next_back().is_none_or(char::is_whitespace));
+        let open = open.last().map(|(at, _)| &args[at..]).filter(|word| word.matches('"').count() == 1);
+        let word = open.or_else(|| args.rsplit(char::is_whitespace).next()).unwrap_or("");
+        let needle = word.trim_start_matches('"').to_lowercase();
         let items: Vec<(String, String)> = values
             .iter()
             .filter(|choice| {
@@ -3712,7 +3731,7 @@ pub fn suggest(app: &mut App) {
                 lower.starts_with(&needle) && lower != needle
             })
             .take(8)
-            .map(|choice| (choice.clone(), format!("{choice} ")))
+            .map(|choice| (choice.clone(), format!("{} ", as_one_word(choice))))
             .collect();
         // a person or a channel can be asked for as well, and those are listed below
         if items.is_empty() && word.starts_with(['@', '#']) {
@@ -3734,6 +3753,104 @@ pub fn suggest(app: &mut App) {
         return;
     }
     suggest_names(app, start);
+}
+
+/// a choice as it is typed: one with a space in it goes between quotes
+fn as_one_word(choice: &str) -> String {
+    if choice.contains(char::is_whitespace) && !choice.contains('"') {
+        format!("\"{choice}\"")
+    } else {
+        choice.to_owned()
+    }
+}
+
+/// the word at the cursor, when the app behind a command has choices for it: the command, where
+/// in the box the word starts, what the option is called and what of the word is there
+fn completing(app: &App) -> Option<(String, usize, String, String)> {
+    let text = &app.composer[..app.composer_cursor_byte()];
+    let rest = text.strip_prefix('/').filter(|_| app.edit_target.is_none())?;
+    let at = rest.find(char::is_whitespace)?;
+    let args = rest[at..].trim_start();
+    let command = app.snapshot.commands.iter().find(|command| command.name.eq_ignore_ascii_case(&rest[..at]))?;
+    let (option, start, typed) = command.completing(args)?;
+    Some((command.name.clone(), text.len() - args.len() + start, option.name.clone(), typed.to_owned()))
+}
+
+/// what the app behind a command offered for the word being typed
+fn suggest_offered(app: &mut App) {
+    app.autocomplete = None;
+    let Some((_, start, title, typed)) = completing(app) else { return };
+    if app.choice_search.as_ref().is_some_and(|search| search.shut && search.line == app.composer[..app.composer_cursor_byte()]) {
+        return;
+    }
+    let Some((at, before, names)) = &app.offered else { return };
+    if *at != start || app.composer[..start] != **before {
+        return;
+    }
+    // what was offered for less of the word stays while it still fits, until there is more
+    let needle = typed.trim().to_lowercase();
+    if names.iter().any(|name| name.to_lowercase() == needle) {
+        return;
+    }
+    let fits = |name: &&String| name.to_lowercase().contains(&needle);
+    let fresh = app.choice_search.as_ref().is_some_and(|search| search.asked && search.line == app.composer[..app.composer_cursor_byte()]);
+    let items: Vec<_> = names
+        .iter()
+        .filter(|name| fresh || fits(name))
+        .take(8)
+        .map(|name| (name.clone(), format!("{} ", as_one_word(name))))
+        .collect();
+    if !items.is_empty() {
+        app.autocomplete = Some(crate::app::Autocomplete {
+            trigger: '/',
+            query: typed,
+            title: Some(title),
+            start,
+            items,
+            codes: Vec::new(),
+            selected: 0,
+        });
+    }
+}
+
+/// ask the app behind a command what the word being typed could be, once the typing rests
+fn wanted_choices(app: &mut App) -> Action {
+    let here = app.editing && app.snapshot.connection == crate::app::Connection::Ready;
+    let Some((name, start, _, typed)) = completing(app).filter(|_| here) else {
+        app.choice_search = None;
+        return Action::None;
+    };
+    let line = app.composer[..app.composer_cursor_byte()].to_owned();
+    let Some(search) = app.choice_search.as_mut().filter(|search| search.line == line) else {
+        let since = std::time::Instant::now();
+        app.choice_search = Some(crate::app::ChoiceSearch { line, since, asked: false, shut: false });
+        return Action::None;
+    };
+    if search.asked || search.shut || search.since.elapsed() < SETTLED {
+        return Action::None;
+    }
+    // one that was picked is not looked for again
+    let known = app.offered.as_ref().is_some_and(|(at, _, names)| *at == start && names.iter().any(|name| *name == typed.trim()));
+    if known {
+        return Action::None;
+    }
+    search.asked = true;
+    let mut args = split_command(&app.as_sent(&line[..start])).map(|(_, args)| args).unwrap_or_default();
+    args.push(typed);
+    Action::CompleteCommand { name, args, line }
+}
+
+/// the app behind a command answered, and the line may have moved on since
+fn take_choices(app: &mut App, line: &str, names: Vec<String>) {
+    let now = app.composer.get(..app.composer_cursor_byte()) == Some(line);
+    let shut = app.choice_search.as_ref().is_none_or(|search| search.shut);
+    if !now || shut {
+        return;
+    }
+    if let Some((_, start, ..)) = completing(app) {
+        app.offered = Some((start, line[..start].to_owned(), names));
+        suggest_offered(app);
+    }
 }
 
 /// who, where or what emoji the word at the cursor could be, when it starts like one
@@ -6212,6 +6329,13 @@ pub fn run(
         {
             app.notice = Some(notice);
         }
+        // and what goes in a command can be up to the app behind it
+        let wanted = wanted_choices(app);
+        if wanted != Action::None
+            && let Some(notice) = on_action(app, wanted)
+        {
+            app.notice = Some(notice);
+        }
         // the window's own title says where this window is. it is written only when it
         // changes, because a title written every frame is a title that flickers
         let title = window_title(app);
@@ -6259,7 +6383,8 @@ pub fn run(
         // scenery moves all the time, while somebody is looking
         let rest = app.motion.wait();
         let rest = if rested { rest } else { rest.min(RESTED) };
-        let asking = app.name_search.as_ref().is_some_and(|search| !search.done && !search.shut);
+        let asking = app.name_search.as_ref().is_some_and(|search| !search.done && !search.shut)
+            || app.choice_search.as_ref().is_some_and(|search| !search.asked && !search.shut);
         let rest = if asking { rest.min(SETTLED / 3) } else { rest };
         let rest = if app.sharp.borrow().waiting() { rest.min(std::time::Duration::from_millis(30)) } else { rest };
         let scenery = app.scenery && app.focused && app.motion.on();
@@ -9474,6 +9599,65 @@ mod tests {
             handle_key(&mut app, key(KeyCode::Enter)),
             Action::RunCommand { name: "ping".to_owned(), args: vec!["now".to_owned()] }
         );
+    }
+
+    #[test]
+    fn the_app_behind_a_command_offers_words_for_what_is_typed() {
+        use crate::app::{CommandOptionRow, CommandRow};
+        let mut app = main_app();
+        app.snapshot.connection = crate::app::Connection::Ready;
+        let option = |name: &str, autocomplete, choices: &[&str]| CommandOptionRow {
+            name: name.into(),
+            kind: 3,
+            autocomplete,
+            choices: choices.iter().map(|&choice| choice.to_owned()).collect(),
+            ..Default::default()
+        };
+        app.snapshot.commands = vec![CommandRow {
+            name: "play".into(),
+            options: vec![option("where", false, &["living room", "kitchen"]), option("song", true, &[])],
+            ..Default::default()
+        }];
+        let typed = |app: &mut App, words: &str| {
+            for ch in words.chars() {
+                handle_key(app, key(KeyCode::Char(ch)));
+            }
+        };
+        let labels = |app: &App| {
+            let list = app.autocomplete.as_ref().map(|list| list.items.iter().map(|(label, _)| label.clone()).collect());
+            list.unwrap_or_else(Vec::<String>::new)
+        };
+        handle_key(&mut app, key(KeyCode::Char('i')));
+        // a choice with a space in it is still one word
+        typed(&mut app, "/play \"living r");
+        assert_eq!(labels(&app), ["living room"]);
+        handle_key(&mut app, key(KeyCode::Tab));
+        assert_eq!(app.composer, "/play \"living room\" ");
+
+        // the app is asked when the typing rests, and once
+        typed(&mut app, "red f");
+        assert_eq!(wanted_choices(&mut app), Action::None);
+        app.choice_search.as_mut().expect("a word").since -= SETTLED;
+        let line = "/play \"living room\" red f".to_owned();
+        let args = vec!["living room".to_owned(), "red f".to_owned()];
+        assert_eq!(wanted_choices(&mut app), Action::CompleteCommand { name: "play".into(), args, line: line.clone() });
+        assert_eq!(wanted_choices(&mut app), Action::None);
+
+        // an answer about another line is not about this one
+        take_choices(&mut app, "/play x", vec!["no".into()]);
+        assert!(labels(&app).is_empty());
+        take_choices(&mut app, &line, vec!["Red Fan (3:20)".into(), "crimson".into()]);
+        assert_eq!(labels(&app), ["Red Fan (3:20)", "crimson"]);
+        // what does not fit any more is not left under the cursor for enter to take
+        typed(&mut app, "a");
+        assert_eq!(labels(&app), ["Red Fan (3:20)"]);
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(app.composer, "/play \"living room\" \"Red Fan (3:20)\" ");
+        assert!(labels(&app).is_empty());
+        assert_eq!(wanted_choices(&mut app), Action::None);
+        assert!(app.choice_search.is_none(), "there is nothing more to ask");
+        let args = vec!["living room".to_owned(), "Red Fan (3:20)".to_owned()];
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::RunCommand { name: "play".into(), args });
     }
 
     #[test]

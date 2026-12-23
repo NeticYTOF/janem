@@ -411,6 +411,17 @@ pub enum Command {
         /// where
         channel_id: ChannelId,
     },
+    /// ask the app behind a command what the word being typed could be
+    CompleteCommand {
+        channel_id: ChannelId,
+        guild_id: Option<GuildId>,
+        /// the command's name, without the slash
+        name: String,
+        /// what was typed after it, the word being typed last
+        args: Vec<String>,
+        /// the line it is about, which comes back with the answer
+        line: String,
+    },
     /// run a slash command, with the words that were typed after its name
     RunCommand {
         /// correlation id
@@ -707,6 +718,13 @@ pub enum ClientEvent {
         /// what came back
         commands: Vec<crate::model::AppCommand>,
     },
+    /// what an app offers for the word being typed in one of its commands
+    Choices {
+        /// the line that was asked about
+        line: String,
+        /// what can be put there, by name
+        names: Vec<String>,
+    },
     /// stickers for the picker
     Stickers {
         /// what came back, the guild's own first
@@ -940,6 +958,10 @@ async fn run_loop(
     // the commands that were run and not heard of again, by the number each was sent with, so
     // that one that fails can be named
     let mut ran: Vec<(String, String)> = Vec::new();
+    // the line an app was asked about last: what it was sent with, the command, and the line. and
+    // what the apps offered, because a choice is shown by its name and sent as its value
+    let mut asked: Option<(String, String, String)> = None;
+    let mut heard: Vec<(String, crate::model::CommandChoice)> = Vec::new();
     // the two halves of a voice ticket arrive as separate dispatches, and the socket
     // opens once both are here
     let mut ticket = crate::voice::VoiceTicket::default();
@@ -1198,6 +1220,18 @@ async fn run_loop(
                             let error = Error::Internal(why_it_failed(&command, &body));
                             let _ = events.send(ClientEvent::CommandFailed { nonce: String::new(), error }).await;
                         }
+                        if name == "APPLICATION_COMMAND_AUTOCOMPLETE_RESPONSE"
+                            && let Some((_, command, line)) = asked.take_if(|(sent, ..)| nonce_of(&body).as_ref() == Some(sent))
+                        {
+                            let choices = body.get("choices").and_then(Value::as_array).into_iter().flatten();
+                            let choices: Vec<crate::model::CommandChoice> =
+                                choices.filter_map(|raw| serde::Deserialize::deserialize(raw).ok()).collect();
+                            let names = choices.iter().map(|choice| choice.name.clone()).collect();
+                            // the newest are looked at first, and the oldest are let go of
+                            heard.splice(0..0, choices.into_iter().map(|choice| (command.clone(), choice)));
+                            heard.truncate(200);
+                            let _ = events.send(ClientEvent::Choices { line, names }).await;
+                        }
                         let ready = starts_the_session(&name);
                         if let Some(event) = apply_dispatch(&cache, &name, &body)
                             && events.send(event).await.is_err()
@@ -1437,21 +1471,33 @@ async fn run_loop(
                     }
                     continue;
                 }
+                if let Command::CompleteCommand { channel_id, guild_id, name, args, line } = &command {
+                    let place = guild_id.map_or(channel_id.0, |guild| guild.0);
+                    if let Some(found) = offered_here(&offered, place, name) {
+                        let session = cache.read(|cache| cache.session().to_owned());
+                        let sent = crate::rest::nonce();
+                        asked = Some((sent.clone(), found.id.clone(), line.clone()));
+                        let (rest, args, place) = (Arc::clone(&rest), args.clone(), (*channel_id, *guild_id));
+                        tokio::spawn(async move {
+                            // the command can be sent without it, so nobody is told
+                            if let Err(err) = rest.complete_command(place, &found, &args, &session, &sent).await {
+                                crate::diary::note(|| format!("no choices for a command: {err}"));
+                            }
+                        });
+                    }
+                    continue;
+                }
                 if let Command::RunCommand { nonce, channel_id, guild_id, name, args } = &command {
                     let nonce = nonce.clone();
                     let channel_id = *channel_id;
                     let guild_id = *guild_id;
                     let place = guild_id.map_or(channel_id.0, |guild| guild.0);
-                    let found = offered
-                        .lock()
-                        .expect("commands lock poisoned")
-                        .as_ref()
-                        .filter(|(at, _)| *at == place)
-                        .and_then(|(_, list)| list.iter().find(|command| command.name == *name))
-                        .cloned();
-                    match found {
+                    match offered_here(&offered, place, name) {
                         // nothing discord says is heard while this loop waits, so it does not
-                        Some(found) => {
+                        Some(mut found) => {
+                            let of = heard.iter().filter(|(command, _)| *command == found.id);
+                            let choices: Vec<_> = of.map(|(_, choice)| choice.clone()).collect();
+                            take_choices(&mut found.options, &choices);
                             let session = cache.read(|cache| cache.session().to_owned());
                             let (rest, events, args) = (Arc::clone(&rest), events.clone(), args.clone());
                             let sent = crate::rest::nonce();
@@ -1531,17 +1577,38 @@ async fn run_loop(
     }
 }
 
+/// a command of the place being read, by its name
+fn offered_here(offered: &Offered, place: u64, name: &str) -> Option<crate::model::AppCommand> {
+    let known = offered.lock().expect("commands lock poisoned");
+    let (_, list) = known.as_ref().filter(|(at, _)| *at == place)?;
+    list.iter().find(|command| command.name == name).cloned()
+}
+
+/// what an app offered for its command is what the command takes there by those names
+fn take_choices(options: &mut [crate::model::CommandOption], choices: &[crate::model::CommandChoice]) {
+    for option in options {
+        if option.autocomplete {
+            option.choices = choices.to_vec();
+        }
+        take_choices(&mut option.options, choices);
+    }
+}
+
+/// what something was sent with, as it comes back. it is sent as words and can be a number then
+fn nonce_of(body: &Value) -> Option<String> {
+    Some(match body.get("nonce")? {
+        Value::String(nonce) => nonce.clone(),
+        other => other.to_string(),
+    })
+}
+
 /// the command an answer from the gateway is about, which is then done with. a failure for one
 /// that was not run here is somebody else's, and is given no name
 fn answered(name: &str, body: &Value, ran: &mut Vec<(String, String)>) -> Option<String> {
     if !matches!(name, "INTERACTION_SUCCESS" | "INTERACTION_FAILURE") {
         return None;
     }
-    // it is sent as words and can come back as a number
-    let sent = match body.get("nonce")? {
-        Value::String(nonce) => nonce.clone(),
-        other => other.to_string(),
-    };
+    let sent = nonce_of(body)?;
     let at = ran.iter().position(|(nonce, _)| *nonce == sent)?;
     Some(ran.remove(at).1)
 }
@@ -2458,7 +2525,7 @@ async fn handle_command(
         Command::MutePerson { .. } | Command::PersonVolume { .. } => {}
         Command::Talking { .. } => {}
         Command::NoiseSuppression { .. } => {}
-        Command::FetchCommands { .. } | Command::RunCommand { .. } => {}
+        Command::FetchCommands { .. } | Command::RunCommand { .. } | Command::CompleteCommand { .. } => {}
         Command::FetchStickers { guild_id } => {
             // the guild's own stickers first, then the packs discord ships. a
             // pack list that fails still leaves the guild's own on offer
@@ -2636,6 +2703,58 @@ mod tests {
                 assert_eq!(error.message(), "/ping did not work: the app behind it did not answer in time");
             }
             other => panic!("nothing was said about it: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn what_an_app_offers_is_asked_for_and_sent_as_what_it_stands_for() {
+        let (base, mut asked) = answering(&[(
+            "GET /channels/7/application-command-index",
+            r#"{ "application_commands": [{ "id": "1", "name": "play", "application_id": "2", "type": 1, "version": "33", "guild_id": "10",
+                "options": [{ "type": 4, "name": "volume" }, { "type": 3, "name": "song", "autocomplete": true }] }] }"#,
+        )])
+        .await;
+        let mut bench = bench(&base);
+        bench.commands.send(Command::FetchCommands { nonce: "a".into(), channel_id: ChannelId(7) }).await.unwrap();
+        assert!(matches!(bench.events.recv().await, Some(ClientEvent::Commands { .. })));
+        asked.recv().await.unwrap();
+        let body = |sent: String| serde_json::from_str::<Value>(sent.split_once("\r\n\r\n").unwrap().1).unwrap();
+
+        let ask = Command::CompleteCommand {
+            channel_id: ChannelId(7), guild_id: None, name: "play".into(), args: vec!["3".into(), "red f".into()], line: "/play 3 red f".into(),
+        };
+        bench.commands.send(ask).await.unwrap();
+        let sent = body(asked.recv().await.unwrap());
+        assert_eq!((&sent["type"], &sent["data"]["version"], &sent["data"]["guild_id"]), (&json!(4), &json!("33"), &json!("10")));
+        assert_eq!(sent["data"]["options"], json!([
+            { "type": 4, "name": "volume", "value": 3 },
+            { "type": 3, "name": "song", "value": "red f", "focused": true },
+        ]));
+
+        let answer = |nonce: &Value| GatewaySignal::Dispatch {
+            name: "APPLICATION_COMMAND_AUTOCOMPLETE_RESPONSE".to_owned(),
+            body: json!({ "nonce": nonce, "choices": [{ "name": "Red Fan (3:20)", "value": "track:9" }] }),
+            sequence: 1,
+        };
+        // an answer to something else is not about this line
+        bench.signals.send(answer(&json!("5"))).await.unwrap();
+        bench.signals.send(answer(&sent["nonce"])).await.unwrap();
+        match bench.events.recv().await {
+            Some(ClientEvent::Choices { line, names }) => {
+                assert_eq!((line.as_str(), names), ("/play 3 red f", vec!["Red Fan (3:20)".to_owned()]));
+            }
+            other => panic!("nothing was offered: {other:?}"),
+        }
+
+        // the name goes out as what it stands for, and anything else as it was typed
+        for (typed, value) in [("Red Fan (3:20)", "track:9"), ("a blue one", "a blue one")] {
+            let run = Command::RunCommand {
+                nonce: "b".into(), channel_id: ChannelId(7), guild_id: None, name: "play".into(), args: vec!["3".into(), typed.into()],
+            };
+            bench.commands.send(run).await.unwrap();
+            let sent = body(asked.recv().await.unwrap());
+            assert_eq!((&sent["type"], &sent["data"]["version"]), (&json!(2), &json!("33")));
+            assert_eq!(sent["data"]["options"][1]["value"], json!(value));
         }
     }
 

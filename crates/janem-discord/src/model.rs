@@ -341,6 +341,12 @@ pub struct AppCommand {
     pub description: String,
     #[serde(default, deserialize_with = "or_default")]
     pub application_id: String,
+    /// which writing of the command this is. discord takes no command without it
+    #[serde(default, deserialize_with = "or_default")]
+    pub version: String,
+    /// the server it was made for, when it is not everywhere the app is
+    #[serde(default, deserialize_with = "or_default")]
+    pub guild_id: Option<String>,
     #[serde(rename = "type", default, deserialize_with = "or_default")]
     pub kind: u8,
     #[serde(default, deserialize_with = "each")]
@@ -437,6 +443,9 @@ pub struct CommandOption {
     pub kind: u8,
     #[serde(default, deserialize_with = "or_default")]
     pub required: bool,
+    /// the app has words to offer for it, which depend on what is typed
+    #[serde(default, deserialize_with = "or_default")]
+    pub autocomplete: bool,
     /// the values it will take, when it only takes some
     #[serde(default, deserialize_with = "each")]
     pub choices: Vec<CommandChoice>,

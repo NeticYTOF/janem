@@ -9,7 +9,7 @@
 use janem_tui::app::{App, Connection, MessageRow, VoiceRow, mock_snapshot};
 use janem_tui::{OverlayKind, Pane, Screen, Theme, dump_frame_ansi};
 
-const SCENES: &str = "arrive, popup, close, walk, scroll, rail, members, notice, login, typing, page, \
+const SCENES: &str = "arrive, popup, drawer, close, walk, scroll, rail, members, notice, login, typing, page, \
     offline, lost, call, reply, edit, empty, thread, post";
 
 fn main() {
@@ -57,6 +57,7 @@ fn main() {
             app.message_index = app.snapshot.messages.len() - 1;
         }
         "popup" => app.open_overlay(OverlayKind::Actions),
+        "drawer" => app.open_overlay(OverlayKind::Palette),
         "close" => app.close_overlay(),
         "walk" => app.channel_index = 4,
         "scroll" => app.message_index = 0,

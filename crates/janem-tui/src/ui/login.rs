@@ -1,8 +1,9 @@
 //! The first thing anybody sees: the name, one sentence, one key.
 //!
-//! The dot of the j is the only thing that moves. It drops into place when janem
-//! starts, and while discord's window is open it hops, which is the whole progress
-//! indicator.
+//! The name is five glazed tiles, a letter to each, because that is what the client is
+//! made of once there are people in it. The dot of the j is the only thing that moves. It
+//! drops into place when janem starts, and while discord's window is open it hops, which
+//! is the whole progress indicator.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -31,16 +32,23 @@ const NAME: [&str; 14] = [
     "####                                         ",
     "###                                          ",
 ];
-const NAME_WIDTH: u16 = 45;
-/// pixels of air above the name for the dot to move in
+/// which columns of the name each letter is, one tile to a letter
+const LETTERS: [(usize, usize); 5] = [(0, 4), (6, 13), (15, 22), (24, 31), (33, 45)];
+/// glaze either side of a letter
+const RIM: usize = 2;
+/// every letter with its rim, and a cell of wall between one tile and the next
+const NAME_WIDTH: u16 = 61;
+/// pixels of glaze above the name for the dot to move in
 const SKY: usize = 4;
+/// how tall a tile is in pixels: the sky, the name, and a rim under it
+const TILE: usize = SKY + NAME.len() + RIM;
 
 pub(super) fn draw(buf: &mut Buffer, app: &App, state: &LoginState, area: Rect) {
     let theme = &app.theme;
-    let plane = theme.color(Token::Canvas);
+    let plane = theme.color(Token::Surface);
     paint::fill(buf, area, plane);
-    let big = area.width >= NAME_WIDTH + 6 && area.height >= 22;
-    let name_rows = if big { ((NAME.len() + SKY) / 2) as u16 } else { 1 };
+    let big = area.width >= NAME_WIDTH + 6 && area.height >= 23;
+    let name_rows = if big { (TILE / 2) as u16 } else { 1 };
     let wide = 50u16.min(area.width.saturating_sub(4));
 
     // every state has the same shape, so nothing jumps when one turns into the next: a
@@ -111,7 +119,7 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, state: &LoginState, area: Rect) 
 
     let tall = name_rows + 1 + lines.len() as u16;
     let top = area.y + (area.height.saturating_sub(tall + 2)) / 2;
-    let left = area.x + (area.width - wide) / 2;
+    let left = area.x + (area.width - if big { NAME_WIDTH } else { wide }) / 2;
     if big {
         name(buf, app, left, top, busy);
     } else {
@@ -120,7 +128,7 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, state: &LoginState, area: Rect) 
             left,
             top,
             area.right(),
-            &[Span::styled("janem", theme.bold(Token::Accent))],
+            &[Span::styled("janem", theme.bold(Token::TextStrong))],
         );
     }
     let mut y = top + name_rows + u16::from(big);
@@ -143,8 +151,8 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, state: &LoginState, area: Rect) 
 
 fn name(buf: &mut Buffer, app: &App, left: u16, top: u16, busy: bool) {
     let theme = &app.theme;
-    let ink = theme.color(Token::TextStrong);
-    let dot = theme.color(Token::Accent);
+    let ink = theme.color(Token::Bg);
+    let paper = theme.color(Token::TextStrong);
     // how high the dot is off its seat, in pixels
     let lift = if busy {
         match app.motion.cycle(760.0) {
@@ -155,37 +163,34 @@ fn name(buf: &mut Buffer, app: &App, left: u16, top: u16, busy: bool) {
     } else {
         ((1.0 - app.motion.enter("login:dot", 420.0)) * SKY as f32).round() as usize
     };
-    let pixel = |x: usize, y: usize| -> Option<Color> {
-        let seat = SKY - lift.min(SKY);
-        if (2..4).contains(&x) && (y == seat || y == seat + 1) {
-            return Some(dot);
-        }
-        let row = NAME.get(y.checked_sub(SKY)?)?;
-        (row.as_bytes().get(x) == Some(&b'#')).then_some(ink)
-    };
-    for row in 0..(NAME.len() + SKY) / 2 {
-        for x in 0..NAME_WIDTH as usize {
-            let (upper, lower) = (pixel(x, row * 2), pixel(x, row * 2 + 1));
-            let (px, py) = (left + x as u16, top + row as u16);
-            if px >= buf.area.right() || py >= buf.area.bottom() {
-                continue;
+    let seat = SKY - lift.min(SKY);
+    let mut x = left;
+    for (index, (from, to)) in LETTERS.iter().enumerate() {
+        let glaze = super::HUES[index];
+        let pixel = |column: usize, y: usize| -> Color {
+            let Some(column) = column.checked_sub(RIM).filter(|at| from + at < *to) else {
+                return glaze;
+            };
+            if index == 0 && column >= 2 && (y == seat || y == seat + 1) {
+                return paper;
             }
-            let cell = &mut buf[(px, py)];
-            match (upper, lower) {
-                (Some(a), Some(b)) if a == b => {
-                    cell.set_symbol("\u{2588}").set_fg(a);
+            let row = y.checked_sub(SKY).and_then(|y| NAME.get(y));
+            match row {
+                Some(row) if row.as_bytes().get(from + column) == Some(&b'#') => ink,
+                _ => glaze,
+            }
+        };
+        for column in 0..to - from + RIM * 2 {
+            for row in 0..TILE / 2 {
+                let at = (x + column as u16, top + row as u16);
+                if at.0 < buf.area.right() && at.1 < buf.area.bottom() {
+                    buf[at]
+                        .set_symbol("\u{2580}")
+                        .set_fg(pixel(column, row * 2))
+                        .set_bg(pixel(column, row * 2 + 1));
                 }
-                (Some(a), Some(b)) => {
-                    cell.set_symbol("\u{2580}").set_fg(a).set_bg(b);
-                }
-                (Some(a), None) => {
-                    cell.set_symbol("\u{2580}").set_fg(a);
-                }
-                (None, Some(b)) => {
-                    cell.set_symbol("\u{2584}").set_fg(b);
-                }
-                (None, None) => {}
             }
         }
+        x += (to - from + RIM * 2) as u16 + 1;
     }
 }

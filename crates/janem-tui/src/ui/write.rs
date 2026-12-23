@@ -1,24 +1,24 @@
 //! The box you type in, and the suggestions above it.
+//!
+//! It is set as the next line of the conversation: your plate in the gutter, and beside it
+//! a strip that turns to paper while letters are letters.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 
-use super::{cell_width, draft_rows, fit, fit_tail, person, wrap};
+use super::{Column, cell_width, draft_rows, fit, fit_tail, person, plate, wrap};
 use crate::app::{App, MESSAGE_LIMIT, Pane};
 use crate::keymap::Binding;
 use crate::paint::{self, Row};
 use crate::theme::{Theme, Token};
 
-/// what the box keeps clear on its left and right: a margin, and room inside the slab
-const SIDES: u16 = 6;
-
 /// how many rows the box takes, which is what is typed in it and no more than ten
-pub(super) fn height(app: &App, width: u16) -> u16 {
+pub(super) fn height(app: &App, column: Column) -> u16 {
     // a line that wraps takes more than one row, so the box grows with what is actually
     // drawn rather than with the newlines in the text
-    let width = width.saturating_sub(SIDES).max(1) as usize;
+    let width = column.measure as usize;
     let lines: usize = app.composer.split('\n').map(|line| draft_rows(line, width).len()).sum();
     let banner = usize::from(banner(app).is_some());
     (lines.max(1) + banner + 2).clamp(3, 10) as u16
@@ -172,46 +172,73 @@ pub(super) fn count(buf: &mut Buffer, app: &App, area: Rect) {
     paint::write(buf, x, area.y, area.right(), &[Span::styled(said, style)]);
 }
 
-/// the box
-pub(super) fn composer(buf: &mut Buffer, app: &App, area: Rect) {
-    let theme = &app.theme;
-    let canvas = theme.color(Token::Canvas);
-    // the box is dim until it is being typed in, so whether a letter is a letter or a
-    // command is something the screen shows rather than something to remember
-    let awake = app.motion.to("box", f32::from(app.editing), 140.0);
-    let tone = paint::mix(canvas, theme.color(Token::SurfaceAlt), 0.5 + 0.5 * awake);
-    let field = Rect { x: area.x + 1, width: area.width.saturating_sub(2), ..area };
-    paint::slab(buf, field, tone);
-    let light = paint::mix(tone, theme.color(Token::Accent), awake);
-    for y in field.y + 1..field.bottom().saturating_sub(1) {
-        buf[(field.x, y)].set_symbol("\u{258e}").set_fg(light);
-    }
+/// the colours of a strip that is typed on: the strip, the words, the quiet words, and
+/// the cell the next letter lands in
+pub(super) struct Paper {
+    pub tone: Color,
+    pub words: Color,
+    pub quiet: Color,
+    pub cursor: Color,
+}
 
-    let mut input = Rect {
-        x: area.x + 3,
-        y: area.y + 1,
-        width: area.width.saturating_sub(SIDES),
-        height: area.height.saturating_sub(2),
-    };
-    // the line above the words says what enter will do, so nothing is a surprise
+impl Paper {
+    /// paper while it is awake, and a strip of the page while it is not
+    pub fn of(theme: &Theme, awake: f32) -> Self {
+        let (paper, ink) = (theme.color(Token::TextStrong), theme.color(Token::Bg));
+        let part = |asleep, up| paint::mix(theme.color(asleep), up, awake);
+        Self {
+            tone: part(Token::SurfaceAlt, paper),
+            words: part(Token::Text, ink),
+            quiet: part(Token::Faint, paint::mix(paper, ink, 0.62)),
+            cursor: part(Token::Accent, theme.color(Token::Surface)),
+        }
+    }
+}
+
+/// the box
+pub(super) fn composer(buf: &mut Buffer, app: &App, area: Rect, column: Column) {
+    let theme = &app.theme;
+    // the strip is paper only while it is being typed on, so whether a letter is a letter
+    // or a command is something the screen shows rather than something to remember
+    let awake = app.motion.to("box", f32::from(app.editing), 140.0);
+    let paper = Paper::of(theme, awake);
+    let mut field = Rect {
+        x: area.x + column.text - 1,
+        width: column.measure + 2,
+        ..area
+    }
+    .intersection(area);
+    // the line above the strip says what enter will do, so nothing is a surprise
     if let Some((said, token)) = banner(app) {
+        let room = column.measure as usize + 1;
         // the keys are the half that has to be read, so the message gives way to them
-        let said = if cell_width(&said) > input.width as usize + 1 {
+        let said = if cell_width(&said) > room {
             said.replacen("editing this message", "editing", 1)
         } else {
             said
         };
-        paint::write(
-            buf,
-            input.x,
-            input.y,
-            input.right() + 1,
-            &[Span::styled(fit(&said, input.width as usize + 1), theme.style(token))],
-        );
-        input = Rect { y: input.y + 1, height: input.height.saturating_sub(1), ..input };
+        let line = [Span::styled(fit(&said, room), theme.style(token))];
+        paint::write(buf, field.x + 1, field.y, area.right(), &line);
+        field = Rect { y: field.y + 1, height: field.height - 1, ..field };
     }
+    paint::slab(buf, field, paper.tone);
+    let input = Rect {
+        x: field.x + 1,
+        y: field.y + 1,
+        width: column.measure,
+        height: field.height.saturating_sub(2),
+    };
     if input.height == 0 {
         return;
+    }
+    // your plate, where it will hang once this is said
+    if column.gutter > 0 && !app.snapshot.me.is_empty() {
+        let color = person(app, &app.snapshot.me, None);
+        let mine = plate(app, &app.snapshot.me, color, column.gutter as usize);
+        let wide = cell_width(&mine.content) as u16;
+        let at = Rect { x: field.x - wide, y: input.y, width: wide, height: 1 };
+        paint::write(buf, at.x, at.y, at.right(), &[mine]);
+        paint::veil(buf, at, theme.color(Token::Canvas), (1.0 - awake) * 0.55);
     }
 
     if app.composer.is_empty() {
@@ -246,21 +273,14 @@ pub(super) fn composer(buf: &mut Buffer, app: &App, area: Rect) {
             }
         };
         let from = if app.editing {
-            buf[(input.x, input.y)].set_bg(theme.color(Token::Accent));
+            buf[(input.x, input.y)].set_bg(paper.cursor);
             input.x + 1
         } else {
             input.x
         };
-        paint::write(
-            buf,
-            from,
-            input.y,
-            input.right() + 1,
-            &[Span::styled(
-                fit(&words, input.width as usize),
-                theme.style(Token::Faint).add_modifier(Modifier::ITALIC),
-            )],
-        );
+        let style = Style::default().fg(paper.quiet).add_modifier(Modifier::ITALIC);
+        let words = [Span::styled(fit(&words, input.width as usize), style)];
+        paint::write(buf, from, input.y, input.right() + 1, &words);
         return;
     }
 
@@ -311,19 +331,19 @@ pub(super) fn composer(buf: &mut Buffer, app: &App, area: Rect) {
             input.x,
             y,
             input.right(),
-            &[Span::styled(text.clone(), theme.style(Token::Text))],
+            &[Span::styled(text.clone(), Style::default().fg(paper.words))],
         );
         if index == row && focused {
             let cell = &mut buf[(input.x + column as u16, y)];
-            cell.set_bg(theme.color(Token::Accent));
-            cell.set_fg(theme.color(Token::Bg));
+            cell.set_bg(paper.cursor);
+            cell.set_fg(paper.tone);
         }
     }
 }
 
 /// the suggestions, over the bottom of the conversation so they never push the layout
 /// around, with the one that will be taken lit
-pub(super) fn suggestions(buf: &mut Buffer, app: &App, area: Rect) {
+pub(super) fn suggestions(buf: &mut Buffer, app: &App, area: Rect, column: Column) {
     let Some(offered) = &app.autocomplete else {
         return;
     };
@@ -350,9 +370,10 @@ pub(super) fn suggestions(buf: &mut Buffer, app: &App, area: Rect) {
     let tall = count + 3;
     let shown = app.motion.enter("suggestions", 120.0);
     let up = ((tall as f32) * shown).round().max(3.0) as u16;
-    let card = Rect { x: area.x + 1, y: area.bottom() - up, width: wide, height: up };
-    // darker than the page rather than lighter, because it lies on the words themselves
-    let tone: Color = theme.color(Token::Bg);
+    // it stands on the strip, in line with the words being typed
+    let x = (area.x + column.text - 1).min(area.right() - wide);
+    let card = Rect { x, y: area.bottom() - up, width: wide, height: up };
+    let tone: Color = theme.color(Token::Overlay);
     paint::slab(buf, card, tone);
     let end = card.right() - 1;
     paint::write(

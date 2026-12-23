@@ -1,16 +1,19 @@
-//! Popups: a card over a room with the lights turned down.
+//! Popups: a drawer that comes up out of the box, and a card beside a thing.
 //!
-//! A popup opens where it came from. What acts on a message opens under that message and
-//! leaves it lit; a person's card opens beside their name; everything that is a list to
-//! search hangs from the same place near the top, so the line being typed in never moves
-//! while the list under it gets shorter.
+//! Everything that is a list to look through is a drawer. It stands on the status line
+//! where the composer was, and the line that filters it is the line that was the composer,
+//! so whatever is being typed is typed in the same place and the list grows up out of it.
+//! It leaves the index alone. The two things that are about something on screen open
+//! beside it instead: what acts on a message opens under that message and leaves it lit,
+//! and a person's card opens beside their name.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
 
-use super::{cell_width, fit, person, side, wrap};
+use super::write::Paper;
+use super::{Column, cell_width, fit, person, plate, side, wrap};
 use crate::app::{App, Overlay, OverlayItem, OverlayKind};
 use crate::paint::{self, Row};
 use crate::theme::{Theme, Token};
@@ -82,101 +85,59 @@ fn message_rows(app: &App) -> Option<Rect> {
     })
 }
 
-/// how wide a popup is
-fn width(kind: OverlayKind, area: Rect) -> u16 {
-    let wide = match kind {
-        // a pin, a search hit and an inbox row are an author and a sentence, and the
-        // rest of these are a name, what it is and a key: they all need the room
-        OverlayKind::Palette
-        | OverlayKind::Switcher
-        | OverlayKind::Threads
-        | OverlayKind::Keymap
-        | OverlayKind::Settings
-        | OverlayKind::Gifs
-        | OverlayKind::Pins
-        | OverlayKind::Search
-        | OverlayKind::Files
-        | OverlayKind::ThreadEdit
-        | OverlayKind::Downloads
-        | OverlayKind::Debug
-        | OverlayKind::Folders
-        | OverlayKind::MoveToFolder
-        | OverlayKind::Streams
-        | OverlayKind::Inbox
-        | OverlayKind::Links => (area.width * 6 / 10).clamp(66, 84),
-        OverlayKind::Choice
-        | OverlayKind::Prompt
-        | OverlayKind::Accounts
-        | OverlayKind::Colours
-        | OverlayKind::Theme
-        | OverlayKind::People
-        | OverlayKind::Leader => 58,
-        OverlayKind::Stickers
-        | OverlayKind::Actions
-        | OverlayKind::Reactions
-        | OverlayKind::Profile
-        | OverlayKind::Confirm
-        | OverlayKind::Viewer => 52,
-    };
-    wide.min(area.width.saturating_sub(4))
+/// where a popup goes and whether it stands on the status line
+struct Place {
+    card: Rect,
+    drawer: bool,
 }
 
-/// a menu about a message stays over the conversation the message is in
-fn width_here(app: &App, kind: OverlayKind, area: Rect) -> u16 {
-    let wide = width(kind, area);
-    match app.regions.get().messages.width {
-        pane if about_a_message(kind) && pane > 40 => wide.min(pane - 2),
-        _ => wide,
+/// how wide a popup is, and whether it is a drawer
+///
+/// the drawer is as wide as the conversation. where that is narrow because the people are
+/// out, it goes over them as well, since nobody is reading that list with a popup up
+fn shape(app: &App, kind: OverlayKind, area: Rect) -> (u16, bool) {
+    let pane = app.regions.get().messages;
+    if about_a_message(kind) && message_rows(app).is_some() {
+        return (50.min(pane.width.saturating_sub(2)), false);
     }
+    if kind == OverlayKind::Profile && person_row(app).is_some() && pane.width >= 54 {
+        return (50, false);
+    }
+    let wide = if pane.width < 66 { area.right() - pane.x } else { pane.width };
+    (wide.min(100), true)
+}
+
+/// where the person under the cursor is on screen, when the people are
+fn person_row(app: &App) -> Option<u16> {
+    let row = app.member_rows.borrow().get(app.member_index).copied().flatten()?;
+    (app.regions.get().members.width > 0).then_some(row.0)
 }
 
 /// where a popup goes, once it is known how big it is
-fn place(app: &App, kind: OverlayKind, area: Rect, wide: u16, tall: u16) -> Rect {
-    let centred = area.x + (area.width - wide) / 2;
-    // hung from near the top rather than centred: the list gets shorter as it is
-    // filtered, and the line being typed in should not move because of it
-    let hung = area.y + (area.height.saturating_sub(tall)).min(area.height / 7).max(1);
-    let mut card = Rect { x: centred, y: hung, width: wide, height: tall };
-    if about_a_message(kind) && let Some(rows) = message_rows(app) {
-        card.x = (rows.x + 3).min(area.right().saturating_sub(wide + 1));
-        card.y = if rows.bottom() + tall <= area.bottom() {
+fn place(app: &App, kind: OverlayKind, wide: u16, tall: u16, drawer: bool) -> Place {
+    let regions = app.regions.get();
+    let pane = regions.messages;
+    let mut card = Rect { x: pane.x, y: pane.bottom().saturating_sub(tall), width: wide, height: tall };
+    if drawer {
+        return Place { card, drawer };
+    }
+    if kind == OverlayKind::Profile {
+        card.x = regions.members.x.saturating_sub(wide);
+        card.y = person_row(app).unwrap_or(card.y).saturating_sub(1).min(card.y);
+    } else if let Some(rows) = message_rows(app) {
+        // its words line up with the words of the message
+        card.x = (pane.x + Column::of(pane.width).text - 3).min(pane.right().saturating_sub(wide));
+        card.y = if rows.bottom() + tall <= pane.bottom() {
             rows.bottom()
-        } else if rows.y >= area.y + tall {
+        } else if rows.y >= pane.y + tall {
             rows.y - tall
         } else {
             // too tall for either side, so it covers the end of the message and leaves
-            // the name and the first words
-            area.bottom().saturating_sub(tall)
+            // the plate and the first words
+            card.y
         };
     }
-    // a list hung over the middle of a narrow screen would sit on the server rail and
-    // cut its names in half, so it keeps clear of the rail, and where that leaves only
-    // a sliver on the right it sits flush against that edge instead
-    if matches!(
-        kind,
-        OverlayKind::Switcher
-            | OverlayKind::Threads
-            | OverlayKind::ThreadEdit
-            | OverlayKind::Downloads
-        | OverlayKind::Debug
-        | OverlayKind::Folders
-        | OverlayKind::MoveToFolder
-        | OverlayKind::Streams
-    ) {
-        let rail = app.regions.get().rail;
-        if card.x < rail.right() {
-            card.x = area.right().saturating_sub(wide + 1).max(rail.right());
-        }
-    }
-    if kind == OverlayKind::Profile {
-        let pane = app.regions.get().members;
-        let row = app.member_rows.borrow().get(app.member_index).copied().flatten();
-        if let (true, Some((top, _))) = (pane.width > 0, row) {
-            card.x = pane.x.saturating_sub(wide + 1);
-            card.y = top.saturating_sub(1).min(area.bottom().saturating_sub(tall));
-        }
-    }
-    card
+    Place { card, drawer }
 }
 
 /// draw the popup that is open
@@ -185,9 +146,9 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     let kind = overlay.kind;
     let tone = theme.color(Token::Overlay);
     let items = overlay.filtered();
-    let wide = width_here(app, kind, area);
+    let (wide, drawer) = shape(app, kind, area);
     let room = wide.saturating_sub(4) as usize;
-    let (rows, selected) = rows(app, overlay, &items, room);
+    let (rows, selected) = rows(app, overlay, &items, room.saturating_sub(1));
 
     // an empty list says why, and a prompt has nothing but a line to type in
     let empty = if rows.is_empty() && kind != OverlayKind::Prompt {
@@ -203,99 +164,38 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
         Vec::new()
     };
 
+    let title = overlay.title.clone().unwrap_or_else(|| kind.title().to_owned());
+    let hint = overlay.hint.clone().unwrap_or_else(|| kind.hint(&app.keymap));
+    let hint_wide = cell_width(&hint);
+    // the keys share the title's row when they both fit and get one of their own when not,
+    // with room kept for a long list to say where in itself it is
+    let counted = if rows.len() > 12 { 12 } else { 0 };
+    let stacked = cell_width(&title) + hint_wide + 3 + counted > room;
     let field = typed(kind);
-    // the two half rows, the title, the hint, the line to type in and a row of air under
-    // it, and one above the hint
-    let frame = 2 + 1 + 1 + if field { 2 } else { 1 } + 1;
-    let wanted = (rows.len().max(empty.len()) as u16).max(u16::from(kind != OverlayKind::Prompt));
-    let most = area.height.saturating_sub(if area.height < 30 { 2 } else { 6 });
-    let tall = (wanted + frame).min(most);
-    let card = place(app, kind, area, wide, tall);
+    // the top edge, the title, the keys, a row of air; then the list; then either the
+    // line to type in with its edges or one row to end on
+    let head = 3 + u16::from(stacked);
+    let foot = if field { 3 } else { 1 };
+    let most = app.regions.get().messages.height.saturating_sub(1).min((area.height * 4 / 5).max(22));
+    // a drawer that is typed in keeps the height of the whole list while it is filtered:
+    // the rows change under the eye and the box they are in does not
+    let kept = if field && kind != OverlayKind::Prompt { overlay.items.len() } else { 0 };
+    let wanted = rows.len().max(empty.len()).max(kept) as u16;
+    let tall = wanted.saturating_add(head + foot).min(most);
+    let Place { card, drawer } = place(app, kind, wide, tall, drawer);
 
     // the card is drawn whole on a sheet of its own, then as much of it as has opened is
     // laid on the screen
     let sheet = Rect { x: 0, y: 0, width: wide, height: tall };
     let mut page = Buffer::empty(sheet);
     paint::slab(&mut page, sheet, tone);
-    let (left, right) = (2, wide - 2);
-
-    let title = overlay.title.clone().unwrap_or_else(|| kind.title().to_owned());
-    let list = Rect {
-        x: 0,
-        y: if field { 4 } else { 3 },
-        width: wide,
-        height: tall.saturating_sub(frame),
-    };
-    // a list longer than its box says where in itself it is
-    let position = if rows.len() > list.height as usize {
-        format!("{} of {}", overlay.selected.min(items.len().saturating_sub(1)) + 1, items.len())
-    } else {
-        String::new()
-    };
-    let end = right - cell_width(&position) as u16;
-    paint::write(&mut page, end, 1, right, &[Span::styled(position, theme.style(Token::Faint))]);
-    let title_room = (end - left) as usize;
-    paint::write(
-        &mut page,
-        left,
-        1,
-        end,
-        &[Span::styled(fit(&title, title_room), theme.bold(Token::TextStrong))],
-    );
-
-    if field {
-        let line = Rect { x: left, y: 2, width: right - left, height: 1 };
-        paint::tint(&mut page, line, theme.color(Token::Canvas));
-        let hint = match kind {
-            OverlayKind::Prompt => "type your status",
-            // these two ask the server, so the line says what is being searched rather
-            // than offering to filter what came back
-            OverlayKind::Search => "type to search this channel",
-            OverlayKind::Gifs => "type to find a gif",
-            _ => "type to filter",
-        };
-        // what is typed last is what is being typed, so a long line shows its end
-        let skip = overlay.query.chars().count().saturating_sub(line.width as usize - 4);
-        let query: String = overlay.query.chars().skip(skip).collect();
-        let at = paint::write(
-            &mut page,
-            line.x + 1,
-            2,
-            line.right(),
-            &[Span::styled(query, theme.style(Token::TextStrong))],
-        );
-        page[(at, 2)].set_bg(theme.color(Token::Accent));
-        if overlay.query.is_empty() {
-            paint::write(
-                &mut page,
-                at + 1,
-                2,
-                line.right(),
-                &[Span::styled(hint, theme.style(Token::Faint))],
-            );
-        }
+    if drawer {
+        paint::fill(&mut page, Rect { y: 1, height: tall - 1, ..sheet }, tone);
     }
+    let (left, right) = (3, wide - 2);
 
-    for (at, line) in empty.iter().enumerate() {
-        let y = list.y + at as u16;
-        if y < list.bottom() {
-            paint::write(
-                &mut page,
-                left,
-                y,
-                right,
-                &[Span::styled(line.clone(), theme.style(Token::Muted))],
-            );
-        }
-    }
-    if !rows.is_empty() {
-        let offset =
-            paint::list(&mut page, app, "popup", list, &rows, Some(selected), true, tone);
-        scrollbar(&mut page, theme, list, offset, rows.len());
-    }
-
-    let hint = overlay.hint.clone().unwrap_or_else(|| kind.hint(&app.keymap));
-    let from = right.saturating_sub(cell_width(&hint) as u16).max(left);
+    let list = Rect { x: 1, y: head, width: wide - 2, height: tall.saturating_sub(head + foot) };
+    let keys_at = if stacked { left } else { right - hint_wide as u16 };
     let mut spans = Vec::new();
     for (index, part) in hint.split("   ").enumerate() {
         if index > 0 {
@@ -303,17 +203,46 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
         }
         spans.extend(paint::keys(theme, part));
     }
-    paint::write(&mut page, from, tall - 2, right + 1, &spans);
+    paint::write(&mut page, keys_at, 1 + u16::from(stacked), wide, &spans);
+    let end = if stacked { right } else { keys_at - 2 };
+    // a list longer than its box says where in itself it is
+    let position = if rows.len() > list.height as usize {
+        format!("{} of {}", overlay.selected.min(items.len().saturating_sub(1)) + 1, items.len())
+    } else {
+        String::new()
+    };
+    let title_room = ((end - left) as usize).saturating_sub(cell_width(&position) + 2);
+    let heading = [
+        Span::styled(fit(&title, title_room), theme.bold(Token::TextStrong)),
+        Span::styled(format!("  {position}"), theme.style(Token::Faint)),
+    ];
+    paint::write(&mut page, left, 1, end, &heading);
 
-    // open from the edge nearest what it is about, the words coming up as it does
+    for (at, line) in empty.iter().enumerate() {
+        let y = list.y + at as u16;
+        if y < list.bottom() {
+            let words = [Span::styled(line.clone(), theme.style(Token::Muted))];
+            paint::write(&mut page, left, y, right, &words);
+        }
+    }
+    if !rows.is_empty() {
+        paint::list(&mut page, app, "popup", list, &rows, Some(selected), true, tone);
+    }
+    if field {
+        typing_line(&mut page, theme, overlay, Rect { x: 1, y: tall - 3, width: wide - 2, height: 3 });
+    }
+
+    // up out of the box, or out from the edge nearest what it is about, the words coming
+    // up as it does
     let open = app.motion.enter(&format!("popup:{kind:?}"), 170.0);
-    paint::veil(&mut page, Rect { y: 1, height: tall - 2, ..sheet }, tone, 1.0 - open);
-    let shown = ((tall as f32 * (0.35 + 0.65 * open)).round() as u16).clamp(3.min(tall), tall);
-    let upward = message_rows(app)
-        .is_some_and(|rows| about_a_message(kind) && card.bottom() <= rows.y);
+    paint::veil(&mut page, Rect { y: 1, height: list.bottom() - 1, ..sheet }, tone, 1.0 - open);
+    let fixed = if drawer { foot } else { 1 };
+    let shown = ((tall as f32 * (0.35 + 0.65 * open)).round() as u16).clamp((fixed + 2).min(tall), tall);
+    let upward = drawer || message_rows(app).is_some_and(|rows| about_a_message(kind) && card.bottom() <= rows.y);
     for row in 0..shown {
-        // the bottom edge is always the last row on screen, however far open it is
-        let from = if row + 1 == shown { tall - 1 } else { row };
+        // the last rows are there from the first frame - the edge of a card, the line to
+        // type in of a drawer - and the title and the picked row come out from behind them
+        let from = if row + fixed >= shown { tall - shown + row } else { row };
         let y = if upward { card.bottom() - shown + row } else { card.y + row };
         for x in 0..wide {
             let mut cell = page[(x, from)].clone();
@@ -326,6 +255,31 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     }
 }
 
+/// the line that is typed in, on the same row and the same paper as the composer
+fn typing_line(page: &mut Buffer, theme: &Theme, overlay: &Overlay, area: Rect) {
+    let paper = Paper::of(theme, 1.0);
+    paint::slab(page, area, paper.tone);
+    let hint = match overlay.kind {
+        OverlayKind::Prompt => "type your status",
+        // these two ask the server, so the line says what is being searched rather than
+        // offering to filter what came back
+        OverlayKind::Search => "type to search this channel",
+        OverlayKind::Gifs => "type to find a gif",
+        _ => "type to filter",
+    };
+    let (y, end) = (area.y + 1, area.right() - 1);
+    // what is typed last is what is being typed, so a long line shows its end
+    let skip = overlay.query.chars().count().saturating_sub(area.width as usize - 5);
+    let query: String = overlay.query.chars().skip(skip).collect();
+    let words = Style::default().fg(paper.words);
+    let at = paint::write(page, area.x + 2, y, end, &[Span::styled(query, words)]);
+    page[(at, y)].set_bg(paper.cursor);
+    if overlay.query.is_empty() {
+        let quiet = Style::default().fg(paper.quiet).add_modifier(Modifier::ITALIC);
+        paint::write(page, at + 1, y, end, &[Span::styled(hint, quiet)]);
+    }
+}
+
 /// draw one picture across the pane, with its name above it
 ///
 /// a picture you cannot see without leaving the client is a picture you cannot talk
@@ -333,7 +287,8 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
 /// handing the file to whatever the operating system opens pictures with
 pub(super) fn draw_picture(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     let theme = &app.theme;
-    let tone = theme.color(Token::Overlay);
+    // a picture is looked at on the darkest thing there is, with nothing beside it
+    let tone = theme.color(Token::Bg);
     // the status line is the one row the viewer leaves alone, so the connection and the
     // clock stay readable while a picture is up
     let card = Rect { height: area.height.saturating_sub(1), ..area };
@@ -402,21 +357,6 @@ pub(super) fn draw_picture(buf: &mut Buffer, app: &App, overlay: &Overlay, area:
     paint::write(buf, from, card.bottom() - 1, card.right(), &paint::keys(theme, &hint));
 }
 
-/// how far down a long list the window is
-fn scrollbar(buf: &mut Buffer, theme: &Theme, list: Rect, offset: usize, total: usize) {
-    let height = list.height as usize;
-    if total <= height || height < 3 {
-        return;
-    }
-    let thumb = (height * height / total).max(1);
-    let at = offset * (height - thumb) / (total - height);
-    for row in at..at + thumb {
-        buf[(list.right() - 1, list.y + row as u16)]
-            .set_symbol("\u{2590}")
-            .set_fg(theme.color(Token::BorderFocus));
-    }
-}
-
 /// whether a row's description is for the code that picks it rather than for anybody
 /// looking: a message id to jump to, a url to send
 fn hidden(kind: OverlayKind) -> bool {
@@ -441,7 +381,6 @@ fn rows(
 ) -> (Vec<Row<'static>>, usize) {
     let theme = &app.theme;
     let kind = overlay.kind;
-    let room = room.saturating_sub(1);
     // the descriptions start in one column, so they can be read down as well as across.
     // the column comes from the whole list, not from what the filter left of it, so it
     // does not shuffle while somebody types
@@ -470,7 +409,7 @@ fn rows(
                     out.push(Row { inert: true, ..Row::default() });
                 }
                 out.push(Row {
-                    left: vec![Span::styled(name.clone(), theme.bold(Token::Accent))],
+                    left: vec![Span::styled(name.clone(), theme.bold(Token::Info))],
                     inert: true,
                     ..Row::default()
                 });
@@ -521,7 +460,9 @@ fn rows(
             right.push(Span::raw(" "));
         }
         let gap = if right.is_empty() { 0 } else { paint::width_of(&right) + 1 };
-        let label_room = column.min(room.saturating_sub(gap));
+        // a person's row is their plate and how they are, not a name in a column
+        let whole = kind == OverlayKind::Profile && index == 0;
+        let label_room = if whole { room / 2 } else { column.min(room.saturating_sub(gap)) };
         let mut left = label(app, overlay, item, index, here, label_room);
         if described && !place && !description.is_empty() {
             let used = paint::width_of(&left);
@@ -537,10 +478,21 @@ fn rows(
             left,
             right,
             key: format!("{}:{index}", item.label),
+            // the row that takes something away is not the colour of one that does not
+            fill: destroys(kind, item).then(|| theme.color(Token::Danger)),
             ..Row::default()
         });
     }
     (out, selected)
+}
+
+/// whether picking a row takes something away for good
+fn destroys(kind: OverlayKind, item: &OverlayItem) -> bool {
+    match kind {
+        OverlayKind::Actions => item.label == "delete",
+        OverlayKind::Confirm => item.label.starts_with("yes"),
+        _ => false,
+    }
 }
 
 /// what a row is called, in the colour of what it is
@@ -580,10 +532,16 @@ fn label(
             let (dot, token) = side::presence(theme, &status);
             let color = person(app, &item.label, None);
             return vec![
-                Span::styled(format!("{dot} "), theme.style(token)),
-                Span::styled(words, Style::default().fg(color).add_modifier(Modifier::BOLD)),
-                Span::styled(format!("  {status}"), theme.style(Token::Muted)),
+                plate(app, &item.label, color, room),
+                Span::styled(format!("  {dot} "), theme.style(token)),
+                Span::styled(status, theme.style(Token::Muted)),
             ];
+        }
+        // a person is their colour wherever they are named, and the last row is not one
+        OverlayKind::People if app.snapshot.members.iter().any(|m| item.label.ends_with(&m.name)) => {
+            let known = app.snapshot.members.iter().find(|m| item.label.ends_with(&m.name));
+            let color = person(app, known.map(|m| m.name.as_str()).unwrap_or(&item.label), None);
+            return vec![Span::styled(words, Style::default().fg(color))];
         }
         // a colour is shown as well as named
         OverlayKind::Theme | OverlayKind::Colours => {
@@ -598,10 +556,7 @@ fn label(
             ];
         }
         OverlayKind::Keymap => return vec![Span::styled(words, theme.bold(Token::TextStrong))],
-        OverlayKind::Actions if item.label == "delete" => {
-            return vec![Span::styled(words, theme.style(Token::Danger))];
-        }
-        OverlayKind::Confirm if item.label.starts_with("yes") => {
+        _ if destroys(overlay.kind, item) => {
             return vec![Span::styled(words, theme.bold(Token::Danger))];
         }
         // a fact about the running client is quieter than a thing that can be changed

@@ -1,4 +1,5 @@
-//! The lists either side of the conversation: servers, channels, a forum's posts, people.
+//! The index down the left - servers, and under them the channels of the one that is open
+//! or a forum's posts - and the people on the right.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -11,27 +12,16 @@ use crate::keymap::Binding;
 use crate::paint::{self, Row};
 use crate::theme::{Theme, Token};
 
-/// the tone of a pane: its own, and a breath brighter while the keys are in it
-fn plane(app: &App, pane: Pane, resting: Token) -> Color {
-    let here = app.motion.to(&format!("pane:{pane:?}"), f32::from(app.focus == pane), 140.0);
-    paint::mix(
-        app.theme.color(resting),
-        app.theme.color(Token::SurfaceAlt),
-        here * 0.22,
-    )
-}
-
 /// the first row of a pane: what the pane is a list of
-fn title(buf: &mut Buffer, app: &App, pane: Pane, area: Rect, look: Look, words: &str) {
+fn title(buf: &mut Buffer, app: &App, area: Rect, look: Look, words: &str) {
     let area = look.title(area);
-    let token = if app.focus == pane { Token::Accent } else { Token::TextStrong };
     let room = (area.width as usize).saturating_sub(3);
     paint::write(
         buf,
         area.x + 2,
         area.y,
         area.right(),
-        &[Span::styled(fit(words, room), app.theme.bold(token))],
+        &[Span::styled(fit(words, room), app.theme.bold(Token::TextStrong))],
     );
 }
 
@@ -53,25 +43,15 @@ fn landed(owners: &[Option<usize>], count: usize, offset: usize, area: Rect) -> 
     rows
 }
 
-/// a count that something is waiting, bright for a moment when it changes
-fn badge(app: &App, key: &str, count: u32, token: Token) -> Span<'static> {
+/// a count of what is waiting for you, in the colour that means you, bright for a moment
+/// when it changes. it is not filled: the only filled row is the one the keys are on
+fn badge(app: &App, key: &str, count: u32) -> Span<'static> {
     let shown = app.motion.to(&format!("badge:{key}"), count as f32, 700.0);
     let fresh = ((count as f32 - shown).abs() / (count.max(1) as f32)).min(1.0);
-    let color = paint::mix(app.theme.color(token), app.theme.color(Token::TextStrong), fresh);
+    let color = paint::mix(app.theme.color(Token::Accent), app.theme.color(Token::TextStrong), fresh);
     Span::styled(count.to_string(), Style::default().fg(color).add_modifier(Modifier::BOLD))
 }
 
-/// two letters that stand for a server when there is no room for its name
-fn monogram(name: &str) -> String {
-    let words: Vec<&str> = name.split_whitespace().collect();
-    match words.as_slice() {
-        [] => "?".to_owned(),
-        [one] => one.chars().take(2).collect(),
-        [first, second, ..] => first.chars().take(1).chain(second.chars().take(1)).collect(),
-    }
-}
-
-/// the server rail: two letters each, and names once the keys are in it
 /// one row of the rail: what it draws, and which servers it stands for
 struct RailEntry {
     /// the row itself, which for a folder carries the counts of everything inside it
@@ -84,6 +64,8 @@ struct RailEntry {
     under: bool,
     /// a folder's disclosure marker, pointing at its servers when they are showing
     caret: Option<char>,
+    /// the colour the folder was given, which its marker wears
+    color: Option<u32>,
 }
 
 impl RailEntry {
@@ -111,6 +93,7 @@ fn rail(app: &App) -> Vec<RailEntry> {
                 inside: vec![index],
                 under: false,
                 caret: None,
+                color: None,
             })
             .collect::<Vec<_>>()
     };
@@ -163,6 +146,7 @@ fn rail(app: &App) -> Vec<RailEntry> {
                 inside: Vec::new(),
                 under: false,
                 caret,
+                color: folder.color,
             });
             for index in &inside {
                 out.push(RailEntry {
@@ -171,11 +155,12 @@ fn rail(app: &App) -> Vec<RailEntry> {
                     inside: vec![*index],
                     under: true,
                     caret: None,
+                color: None,
                 });
             }
             continue;
         }
-        out.push(RailEntry { row, first: inside[0], inside, under: false, caret });
+        out.push(RailEntry { row, first: inside[0], inside, under: false, caret, color: folder.color });
     }
     // a server the folders do not mention still has to be reachable
     for (index, guild) in app.snapshot.guilds.iter().enumerate() {
@@ -186,36 +171,41 @@ fn rail(app: &App) -> Vec<RailEntry> {
                 inside: vec![index],
                 under: false,
                 caret: None,
+                color: None,
             });
         }
     }
     out
 }
 
+/// how much of the index the servers get
+///
+/// they are a short list most of the time and all of it shows. a long one gets a quarter
+/// of the height until the keys go to it, and then as much as leaves the channels a few
+/// rows, because that is the moment it is being read
+pub(super) fn servers_height(app: &App, height: u16, look: Look) -> u16 {
+    let air = if look.roomy { 2 } else { 0 };
+    let all = rail(app).len() as u16;
+    let most = if app.focus == Pane::Guilds { height * 6 / 10 } else { (height / 4).max(4) };
+    all.clamp(1, most) + air
+}
+
+/// every server by its whole name, the open one lit
 pub(super) fn guilds(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
     let theme = &app.theme;
     let focused = app.focus == Pane::Guilds;
-    let plane = plane(app, Pane::Guilds, Token::Bg);
+    // the servers are a deeper glaze than the channels under them, and that step is the
+    // only edge between the two
+    let plane = paint::mix(theme.color(Token::Surface), theme.color(Token::Bg), 0.38);
     paint::fill(buf, area, plane);
-    let named = area.width >= 6;
-    if named {
-        title(buf, app, Pane::Guilds, area, look, "servers");
-    }
-    let inner = body(area, look);
+    let air = u16::from(look.roomy).min(area.height / 3);
+    let inner = Rect { y: area.y + air, height: area.height - air * 2, ..area };
     let entries = rail(app);
-    // the two letters are small, so they are given air when there is room for it
-    let airy = !named && entries.len() * 2 <= inner.height as usize;
     let mut rows: Vec<Row> = Vec::new();
     let mut owners = Vec::new();
     let mut selected = None;
-    for (index, entry) in entries.iter().enumerate() {
+    for entry in &entries {
         let guild = &entry.row;
-        // the dms are people and the rest are places, so there is a gap between them
-        let after_dms = index == 1 && entries[0].row.id == "dm";
-        if index > 0 && (airy || (named && after_dms)) {
-            rows.push(Row { inert: true, ..Row::default() });
-            owners.push(None);
-        }
         let here = entry.holds(app.guild_index);
         if here {
             selected = Some(rows.len());
@@ -227,39 +217,34 @@ pub(super) fn guilds(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
         };
         let mut right = Vec::new();
         if guild.mentions > 0 {
-            right.push(badge(app, &guild.id, guild.mentions, Token::Accent));
+            right.push(badge(app, &guild.id, guild.mentions));
         } else if guild.id == "dm" && guild.unread > 0 {
             // a dm is a person waiting, not a channel with chatter, so its count is
             // worth a number: a coloured word does not say one person or four
-            right.push(badge(app, &guild.id, guild.unread, Token::Unread));
+            right.push(badge(app, &guild.id, guild.unread));
         }
-        let left = if named {
-            // a server under an open folder sits a step in, so the folder reads as the
-            // thing the servers belong to
-            let step = usize::from(entry.under);
-            let mark = entry.caret.map(|caret| format!("{caret} ")).unwrap_or_default();
-            let base = (area.width as usize).saturating_sub(4 + step + mark.chars().count());
-            // the count gives way before the name is cut: a stub of a name beside a
-            // number is worse than the name on its own
-            if !right.is_empty() && paint::width_of(&right) + guild.name.chars().count() >= base {
-                right.clear();
-            }
-            let room = base.saturating_sub(if right.is_empty() {
-                0
-            } else {
-                paint::width_of(&right) + 1
+        let mut left = Vec::new();
+        // a server under an open folder sits a step in, so the folder reads as the
+        // thing the servers belong to
+        if entry.under {
+            left.push(Span::raw("  "));
+        }
+        if let Some(caret) = entry.caret {
+            let color = entry.color.map(|color| {
+                Color::Rgb((color >> 16) as u8, (color >> 8) as u8, color as u8)
             });
-            format!("{}{}{}", " ".repeat(step), mark, fit(&guild.name, room))
-        } else {
-            monogram(&guild.name)
-        };
-        rows.push(Row {
-            left: vec![Span::styled(left, style)],
-            right,
-            key: guild.id.clone(),
-            quiet: here,
-            inert: false,
-        });
+            let color = color.map(|color| paint::legible(color, plane, theme.color(Token::TextStrong)));
+            let style = Style::default().fg(color.unwrap_or(theme.color(Token::Faint)));
+            left.push(Span::styled(format!("{caret} "), style));
+        }
+        let base = (area.width as usize).saturating_sub(3 + paint::width_of(&left));
+        // the count gives way before the name is cut: a stub of a name beside a number is
+        // worse than the name on its own
+        if !right.is_empty() && paint::width_of(&right) + guild.name.chars().count() >= base {
+            right.clear();
+        }
+        left.push(Span::styled(fit(&guild.name, base.saturating_sub(room_for(&right))), style));
+        rows.push(Row { left, right, key: guild.id.clone(), quiet: here, ..Row::default() });
         owners.push(Some(entry.first));
     }
     let offset = paint::list(buf, app, "guilds", inner, &rows, selected, focused, plane);
@@ -289,7 +274,7 @@ fn waiting(app: &App, key: &str, threads: u32, mentions: u32, unread: bool) -> V
         out.push(Span::styled(threads, theme.style(Token::Info)));
     }
     let tail = if mentions > 0 {
-        Some(badge(app, key, mentions, Token::Accent))
+        Some(badge(app, key, mentions))
     } else if unread {
         Some(Span::styled(theme.icons.unread, theme.style(Token::Unread)))
     } else {
@@ -320,7 +305,7 @@ pub(super) fn channels(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
     if area.width == 0 {
         return;
     }
-    let plane = plane(app, Pane::Channels, Token::Surface);
+    let plane = app.theme.color(Token::Surface);
     paint::fill(buf, area, plane);
     if app.forum.is_some() {
         posts(buf, app, area, look, plane);
@@ -346,7 +331,7 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, look: Look, plane: Colo
         Some(guild) => guild.name.as_str(),
         None => "channels",
     };
-    title(buf, app, Pane::Channels, area, look, server);
+    title(buf, app, area, look, server);
     let inner = body(area, look);
     let width = (inner.width as usize).saturating_sub(3);
     let reading = app.reading_channel();
@@ -435,7 +420,7 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, look: Look, plane: Colo
             right,
             key: channel.id.clone(),
             quiet: open,
-            inert: false,
+            ..Row::default()
         });
         owners.push(Some(index));
 
@@ -582,7 +567,7 @@ fn posts(buf: &mut Buffer, app: &App, area: Rect, look: Look, plane: Color) {
         Some(tag) => format!("{} {name} \u{b7} {tag}", theme.icons.forum_channel),
         None => format!("{} {name}", theme.icons.forum_channel),
     };
-    title(buf, app, Pane::Channels, area, look, &heading);
+    title(buf, app, area, look, &heading);
     let inner = body(area, look);
     let width = (inner.width as usize).saturating_sub(3);
     let focused = app.focus == Pane::Channels;
@@ -637,18 +622,18 @@ fn presence_note(app: &App, width: usize) -> Option<&'static str> {
 pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
     let theme = &app.theme;
     let focused = app.focus == Pane::Members;
-    let plane = plane(app, Pane::Members, Token::Surface);
+    // the people are in the room, so they are on the same page as the talk, with the header
+    // running over both
+    let plane = theme.color(Token::Canvas);
     paint::fill(buf, area, plane);
-    if app.dragging_members.get() {
-        for y in area.top()..area.bottom() {
-            buf[(area.x, y)].set_symbol("\u{258f}").set_fg(theme.color(Token::Accent));
-        }
-    }
     let shown = app.snapshot.members.len();
     let total = (app.snapshot.member_count as usize).max(shown);
     let people = if total == 1 { "1 person".to_owned() } else { format!("{total} people") };
-    title(buf, app, Pane::Members, area, look, &people);
     let mut inner = body(area, look);
+    paint::fill(buf, Rect { height: area.height - inner.height, ..area }, theme.color(Token::Surface));
+    title(buf, app, area, look, &people);
+    let page = inner;
+    inner = Rect { y: inner.y + u16::from(look.roomy), height: inner.height - u16::from(look.roomy), ..inner };
 
     if let Some(said) = presence_note(app, area.width as usize) {
         if inner.height > 3 {
@@ -687,8 +672,8 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
                 })
                 .count();
             let label = match (here, role.is_empty()) {
-                (false, _) => "OFFLINE",
-                (true, true) => "ONLINE",
+                (false, _) => "offline",
+                (true, true) => "online",
                 (true, false) => role.as_str(),
             };
             let style = match (here && !role.is_empty(), member.role_color) {
@@ -762,6 +747,11 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
     }
     let offset = paint::list(buf, app, "members", inner, &rows, selected, focused, plane);
     *app.member_rows.borrow_mut() = landed(&owners, shown, offset, inner);
+    // the edge can be pulled, so there is something there to pull
+    let edge = if app.dragging_members.get() { Token::Accent } else { Token::Border };
+    for y in page.top()..page.bottom() {
+        buf[(area.x, y)].set_symbol("\u{258f}").set_fg(theme.color(edge));
+    }
 }
 
 /// the dot beside a person, a different shape for each state as well as a colour

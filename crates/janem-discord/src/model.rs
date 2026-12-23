@@ -220,6 +220,9 @@ pub struct Member {
     pub deaf: Option<bool>,
     #[serde(default)]
     pub mute: Option<bool>,
+    /// when a timeout on this person ends, if they are in one
+    #[serde(default)]
+    pub communication_disabled_until: Option<String>,
     #[serde(default)]
     pub raw: Raw,
 }

@@ -657,6 +657,10 @@ impl Live {
         let on = app.selected_guild().map(|row| row.id.clone());
         let reading = app.selected_channel().map(|row| row.id.clone());
         app.snapshot = next;
+        app.granted = self.cache.read(|cache| {
+            let known = channel.and_then(|id| cache.channel(id));
+            guild.and_then(|guild| cache.granted(guild, known))
+        });
         if let Some(at) = on.and_then(|id| app.snapshot.guilds.iter().position(|row| row.id == id)) {
             app.guild_index = at;
         }
@@ -1527,6 +1531,19 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 };
                 if !plain && let Some((name, args)) = split_command(&text) {
                     return Action::RunCommand { name, args };
+                }
+                // somewhere that can be read and not written in says so before anything
+                // is typed away
+                let write = match app.thread_open {
+                    Some(_) => janem_discord::permission::SEND_IN_THREADS,
+                    None => janem_discord::permission::SEND,
+                };
+                if app.edit_target.is_none() && !app.may(write) {
+                    app.notice = Some("you can read here but not write".to_owned());
+                    app.composer = text;
+                    app.composer_at = None;
+                    app.editing = true;
+                    return Action::None;
                 }
                 // a file goes up with the same enter, because remembering a second
                 // command for it is exactly the kind of friction this is meant to lose
@@ -4019,7 +4036,7 @@ fn delete_selected(app: &mut App) -> Action {
         app.notice = Some("there is no message under the cursor".to_owned());
         return Action::None;
     };
-    if !is_mine(app, message) {
+    if !is_mine(app, message) && !app.holds(janem_discord::permission::MANAGE_MESSAGES) {
         app.notice = Some("you can only delete your own messages".into());
         return Action::None;
     }
@@ -4741,7 +4758,10 @@ fn chores(app: &App) -> Vec<(String, Action)> {
             ("unpin from the forum", Chore::PinPost(thread, false)),
             ("delete the thread", Chore::DeleteThread(thread)),
         ] {
-            out.push((words.to_owned(), Action::Chore(chore)));
+            let moderating = matches!(chore, Chore::Lock(..) | Chore::PinPost(..) | Chore::DeleteThread(_));
+            if !moderating || app.may(janem_discord::permission::MANAGE_THREADS) {
+                out.push((words.to_owned(), Action::Chore(chore)));
+            }
         }
         return out;
     }
@@ -4765,14 +4785,21 @@ fn chores(app: &App) -> Vec<(String, Action)> {
         && let Some(user) = number(&member.user_id).map(janem_discord::UserId)
     {
         let name = &member.name;
-        out.push((format!("server mute {name}"), Action::Chore(Chore::ServerMute(guild, user, true))));
-        out.push((format!("server unmute {name}"), Action::Chore(Chore::ServerMute(guild, user, false))));
-        out.push((format!("server deafen {name}"), Action::Chore(Chore::ServerDeafen(guild, user, true))));
-        out.push((format!("server undeafen {name}"), Action::Chore(Chore::ServerDeafen(guild, user, false))));
-        out.push((format!("disconnect {name}"), Action::Chore(Chore::Move(guild, user, None))));
-        for other in app.snapshot.channels.iter().filter(|other| other.is_voice && other.id != row.id) {
-            if let Some(to) = number(&other.id).map(ChannelId) {
-                out.push((format!("move {name} to {}", other.name), Action::Chore(Chore::Move(guild, user, Some(to)))));
+        use janem_discord::permission;
+        if app.may(permission::MUTE) {
+            out.push((format!("server mute {name}"), Action::Chore(Chore::ServerMute(guild, user, true))));
+            out.push((format!("server unmute {name}"), Action::Chore(Chore::ServerMute(guild, user, false))));
+        }
+        if app.may(permission::DEAFEN) {
+            out.push((format!("server deafen {name}"), Action::Chore(Chore::ServerDeafen(guild, user, true))));
+            out.push((format!("server undeafen {name}"), Action::Chore(Chore::ServerDeafen(guild, user, false))));
+        }
+        if app.may(permission::MOVE) {
+            out.push((format!("disconnect {name}"), Action::Chore(Chore::Move(guild, user, None))));
+            for other in app.snapshot.channels.iter().filter(|other| other.is_voice && other.id != row.id) {
+                if let Some(to) = number(&other.id).map(ChannelId) {
+                    out.push((format!("move {name} to {}", other.name), Action::Chore(Chore::Move(guild, user, Some(to)))));
+                }
             }
         }
     }
@@ -11719,5 +11746,23 @@ mod tests {
         handle_key(&mut app, key(KeyCode::Char('i')));
         let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
         assert_eq!(handle_key(&mut app, ctrl_c), Action::Quit);
+    }
+
+    #[test]
+    fn what_discord_would_refuse_is_not_offered() {
+        use janem_discord::permission;
+        let mut app = App::new(Theme::default());
+        app.snapshot = crate::app::mock_snapshot();
+        let rows = |app: &mut App| {
+            app.open_overlay(OverlayKind::Actions);
+            let overlay = app.overlay.take().expect("menu");
+            overlay.items.iter().map(|item| item.label.clone()).collect::<Vec<_>>()
+        };
+        assert!(rows(&mut app).iter().any(|row| row == "pin"));
+        app.granted = Some(permission::VIEW);
+        assert!(!rows(&mut app).iter().any(|row| row == "pin"));
+        assert!(!app.may(permission::SEND) && !app.holds(permission::MANAGE_MESSAGES));
+        app.granted = None;
+        assert!(app.may(permission::SEND) && !app.holds(permission::MANAGE_MESSAGES));
     }
 }

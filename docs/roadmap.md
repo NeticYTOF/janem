@@ -70,10 +70,8 @@ what janem does differently.
 
 1. pictures drawn with the terminal's own image protocol (kitty, sixel, iterm2), and with it
    avatars and custom emoji as pictures.
-2. menus that leave out what this account has no permission to do, and a composer that says
-   when a server's rules stop it sending.
-3. editing pronouns and avatar.
-4. video and audio handed to an outside player.
+2. editing pronouns and avatar.
+3. video and audio handed to an outside player.
 
 ## deliberately out of scope for now
 

@@ -44,7 +44,7 @@ pub use gifs::Gif;
 pub use rest::Rest;
 pub use search::{Query, search};
 pub use sign_in::{LoginEvent, LoginRequest, Secret, SignIn};
-pub use state::{Cache, CacheView, GuildSummary};
+pub use state::{Cache, CacheView, GuildSummary, permission};
 pub use store::Store;
 pub use voice::{VoiceState, VoiceTicket};
 pub use ratelimit::{RateLimiter, Reservation};

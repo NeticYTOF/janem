@@ -1504,6 +1504,7 @@ fn json_string(text: &str) -> String {
 /// answers, which only exists when it is a reply
 fn action_items(app: &App) -> Vec<OverlayItem> {
     use crate::keymap::Binding;
+    use janem_discord::permission;
     let item = |label: String, key: Option<&str>, description: Option<&str>| OverlayItem {
         label,
         key: key.map(str::to_owned),
@@ -1512,6 +1513,9 @@ fn action_items(app: &App) -> Vec<OverlayItem> {
     // the letters are the ones that do the same thing with no menu up, and every letter
     // shown here runs its row
     let key = |binding| app.keymap.first_label(binding);
+    // what is not offered is what discord would refuse
+    let moderates = app.holds(permission::MANAGE_MESSAGES);
+    let whose = (!moderates).then_some("yours only");
     let mut items = vec![
         item("reply".to_owned(), Some(&key(Binding::MessageReply)), None),
         item("react".to_owned(), Some(&key(Binding::React)), None),
@@ -1519,11 +1523,14 @@ fn action_items(app: &App) -> Vec<OverlayItem> {
         item("copy text".to_owned(), Some("y"), None),
         item("copy link".to_owned(), Some("L"), None),
         item("edit".to_owned(), Some(&key(Binding::MessageEdit)), Some("yours only")),
-        item("delete".to_owned(), Some(&key(Binding::MessageDelete)), Some("yours only")),
+        item("delete".to_owned(), Some(&key(Binding::MessageDelete)), whose),
         item("pin".to_owned(), Some(&key(Binding::Pins)), Some("needs perms")),
         item("copy message id".to_owned(), Some("I"), None),
         item("translate".to_owned(), Some("T"), None),
     ];
+    if !app.may(permission::PIN | permission::MANAGE_MESSAGES) {
+        items.retain(|item| item.label != "pin");
+    }
     if app.selected_message().is_some_and(|message| !message.reactions.is_empty()) {
         items.push(item("who reacted".to_owned(), Some("w"), None));
     }
@@ -1854,6 +1861,9 @@ pub struct App {
     pub answers: Vec<janem_discord::Row>,
     /// the one that is waiting to be said yes to
     pub chore_asked: Option<crate::run::Action>,
+    /// what this account may do in the channel being read. nothing in a dm, or when the
+    /// server has not said enough to know
+    pub granted: Option<u64>,
     /// when a message last went out of each channel, so a slow mode can be respected
     /// here rather than learned from a refusal
     pub last_sent: std::collections::HashMap<String, std::time::Instant>,
@@ -2073,6 +2083,7 @@ impl App {
             chores: Vec::new(),
             answers: Vec::new(),
             chore_asked: None,
+            granted: None,
             last_sent: std::collections::HashMap::new(),
             retry_at: std::collections::HashMap::new(),
             voice_overlay_path: None,
@@ -2456,6 +2467,18 @@ impl App {
             (true, false) => "motion is on, for this run only".to_owned(),
             (false, false) => "motion is off, for this run only".to_owned(),
         });
+    }
+
+    /// whether any of these may be done here, taken as yes when it is not known
+    #[must_use]
+    pub fn may(&self, any: u64) -> bool {
+        self.granted.is_none_or(|can| can & any != 0)
+    }
+
+    /// whether it is known that one of these may be done here
+    #[must_use]
+    pub fn holds(&self, any: u64) -> bool {
+        self.granted.is_some_and(|can| can & any != 0)
     }
 
     /// flip one of the plain yes or no settings, by the name its row has

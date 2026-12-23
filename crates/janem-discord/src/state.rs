@@ -30,6 +30,32 @@ const LATELY: usize = 40;
 /// through its history or jumping to an old message needs
 const READING: usize = 5;
 
+/// the bits of discord's permissions that janem asks about
+pub mod permission {
+    /// everything
+    pub const ADMINISTRATOR: u64 = 1 << 3;
+    /// see a channel
+    pub const VIEW: u64 = 1 << 10;
+    /// write in a channel
+    pub const SEND: u64 = 1 << 11;
+    /// delete what others wrote
+    pub const MANAGE_MESSAGES: u64 = 1 << 13;
+    /// read what was said before
+    pub const HISTORY: u64 = 1 << 16;
+    /// server mute in a call
+    pub const MUTE: u64 = 1 << 22;
+    /// server deafen in a call
+    pub const DEAFEN: u64 = 1 << 23;
+    /// move or disconnect somebody in a call
+    pub const MOVE: u64 = 1 << 24;
+    /// lock, delete and pin threads
+    pub const MANAGE_THREADS: u64 = 1 << 34;
+    /// write in a thread
+    pub const SEND_IN_THREADS: u64 = 1 << 38;
+    /// pin a message
+    pub const PIN: u64 = 1 << 51;
+}
+
 /// a guild as the interface needs it: a rail entry with its counts
 #[derive(Debug, Clone)]
 pub struct GuildSummary {
@@ -644,40 +670,38 @@ impl Cache {
         self.look(id, None);
     }
 
-    /// work out again which channels of a server this account may look into: all of them, or one
-    fn look(&mut self, guild: GuildId, only: Option<ChannelId>) {
-        const VIEW: u64 = 1 << 10;
-        const ADMINISTRATOR: u64 = 1 << 3;
-        let Some(server) = self.guilds.iter().find(|g| g.id == guild) else { return };
+    /// this account in a server
+    fn own(&self, guild: GuildId) -> Option<&Member> {
+        self.members.get(&guild)?.get(&self.me.as_ref()?.id)
+    }
+
+    /// what this account may do in a server, or in one channel of it, as bits of
+    /// [`permission`]. nothing is said when the account's roles are not known
+    pub fn granted(&self, guild: GuildId, channel: Option<&Channel>) -> Option<u64> {
+        let server = self.guilds.iter().find(|g| g.id == guild)?;
         let me = self.me.as_ref().map(|me| me.id);
-        let own = me.and_then(|me| self.members.get(&guild)?.get(&me));
-        let since = own.and_then(|own| own.joined_at.as_deref());
-        if let Some(at) = since.and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok()) {
-            let ms = (at.timestamp_millis() - 1_420_070_400_000).max(0) as u64;
-            self.joined.insert(guild, ms << 22);
+        if server.owner_id.is_some() && server.owner_id == me {
+            return Some(u64::MAX);
         }
-        let mine = own.map(|member| &member.roles);
+        let own = self.own(guild)?;
+        if server.roles.is_empty() {
+            return None;
+        }
         let bits = |text: &str| text.parse::<u64>().unwrap_or(0);
         // the role everybody has carries the server's own id
-        let has = |role: u64| {
-            role == guild.0 || mine.is_some_and(|mine| mine.iter().any(|id| id.0 == role))
-        };
-        let base = server
+        let has = |role: u64| role == guild.0 || own.roles.iter().any(|id| id.0 == role);
+        let mut can = server
             .roles
             .iter()
             .filter(|role| has(role.id.0))
             .fold(0, |all, role| all | bits(&role.permissions));
-        // without knowing the account's roles there is nothing to go by, and a channel that
-        // turns out to be closed is better than one that is missing
-        let all = mine.is_none()
-            || server.roles.is_empty()
-            || (server.owner_id.is_some() && server.owner_id == me)
-            || base & ADMINISTRATOR != 0;
-        let sees = |channel: &Channel| {
-            // a thread is seen by whoever sees the channel it is in
+        if can & permission::ADMINISTRATOR != 0 {
+            return Some(u64::MAX);
+        }
+        if let Some(channel) = channel {
+            // a thread is ruled by the channel it is in
             let thread = matches!(channel.kind, 10..=12);
             let place = channel.parent_id.filter(|_| thread).and_then(|id| self.channels.get(&id));
-            let mut can = base;
             let rules = &place.unwrap_or(channel).permission_overwrites;
             let mut lay = |wanted: &dyn Fn(&PermissionOverwrite) -> bool| {
                 let (mut deny, mut allow) = (0, 0);
@@ -690,15 +714,35 @@ impl Cache {
             lay(&|rule| rule.id == guild.0);
             lay(&|rule| rule.kind == 0 && rule.id != guild.0 && has(rule.id));
             lay(&|rule| rule.kind == 1 && me.is_some_and(|me| me.0 == rule.id));
-            can & VIEW != 0
+        }
+        // somebody in a timeout may look and nothing else
+        let held = own.communication_disabled_until.as_deref();
+        let held = held.and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok());
+        if held.is_some_and(|until| until > chrono::Utc::now()) {
+            can &= permission::VIEW | permission::HISTORY;
+        }
+        Some(can)
+    }
+
+    /// work out again which channels of a server this account may look into: all of them, or one
+    fn look(&mut self, guild: GuildId, only: Option<ChannelId>) {
+        let since = self.own(guild).and_then(|own| own.joined_at.as_deref());
+        if let Some(at) = since.and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok()) {
+            let ms = (at.timestamp_millis() - 1_420_070_400_000).max(0) as u64;
+            self.joined.insert(guild, ms << 22);
+        }
+        // without knowing the account's roles there is nothing to go by, and a channel that
+        // turns out to be closed is better than one that is missing
+        let sees = |channel: &Channel| {
+            self.granted(guild, Some(channel)).is_none_or(|can| can & permission::VIEW != 0)
         };
         let looked: Vec<(ChannelId, bool)> = match only {
-            Some(id) => self.channels.get(&id).map(|channel| (id, all || sees(channel))).into_iter().collect(),
+            Some(id) => self.channels.get(&id).map(|channel| (id, sees(channel))).into_iter().collect(),
             None => self
                 .channels
                 .values()
                 .filter(|channel| channel.guild_id == Some(guild))
-                .map(|channel| (channel.id, all || sees(channel)))
+                .map(|channel| (channel.id, sees(channel)))
                 .collect(),
         };
         for (id, sees) in looked {
@@ -1755,4 +1799,17 @@ mod tests {
         let mut cache = Cache::new();
         cache.apply("SOMETHING_NEW", &json!({ "whatever": true })).unwrap();
     }
+
+    #[test]
+    fn a_timeout_leaves_looking_and_nothing_else() {
+        let everyone = json!([{ "id": "10", "name": "@everyone", "permissions": "3072" }, { "id": "31", "name": "mine", "permissions": "0" }]);
+        let channels = json!([{ "id": "11", "type": 0, "name": "general" }]);
+        let mut cache = ready(json!([server("10", channels, everyone)]));
+        let can = |cache: &Cache| cache.granted(GuildId(10), cache.channel(ChannelId(11))).expect("known");
+        assert_ne!(can(&cache) & permission::SEND, 0);
+        let held = json!({ "guild_id": "10", "user": { "id": "1", "username": "me" }, "roles": ["31"], "communication_disabled_until": "2999-01-01T00:00:00+00:00" });
+        cache.apply("GUILD_MEMBER_UPDATE", &held).unwrap();
+        assert_eq!(can(&cache), permission::VIEW);
+    }
 }
+

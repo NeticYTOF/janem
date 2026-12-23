@@ -573,6 +573,15 @@ mod tests {
     }
 
     #[test]
+    fn a_narrow_command_list_never_shows_half_a_group_name() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Palette);
+        let frame = crate::dump_frame(&app, 80, 24);
+        assert!(frame.contains("ctrl+x a"), "{frame}");
+        assert!(!frame.contains("compo\u{2026}") && !frame.contains("chann\u{2026}"), "{frame}");
+    }
+
+    #[test]
     fn the_header_the_words_and_the_box_are_one_column_against_the_people() {
         let app = main_app();
         let ladder =

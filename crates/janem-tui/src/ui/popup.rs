@@ -486,6 +486,9 @@ fn rows(
         overlay.items.iter().map(|item| cell_width(&item.label)).max().unwrap_or(0) + swatch;
     let place = matches!(kind, OverlayKind::Switcher | OverlayKind::Threads);
     let column = if described && !place { widest.min(room * 6 / 10) } else { room };
+    // the commands have a key at the far end of the row as well, so in a wide drawer the
+    // three columns are spread over it rather than two of them huddling at the left
+    let column = if kind == OverlayKind::Palette { column.max(room * 2 / 5) } else { column };
 
     let mut out: Vec<Row> = Vec::new();
     let mut owners = Vec::new();
@@ -571,6 +574,11 @@ fn rows(
             let used = paint::width_of(&left);
             let token = if kind == OverlayKind::Keymap { Token::Text } else { Token::Muted };
             long = cell_width(&description) > room.saturating_sub(used + gap);
+            // a command's group is one word, and half of it is worse than none of it
+            if long && kind == OverlayKind::Palette {
+                long = false;
+                description.clear();
+            }
             left.push(Span::styled(
                 fit(&description, room.saturating_sub(used + gap)),
                 theme.style(token),

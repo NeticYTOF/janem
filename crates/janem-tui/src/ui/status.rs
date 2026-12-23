@@ -128,7 +128,11 @@ fn hint(app: &App, width: u16) -> String {
         return String::new();
     }
     match app.focus {
-        Pane::Guilds => "j/k pick a server  h/l move  i type  ? keys".to_owned(),
+        Pane::Guilds => format!(
+            "up/down pick a server  enter its channels  {} go to  {} theme  ? keys",
+            key(Binding::Switcher),
+            key(Binding::NextLook),
+        ),
         // in a call the channel pane also drives the people in it
         Pane::Channels if !app.voice_members.is_empty() => format!(
             "[/] pick  m mute  +/- vol  s share  {} talk  v leave",
@@ -142,14 +146,13 @@ fn hint(app: &App, width: u16) -> String {
             key(Binding::ForumFilter),
         ),
         Pane::Channels if width >= 120 => format!(
-            "j/k pick a channel  h/l move  i type  {} send a file  {} join voice  {} go to  {} themes  ? keys",
-            key(Binding::AttachFile),
-            key(Binding::Voice),
+            "up/down pick a channel  enter write in it  esc servers  {} go to  {} join voice  {} theme  ? keys",
             key(Binding::Switcher),
-            key(Binding::Looks),
+            key(Binding::Voice),
+            key(Binding::NextLook),
         ),
         Pane::Channels => {
-            format!("j/k pick a channel  h/l move  i type  {} themes  ? keys", key(Binding::Looks))
+            format!("enter write here  esc servers  {} theme  ? keys", key(Binding::NextLook))
         }
         // the grid is a view of the list beside it, so the hint says where the keys that
         // walk it live rather than pretending the tiles are the thing
@@ -164,18 +167,18 @@ fn hint(app: &App, width: u16) -> String {
         // what can be done to the message the cursor is on, at every width: a line this
         // short gives up whole keys from the end, so the ones people reach for come first
         Pane::Messages if width >= 120 => format!(
-            "j/k scroll  i type  {} reply  {} react  {} open  {} more  ? keys",
+            "up/down scroll  i type  {} reply  {} react  {} open  {} more  esc channels  ? keys",
             key(Binding::MessageReply),
             key(Binding::React),
             key(Binding::OpenSelected),
             key(Binding::Open),
         ),
         Pane::Messages => format!(
-            "i type  {} reply  {} react  {} more  ? keys",
+            "i type  {} reply  {} react  {} more  esc channels  ? keys",
             key(Binding::MessageReply),
             key(Binding::React),
             key(Binding::Open),
         ),
-        Pane::Members => "j/k pick a member  enter opens them  h/l move".to_owned(),
+        Pane::Members => "up/down pick a member  enter opens them  esc back".to_owned(),
     }
 }

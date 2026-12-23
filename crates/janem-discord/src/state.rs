@@ -104,6 +104,10 @@ pub struct Cache {
     channels: HashMap<ChannelId, Channel>,
     /// the channels this account may not look into, which discord names all the same
     hidden: HashSet<ChannelId>,
+    /// the servers, categories and channels this account does not want to hear from, by id
+    muted: HashSet<u64>,
+    /// when this account joined each server, as the first id there could be from then
+    joined: HashMap<GuildId, u64>,
     messages: HashMap<ChannelId, VecDeque<Message>>,
     users: HashMap<UserId, User>,
     members: HashMap<GuildId, HashMap<UserId, Member>>,
@@ -206,9 +210,21 @@ impl Cache {
         let mut list: Vec<&Channel> = self
             .channels
             .values()
-            .filter(|c| c.guild_id == Some(guild) && !self.hidden.contains(&c.id))
+            .filter(|c| c.guild_id == Some(guild) && !c.is_category() && !self.hidden.contains(&c.id))
             .collect();
-        list.sort_by_key(|c| (c.position.unwrap_or(0), c.id.0));
+        // the order discord draws: what is in no category first, then each category with the
+        // channels to read above the ones to talk in. a position only counts among its own
+        let heading = |c: &Channel| {
+            c.parent_id.and_then(|id| self.channels.get(&id)).filter(|parent| parent.is_category())
+        };
+        let place = |c: &Channel| (c.position.unwrap_or(0), c.id.0);
+        // a heading with nothing under it that can be seen says nothing
+        let headings: HashSet<ChannelId> = list.iter().filter_map(|c| heading(c)).map(|c| c.id).collect();
+        list.extend(headings.iter().filter_map(|id| self.channels.get(id)));
+        list.sort_by_key(|c| {
+            let over = if c.is_category() { Some(*c) } else { heading(c) };
+            (over.map(place), !c.is_category(), c.is_spoken(), place(c))
+        });
         list
     }
 
@@ -330,13 +346,16 @@ impl Cache {
 
     /// does this channel have anything newer than its read marker
     pub fn is_unread(&self, channel: ChannelId) -> bool {
-        let last = self.channels.get(&channel).and_then(|c| c.last_message_id);
-        let read = self.read_state.get(&channel).and_then(|r| r.last_message_id);
-        match (last, read) {
-            (Some(last), Some(read)) => last > read,
-            (Some(_), None) => true,
-            _ => false,
+        let Some(row) = self.channels.get(&channel) else { return false };
+        let quiet = |id: Option<u64>| id.is_some_and(|id| self.muted.contains(&id));
+        if quiet(Some(channel.0)) || quiet(row.parent_id.map(|id| id.0)) || quiet(row.guild_id.map(|id| id.0)) {
+            return false;
         }
+        let read = self.read_state.get(&channel).and_then(|r| r.last_message_id).map(|id| id.0);
+        // a channel that was never opened is new from when the account joined, not from the
+        // beginning of the server
+        let read = read.or_else(|| self.joined.get(&row.guild_id?).copied()).unwrap_or(0);
+        row.last_message_id.is_some_and(|last| last.0 > read)
     }
 
     /// unread and mention counts for one guild
@@ -436,6 +455,7 @@ impl Cache {
                     let channels = &self.channels;
                     self.hidden.retain(|channel| channels.contains_key(channel));
                     self.members.remove(&id);
+                    self.joined.remove(&id);
                     self.crowds.remove(&id);
                     self.presences.retain(|(guild, _), _| *guild != id);
                     self.voice.retain(|(guild, _), _| *guild != id);
@@ -466,6 +486,7 @@ impl Cache {
             // the rest api paged them, so both go through one door
             "GUILD_MEMBERS_CHUNK" => self.apply_members(body)?,
             "GUILD_MEMBER_LIST_UPDATE" => self.apply_member_list(body)?,
+            "USER_GUILD_SETTINGS_UPDATE" => self.apply_quiet(body),
             "THREAD_LIST_SYNC" => self.apply_thread_list(body)?,
             "MESSAGE_ACK" => self.apply_ack(body)?,
             _ => {}
@@ -517,6 +538,15 @@ impl Cache {
                 keys.join(" ")
             )
         });
+        for raw in body.get("private_channels").and_then(Value::as_array).into_iter().flatten() {
+            if let Ok(channel) = Channel::deserialize(raw) {
+                self.channels.insert(channel.id, channel);
+            }
+        }
+        let quiet = body.get("user_guild_settings").map(|all| all.get("entries").unwrap_or(all));
+        for raw in quiet.and_then(Value::as_array).into_iter().flatten() {
+            self.apply_quiet(raw);
+        }
         let states = body.get("read_state").map(|states| states.get("entries").unwrap_or(states));
         if let Some(states) = states.and_then(|v| v.as_array()) {
             for raw in states {
@@ -599,7 +629,13 @@ impl Cache {
         const ADMINISTRATOR: u64 = 1 << 3;
         let Some(server) = self.guilds.iter().find(|g| g.id == guild) else { return };
         let me = self.me.as_ref().map(|me| me.id);
-        let mine = me.and_then(|me| self.members.get(&guild)?.get(&me)).map(|member| &member.roles);
+        let own = me.and_then(|me| self.members.get(&guild)?.get(&me));
+        let since = own.and_then(|own| own.joined_at.as_deref());
+        if let Some(at) = since.and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok()) {
+            let ms = (at.timestamp_millis() - 1_420_070_400_000).max(0) as u64;
+            self.joined.insert(guild, ms << 22);
+        }
+        let mine = own.map(|member| &member.roles);
         let bits = |text: &str| text.parse::<u64>().unwrap_or(0);
         // the role everybody has carries the server's own id
         let has = |role: u64| {
@@ -683,6 +719,21 @@ impl Cache {
         self.members.get(&guild).map_or(0, HashMap::len)
     }
 
+    /// what of one server this account has muted
+    fn apply_quiet(&mut self, body: &Value) {
+        let id = |value: &Value, key: &str| value.get(key).and_then(Value::as_str).and_then(|id| id.parse::<u64>().ok());
+        let one = std::iter::once((id(body, "guild_id"), body));
+        let rest = body.get("channel_overrides").and_then(Value::as_array).into_iter().flatten();
+        for (id, raw) in one.chain(rest.map(|raw| (id(raw, "channel_id"), raw))) {
+            let Some(id) = id else { continue };
+            if raw.get("muted").and_then(Value::as_bool) == Some(true) {
+                self.muted.insert(id);
+            } else {
+                self.muted.remove(&id);
+            }
+        }
+    }
+
     /// the list beside a conversation, as discord sends it: people and headings by position
     fn apply_member_list(&mut self, body: &Value) -> Result<(), Error> {
         let guild = GuildId::parse(body.get("guild_id").and_then(Value::as_str).unwrap_or_default())?;
@@ -747,6 +798,9 @@ impl Cache {
         let message = Message::deserialize(body)
             .map_err(|e| Error::Protocol(format!("message: {e}")))?;
         self.remember_user(&message.author);
+        if let Some(channel) = self.channels.get_mut(&message.channel_id) {
+            channel.last_message_id = channel.last_message_id.max(Some(message.id));
+        }
         let mut message = message;
         slim(&mut message);
         let room = self.room(message.channel_id);
@@ -778,7 +832,7 @@ impl Cache {
                 slot.edited_timestamp = Some(edited.to_owned());
             }
             if let Some(embeds) = body.get("embeds")
-                && let Ok(parsed) = serde_json::from_value(embeds.clone())
+                && let Ok(parsed) = crate::model::each(embeds)
             {
                 slot.embeds = parsed;
             }
@@ -999,8 +1053,10 @@ impl Cache {
 /// leave out of a message what nothing reads once it is in the cache: who the sender is in
 /// this server is asked of the members, and of what a reply answers only who and what is
 fn slim(message: &mut Message) {
+    message.open_up();
     message.member = None;
     if let Some(answered) = &mut message.referenced_message {
+        answered.open_up();
         answered.member = None;
         answered.referenced_message = None;
         answered.embeds = Vec::new();
@@ -1338,7 +1394,7 @@ mod tests {
     fn a_channel_this_account_may_not_look_into_is_not_listed() {
         let roles = |everyone: &str, mine: &str| {
             json!([{ "id": "10", "name": "@everyone", "permissions": everyone },
-                   { "id": "31", "name": "mine", "permissions": mine }])
+                   { "id": "31", "name": "mine", "permissions": mine.parse::<u64>().unwrap() }])
         };
         let shut = |more: Value| {
             let mut rules = vec![json!({ "id": "10", "type": 0, "allow": "0", "deny": "1024" })];
@@ -1347,7 +1403,8 @@ mod tests {
         };
         let channels = json!([
             { "id": "11", "type": 0, "position": 1 },
-            { "id": "12", "type": 0, "position": 2, "permission_overwrites": shut(json!([])) },
+            // as numbers, which is how a person's own account is sent them
+            { "id": "12", "type": 0, "position": 2, "permission_overwrites": [{ "id": "10", "type": 0, "allow": 0, "deny": 1024 }] },
             { "id": "13", "type": 0, "position": 3, "permission_overwrites": shut(json!([{ "id": "31", "type": 0, "allow": "1024", "deny": "0" }])) },
             { "id": "14", "type": 0, "position": 4, "permission_overwrites": shut(json!([{ "id": "1", "type": 1, "allow": "1024", "deny": "0" }])) },
             { "id": "15", "type": 11, "position": 5, "parent_id": "12" },
@@ -1359,6 +1416,63 @@ mod tests {
         cache.apply("GUILD_MEMBER_UPDATE", &json!({ "guild_id": "10", "user": { "id": "1", "username": "me" }, "roles": [] })).unwrap();
         assert_eq!(seen(&cache), [11, 14]);
         assert_eq!(seen(&ready(json!([server("10", channels, roles("1024", "8"))]))), [11, 12, 13, 14, 15]);
+    }
+
+    #[test]
+    fn channels_come_in_the_order_discord_draws_them() {
+        let cache = ready(json!([server("10", json!([
+            { "id": "20", "type": 4, "name": "talk", "position": 1 },
+            { "id": "30", "type": 4, "name": "words", "position": 0 },
+            { "id": "40", "type": 4, "name": "nothing in it", "position": 2 },
+            // voice counts its positions apart from text, so both have a 0
+            { "id": "21", "type": 2, "parent_id": "20", "position": 0 },
+            { "id": "22", "type": 0, "parent_id": "20", "position": 5 },
+            { "id": "31", "type": 2, "parent_id": "30", "position": 0 },
+            { "id": "32", "type": 0, "parent_id": "30", "position": 1 },
+            { "id": "33", "type": 5, "parent_id": "30", "position": 0 },
+            { "id": "11", "type": 2, "position": 0 },
+            { "id": "12", "type": 0, "position": 9 },
+        ]), json!([]))]));
+        let ids: Vec<u64> = cache.channels(GuildId(10)).iter().map(|c| c.id.0).collect();
+        assert_eq!(ids, [12, 11, 30, 33, 32, 31, 20, 22, 21]);
+    }
+
+    #[test]
+    fn what_is_muted_or_older_than_joining_is_not_unread() {
+        let mut home = server("10", json!([
+            { "id": "11", "type": 0, "last_message_id": "1300000000000000000" },
+            { "id": "12", "type": 0, "last_message_id": "1300000000000000000" },
+            { "id": "13", "type": 0, "last_message_id": "900000000000000000" },
+        ]), json!([]));
+        home["members"][0]["joined_at"] = json!("2023-01-01T00:00:00+00:00");
+        let mut cache = ready(json!([home]));
+        let unread = |cache: &Cache| [11, 12, 13].map(|id| cache.is_unread(ChannelId(id)));
+        assert_eq!(unread(&cache), [true, true, false]);
+        let quiet = |all: bool, one: bool| json!({ "guild_id": "10", "muted": all,
+            "channel_overrides": [{ "channel_id": "12", "muted": one }] });
+        cache.apply("USER_GUILD_SETTINGS_UPDATE", &quiet(false, true)).unwrap();
+        assert_eq!(unread(&cache), [true, false, false]);
+        cache.apply("USER_GUILD_SETTINGS_UPDATE", &quiet(true, false)).unwrap();
+        assert_eq!(unread(&cache), [false, false, false]);
+    }
+
+    #[test]
+    fn no_message_that_says_something_is_blank() {
+        let mut cache = Cache::new();
+        let mut tell = |id: u64, more: Value| {
+            let mut body = message_json(id, 7, "");
+            body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            cache.apply("MESSAGE_CREATE", &body).unwrap();
+            cache.message(ChannelId(7), MessageId(id)).unwrap().clone()
+        };
+        let forward = tell(1, json!({ "message_snapshots": [{ "message": { "content": "one\ntwo",
+            "attachments": [{ "id": "5", "filename": "a.png" }] } }] }));
+        assert_eq!(forward.content, "*forwarded*\n> one\n> two");
+        assert_eq!(forward.attachments.len(), 1);
+        let card = tell(2, json!({ "components": [{ "type": 17, "components": [
+            { "type": 10, "content": "a title" }, { "type": 9, "components": [{ "type": 10, "content": "and more" }] }] }] }));
+        assert_eq!(card.content, "a title\nand more");
+        assert_eq!(tell(3, json!({ "type": 7 })).content, "*joined the server*");
     }
 
     #[test]

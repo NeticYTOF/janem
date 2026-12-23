@@ -756,8 +756,8 @@ impl Rest {
     pub async fn download(&self, url: &str) -> Result<Vec<u8>, Error> {
         let response = self
             .http
+            // where files are kept is not where the account is, so it is not told who asks
             .get(url)
-            .header(reqwest::header::AUTHORIZATION, &self.token)
             .send()
             .await
             .map_err(|err| Error::Network(err.to_string()))?;

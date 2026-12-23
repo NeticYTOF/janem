@@ -335,7 +335,7 @@ fn channel_row(cache: &janem_discord::Cache, channel: &Channel) -> ChannelRow {
         id: channel.id.to_string(),
         name: channel.display_name(),
         is_category: channel.is_category(),
-        is_voice: channel.kind == janem_discord::model::CHANNEL_VOICE,
+        is_voice: channel.is_spoken(),
         is_forum: channel.is_forum(),
         unread: cache.is_unread(channel.id),
         slow_mode: channel.rate_limit_per_user.unwrap_or(0) as u64,
@@ -404,22 +404,21 @@ fn message_row(message: &Message, me: Option<UserId>) -> MessageRow {
             .map(|attachment| attachment.url.clone())
             .filter(|url| !url.is_empty())
             .chain(sticker_url(message))
+            .chain(message.embeds.iter().filter_map(embed_picture))
             .collect(),
         // a thread hangs off the message in the raw payload; a client that ignored
         // it would hide half the conversation
         thread_id: message
-            .raw
+            .thread
             .as_ref()
-            .and_then(|raw| raw.get("thread"))
+            .or_else(|| message.raw.as_ref().and_then(|raw| raw.get("thread")))
             .and_then(|thread| thread.get("id"))
             .and_then(|id| id.as_str())
             .map(|id| id.to_owned()),
-        attachment_is_image: message
-            .attachments
-            .first()
-            .and_then(|a| a.content_type.as_deref())
-            .is_some_and(|kind| kind.starts_with("image/"))
-            || (message.attachments.is_empty() && sticker_url(message).is_some()),
+        attachment_is_image: message.attachments.iter().any(|file| {
+            file.content_type.as_deref().is_some_and(|kind| kind.starts_with("image/")) || is_picture(&file.url)
+        }) || sticker_url(message).is_some()
+            || message.embeds.iter().any(|embed| embed_picture(embed).is_some()),
         // the answers a poll offers, by id, so a number key can vote for one
         poll_answers: message
             .poll
@@ -432,6 +431,28 @@ fn message_row(message: &Message, me: Option<UserId>) -> MessageRow {
             })
             .unwrap_or_default(),
     }
+}
+
+/// whether what is at an address can be drawn here, going by how the address ends
+pub(crate) fn is_picture(url: &str) -> bool {
+    let (path, asked) = url.split_once('?').unwrap_or((url, ""));
+    let path = path.to_ascii_lowercase();
+    [".png", ".jpg", ".jpeg", ".gif", ".webp"].iter().any(|end| path.ends_with(end))
+        || asked.split('&').any(|part| part == "format=png")
+}
+
+/// the picture a card or a link carries, from discord's own copy of it: whoever runs the page
+/// it is on is not told who is looking
+fn embed_picture(embed: &janem_discord::model::Embed) -> Option<String> {
+    let still = matches!(embed.kind.as_deref(), Some("image" | "gifv" | "video"));
+    // a small picture beside a link is a badge, and is not worth ten rows
+    let big = |about: &&serde_json::Value| {
+        still || about.get("width").and_then(|wide| wide.as_u64()).is_some_and(|wide| wide >= 300)
+    };
+    let about = embed.image.as_ref().or(embed.thumbnail.as_ref().filter(big))?;
+    let url = about.get("proxy_url")?.as_str()?;
+    let join = if url.contains('?') { '&' } else { '?' };
+    Some(format!("{url}{join}format=png"))
 }
 
 /// where a sticker's still picture lives, when it has one

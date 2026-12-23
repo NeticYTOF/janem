@@ -322,27 +322,27 @@ fn thread_badge(theme: &Theme, waiting: u32) -> String {
     }
 }
 
+/// a channel's name without the emoji, the lines and the dots servers put in front of it: every
+/// server has its own, and a column of them is a mess. the title still has all of it
+fn plain(name: &str) -> &str {
+    let bare = name.trim_start_matches(|ch: char| !ch.is_alphanumeric());
+    let bare = bare.trim_end_matches(|ch: char| !ch.is_alphanumeric() && !ch.is_ascii_punctuation());
+    if bare.is_empty() { name } else { bare }
+}
+
 /// what is waiting in a channel, against the right edge so a column of them can be read
 fn waiting(app: &App, key: &str, threads: u32, mentions: u32, unread: bool) -> Vec<Span<'static>> {
     let theme = &app.theme;
     let mut out = Vec::new();
-    let threads = thread_badge(theme, threads);
-    if !threads.is_empty() {
-        out.push(Span::styled(threads, theme.style(Token::Info)));
-    }
     let tail = if mentions > 0 {
         Some(badge(app, key, mentions))
     } else if unread {
         Some(Span::styled(theme.icons.unread, theme.style(Token::Unread)))
     } else {
-        None
+        // one mark to a row, and the channel's own news says more than its threads'
+        Some(thread_badge(theme, threads)).filter(|said| !said.is_empty()).map(|said| Span::styled(said, theme.style(Token::Info)))
     };
-    if let Some(tail) = tail {
-        if !out.is_empty() {
-            out.push(Span::raw(" "));
-        }
-        out.push(tail);
-    }
+    out.extend(tail);
     out
 }
 
@@ -394,9 +394,7 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
     // click on the call
     let mut owners: Vec<Option<usize>> = Vec::new();
     let mut selected = None;
-    // what is under a category starts a step in from it, which is what tells the sections
-    // apart now that there is no row of air between them
-    let mut under = 0;
+    let dms = app.selected_guild().is_some_and(|guild| guild.id == "dm");
     for (index, channel) in app.snapshot.channels.iter().enumerate() {
         // a filter narrows the list to what matches. a category stays when something
         // under it survived, and goes when nothing did: a channel must never end up
@@ -427,7 +425,11 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
         }
         let here = index == app.channel_index;
         if channel.is_category {
-            under = 2;
+            // air tells the sections apart, so the rows need no steps and no lines
+            if !rows.is_empty() {
+                rows.push(Row { inert: true, ..Row::default() });
+                owners.push(None);
+            }
             if here {
                 selected = Some(rows.len());
             }
@@ -441,17 +443,13 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
             } else {
                 Vec::new()
             };
-            let room = width.saturating_sub(2 + room_for(&right));
+            // only a shut one needs a mark, to say there is something in it
+            let mark = if folded { "\u{25b8} " } else { "" };
+            let room = width.saturating_sub(mark.chars().count() + room_for(&right));
             rows.push(Row {
                 left: vec![
-                    Span::styled(
-                        if folded { "\u{25b8} " } else { "\u{25be} " },
-                        theme.style(Token::Faint),
-                    ),
-                    Span::styled(
-                        fit(&channel.name, room),
-                        theme.bold(Token::Faint),
-                    ),
+                    Span::styled(mark, theme.style(Token::Faint)),
+                    Span::styled(fit(plain(&channel.name), room), theme.style(Token::Faint)),
                 ],
                 right,
                 key: channel.id.clone(),
@@ -473,7 +471,11 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
             channel.mentions,
             channel.unread,
         );
-        let room = width.saturating_sub(2 + under + room_for(&right));
+        // a person is their name, and has nothing in front of it
+        let people = dms && app.snapshot.dms.iter().any(|dm| dm.id == channel.id);
+        let glyph = if people { String::new() } else { format!("{} ", glyph(theme, channel)) };
+        let name = if people { channel.name.as_str() } else { plain(&channel.name) };
+        let room = width.saturating_sub(glyph.chars().count() + room_for(&right));
         // a name brightens as it goes unread rather than blinking on
         let loud = app.motion.to(
             &format!("loud:{}", channel.id),
@@ -491,9 +493,8 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
         }
         rows.push(Row {
             left: vec![
-                Span::raw(" ".repeat(under)),
-                Span::styled(format!("{} ", glyph(theme, channel)), theme.style(Token::Faint)),
-                Span::styled(fit(&channel.name, room), style),
+                Span::styled(glyph, theme.style(Token::Faint)),
+                Span::styled(fit(name, room), style),
             ],
             right,
             key: channel.id.clone(),
@@ -505,7 +506,7 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
         if channel.is_voice {
             let before = rows.len();
             if app.voice.as_deref() == Some(channel.id.as_str()) {
-                call(app, &mut rows, width, under);
+                call(app, &mut rows, width, 0);
             } else if let Some((_, people)) =
                 app.snapshot.voice_rooms.iter().find(|(id, _)| id == &channel.id)
             {
@@ -513,9 +514,9 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
                 // four of them is not four blank lines
                 for someone in people {
                     let mut left = vec![
-                        Span::raw(" ".repeat(under + 2)),
+                        Span::raw("  "),
                         Span::styled(
-                            fit(&someone.name, width.saturating_sub(under + 8)),
+                            fit(&someone.name, width.saturating_sub(8)),
                             theme.style(Token::Muted),
                         ),
                     ];
@@ -608,7 +609,7 @@ fn call(app: &App, rows: &mut Vec<Row<'static>>, width: usize, under: usize) {
     }
     for line in said {
         rows.push(Row {
-            left: vec![Span::raw(" ".repeat(under + 2)), Span::styled(line, theme.style(Token::Faint))],
+            left: vec![Span::raw("  "), Span::styled(line, theme.style(Token::Faint))],
             inert: true,
             ..Row::default()
         });

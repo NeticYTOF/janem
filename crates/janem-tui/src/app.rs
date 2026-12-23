@@ -4096,6 +4096,21 @@ fn newest_first(a: &str, b: &str) -> std::cmp::Ordering {
         self.save_setting("ui", "last_channels", &value);
     }
 
+    /// put the cursor where somebody arriving in this server wants it: the channel they are on
+    /// their way to, the one they read last, or the first one there is to read
+    pub fn land(&mut self) {
+        let rows = &self.snapshot.channels;
+        let at = |id: &String| rows.iter().position(|row| row.id == *id && !row.is_category);
+        let last = self.selected_guild().and_then(|guild| self.settings.last_channels.get(&guild.id));
+        let index = (self.pending_channel.as_ref().and_then(at))
+            .or_else(|| last.and_then(at))
+            .or_else(|| rows.iter().position(|row| !row.is_category && !row.is_voice && !row.is_forum))
+            .or_else(|| rows.iter().position(|row| !row.is_category))
+            .unwrap_or(0);
+        self.channel_index = index;
+        self.unfold_row(index);
+    }
+
     /// put the cursor on the channel last read in this server, when there is one
     pub fn restore_remembered_channel(&mut self) {
         let Some(guild) = self.selected_guild().map(|row| row.id.clone()) else {

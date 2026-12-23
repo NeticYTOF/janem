@@ -58,6 +58,15 @@ where
     Option::<T>::deserialize(d).map(Option::unwrap_or_default)
 }
 
+/// a set of permissions, which some accounts are sent as a number and others as its digits
+fn bits<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::String(text) => text,
+        Value::Number(number) => number.to_string(),
+        _ => String::new(),
+    })
+}
+
 /// a person, or only their id
 fn whose<'de, D: Deserializer<'de>>(d: D) -> Result<UserId, D::Error> {
     let value = Value::deserialize(d)?;
@@ -226,7 +235,7 @@ pub struct Role {
     pub hoist: bool,
     #[serde(default, deserialize_with = "or_default")]
     pub position: i32,
-    #[serde(default, deserialize_with = "or_default")]
+    #[serde(default, deserialize_with = "bits")]
     pub permissions: String,
     #[serde(default, deserialize_with = "or_default")]
     pub managed: bool,
@@ -578,9 +587,9 @@ pub struct PermissionOverwrite {
     pub id: u64,
     #[serde(rename = "type")]
     pub kind: u8,
-    #[serde(default, deserialize_with = "or_default")]
+    #[serde(default, deserialize_with = "bits")]
     pub allow: String,
-    #[serde(default, deserialize_with = "or_default")]
+    #[serde(default, deserialize_with = "bits")]
     pub deny: String,
 }
 
@@ -679,6 +688,11 @@ impl Channel {
         )
     }
 
+    /// a channel to talk in rather than read: voice, or a stage
+    pub const fn is_spoken(&self) -> bool {
+        matches!(self.kind, CHANNEL_VOICE | 13)
+    }
+
     /// is this a category header row
     pub const fn is_category(&self) -> bool {
         self.kind == CHANNEL_CATEGORY
@@ -748,11 +762,62 @@ pub struct Message {
     pub kind: u8,
     #[serde(default)]
     pub referenced_message: Option<Box<Message>>,
+    /// the thread that was started from this message
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<Value>,
+    /// what was forwarded, when this is a forward: it has no words of its own
+    #[serde(default, deserialize_with = "each", skip_serializing_if = "Vec::is_empty")]
+    pub message_snapshots: Vec<Value>,
+    /// a card a bot built out of parts, with its words inside them
+    #[serde(default, deserialize_with = "each", skip_serializing_if = "Vec::is_empty")]
+    pub components: Vec<Value>,
     #[serde(default)]
     pub raw: Raw,
 }
 
 impl Message {
+    /// put what is said somewhere other than the content where it is looked for, so that no
+    /// message that says something is ever drawn as nothing
+    pub(crate) fn open_up(&mut self) {
+        for forwarded in std::mem::take(&mut self.message_snapshots) {
+            let Some(inside) = forwarded.get("message") else { continue };
+            let said = inside.get("content").and_then(Value::as_str).unwrap_or_default();
+            let quoted: Vec<String> = said.lines().map(|line| format!("> {line}")).collect();
+            let lead = if self.content.is_empty() { "" } else { "\n" };
+            self.content.push_str(&format!("{lead}*forwarded*"));
+            if !quoted.is_empty() {
+                self.content.push_str(&format!("\n{}", quoted.join("\n")));
+            }
+            let list = |key: &str| inside.get(key).cloned().unwrap_or_default();
+            self.attachments.extend(each(list("attachments")).unwrap_or_default());
+            self.embeds.extend(each(list("embeds")).unwrap_or_default());
+        }
+        let parts = std::mem::take(&mut self.components);
+        if self.content.is_empty() {
+            let mut said = Vec::new();
+            words_in(&parts, &mut said);
+            self.content = said.join("\n");
+        }
+        if self.content.is_empty() {
+            self.content = match self.kind {
+                1 => "*added somebody*",
+                2 => "*took somebody out, or left*",
+                3 => "*started a call*",
+                5 => "*changed the picture*",
+                6 => "*pinned a message*",
+                7 => "*joined the server*",
+                8..=11 => "*boosted the server*",
+                12 => "*followed a channel here*",
+                18 => "*started a thread*",
+                21 => "*the message this thread is about*",
+                24 => "*a message was stopped by automod*",
+                46 => "*a poll has ended*",
+                _ => "",
+            }
+            .to_owned();
+        }
+    }
+
     /// when it was sent, in whole seconds since the epoch
     ///
     /// the timestamp discord sends is the only thing that can be compared between two
@@ -772,6 +837,21 @@ impl Message {
     /// does this message mention the given user
     pub fn mentions_user(&self, user: UserId) -> bool {
         self.mentions.iter().any(|u| u.id == user)
+    }
+}
+
+/// the words in the parts of a card, from the top down
+fn words_in(parts: &[Value], out: &mut Vec<String>) {
+    for part in parts {
+        // ten is the kind of part that is text
+        if part.get("type").and_then(Value::as_u64) == Some(10)
+            && let Some(said) = part.get("content").and_then(Value::as_str)
+        {
+            out.push(said.to_owned());
+        }
+        if let Some(inside) = part.get("components").and_then(Value::as_array) {
+            words_in(inside, out);
+        }
     }
 }
 

@@ -46,6 +46,10 @@
 >   say which server they are in. `Cache::look` hides what the account may not see. People come from
 >   gateway op 14 (`gateway::look_at`) and op 8, threads from READY and THREAD_LIST_SYNC: the REST
 >   lists for both are for bots. `JANEM_LOG=<file>` writes what failed, with no content, names or ids.
+> - **Flow** (same session): `go_in` is enter on a channel, `App::land` picks the channel in a server
+>   just moved to, and the run loop's `look` asks for what the screen wants after news as well as keys
+>   (it used to ask only after a key). `c` is the themes outside a call. `Message::open_up` gives
+>   forwards, bot cards and notices their words. Files are fetched without the token.
 > - **Big accounts** (after `22278d4`). Measure with
 >   `cargo run --release --example weigh -p janem-tui [-- huge]`; the mock is far too small to show any of it.
 >   - `store.rs` reads a channel's file from its end (`tail`), leaves out what it already has

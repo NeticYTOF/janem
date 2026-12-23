@@ -525,7 +525,12 @@ impl Live {
                     self.dirty = true;
                 }
                 janem_discord::ClientEvent::AttachmentFailed { message_id, reason } => {
-                    app.notice = Some(format!("could not fetch that file: {reason}"));
+                    // a picture that was only passed by is not worth a sentence, and a file
+                    // somebody asked for is
+                    let asked = message_id.to_string();
+                    if app.saving.as_ref().is_some_and(|(wanted, _)| *wanted == asked) {
+                        app.notice = Some(format!("could not fetch that file: {reason}"));
+                    }
                     download_failed(app, &message_id.to_string(), &reason);
                     // do not ask again for any of this message's pictures, or a broken
                     // one retries forever
@@ -566,7 +571,15 @@ impl Live {
     /// rebuild the snapshot for whatever is selected
     fn refresh(&mut self, app: &mut App) {
         let (guild, channel) = selected(app);
+        let moved = self.built.is_none_or(|(was, _)| was != guild);
         self.built = Some((guild, channel));
+        // the conversations with somebody are in the order they were last spoken in
+        self.cache.read(|cache| {
+            self.dms.sort_by_key(|dm| {
+                let known = cache.channel(dm.id).and_then(|known| known.last_message_id);
+                std::cmp::Reverse(known.max(dm.last_message_id).map_or(dm.id.0, |id| id.0))
+            });
+        });
         // the channel this snapshot is for, so a page that arrives for a different
         // channel can be told apart from one that grew under the cursor
         let opened = channel != self.channel;
@@ -620,16 +633,31 @@ impl Live {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|since| since.as_secs() as i64)
             .unwrap_or(app.now);
-        let following = app.at_bottom();
+        // a channel whose first page is still coming is at its end too
+        let following = app.at_bottom() || app.snapshot.messages.is_empty();
         let was_last = app.snapshot.messages.last().map(|row| row.id.clone());
         let was_on = app.snapshot.messages.get(app.message_index).map(|row| row.id.clone());
         // a server joined or left moves the others along, and the cursor stays on its own
         let on = app.selected_guild().map(|row| row.id.clone());
+        let reading = app.selected_channel().map(|row| row.id.clone());
         app.snapshot = next;
         if let Some(at) = on.and_then(|id| app.snapshot.guilds.iter().position(|row| row.id == id)) {
             app.guild_index = at;
         }
         app.guild_index = app.guild_index.min(app.snapshot.guilds.len().saturating_sub(1));
+        if moved && !app.snapshot.channels.is_empty() {
+            // the list is another server's now, and the cursor was a place in the old one. what
+            // was made for that place is made again before anybody sees it
+            app.land();
+            if selected(app) != (guild, channel) {
+                return self.refresh(app);
+            }
+        } else if let Some(at) =
+            reading.and_then(|id| app.snapshot.channels.iter().position(|row| row.id == id))
+        {
+            app.channel_index = at;
+        }
+        app.channel_index = app.channel_index.min(app.snapshot.channels.len().saturating_sub(1));
         app.skip_hidden(1);
         // a list built from the snapshot is only as fresh as the snapshot, so one that is
         // open on screen is rebuilt with it: a mention that arrives while the inbox is
@@ -655,7 +683,7 @@ impl Live {
                 }
             }
         }
-        if opened {
+        if opened || following && was_last.is_none() {
             // a channel that has just been opened lands on its newest message
             app.message_index = app.snapshot.messages.len().saturating_sub(1);
         } else if following {
@@ -2113,7 +2141,11 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
             app.open_overlay(match app.focus {
                 Pane::Messages => OverlayKind::Actions,
                 Pane::Members => OverlayKind::Profile,
-                _ => OverlayKind::Switcher,
+                Pane::Guilds => {
+                    app.focus = Pane::Channels;
+                    return Action::None;
+                }
+                Pane::Channels => return go_in(app),
             });
             Action::None
         }
@@ -2297,14 +2329,12 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
             app.resize_pane(false);
             Action::None
         }
+        // out of a call there is no camera to turn on, and the same letter with shift is the
+        // themes, which is what whoever pressed this was after
+        Binding::Camera if app.voice.is_none() => dispatch(app, Binding::Looks),
         Binding::Camera => {
             // the camera is the screen share's twin: the same stream, the same three
             // gateway frames, a different place for the picture to come from
-            if app.voice.is_none() {
-                app.notice =
-                    Some("c sends your camera: join a voice channel first".to_owned());
-                return Action::None;
-            }
             let on = !app.camera;
             app.camera = on;
             app.voice_state = if on {
@@ -2470,6 +2500,11 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
                 return Action::None;
             }
             app.notice = None;
+            app.focus = match app.focus {
+                Pane::Members => Pane::Messages,
+                Pane::Messages => Pane::Channels,
+                Pane::Channels | Pane::Guilds => Pane::Guilds,
+            };
             Action::None
         }
     }
@@ -2985,6 +3020,9 @@ fn wanted_commands(app: &mut App) -> Action {
     Action::FetchCommands { channel: id }
 }
 
+/// how long the cursor stays on a channel before it is opened
+const RESTED: std::time::Duration = std::time::Duration::from_millis(140);
+
 /// why the loop stopped
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
@@ -3238,7 +3276,8 @@ fn wanted_channel(app: &mut App) -> Action {
     // away before the new channel's own draft is brought back
     app.stash_draft();
     app.loaded_channel = Some(channel.clone());
-    app.message_index = 0;
+    // the newest is what somebody opening a conversation came for
+    app.message_index = app.snapshot.messages.len().saturating_sub(1);
     app.restore_draft();
     Action::SelectChannel(channel)
 }
@@ -3340,6 +3379,9 @@ fn wanted_attachment(app: &mut App) -> Action {
             .attachment_urls
             .iter()
             .enumerate()
+            // a message kept from another day has addresses that have run out, and the ones that
+            // work come with the page that was just asked for
+            .filter(|(_, url)| crate::adapter::is_picture(url) && !ran_out(url, app.now))
             .find(|(at, _)| !app.requested_media.contains(&format!("{}:{at}", message.id)));
         let Some((at, url)) = wanted else {
             continue;
@@ -3353,6 +3395,14 @@ fn wanted_attachment(app: &mut App) -> Action {
         return Action::FetchAttachment { message_id, url, filename };
     }
     Action::None
+}
+
+/// whether discord's address for a file is past the time written in it
+fn ran_out(url: &str, now: i64) -> bool {
+    url.split(['?', '&'])
+        .find_map(|part| part.strip_prefix("ex="))
+        .and_then(|at| i64::from_str_radix(at, 16).ok())
+        .is_some_and(|at| at <= now)
 }
 
 /// ask what the selected forum post's first message carries, once
@@ -3674,6 +3724,29 @@ fn call_audio_step(app: &mut App, up: bool) -> Action {
         overlay.items = items;
     }
     Action::PersonVolume { user_id: who, louder: up }
+}
+
+/// go into the channel under the cursor, ready to write in it: enter on a server goes to its
+/// channels, enter on a channel to the box, and esc comes back the same way
+fn go_in(app: &mut App) -> Action {
+    if app.forum.is_none() {
+        let Some(row) = app.selected_channel() else { return Action::None };
+        if row.is_category {
+            app.toggle_fold();
+            return Action::None;
+        }
+        if row.is_voice {
+            let key = app.keymap.keys_label(Binding::Voice);
+            app.notice = Some(format!("{key} joins {}", row.name));
+            return Action::None;
+        }
+        if row.is_forum {
+            return selected_channel_action(app);
+        }
+    }
+    app.focus = Pane::Messages;
+    app.editing = true;
+    selected_channel_action(app)
 }
 
 /// whether the row under the cursor in the server list is a closed folder
@@ -4471,12 +4544,23 @@ fn pick_switcher(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
         let dm = app.snapshot.dms[index].clone();
         app.guild_index = 0;
         app.channel_index = index;
-        app.remember_channel(&dm.id);
+        app.pending_channel = Some(dm.id.clone());
+        app.focus = Pane::Messages;
+        app.editing = true;
         return Action::SelectChannel(dm.id);
     }
     match found {
         Some(id) => {
             app.remember_channel(&id);
+            if let Some(at) = app.snapshot.channels.iter().position(|row| row.id == id) {
+                app.channel_index = at;
+                app.unfold_row(at);
+                app.thread_open = None;
+                if !app.snapshot.channels[at].is_voice && !app.snapshot.channels[at].is_forum {
+                    app.focus = Pane::Messages;
+                    app.editing = true;
+                }
+            }
             Action::SelectChannel(id)
         }
         None => {
@@ -4826,6 +4910,10 @@ pub fn run(
     let mut dissolve = crate::theme::Dissolve::default();
     let mut pace = Pace::new();
     let mut watch = Stopwatch::wanted();
+    // what is on screen decides what is asked for next, so it is looked at again whenever
+    // discord said something or a key did
+    let (mut look, mut heard, mut built) = (true, 0, None);
+    let (mut reading, mut since) = (None, std::time::Instant::now());
     loop {
         while let Some(event) = signing_in.next() {
             if let Some(token) = login_answer(app, event) {
@@ -4839,12 +4927,15 @@ pub fn run(
                 watch.took(Stopwatch::NEWS, started);
                 watch.tell(app, live.heard);
             }
+            look |= live.heard != heard || live.rebuilt != built;
+            (heard, built) = (live.heard, live.rebuilt);
         }
         // a thread made or archived means the list the markers come from is out of date.
         // forgetting that the server was asked makes the next tick ask again, which is
         // what wanted_threads already does for a server it has not read yet
         if live.as_deref_mut().is_some_and(Live::take_threads_refresh) {
             app.threads_asked.clear();
+            look = true;
         }
         // a pin somebody else made, while the pin list is the box on screen: the box is
         // asked for again rather than sitting there with the pins of a minute ago
@@ -4855,6 +4946,36 @@ pub fn run(
         {
             if let Some(channel) = app.reading_channel() {
                 let wanted = Action::FetchPins { channel };
+                if let Some(notice) = on_action(app, wanted) {
+                    app.notice = Some(notice);
+                }
+            }
+        }
+        // a channel that is only being walked past is not opened: it is when the cursor rests
+        // on it, or at once when somebody goes in
+        let now = app.reading_channel();
+        if now != reading {
+            (reading, since) = (now, std::time::Instant::now());
+        }
+        let rested = app.focus == Pane::Messages || since.elapsed() >= RESTED;
+        look |= rested && app.loaded_channel != reading;
+        if std::mem::take(&mut look) {
+            let asks: &[fn(&mut App) -> Action] = if rested {
+                &[wanted_channel, wanted_commands, wanted_attachment, wanted_post_preview, wanted_post_image]
+            } else {
+                &[]
+            };
+            for ask in asks.iter().chain(&[wanted_direct_messages as fn(&mut App) -> Action, wanted_threads]) {
+                let wanted = ask(app);
+                // one picture is asked for at a time, and the next is looked for after it
+                look |= matches!(wanted, Action::FetchAttachment { .. });
+                if let Some(notice) = on_action(app, wanted) {
+                    app.notice = Some(notice);
+                }
+            }
+            // a channel is read when somebody is there to read it
+            if rested && app.focused {
+                let wanted = wanted_ack(app);
                 if let Some(notice) = on_action(app, wanted) {
                     app.notice = Some(notice);
                 }
@@ -4899,45 +5020,14 @@ pub fn run(
 
         // scenery moves all the time, while somebody is looking
         let rest = app.motion.wait();
+        let rest = if rested { rest } else { rest.min(RESTED) };
         let scenery = app.scenery && app.focused && app.motion.on();
         let moving = rest < Pace::SLOW || scenery || dissolve.moving();
         if !hurried && !(if moving { pace.key_or_frame()? } else { event::poll(rest)? }) {
             continue;
         }
         let started = std::time::Instant::now();
-        let wanted = wanted_commands(app);
-        if let Some(notice) = on_action(app, wanted) {
-            app.notice = Some(notice);
-        }
-        let wanted = wanted_direct_messages(app);
-        if let Some(notice) = on_action(app, wanted) {
-            app.notice = Some(notice);
-        }
-        let wanted = wanted_channel(app);
-        if let Some(notice) = on_action(app, wanted) {
-            app.notice = Some(notice);
-        }
-        let wanted = wanted_ack(app);
-        if let Some(notice) = on_action(app, wanted) {
-            app.notice = Some(notice);
-        }
-        let wanted = wanted_threads(app);
-        if let Some(notice) = on_action(app, wanted) {
-            app.notice = Some(notice);
-        }
-        let wanted = wanted_attachment(app);
-        if let Some(notice) = on_action(app, wanted) {
-            app.notice = Some(notice);
-        }
-        let wanted = wanted_post_preview(app);
-        if let Some(notice) = on_action(app, wanted) {
-            app.notice = Some(notice);
-        }
-        let wanted = wanted_post_image(app);
-        if let Some(notice) = on_action(app, wanted) {
-            app.notice = Some(notice);
-        }
-
+        look = true;
         let action = match event::read()? {
             Event::Key(key) => handle_key(app, key),
             Event::Mouse(mouse) => handle_mouse(app, mouse),
@@ -4946,6 +5036,7 @@ pub fn run(
             // it is on screen, and a popup for something already visible is noise
             Event::FocusGained => {
                 app.focused = true;
+                look = true;
                 continue;
             }
             Event::FocusLost => {
@@ -4965,6 +5056,8 @@ pub fn run(
             take_edited(app, edited);
         }
         match action {
+            // the channel on screen is opened by the look above, once
+            Action::SelectChannel(channel) if app.reading_channel().as_ref() == Some(&channel) => continue,
             Action::OpenUrl { url } => {
                 if let Err(why) = crate::outside::open(&url) {
                     app.notice = Some(why);
@@ -5918,18 +6011,13 @@ mod tests {
     }
 
     #[test]
-    fn c_turns_the_camera_on_and_off_and_says_what_it_needs_outside_a_call() {
+    fn c_turns_the_camera_on_and_off_in_a_call_and_is_the_themes_outside_one() {
         let mut app = main_app();
-        // outside a call the key says what it needs rather than turning something on
-        // that has nowhere to go
         let action = handle_key(&mut app, key(KeyCode::Char('c')));
         assert_eq!(action, Action::None);
-        assert!(
-            app.notice.as_deref().unwrap_or_default().contains("join a voice channel"),
-            "{:?}",
-            app.notice
-        );
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::Looks));
         assert!(!app.camera);
+        app.close_overlay();
 
         app.voice = Some("c6".to_owned());
         let action = handle_key(&mut app, key(KeyCode::Char('c')));
@@ -7104,6 +7192,93 @@ mod tests {
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('Z'))), Action::None);
         assert!(app.closed_folders.is_empty());
         assert_eq!(app.notice.as_deref(), Some("this server is in no folder"));
+    }
+
+    #[test]
+    fn enter_goes_in_and_escape_comes_back_the_same_way() {
+        let mut app = main_app();
+        app.focus = Pane::Guilds;
+        app.guild_index = 1;
+        let press = |app: &mut App, code: KeyCode| {
+            handle_key(app, key(code));
+            (app.focus, app.editing)
+        };
+        app.land();
+        assert_eq!(press(&mut app, KeyCode::Enter), (Pane::Channels, false));
+        assert_eq!(app.selected_channel().map(|row| row.name.as_str()), Some("general"));
+        assert_eq!(press(&mut app, KeyCode::Enter), (Pane::Messages, true));
+        assert!(app.overlay.is_none());
+        // a letter is a letter there
+        press(&mut app, KeyCode::Char('j'));
+        assert_eq!(app.composer, "j");
+        assert_eq!(press(&mut app, KeyCode::Esc), (Pane::Messages, false));
+        assert_eq!(press(&mut app, KeyCode::Esc), (Pane::Channels, false));
+        assert_eq!(press(&mut app, KeyCode::Esc), (Pane::Guilds, false));
+        // a voice channel is not walked into with the microphone on by accident
+        app.focus = Pane::Channels;
+        app.channel_index = app.snapshot.channels.iter().position(|row| row.is_voice).unwrap();
+        assert_eq!(press(&mut app, KeyCode::Enter), (Pane::Channels, false));
+        assert_eq!(app.notice.as_deref(), Some("v joins lounge"));
+    }
+
+    #[test]
+    fn a_server_and_a_channel_open_on_what_is_newest_when_the_page_comes() {
+        use serde_json::json;
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let tell = |name: &str, body: serde_json::Value| {
+            cache.writer().write().unwrap().apply(name, &body).unwrap();
+        };
+        let channels = |at: u64| json!([
+            { "id": (at + 3).to_string(), "type": 2, "position": 0, "name": "talk" },
+            { "id": (at + 1).to_string(), "type": 0, "position": 1, "name": "one" },
+            { "id": (at + 2).to_string(), "type": 0, "position": 2, "name": "two" },
+        ]);
+        tell("GUILD_CREATE", json!({ "id": "5", "name": "a", "channels": channels(50) }));
+        tell("GUILD_CREATE", json!({ "id": "6", "name": "b", "channels": channels(60) }));
+        let (_events, receiver) = tokio::sync::mpsc::channel(4);
+        let mut live = Live::new(cache.clone(), receiver);
+        let mut app = App::new(Theme::default());
+        app.enter_main();
+        live.pump(&mut app);
+        app.guild_index = 1;
+        live.pump(&mut app);
+        assert_eq!(app.reading_channel().as_deref(), Some("51"), "not the call");
+        app.channel_index = 1;
+        live.pump(&mut app);
+        app.guild_index = 2;
+        live.pump(&mut app);
+        assert_eq!(app.reading_channel().as_deref(), Some("61"), "a place in the other server's list");
+        assert!(matches!(wanted_channel(&mut app), Action::SelectChannel(_)));
+        for page in [[20, 21, 22], [10, 11, 12], [23, 24, 25]] {
+            for id in page {
+                tell("MESSAGE_CREATE", json!({ "id": id.to_string(), "channel_id": "61", "content": "x",
+                    "timestamp": "2026-12-23T10:00:00+00:00", "author": { "id": "9", "username": "x" } }));
+            }
+            live.dirty = true;
+            live.pump(&mut app);
+            assert_eq!(app.message_index + 1, app.snapshot.messages.len());
+        }
+        // somebody who scrolled up stays where they are
+        app.message_index = 2;
+        tell("MESSAGE_CREATE", json!({ "id": "26", "channel_id": "61", "content": "x",
+            "timestamp": "2026-12-23T10:00:00+00:00", "author": { "id": "9", "username": "x" } }));
+        live.dirty = true;
+        live.pump(&mut app);
+        assert_eq!(app.message_index, 2);
+    }
+
+    #[test]
+    fn a_picture_whose_address_has_run_out_waits_for_a_new_one() {
+        let mut app = main_app();
+        let at = app.snapshot.messages.iter().position(|row| row.attachment_is_image).unwrap();
+        app.visible_messages.replace(vec![at]);
+        app.requested_media.clear();
+        app.now = 1_000_000;
+        let base = "https://cdn.discordapp.com/attachments/1/2/a.png?ex=";
+        app.snapshot.messages[at].attachment_urls = vec!["https://cdn.discordapp.com/x/notes.zip".into(), format!("{base}{:x}&is=1", 999_999)];
+        assert_eq!(wanted_attachment(&mut app), Action::None);
+        app.snapshot.messages[at].attachment_urls[1] = format!("{base}{:x}&is=1", 1_000_001);
+        assert!(matches!(wanted_attachment(&mut app), Action::FetchAttachment { url, .. } if url.contains("a.png")));
     }
 
     #[test]

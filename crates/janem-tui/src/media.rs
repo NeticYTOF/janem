@@ -189,6 +189,8 @@ pub fn half_blocks_or_why(
         std::io::ErrorKind::PermissionDenied => "the file cannot be read".to_owned(),
         _ => format!("the file would not open: {error}"),
     })?;
+    // what a file is called is not always what it is
+    let file = file.with_guessed_format().map_err(|error| format!("the file cannot be read: {error}"))?;
     let image = file
         .decode()
         .map_err(|error| format!("not a picture this build can read ({error})"))?;

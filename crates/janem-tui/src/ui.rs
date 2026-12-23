@@ -563,9 +563,9 @@ mod tests {
             // the title is one row and the first entry is the row under it
             let channels: Vec<u16> =
                 app.channel_rows.borrow().iter().flatten().map(|(top, _)| *top).collect();
-            // every entry is the row after the one before it, headings included. the last is
-            // a call, which owns the rows of the two people sitting in it as well
-            assert_eq!(channels, [1, 2, 3, 4, 5, 6, 7 + 2], "{width}x{height}");
+            // every entry is the row after the one before it, with one row of air over a heading.
+            // the last is a call, which owns the rows of the two people sitting in it as well
+            assert_eq!(channels, [1, 2, 3, 4, 5, 7, 8 + 2], "{width}x{height}");
 
             // the people the same, with a heading and one row of air between two groups
             let people: Vec<u16> =
@@ -1074,23 +1074,18 @@ mod tests {
     }
 
     #[test]
-    fn the_channel_list_names_the_file_and_the_call_on_a_wide_screen() {
+    fn the_channel_list_names_the_way_in_and_the_call_on_a_wide_screen() {
         let mut app = main_app();
         app.focus = Pane::Channels;
         let wide = crate::dump_frame(&app, 140, 40);
-        assert!(
-            wide.contains(" send a file"),
-            "the channel hint does not say a file can be sent from it:
-{wide}"
-        );
+        assert!(wide.contains("enter write in it") && wide.contains("f2 theme"), "{wide}");
         assert!(wide.contains(" join voice"), "{wide}");
 
         // a narrow screen keeps the short hint, since the long one would be cut off
         // before the keys that matter
         let narrow = crate::dump_frame(&app, 100, 30);
-        assert!(narrow.contains("j/k pick a channel  h/l move  i type"), "{narrow}");
-        assert!(!narrow.contains("send a file"), "the long hint on a narrow screen:
-{narrow}");
+        assert!(narrow.contains("enter write here") && narrow.contains("? keys"), "{narrow}");
+        assert!(!narrow.contains(" join voice"), "{narrow}");
     }
 
     #[test]
@@ -1412,7 +1407,7 @@ mod tests {
         // the room rows are indented under the channel, so the name is found there and
         // not in a message body that happens to say the same thing
         assert!(
-            frame.contains("     orry"),
+            frame.contains("\u{2502}    orry"),
             "the room does not say who is sitting in it:\n{frame}"
         );
         assert!(frame.contains("someone muted"), "a muted person is not marked:\n{frame}");
@@ -1840,7 +1835,7 @@ mod tests {
         app.toggle_fold();
         let frame = sidebar(&app);
         assert!(frame.contains("# help 2"), "{frame}");
-        assert!(frame.contains("\u{25be} TEXT CHANNELS"), "{frame}");
+        assert!(frame.contains("TEXT CHANNELS") && !frame.contains('\u{25b8}'), "{frame}");
     }
 
     #[test]
@@ -2079,6 +2074,10 @@ mod tests {
     #[test]
     fn a_channel_with_more_than_one_unread_thread_says_how_many() {
         let mut app = main_app();
+        // a row has one mark, and the channel's own news would come before its threads'
+        for row in &mut app.snapshot.channels {
+            (row.unread, row.mentions) = (false, 0);
+        }
         // a second unread thread under the same channel
         let mut second = app.snapshot.threads[0].clone();
         second.id = "900000000000000003".into();
@@ -2110,6 +2109,10 @@ mod tests {
     #[test]
     fn a_long_channel_name_still_shows_the_thread_badge() {
         let mut app = main_app();
+        // a row has one mark, and the channel's own news would come before its threads'
+        for row in &mut app.snapshot.channels {
+            (row.unread, row.mentions) = (false, 0);
+        }
         let glyph = app.theme.icons.thread;
         let at = app
             .snapshot
@@ -2122,7 +2125,7 @@ mod tests {
         let frame = crate::dump_frame(&app, 100, 30);
         let row = frame
             .lines()
-            .find(|line| line.contains(" # a-name"))
+            .find(|line| line.contains("# a-name"))
             .unwrap_or_default()
             .to_owned();
         // the name gives way with a cut, and the badge that says why the channel matters
@@ -2134,6 +2137,10 @@ mod tests {
     #[test]
     fn a_folded_category_says_when_a_thread_inside_it_is_unread() {
         let mut app = main_app();
+        // a row has one mark, and the channel's own news would come before its threads'
+        for row in &mut app.snapshot.channels {
+            (row.unread, row.mentions) = (false, 0);
+        }
         let glyph = app.theme.icons.thread;
         // the category the unread thread hangs under, shut
         app.settings.folded.push("c0".to_owned());
@@ -2156,7 +2163,7 @@ mod tests {
         let open = sidebar(&app);
         let row = open
             .lines()
-            .find(|line| line.contains("\u{25be}"))
+            .find(|line| line.contains("TEXT CHANNELS"))
             .unwrap_or_default()
             .to_owned();
         assert!(!row.contains(glyph), "{row}");
@@ -2166,6 +2173,10 @@ mod tests {
     #[test]
     fn a_channel_row_marks_a_thread_under_it_that_is_unread() {
         let mut app = main_app();
+        // a row has one mark, and the channel's own news would come before its threads'
+        for row in &mut app.snapshot.channels {
+            (row.unread, row.mentions) = (false, 0);
+        }
         let glyph = app.theme.icons.thread;
         let rail_row = |text: &str| row_with(text, "# general");
         let before = sidebar(&app);

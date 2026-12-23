@@ -458,6 +458,8 @@ pub struct Snapshot {
     pub limits: janem_discord::Limits,
     /// the member list
     pub members: Vec<MemberRow>,
+    /// who the conversation being read is with, when it is not in a server
+    pub party: Vec<MemberRow>,
     /// how many people the server has altogether, which is more than the list until
     /// every page of them has been asked for
     pub member_count: u32,
@@ -3439,6 +3441,21 @@ impl App {
         self.named.push((said.to_owned(), code));
     }
 
+    /// how long what is in the box is when it goes out, which is what discord counts
+    ///
+    /// going through every name there is takes a while in a big server, so it is only done
+    /// when the names could make a difference
+    pub fn sent_length(&self) -> usize {
+        // the longest a name can turn into: `<@&`, twenty digits and `>`
+        const CODE: usize = 24;
+        let plain = self.composer.chars().count();
+        let names = self.composer.matches(['@', '#']).count();
+        if names == 0 || plain + names * CODE <= self.snapshot.limits.message.saturating_sub(200) {
+            return plain;
+        }
+        self.as_sent(&self.composer).chars().count()
+    }
+
     /// words the way discord wants them: a name in the box is only a name, and nobody is told
     /// about it unless it goes out as who it is
     pub fn as_sent(&self, text: &str) -> String {
@@ -3447,7 +3464,7 @@ impl App {
         }
         let here = &self.snapshot;
         let any_role = self.holds(janem_discord::permission::MENTION_EVERYONE);
-        let people = here.members.iter().map(|row| (format!("@{}", row.name), format!("<@{}>", row.id)));
+        let people = here.members.iter().chain(&here.party).map(|row| (format!("@{}", row.name), format!("<@{}>", row.id)));
         let roles = here.roles.iter().filter(|row| row.mentionable || any_role);
         let roles = roles.map(|row| (format!("@{}", row.name), format!("<@&{}>", row.id)));
         let places = here.channels.iter().filter(|row| !row.is_category);
@@ -4907,6 +4924,7 @@ pub fn mock_snapshot() -> Snapshot {
         // a server bigger than the page of people the mock carries, so the list has to
         // say that there are more
         member_count: 24,
+        party: Vec::new(),
         guilds,
         // two of the server's own emoji, so the pickers show the custom path
         roles: Vec::new(),

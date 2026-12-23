@@ -3717,7 +3717,7 @@ fn suggest_names(app: &mut App, start: usize) {
     let mut codes: Vec<String> = Vec::new();
     match trigger {
         '@' => {
-            for member in &app.snapshot.members {
+            for member in app.snapshot.members.iter().chain(&app.snapshot.party) {
                 // somebody can be known by the name of their account, and is shown with it then
                 let label = if member.name.to_lowercase().starts_with(&needle) {
                     member.name.clone()
@@ -12891,6 +12891,51 @@ mod tests {
         handle_key(&mut app, key(KeyCode::Tab));
         assert_eq!(app.composer, "hey @Captain ");
         assert_eq!(app.as_sent(&app.composer), "hey <@77> ");
+    }
+
+    #[test]
+    fn the_count_is_of_what_goes_out() {
+        let mut app = main_app();
+        app.editing = true;
+        app.snapshot.members[0].id = "123456789012345678".into();
+        let name = format!("@{}", app.snapshot.members[0].name);
+        // it fits as it is written, and not as it is sent
+        app.composer = format!("{name} {}", "a".repeat(1980));
+        assert!(app.composer.chars().count() < 2000);
+        assert_eq!(app.sent_length(), 1980 + 1 + "<@123456789012345678>".len());
+        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 40)).unwrap();
+        terminal.draw(|frame| crate::ui::draw(frame, &app)).unwrap();
+        let screen = terminal.backend().to_string();
+        assert!(screen.contains("2 over"), "{screen}");
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        // a short one is not looked into
+        app.composer = format!("{name} hi");
+        assert_eq!(app.sent_length(), app.composer.chars().count());
+    }
+
+    #[test]
+    fn the_people_of_a_conversation_can_be_called_in_it() {
+        use serde_json::json;
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (_sender, events) = tokio::sync::mpsc::channel(8);
+        let mut live = Live::new(cache.clone(), events);
+        let mut app = main_app();
+        let group = json!({ "id": "70", "type": 3, "name": "trip", "recipients": [
+            { "id": "8", "username": "wren_x", "global_name": "wren" }, { "id": "9", "username": "sam" }] });
+        cache.writer().write().unwrap().apply("CHANNEL_CREATE", &group).unwrap();
+        app.guild_index = 0;
+        app.channel_index = 0;
+        for _ in 0..3 {
+            live.pump(&mut app);
+        }
+        app.focus = Pane::Messages;
+        app.editing = true;
+        for ch in "@wr".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        handle_key(&mut app, key(KeyCode::Tab));
+        assert_eq!(app.composer, "@wren ");
+        assert_eq!(app.as_sent("@wren and @sam"), "<@8> and <@9>");
     }
 
     #[test]

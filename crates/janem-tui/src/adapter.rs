@@ -330,6 +330,25 @@ pub fn snapshot(
                 }
                 members
             },
+            // a conversation has no list of people beside it, and they can be called by name
+            party: channel
+                .filter(|_| guild.is_none())
+                .and_then(|id| cache.channel(id))
+                .and_then(|channel| channel.recipients.as_ref())
+                .into_iter()
+                .flatten()
+                .map(|user| MemberRow {
+                    id: user.id.to_string(),
+                    roles: Vec::new(),
+                    joined: None,
+                    name: user.display_name().to_owned(),
+                    username: user.username.clone(),
+                    status: cache.around(user.id).unwrap_or("offline").to_owned(),
+                    role_color: None,
+                    role_position: 0,
+                    bot: user.bot.unwrap_or(false),
+                })
+                .collect(),
             member_count: guild
                 .and_then(|id| cache.guild(id))
                 .and_then(|guild| guild.member_count)

@@ -45,7 +45,7 @@ pub(super) fn command_hint(app: &App) -> Option<String> {
 fn banner(app: &App) -> Option<(String, Token)> {
     // a message past the limit is the one thing that stops the next enter, so it is said
     // before anything else the box is doing, including an edit that will not save
-    let counted = app.composer.chars().count();
+    let counted = app.sent_length();
     let most = app.snapshot.limits.message;
     if counted > most {
         let over = counted - most;
@@ -160,7 +160,7 @@ fn banner(app: &App) -> Option<(String, Token)> {
 /// it sits on the row above the box rather than in it, and it says what the numbers
 /// mean unless the row is too narrow for a sentence
 pub(super) fn count(buf: &mut Buffer, app: &App, area: Rect) {
-    let counted = app.composer.chars().count();
+    let counted = app.sent_length();
     let most = app.snapshot.limits.message;
     if counted <= most - 200 {
         return;

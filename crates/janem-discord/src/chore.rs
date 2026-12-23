@@ -1,0 +1,76 @@
+//! What can be done to a server, a channel or a thread as a whole, and the call each one is.
+
+use serde_json::{Value, json};
+
+use crate::ids::{ChannelId, GuildId};
+
+/// one thing to do
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Chore {
+    /// mark a channel read up to its newest message
+    Read(ChannelId),
+    /// quiet a server or one channel of it: for so many minutes, 0 for until it is undone,
+    /// and nothing to undo it. a dm has no server
+    Mute { guild: Option<GuildId>, channel: Option<ChannelId>, minutes: Option<u32> },
+    /// leave a server
+    LeaveGuild(GuildId),
+    /// close a dm, or leave a group
+    Close(ChannelId),
+    /// join a thread's members, or leave them
+    Follow(ChannelId, bool),
+    /// close a thread, or reopen it
+    Archive(ChannelId, bool),
+    /// stop everyone but moderators writing in a thread, or let them again
+    Lock(ChannelId, bool),
+    /// keep a post at the top of its forum, or let it go
+    PinPost(ChannelId, bool),
+    /// delete a thread and what was said in it
+    DeleteThread(ChannelId),
+}
+
+/// the request for a chore: the method, the path and what goes with it. `until` is when a
+/// mute of a set length ends
+pub(crate) fn request(chore: Chore, until: Option<String>) -> Option<(&'static str, String, Option<Value>)> {
+    Some(match chore {
+        Chore::Read(_) => return None,
+        Chore::Mute { guild, channel, minutes } => {
+            let mut settings = json!({ "muted": minutes.is_some() });
+            if let Some(minutes) = minutes {
+                let seconds = if minutes == 0 { -1 } else { i64::from(minutes) * 60 };
+                settings["mute_config"] = json!({ "selected_time_window": seconds, "end_time": until });
+            }
+            let body = match channel {
+                Some(channel) => json!({ "channel_overrides": { channel.to_string(): settings } }),
+                None => settings,
+            };
+            let server = guild.map_or_else(|| "@me".to_owned(), |guild| guild.to_string());
+            ("PATCH", format!("/users/@me/guilds/{server}/settings"), Some(body))
+        }
+        Chore::LeaveGuild(guild) => ("DELETE", format!("/users/@me/guilds/{guild}"), Some(json!({ "lurking": false }))),
+        Chore::Close(channel) | Chore::DeleteThread(channel) => ("DELETE", format!("/channels/{channel}"), None),
+        Chore::Follow(channel, join) => {
+            (if join { "PUT" } else { "DELETE" }, format!("/channels/{channel}/thread-members/@me"), None)
+        }
+        Chore::Archive(channel, on) => ("PATCH", format!("/channels/{channel}"), Some(json!({ "archived": on }))),
+        Chore::Lock(channel, on) => ("PATCH", format!("/channels/{channel}"), Some(json!({ "locked": on }))),
+        Chore::PinPost(channel, on) => {
+            ("PATCH", format!("/channels/{channel}"), Some(json!({ "flags": if on { 2 } else { 0 } })))
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mute_says_how_long_and_an_unmute_says_only_that() {
+        let (guild, channel) = (Some(GuildId(1)), Some(ChannelId(2)));
+        let (method, path, body) = request(Chore::Mute { guild, channel, minutes: Some(60) }, None).expect("a call");
+        assert_eq!((method, path.as_str()), ("PATCH", "/users/@me/guilds/1/settings"));
+        assert_eq!(body.expect("a body")["channel_overrides"]["2"]["mute_config"]["selected_time_window"], 3600);
+        let (_, path, body) = request(Chore::Mute { guild: None, channel: None, minutes: None }, None).expect("a call");
+        assert_eq!(path, "/users/@me/guilds/@me/settings");
+        assert_eq!(body, Some(json!({ "muted": false })));
+    }
+}

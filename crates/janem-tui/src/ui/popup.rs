@@ -22,7 +22,7 @@ use crate::theme::{Theme, Token};
 fn about_a_message(kind: OverlayKind) -> bool {
     matches!(
         kind,
-        OverlayKind::Actions | OverlayKind::Reactions | OverlayKind::Confirm | OverlayKind::Links
+        OverlayKind::Actions | OverlayKind::RowActions | OverlayKind::Reactions | OverlayKind::Confirm | OverlayKind::Links
     )
 }
 
@@ -593,6 +593,7 @@ fn rows(
 fn destroys(kind: OverlayKind, item: &OverlayItem) -> bool {
     match kind {
         OverlayKind::Actions => item.label == "delete",
+        OverlayKind::RowActions => item.label.starts_with("yes, "),
         OverlayKind::Confirm => item.label.starts_with("yes"),
         _ => false,
     }

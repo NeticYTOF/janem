@@ -160,6 +160,8 @@ pub enum Binding {
     CopyChannelId,
     /// keep the emoji under the cursor at the top of the picker, or let it go
     PinEmoji,
+    /// mark, mute, leave: what can be done to the thing under the keys
+    RowActions,
     /// put the link to the file in the viewer on the clipboard
     ViewerCopyUrl,
     /// save the file in the viewer where the browser would
@@ -203,7 +205,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 77] = [
+    pub const ALL: [Binding; 78] = [
         Binding::RemoveLastAttachment,
         Binding::CopyChannelId,
         Binding::MoveDown,
@@ -274,6 +276,7 @@ impl Binding {
         Binding::HalfPageDown,
         Binding::HalfPageUp,
         Binding::PinEmoji,
+        Binding::RowActions,
         Binding::ViewerCopyUrl,
         Binding::ViewerSave,
         Binding::ViewerPlay,
@@ -357,6 +360,7 @@ impl Binding {
         Binding::RemoveLastAttachment => "remove_last_attachment",
         Binding::CopyChannelId => "copy_channel_id",
             Binding::PinEmoji => "pin_emoji",
+            Binding::RowActions => "row_actions",
             Binding::ViewerCopyUrl => "viewer_copy_url",
             Binding::ViewerSave => "viewer_save",
             Binding::ViewerPlay => "viewer_play",
@@ -440,6 +444,7 @@ impl Binding {
             Binding::PasteClipboard => "paste the clipboard",
             Binding::ClearInput => "empty the box without sending it",
             Binding::PinEmoji => "keep this emoji on top, or let it go",
+            Binding::RowActions => "mark, mute or leave what is under the keys",
             Binding::ViewerCopyUrl => "copy the link to this file",
             Binding::ViewerSave => "save this file",
             Binding::ViewerPlay => "play it, or open it outside janem",
@@ -873,6 +878,7 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         set(Binding::ClearInput, &[ctrl('u')]);
         // f for a favourite. a letter would be typed into the filter
         set(Binding::PinEmoji, &[ctrl('f')]);
+        set(Binding::RowActions, &[plain(KeyCode::Char('.'))]);
         set(Binding::ViewerCopyUrl, &[plain(KeyCode::Char('y'))]);
         set(Binding::ViewerSave, &[plain(KeyCode::Char('s'))]);
         set(Binding::ViewerPlay, &[plain(KeyCode::Char('p')), plain(KeyCode::Enter)]);

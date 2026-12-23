@@ -977,6 +977,8 @@ pub enum OverlayKind {
     Links,
     /// what you can do to one message
     Actions,
+    /// what you can do to a server, a channel or a thread
+    RowActions,
     /// emoji to react with
     Reactions,
     /// one member's card
@@ -1080,6 +1082,7 @@ impl OverlayKind {
             Self::Threads => "threads",
             Self::Links => "links",
             Self::Actions => "message",
+            Self::RowActions => "do what",
             Self::Reactions => "react",
             Self::Profile => "member",
             Self::Settings => "settings",
@@ -1813,6 +1816,10 @@ pub struct App {
     /// under its own row. kept here rather than on the snapshot for the same
     /// reason the folders are
     pub closed_folders: Vec<String>,
+    /// the rows of the list of what can be done to a server, channel or thread
+    pub chores: Vec<(String, crate::run::Action)>,
+    /// the one that is waiting to be said yes to
+    pub chore_asked: Option<crate::run::Action>,
     /// when a message last went out of each channel, so a slow mode can be respected
     /// here rather than learned from a refusal
     pub last_sent: std::collections::HashMap<String, std::time::Instant>,
@@ -2029,6 +2036,8 @@ impl App {
             folders: Vec::new(),
             naming_folder: None,
             closed_folders: Vec::new(),
+            chores: Vec::new(),
+            chore_asked: None,
             last_sent: std::collections::HashMap::new(),
             retry_at: std::collections::HashMap::new(),
             voice_overlay_path: None,
@@ -3112,6 +3121,10 @@ impl App {
             }
             OverlayKind::People => Overlay::of(kind, people_items(self)),
             OverlayKind::Actions => Overlay::of(kind, action_items(self)),
+            OverlayKind::RowActions => Overlay::of(
+                kind,
+                self.chores.iter().map(|(words, _)| OverlayItem { label: words.clone(), key: None, description: None }).collect(),
+            ),
             OverlayKind::Files => {
                 // the box names the folder it is showing, because a list of names with no
                 // place attached to it is a list of names
@@ -4949,6 +4962,7 @@ pub(crate) fn fit_words(prefix: &str, words: &str, room: usize) -> String {
 pub(crate) const PALETTE: &[(&str, crate::keymap::Binding, &str)] = {
     use crate::keymap::Binding;
     &[
+        ("mark, mute or leave this", Binding::RowActions, "switch"),
         ("go to a channel", Binding::Switcher, "switch"),
         ("widen the list you are in", Binding::PaneWider, "pane"),
         ("narrow the list you are in", Binding::PaneNarrower, "pane"),
@@ -5075,6 +5089,8 @@ PALETTE
         // the message actions are built in open_overlay, because they depend on the
         // message under the cursor
         OverlayKind::Actions => Vec::new(),
+        // built in open_overlay, from what the keys are on
+        OverlayKind::RowActions => Vec::new(),
         // and who is sharing, because it reads the app's own call as well as the snapshot
         OverlayKind::Streams => Vec::new(),
         // and the call's own levels, for the same reason

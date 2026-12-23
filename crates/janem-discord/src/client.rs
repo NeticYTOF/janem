@@ -49,6 +49,8 @@ pub enum ConnectionState {
 /// everything the interface can ask the backend to do
 #[derive(Debug)]
 pub enum Command {
+    /// something done to a server, a channel or a thread
+    Chore { nonce: String, chore: crate::Chore },
     /// post a message
     SendMessage {
         /// correlation id, echoed back on the result
@@ -1992,6 +1994,26 @@ async fn handle_command(
                 Err(error) => fail(String::new(), error).await,
             }
         }
+        Command::Chore { nonce, chore: crate::Chore::Read(channel) } => {
+            let newest = cache.read(|cache| cache.channel(channel).and_then(|c| c.last_message_id));
+            let Some(newest) = newest else { return };
+            match rest.ack(channel, newest).await {
+                Ok(()) => {
+                    let body = serde_json::json!({ "channel_id": channel.to_string(), "message_id": newest.to_string() });
+                    let _ = cache.writer().write().expect("cache lock poisoned").apply("MESSAGE_ACK", &body);
+                    let _ = events
+                        .send(ClientEvent::ReadStateUpdated { channel_id: channel, last_message_id: Some(newest), mention_count: 0 })
+                        .await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::Chore { nonce, chore } => match rest.chore(chore).await {
+            Ok(()) => {
+                let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
         Command::Typing { channel_id } => {
             if let Err(error) = rest.typing(channel_id).await {
                 fail(String::new(), error).await;

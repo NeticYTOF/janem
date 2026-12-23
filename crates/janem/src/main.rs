@@ -630,6 +630,15 @@ fn run_tui(
                     Err(err) => Some(format!("could not react: {}", err.message())),
                 }
             }
+            Action::Chore(chore) => {
+                let (Some(sender), Some(runtime)) = (sender.as_ref(), runtime_handle.as_ref()) else {
+                    return Some("not connected yet".to_owned());
+                };
+                match runtime.block_on(sender.send(Command::Chore { nonce: nonce(), chore })) {
+                    Ok(()) => None,
+                    Err(err) => Some(format!("could not do that: {}", err.message())),
+                }
+            }
             Action::Typing { channel } => {
                 if let (Some(sender), Some(runtime), Ok(raw)) =
                     (sender.as_ref(), runtime_handle.as_ref(), channel.parse::<u64>())

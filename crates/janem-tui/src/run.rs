@@ -754,6 +754,8 @@ pub enum Action {
     None,
     /// leave
     Quit,
+    /// do something to a server, a channel or a thread
+    Chore(janem_discord::Chore),
     /// tell the channel something is being written in it
     Typing { channel: String },
     /// silence one person in the call, or let them back
@@ -1695,6 +1697,7 @@ fn pick_overlay(app: &mut App, kind: OverlayKind) -> Action {
     app.close_overlay();
     match kind {
         OverlayKind::Actions => pick_message_action(app, picked.as_ref()),
+        OverlayKind::RowActions => pick_chore(app, picked.as_ref()),
         OverlayKind::Switcher => pick_switcher(app, picked.as_ref()),
         OverlayKind::Threads => pick_thread(app, picked.as_ref()),
         OverlayKind::Palette => pick_palette(app, picked.as_ref()),
@@ -2143,6 +2146,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
             app.focus_next(false);
             Action::None
         }
+        Binding::RowActions => open_chores(app),
         // a closed folder under the cursor is the thing to open
         Binding::Open if app.focus == Pane::Guilds && in_closed_folder(app) => toggle_folder(app),
         Binding::Open => {
@@ -2871,6 +2875,19 @@ fn mouse_event(app: &mut App, mouse: MouseEvent) -> Action {
                     app.message_index = found;
                 }
                 app.open_overlay(OverlayKind::Actions);
+            } else if pane != Pane::Members {
+                let rows = if pane == Pane::Guilds { &app.guild_rows } else { &app.channel_rows };
+                let found = rows
+                    .borrow()
+                    .iter()
+                    .position(|at| at.is_some_and(|(top, bottom)| mouse.row >= top && mouse.row <= bottom));
+                let Some(found) = found else { return Action::None };
+                if pane == Pane::Guilds {
+                    app.guild_index = found;
+                } else {
+                    app.channel_index = found;
+                }
+                return open_chores(app);
             }
             Action::None
         }
@@ -4601,6 +4618,97 @@ fn pick_confirm(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
         Some(label) if label.starts_with("yes") => Action::Delete { channel, message },
         _ => Action::None,
     }
+}
+
+/// the list of what can be done to the thing the keys are on
+fn open_chores(app: &mut App) -> Action {
+    app.chore_asked = None;
+    app.chores = chores(app);
+    if app.chores.is_empty() {
+        app.notice = Some("there is nothing to do to this".to_owned());
+    } else {
+        app.open_overlay(OverlayKind::RowActions);
+    }
+    Action::None
+}
+
+/// what can be done to the server, channel or thread under the keys, as the rows say it
+fn chores(app: &App) -> Vec<(String, Action)> {
+    use janem_discord::{ChannelId, Chore, GuildId};
+    let number = |id: &str| id.parse::<u64>().ok();
+    let mut out: Vec<(String, Action)> = Vec::new();
+    let server = app.selected_guild().filter(|row| row.id != "dm").and_then(|row| number(&row.id)).map(GuildId);
+    let quieting = |out: &mut Vec<(String, Action)>, guild, channel| {
+        for (words, minutes) in [
+            ("mute for 15 minutes", Some(15)),
+            ("mute for 1 hour", Some(60)),
+            ("mute for 8 hours", Some(480)),
+            ("mute for 24 hours", Some(1440)),
+            ("mute until unmuted", Some(0)),
+            ("unmute", None),
+        ] {
+            out.push((words.to_owned(), Action::Chore(Chore::Mute { guild, channel, minutes })));
+        }
+    };
+    // an open thread is what is being looked at, so it is what these are about
+    if app.focus == Pane::Messages
+        && let Some(thread) = app.thread_open.as_ref().and_then(|(id, _)| number(id)).map(ChannelId)
+    {
+        for (words, chore) in [
+            ("follow this thread", Chore::Follow(thread, true)),
+            ("stop following", Chore::Follow(thread, false)),
+            ("close the thread", Chore::Archive(thread, true)),
+            ("reopen the thread", Chore::Archive(thread, false)),
+            ("lock", Chore::Lock(thread, true)),
+            ("unlock", Chore::Lock(thread, false)),
+            ("pin in the forum", Chore::PinPost(thread, true)),
+            ("unpin from the forum", Chore::PinPost(thread, false)),
+            ("delete the thread", Chore::DeleteThread(thread)),
+        ] {
+            out.push((words.to_owned(), Action::Chore(chore)));
+        }
+        return out;
+    }
+    if app.focus == Pane::Guilds {
+        let Some(guild) = server else { return out };
+        out.push(("mark the server read".to_owned(), Action::AckGuild { guild: guild.0.to_string() }));
+        quieting(&mut out, Some(guild), None);
+        out.push(("leave the server".to_owned(), Action::Chore(Chore::LeaveGuild(guild))));
+        return out;
+    }
+    let Some(row) = app.selected_channel() else { return out };
+    let Some(channel) = number(&row.id).map(ChannelId) else { return out };
+    if !row.is_category {
+        out.push(("mark as read".to_owned(), Action::Chore(Chore::Read(channel))));
+    }
+    quieting(&mut out, server, Some(channel));
+    if server.is_none() {
+        out.push(("close the dm, or leave the group".to_owned(), Action::Chore(Chore::Close(channel))));
+    }
+    out
+}
+
+/// enter on a row of that list. what cannot be taken back asks once more first
+fn pick_chore(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
+    use janem_discord::Chore;
+    let asked = app.chore_asked.take();
+    let Some(label) = picked.map(|item| item.label.clone()) else {
+        return Action::None;
+    };
+    if let Some(action) = asked {
+        return if label.starts_with("yes") { action } else { Action::None };
+    }
+    let Some(action) = app.chores.iter().find(|(words, _)| *words == label).map(|(_, action)| action.clone()) else {
+        return Action::None;
+    };
+    if matches!(action, Action::Chore(Chore::LeaveGuild(_) | Chore::Close(_) | Chore::DeleteThread(_))) {
+        app.chores = vec![("no, keep it".to_owned(), Action::None), (format!("yes, {label}"), Action::None)];
+        app.open_overlay(OverlayKind::RowActions);
+        app.chore_asked = Some(action);
+        return Action::None;
+    }
+    app.notice = Some(format!("{label}: asked"));
+    action
 }
 
 /// what picking a row in the reactions overlay does
@@ -7182,6 +7290,33 @@ mod tests {
         assert!(frame.contains("zoetrope"), "{frame}");
         assert!(frame.contains("sharing a screen"), "{frame}");
         assert!(frame.contains(&room), "the room is named: {frame}");
+    }
+
+    #[test]
+    fn leaving_a_server_is_asked_twice_and_muting_it_once() {
+        let mut app = main_app();
+        app.focus = Pane::Guilds;
+        app.guild_index = 1;
+        let pick = |app: &mut App, label: &str| {
+            let overlay = app.overlay.as_mut().expect("the list is up");
+            overlay.selected = overlay.items.iter().position(|item| item.label == label).expect("the row");
+            handle_key(app, key(KeyCode::Enter))
+        };
+        let _ = handle_key(&mut app, key(KeyCode::Char('.')));
+        assert!(matches!(
+            pick(&mut app, "mute for 1 hour"),
+            Action::Chore(janem_discord::Chore::Mute { minutes: Some(60), channel: None, .. })
+        ));
+        let _ = handle_key(&mut app, key(KeyCode::Char('.')));
+        assert_eq!(pick(&mut app, "leave the server"), Action::None);
+        assert_eq!(pick(&mut app, "no, keep it"), Action::None);
+        assert!(app.overlay.is_none());
+        let _ = handle_key(&mut app, key(KeyCode::Char('.')));
+        assert_eq!(pick(&mut app, "leave the server"), Action::None);
+        assert_eq!(
+            pick(&mut app, "yes, leave the server"),
+            Action::Chore(janem_discord::Chore::LeaveGuild(janem_discord::GuildId(1)))
+        );
     }
 
     #[test]

@@ -35,6 +35,8 @@ pub enum Route {
     CreateThread,
     /// change a thread: what it is called, or whether it is still open
     ThreadModify,
+    /// leaving, muting and tidying: things done now and then, by hand
+    Chore,
     /// the account's own settings, which is where the server folders live
     UserSettings,
     /// write the account's settings back
@@ -112,6 +114,7 @@ impl Route {
             Self::CreateDm => "POST /users/@me/channels",
             Self::CreateThread => "POST /channels/{channel}/messages/{message}/threads",
             Self::ThreadModify => "PATCH /channels/{channel}",
+            Self::Chore => "chore",
             Self::UserSettings => "GET /users/@me/settings",
             Self::UserSettingsWrite => "PATCH /users/@me/settings",
             Self::GuildAck => "POST /guilds/{guild}/ack",
@@ -1189,6 +1192,26 @@ impl Rest {
         let _: Value = self
             .request(Method::Delete, Route::Reactions, &path, Some(channel.0), None, None)
             .await?;
+        Ok(())
+    }
+
+    /// run one chore. a mute of a set length is told when it ends
+    pub async fn chore(&self, chore: crate::Chore) -> Result<(), Error> {
+        let until = match chore {
+            crate::Chore::Mute { minutes: Some(minutes), .. } if minutes > 0 => {
+                Some((chrono::Utc::now() + chrono::Duration::minutes(i64::from(minutes))).to_rfc3339())
+            }
+            _ => None,
+        };
+        let Some((method, path, body)) = crate::chore::request(chore, until) else {
+            return Ok(());
+        };
+        let method = match method {
+            "PUT" => Method::Put,
+            "DELETE" => Method::Delete,
+            _ => Method::Patch,
+        };
+        let _: Value = self.request(method, Route::Chore, &path, None, body, None).await?;
         Ok(())
     }
 

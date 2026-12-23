@@ -941,6 +941,9 @@ impl Cache {
         let states = body.get("read_state").map(|states| states.get("entries").unwrap_or(states));
         if let Some(states) = states.and_then(|v| v.as_array()) {
             for raw in states {
+                if !about_a_channel(raw, "read_state_type") {
+                    continue;
+                }
                 if let Ok(state) = ReadState::deserialize(raw) {
                     self.read_state.insert(state.id, state);
                 }
@@ -2130,6 +2133,9 @@ impl Cache {
     }
 
     fn apply_ack(&mut self, body: &Value) -> Result<(), Error> {
+        if !about_a_channel(body, "ack_type") {
+            return Ok(());
+        }
         let channel_id = ChannelId::parse(
             body.get("channel_id").and_then(|v| v.as_str()).unwrap_or_default(),
         )?;
@@ -2215,6 +2221,12 @@ impl CacheView {
     pub fn writer(&self) -> Arc<RwLock<Cache>> {
         Arc::clone(&self.inner)
     }
+}
+
+/// whether a read marker is a channel's. the events of a server and its welcome have markers
+/// too, under the number of the server, which its first channel can have as well
+fn about_a_channel(marker: &Value, kind: &str) -> bool {
+    marker.get(kind).and_then(Value::as_u64).unwrap_or(0) == 0
 }
 
 #[cfg(test)]
@@ -2827,6 +2839,28 @@ mod tests {
         assert!(!muted_until(json!("2024-01-01T00:00:00+00:00")), "that hour was over long ago");
         assert!(muted_until(json!("2124-01-01T00:00:00+00:00")), "this one has not ended");
         assert!(muted_until(Value::Null), "and this one lasts until it is undone");
+    }
+
+    #[test]
+    fn what_is_read_of_a_server_is_not_what_is_read_of_its_first_channel() {
+        // the first channel of an old server has the number the server has
+        let mut cache = Cache::new();
+        let general = json!({ "id": "100", "type": 0, "guild_id": "100", "last_message_id": "900" });
+        let ready = json!({ "user": { "id": "1", "username": "me" },
+            "guilds": [{ "id": "100", "name": "old", "channels": [general] }],
+            "read_state": { "entries": [
+                { "id": "100", "last_message_id": "900", "mention_count": 3 },
+                { "id": "100", "read_state_type": 1, "last_acked_id": "5", "badge_count": 0 },
+                { "id": "100", "read_state_type": 4, "last_acked_id": "0", "badge_count": 0 },
+            ] } });
+        cache.apply("READY", &ready).unwrap();
+        let held = |cache: &Cache| cache.read_state(ChannelId(100)).map(|state| (state.last_message_id, state.mention_count));
+        let read = Some((Some(MessageId(900)), 3));
+        assert_eq!(held(&cache), read);
+        assert!(!cache.is_unread(ChannelId(100)));
+        // and looking at the events of the server does not read the channel either
+        cache.apply("MESSAGE_ACK", &json!({ "channel_id": "100", "message_id": "950", "ack_type": 1 })).unwrap();
+        assert_eq!(held(&cache), read);
     }
 
     #[test]

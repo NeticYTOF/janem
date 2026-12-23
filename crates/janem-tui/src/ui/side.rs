@@ -1,5 +1,5 @@
-//! The index down the left - servers, and under them the channels of the one that is open
-//! or a forum's posts - and the people on the right.
+//! The lists either side of the conversation: the servers, the channels of the one that is
+//! open or a forum's posts, and the people.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -178,28 +178,35 @@ fn rail(app: &App) -> Vec<RailEntry> {
     out
 }
 
-/// how much of the index the servers get
-///
-/// they are a short list most of the time and all of it shows. a long one gets a quarter
-/// of the height until the keys go to it, and then as much as leaves the channels a few
-/// rows, because that is the moment it is being read
-pub(super) fn servers_height(app: &App, height: u16, look: Look) -> u16 {
-    let air = if look.roomy { 2 } else { 0 };
-    let all = rail(app).len() as u16;
-    let most = if app.focus == Pane::Guilds { height * 6 / 10 } else { (height / 4).max(4) };
-    all.clamp(1, most) + air
+/// a server in two letters, for a rail with no room for names: the first of its first two
+/// words, or the first two of the only one
+fn initials(name: &str) -> String {
+    let mut words = name.split(|ch: char| !ch.is_alphanumeric()).filter(|word| !word.is_empty());
+    let letters: String = match (words.next(), words.next()) {
+        (Some(one), Some(two)) => one.chars().take(1).chain(two.chars().take(1)).collect(),
+        (Some(one), None) => one.chars().take(2).collect(),
+        _ => name.chars().take(1).collect(),
+    };
+    letters.to_lowercase()
 }
 
-/// every server by its whole name, the open one lit
+/// every server, the open one lit: by name, or by its initials when the rail is narrow
 pub(super) fn guilds(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
     let theme = &app.theme;
+    if area.width == 0 {
+        app.guild_rows.borrow_mut().clear();
+        return;
+    }
     let focused = app.focus == Pane::Guilds;
-    // the servers are a deeper glaze than the channels under them, and that step is the
+    let short = super::grid::initials(area.width);
+    // the servers are a deeper glaze than the channels beside them, and that step is the
     // only edge between the two
     let plane = paint::mix(theme.color(Token::Surface), theme.color(Token::Bg), 0.38);
     paint::fill(buf, area, plane);
-    let air = u16::from(look.roomy).min(area.height / 3);
-    let inner = Rect { y: area.y + air, height: area.height - air * 2, ..area };
+    if !short {
+        title(buf, app, area, look, "servers");
+    }
+    let inner = body(area, look);
     let entries = rail(app);
     let mut rows: Vec<Row> = Vec::new();
     let mut owners = Vec::new();
@@ -226,7 +233,7 @@ pub(super) fn guilds(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
         let mut left = Vec::new();
         // a server under an open folder sits a step in, so the folder reads as the
         // thing the servers belong to
-        if entry.under {
+        if entry.under && !short {
             left.push(Span::raw("  "));
         }
         if let Some(caret) = entry.caret {
@@ -235,7 +242,20 @@ pub(super) fn guilds(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
             });
             let color = color.map(|color| paint::legible(color, plane, theme.color(Token::TextStrong)));
             let style = Style::default().fg(color.unwrap_or(theme.color(Token::Faint)));
-            left.push(Span::styled(format!("{caret} "), style));
+            let gap = if short { "" } else { " " };
+            left.push(Span::styled(format!("{caret}{gap}"), style));
+        }
+        if short {
+            // the marker takes one of the two cells, so a folder is one letter
+            let room = 2 - paint::width_of(&left);
+            let letters: String = initials(&guild.name).chars().take(room).collect();
+            left.push(Span::styled(letters, style));
+            if guild.mentions.max(guild.unread) > 99 {
+                right.clear();
+            }
+            rows.push(Row { left, right, key: guild.id.clone(), quiet: here, ..Row::default() });
+            owners.push(Some(entry.first));
+            continue;
         }
         let base = (area.width as usize).saturating_sub(3 + paint::width_of(&left));
         // the count gives way before the name is cut: a stub of a name beside a number is
@@ -303,6 +323,8 @@ pub(super) fn glyph(theme: &Theme, channel: &ChannelRow) -> &'static str {
 /// the channel list, or a forum's posts when one is open
 pub(super) fn channels(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
     if area.width == 0 {
+        app.channel_rows.borrow_mut().clear();
+        app.post_rows.borrow_mut().clear();
         return;
     }
     let plane = app.theme.color(Token::Surface);
@@ -646,15 +668,14 @@ fn presence_note(app: &App, width: usize) -> Option<&'static str> {
 pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
     let theme = &app.theme;
     let focused = app.focus == Pane::Members;
-    // the people are in the room, so they are on the same page as the talk, with the header
-    // running over both
-    let plane = theme.color(Token::Canvas);
+    // the people are a pane from the header to the status line, in the tone of the channels
+    // on the other side, so a short list ends inside something rather than in the open
+    let plane = theme.color(Token::Surface);
     paint::fill(buf, area, plane);
     let shown = app.snapshot.members.len();
     let total = (app.snapshot.member_count as usize).max(shown);
     let people = if total == 1 { "1 person".to_owned() } else { format!("{total} people") };
     let mut inner = body(area, look);
-    paint::fill(buf, Rect { height: area.height - inner.height, ..area }, theme.color(Token::Surface));
     title(buf, app, area, look, &people);
     let page = inner;
     inner = Rect { y: inner.y + u16::from(look.roomy), height: inner.height - u16::from(look.roomy), ..inner };
@@ -762,12 +783,14 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
         } else {
             long
         };
-        rows.push(Row { inert: true, ..Row::default() });
-        rows.push(Row {
-            left: vec![Span::styled(fit(&said, width + 1), theme.style(Token::Faint))],
-            inert: true,
-            ..Row::default()
-        });
+        // it is the foot of the pane, on the line the box beside it is typed on, so it is
+        // there however long the list is
+        if inner.height > 5 {
+            let y = area.bottom() - 2;
+            let words = [Span::styled(fit(&said, width + 1), theme.style(Token::Faint))];
+            paint::write(buf, area.x + 2, y, area.right(), &words);
+            inner.height -= 3;
+        }
     }
     let offset = paint::list(buf, app, "members", inner, &rows, selected, focused, plane);
     *app.member_rows.borrow_mut() = landed(&owners, shown, offset, inner);

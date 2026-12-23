@@ -924,9 +924,10 @@ fn pictures(app: &App, message: &MessageRow, measure: usize, out: &mut Vec<Said>
     let gap = 1u16;
     let room = ((measure as u16).saturating_sub(gap * (count as u16).saturating_sub(1))
         / count as u16)
-        .clamp(8, 48);
-    // never more than ten rows: a picture should sit in the conversation, not be it
-    let tall = 10.min((room / 2).max(3));
+        .clamp(8, 48.max(measure as u16 * 2 / 5));
+    // ten rows, and a few more in a wide column: a picture should sit in the conversation,
+    // not be it
+    let tall = (room / 5).clamp(10, 18).min((room / 2).max(3));
     let (rendered, why): (Vec<Option<crate::media::Rendered>>, Vec<String>) = {
         let mut cache = app.media.borrow_mut();
         let rendered = message

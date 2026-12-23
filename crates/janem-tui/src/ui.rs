@@ -9,6 +9,7 @@
 //! where letters go, so whether `j` is a letter or a key is never something to remember.
 
 mod forum;
+pub(crate) mod grid;
 mod login;
 mod popup;
 mod side;
@@ -23,7 +24,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 
-use crate::app::{App, Pane, Screen};
+use crate::app::{App, Screen};
 use crate::paint;
 use crate::theme::Token;
 
@@ -101,8 +102,8 @@ impl Column {
             _ => 0,
         };
         let text = if gutter == 0 { 3 } else { gutter + 3 };
-        // a paragraph longer than this is one the eye loses its place in
-        Self { gutter, text, measure: width.saturating_sub(text + 2).clamp(10, 84) }
+        // a line runs to the edge of the pane, and the grid says how wide that can get
+        Self { gutter, text, measure: width.saturating_sub(text + 2).max(10) }
     }
 }
 
@@ -175,52 +176,44 @@ fn paint(buf: &mut Buffer, app: &App, area: Rect) {
     }
 }
 
-/// the client itself: an index of places, a page of talk, the people, and a line
+/// the client itself: the servers, the channels, a page of talk, the people, and a line
 fn main(buf: &mut Buffer, app: &App, area: Rect) {
     let rows = Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).split(area);
     let main = rows[0];
     let look = Look { roomy: area.height >= 28 };
 
-    // both lists keep the width they were dragged to, within reason
-    let index = app.channel_width.get().clamp(12, 40).min(main.width * 2 / 5);
-    // on a narrow screen the people are not worth a column of the conversation until
-    // someone asks for them, so there the list slides in when the keys go to it
-    let members = if main.width >= 110 {
-        app.member_width.get().clamp(14, 40).min(main.width / 3)
-    } else if app.focus == Pane::Members {
-        18
-    } else {
-        0
+    // the lists glide when one comes or goes, and the conversation is whatever is between
+    let grid = grid::Grid::of(main.width, app.channel_width.get(), app.member_width.get(), app.focus);
+    let glide = |name: &str, wide: u16| app.motion.to(name, f32::from(wide), 180.0).round() as u16;
+    let rail = glide("rail", grid.rail);
+    let index = glide("channels", grid.channels);
+    let members = glide("members", grid.people);
+    let talk = main.width.saturating_sub(rail + index + members);
+    let mut x = main.x;
+    let mut column = |wide: u16| {
+        let at = Rect { x, width: wide, ..main }.intersection(main);
+        x += wide;
+        at
     };
-    let members = app.motion.to("members", members as f32, 180.0).round() as u16;
-    let columns = Layout::horizontal([
-        Constraint::Length(index),
-        Constraint::Min(30),
-        Constraint::Length(members),
-    ])
-    .split(main);
-    // the servers sit on top of the channels of the one that is open, in one column, so
-    // both have room for whole names and the conversation has the width a rail would take
-    let servers = side::servers_height(app, main.height, look);
-    let servers = app.motion.to("servers", servers as f32, 180.0).round() as u16;
-    let index = Layout::vertical([Constraint::Length(servers), Constraint::Min(3)]).split(columns[0]);
+    let columns = [column(rail), column(index), column(talk), column(members)];
 
     // the mouse needs to know where these went, so the draw pass writes them down
     app.regions.set(crate::app::Regions {
-        rail: index[0],
-        channels: index[1],
-        messages: columns[1],
-        members: columns[2],
+        window: main.width,
+        rail: columns[0],
+        channels: columns[1],
+        messages: columns[2],
+        members: columns[3],
         // filled in by the header when it draws a count, so a frame with none leaves it
         // empty rather than pointing at where the last one was
         header_threads: None,
     });
 
-    side::guilds(buf, app, index[0], look);
-    side::channels(buf, app, index[1], look);
-    conversation(buf, app, columns[1], look);
-    if columns[2].width > 0 {
-        side::members(buf, app, columns[2], look);
+    side::guilds(buf, app, columns[0], look);
+    side::channels(buf, app, columns[1], look);
+    conversation(buf, app, columns[2], look);
+    if columns[3].width > 0 {
+        side::members(buf, app, columns[3], look);
     }
     status::draw(buf, app, rows[1]);
     // a share goes over the panes but under a popup, and never over the status line
@@ -241,27 +234,18 @@ fn conversation(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
         Constraint::Length(write::height(app, column)),
     ])
     .split(area);
-    // on a wide screen the words stop at a readable measure rather than running the whole
-    // pane. what is left over is split evenly either side, so the column sits in the middle
-    // of the pane instead of hugging its left edge, and the box under it lines up with it
-    let block = column.text + column.measure + 2;
-    let inset = area.width.saturating_sub(block) / 2;
-    let inside = |row: Rect| Rect {
-        x: row.x + inset,
-        width: row.width.saturating_sub(inset * 2),
-        ..row
-    };
-    talk::messages(buf, app, inside(rows[1]), column);
+    // the title, the words and the box are one column, as wide as the pane
+    talk::messages(buf, app, rows[1], column);
     paint::fill(buf, rows[0], app.theme.color(Token::Surface));
     talk::header(buf, app, look.title(rows[0]));
-    talk::typing(buf, app, inside(rows[2]), column);
-    write::count(buf, app, inside(rows[2]));
+    talk::typing(buf, app, rows[2], column);
+    write::count(buf, app, rows[2]);
     if strip > 0 {
         talk::call_strip(buf, app, rows[3]);
     }
-    write::composer(buf, app, inside(rows[4]), column);
-    write::suggestions(buf, app, inside(rows[1].union(rows[2])), column);
-    talk::notice(buf, app, inside(rows[1]));
+    write::composer(buf, app, rows[4], column);
+    write::suggestions(buf, app, rows[1].union(rows[2]), column);
+    talk::notice(buf, app, rows[1]);
 }
 
 /// the picture of a share being watched
@@ -321,7 +305,7 @@ mod tests {
     use super::talk::picture_rows;
     use super::write::command_hint;
     use super::*;
-    use crate::app::{Connection, OverlayKind};
+    use crate::app::{Connection, OverlayKind, Pane};
     use crate::theme::Theme;
 
     fn cells(app: &crate::app::App, width: u16, height: u16) -> Buffer {
@@ -331,11 +315,12 @@ mod tests {
         terminal.backend().buffer().clone()
     }
 
-    /// the rows that have a run of at least ten cells of one colour behind them
+    /// the rows that have a run of at least eight cells of one colour, which is how
+    /// wide the servers are as initials, behind them
     fn rows_filled(buffer: &Buffer, color: Color) -> Vec<u16> {
         let area = buffer.area;
         (0..area.height)
-            .filter(|y| (0..area.width).filter(|x| buffer[(*x, *y)].bg == color).count() >= 10)
+            .filter(|y| (0..area.width).filter(|x| buffer[(*x, *y)].bg == color).count() >= 8)
             .collect()
     }
 
@@ -424,7 +409,7 @@ mod tests {
             let frame = crate::dump_frame(&app, 80, 24);
             // the newest message is whole, or as much of it as can be
             assert!(
-                frame.contains(if tall == 3 { "line 39 of it" } else { "sending the new build" }),
+                frame.contains(if tall == 3 { "line 39 of it" } else { "sending the new" }),
                 "{frame}"
             );
         }
@@ -577,25 +562,47 @@ mod tests {
     #[test]
     fn a_wider_channel_list_pushes_the_conversation_to_the_right() {
         let app = main_app();
-        let topic = |frame: &str| {
-            frame
-                .lines()
-                .find_map(|line| line.find("ship things"))
-                .expect("the channel topic")
+        let starts = |set: u16| {
+            app.channel_width.set(set);
+            let frame = crate::dump_frame(&app, 100, 30);
+            let at = app.regions.get().messages;
+            assert_eq!(at.right(), 100, "the conversation still ends at the edge\n{frame}");
+            at.x
         };
-        app.channel_width.set(12);
-        let narrow = crate::dump_frame(&app, 100, 30);
-        app.channel_width.set(40);
-        let wide = crate::dump_frame(&app, 100, 30);
-        assert!(
-            topic(&wide) > topic(&narrow),
-            "a wider list should take more of the screen
-{narrow}
-{wide}"
-        );
-        // and the conversation still fits: the topic is on the first line at both
-        // widths rather than pushed off the edge
-        assert!(topic(&narrow) < 100 && topic(&wide) < 100);
+        assert!(starts(40) > starts(12), "a wider list should take more of the screen");
+    }
+
+    #[test]
+    fn the_header_the_words_and_the_box_are_one_column_against_the_people() {
+        let app = main_app();
+        let ladder =
+            [(80u16, 24u16), (100, 30), (120, 34), (140, 40), (160, 44), (200, 56), (240, 60), (320, 90), (400, 110)];
+        for (width, height) in ladder {
+            let buffer = cells(&app, width, height);
+            let at = app.regions.get();
+            // the four panes touch, and between them they are the whole window
+            assert_eq!(at.rail.right(), at.channels.x);
+            assert_eq!(at.channels.right(), at.messages.x);
+            assert_eq!(at.messages.right(), at.members.x);
+            assert_eq!(at.members.right(), width);
+            let row = |y: u16| -> String {
+                (at.messages.x..at.messages.right()).map(|x| buffer[(x, y)].symbol()).collect()
+            };
+            // the clocks end two cells short of the people at every size
+            let clocks: Vec<String> =
+                (0..height).map(&row).filter(|row| row.contains("9:4")).collect();
+            assert!(!clocks.is_empty(), "{width}x{height}");
+            assert!(clocks.iter().all(|row| row.ends_with("pm  ")), "{width}x{height}: {clocks:?}");
+            // the box is as wide as the pane, edge to edge
+            let strip = row(height - 4);
+            assert!(strip.chars().all(|ch| ch == '\u{2584}'), "{width}x{height}: {strip:?}");
+            // and the people are one tone all the way down, however few of them there are
+            let plane = app.theme.color(Token::Surface);
+            if at.members.width > 0 {
+                let x = at.members.right() - 1;
+                assert!((at.members.y + 6..at.members.bottom()).all(|y| buffer[(x, y)].bg == plane));
+            }
+        }
     }
 
     #[test]
@@ -1428,9 +1435,12 @@ mod tests {
         let left = app.snapshot.member_count as usize - app.snapshot.members.len();
         assert!(left > 0, "the mock server is bigger than its page of people");
         assert!(
-            frame.contains(&format!("{left} more, n loads them")),
+            frame.contains(&format!("n  {left} more")),
             "the list looks complete when it is not:\n{frame}"
         );
+        // and in words once the pane is wide enough for them
+        let frame = crate::dump_frame(&app, 200, 56);
+        assert!(frame.contains(&format!("{left} more, n loads them")), "{frame}");
         // when everybody is there, the row goes
         app.snapshot.member_count = app.snapshot.members.len() as u32;
         let frame = crate::dump_frame(&app, 140, 40);

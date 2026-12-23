@@ -90,7 +90,7 @@ fn shape(app: &App, kind: OverlayKind, area: Rect) -> (u16, bool) {
         return (50, false);
     }
     let wide = if pane.width < 66 { area.right() - pane.x } else { pane.width };
-    (wide.min(100), true)
+    (wide, true)
 }
 
 /// where the person under the cursor is on screen, when the people are
@@ -103,10 +103,8 @@ fn person_row(app: &App) -> Option<u16> {
 fn place(app: &App, kind: OverlayKind, wide: u16, tall: u16, drawer: bool) -> Place {
     let regions = app.regions.get();
     let pane = regions.messages;
-    // a drawer is as wide as the conversation; on a wide screen that is wider than the
-    // drawer itself, so it sits in the middle of the pane rather than hugging its left edge
     let mut card = Rect {
-        x: pane.x + pane.width.saturating_sub(wide) / 2,
+        x: pane.x,
         y: pane.bottom().saturating_sub(tall),
         width: wide,
         height: tall,

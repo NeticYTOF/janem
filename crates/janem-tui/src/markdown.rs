@@ -367,49 +367,66 @@ fn wrap_runs(
     let mut used = 0usize;
     let mut indent = first;
 
-    for run in runs {
-        for word in run.text.split_inclusive(' ') {
-            // the space after the last word on a line can hang over the edge
-            let length = crate::ui::cell_width(word);
-            let seen = crate::ui::cell_width(word.trim_end());
-            if used > 0 && used + seen > width {
-                lines.push(Line::from(std::mem::take(&mut current)));
-                used = 0;
-                indent = rest;
-                width = after;
+    let words: Vec<(&Run, &str)> = runs
+        .iter()
+        .flat_map(|run| run.text.split_inclusive(' ').map(move |word| (run, word)))
+        .collect();
+    // a word can run on into the next style, like a bold one with a comma after it. what
+    // is stuck to the end of this piece goes wherever the piece goes
+    let stuck = |at: usize| {
+        let mut wide = 0;
+        for next in at + 1..words.len() {
+            if words[next - 1].1.ends_with(' ') {
+                break;
             }
-            if used == 0 && !indent.is_empty() {
-                let prefix = indent.to_owned();
-                used += prefix.chars().count();
-                current.push(Span::styled(prefix, theme.style(Token::Faint)));
-            }
-            // a word wider than the line, which is a url or somebody leaning on a key, is
-            // broken where it has to be rather than running off the edge
-            if used + seen > width {
-                for ch in word.chars() {
-                    let wide = crate::ui::cell_width(ch.encode_utf8(&mut [0; 4]));
-                    if used + wide > width && ch != ' ' {
-                        lines.push(Line::from(std::mem::take(&mut current)));
-                        used = 0;
-                        width = after;
-                        if !rest.is_empty() {
-                            used = crate::ui::cell_width(rest);
-                            current.push(Span::styled(rest.to_owned(), theme.style(Token::Faint)));
-                        }
-                    }
-                    match current.last_mut() {
-                        Some(last) if last.style == run.flags.style(theme) && used > 0 => {
-                            last.content.to_mut().push(ch);
-                        }
-                        _ => current.push(Span::styled(ch.to_string(), run.flags.style(theme))),
-                    }
-                    used += wide;
-                }
-                continue;
-            }
-            used += length;
-            current.push(Span::styled(word.to_owned(), run.flags.style(theme)));
+            wide += crate::ui::cell_width(words[next].1.trim_end());
         }
+        wide
+    };
+
+    for (at, (run, word)) in words.iter().copied().enumerate() {
+        // the space after the last word on a line can hang over the edge
+        let length = crate::ui::cell_width(word);
+        let seen = crate::ui::cell_width(word.trim_end());
+        let whole = seen + stuck(at);
+        let whole = if whole <= after { whole } else { seen };
+        if used > 0 && used + whole > width {
+            lines.push(Line::from(std::mem::take(&mut current)));
+            used = 0;
+            indent = rest;
+            width = after;
+        }
+        if used == 0 && !indent.is_empty() {
+            let prefix = indent.to_owned();
+            used += prefix.chars().count();
+            current.push(Span::styled(prefix, theme.style(Token::Faint)));
+        }
+        // a word wider than the line, which is a url or somebody leaning on a key, is
+        // broken where it has to be rather than running off the edge
+        if used + seen > width {
+            for ch in word.chars() {
+                let wide = crate::ui::cell_width(ch.encode_utf8(&mut [0; 4]));
+                if used + wide > width && ch != ' ' {
+                    lines.push(Line::from(std::mem::take(&mut current)));
+                    used = 0;
+                    width = after;
+                    if !rest.is_empty() {
+                        used = crate::ui::cell_width(rest);
+                        current.push(Span::styled(rest.to_owned(), theme.style(Token::Faint)));
+                    }
+                }
+                match current.last_mut() {
+                    Some(last) if last.style == run.flags.style(theme) && used > 0 => {
+                        last.content.to_mut().push(ch);
+                    }
+                    _ => current.push(Span::styled(ch.to_string(), run.flags.style(theme))),
+                }
+                used += wide;
+            }
+            continue;
+        }
+        used += length;
+        current.push(Span::styled(word.to_owned(), run.flags.style(theme)));
     }
     if !current.is_empty() {
         lines.push(Line::from(current));
@@ -513,6 +530,16 @@ mod tests {
         assert!(out.iter().all(|line| {
             line.spans.iter().map(|span| span.content.chars().count()).sum::<usize>() <= 20
         }));
+    }
+
+    #[test]
+    fn a_comma_stays_on_the_word_it_follows_when_the_styles_differ() {
+        for width in 8..40 {
+            let text = text_of(&lines("back up, **finally**, moved to `the switch`. done", &theme(), width));
+            for line in text.lines() {
+                assert!(!line.starts_with(',') && !line.starts_with('.'), "{width}:\n{text}");
+            }
+        }
     }
 
     #[test]

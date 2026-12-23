@@ -166,11 +166,13 @@ mod tests {
         app.enter_main();
         app.open_overlay(OverlayKind::Threads);
         let frame = dump_frame(&app, 80, 24);
-        // a list hung over the middle of a narrow screen would sit on the rail, and a
-        // name cut to half a word there reads as a broken rail rather than a menu over it
-        assert!(frame.contains("shipyard"), "{frame}");
-        // and the index has room for the whole of a name
-        assert!(frame.contains("hack club"), "{frame}");
+        // a list hung over the middle of a narrow screen would sit on the rail, which at
+        // this width is initials: every one of them is still there, whole, and so is the
+        // channel list beside it
+        for server in ["dm", "hc", "lo", "id", "sh"] {
+            assert!(frame.lines().any(|line| line.chars().skip(2).take(2).eq(server.chars())), "{frame}");
+        }
+        assert!(frame.contains("# off-topic"), "{frame}");
     }
 
     #[test]
@@ -242,11 +244,11 @@ mod tests {
         app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
         let text = dump_frame(&app, 140, 40);
         assert!(text.contains("\u{2261} showcase"), "{text}");
-        // the pane is narrow, so a long title is cut with an ellipsis, not hidden, and
+        // the pane is narrow, so a long title is cut between two words, not hidden, and
         // a post that carries a tag shows it after the title
-        assert!(text.contains("my fan is ma"), "{text}");
+        assert!(text.contains("my fan is"), "{text}");
         assert!(text.contains("help"), "{text}");
-        assert!(text.contains("which keyboard sh"), "{text}");
+        assert!(text.contains("which keyboard"), "{text}");
         // the channel list it replaced is gone
         assert!(!text.contains("# off-topic"), "{text}");
     }

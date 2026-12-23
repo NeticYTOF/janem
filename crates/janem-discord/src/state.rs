@@ -399,6 +399,24 @@ impl Cache {
         row.last_message_id.is_some_and(|last| last.0 > self.read_to(row))
     }
 
+    /// everything in a server that marking it read has to say: each channel this account can
+    /// see with something new or a mention in it, and its newest message
+    pub fn to_read(&self, guild: GuildId) -> Vec<(ChannelId, MessageId)> {
+        let mut out: Vec<(ChannelId, MessageId)> = self
+            .channels
+            .values()
+            .filter(|channel| channel.guild_id == Some(guild) && !self.hidden.contains(&channel.id))
+            .filter_map(|channel| {
+                let newest = channel.last_message_id?;
+                let named = self.read_state.get(&channel.id).is_some_and(|state| state.mention_count > 0);
+                // a muted one is marked as well: it is behind even if it does not say so
+                (named || newest.0 > self.read_to(channel)).then_some((channel.id, newest))
+            })
+            .collect();
+        out.sort_by_key(|(channel, _)| channel.0);
+        out
+    }
+
     /// the last message this account has read in a channel, as an id
     fn read_to(&self, channel: &Channel) -> u64 {
         let read = self.read_state.get(&channel.id).and_then(|r| r.last_message_id).map(|id| id.0);

@@ -1847,12 +1847,12 @@ async fn handle_command(
             }
         }
         Command::AckGuild { nonce, guild_id } => {
-            match rest.ack_guild(guild_id).await {
-                Ok(body) => {
-                    {
-                        let writer = cache.writer();
-                        let mut guard = writer.write().expect("cache lock poisoned");
-                        let _ = guard.apply("MESSAGE_ACK", &body);
+            let read = cache.read(|cache| cache.to_read(guild_id));
+            match rest.ack_many(&read).await {
+                Ok(()) => {
+                    for (channel, message) in &read {
+                        let body = serde_json::json!({ "channel_id": channel.to_string(), "message_id": message.to_string() });
+                        let _ = cache.writer().write().expect("cache lock poisoned").apply("MESSAGE_ACK", &body);
                     }
                     let _ = events.send(ClientEvent::GuildAcked { guild_id }).await;
                     let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
@@ -2435,6 +2435,7 @@ mod tests {
         commands: mpsc::Sender<Command>,
         signals: mpsc::Sender<GatewaySignal>,
         events: mpsc::Receiver<ClientEvent>,
+        cache: CacheView,
         _outbound: mpsc::UnboundedReceiver<Value>,
         _shutdown: watch::Sender<bool>,
     }
@@ -2446,9 +2447,10 @@ mod tests {
         let (shutdown, shutdown_rx) = watch::channel(false);
         let (outbound, out_rx) = mpsc::unbounded_channel();
         let rest = Arc::new(Rest::with_base("not a token".to_owned(), base).expect("a client"));
+        let cache = CacheView::new(Cache::new());
         tokio::spawn(run_loop(
             rest,
-            CacheView::new(Cache::new()),
+            cache.clone(),
             None,
             command_rx,
             signal_rx,
@@ -2458,7 +2460,7 @@ mod tests {
             Value::Null,
             crate::config::VoiceConfig::default(),
         ));
-        Bench { commands, signals, events, _outbound: out_rx, _shutdown: shutdown }
+        Bench { commands, signals, events, cache, _outbound: out_rx, _shutdown: shutdown }
     }
 
     /// answer every request with what is under its first line, and give back what was sent
@@ -2525,6 +2527,34 @@ mod tests {
             }
             other => panic!("nothing was said about it: {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn marking_a_server_read_says_so_channel_by_channel_and_here_as_well() {
+        let (base, mut asked) = answering(&[]).await;
+        let mut bench = bench(&base);
+        let body = json!({ "user": { "id": "1", "username": "me" }, "guilds": [{ "id": "10", "name": "home", "channels": [
+            { "id": "11", "type": 0, "last_message_id": "50" },
+            { "id": "12", "type": 0, "last_message_id": "60" },
+            { "id": "13", "type": 4 },
+        ] }], "read_state": { "entries": [{ "id": "12", "last_message_id": "60", "mention_count": 0 }] } });
+        bench.signals.send(GatewaySignal::Dispatch { name: "READY".to_owned(), body, sequence: 1 }).await.unwrap();
+        match bench.events.recv().await {
+            Some(ClientEvent::Ready { guilds, .. }) => assert_eq!(guilds[0].unread_channels, 1),
+            other => panic!("no ready: {other:?}"),
+        }
+        bench.commands.send(Command::AckGuild { nonce: "a".into(), guild_id: GuildId(10) }).await.unwrap();
+        while !matches!(bench.events.recv().await, Some(ClientEvent::GuildAcked { .. })) {}
+        let sent = loop {
+            let sent = asked.recv().await.unwrap();
+            if sent.starts_with("POST /read-states/ack-bulk") {
+                break sent;
+            }
+        };
+        let sent: Value = serde_json::from_str(sent.split_once("\r\n\r\n").unwrap().1).unwrap();
+        let read = json!([{ "channel_id": "11", "message_id": "50", "read_state_type": 0 }]);
+        assert_eq!(sent["read_states"], read, "only what was behind, and only what holds messages");
+        assert!(bench.cache.read(|cache| cache.to_read(GuildId(10)).is_empty() && !cache.is_unread(ChannelId(11))));
     }
 
     #[tokio::test]

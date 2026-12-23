@@ -42,7 +42,7 @@ pub enum Route {
     /// write the account's settings back
     UserSettingsWrite,
     /// mark a whole guild read
-    GuildAck,
+    ManyAck,
     /// one guild
     Guild,
     /// a guild's channels
@@ -129,7 +129,7 @@ impl Route {
             Self::Chore => "chore",
             Self::UserSettings => "GET /users/@me/settings",
             Self::UserSettingsWrite => "PATCH /users/@me/settings",
-            Self::GuildAck => "POST /guilds/{guild}/ack",
+            Self::ManyAck => "POST /read-states/ack-bulk",
             Self::Guild => "GET /guilds/{guild}",
             Self::GuildChannels => "GET /guilds/{guild}/channels",
             Self::GuildMembers => "GET /guilds/{guild}/members",
@@ -841,15 +841,24 @@ impl Rest {
         Ok(bytes.to_vec())
     }
 
-    /// mark every channel in a guild read
-    ///
-    /// discord answers with the read states it changed, and the ones it did not
-    /// mention are the ones that were already read, so the body is worth reading
-    /// rather than throwing away
-    pub async fn ack_guild(&self, guild: GuildId) -> Result<serde_json::Value, Error> {
-        let path = format!("/guilds/{guild}/ack");
-        self.request(Method::Post, Route::GuildAck, &path, Some(guild.0), Some(serde_json::json!({})), None)
-            .await
+    /// mark many channels read at once, each up to a message. discord takes a hundred of them
+    /// in one request
+    pub async fn ack_many(&self, read: &[(ChannelId, MessageId)]) -> Result<(), Error> {
+        for some in read.chunks(100) {
+            let states: Vec<Value> = some
+                .iter()
+                .map(|(channel, message)| serde_json::json!({
+                    "channel_id": channel.to_string(),
+                    "message_id": message.to_string(),
+                    "read_state_type": 0,
+                }))
+                .collect();
+            let body = serde_json::json!({ "read_states": states });
+            let _: Value = self
+                .request(Method::Post, Route::ManyAck, "/read-states/ack-bulk", None, Some(body), None)
+                .await?;
+        }
+        Ok(())
     }
 
     /// start a thread on a message

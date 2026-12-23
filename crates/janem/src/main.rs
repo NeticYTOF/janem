@@ -1394,7 +1394,7 @@ fn run_tui(
                     Err(err) => Some(format!("could not change that thread: {}", err.message())),
                 }
             }
-            Action::FetchMembers { guild, after } => {
+            Action::FetchMembers { guild, after, query } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {
                     return Some("not connected yet".to_owned());
@@ -1404,7 +1404,7 @@ fn run_tui(
                 };
                 let command = Command::FetchMembers {
                     guild_id: janem_discord::GuildId(guild_id),
-                    query: None,
+                    query,
                     after: after.and_then(|id| id.parse::<u64>().ok()).map(janem_discord::ids::UserId),
                     limit: 100,
                 };

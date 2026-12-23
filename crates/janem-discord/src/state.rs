@@ -1881,6 +1881,14 @@ impl Cache {
                 }
             }
         }
+        // who of them is around comes beside them
+        for value in body.get("presences").and_then(Value::as_array).into_iter().flatten() {
+            if let Some(user) = value.get("user").and_then(crate::model::user_in) {
+                let status = status_word(value.get("status").and_then(Value::as_str).unwrap_or("offline"));
+                self.presences.insert((guild, user), status);
+                self.around.insert(user, status);
+            }
+        }
         Ok(())
     }
 

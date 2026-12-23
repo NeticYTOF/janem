@@ -407,6 +407,8 @@ pub struct MemberRow {
     pub joined: Option<String>,
     /// display name
     pub name: String,
+    /// the name of the account, which somebody may know them by instead
+    pub username: String,
     /// online, idle, dnd or offline
     pub status: String,
     /// role colour, when the member has one
@@ -417,6 +419,21 @@ pub struct MemberRow {
     pub role_position: i32,
     /// a bot
     pub bot: bool,
+}
+
+/// a name being typed after an @, and how far looking for it on discord has got
+#[derive(Debug, Clone)]
+pub struct NameSearch {
+    /// the server it is typed in
+    pub guild: String,
+    /// what of it is there, in small letters
+    pub needle: String,
+    /// when it came to be that
+    pub since: std::time::Instant,
+    /// it was settled whether to ask discord
+    pub done: bool,
+    /// the suggestions were closed, and stay closed
+    pub shut: bool,
 }
 
 /// everything the interface draws, in one plain struct
@@ -1916,6 +1933,10 @@ pub struct App {
     /// the servers whose threads have been asked for, so a channel row can say when a
     /// thread under it is unread without asking again every frame
     pub threads_asked: std::collections::HashSet<String>,
+    /// the server and the names discord was already asked for in it
+    pub names_asked: std::collections::HashSet<(String, String)>,
+    /// the name being typed after an @, when it is one
+    pub name_search: Option<NameSearch>,
     /// what the composer is suggesting, when it is suggesting anything
     pub autocomplete: Option<Autocomplete>,
     /// who and where was picked by name, as the words in the box and what discord calls it
@@ -2229,6 +2250,8 @@ impl App {
     editing_guild_pronouns: false,
             dm_requested: false,
         threads_asked: std::collections::HashSet::new(),
+        names_asked: std::collections::HashSet::new(),
+        name_search: None,
             autocomplete: None,
             named: Vec::new(),
             acked: std::collections::HashSet::new(),
@@ -4866,12 +4889,12 @@ pub fn mock_snapshot() -> Snapshot {
     ];
 
     let mut members = vec![
-        MemberRow { id: "1".into(), roles: vec!["maintainer".into()], joined: Some("2025-11-03".into()), name: "agneya".into(), status: "online".into(), role_color: Some((0x6f, 0xa8, 0xd9)), role_position: 2, bot: false },
-        MemberRow { id: "2".into(), roles: vec!["owner".into()], joined: Some("2024-02-11".into()), name: "aarav".into(), status: "online".into(), role_color: Some((0xe3, 0xa4, 0x4b)), role_position: 5, bot: false },
-        MemberRow { id: "3".into(), roles: vec!["bot".into()], joined: None, name: "orry".into(), status: "online".into(), role_color: None, role_position: 1, bot: true },
-        MemberRow { id: "4".into(), roles: vec![], joined: None, name: "someone".into(), status: "idle".into(), role_color: None, role_position: 0, bot: false },
-        MemberRow { id: "5".into(), roles: vec![], joined: None, name: "sleepy".into(), status: "dnd".into(), role_color: None, role_position: 0, bot: false },
-        MemberRow { id: "6".into(), roles: vec![], joined: None, name: "gone".into(), status: "offline".into(), role_color: None, role_position: 0, bot: false },
+        MemberRow { id: "1".into(), roles: vec!["maintainer".into()], joined: Some("2025-11-03".into()), name: "agneya".into(), username: "agneya".into(), status: "online".into(), role_color: Some((0x6f, 0xa8, 0xd9)), role_position: 2, bot: false },
+        MemberRow { id: "2".into(), roles: vec!["owner".into()], joined: Some("2024-02-11".into()), name: "aarav".into(), username: "aarav".into(), status: "online".into(), role_color: Some((0xe3, 0xa4, 0x4b)), role_position: 5, bot: false },
+        MemberRow { id: "3".into(), roles: vec!["bot".into()], joined: None, name: "orry".into(), username: "orry".into(), status: "online".into(), role_color: None, role_position: 1, bot: true },
+        MemberRow { id: "4".into(), roles: vec![], joined: None, name: "someone".into(), username: "someone".into(), status: "idle".into(), role_color: None, role_position: 0, bot: false },
+        MemberRow { id: "5".into(), roles: vec![], joined: None, name: "sleepy".into(), username: "sleepy".into(), status: "dnd".into(), role_color: None, role_position: 0, bot: false },
+        MemberRow { id: "6".into(), roles: vec![], joined: None, name: "gone".into(), username: "gone".into(), status: "offline".into(), role_color: None, role_position: 0, bot: false },
     ];
     // the mock is ordered the way the adapter orders a real server, so the frame shows
     // the headings in the order a person would see them

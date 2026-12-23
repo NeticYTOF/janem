@@ -224,6 +224,7 @@ pub fn snapshot(
                                 .clone()
                                 .or_else(|| member.user.as_ref().map(|u| u.display_name().to_owned()))
                                 .unwrap_or_else(|| "someone".to_owned()),
+                            username: member.user.as_ref().map(|u| u.username.clone()).unwrap_or_default(),
                             status: cache.presence(guild_id, user_id).to_owned(),
                             role_color,
                             bot: member.user.as_ref().and_then(|u| u.bot).unwrap_or(false),

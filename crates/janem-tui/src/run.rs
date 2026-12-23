@@ -635,7 +635,11 @@ impl Live {
         let waited = self.rebuilt.is_none_or(|at| at.elapsed() >= Self::TYPING);
         self.stale |= waited && !app.snapshot.typing.is_empty();
         if self.dirty || (self.stale && due) {
+            let arrived = self.arrived;
             self.refresh(app);
+            if arrived {
+                suggest_found(app);
+            }
             self.dirty = false;
             self.rebuilt = Some(std::time::Instant::now());
         }
@@ -1028,12 +1032,14 @@ pub enum Action {
         /// whether it should be archived, when that is what is being changed
         archived: Option<bool>,
     },
-    /// ask for the next page of members
+    /// ask for the next page of members, or for the ones with a name
     FetchMembers {
         /// which server
         guild: String,
         /// the last member of the page before this one
         after: Option<String>,
+        /// what the name starts with, when it is somebody in particular
+        query: Option<String>,
     },
     /// start or stop sharing the screen into the call
     ShareScreen {
@@ -1652,6 +1658,9 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
         return match key.code {
             _ if wanted == Some(crate::keymap::Binding::Dismiss) => {
                 // esc closes the suggestions first, and only then leaves the composer
+                if let Some(search) = &mut app.name_search {
+                    search.shut = true;
+                }
                 if app.autocomplete.take().is_some() {
                     return Action::None;
                 }
@@ -2621,7 +2630,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
             let guild = app.snapshot.guilds.get(app.guild_index).map(|row| row.id.clone());
             let after = app.snapshot.members.last().map(|member| member.id.clone());
             match guild {
-                Some(guild) if guild != "dm" => Action::FetchMembers { guild, after },
+                Some(guild) if guild != "dm" => Action::FetchMembers { guild, after, query: None },
                 _ => {
                     app.notice = Some("a dm has no member list".to_owned());
                     Action::None
@@ -3702,10 +3711,16 @@ fn suggest_names(app: &mut App, start: usize) {
     match trigger {
         '@' => {
             for member in &app.snapshot.members {
-                if member.name.to_lowercase().starts_with(&needle) {
-                    items.push((member.name.clone(), format!("@{} ", member.name)));
-                    codes.push(format!("<@{}>", member.id));
-                }
+                // somebody can be known by the name of their account, and is shown with it then
+                let label = if member.name.to_lowercase().starts_with(&needle) {
+                    member.name.clone()
+                } else if member.username.to_lowercase().starts_with(&needle) {
+                    format!("{}  {}", member.name, member.username)
+                } else {
+                    continue;
+                };
+                items.push((label, format!("@{} ", member.name)));
+                codes.push(format!("<@{}>", member.id));
                 if items.len() >= 8 {
                     break;
                 }
@@ -3776,6 +3791,68 @@ fn suggest_names(app: &mut App, start: usize) {
         codes,
         selected: 0,
     });
+}
+
+/// how long a name is left alone before discord is asked who has it
+const SETTLED: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// the server and the name after the @ at the cursor, when not everybody in it is known here
+fn name_typed(app: &App) -> Option<(String, String)> {
+    let all = app.snapshot.members.len() >= app.snapshot.member_count as usize;
+    if !app.editing || all || app.snapshot.connection != crate::app::Connection::Ready {
+        return None;
+    }
+    let guild = app.selected_guild().filter(|row| row.id != "dm")?;
+    let word = app.composer[..app.composer_cursor_byte()].rsplit(char::is_whitespace).next()?;
+    let needle = word.strip_prefix('@').filter(|needle| !needle.is_empty())?;
+    Some((guild.id.clone(), needle.to_lowercase()))
+}
+
+/// ask discord for the people with the name being typed
+///
+/// a big server only says who is at the top of its list, so most of the people in one are
+/// not known until they are looked for. each name is looked for once, when the typing rests
+fn wanted_people(app: &mut App) -> Action {
+    let Some((guild, needle)) = name_typed(app) else {
+        app.name_search = None;
+        return Action::None;
+    };
+    let same = |search: &&mut crate::app::NameSearch| search.guild == guild && search.needle == needle;
+    let Some(search) = app.name_search.as_mut().filter(same) else {
+        let since = std::time::Instant::now();
+        app.name_search = Some(crate::app::NameSearch { guild, needle, since, done: false, shut: false });
+        return Action::None;
+    };
+    if search.done || search.shut || search.since.elapsed() < SETTLED {
+        return Action::None;
+    }
+    search.done = true;
+    // a list that is already full has no room for more of them
+    let full = app.autocomplete.as_ref().is_some_and(|list| {
+        list.trigger == '@' && list.codes.iter().filter(|code| code.starts_with("<@") && !code.starts_with("<@&")).count() >= 8
+    });
+    if full || !app.names_asked.insert((guild.clone(), needle.clone())) {
+        return Action::None;
+    }
+    Action::FetchMembers { guild, after: None, query: Some(needle) }
+}
+
+/// people came in while a name was being typed, and one of them may be who was meant
+fn suggest_found(app: &mut App) {
+    let typed = name_typed(app);
+    let waiting = app.name_search.as_ref().is_some_and(|search| {
+        search.done && !search.shut && typed.is_some_and(|(guild, needle)| guild == search.guild && needle == search.needle)
+    });
+    if !waiting {
+        return;
+    }
+    // the cursor stays on whoever it was on
+    let on = app.autocomplete.as_ref().and_then(|list| list.codes.get(list.selected).cloned());
+    suggest(app);
+    if let Some(list) = &mut app.autocomplete {
+        let at = on.and_then(|on| list.codes.iter().position(|code| *code == on && !code.is_empty()));
+        list.selected = at.unwrap_or(0);
+    }
 }
 
 /// the cursor went to another word while something was being suggested for the one it was in
@@ -6072,6 +6149,13 @@ pub fn run(
                 }
             }
         }
+        // somebody whose name is being typed may not be known here yet
+        let wanted = wanted_people(app);
+        if wanted != Action::None
+            && let Some(notice) = on_action(app, wanted)
+        {
+            app.notice = Some(notice);
+        }
         // the window's own title says where this window is. it is written only when it
         // changes, because a title written every frame is a title that flickers
         let title = window_title(app);
@@ -6119,6 +6203,8 @@ pub fn run(
         // scenery moves all the time, while somebody is looking
         let rest = app.motion.wait();
         let rest = if rested { rest } else { rest.min(RESTED) };
+        let asking = app.name_search.as_ref().is_some_and(|search| !search.done && !search.shut);
+        let rest = if asking { rest.min(SETTLED / 3) } else { rest };
         let rest = if app.sharp.borrow().waiting() { rest.min(std::time::Duration::from_millis(30)) } else { rest };
         let scenery = app.scenery && app.focused && app.motion.on();
         let moving = rest < Pace::SLOW || scenery || dissolve.moving();
@@ -12739,13 +12825,75 @@ mod tests {
     }
 
     #[test]
+    fn somebody_who_is_not_loaded_is_looked_for_by_name() {
+        use serde_json::json;
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (sender, events) = tokio::sync::mpsc::channel(8);
+        let mut live = Live::new(cache.clone(), events);
+        let mut app = main_app();
+        let tell = |name: &str, body: serde_json::Value| {
+            cache.writer().write().expect("the cache").apply(name, &body).expect(name);
+        };
+        tell(
+            "GUILD_CREATE",
+            json!({ "id": "5", "name": "big", "member_count": 9000, "channels": [
+                { "id": "50", "guild_id": "5", "type": 0, "name": "one", "position": 0 }] }),
+        );
+        sender.try_send(janem_discord::ClientEvent::Connection(janem_discord::ConnectionState::Ready)).expect("room");
+        app.guild_index = 1;
+        app.channel_index = 0;
+        for _ in 0..3 {
+            live.pump(&mut app);
+        }
+        app.focus = Pane::Messages;
+        app.editing = true;
+        for ch in "hey @Zo".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert!(app.autocomplete.is_none(), "nobody is known yet");
+        // not at every letter, but once the typing rests, and once for each name
+        assert_eq!(wanted_people(&mut app), Action::None);
+        let rested = |app: &mut App| app.name_search.as_mut().expect("a name").since -= SETTLED;
+        rested(&mut app);
+        let ask = Action::FetchMembers { guild: "5".into(), after: None, query: Some("zo".into()) };
+        assert_eq!(wanted_people(&mut app), ask);
+        assert_eq!(wanted_people(&mut app), Action::None);
+
+        let found = |id: &str, username: &str, nick: &str| {
+            tell(
+                "GUILD_MEMBERS_CHUNK",
+                json!({ "guild_id": "5", "members": [{ "nick": nick, "user": { "id": id, "username": username } }],
+                    "presences": [{ "user": { "id": id }, "status": "idle" }] }),
+            );
+            janem_discord::ClientEvent::MembersFetched { guild_id: janem_discord::GuildId(5), count: 1 }
+        };
+        sender.try_send(found("77", "zoe_1", "Captain")).expect("room");
+        live.pump(&mut app);
+        let list = app.autocomplete.as_ref().expect("the one who was found is offered");
+        assert_eq!(list.items[0].0, "Captain  zoe_1");
+        assert_eq!(app.snapshot.members[0].status, "idle");
+
+        // closed is closed, whoever else turns up
+        handle_key(&mut app, key(KeyCode::Esc));
+        sender.try_send(found("78", "zora", "zora")).expect("room");
+        live.pump(&mut app);
+        assert!(app.autocomplete.is_none(), "it opened again after being closed");
+
+        // the next letter is another name, and the one picked goes out as who they are
+        handle_key(&mut app, key(KeyCode::Char('e')));
+        handle_key(&mut app, key(KeyCode::Tab));
+        assert_eq!(app.composer, "hey @Captain ");
+        assert_eq!(app.as_sent(&app.composer), "hey <@77> ");
+    }
+
+    #[test]
     fn n_in_the_member_list_asks_for_the_next_page() {
         let mut app = main_app();
         app.focus = Pane::Members;
         // the mock rail starts with the dms row, which has no members
         app.guild_index = 1;
         match handle_key(&mut app, key(KeyCode::Char('n'))) {
-            Action::FetchMembers { guild, after } => {
+            Action::FetchMembers { guild, after, .. } => {
                 assert_eq!(guild, app.snapshot.guilds[1].id);
                 assert_eq!(after, app.snapshot.members.last().map(|member| member.id.clone()));
             }

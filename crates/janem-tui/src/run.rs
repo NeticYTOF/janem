@@ -1707,10 +1707,10 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 // discord refuses a message over its limit, so the box stops short of
                 // the refusal and says how far over it is, keeping the words in the box
                 let counted = text.chars().count();
-                if counted > crate::app::MESSAGE_LIMIT {
+                let most = app.snapshot.limits.message;
+                if counted > most {
                     app.notice = Some(format!(
-                        "that is {counted} characters and discord takes {}: trim it or send it as two",
-                        crate::app::MESSAGE_LIMIT
+                        "that is {counted} characters and discord takes {most}: trim it or send it as two"
                     ));
                     // the words go back in the box and the box stays open: a refusal
                     // that eats what was typed is worse than the refusal

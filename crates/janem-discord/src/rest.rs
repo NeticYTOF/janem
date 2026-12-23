@@ -737,6 +737,7 @@ impl Rest {
         content: &str,
         reply_to: Option<MessageId>,
         nonce: &str,
+        most: u64,
     ) -> Result<crate::model::Message, Error> {
         if paths.is_empty() {
             return Err(Error::Internal("there is no file to send".to_owned()));
@@ -751,15 +752,14 @@ impl Rest {
             });
         }
 
-        // the limit is on the whole message, so it is counted across the files rather
-        // than per file, and it is counted from the files' own sizes: a file too big to
-        // send is refused before it is pulled into memory, which is the difference
-        // between a refusal and a machine that swaps
+        // the limit is on each file rather than all of them together, and it is counted from
+        // the files' own sizes: one too big to send is refused before it is pulled into
+        // memory, which is the difference between a refusal and a machine that swaps
         let sizes: Vec<u64> = paths
             .iter()
             .map(|path| std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0))
             .collect();
-        if let Some(said) = over_limit(&sizes) {
+        if let Some(said) = over_limit(&sizes, most) {
             return Err(Error::Internal(said));
         }
         let mut form = reqwest::multipart::Form::new().text("payload_json", payload.to_string());
@@ -1366,20 +1366,11 @@ impl Rest {
 /// what to say about files that weigh too much, when they do
 ///
 /// the sizes are the files' own, so this answers before anything is read
-fn over_limit(sizes: &[u64]) -> Option<String> {
-    let total: u64 = sizes.iter().sum();
-    if total <= crate::MAX_UPLOAD_BYTES {
-        return None;
-    }
-    let said = if sizes.len() == 1 {
-        format!("that file is {}", crate::size_words(total))
-    } else {
-        format!("those files are {} together", crate::size_words(total))
-    };
-    Some(format!(
-        "{said}, and discord takes at most {}",
-        crate::size_words(crate::MAX_UPLOAD_BYTES)
-    ))
+fn over_limit(sizes: &[u64], most: u64) -> Option<String> {
+    let over = sizes.iter().copied().find(|size| *size > most)?;
+    let which = if sizes.len() == 1 { "that file" } else { "one of those files" };
+    let (over, most) = (crate::size_words(over), crate::size_words(most));
+    Some(format!("{which} is {over}, and discord takes at most {most}"))
 }
 
 /// percent-encode an emoji for a path segment
@@ -1740,16 +1731,17 @@ mod tests {
     fn a_file_that_weighs_too_much_is_named_with_its_size() {
         let limit = crate::MAX_UPLOAD_BYTES;
         // one file over the limit, said in the words a person reads
-        let said = super::over_limit(&[limit + 1]).expect("over the limit");
-        assert!(said.contains("that file is 25.0 mb"), "{said}");
-        assert!(said.contains("discord takes at most 25.0 mb"), "{said}");
-        // several files are counted together, since the limit is on the message
-        assert!(super::over_limit(&[limit / 2, limit / 2]).is_none());
-        let said = super::over_limit(&[limit / 2, limit]).expect("over the limit");
-        assert!(said.contains("those files are"), "{said}");
+        let said = super::over_limit(&[limit + 1], limit).expect("over the limit");
+        assert!(said.contains("that file is 10.0 mb"), "{said}");
+        assert!(said.contains("discord takes at most 10.0 mb"), "{said}");
+        assert!(super::over_limit(&[limit + 1], limit * 5).is_none(), "a boosted server takes it");
+        // several files are weighed one by one, since the limit is on each
+        assert!(super::over_limit(&[limit, limit], limit).is_none());
+        let said = super::over_limit(&[limit / 2, limit * 2], limit).expect("over the limit");
+        assert!(said.contains("one of those files is 20.0 mb"), "{said}");
         // and a size under a megabyte is not "0 mb"
         assert_eq!(crate::size_words(2048), "2 kb");
-        assert_eq!(crate::size_words(limit), "25.0 mb");
+        assert_eq!(crate::size_words(limit), "10.0 mb");
     }
 
     #[test]

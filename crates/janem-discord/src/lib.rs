@@ -59,11 +59,54 @@ pub use ids::{
 /// crate version, reported by `janem --version`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// the most one message's files may weigh, in bytes
-///
-/// discord takes more on a boosted server, and the server says how much when it
-/// refuses, so this is the floor every server takes rather than a guess at the ceiling
-pub const MAX_UPLOAD_BYTES: u64 = 25 * 1024 * 1024;
+/// the most one file may weigh, in bytes, from anybody and anywhere
+pub const MAX_UPLOAD_BYTES: u64 = 10 * MIB;
+
+const MIB: u64 = 1024 * 1024;
+
+/// how long a message from anybody can be, in characters
+pub const MESSAGE_LIMIT: usize = 2000;
+
+/// how much discord takes in one message, which depends on what the account has paid for and
+/// how much the server has been boosted
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// how many characters a message can have
+    pub message: usize,
+    /// how many bytes each file on it can be
+    pub file: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self { message: MESSAGE_LIMIT, file: MAX_UPLOAD_BYTES }
+    }
+}
+
+impl Limits {
+    /// what the account brings along, by the kind of nitro it has
+    pub(crate) fn of_account(premium_type: u64) -> Self {
+        match premium_type {
+            2 => Self { message: 4000, file: 500 * MIB },
+            1 | 3 => Self { file: 50 * MIB, ..Self::default() },
+            _ => Self::default(),
+        }
+    }
+
+    /// how big a file a server takes from everybody in it
+    pub(crate) fn of_server(premium_tier: u64, features: &[String]) -> u64 {
+        let boosted = match premium_tier {
+            2 => 50 * MIB,
+            3 => 100 * MIB,
+            _ => MAX_UPLOAD_BYTES,
+        };
+        let given = features.iter().filter_map(|feature| {
+            let size = feature.strip_prefix("MAX_FILE_SIZE_")?.strip_suffix("_MB")?;
+            Some(size.parse::<u64>().ok()?.saturating_mul(MIB))
+        });
+        given.fold(boosted, u64::max)
+    }
+}
 
 /// a size in the words a person reads
 ///

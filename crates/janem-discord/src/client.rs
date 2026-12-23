@@ -2030,7 +2030,8 @@ async fn handle_command(
         Command::SendAttachment { nonce, channel_id, paths, content, reply_to } => {
             let paths: Vec<std::path::PathBuf> =
                 paths.into_iter().map(std::path::PathBuf::from).collect();
-            match rest.upload_message(channel_id, &paths, &content, reply_to, &nonce).await {
+            let most = cache.read(|cache| cache.limits(channel_id)).file;
+            match rest.upload_message(channel_id, &paths, &content, reply_to, &nonce, most).await {
                 Ok(message) => {
                     let _ = events
                         .send(ClientEvent::CommandOk { nonce, message: Some(Box::new(message)) })

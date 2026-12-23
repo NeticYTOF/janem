@@ -148,6 +148,13 @@ pub struct Cache {
     /// where the messages held of a channel stop being one conversation: something was said
     /// right after each of these that has not been read from discord
     gaps: HashMap<ChannelId, HashSet<MessageId>>,
+    /// the servers where @everyone is asked not to count, and where a role is not
+    hushed_everyone: HashSet<GuildId>,
+    hushed_roles: HashSet<GuildId>,
+    /// what kind of nitro this account has, as discord numbers them
+    premium: u64,
+    /// how big a file each server takes from anybody
+    takes: HashMap<GuildId, u64>,
     max_messages: usize,
     /// the channels that were opened last, the one being read at the end
     opened: VecDeque<ChannelId>,
@@ -233,6 +240,14 @@ impl Cache {
             list.drain(..list.len() - room);
             list.shrink_to_fit();
         }
+    }
+
+    /// how much discord takes in one message there
+    pub fn limits(&self, channel: ChannelId) -> crate::Limits {
+        let mine = crate::Limits::of_account(self.premium);
+        let guild = self.channel(channel).and_then(|channel| channel.guild_id);
+        let theirs = guild.and_then(|guild| self.takes.get(&guild)).copied().unwrap_or(0);
+        crate::Limits { file: mine.file.max(theirs), ..mine }
     }
 
     /// the account we are signed in as
@@ -623,11 +638,14 @@ impl Cache {
             .map_err(|e| Error::Protocol(format!("ready.user: {e}")))?;
         self.remember_user(&user);
         self.me = Some(user);
+        self.premium = body.pointer("/user/premium_type").and_then(Value::as_u64).unwrap_or(0);
         self.session = body.get("session_id").and_then(Value::as_str).unwrap_or_default().to_owned();
 
         // this can be the second time: a session that could not be picked up where it was. what
         // happened in between was sent to nobody, so what is held may be out of date
         self.muted.clear();
+        self.hushed_everyone.clear();
+        self.hushed_roles.clear();
         self.relationships.clear();
         for raw in body.get("relationships").and_then(Value::as_array).into_iter().flatten() {
             if let Ok(known) = Relationship::deserialize(raw) {
@@ -895,6 +913,17 @@ impl Cache {
     /// what of one server this account has muted
     fn apply_quiet(&mut self, body: &Value) {
         let id = |value: &Value, key: &str| value.get(key).and_then(Value::as_str).and_then(|id| id.parse::<u64>().ok());
+        if let Some(guild) = id(body, "guild_id").map(GuildId) {
+            let settings =
+                [("suppress_everyone", &mut self.hushed_everyone), ("suppress_roles", &mut self.hushed_roles)];
+            for (key, hushed) in settings {
+                match body.get(key).and_then(Value::as_bool) {
+                    Some(true) => drop(hushed.insert(guild)),
+                    Some(false) => drop(hushed.remove(&guild)),
+                    None => {}
+                }
+            }
+        }
         let one = std::iter::once((id(body, "guild_id"), body));
         let rest = body.get("channel_overrides").and_then(Value::as_array).into_iter().flatten();
         for (id, raw) in one.chain(rest.map(|raw| (id(raw, "channel_id"), raw))) {
@@ -954,6 +983,9 @@ impl Cache {
         });
         let guild = Guild::deserialize(boxed.as_ref().unwrap_or(body))
             .map_err(|e| Error::Protocol(format!("guild: {e}")))?;
+        if let Some(tier) = boxed.as_ref().unwrap_or(body).get("premium_tier").and_then(Value::as_u64) {
+            self.takes.insert(guild.id, crate::Limits::of_server(tier, &guild.features));
+        }
         self.ingest_guild(guild);
         Ok(())
     }
@@ -1006,10 +1038,16 @@ impl Cache {
         if message.author.id == me || self.is_blocked(message.author.id) {
             return false;
         }
-        if message.mention_everyone == Some(true) || message.mentions_user(me) {
+        if message.mentions_user(me) {
             return true;
         }
-        match self.channels.get(&message.channel_id).map(|channel| channel.guild_id) {
+        let place = self.channels.get(&message.channel_id).map(|channel| channel.guild_id);
+        let hushed = |set: &HashSet<GuildId>| place.flatten().is_some_and(|guild| set.contains(&guild));
+        if message.mention_everyone == Some(true) && !hushed(&self.hushed_everyone) {
+            return true;
+        }
+        match place {
+            Some(Some(_)) if hushed(&self.hushed_roles) => false,
             Some(Some(guild)) => self
                 .own(guild)
                 .is_some_and(|own| own.roles.iter().any(|role| message.mention_roles.contains(role))),
@@ -1283,6 +1321,9 @@ impl Cache {
         self.remember_user(&user);
         if mine {
             self.me = Some(user);
+            if let Some(premium) = body.get("premium_type").and_then(Value::as_u64) {
+                self.premium = premium;
+            }
         }
         Ok(())
     }
@@ -1314,6 +1355,7 @@ impl Cache {
         self.members.remove(&id);
         self.joined.remove(&id);
         self.crowds.remove(&id);
+        self.takes.remove(&id);
         self.presences.retain(|(guild, _), _| *guild != id);
         self.voice.retain(|(guild, _), _| *guild != id);
     }
@@ -2402,6 +2444,54 @@ mod tests {
         assert_eq!(holds(&cache), (vec![1, 2, 3, 5, 17, 18, 19, 20, 21, 22, 23, 49, 50, 51], vec![]));
         cache.keep_page(here, &[], Page::Before(MessageId(17)));
         assert_eq!(holds(&cache).0[0], 17, "and before that there is nothing any more");
+    }
+
+    #[test]
+    fn how_much_a_message_takes_is_up_to_the_account_and_the_server() {
+        let mib = |many: u64| many * 1024 * 1024;
+        let mut cache = Cache::new();
+        let mut start = |premium: Value| {
+            let user = json!({ "id": "1", "username": "me", "premium_type": premium });
+            let of = |id: &str, channel: &str, tier: u64, features: Value| json!({ "id": id,
+                "properties": { "name": "x", "premium_tier": tier, "features": features },
+                "channels": [{ "id": channel, "type": 0 }] });
+            cache.apply("READY", &json!({ "user": user, "guilds": [of("10", "11", 1, json!([])),
+                of("20", "21", 2, json!([])), of("30", "31", 0, json!(["MAX_FILE_SIZE_250_MB", "NEWS"]))] })).unwrap();
+            [11, 21, 31, 99].map(|id| cache.limits(ChannelId(id))).map(|known| (known.message, known.file))
+        };
+        let most = |message: usize, files: [u64; 4]| files.map(|many| (message, mib(many)));
+        assert_eq!(start(Value::Null), most(2000, [10, 50, 250, 10]));
+        assert_eq!(start(json!(3)), most(2000, [50, 50, 250, 50]));
+        assert_eq!(start(json!(2)), most(4000, [500; 4]));
+        cache.apply("USER_UPDATE", &json!({ "id": "1", "username": "me", "premium_type": 0 })).unwrap();
+        assert_eq!(cache.limits(ChannelId(99)), crate::Limits::default());
+    }
+
+    #[test]
+    fn a_server_told_not_to_count_everyone_or_roles_does_not() {
+        let member = json!([{ "user": { "id": "1", "username": "me" }, "roles": ["77"] }]);
+        let mut place = server("10", json!([{ "id": "11", "type": 0 }]), json!([]));
+        place["members"] = member;
+        let mut cache = ready(json!([place]));
+        let mut id = 100;
+        let mut counts = |cache: &mut Cache, more: Value| {
+            id += 1;
+            let many = |cache: &Cache| cache.read_state(ChannelId(11)).map_or(0, |state| state.mention_count);
+            let was = many(cache);
+            let mut body = message_json(id, 11, "hey");
+            body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            cache.apply("MESSAGE_CREATE", &body).unwrap();
+            many(cache) > was
+        };
+        let (all, role) = (json!({ "mention_everyone": true }), json!({ "mention_roles": ["77"] }));
+        let me = json!({ "mention_everyone": true, "mentions": [{ "id": "1", "username": "me" }] });
+        assert!(counts(&mut cache, all.clone()) && counts(&mut cache, role.clone()));
+        let hush = |on: bool| json!({ "guild_id": "10", "suppress_everyone": on, "suppress_roles": on });
+        cache.apply("USER_GUILD_SETTINGS_UPDATE", &hush(true)).unwrap();
+        assert!(!counts(&mut cache, all.clone()) && !counts(&mut cache, role.clone()));
+        assert!(counts(&mut cache, me), "a name is still a name");
+        cache.apply("USER_GUILD_SETTINGS_UPDATE", &hush(false)).unwrap();
+        assert!(counts(&mut cache, all) && counts(&mut cache, role));
     }
 
     #[test]

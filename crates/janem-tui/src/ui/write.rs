@@ -9,7 +9,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 
 use super::{Column, cell_width, draft_rows, fit, fit_tail, person, wrap};
-use crate::app::{App, MESSAGE_LIMIT, Pane};
+use crate::app::{App, Pane};
 use crate::keymap::Binding;
 use crate::paint::{self, Row};
 use crate::theme::{Theme, Token};
@@ -46,8 +46,9 @@ fn banner(app: &App) -> Option<(String, Token)> {
     // a message past the limit is the one thing that stops the next enter, so it is said
     // before anything else the box is doing, including an edit that will not save
     let counted = app.composer.chars().count();
-    if counted > MESSAGE_LIMIT {
-        let over = counted - MESSAGE_LIMIT;
+    let most = app.snapshot.limits.message;
+    if counted > most {
+        let over = counted - most;
         return Some((format!("{over} over - enter will not send it"), Token::Danger));
     }
     if app.edit_target.is_some() {
@@ -155,17 +156,18 @@ fn banner(app: &App) -> Option<(String, Token)> {
 /// mean unless the row is too narrow for a sentence
 pub(super) fn count(buf: &mut Buffer, app: &App, area: Rect) {
     let counted = app.composer.chars().count();
-    if counted <= MESSAGE_LIMIT - 200 {
+    let most = app.snapshot.limits.message;
+    if counted <= most - 200 {
         return;
     }
-    let over = counted.saturating_sub(MESSAGE_LIMIT);
+    let over = counted.saturating_sub(most);
     let theme = &app.theme;
     let style = theme.bold(if over > 0 { Token::Danger } else { Token::Warn });
-    let plain = format!("{counted}/{MESSAGE_LIMIT}");
+    let plain = format!("{counted}/{most}");
     let said = if over > 0 {
         format!("{plain}, {over} over")
     } else {
-        format!("{plain}, {} left", MESSAGE_LIMIT - counted)
+        format!("{plain}, {} left", most - counted)
     };
     let said = if area.width as usize > cell_width(&said) + 28 { said } else { plain };
     let x = area.right().saturating_sub(cell_width(&said) as u16 + 2);

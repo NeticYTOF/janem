@@ -422,6 +422,9 @@ pub struct Snapshot {
     pub messages: Vec<MessageRow>,
     /// the messages something is missing right after, which is asked for on the way across
     pub gaps: Vec<String>,
+    /// how much discord takes in one message here. it refuses more, so the box counts towards
+    /// it and the send stops short of the refusal rather than finding out after
+    pub limits: janem_discord::Limits,
     /// the member list
     pub members: Vec<MemberRow>,
     /// how many people the server has altogether, which is more than the list until
@@ -971,9 +974,7 @@ pub fn rate_limited(app: &App, channel: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// how long a message can be. discord refuses more than this, so the box counts
-/// towards it and the send stops short of the refusal rather than finding out after
-pub const MESSAGE_LIMIT: usize = 2000;
+pub use janem_discord::MESSAGE_LIMIT;
 
 /// how many files one message carries. discord refuses the eleventh, so the picker
 /// stops at ten and says why rather than letting an upload find out
@@ -3412,12 +3413,13 @@ impl App {
         // end of this is a wait and then a refusal, and the file's own size answers
         // that question before either
         let size = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
-        if size > janem_discord::MAX_UPLOAD_BYTES {
+        let most = self.snapshot.limits.file;
+        if size > most {
             self.notice = Some(format!(
                 "{} is {} and discord takes at most {}: it is not picked",
                 name_of(&path),
                 janem_discord::size_words(size),
-                janem_discord::size_words(janem_discord::MAX_UPLOAD_BYTES)
+                janem_discord::size_words(most)
             ));
             return false;
         }
@@ -4727,6 +4729,7 @@ pub fn mock_snapshot() -> Snapshot {
         channels,
         messages,
         gaps: Vec::new(),
+        limits: Default::default(),
         search_results: vec![("m1".into(), "agneya: the homelab box is back up".into())],
         thread_parent: None,
         dms: vec![ChannelRow {
@@ -5214,6 +5217,9 @@ mod tests {
         let notice = app.notice.clone().unwrap_or_default();
         assert!(notice.contains("discord takes at most"), "{notice}");
         assert!(notice.contains("it is not picked"), "{notice}");
+        // a server that has been boosted takes it
+        app.snapshot.limits.file *= 5;
+        assert!(app.hold_file(path.to_string_lossy().to_string()));
         let _ = std::fs::remove_file(&path);
     }
 

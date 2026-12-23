@@ -4810,6 +4810,7 @@ pub(crate) const PALETTE: &[(&str, crate::keymap::Binding, &str)] = {
             Binding::RemoveLastAttachment,
             "compose",
         ),
+        ("copy this channel's id", Binding::CopyChannelId, "channel"),
         ("reply to a message", Binding::MessageReply, "message"),
         ("edit your message", Binding::MessageEdit, "message"),
         ("delete your message", Binding::MessageDelete, "message"),

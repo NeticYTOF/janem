@@ -153,6 +153,8 @@ pub enum Binding {
     ClearInput,
     /// take the last file off the message being written
     RemoveLastAttachment,
+    /// put the id of the channel being read on the clipboard
+    CopyChannelId,
     /// keep the emoji under the cursor at the top of the picker, or let it go
     PinEmoji,
     /// put the link to the file in the viewer on the clipboard
@@ -198,8 +200,9 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 74] = [
+    pub const ALL: [Binding; 75] = [
         Binding::RemoveLastAttachment,
+        Binding::CopyChannelId,
         Binding::MoveDown,
         Binding::MoveUp,
         Binding::PaneNext,
@@ -345,6 +348,7 @@ impl Binding {
             Binding::PasteClipboard => "paste_clipboard",
             Binding::ClearInput => "clear_input",
         Binding::RemoveLastAttachment => "remove_last_attachment",
+        Binding::CopyChannelId => "copy_channel_id",
             Binding::PinEmoji => "pin_emoji",
             Binding::ViewerCopyUrl => "viewer_copy_url",
             Binding::ViewerSave => "viewer_save",
@@ -388,6 +392,7 @@ impl Binding {
         Binding::NoiseFilter => "turn the room filter on or off in a call",
         Binding::AttachFile => "pick a file to send with the next message",
         Binding::RemoveLastAttachment => "take the last file off the message",
+        Binding::CopyChannelId => "put this channel's id on the clipboard",
         Binding::ForumFilter => "filter a forum's posts by one of its tags",
         Binding::PreviewBig => "make a watched screen share big, or small again",
             Binding::MembersMore => "load more members",
@@ -458,7 +463,8 @@ impl Binding {
             | Binding::MembersMore
             | Binding::JumpUnread
             | Binding::Newest
-            | Binding::Fold => "channel",
+            | Binding::Fold
+            | Binding::CopyChannelId => "channel",
             Binding::Send
             | Binding::Newline
             | Binding::Complete
@@ -874,6 +880,7 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         set(Binding::RemoveLastAttachment, &[]);
         let mut chords = BTreeMap::new();
         chords.insert(("ctrl+x".to_owned(), 'a'), Binding::RemoveLastAttachment);
+        chords.insert(("ctrl+x".to_owned(), 'c'), Binding::CopyChannelId);
         Self { bindings, leader, chords }
     }
 

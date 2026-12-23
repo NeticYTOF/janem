@@ -145,6 +145,11 @@ impl Live {
     fn pump(&mut self, app: &mut App) {
         while let Ok(event) = self.events.try_recv() {
             self.heard += 1;
+            if let janem_discord::ClientEvent::MessageCreated { message, .. } = &event
+                && app.heard.len() < 3
+            {
+                app.heard.extend(self.cache.read(|cache| crate::adapter::heard(cache, message)));
+            }
             match event {
                 janem_discord::ClientEvent::Connection(state) => {
                     self.connection = state;
@@ -779,6 +784,12 @@ impl Live {
             let forum = app.forum.as_ref().and_then(|(id, _)| id.parse().ok()).map(janem_discord::ChannelId);
             let known = channel.into_iter().chain(forum).find_map(|id| cache.channel(id));
             guild.and_then(|guild| cache.granted(guild, known))
+        });
+        (app.locked, app.needs_tag) = self.cache.read(|cache| {
+            let known = |id| cache.channel(id);
+            let locked = channel.and_then(known).is_some_and(janem_discord::Channel::is_locked);
+            let forum = app.forum.as_ref().and_then(|(id, _)| id.parse().ok()).map(janem_discord::ChannelId);
+            (locked, forum.and_then(known).is_some_and(janem_discord::Channel::needs_tag))
         });
         app.barred = guild.and_then(|guild| self.cache.read(|cache| cache.barred(guild, app.clock())));
         if let Some(at) = on.and_then(|id| app.snapshot.guilds.iter().position(|row| row.id == id)) {
@@ -1776,11 +1787,17 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 && app.autocomplete.is_none() => {
                 if app.forum_tag_list.is_empty() {
                     app.notice = Some("this forum has no tags".to_owned());
-                } else if app.post_tags.len() >= app.forum_tag_list.len() {
+                } else if app.post_tags.last() == app.forum_tag_list.last().map(|(id, _)| id) {
                     app.post_tags.clear();
                     app.notice = Some("no tags on this post".to_owned());
                 } else {
-                    let next = app.forum_tag_list[app.post_tags.len()].clone();
+                    let on = app.post_tags.last();
+                    let at = app.forum_tag_list.iter().position(|(id, _)| Some(id) == on).map_or(0, |at| at + 1);
+                    let next = app.forum_tag_list[at].clone();
+                    // a post takes five, so the first of them makes room for the next
+                    if app.post_tags.len() == TAGS {
+                        app.post_tags.remove(0);
+                    }
                     app.post_tags.push(next.0);
                     app.notice = Some(format!("tagged {}", next.1));
                 }
@@ -1845,15 +1862,21 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                         Some((title, body)) => (title.trim().to_owned(), body.trim().to_owned()),
                         None => (text.trim().to_owned(), String::new()),
                     };
-                    if title.is_empty() || body.is_empty() {
+                    let untagged = app.needs_tag && app.post_tags.is_empty() && !app.forum_tag_list.is_empty();
+                    if title.is_empty() || body.is_empty() || untagged || title.chars().count() > 100 {
                         // the words are not lost: the composer keeps them and the
                         // notice says what is missing
                         app.posting = Some(forum);
                         app.editing = true;
                         app.composer = text;
                         app.composer_at = None;
-                        app.notice =
-                            Some("a post needs a title line and the post under it".to_owned());
+                        app.notice = Some(if title.is_empty() || body.is_empty() {
+                            "a post needs a title line and the post under it".to_owned()
+                        } else if untagged {
+                            "a post here needs a tag, tab picks one".to_owned()
+                        } else {
+                            format!("the title is {} characters and discord takes 100", title.chars().count())
+                        });
                         return Action::None;
                     }
                     app.editing = false;
@@ -1879,6 +1902,14 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                     && app.edit_target.is_none()
                     && let Some((name, args)) = split_command(&app.as_sent(&text))
                 {
+                    if app.barred.is_some() || !app.may(janem_discord::permission::USE_COMMANDS) {
+                        let why = app.read_only().unwrap_or_else(|| "commands cannot be used here".to_owned());
+                        app.notice = Some(why);
+                        app.composer = text;
+                        app.composer_at = None;
+                        app.editing = true;
+                        return Action::None;
+                    }
                     app.command_line = text;
                     let id = app.command(&name).map(|command| command.id.clone()).unwrap_or_default();
                     return Action::RunCommand { name, id, args };
@@ -1889,6 +1920,14 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                     && let Some(why) = app.read_only()
                 {
                     app.notice = Some(why);
+                    app.composer = text;
+                    app.composer_at = None;
+                    app.editing = true;
+                    return Action::None;
+                }
+                let file = !app.pending_files.is_empty() || text.trim() == "/attach" || split_attach(&text).is_some();
+                if file && app.edit_target.is_none() && !app.may(janem_discord::permission::ATTACH) {
+                    app.notice = Some(NO_FILES.to_owned());
                     app.composer = text;
                     app.composer_at = None;
                     app.editing = true;
@@ -1924,7 +1963,8 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                     app.editing = true;
                     // or it can go as a file, which has no limit to speak of
                     let file = std::env::temp_dir().join("janem-message.txt");
-                    if app.edit_target.is_none() && std::fs::write(&file, &app.composer).is_ok() {
+                    let takes = app.edit_target.is_none() && app.may(janem_discord::permission::ATTACH);
+                    if takes && std::fs::write(&file, &app.composer).is_ok() {
                         let paths = vec![file.to_string_lossy().into_owned()];
                         app.editing = false;
                         ask_first(app, "send it as a file", Action::SendAttachment { paths, content: String::new() });
@@ -2849,6 +2889,10 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         Binding::AttachFile => {
             // the file picker, without typing /attach first: sending a file is a thing
             // people do all day and a command is a thing to remember
+            if !app.may(janem_discord::permission::ATTACH) {
+                app.notice = Some(NO_FILES.to_owned());
+                return Action::None;
+            }
             app.open_overlay(OverlayKind::Files);
             Action::None
         }
@@ -3968,6 +4012,10 @@ fn suggest_names(app: &mut App, start: usize) {
         selected: 0,
     });
 }
+
+const NO_FILES: &str = "files cannot be sent here";
+/// how many tags discord takes on one post
+const TAGS: usize = 5;
 
 /// how long a name is left alone before discord is asked who has it
 const SETTLED: std::time::Duration = std::time::Duration::from_millis(300);
@@ -10226,6 +10274,46 @@ mod tests {
     }
 
     #[test]
+    fn what_is_told_goes_by_what_was_asked_for() {
+        use serde_json::json;
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (tell, events) = tokio::sync::mpsc::channel(8);
+        let mut live = Live::new(cache.clone(), events);
+        let mut app = main_app();
+        app.focused = false;
+        let apply = |name: &str, body: serde_json::Value| cache.writer().write().unwrap().apply(name, &body).unwrap();
+        apply("READY", json!({ "user": { "id": "1", "username": "me" }, "guilds": [{ "id": "10", "name": "home", "member_count": 3,
+            "default_message_notifications": 1, "roles": [{ "id": "10", "name": "@everyone", "permissions": "1024" }],
+            "channels": [{ "id": "21", "type": 0, "name": "general" }] }] }));
+        live.pump(&mut app);
+        app.take_notes();
+        let said = |live: &mut Live, app: &mut App, id: &str, named: bool| {
+            let mentions = if named { json!([{ "id": "1", "username": "me" }]) } else { json!([]) };
+            let body = json!({ "id": id, "channel_id": "21", "content": "**hi**", "timestamp": "2024-01-01T00:00:00+00:00",
+                "author": { "id": "9", "username": "sam" }, "mentions": mentions });
+            apply("MESSAGE_CREATE", body.clone());
+            let message = Box::new(serde_json::from_value(body).unwrap());
+            tell.try_send(janem_discord::ClientEvent::MessageCreated { channel_id: janem_discord::ChannelId(21), message }).unwrap();
+            live.dirty = true;
+            live.pump(app);
+            app.take_notes().into_iter().map(|note| (note.title, note.body)).collect::<Vec<_>>()
+        };
+        let one = [("sam in #general".to_owned(), "hi".to_owned())];
+        let choose = |level: u8| {
+            let body = json!({ "guild_id": "10", "message_notifications": level });
+            cache.writer().write().unwrap().apply("USER_GUILD_SETTINGS_UPDATE", &body).unwrap();
+        };
+        assert!(said(&mut live, &mut app, "101", false).is_empty());
+        assert_eq!(said(&mut live, &mut app, "102", true), one);
+        choose(0);
+        assert_eq!(said(&mut live, &mut app, "103", false), one);
+        assert_eq!(said(&mut live, &mut app, "104", true), one, "and once, not twice");
+        choose(2);
+        assert!(said(&mut live, &mut app, "105", true).is_empty());
+        assert!(app.snapshot.inbox.iter().any(|row| row.message_id == "105"), "it is still in the inbox");
+    }
+
+    #[test]
     fn a_reply_that_is_refused_is_still_a_reply_and_does_not_leave_its_channel() {
         let mut app = main_app();
         app.channel_index = app.snapshot.channels.iter().position(|row| !row.is_category).unwrap();
@@ -11410,6 +11498,7 @@ mod tests {
             author: "agneya".to_owned(),
             preview: preview.to_owned(),
             message_id: message_id.to_owned(),
+            quiet: false,
         }
     }
 
@@ -12008,6 +12097,50 @@ mod tests {
             app.notice.as_deref().unwrap_or_default().contains("open one first"),
             "the notice says what is missing"
         );
+    }
+
+    #[test]
+    fn what_a_place_does_not_take_is_said_and_the_words_stay() {
+        use janem_discord::permission;
+        let mut app = main_app();
+        let send = |app: &mut App, words: &str| {
+            (app.editing, app.composer, app.composer_at, app.notice) = (true, words.to_owned(), None, None);
+            let did = handle_key(app, key(KeyCode::Enter));
+            (did, app.notice.clone().unwrap_or_default(), app.composer.clone())
+        };
+        let kept = |why: &str, words: &str| (Action::None, why.to_owned(), words.to_owned());
+        app.granted = Some(permission::VIEW | permission::SEND | permission::SEND_IN_THREADS);
+        assert_eq!(send(&mut app, "/ping now"), kept("commands cannot be used here", "/ping now"));
+        app.pending_files = vec!["C:\\shots\\one.png".to_owned()];
+        assert_eq!(send(&mut app, "look"), kept(NO_FILES, "look"));
+        app.pending_files.clear();
+        (app.editing, app.notice) = (false, None);
+        handle_key(&mut app, key(KeyCode::Char('a')));
+        assert!(app.overlay.is_none() && app.notice.as_deref() == Some(NO_FILES), "{:?}", app.notice);
+
+        // a locked thread is only for the people who look after them
+        app.locked = true;
+        assert_eq!(send(&mut app, "hello"), kept("this thread is locked", "hello"));
+        app.granted = Some(permission::SEND | permission::SEND_IN_THREADS | permission::MANAGE_THREADS);
+        assert_eq!(send(&mut app, "hello").0, Action::Send("hello".to_owned()));
+        app.locked = false;
+
+        // a forum that wants a tag, with more of them than a post takes
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        app.forum_tag_list = (1..=7).map(|at| (at.to_string(), format!("tag {at}"))).collect();
+        (app.needs_tag, app.posting) = (true, Some("c3".to_owned()));
+        let words = "a title\nand a post";
+        assert_eq!(send(&mut app, words), kept("a post here needs a tag, tab picks one", words));
+        for _ in 0..7 {
+            handle_key(&mut app, key(KeyCode::Tab));
+        }
+        assert_eq!(app.post_tags, ["3", "4", "5", "6", "7"]);
+        handle_key(&mut app, key(KeyCode::Tab));
+        assert!(app.post_tags.is_empty(), "after the last there are none again");
+        handle_key(&mut app, key(KeyCode::Tab));
+        let long = format!("{}\nand a post", "a".repeat(101));
+        assert_eq!(send(&mut app, &long).1, "the title is 101 characters and discord takes 100");
+        assert!(matches!(send(&mut app, words).0, Action::CreateForumPost { tags, .. } if tags == ["1"]));
     }
 
     #[test]

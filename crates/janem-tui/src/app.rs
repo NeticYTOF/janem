@@ -394,6 +394,8 @@ pub struct InboxRow {
     pub preview: String,
     /// the message itself, so a pick can jump to it
     pub message_id: String,
+    /// it waits to be read and is not brought up, because that was asked for or it was sent so
+    pub quiet: bool,
 }
 
 /// one row in the member list
@@ -2044,6 +2046,8 @@ pub struct App {
     pub rung: std::collections::HashSet<String>,
     /// who is calling and was not told to the desktop yet
     pub callers: Vec<String>,
+    /// what was just said where everything is told, by the channel it was said in
+    pub heard: Vec<(String, crate::notify::Note)>,
     /// whether the terminal has focus, which decides whether a mention is news
     pub focused: bool,
     /// the time now, in whole seconds since the epoch, so the interface can say "today"
@@ -2162,6 +2166,10 @@ pub struct App {
     pub granted: Option<u64>,
     /// what keeps this account from writing in the server being read, whatever its roles say
     pub barred: Option<janem_discord::Barred>,
+    /// the thread being read is locked
+    pub locked: bool,
+    /// the forum being read takes no post without a tag
+    pub needs_tag: bool,
     /// the program that plays videos and sounds, with any arguments it wants
     pub player: String,
     /// when a message last went out of each channel, so a slow mode can be respected
@@ -2358,6 +2366,7 @@ impl App {
             told: std::collections::HashSet::new(),
             rung: std::collections::HashSet::new(),
             callers: Vec::new(),
+            heard: Vec::new(),
             focused: true,
             now: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -2417,6 +2426,8 @@ impl App {
             wheel: std::cell::RefCell::new(None),
             granted: None,
             barred: None,
+            locked: false,
+            needs_tag: false,
             player: "mpv".to_owned(),
             last_sent: std::collections::HashMap::new(),
             retry_at: std::collections::HashMap::new(),
@@ -3033,6 +3044,10 @@ impl App {
         if self.posting.is_some() {
             return (!self.may(permission::SEND)).then(|| "you can answer posts here but not make one".to_owned());
         }
+        // whoever looks after the threads can still write in a locked one
+        if self.locked && self.granted.is_some() && !self.holds(permission::MANAGE_THREADS) {
+            return Some("this thread is locked".to_owned());
+        }
         let write = if answering { permission::SEND_IN_THREADS } else { permission::SEND };
         (!self.may(write)).then(|| "you can read here but not write".to_owned())
     }
@@ -3280,6 +3295,7 @@ impl App {
     /// backlog is not news
     pub fn take_notes(&mut self) -> Vec<crate::notify::Note> {
         let callers = std::mem::take(&mut self.callers);
+        let heard = std::mem::take(&mut self.heard);
         if !self.settings.notifications {
             return Vec::new();
         }
@@ -3291,7 +3307,7 @@ impl App {
                 continue;
             }
             fresh.push(row.message_id.clone());
-            if self.focused && reading.as_deref() == Some(row.channel.as_str()) {
+            if row.quiet || self.focused && reading.as_deref() == Some(row.channel.as_str()) {
                 continue;
             }
             let title = match row.guild.as_str() {
@@ -3317,6 +3333,9 @@ impl App {
         if self.settings.status == "dnd" {
             return Vec::new();
         }
+        // who was called by name comes before what was only said
+        let seen = |channel: &str| self.focused && reading.as_deref() == Some(channel);
+        notes.extend(heard.into_iter().filter(|(channel, _)| !seen(channel)).map(|(_, note)| note));
         // a burst is a reconnect replaying, not four people talking at once
         notes.truncate(3);
         // a call is only news while it rings
@@ -5128,6 +5147,7 @@ pub fn mock_snapshot() -> Snapshot {
                 author: "agneya".into(),
                 preview: "yeah it is, uptime 14 days".into(),
                 message_id: "m3".into(),
+                quiet: false,
             },
             InboxRow {
                 guild: "2".into(),
@@ -5137,6 +5157,7 @@ pub fn mock_snapshot() -> Snapshot {
                 author: "orry".into(),
                 preview: "the new keyboard arrived".into(),
                 message_id: "m9".into(),
+                quiet: false,
             },
             InboxRow {
                 guild: "dm".into(),
@@ -5146,6 +5167,7 @@ pub fn mock_snapshot() -> Snapshot {
                 author: "sleepy".into(),
                 preview: "did you see the build".into(),
                 message_id: "m10".into(),
+                quiet: false,
             },
         ],
         pins: vec![

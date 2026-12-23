@@ -38,6 +38,7 @@ pub fn inbox(cache: &janem_discord::Cache, dms: &[Channel], limit: usize) -> Vec
                 author: message.author.display_name().to_owned(),
                 preview: inbox_preview(&message.content),
                 message_id: message.id.to_string(),
+                quiet: !cache.tells(message),
             });
         }
     };
@@ -67,6 +68,17 @@ pub fn inbox(cache: &janem_discord::Cache, dms: &[Channel], limit: usize) -> Vec
         consider(channel, None);
     }
     rows
+}
+
+/// what to bring up about a message that was just said and calls nobody by name, when everything
+/// is told there
+pub fn heard(cache: &janem_discord::Cache, message: &janem_discord::Message) -> Option<(String, crate::notify::Note)> {
+    if cache.calls_me(message) || !cache.tells(message) {
+        return None;
+    }
+    let place = cache.channel(message.channel_id)?.display_name();
+    let title = format!("{} in #{place}", message.author.display_name());
+    Some((message.channel_id.to_string(), crate::notify::Note { title, body: inbox_preview(&message.content) }))
 }
 
 /// one line of a message for the inbox list

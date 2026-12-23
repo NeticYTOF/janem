@@ -40,6 +40,8 @@ pub mod permission {
     pub const SEND: u64 = 1 << 11;
     /// delete what others wrote
     pub const MANAGE_MESSAGES: u64 = 1 << 13;
+    /// put a file on a message
+    pub const ATTACH: u64 = 1 << 15;
     /// read what was said before
     pub const HISTORY: u64 = 1 << 16;
     /// call everyone, and any role at all
@@ -50,6 +52,8 @@ pub mod permission {
     pub const DEAFEN: u64 = 1 << 23;
     /// move or disconnect somebody in a call
     pub const MOVE: u64 = 1 << 24;
+    /// run the commands of an app
+    pub const USE_COMMANDS: u64 = 1 << 31;
     /// lock, delete and pin threads
     pub const MANAGE_THREADS: u64 = 1 << 34;
     /// write in a thread
@@ -161,6 +165,9 @@ pub struct Cache {
     /// where the messages held of a channel stop being one conversation: something was said
     /// right after each of these that has not been read from discord
     gaps: HashMap<ChannelId, HashSet<MessageId>>,
+    /// how much this account wants to be told of in a server, a category, a channel or a thread:
+    /// 0 is everything, 1 only mentions and 2 nothing. what is not here goes by what it is in
+    levels: HashMap<u64, u8>,
     /// the servers where @everyone is asked not to count, and where a role is not
     hushed_everyone: HashSet<GuildId>,
     hushed_roles: HashSet<GuildId>,
@@ -489,18 +496,49 @@ impl Cache {
     /// something newer than the read marker, somewhere that is not muted
     fn is_behind(&self, channel: ChannelId) -> bool {
         let Some(row) = self.channels.get(&channel) else { return false };
-        let above = row.parent_id.and_then(|id| self.channels.get(&id));
-        // a thread is in a channel that is in a category, and a mute on any of them covers it
-        let places = [
-            Some(channel.0),
-            row.parent_id.map(|id| id.0),
-            above.and_then(|above| above.parent_id).map(|id| id.0),
-            row.guild_id.map(|id| id.0),
-        ];
-        if places.into_iter().flatten().any(|id| self.is_muted(id)) {
+        if self.covering(row).any(|id| self.is_muted(id)) {
             return false;
         }
         row.last_message_id.is_some_and(|last| last.0 > self.read_to(row))
+    }
+
+    /// a channel and what it is in, from the inside out: a thread is in a channel that is in a
+    /// category, and a setting on any of them covers it
+    fn covering(&self, row: &Channel) -> impl Iterator<Item = u64> + use<> {
+        let above = row.parent_id.and_then(|id| self.channels.get(&id));
+        [
+            Some(row.id.0),
+            row.parent_id.map(|id| id.0),
+            above.and_then(|above| above.parent_id).map(|id| id.0),
+            row.guild_id.map(|id| id.0),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    /// whether this account asked to be told of a message as it is said. one that calls it by
+    /// name waits in the inbox either way
+    pub fn tells(&self, message: &Message) -> bool {
+        const SILENT: u64 = 1 << 12;
+        let Some(row) = self.channels.get(&message.channel_id) else { return false };
+        let theirs = !self.is_me(Some(message.author.id.0)) && !self.is_blocked(message.author.id);
+        if !theirs || message.flags & SILENT != 0 || self.hidden.contains(&row.id) || !self.is_unread(row.id) {
+            return false;
+        }
+        match self.covering(row).find_map(|id| self.levels.get(&id).copied()).unwrap_or_else(|| self.usual_level(row)) {
+            0 => true,
+            1 => self.calls_me(message),
+            _ => false,
+        }
+    }
+
+    /// what is told where nothing was chosen. in a big server that is never everything
+    fn usual_level(&self, row: &Channel) -> u8 {
+        const BIG: u32 = 2_500;
+        let Some(guild) = row.guild_id else { return 0 };
+        let guild = self.guilds.iter().find(|known| known.id == guild);
+        let small = guild.filter(|guild| guild.member_count.is_some_and(|many| many <= BIG));
+        small.and_then(|guild| guild.default_message_notifications).unwrap_or(1)
     }
 
     /// everything in a server that marking it read has to say: each channel this account can
@@ -757,6 +795,7 @@ impl Cache {
         // this can be the second time: a session that could not be picked up where it was. what
         // happened in between was sent to nobody, so what is held may be out of date
         self.muted.clear();
+        self.levels.clear();
         self.hushed_everyone.clear();
         self.hushed_roles.clear();
         self.relationships.clear();
@@ -891,6 +930,7 @@ impl Cache {
                     existing.roles = guild.roles;
                     existing.emojis = guild.emojis;
                     existing.features = guild.features;
+                    existing.default_message_notifications = guild.default_message_notifications;
                     existing.verification_level = guild.verification_level;
                 }
                 // a server that is renamed does not say how many are in it
@@ -965,6 +1005,18 @@ impl Cache {
         self.followed.insert(thread);
         if member.get("muted").is_some() {
             self.take_mute(thread.0, member);
+        }
+        // a thread has its own way of saying it
+        if let Some(flags) = member.get("flags").and_then(Value::as_u64) {
+            let level = [(8, 2), (4, 1), (2, 0)].into_iter().find(|(flag, _)| flags & flag != 0);
+            self.take_level(thread.0, level.map(|(_, level)| level));
+        }
+    }
+
+    fn take_level(&mut self, id: u64, level: Option<u8>) {
+        match level.filter(|level| *level < 3) {
+            Some(level) => drop(self.levels.insert(id, level)),
+            None => drop(self.levels.remove(&id)),
         }
     }
 
@@ -1189,6 +1241,9 @@ impl Cache {
         for (id, raw) in one.chain(rest.map(|raw| (id(raw, "channel_id"), raw))) {
             if let Some(id) = id {
                 self.take_mute(id, raw);
+                if let Some(level) = raw.get("message_notifications") {
+                    self.take_level(id, level.as_u64().and_then(|level| u8::try_from(level).ok()));
+                }
             }
         }
     }
@@ -3229,6 +3284,62 @@ mod tests {
         cache.apply("GUILD_MEMBER_UPDATE", &own(json!({ "roles": ["31"], "communication_disabled_until": until }))).unwrap();
         assert_eq!(why(&cache), Some(Barred::Timeout(now + 90)));
         assert_eq!(cache.barred(GuildId(10), now + 90), None);
+    }
+
+    #[test]
+    fn a_locked_thread_and_a_forum_that_wants_a_tag_are_known_as_such() {
+        let mut cache = Cache::new();
+        let thread = json!({ "id": "21", "guild_id": "10", "parent_id": "20", "type": 11, "name": "t", "thread_metadata": { "archived": false, "locked": true } });
+        cache.apply("THREAD_CREATE", &thread).unwrap();
+        cache.apply("CHANNEL_CREATE", &json!({ "id": "20", "guild_id": "10", "type": 15, "name": "help", "flags": 16 })).unwrap();
+        let of = |id| cache.channel(ChannelId(id)).map(|known| (known.is_locked(), known.needs_tag()));
+        assert_eq!((of(21), of(20)), (Some((true, false)), Some((false, true))));
+    }
+
+    #[test]
+    fn a_message_is_told_as_the_server_the_channel_or_the_thread_was_set() {
+        let mut cache = Cache::new();
+        let guild = |usual: u8, many: u32| json!({ "id": "10", "name": "home", "roles": [{ "id": "10", "name": "@everyone", "permissions": "1024" }],
+            "default_message_notifications": usual, "member_count": many,
+            "channels": [{ "id": "20", "type": 4, "name": "talk" }, { "id": "21", "type": 0, "name": "general", "parent_id": "20" }] });
+        cache.apply("READY", &json!({ "user": { "id": "1", "username": "me" }, "guilds": [guild(0, 9)] })).unwrap();
+        let thread = json!({ "id": "22", "guild_id": "10", "type": 11, "name": "t", "parent_id": "21", "owner_id": "1" });
+        cache.apply("THREAD_CREATE", &thread).unwrap();
+        let mut at = 100;
+        let mut told = |cache: &mut Cache, channel: &str, more: Value| {
+            at += 1;
+            let mut body = json!({ "id": at.to_string(), "channel_id": channel, "content": "hi", "timestamp": "2024-01-01T00:00:00+00:00",
+                "author": { "id": "9", "username": "sam" } });
+            body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            cache.apply("MESSAGE_CREATE", &body).unwrap();
+            cache.tells(&serde_json::from_value(body).unwrap())
+        };
+        let plain = || json!({});
+        let named = || json!({ "mentions": [{ "id": "1", "username": "me" }] });
+        // nothing chosen goes by the server, unless that is a big one
+        assert!(told(&mut cache, "21", plain()));
+        assert!(!told(&mut cache, "21", json!({ "flags": 4096 })), "sent without telling anybody");
+        assert!(!told(&mut cache, "21", json!({ "author": { "id": "1", "username": "me" } })));
+        cache.apply("GUILD_UPDATE", &guild(0, 9_000)).unwrap();
+        assert!(!told(&mut cache, "21", plain()) && told(&mut cache, "21", named()));
+
+        let choose = |cache: &mut Cache, server: u8, category: u8| {
+            let body = json!({ "guild_id": "10", "message_notifications": server,
+                "channel_overrides": [{ "channel_id": "20", "message_notifications": category }] });
+            cache.apply("USER_GUILD_SETTINGS_UPDATE", &body).unwrap();
+        };
+        choose(&mut cache, 0, 3);
+        assert!(told(&mut cache, "21", plain()));
+        choose(&mut cache, 2, 3);
+        assert!(!told(&mut cache, "21", named()));
+        // the nearest one that says something is the one that counts
+        choose(&mut cache, 2, 1);
+        assert!(told(&mut cache, "21", named()) && !told(&mut cache, "22", plain()));
+        cache.apply("THREAD_MEMBER_UPDATE", &json!({ "id": "22", "guild_id": "10", "user_id": "1", "flags": 3 })).unwrap();
+        assert!(told(&mut cache, "22", plain()));
+        // and a mute is more than any of them
+        cache.apply("USER_GUILD_SETTINGS_UPDATE", &json!({ "guild_id": "10", "muted": true, "message_notifications": 0 })).unwrap();
+        assert!(!told(&mut cache, "22", named()));
     }
 
     #[test]

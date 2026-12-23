@@ -628,7 +628,8 @@ pub struct Channel {
     pub name: Option<String>,
     #[serde(default)]
     pub topic: Option<String>,
-    /// for a post in a forum, whether it is pinned there
+    /// for a post in a forum, whether it is pinned there. for the forum, whether a post
+    /// needs a tag
     #[serde(default, deserialize_with = "or_default")]
     pub flags: u64,
     #[serde(default)]
@@ -675,6 +676,18 @@ pub struct ForumTag {
 }
 
 impl Channel {
+    /// a thread only the people who look after threads can write in
+    #[must_use]
+    pub fn is_locked(&self) -> bool {
+        self.thread_metadata.as_ref().and_then(|about| about.get("locked")).and_then(Value::as_bool) == Some(true)
+    }
+
+    /// a forum that takes no post without a tag
+    #[must_use]
+    pub fn needs_tag(&self) -> bool {
+        self.flags & (1 << 4) != 0
+    }
+
     /// does this forum read newest activity first. discord's default is activity, and a
     /// forum set to creation order is the exception worth naming
     pub fn sorts_by_activity(&self) -> bool {
@@ -797,6 +810,9 @@ pub struct Message {
     /// a card a bot built out of parts, with its words inside them
     #[serde(default, deserialize_with = "each", skip_serializing_if = "Vec::is_empty")]
     pub components: Vec<Value>,
+    /// among others, whether it was sent without telling anybody
+    #[serde(default, deserialize_with = "or_default")]
+    pub flags: u64,
     #[serde(default)]
     pub raw: Raw,
 }
@@ -937,6 +953,9 @@ pub struct Guild {
     /// how much discord wants to know of somebody before they can write, from 0 to 4
     #[serde(default, deserialize_with = "or_default")]
     pub verification_level: u8,
+    /// what is told to somebody who has not chosen: 0 everything, 1 only mentions
+    #[serde(default)]
+    pub default_message_notifications: Option<u8>,
     #[serde(default)]
     pub raw: Raw,
 }

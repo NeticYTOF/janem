@@ -212,6 +212,21 @@ fn worth_another_try(attempt: u32, status: u16) -> bool {
     status == 429 && attempt < 2
 }
 
+/// how long discord wants to be given before it is asked to search again, when that is all it
+/// has to say
+fn not_ready(text: &str) -> Option<Duration> {
+    // a long answer is a real one, and is not read twice to find that out
+    if text.len() > 1000 {
+        return None;
+    }
+    let said: Value = serde_json::from_str(text).ok()?;
+    if said.get("code")?.as_u64()? != 110_000 {
+        return None;
+    }
+    let seconds = said.get("retry_after").and_then(Value::as_f64).unwrap_or(1.0);
+    Duration::try_from_secs_f64(seconds.min(5.0)).ok()
+}
+
 /// the largest attachment janem will pull into memory: discord's own cap
 const MAX_DOWNLOAD: u64 = 25 * 1024 * 1024;
 
@@ -313,6 +328,18 @@ impl Rest {
                     continue;
                 }
                 return Err(Error::RateLimit { retry_after_ms, global });
+            }
+
+            // a place nobody has searched for a while is made ready first, and the answer until
+            // then looks like one with nothing found in it
+            if let Some(wait) = not_ready(&text) {
+                if attempt < 4 {
+                    tokio::time::sleep(wait).await;
+                    continue;
+                }
+                return Err(Error::Internal(
+                    "discord is still getting this ready to search, try again in a moment".to_owned(),
+                ));
             }
 
             break (status, text);

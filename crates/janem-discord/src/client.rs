@@ -2740,6 +2740,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_place_that_cannot_be_searched_yet_is_not_one_with_nothing_in_it() {
+        let (base, mut asked) = answering(&[(
+            "GET /channels/7/messages/search",
+            r#"{ "message": "Index not yet available", "code": 110000, "retry_after": 0.01 }"#,
+        )])
+        .await;
+        let rest = Rest::with_base("t".to_owned(), &base).unwrap();
+        let said = rest.search_channel(ChannelId(7), "hey", 25).await.expect_err("nothing was searched").message();
+        assert!(said.contains("getting this ready"), "{said}");
+        let mut times = 0;
+        while asked.try_recv().is_ok() {
+            times += 1;
+        }
+        assert!(times >= 3, "it is asked again before giving up");
+    }
+
+    #[tokio::test]
     async fn a_slow_answer_does_not_hold_up_what_is_being_said() {
         // a server that takes the call and never answers it
         let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

@@ -205,6 +205,13 @@ impl Method {
     }
 }
 
+/// whether a refused request is worth sending again. discord answers 429 without
+/// running the request, so one more try after the wait it named is safe; anything
+/// else is handed back rather than repeated
+fn worth_another_try(attempt: u32, status: u16) -> bool {
+    status == 429 && attempt < 2
+}
+
 /// the largest attachment janem will pull into memory: discord's own cap
 const MAX_DOWNLOAD: u64 = 25 * 1024 * 1024;
 
@@ -259,49 +266,60 @@ impl Rest {
         let url = format!("{}{}", self.base, path);
         let route_key = format!("{} {}", method.as_str(), route.key());
 
-        let reservation = self.limiter.reserve(&route_key, major);
-        if !reservation.wait.is_zero() {
-            tokio::time::sleep(reservation.wait).await;
-        }
-
-        let mut request = self
-            .http
-            .request(method.as_reqwest(), &url)
-            .header(reqwest::header::AUTHORIZATION, &self.token);
-        if let Some(reason) = audit_reason {
-            request = request.header("X-Audit-Log-Reason", reason);
-        }
-        if let Some(body) = body {
-            request = request.json(&body);
-        }
-
-        let response = match request.send().await {
-            Ok(response) => response,
-            Err(err) => {
-                // the request never reached discord, so give the slot back
-                self.limiter.refund(&route_key, major);
-                return Err(Error::Network(err.to_string()));
+        let mut attempt = 0;
+        let (status, text) = loop {
+            attempt += 1;
+            let reservation = self.limiter.reserve(&route_key, major);
+            if !reservation.wait.is_zero() {
+                tokio::time::sleep(reservation.wait).await;
             }
-        };
 
-        self.absorb_headers(&route_key, major, response.headers());
+            let mut request = self
+                .http
+                .request(method.as_reqwest(), &url)
+                .header(reqwest::header::AUTHORIZATION, &self.token);
+            if let Some(reason) = audit_reason {
+                request = request.header("X-Audit-Log-Reason", reason);
+            }
+            if let Some(body) = body.as_ref() {
+                request = request.json(body);
+            }
 
-        let status = response.status();
-        let text = response.text().await.unwrap_or_default();
+            let response = match request.send().await {
+                Ok(response) => response,
+                Err(err) => {
+                    // the request never reached discord, so give the slot back
+                    self.limiter.refund(&route_key, major);
+                    return Err(Error::Network(err.to_string()));
+                }
+            };
 
-        if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-            let err = Error::from_http(429, &text);
-            if let Error::RateLimit { retry_after_ms, global } = err {
+            self.absorb_headers(&route_key, major, response.headers());
+
+            let status = response.status();
+            let text = response.text().await.unwrap_or_default();
+
+            if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                let (retry_after_ms, global) = match Error::from_http(429, &text) {
+                    Error::RateLimit { retry_after_ms, global } => (retry_after_ms, global),
+                    _ => (1000, false),
+                };
                 self.limiter.penalise(
                     &route_key,
                     major,
                     Duration::from_millis(retry_after_ms),
                     global,
                 );
+                // a refusal is not a request that ran, so one more try after the
+                // wait it asked for cannot double anything up
+                if worth_another_try(attempt, 429) {
+                    continue;
+                }
                 return Err(Error::RateLimit { retry_after_ms, global });
             }
-            return Err(Error::RateLimit { retry_after_ms: 1000, global: false });
-        }
+
+            break (status, text);
+        };
 
         if !status.is_success() {
             let err = Error::from_http(status.as_u16(), &text);
@@ -1560,6 +1578,18 @@ mod tests {
             required,
             ..CommandOption::default()
         }
+    }
+
+    #[test]
+    fn a_refused_request_is_tried_once_more_and_then_handed_back() {
+        // a 429 means discord did not run it, so one more try after the wait it
+        // named cannot double anything up
+        assert!(super::worth_another_try(1, 429));
+        // the second refusal is the answer, and the person is told
+        assert!(!super::worth_another_try(2, 429));
+        // anything else may have run, so it is handed back rather than repeated
+        assert!(!super::worth_another_try(1, 500));
+        assert!(!super::worth_another_try(1, 403));
     }
 
     #[test]

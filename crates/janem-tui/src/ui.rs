@@ -124,6 +124,12 @@ fn paint(buf: &mut Buffer, app: &App, area: Rect) {
         .borrow_mut()
         .retain(|name, _| !name.starts_with("popup:") || Some(name) == open.as_ref());
     if let Some(overlay) = &app.overlay {
+        // the room goes quiet behind a popup, except behind the looks: there it is the room
+        // that is being looked at
+        if overlay.kind != crate::app::OverlayKind::Looks {
+            let open = app.motion.enter("hush", 200.0);
+            paint::veil(buf, area, theme.paper(), 0.3 * open);
+        }
         // the picture viewer is the one box that is not a list, so it draws itself
         if overlay.kind == crate::app::OverlayKind::Viewer {
             popup::draw_picture(buf, app, overlay, area);
@@ -153,8 +159,8 @@ fn scene(buf: &mut Buffer, app: &App, area: Rect) {
         let now = app.scene_at.get();
         // a look put on comes up out of its paper
         let shown = app.motion.enter(&format!("scene:{}", app.theme.look().name()), 1100.0);
-        crate::scenery::draw(buf, &app.theme, area, now, shown);
         crate::scenery::gleam(buf, &app.theme, area, now);
+        app.world.borrow_mut().draw(buf, &app.theme, area, now, shown, app.motion.on());
     }
 }
 

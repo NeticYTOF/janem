@@ -4575,6 +4575,64 @@ impl Drop for Restore {
     }
 }
 
+/// when the next frame is due
+///
+/// waiting on the terminal for a key is only good to about sixteen milliseconds on windows,
+/// which is a whole frame, so while something moves the wait is made of short sleeps instead
+struct Pace {
+    started: std::time::Instant,
+    due: std::time::Instant,
+    /// what a frame has been costing, in milliseconds
+    cost: f32,
+    /// a terminal that cannot keep up is given every other frame, evenly
+    half: bool,
+}
+
+impl Pace {
+    const FRAME: std::time::Duration = std::time::Duration::from_micros(16_667);
+    /// anything the motion clock asks for sooner than this is something moving
+    const SLOW: std::time::Duration = std::time::Duration::from_millis(40);
+
+    fn new() -> Self {
+        // the first frame is due at once
+        let now = std::time::Instant::now();
+        Self { started: now, due: now, cost: 0.0, half: false }
+    }
+
+    /// whether the last frame is so recent that another would hardly be seen
+    fn early(&self) -> bool {
+        std::time::Instant::now() < self.due
+    }
+
+    fn start(&mut self) {
+        self.started = std::time::Instant::now();
+        let frame = if self.half { Self::FRAME * 2 } else { Self::FRAME };
+        // counted from when the last was due, so a sleep that runs over is made up for, and
+        // from now when that has already gone by
+        self.due = (self.due + frame).max(self.started + frame / 2).min(self.started + frame);
+    }
+
+    fn finish(&mut self) {
+        let took = self.started.elapsed().as_secs_f32() * 1000.0;
+        self.cost += (took - self.cost) * 0.05;
+        self.half = self.cost > if self.half { 9.0 } else { 14.0 };
+    }
+
+    /// wait for a key or for the next frame, whichever is first. true is a key
+    fn key_or_frame(&self) -> std::io::Result<bool> {
+        loop {
+            if event::poll(std::time::Duration::ZERO)? {
+                return Ok(true);
+            }
+            let left = self.due.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return Ok(false);
+            }
+            std::thread::sleep(left.min(std::time::Duration::from_millis(4)));
+        }
+    }
+}
+
 /// what came back from the editor, in the box
 fn take_edited(app: &mut App, edited: Result<String, String>) {
     match edited {
@@ -4599,7 +4657,8 @@ pub fn run(
     let _restore = Restore::enter()?;
     // key releases are what holding to talk needs, and only some terminals send them
     app.hold_to_talk = crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false);
-    let backend = CrosstermBackend::new(std::io::stdout());
+    // a frame is gathered up and sent in one piece rather than a line at a time
+    let backend = CrosstermBackend::new(std::io::BufWriter::with_capacity(1 << 17, std::io::stdout()));
     let mut terminal = Terminal::new(backend)?;
     terminal.clear()?;
     app.motion.set(app.settings.motion);
@@ -4611,6 +4670,8 @@ pub fn run(
     let mut worn = String::new();
     let mut shown_title = String::new();
     let mut signing_in = LoginDriver::default();
+    let mut dissolve = crate::theme::Dissolve::default();
+    let mut pace = Pace::new();
     loop {
         while let Some(event) = signing_in.next() {
             if let Some(token) = login_answer(app, event) {
@@ -4650,27 +4711,35 @@ pub fn run(
         // a notice is about something that just happened, so it is aged before the
         // frame that would otherwise show it for the rest of the session
         app.age_notices();
-        let paper = crate::backdrop::wear(&app.theme);
-        if paper != worn {
-            crate::backdrop::send(&paper);
-            worn = paper;
-        }
         // the call goes out to a file for an overlay, and only when it changed
         app.export_voice_state();
         // a frame is shown whole or not at all, in a terminal that knows how: half of one
         // is only ever visible while something is moving, which is when it is looked at
-        crossterm::queue!(std::io::stdout(), crossterm::terminal::BeginSynchronizedUpdate)?;
-        terminal.draw(|frame| crate::ui::draw(frame, app))?;
-        crossterm::execute!(std::io::stdout(), crossterm::terminal::EndSynchronizedUpdate)?;
+        // more than one key can be waiting, and then they are all dealt with before the next
+        // frame rather than each being given a frame of its own to wait for
+        let hurried = pace.early() && event::poll(std::time::Duration::ZERO)?;
+        if !hurried {
+            pace.start();
+            crossterm::queue!(std::io::stdout(), crossterm::terminal::BeginSynchronizedUpdate)?;
+            dissolve.during(app, |app| {
+                let paper = crate::backdrop::wear(&app.theme);
+                if paper != worn {
+                    crate::backdrop::send(&paper);
+                    worn = paper;
+                }
+                terminal.draw(|frame| crate::ui::draw(frame, app)).map(|_| ())
+            })?;
+            crossterm::execute!(std::io::stdout(), crossterm::terminal::EndSynchronizedUpdate)?;
+            pace.finish();
+        }
         // a popup is written between frames, so it can never tear one
         crate::notify::send(&app.take_notes());
 
-        // scenery is worth more frames than the resting tick, while somebody is looking
-        let mut wait = app.motion.wait();
-        if app.scenery && app.focused && app.motion.on() {
-            wait = wait.min(std::time::Duration::from_millis(40));
-        }
-        if !event::poll(wait)? {
+        // scenery moves all the time, while somebody is looking
+        let rest = app.motion.wait();
+        let scenery = app.scenery && app.focused && app.motion.on();
+        let moving = rest < Pace::SLOW || scenery || dissolve.moving();
+        if !hurried && !(if moving { pace.key_or_frame()? } else { event::poll(rest)? }) {
             continue;
         }
         let wanted = wanted_commands(app);

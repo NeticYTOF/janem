@@ -118,6 +118,10 @@ impl Look {
         Self::Kintsugi,
     ];
 
+    /// the two the list of themes recommends, one of each kind
+    pub const LIGHT: Self = Self::Marble;
+    pub const DARK: Self = Self::Kintsugi;
+
     /// the look with this name
     pub fn named(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|look| look.name().eq_ignore_ascii_case(name.trim()))

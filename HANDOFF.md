@@ -1,5 +1,25 @@
 # janem UI: handoff
 
+> **Update, 2026-12-23. Read this first; it overrides what is below where they differ.**
+>
+> - The work described below was committed as `f944e65`. The newer work in this note is committed on top of it.
+> - `scenery.rs` is now `scenery/`: `canvas.rs` (RGB dots, soft shapes, two colours to a cell),
+>   `scenes.rs` (the twelve scenes), `mod.rs` (`World`: homes that persist, distance from words,
+>   what was last sent). Section 5 describes the old one-colour engine. No braille any more: the
+>   fallback (`theme.coarse`) is quarter blocks.
+> - The owner's rulings on gold: **marble** keeps its thread-fine veins (`threads`), solid ones
+>   were turned down there; **kintsugi** has solid poured veins (`seams`), and angular shards with a
+>   brown halo were turned down. They like both as they are now.
+> - `run.rs` has `Pace`: 16.67 ms deadlines from short sleeps (a console poll on Windows is only
+>   good to about 16 ms), waiting keys dealt with before the next frame, every other frame if a
+>   frame costs over 14 ms. Measured in Windows Terminal at 130x36: 60 fps, 2 to 3 ms a frame.
+> - `theme::Dissolve` crossfades themes in the run loop only; dumps and tests never see it.
+> - With no look in `theme.toml` (or `look = "random"`) every start is a random look.
+>   `Look::LIGHT` (marble) and `Look::DARK` (kintsugi) are only labels in the list. Dumps and tests still start in creme.
+> - Tools: `cargo run --release --example pace -p janem-tui -- 130x36` (cost of a frame) and
+>   `--example look -- koi 130x36 9 [bare|looks|menu|login]` (cells as text, for making a picture).
+> - Still not tried: `janem translucent`, a live Discord session, and the crossfade by eye.
+
 Written 2026-12-23 for a session that knows nothing. Read all of it before changing anything.
 
 ---

@@ -48,3 +48,11 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.rsa]
 opt-level = 3
+
+# the scenery is painted a dot at a time, and an unoptimised build cannot keep up with it
+[profile.dev.package.janem-tui]
+opt-level = 2
+[profile.dev.package.ratatui]
+opt-level = 2
+[profile.dev.package.ratatui-core]
+opt-level = 2

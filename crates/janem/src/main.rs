@@ -137,6 +137,11 @@ fn main() -> anyhow::Result<()> {
         let look = janem_tui::Look::named(name)
             .ok_or_else(|| anyhow::anyhow!("there is no theme called {name}"))?;
         theme.wear(look);
+    } else if cli.dump_frame.is_none() {
+        // a dumped frame is the same on every machine, and somebody who has not picked a theme
+        // is shown a different one each time. a new hasher is seeded by the system
+        use std::hash::{BuildHasher, Hasher};
+        theme.surprise(std::hash::RandomState::new().build_hasher().finish());
     }
 
     if let Some(size) = &cli.dump_frame {

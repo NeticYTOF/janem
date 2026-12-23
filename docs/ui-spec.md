@@ -117,7 +117,7 @@ small, with the size it needs. It does not try to cram the layout.
 
 | theme | paper | line | scene |
 | --- | --- | --- | --- |
-| `creme` (default) | cream | running stitch | flowers in a breeze |
+| `creme` | cream | running stitch | flowers in a breeze |
 | `marble` | white | inlay | light running down gold veins |
 | `porcelain` | white glaze | double rim | blue waves |
 | `sakura` | blush | brush | a branch and falling petals |
@@ -137,14 +137,16 @@ every theme. a light crosses the window now and then, along whatever lines it pa
 `f2` puts on the next theme and keeps it, also while a message is being written. `C`, or a
 click on the theme's name in the bottom line, opens the list: the theme under the cursor
 is on while the cursor is there, `enter` keeps it (`look = "koi"` in `theme.toml`), `esc`
-puts the old one back.
+puts the old one back. until one is kept, or with `look = "random"`, janem
+opens in a random theme every time.
 
-the scenery is drawn in small solid blocks, two by four to a cell, only where there is room:
-nothing beside it, and no word within three columns or a row. creatures and plants are
-placed whole in the empty stretches, so none is cut in half by text. it holds still when
-`motion` is off or the window is not focused, and can be turned off in settings. windows
-terminal, wezterm, kitty and ghostty have the block characters; any other terminal gets
-braille dots.
+the scenery is a painting: two dots by four to a cell, any colour to a dot, soft at the edges.
+each cell shows the two colours that say most about its dots. it fades out before it reaches a
+word and never goes in a box; a drawn line crosses it. what lives in it (a koi, a flower) has an
+empty stretch of the window for a home, stays until somebody writes there, then fades. while the
+window is looked at it moves at sixty frames a second, and every second frame is dropped if the
+terminal cannot keep up. one theme dissolves into the next over 320 ms, and the room dims behind a
+popup, except the list of themes. a terminal without the small blocks gets the old quarter blocks.
 
 a program cannot make a terminal see-through. any terminal's own opacity setting shows
 through janem. on windows terminal `janem translucent` writes a profile fragment of

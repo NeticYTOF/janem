@@ -1264,7 +1264,13 @@ fn look_items(on: crate::looks::Look) -> Vec<OverlayItem> {
         .into_iter()
         .map(|look| OverlayItem {
             label: look.name().to_owned(),
-            key: (look == on).then(|| "now".to_owned()),
+            // the two worth trying first say so
+            key: match look {
+                _ if look == on => Some("now".to_owned()),
+                crate::looks::Look::LIGHT => Some("best light".to_owned()),
+                crate::looks::Look::DARK => Some("best dark".to_owned()),
+                _ => None,
+            },
             description: Some(look.recipe().about.to_owned()),
         })
         .collect()
@@ -1925,6 +1931,8 @@ pub struct App {
     pub scenery: bool,
     /// the moment the scene is at, which holds still while the window is not looked at
     pub scene_at: std::cell::Cell<f32>,
+    /// what lives in the scene, and where
+    pub(crate) world: std::cell::RefCell<crate::scenery::World>,
     /// the look to go back to while another is being tried on in the list
     pub look_before: Option<crate::looks::Look>,
 }
@@ -2055,6 +2063,7 @@ impl App {
             post_rows: std::cell::RefCell::default(),
             scenery: false,
             scene_at: std::cell::Cell::new(4.0),
+            world: std::cell::RefCell::default(),
             look_before: None,
         }
     }

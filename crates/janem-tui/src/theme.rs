@@ -116,6 +116,8 @@ impl Token {
 #[derive(Debug, Clone)]
 pub struct Theme {
     look: Look,
+    /// whether the file says which look, or leaves it to chance
+    picked: bool,
     colors: [Color; Token::ALL.len()],
     /// the single colours somebody chose, kept so that changing the look does not lose them
     asked: Vec<(Token, Color)>,
@@ -139,6 +141,7 @@ impl Theme {
     pub fn of(look: Look) -> Self {
         let mut theme = Self {
             look,
+            picked: false,
             colors: [Color::Reset; Token::ALL.len()],
             asked: Vec::new(),
             fill: false,
@@ -157,6 +160,14 @@ impl Theme {
         }
         for (token, color) in &self.asked {
             self.colors[*token as usize] = *color;
+        }
+    }
+
+    /// put on a look by lot, unless the file named one. single colours were chosen to go with
+    /// the paper they were chosen on, so they keep it
+    pub fn surprise(&mut self, lot: u64) {
+        if !self.picked && self.asked.is_empty() {
+            self.wear(Look::ALL[(lot % Look::ALL.len() as u64) as usize]);
         }
     }
 
@@ -242,9 +253,12 @@ impl Theme {
                 return (theme, warnings);
             }
         };
-        if let Some(name) = &file.look {
+        if let Some(name) = file.look.as_ref().filter(|name| !name.trim().eq_ignore_ascii_case("random")) {
             match Look::named(name) {
-                Some(look) => theme.wear(look),
+                Some(look) => {
+                    theme.wear(look);
+                    theme.picked = true;
+                }
                 None => {
                     let known = Look::ALL.map(Look::name).join(", ");
                     warnings.push(format!("theme: no look called {name:?}, there are {known}"));
@@ -276,6 +290,52 @@ impl Theme {
             };
         }
         (theme, warnings)
+    }
+}
+
+/// one look turning into another: every colour on its way from what it was
+///
+/// only the event loop has one. it lends the theme the colours of this frame and takes them
+/// back, so nothing else ever sees a theme that is half way somewhere
+#[derive(Debug, Default)]
+pub struct Dissolve {
+    look: Option<Look>,
+    from: Vec<Color>,
+    shown: Vec<Color>,
+    since: Option<std::time::Instant>,
+}
+
+impl Dissolve {
+    const MS: f32 = 320.0;
+
+    /// draw something in the colours of this moment
+    pub fn during<T>(&mut self, app: &mut crate::app::App, draw: impl FnOnce(&crate::app::App) -> T) -> T {
+        let goal = app.theme.colors;
+        if self.look.is_some_and(|look| look != app.theme.look) && app.motion.on() {
+            self.from.clone_from(&self.shown);
+            self.since = Some(std::time::Instant::now());
+        }
+        self.look = Some(app.theme.look);
+        if let Some(since) = self.since {
+            let t = since.elapsed().as_secs_f32() * 1000.0 / Self::MS;
+            if t >= 1.0 || !app.motion.on() {
+                self.since = None;
+            } else {
+                let share = t * t * (3.0 - 2.0 * t);
+                for (color, from) in app.theme.colors.iter_mut().zip(&self.from) {
+                    *color = crate::paint::mix(*from, *color, share);
+                }
+            }
+        }
+        self.shown = app.theme.colors.to_vec();
+        let out = draw(app);
+        app.theme.colors = goal;
+        out
+    }
+
+    /// whether it is still on its way
+    pub const fn moving(&self) -> bool {
+        self.since.is_some()
     }
 }
 
@@ -383,6 +443,51 @@ pub fn parse_color(value: &str) -> Option<Color> {
 mod tests {
     use super::*;
     use crate::paint::contrast;
+
+    #[test]
+    fn nobody_who_picked_a_theme_is_given_another() {
+        // every one of them can come up
+        for (lot, look) in Look::ALL.into_iter().enumerate() {
+            let mut theme = Theme::default();
+            theme.surprise(lot as u64);
+            assert_eq!(theme.look(), look);
+        }
+        assert!(Look::LIGHT.recipe().light && !Look::DARK.recipe().light);
+        let read = |text: &str| {
+            let path = std::env::temp_dir().join(format!("janem-look-{}-{}.toml", std::process::id(), text.len()));
+            std::fs::write(&path, text).unwrap();
+            let (mut theme, warnings) = Theme::load(&path);
+            let _ = std::fs::remove_file(&path);
+            assert!(warnings.is_empty(), "{warnings:?}");
+            theme.surprise(7);
+            theme.look()
+        };
+        assert_eq!(read("look = \"aurora\"\n"), Look::Aurora);
+        assert_eq!(read("look = \"random\"\n"), Look::ALL[7]);
+        assert_eq!(read(""), Look::ALL[7]);
+        assert_eq!(read("[color]\naccent = \"#ff0000\"\n"), Look::default());
+    }
+
+    #[test]
+    fn one_look_turns_into_another_and_the_theme_is_never_left_half_way() {
+        let mut app = crate::app::App::new(Theme::of(Look::Creme));
+        app.motion.set(true);
+        let mut dissolve = Dissolve::default();
+        let paper = |app: &crate::app::App| app.theme.paper();
+        let creme = dissolve.during(&mut app, paper);
+        app.theme.wear(Look::Tide);
+        let first = dissolve.during(&mut app, paper);
+        assert!(dissolve.moving());
+        assert!(crate::paint::contrast(first, creme) < 1.5, "it starts from the old paper: {first:?}");
+        assert_eq!(app.theme.paper(), Look::Tide.color(Token::Bg));
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        assert_eq!(dissolve.during(&mut app, paper), Look::Tide.color(Token::Bg));
+        assert!(!dissolve.moving());
+        // and somebody who asked for stillness is given the new one at once
+        app.motion.set(false);
+        app.theme.wear(Look::Koi);
+        assert_eq!(dissolve.during(&mut app, paper), Look::Koi.color(Token::Bg));
+    }
 
     #[test]
     fn every_word_can_be_read_on_the_paper_of_every_look() {

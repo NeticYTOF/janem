@@ -302,16 +302,38 @@ pub fn list(
     focused: bool,
     plane: Color,
 ) -> usize {
+    long_list(buf, app, name, area, (rows, 0, rows.len()), selected, focused, plane)
+}
+
+/// where a list is about to be scrolled to, for making only the rows that will show
+pub fn offset(app: &App, name: &str, selected: Option<usize>, total: usize, area: Rect) -> usize {
+    let was = app.list_offsets.borrow().get(name).copied();
+    window(was, selected.unwrap_or(0), total, area.height as usize)
+}
+
+/// draw a list of which only some rows were made: the rows, which one of the whole list the
+/// first of them is, and how many there are in all
+#[allow(clippy::too_many_arguments)]
+pub fn long_list(
+    buf: &mut Buffer,
+    app: &App,
+    name: &str,
+    area: Rect,
+    (rows, first, total): (&[Row], usize, usize),
+    selected: Option<usize>,
+    focused: bool,
+    plane: Color,
+) -> usize {
     let theme = &app.theme;
     let height = area.height as usize;
     if height == 0 || area.width < 3 {
         return 0;
     }
-    let was = app.list_offsets.borrow().get(name).copied();
-    let offset = window(was, selected.unwrap_or(0), rows.len(), height);
+    let offset = offset(app, name, selected, total, area);
     app.list_offsets.borrow_mut().insert(name.to_owned(), offset);
     let lit = raised(theme, plane);
-    for (index, row) in rows.iter().enumerate().skip(offset).take(height) {
+    for (index, row) in rows.iter().enumerate().skip(offset - first).take(height) {
+        let index = index + first;
         let line = Rect { y: area.y + (index - offset) as u16, height: 1, ..area };
         let here = selected == Some(index);
         let full = if here || row.quiet { 1.0 } else { 0.0 };
@@ -348,7 +370,7 @@ pub fn list(
             ink(buf, theme, line, ground, row.fill.unwrap_or(theme.color(Token::Accent)));
         }
     }
-    thumb(buf, theme, area, offset, rows.len());
+    thumb(buf, theme, area, offset, total);
     offset
 }
 

@@ -798,7 +798,7 @@ impl Client {
     /// start the backend. nothing has connected when this returns.
     pub fn spawn(config: Config, token: String) -> Result<Self, Error> {
         let rest = Arc::new(Rest::with_base(token.clone(), &config.api_base)?);
-        let cache = CacheView::new(Cache::new());
+        let cache = CacheView::new(Cache::keeping(config.messages_per_channel));
         let (command_tx, command_rx) = mpsc::channel(256);
         let (event_tx, event_rx) = mpsc::channel(2048);
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -1157,6 +1157,9 @@ async fn run_loop(
                     let channel_id = *channel_id;
                     match rest.channel_commands(channel_id).await {
                         Ok(list) => {
+                            // the interface asks again whenever the channel changes, so one list is
+                            // all there ever is a use for
+                            offered.clear();
                             offered.insert(channel_id, list.clone());
                             let _ = events
                                 .send(ClientEvent::Commands { channel_id, commands: list })
@@ -1429,7 +1432,8 @@ fn apply_dispatch(cache: &CacheView, name: &str, body: &Value) -> Option<ClientE
         }
         "MESSAGE_CREATE" => {
             let channel_id = ChannelId::parse(body.get("channel_id")?.as_str()?).ok()?;
-            let message = cache.messages(channel_id, 1).pop().map(Box::new)?;
+            let id = MessageId::parse(body.get("id")?.as_str()?).ok()?;
+            let message = Box::new(cache.message(channel_id, id)?.clone());
             Some(ClientEvent::MessageCreated { channel_id, message })
         }
         "MESSAGE_UPDATE" => {
@@ -1786,6 +1790,7 @@ async fn handle_command(
             }
         }
         Command::FetchHistory { channel_id, before, after, limit } => {
+            cache.writer().write().expect("cache lock poisoned").open(channel_id);
             // what the store already has goes on screen first: a restart, or a slow
             // network, should not mean an empty channel for a second
             if before.is_none() {
@@ -1823,10 +1828,10 @@ async fn handle_command(
                         for message in &messages {
                             let body = serde_json::to_value(message).unwrap_or(Value::Null);
                             let _ = guard.apply("MESSAGE_CREATE", &body);
-                            if let Some(store) = &store {
-                                let _ = store.append(message);
-                            }
                         }
+                    }
+                    if let Some(store) = &store {
+                        let _ = store.append_page(&messages);
                     }
                     let _ = events
                         .send(ClientEvent::HistoryPage { channel_id, messages, more })
@@ -1857,6 +1862,7 @@ async fn handle_command(
             }
         }
         Command::JumpToMessage { channel_id, message_id, limit } => {
+            cache.writer().write().expect("cache lock poisoned").open(channel_id);
             match rest.channel_messages_around(channel_id, message_id, limit).await {
                 Ok(mut messages) => {
                     messages.reverse();
@@ -1869,10 +1875,10 @@ async fn handle_command(
                         for message in &messages {
                             let body = serde_json::to_value(message).unwrap_or(Value::Null);
                             let _ = guard.apply("MESSAGE_CREATE", &body);
-                            if let Some(store) = &store {
-                                let _ = store.append(message);
-                            }
                         }
+                    }
+                    if let Some(store) = &store {
+                        let _ = store.append_page(&messages);
                     }
                     let _ = events
                         .send(ClientEvent::CommandOk { nonce: String::new(), message: None })

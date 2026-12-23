@@ -1588,7 +1588,12 @@ fn start_backend(
     janem_discord::Handle,
     janem_tui::Live,
 )> {
-    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        // it waits for the network nearly all the time, and a thread for every core is a stack
+        // for every core
+        .worker_threads(4)
+        .enable_all()
+        .build()?;
     let janem_discord::Client { handle, events } = Client::spawn(config.clone(), token)?;
     let live = janem_tui::Live::new(handle.cache().clone(), events);
     Ok((runtime, handle, live))

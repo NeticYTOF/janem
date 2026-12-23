@@ -232,7 +232,7 @@ pub struct VoiceElsewhere {
 }
 
 /// one message row, already formatted for the width it will be drawn at
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Hash)]
 pub struct MessageRow {
     /// message id as a string
     pub id: String,

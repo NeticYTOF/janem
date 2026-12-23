@@ -4,6 +4,10 @@
 //! they said. Whatever they say next goes straight under it, and one row of air comes before
 //! somebody else.
 
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
+
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
@@ -29,6 +33,9 @@ pub struct Memory {
     /// how many rows the window had, and how many each message took in it
     height: usize,
     lengths: Vec<usize>,
+    /// every message as it was last laid out, by its id, and what it was laid out from.
+    /// a conversation is long and hardly any of it changes from one frame to the next
+    laid: HashMap<String, (u64, Rc<Vec<Said>>)>,
 }
 
 impl Memory {
@@ -151,6 +158,26 @@ pub(super) fn header(buf: &mut Buffer, app: &App, area: Rect) {
     }
 }
 
+/// the colour of everybody who said something here, found in one walk over the members
+fn colors(app: &App) -> HashMap<(&str, u8), Color> {
+    let mut known: HashMap<&str, Option<&crate::app::MemberRow>> =
+        app.snapshot.messages.iter().map(|row| (row.author.as_str(), None)).collect();
+    for member in &app.snapshot.members {
+        if let Some(slot) = known.get_mut(member.name.as_str())
+            && slot.is_none()
+        {
+            *slot = Some(member);
+        }
+    }
+    let mut out = HashMap::new();
+    for row in &app.snapshot.messages {
+        let (name, hue) = (row.author.as_str(), row.author_hue);
+        out.entry((name, hue))
+            .or_insert_with(|| super::tint(app, known[name], name, Some(u64::from(hue))));
+    }
+    out
+}
+
 /// one line of the conversation, before it knows what row it will land on
 enum Piece {
     /// a line of air
@@ -159,10 +186,12 @@ enum Piece {
     Rule(String, Token),
     /// a line of a message, by the message's index
     Said(usize, Said),
+    /// the same, out of the lines the message was laid out as
+    Line(usize, Rc<Vec<Said>>, usize),
 }
 
 /// a line of a message
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Said {
     spans: Vec<Span<'static>>,
     /// what sits at the end of the line, against the right of the measure: the clock of a
@@ -224,6 +253,22 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
     } else {
         app.snapshot.messages.get(app.message_index).filter(|_| focused).map(|row| &row.id)
     };
+    let colors = colors(app);
+    let color_of = |row: &MessageRow| colors[&(row.author.as_str(), row.author_hue)];
+    let by_id: HashMap<&str, &MessageRow> =
+        app.snapshot.messages.iter().map(|row| (row.id.as_str(), row)).collect();
+    // what every message is laid out with, so that a change of it lays them all out again
+    let stamp = {
+        let mut state = DefaultHasher::new();
+        theme.stamp(&mut state);
+        (column.measure, app.thread_open.is_some()).hash(&mut state);
+        for binding in [Binding::OpenSelected, Binding::ThreadOpen] {
+            app.keymap.keys_label(binding).hash(&mut state);
+        }
+        state.finish()
+    };
+    let mut before_this = std::mem::take(&mut app.talk.borrow_mut().laid);
+    let mut laid = HashMap::with_capacity(app.snapshot.messages.len());
     for (index, message) in app.snapshot.messages.iter().enumerate() {
         let mut together = grouped(index, app);
         let before = pieces.len();
@@ -251,17 +296,41 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
         if !together && !ruled && !pieces.is_empty() {
             pieces.push(Piece::Air);
         }
-        let color = person(app, &message.author, Some(u64::from(message.author_hue)));
+        let color = color_of(message);
         let start = pieces.len();
         opens.push(
             (before..start).find(|at| !matches!(pieces[*at], Piece::Air)).unwrap_or(start),
         );
         let picked = about == Some(&message.id);
-        for line in lines_of(app, message, color, column, together, picked) {
-            pieces.push(Piece::Said(index, line));
-        }
+        let from = {
+            let mut state = DefaultHasher::new();
+            let editing = app.edit_target.as_deref() == Some(message.id.as_str());
+            (stamp, message, color, together, picked, editing).hash(&mut state);
+            if let Some(answered) = message.reply_to.as_ref().and_then(|(id, _)| by_id.get(id.as_str())) {
+                (&answered.body, color_of(answered)).hash(&mut state);
+            }
+            if let Some(thread) = &message.thread_id {
+                let row = app.snapshot.threads.iter().find(|row| &row.id == thread);
+                row.map(|row| &row.name).hash(&mut state);
+            }
+            if !message.medias.is_empty() {
+                app.media.borrow().version.hash(&mut state);
+            }
+            state.finish()
+        };
+        let (id, lines) = match before_this.remove_entry(&message.id) {
+            Some((id, (known, lines))) if known == from => (id, lines),
+            _ => {
+                let lines = lines_of(app, message, color, column, together, picked);
+                (message.id.clone(), Rc::new(lines))
+            }
+        };
+        pieces.extend((0..lines.len()).map(|line| Piece::Line(index, Rc::clone(&lines), line)));
+        laid.insert(id, (from, lines));
         spans.push((start, pieces.len().saturating_sub(1)));
     }
+
+    app.talk.borrow_mut().laid = laid;
 
     // who is typing gets a line of its own under the last thing said, not one that reads
     // as part of it, as long as that line does not cost the pane a message
@@ -316,10 +385,18 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
         }
         let y = (top + row) as u16;
         let line = Rect { y, height: 1, ..inner };
-        match piece {
-            Piece::Air => {}
-            Piece::Rule(words, token) => rule(buf, theme, line, column, words, *token),
-            Piece::Said(index, said) => {
+        let said = match piece {
+            Piece::Air => None,
+            Piece::Rule(words, token) => {
+                rule(buf, theme, line, column, words, *token);
+                None
+            }
+            Piece::Said(index, said) => Some((index, said)),
+            Piece::Line(index, lines, at) => Some((index, &lines[*at])),
+        };
+        match said {
+            None => {}
+            Some((index, said)) => {
                 let message = &app.snapshot.messages[*index];
                 let here = about == Some(&message.id);
                 let glow = {
@@ -948,13 +1025,13 @@ fn pictures(app: &App, message: &MessageRow, measure: usize, out: &mut Vec<Said>
         .clamp(8, 72);
     // ten rows at most: a picture should sit in the conversation, not be it
     let tall = (room / 2).clamp(3, 10);
-    let (rendered, why): (Vec<Option<crate::media::Rendered>>, Vec<String>) = {
+    let (rendered, why): (Vec<Option<Rc<crate::media::Rendered>>>, Vec<String>) = {
         let mut cache = app.media.borrow_mut();
         let rendered = message
             .medias
             .iter()
             .take(count)
-            .map(|path| cache.get(path, room, tall).cloned())
+            .map(|path| cache.get(path, room, tall))
             .collect();
         // the reason is read in the same breath as the miss, so a picture that is not on
         // screen can say why rather than shrugging at the reader
@@ -1023,13 +1100,13 @@ fn pictures(app: &App, message: &MessageRow, measure: usize, out: &mut Vec<Said>
 /// a picture that has not been drawn yet keeps its column, so the ones beside it do not
 /// jump about as they arrive
 pub(super) fn picture_rows(
-    images: &[Option<crate::media::Rendered>],
+    images: &[Option<impl std::borrow::Borrow<crate::media::Rendered>>],
     names: &[String],
     room: u16,
     theme: &Theme,
 ) -> Vec<ratatui::text::Line<'static>> {
     let drawn: Vec<Option<Vec<ratatui::text::Line<'static>>>> =
-        images.iter().map(|image| image.as_ref().map(|image| image.lines())).collect();
+        images.iter().map(|image| image.as_ref().map(|image| image.borrow().lines())).collect();
     let rows = drawn.iter().flatten().map(Vec::len).max().unwrap_or(0);
     (0..rows)
         .map(|row| {
@@ -1038,7 +1115,7 @@ pub(super) fn picture_rows(
                 if index > 0 {
                     spans.push(Span::raw(" "));
                 }
-                let wide = images[index].as_ref().map(|image| image.width).unwrap_or(room);
+                let wide = images[index].as_ref().map(|image| image.borrow().width).unwrap_or(room);
                 match lines {
                     Some(lines) => match lines.get(row) {
                         Some(line) => spans.extend(line.spans.iter().cloned()),

@@ -11,6 +11,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, RwLock};
 
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::error::Error;
@@ -19,6 +20,15 @@ use crate::model::{Channel, Guild, Member, Message, ReadState, Relationship, Use
 
 /// how many messages one channel keeps in memory before the oldest are dropped
 pub const MESSAGES_PER_CHANNEL: usize = 200;
+
+/// how many are kept of a channel nobody has opened lately: a couple of screens to show at
+/// once while discord is asked for its page again, and plenty for the inbox to look through
+const QUIET: usize = 100;
+/// how many channels count as opened lately
+const LATELY: usize = 40;
+/// the channel being read may hold this many times the cap, which is what reading back
+/// through its history or jumping to an old message needs
+const READING: usize = 5;
 
 /// a guild as the interface needs it: a rail entry with its counts
 #[derive(Debug, Clone)]
@@ -95,18 +105,83 @@ pub struct Cache {
     messages: HashMap<ChannelId, VecDeque<Message>>,
     users: HashMap<UserId, User>,
     members: HashMap<GuildId, HashMap<UserId, Member>>,
-    presences: HashMap<(GuildId, UserId), String>,
+    presences: HashMap<(GuildId, UserId), &'static str>,
     voice: HashMap<(GuildId, UserId), VoiceWhere>,
     relationships: Vec<Relationship>,
     read_state: HashMap<ChannelId, ReadState>,
     typing: HashMap<ChannelId, Vec<TypingEntry>>,
     max_messages: usize,
+    /// the channels that were opened last, the one being read at the end
+    opened: VecDeque<ChannelId>,
+    /// goes up for a server whenever its people, their roles or their statuses change
+    crowds: HashMap<GuildId, u64>,
+}
+
+/// the statuses there are, so that a big server's are not a string each
+fn status_word(status: &str) -> &'static str {
+    match status {
+        "online" => "online",
+        "idle" => "idle",
+        "dnd" => "dnd",
+        _ => "offline",
+    }
 }
 
 impl Cache {
     /// an empty cache with the default message cap
     pub fn new() -> Self {
         Self { max_messages: MESSAGES_PER_CHANNEL, ..Self::default() }
+    }
+
+    /// an empty cache that keeps this many messages of a channel
+    pub fn keeping(messages: usize) -> Self {
+        Self { max_messages: messages.max(1), ..Self::default() }
+    }
+
+    /// a number that is another one once anything about a server's people has changed, so a
+    /// list of thousands of them is only made again when there is a reason to
+    pub fn crowd(&self, guild: GuildId) -> u64 {
+        self.crowds.get(&guild).copied().unwrap_or(0)
+    }
+
+    fn stir(&mut self, guild: GuildId) {
+        *self.crowds.entry(guild).or_default() += 1;
+    }
+
+    /// how many messages a channel may hold right now
+    fn room(&self, channel: ChannelId) -> usize {
+        if self.opened.back() == Some(&channel) {
+            self.max_messages * READING
+        } else if self.opened.contains(&channel) {
+            self.max_messages
+        } else {
+            QUIET.min(self.max_messages)
+        }
+    }
+
+    /// a channel is being read from now on: it gets the most room, and the ones that were
+    /// read before it give theirs back
+    pub fn open(&mut self, channel: ChannelId) {
+        self.opened.retain(|known| *known != channel);
+        self.opened.push_back(channel);
+        while self.opened.len() > LATELY {
+            if let Some(gone) = self.opened.pop_front() {
+                self.trim(gone);
+            }
+        }
+        if let Some(before) = self.opened.iter().rev().nth(1).copied() {
+            self.trim(before);
+        }
+    }
+
+    fn trim(&mut self, channel: ChannelId) {
+        let room = self.room(channel);
+        if let Some(list) = self.messages.get_mut(&channel)
+            && list.len() > room
+        {
+            list.drain(..list.len() - room);
+            list.shrink_to_fit();
+        }
     }
 
     /// the account we are signed in as
@@ -148,9 +223,24 @@ impl Cache {
         }
     }
 
+    /// the newest messages in a channel, newest first, to look through without copying
+    pub fn newest(&self, channel: ChannelId) -> impl Iterator<Item = &Message> {
+        self.messages.get(&channel).into_iter().flat_map(|list| list.iter().rev())
+    }
+
+    /// every message held of a channel, oldest first
+    pub fn conversation(&self, channel: ChannelId) -> impl Iterator<Item = &Message> {
+        self.messages.get(&channel).into_iter().flatten()
+    }
+
+    /// every channel that belongs to a server
+    pub fn all_channels(&self) -> impl Iterator<Item = &Channel> {
+        self.channels.values().filter(|channel| channel.guild_id.is_some())
+    }
+
     /// one message, if it is cached
     pub fn message(&self, channel: ChannelId, id: MessageId) -> Option<&Message> {
-        self.messages.get(&channel)?.iter().find(|m| m.id == id)
+        self.messages.get(&channel)?.iter().rev().find(|m| m.id == id)
     }
 
     /// a user
@@ -170,15 +260,10 @@ impl Cache {
             .get(&guild)
             .map(|m| m.values().collect())
             .unwrap_or_default();
-        list.sort_by(|a, b| {
-            let name = |m: &&Member| {
-                m.nick
-                    .clone()
-                    .or_else(|| m.user.as_ref().map(|u| u.display_name().to_owned()))
-                    .unwrap_or_default()
-                    .to_lowercase()
-            };
-            name(a).cmp(&name(b))
+        // the name is worked out once for each, not once for each comparison
+        list.sort_by_cached_key(|member| {
+            let name = member.nick.as_deref().or(member.user.as_ref().map(User::display_name));
+            name.unwrap_or_default().to_lowercase()
         });
         list
     }
@@ -216,12 +301,7 @@ impl Cache {
 
     /// a member's presence string: online, idle, dnd, offline
     pub fn presence(&self, guild: GuildId, user: UserId) -> &'static str {
-        match self.presences.get(&(guild, user)).map(String::as_str) {
-            Some("online") => "online",
-            Some("idle") => "idle",
-            Some("dnd") => "dnd",
-            _ => "offline",
-        }
+        self.presences.get(&(guild, user)).copied().unwrap_or("offline")
     }
 
     /// how far a channel has been read
@@ -259,23 +339,39 @@ impl Cache {
 
     /// unread and mention counts for one guild
     pub fn guild_summary(&self, guild: GuildId) -> GuildSummary {
-        let entry = self.guild(guild);
-        let mut unread_channels = 0;
-        let mut mentions = 0;
-        for channel in self.channels.values().filter(|c| c.guild_id == Some(guild)) {
-            if self.is_unread(channel.id) {
-                unread_channels += 1;
-            }
-            mentions += self
-                .read_state
-                .get(&channel.id)
-                .map(|r| r.mention_count)
-                .unwrap_or(0);
+        let waiting = self.waiting(|id| id == guild);
+        self.summary_of(guild, self.guild(guild), &waiting)
+    }
+
+    /// the same for every guild, in the order discord sent them, in one walk over the
+    /// channels rather than one for each guild
+    pub fn guild_summaries(&self) -> Vec<GuildSummary> {
+        let waiting = self.waiting(|_| true);
+        self.guilds.iter().map(|guild| self.summary_of(guild.id, Some(guild), &waiting)).collect()
+    }
+
+    fn waiting(&self, wanted: impl Fn(GuildId) -> bool) -> HashMap<GuildId, (u32, u32)> {
+        let mut out: HashMap<GuildId, (u32, u32)> = HashMap::new();
+        for channel in self.channels.values() {
+            let Some(guild) = channel.guild_id.filter(|id| wanted(*id)) else { continue };
+            let count = out.entry(guild).or_default();
+            count.0 += u32::from(self.is_unread(channel.id));
+            count.1 += self.read_state.get(&channel.id).map_or(0, |state| state.mention_count);
         }
+        out
+    }
+
+    fn summary_of(
+        &self,
+        id: GuildId,
+        guild: Option<&Guild>,
+        waiting: &HashMap<GuildId, (u32, u32)>,
+    ) -> GuildSummary {
+        let (unread_channels, mentions) = waiting.get(&id).copied().unwrap_or_default();
         GuildSummary {
-            id: guild,
-            name: entry.map(|g| g.name.clone()).unwrap_or_default(),
-            icon: entry.and_then(|g| g.icon.clone()),
+            id,
+            name: guild.map(|g| g.name.clone()).unwrap_or_default(),
+            icon: guild.and_then(|g| g.icon.clone()),
             unread_channels,
             mentions,
         }
@@ -316,8 +412,22 @@ impl Cache {
                 if let Some(id) = body.get("id").and_then(|v| v.as_str()) {
                     let id = GuildId::parse(id)?;
                     self.guilds.retain(|g| g.id != id);
-                    self.channels.retain(|_, c| c.guild_id != Some(id));
+                    // everything that was only about this server goes with it
+                    let (messages, typing, read) =
+                        (&mut self.messages, &mut self.typing, &mut self.read_state);
+                    self.channels.retain(|channel, c| {
+                        let stays = c.guild_id != Some(id);
+                        if !stays {
+                            messages.remove(channel);
+                            typing.remove(channel);
+                            read.remove(channel);
+                        }
+                        stays
+                    });
                     self.members.remove(&id);
+                    self.crowds.remove(&id);
+                    self.presences.retain(|(guild, _), _| *guild != id);
+                    self.voice.retain(|(guild, _), _| *guild != id);
                 }
             }
             // a thread is a channel with a parent, so the same body lands the same way
@@ -351,25 +461,35 @@ impl Cache {
     }
 
     fn remember_user(&mut self, user: &User) {
-        self.users.insert(user.id, user.clone());
+        // the same person says a hundred things in a row, and is not copied for each
+        match self.users.get_mut(&user.id) {
+            Some(known)
+                if known.username == user.username
+                    && known.global_name == user.global_name
+                    && known.avatar == user.avatar => {}
+            Some(known) => *known = user.clone(),
+            None => {
+                self.users.insert(user.id, user.clone());
+            }
+        }
     }
 
     fn apply_ready(&mut self, body: &Value) -> Result<(), Error> {
-        let user: User = serde_json::from_value(body.get("user").cloned().unwrap_or(Value::Null))
+        let user: User = User::deserialize(body.get("user").unwrap_or(&Value::Null))
             .map_err(|e| Error::Protocol(format!("ready.user: {e}")))?;
         self.remember_user(&user);
         self.me = Some(user);
 
         if let Some(guilds) = body.get("guilds").and_then(|v| v.as_array()) {
             for raw in guilds {
-                let guild: Guild = serde_json::from_value(raw.clone())
+                let guild: Guild = Guild::deserialize(raw)
                     .map_err(|e| Error::Protocol(format!("ready.guild: {e}")))?;
                 self.ingest_guild(guild);
             }
         }
         if let Some(states) = body.get("read_state").and_then(|v| v.as_array()) {
             for raw in states {
-                if let Ok(state) = serde_json::from_value::<ReadState>(raw.clone()) {
+                if let Ok(state) = ReadState::deserialize(raw) {
                     self.read_state.insert(state.id, state);
                 }
             }
@@ -378,6 +498,7 @@ impl Cache {
     }
 
     fn ingest_guild(&mut self, guild: Guild) {
+        self.stir(guild.id);
         for channel in &guild.channels {
             self.channels.insert(channel.id, channel.clone());
         }
@@ -395,7 +516,7 @@ impl Cache {
         if let Some(presences) = &guild.presences {
             for presence in presences {
                 self.presences
-                    .insert((guild.id, presence.user_id), presence.status.clone());
+                    .insert((guild.id, presence.user_id), status_word(&presence.status));
             }
         }
         // a guild create carries who is already sitting in voice, so a client that
@@ -437,31 +558,36 @@ impl Cache {
     }
 
     fn apply_guild(&mut self, body: &Value) -> Result<(), Error> {
-        let guild: Guild = serde_json::from_value(body.clone())
+        let guild = Guild::deserialize(body)
             .map_err(|e| Error::Protocol(format!("guild: {e}")))?;
         self.ingest_guild(guild);
         Ok(())
     }
 
     fn apply_channel(&mut self, body: &Value) -> Result<(), Error> {
-        let channel: Channel = serde_json::from_value(body.clone())
+        let channel = Channel::deserialize(body)
             .map_err(|e| Error::Protocol(format!("channel: {e}")))?;
         self.channels.insert(channel.id, channel);
         Ok(())
     }
 
     fn apply_message_create(&mut self, body: &Value) -> Result<(), Error> {
-        let message: Message = serde_json::from_value(body.clone())
+        let message = Message::deserialize(body)
             .map_err(|e| Error::Protocol(format!("message: {e}")))?;
         self.remember_user(&message.author);
+        let mut message = message;
+        slim(&mut message);
+        let room = self.room(message.channel_id);
         let list = self.messages.entry(message.channel_id).or_default();
-        if let Some(existing) = list.iter_mut().find(|m| m.id == message.id) {
-            *existing = message;
-        } else {
-            list.push_back(message);
-            while list.len() > self.max_messages {
-                list.pop_front();
-            }
+        // a page of history can arrive after what was said since, so a message goes where
+        // its id says it belongs. it is nearly always the end
+        match list.iter().rposition(|known| known.id <= message.id) {
+            Some(at) if list[at].id == message.id => list[at] = message,
+            Some(at) => list.insert(at + 1, message),
+            None => list.push_front(message),
+        }
+        while list.len() > room {
+            list.pop_front();
         }
         Ok(())
     }
@@ -509,7 +635,7 @@ impl Cache {
     /// discord sends the whole relationship, so the row is replaced rather than
     /// merged: a request that is accepted comes back as the same id with a new kind
     fn apply_relationship(&mut self, body: &Value) -> Result<(), Error> {
-        let relationship: Relationship = serde_json::from_value(body.clone()).map_err(|err| {
+        let relationship = Relationship::deserialize(body).map_err(|err| {
             Error::Protocol(format!("a relationship that could not be read: {err}"))
         })?;
         self.users.insert(relationship.user.id, relationship.user.clone());
@@ -544,7 +670,7 @@ impl Cache {
             .map(|u| u.display_name().to_owned())
             .unwrap_or_else(|| "someone".to_owned());
         let entry = self.typing.entry(channel_id).or_default();
-        entry.retain(|t| t.user != user_id);
+        entry.retain(|t| t.user != user_id && t.since.elapsed() < TYPING_WINDOW);
         entry.push(TypingEntry {
             user: user_id,
             name,
@@ -598,10 +724,12 @@ impl Cache {
         let status = body
             .get("status")
             .and_then(|v| v.as_str())
-            .unwrap_or("offline")
-            .to_owned();
+            .unwrap_or("offline");
         if let Some(guild_id) = guild_id {
-            self.presences.insert((guild_id, user_id), status);
+            let status = status_word(status);
+            if self.presences.insert((guild_id, user_id), status) != Some(status) {
+                self.stir(guild_id);
+            }
         }
         Ok(())
     }
@@ -610,7 +738,7 @@ impl Cache {
         let guild_id = GuildId::parse(
             body.get("guild_id").and_then(|v| v.as_str()).unwrap_or_default(),
         )?;
-        let member: Member = serde_json::from_value(body.clone())
+        let member = Member::deserialize(body)
             .map_err(|e| Error::Protocol(format!("member: {e}")))?;
         let user_id = member
             .user
@@ -621,6 +749,7 @@ impl Cache {
             self.remember_user(user);
         }
         self.members.entry(guild_id).or_default().insert(user_id, member);
+        self.stir(guild_id);
         Ok(())
     }
 
@@ -634,6 +763,7 @@ impl Cache {
                 .and_then(|v| v.as_str())
                 .unwrap_or_default(),
         )?;
+        self.stir(guild_id);
         if let Some(members) = self.members.get_mut(&guild_id) {
             members.remove(&user_id);
         }
@@ -650,11 +780,12 @@ impl Cache {
         let members = body
             .get("members")
             .and_then(|value| value.as_array())
-            .cloned()
+            .map(Vec::as_slice)
             .unwrap_or_default();
+        self.stir(guild);
         let entry = self.members.entry(guild).or_default();
         for value in members {
-            if let Ok(member) = serde_json::from_value::<Member>(value) {
+            if let Ok(member) = Member::deserialize(value) {
                 if let Some(user) = &member.user {
                     entry.insert(user.id, member.clone());
                     self.users.insert(user.id, user.clone());
@@ -685,6 +816,20 @@ impl Cache {
         Ok(())
     }
 
+}
+
+/// leave out of a message what nothing reads once it is in the cache: who the sender is in
+/// this server is asked of the members, and of what a reply answers only who and what is
+fn slim(message: &mut Message) {
+    message.member = None;
+    if let Some(answered) = &mut message.referenced_message {
+        answered.member = None;
+        answered.referenced_message = None;
+        answered.embeds = Vec::new();
+        answered.attachments = Vec::new();
+        answered.mentions = Vec::new();
+        answered.reactions = None;
+    }
 }
 
 /// a cheap, read-only handle the interface holds
@@ -974,6 +1119,51 @@ mod tests {
         assert_eq!(cache.me().unwrap().username, "aarav");
         assert_eq!(cache.guilds().len(), 1);
         assert_eq!(cache.channels(GuildId(100)).len(), 1);
+    }
+
+    #[test]
+    fn history_goes_above_what_was_said_since() {
+        let mut cache = Cache::new();
+        for id in [50, 51, 30, 31, 50, 40] {
+            cache.apply("MESSAGE_CREATE", &message_json(id, 7, "hey")).unwrap();
+        }
+        let ids: Vec<u64> = cache.conversation(ChannelId(7)).map(|m| m.id.0).collect();
+        assert_eq!(ids, [30, 31, 40, 50, 51]);
+    }
+
+    #[test]
+    fn a_channel_nobody_reads_is_kept_short_and_one_being_read_is_not() {
+        let mut cache = Cache::new();
+        cache.open(ChannelId(7));
+        for id in 1..=1500 {
+            cache.apply("MESSAGE_CREATE", &message_json(id, 7, "read")).unwrap();
+            cache.apply("MESSAGE_CREATE", &message_json(id, 8, "not read")).unwrap();
+        }
+        let held = |cache: &Cache, id| cache.conversation(ChannelId(id)).count();
+        assert_eq!((held(&cache, 7), held(&cache, 8)), (MESSAGES_PER_CHANNEL * READING, QUIET));
+        // leaving it gives most of that back, and enough other channels the rest
+        cache.open(ChannelId(8));
+        assert_eq!(held(&cache, 7), MESSAGES_PER_CHANNEL);
+        for id in 100..100 + LATELY as u64 {
+            cache.open(ChannelId(id));
+        }
+        assert_eq!(held(&cache, 7), QUIET);
+        assert_eq!(cache.newest(ChannelId(7)).next().unwrap().id.0, 1500);
+    }
+
+    #[test]
+    fn a_server_that_is_left_takes_everything_about_it() {
+        let mut cache = Cache::new();
+        cache
+            .apply(
+                "GUILD_CREATE",
+                &json!({ "id": "5", "name": "gone", "channels": [{ "id": "7", "guild_id": "5", "type": 0 }] }),
+            )
+            .unwrap();
+        cache.apply("MESSAGE_CREATE", &message_json(1, 7, "hey")).unwrap();
+        cache.apply("PRESENCE_UPDATE", &json!({ "user": "9", "guild_id": "5", "status": "online" })).unwrap();
+        cache.apply("GUILD_DELETE", &json!({ "id": "5" })).unwrap();
+        assert!(cache.messages.is_empty() && cache.presences.is_empty() && cache.channels.is_empty());
     }
 
     #[test]

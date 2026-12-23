@@ -2,7 +2,7 @@
 //! a patched font switches one struct instead of every widget.
 
 /// one glyph set
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Icons {
     /// marker before the selected row
     pub selection: &'static str,

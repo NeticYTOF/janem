@@ -21,65 +21,58 @@ use crate::app::{
 /// every event.
 pub fn inbox(cache: &janem_discord::Cache, dms: &[Channel], limit: usize) -> Vec<InboxRow> {
     let me = cache.me().map(|user| user.id);
-    // the row names its server when the list shows every server, so the names are
-    // looked up once here rather than once per row
-    let names: std::collections::HashMap<String, String> = cache
-        .guilds()
-        .into_iter()
-        .map(|guild| (guild.id.to_string(), guild.name.clone()))
-        .collect();
     let mut rows: Vec<InboxRow> = Vec::new();
 
-    let mut consider = |channel: &Channel, direct: bool| {
-        if !cache.is_unread(channel.id) && !direct {
-            return;
-        }
-        for message in cache.messages(channel.id, 50).iter().rev() {
-            let mine = me.is_some_and(|id| message.author.id == id);
-            if mine {
-                continue;
-            }
-            let for_me = direct || me.is_some_and(|id| message.mentions_user(id));
-            if !for_me {
-                continue;
-            }
-            let preview = inbox_preview(&message.content);
-            rows.push(InboxRow {
-                guild: if direct {
-                    "dm".to_owned()
-                } else {
-                    channel.guild_id.map(|id| id.to_string()).unwrap_or_default()
-                },
-                guild_name: if direct {
-                    String::new()
-                } else {
-                    channel
-                        .guild_id
-                        .and_then(|id| names.get(&id.to_string()).cloned())
-                        .unwrap_or_default()
-                },
-                channel: channel.id.to_string(),
-                channel_name: channel.display_name(),
-                author: message.author.display_name().to_owned(),
-                preview,
-                message_id: message.id.to_string(),
-            });
+    let mut consider = |channel: &Channel, server: Option<&str>| {
+        for message in cache.newest(channel.id).take(50) {
             if rows.len() >= limit {
                 return;
             }
+            if me == Some(message.author.id) {
+                continue;
+            }
+            let for_me = server.is_none() || me.is_some_and(|id| message.mentions_user(id));
+            if !for_me {
+                continue;
+            }
+            rows.push(InboxRow {
+                guild: match server {
+                    None => "dm".to_owned(),
+                    Some(_) => channel.guild_id.map(|id| id.to_string()).unwrap_or_default(),
+                },
+                guild_name: server.unwrap_or_default().to_owned(),
+                channel: channel.id.to_string(),
+                channel_name: channel.display_name(),
+                author: message.author.display_name().to_owned(),
+                preview: inbox_preview(&message.content),
+                message_id: message.id.to_string(),
+            });
         }
     };
 
-    for guild in cache.guilds() {
-        for channel in cache.channels(guild.id) {
-            if channel.is_category() {
-                continue;
-            }
-            consider(channel, false);
-        }
+    // the servers in their own order and the channels in theirs, of the few that have
+    // something unread in them and something held to look through
+    let order: std::collections::HashMap<GuildId, (usize, &str)> = cache
+        .guilds()
+        .iter()
+        .enumerate()
+        .map(|(at, guild)| (guild.id, (at, guild.name.as_str())))
+        .collect();
+    let mut waiting: Vec<(usize, &str, &Channel)> = cache
+        .all_channels()
+        .filter(|channel| !channel.is_category() && cache.is_unread(channel.id))
+        .filter(|channel| cache.newest(channel.id).next().is_some())
+        .filter_map(|channel| {
+            let (at, name) = order.get(&channel.guild_id?)?;
+            Some((*at, *name, channel))
+        })
+        .collect();
+    waiting.sort_by_key(|(at, _, channel)| (*at, channel.position.unwrap_or(0), channel.id.0));
+    for (_, name, channel) in waiting {
+        consider(channel, Some(name));
     }
     for channel in dms {
-    consider(channel, true);
+        consider(channel, None);
     }
     rows
 }
@@ -93,6 +86,9 @@ fn inbox_preview(content: &str) -> String {
 }
 
 /// build the whole snapshot for one guild and one channel
+///
+/// `people` is the guild's members when they are known already and nothing about them has
+/// changed, which in a big server is most of the work
 pub fn snapshot(
     cache: &CacheView,
     dms: &[Channel],
@@ -101,6 +97,7 @@ pub fn snapshot(
     channel: Option<ChannelId>,
     connection: &ConnectionState,
     latency_ms: Option<u128>,
+    people: Option<Vec<MemberRow>>,
 ) -> Snapshot {
     cache.read(|cache| {
         let me = cache.me().map(|user| user.id);
@@ -117,15 +114,12 @@ pub fn snapshot(
                 .count() as u32,
             mentions: 0,
         }];
-        guilds.extend(cache.guilds().iter().map(|guild| {
-                let summary = cache.guild_summary(guild.id);
-                GuildRow {
-                    id: guild.id.to_string(),
-                    name: guild.name.clone(),
-                    unread: summary.unread_channels,
-                    mentions: summary.mentions,
-                }
-            }));
+        guilds.extend(cache.guild_summaries().into_iter().map(|summary| GuildRow {
+            id: summary.id.to_string(),
+            name: summary.name,
+            unread: summary.unread_channels,
+            mentions: summary.mentions,
+        }));
 
         // no guild means the dm rail is selected, and the channel list is the dms
         let channels = match guild {
@@ -164,65 +158,54 @@ pub fn snapshot(
 
         let messages = match channel {
             Some(channel_id) => cache
-                .messages(channel_id, 200)
-                .iter()
+                .conversation(channel_id)
                 .map(|message| message_row(message, me))
                 .collect(),
             None => Vec::new(),
         };
 
+        let known = people.is_some();
         let members = match guild {
-            Some(guild_id) => cache
-                .members(guild_id)
-                .into_iter()
-                .map(|member| {
-                    let user_id = member.user.as_ref().map(|u| u.id).unwrap_or_default();
-                    MemberRow {
-                        id: user_id.to_string(),
-                        // role names, highest first, which is how discord shows them
-                        roles: {
-                            let guild = cache.guild(guild_id);
-                            let mut names: Vec<(i32, String)> = member
+            _ if known => people.unwrap_or_default(),
+            Some(guild_id) => {
+                // each role is looked up for everybody who has it, so they are found by id
+                let roles: std::collections::HashMap<_, _> = cache
+                    .guild(guild_id)
+                    .map(|guild| guild.roles.iter().map(|role| (role.id, role)).collect())
+                    .unwrap_or_default();
+                cache
+                    .members(guild_id)
+                    .into_iter()
+                    .map(|member| {
+                        let user_id = member.user.as_ref().map(|u| u.id).unwrap_or_default();
+                        // highest first, which is how discord shows them
+                        let mut has: Vec<_> =
+                            member.roles.iter().filter_map(|id| roles.get(id).copied()).collect();
+                        has.sort_by_key(|role| std::cmp::Reverse(role.position));
+                        MemberRow {
+                            id: user_id.to_string(),
+                            role_position: has.first().map_or(0, |role| role.position),
+                            roles: has.into_iter().map(|role| role.name.clone()).collect(),
+                            joined: member
+                                .joined_at
+                                .as_ref()
+                                .map(|at| at.chars().take(10).collect()),
+                            name: member
+                                .nick
+                                .clone()
+                                .or_else(|| member.user.as_ref().map(|u| u.display_name().to_owned()))
+                                .unwrap_or_else(|| "someone".to_owned()),
+                            status: cache.presence(guild_id, user_id).to_owned(),
+                            role_color: member
                                 .roles
-                                .iter()
-                                .filter_map(|id| {
-                                    guild
-                                        .and_then(|g| g.roles.iter().find(|role| role.id == *id))
-                                        .map(|role| (role.position, role.name.clone()))
-                                })
-                                .collect();
-                            names.sort_by(|a, b| b.0.cmp(&a.0));
-                            names.into_iter().map(|(_, name)| name).collect()
-                        },
-                        role_position: member
-                            .roles
-                            .iter()
-                            .filter_map(|id| {
-                                cache
-                                    .guild(guild_id)?
-                                    .roles
-                                    .iter()
-                                    .find(|role| role.id == *id)
-                                    .map(|role| role.position)
-                            })
-                            .max()
-                            .unwrap_or(0),
-                        joined: member.joined_at.as_ref().map(|at| at.chars().take(10).collect()),
-                        name: member
-                            .nick
-                            .clone()
-                            .or_else(|| member.user.as_ref().map(|u| u.display_name().to_owned()))
-                            .unwrap_or_else(|| "someone".to_owned()),
-                        status: cache.presence(guild_id, user_id).to_owned(),
-                        role_color: member
-                            .roles
-                            .first()
-                            .and_then(|role| cache.guild(guild_id)?.roles.iter().find(|r| r.id == *role))
-                            .and_then(|role| role.rgb()),
-                        bot: member.user.as_ref().and_then(|u| u.bot).unwrap_or(false),
-                    }
-                })
-                .collect(),
+                                .first()
+                                .and_then(|role| roles.get(role))
+                                .and_then(|role| role.rgb()),
+                            bot: member.user.as_ref().and_then(|u| u.bot).unwrap_or(false),
+                        }
+                    })
+                    .collect()
+            }
             None => Vec::new(),
         };
 
@@ -312,7 +295,9 @@ pub fn snapshot(
             search_results: Vec::new(),
             members: {
                 let mut members = members;
-                crate::app::group_members(&mut members);
+                if !known {
+                    crate::app::group_members(&mut members);
+                }
                 members
             },
             member_count: guild

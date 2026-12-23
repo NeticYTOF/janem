@@ -36,6 +36,22 @@
 >   and off (`street`), sakura has a snowy mountain over cherry trees (`valley`), tide has the moon's
 >   road on the water and a lantern boat (`boat`), matcha has misty hills (`misty`), aurora has firs.
 >   `Canvas::mist` fades a foot to what was behind it; `wash_below` skips the empty sky.
+> - **Big accounts** (after `22278d4`). Measure with
+>   `cargo run --release --example weigh -p janem-tui [-- huge]`; the mock is far too small to show any of it.
+>   - `store.rs` reads a channel's file from its end (`tail`), leaves out what it already has
+>     (`append_page`) and cuts a file over 32 MB back to its newest 16 MB. It used to read the
+>     whole file for every message, and add a page of duplicates every time a channel was opened.
+>   - `Cache` keeps messages in id order. The channel being read may hold 5 times
+>     `messages_per_channel`, the last 40 opened hold it once, others 100 (`Cache::open`, `room`).
+>     The setting used to be written and never read. A server that is left takes its data with it.
+>   - `Live` rebuilds at once for what is being read or was just moved to, and gathers the rest
+>     for 0.3 s. Members are rebuilt only when `Cache::crowd` changes, and every 2 s at most over 1000.
+>   - `talk.rs` keeps each message as laid out (`Memory::laid`), keyed by a hash of everything it
+>     is drawn from. **Anything new that `lines_of` reads has to go into that hash.**
+>   - The people pane makes only the rows that show (`paint::long_list`). `person()` walks all the
+>     members, so do not call it in a loop: look the member up once and use `tint`.
+>   - Decoded pictures are kept up to about 30 MB, oldest look let go first.
+>   - The owner wants it lean without fighting over the last megabyte.
 > - Still not tried: `janem translucent`, a live Discord session, and the crossfade by eye.
 
 Written 2026-12-23 for a session that knows nothing. Read all of it before changing anything.

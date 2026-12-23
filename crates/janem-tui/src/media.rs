@@ -16,6 +16,7 @@
 //! rows ready to draw.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
@@ -236,36 +237,91 @@ pub fn placeholder(name: &str, reason: &str) -> String {
     format!("[image: {name} - {reason}]")
 }
 
+/// one picture at one size
+#[derive(Debug)]
+struct Kept {
+    size: (u16, u16),
+    /// nothing, when it could not be read
+    drawn: Option<Rc<Rendered>>,
+    /// when it was last asked for, by the cache's own count
+    used: u64,
+}
+
+impl Kept {
+    fn cells(&self) -> usize {
+        self.drawn.as_ref().map_or(0, |drawn| drawn.width as usize * drawn.height as usize)
+    }
+}
+
 /// decoded images, kept between frames so scrolling does not re-decode
 #[derive(Debug, Default)]
 pub struct ImageCache {
-    entries: HashMap<String, Option<Rendered>>,
+    entries: HashMap<String, Vec<Kept>>,
     /// why a picture is not on screen, by path, so the line that says so can say why
     reasons: HashMap<String, String>,
+    count: u64,
+    /// goes up when something is forgotten, so what was drawn from it is drawn again
+    pub version: u64,
 }
 
 impl ImageCache {
+    /// how many cells of picture are kept: about thirty megabytes of them,
+    /// so that scrolling back past a picture does not have to read it again
+    const ROOM: usize = 4_000_000;
+
     /// an empty cache
     pub fn new() -> Self {
         Self::default()
     }
 
     /// get an image at a size, decoding it once
-    pub fn get(&mut self, path: &str, width: u16, height: u16) -> Option<&Rendered> {
-        let key = format!("{path}@{width}x{height}");
-        if !self.entries.contains_key(&key) {
-            match half_blocks_or_why(std::path::Path::new(path), width, height) {
-                Ok(rendered) => {
-                    self.reasons.remove(path);
-                    self.entries.insert(key.clone(), Some(rendered));
-                }
-                Err(why) => {
-                    self.reasons.insert(path.to_owned(), why);
-                    self.entries.insert(key.clone(), None);
-                }
-            }
+    pub fn get(&mut self, path: &str, width: u16, height: u16) -> Option<Rc<Rendered>> {
+        self.count += 1;
+        let size = (width, height);
+        if let Some(kept) =
+            self.entries.get_mut(path).and_then(|list| list.iter_mut().find(|kept| kept.size == size))
+        {
+            kept.used = self.count;
+            return kept.drawn.clone();
         }
-        self.entries.get(&key).and_then(|entry| entry.as_ref())
+        let drawn = match half_blocks_or_why(std::path::Path::new(path), width, height) {
+            Ok(rendered) => {
+                self.reasons.remove(path);
+                Some(Rc::new(rendered))
+            }
+            Err(why) => {
+                self.reasons.insert(path.to_owned(), why);
+                None
+            }
+        };
+        let kept = Kept { size, drawn: drawn.clone(), used: self.count };
+        self.entries.entry(path.to_owned()).or_default().push(kept);
+        self.make_room();
+        drawn
+    }
+
+    /// let go of whatever was looked at longest ago, until the rest fits
+    fn make_room(&mut self) {
+        let mut held: usize = self.entries.values().flatten().map(Kept::cells).sum();
+        while held > Self::ROOM {
+            let oldest = self
+                .entries
+                .values()
+                .flatten()
+                .filter(|kept| kept.drawn.is_some() && kept.used != self.count)
+                .map(|kept| kept.used)
+                .min();
+            let Some(oldest) = oldest else { return };
+            self.entries.retain(|_, list| {
+                list.retain(|kept| {
+                    if kept.used == oldest {
+                        held -= kept.cells();
+                    }
+                    kept.used != oldest
+                });
+                !list.is_empty()
+            });
+        }
     }
 
     /// why a picture is not on screen, when it is not
@@ -276,12 +332,14 @@ impl ImageCache {
     /// forget a picture, so the next frame reads the file again
     pub fn forget(&mut self, path: &str) {
         self.reasons.remove(path);
-        self.entries.retain(|key, _| !key.starts_with(path));
+        self.entries.remove(path);
+        self.version += 1;
     }
 
     /// forget everything, when the theme or size changes
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.version += 1;
     }
 }
 
@@ -289,6 +347,20 @@ impl ImageCache {
 mod tests {
     use super::*;
     use image::{Rgb, RgbImage};
+
+    #[test]
+    fn pictures_looked_at_longest_ago_make_room_for_new_ones() {
+        let mut cache = ImageCache::new();
+        for n in 0..300u64 {
+            let drawn = Rendered { rows: Vec::new(), width: 200, height: 100 };
+            cache.count += 1;
+            let kept = Kept { size: (200, 100), drawn: Some(Rc::new(drawn)), used: cache.count };
+            cache.entries.entry(n.to_string()).or_default().push(kept);
+            cache.make_room();
+        }
+        assert_eq!(cache.entries.len(), ImageCache::ROOM / 20_000);
+        assert!(cache.entries.contains_key("299") && !cache.entries.contains_key("0"));
+    }
 
     fn stripe() -> image::DynamicImage {
         let mut image = RgbImage::new(4, 4);

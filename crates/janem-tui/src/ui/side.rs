@@ -684,6 +684,37 @@ fn presence_note(app: &App, width: usize) -> Option<&'static str> {
     }
 }
 
+/// somebody in the list of people
+fn person_row<'a>(app: &App, member: &crate::app::MemberRow, width: usize) -> Row<'a> {
+    let theme = &app.theme;
+    let (dot, token) = presence(theme, &member.status);
+    let color = super::tint(app, Some(member), &member.name, member.id.parse().ok());
+    // somebody who is out keeps their colour, with the light off
+    let color = if member.status != "offline" {
+        color
+    } else {
+        let faint = theme.color(Token::Faint);
+        paint::quiet(paint::mix(color, faint, 0.7), theme.paper(), faint)
+    };
+    let right = if member.bot {
+        vec![Span::styled(theme.icons.bot, theme.style(Token::Faint))]
+    } else {
+        Vec::new()
+    };
+    Row {
+        left: vec![
+            Span::styled(format!("{dot} "), theme.style(token)),
+            Span::styled(
+                fit(&member.name, width.saturating_sub(2 + room_for(&right))),
+                Style::default().fg(color),
+            ),
+        ],
+        right,
+        key: member.id.clone(),
+        ..Row::default()
+    }
+}
+
 /// the people in the server, under the highest role each of them has
 pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect) {
     let theme = &app.theme;
@@ -709,87 +740,34 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect) {
     }
 
     let width = (inner.width as usize).saturating_sub(3);
-    let mut rows: Vec<Row> = Vec::new();
-    let mut owners: Vec<Option<usize>> = Vec::new();
-    let mut selected = None;
-    let mut group: Option<(bool, String)> = None;
-    for (index, member) in app.snapshot.members.iter().enumerate() {
+    // a big server has thousands of people in it and a pane has room for forty, so the list
+    // is counted out first and only the rows that show are made
+    let members = &app.snapshot.members;
+    // the members arrive sorted this way, so a heading only changes when the group does: a
+    // role says what somebody is, and everyone who is out is out whatever they are
+    let group_of = |index: usize| {
+        let member = &members[index];
         let here = member.status != "offline";
-        let role = member.roles.first().cloned().unwrap_or_default();
-        // the members arrive sorted this way, so a heading only changes when the group
-        // does: a role says what somebody is, and everyone who is out is out whatever
-        // they are
-        let key = (here, if here { role.clone() } else { String::new() });
-        if group.as_ref() != Some(&key) {
-            let count = app
-                .snapshot
-                .members
-                .iter()
-                .skip(index)
-                .take_while(|other| {
-                    (other.status != "offline") == here
-                        && (!here || other.roles.first().cloned().unwrap_or_default() == role)
-                })
-                .count();
-            let label = match (here, role.is_empty()) {
-                (false, _) => "offline",
-                (true, true) => "online",
-                (true, false) => role.as_str(),
-            };
-            let style = match (here && !role.is_empty(), member.role_color) {
-                (true, Some((r, g, b))) => {
-                    let color = Color::Rgb(r, g, b);
-                    Style::default()
-                        .fg(paint::quiet(color, theme.paper(), theme.color(Token::TextStrong)))
-                        .add_modifier(Modifier::BOLD)
+        (here, if here { member.roles.first().map(String::as_str).unwrap_or_default() } else { "" })
+    };
+    // each group, by its first member and how many are in it
+    let mut groups: Vec<(usize, usize)> = Vec::new();
+    let mut owners: Vec<Option<usize>> = Vec::with_capacity(shown + 16);
+    let mut selected = None;
+    for index in 0..shown {
+        match groups.last_mut() {
+            Some((first, count)) if group_of(*first) == group_of(index) => *count += 1,
+            _ => {
+                if index > 0 {
+                    owners.push(None);
                 }
-                _ => theme.bold(Token::Faint),
-            };
-            if !rows.is_empty() {
-                rows.push(Row { inert: true, ..Row::default() });
                 owners.push(None);
+                groups.push((index, 1));
             }
-            let room = width.saturating_sub(count.to_string().len() + 1);
-            rows.push(Row {
-                left: vec![
-                    Span::styled(fit(label, room), style),
-                    Span::styled(format!(" {count}"), theme.style(Token::Faint)),
-                ],
-                inert: true,
-                ..Row::default()
-            });
-            owners.push(None);
-            group = Some(key);
         }
         if index == app.member_index {
-            selected = Some(rows.len());
+            selected = Some(owners.len());
         }
-        let (dot, token) = presence(theme, &member.status);
-        let color = person(app, &member.name, member.id.parse().ok());
-        // somebody who is out keeps their colour, with the light off
-        let color = if here {
-            color
-        } else {
-            let faint = theme.color(Token::Faint);
-            paint::quiet(paint::mix(color, faint, 0.7), theme.paper(), faint)
-        };
-        let right = if member.bot {
-            vec![Span::styled(theme.icons.bot, theme.style(Token::Faint))]
-        } else {
-            Vec::new()
-        };
-        rows.push(Row {
-            left: vec![
-                Span::styled(format!("{dot} "), theme.style(token)),
-                Span::styled(
-                    fit(&member.name, width.saturating_sub(2 + room_for(&right))),
-                    Style::default().fg(color),
-                ),
-            ],
-            right,
-            key: member.id.clone(),
-            ..Row::default()
-        });
         owners.push(Some(index));
     }
     // the server is usually bigger than the page of people the gateway has sent, and a
@@ -813,7 +791,44 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect) {
             inner.height -= 1;
         }
     }
-    let offset = paint::list(buf, app, "members", inner, &rows, selected, focused, plane);
+    let first = paint::offset(app, "members", selected, owners.len(), inner);
+    let rows: Vec<Row> = (first..owners.len())
+        .take(inner.height as usize)
+        .map(|row| match (owners[row], owners.get(row + 1).copied().flatten()) {
+            (Some(index), _) => person_row(app, &members[index], width),
+            // the row over somebody is their group's heading
+            (None, Some(index)) => {
+                let (here, role) = group_of(index);
+                let count = groups.iter().find(|(first, _)| *first == index).map_or(0, |(_, count)| *count);
+                let label = match (here, role) {
+                    (false, _) => "offline",
+                    (true, "") => "online",
+                    (true, role) => role,
+                };
+                let style = match members[index].role_color {
+                    Some((r, g, b)) if here && !role.is_empty() => {
+                        let color = Color::Rgb(r, g, b);
+                        Style::default()
+                            .fg(paint::quiet(color, theme.paper(), theme.color(Token::TextStrong)))
+                            .add_modifier(Modifier::BOLD)
+                    }
+                    _ => theme.bold(Token::Faint),
+                };
+                let room = width.saturating_sub(count.to_string().len() + 1);
+                Row {
+                    left: vec![
+                        Span::styled(fit(label, room), style),
+                        Span::styled(format!(" {count}"), theme.style(Token::Faint)),
+                    ],
+                    inert: true,
+                    ..Row::default()
+                }
+            }
+            (None, None) => Row { inert: true, ..Row::default() },
+        })
+        .collect();
+    let list = (&rows[..], first, owners.len());
+    let offset = paint::long_list(buf, app, "members", inner, list, selected, focused, plane);
     *app.member_rows.borrow_mut() = landed(&owners, shown, offset, inner);
     // the edge can be pulled, so there is something there to pull
     edge(buf, app, area, area.x, app.dragging_members.get());

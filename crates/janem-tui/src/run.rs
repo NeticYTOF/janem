@@ -29,6 +29,18 @@ pub struct Live {
     pub latency_ms: Option<u128>,
     /// set when something arrived and the snapshot needs rebuilding
     dirty: bool,
+    /// set when something happened that is not in the conversation being read: somebody came
+    /// online, or another channel is talking. a busy server says so hundreds of times a
+    /// second and nobody can see it that fast, so those are gathered up
+    stale: bool,
+    /// when the snapshot was last rebuilt
+    rebuilt: Option<std::time::Instant>,
+    /// the server and the channel the snapshot was made for
+    built: Option<(Option<janem_discord::GuildId>, Option<janem_discord::ChannelId>)>,
+    /// a page of members that was asked for is here, and is shown at once
+    arrived: bool,
+    /// whose members the snapshot has, which state of them, and since when
+    people: Option<(janem_discord::GuildId, u64, std::time::Instant)>,
     /// attachment paths, keyed by message id
     media: std::collections::HashMap<String, Vec<String>>,
     /// the direct messages, as the backend last sent them
@@ -49,6 +61,11 @@ pub struct Live {
 }
 
 impl Live {
+    /// how long what is not being read can wait to be shown
+    const GATHER: std::time::Duration = std::time::Duration::from_millis(300);
+    /// how long the people of a big server can
+    const CROWD: std::time::Duration = std::time::Duration::from_secs(2);
+
     /// wrap the pieces a client hands out
     pub fn new(
         cache: janem_discord::CacheView,
@@ -60,6 +77,11 @@ impl Live {
             connection: janem_discord::ConnectionState::Connecting,
             latency_ms: None,
             dirty: true,
+            stale: false,
+            rebuilt: None,
+            people: None,
+            arrived: false,
+            built: None,
             media: std::collections::HashMap::new(),
             dms: Vec::new(),
             threads: Vec::new(),
@@ -209,6 +231,7 @@ impl Live {
                 }
                 janem_discord::ClientEvent::MembersFetched { guild_id, count } => {
                     let _ = (guild_id, count);
+                    self.arrived = true;
                     self.dirty = true;
                 }
                 janem_discord::ClientEvent::MessageUpdated { channel_id, message } => {
@@ -221,7 +244,11 @@ impl Live {
                     {
                         self.pins_dirty = true;
                     }
-                    self.dirty = true;
+                    if Some(channel_id) == self.channel {
+                        self.dirty = true;
+                    } else {
+                        self.stale = true;
+                    }
                 }
                 janem_discord::ClientEvent::ThreadsChanged(_) => {
                     // the list is asked for again on the next tick rather than here: this
@@ -509,39 +536,33 @@ impl Live {
                         app.requested_media.insert(format!("{message_id}:{index}"));
                     }
                 }
+                janem_discord::ClientEvent::MessageCreated { channel_id, .. }
+                | janem_discord::ClientEvent::MessageDeleted { channel_id, .. }
+                | janem_discord::ClientEvent::TypingStarted { channel_id, .. }
+                    if Some(channel_id) != self.channel =>
+                {
+                    self.stale = true;
+                }
+                janem_discord::ClientEvent::PresenceUpdated { .. } => self.stale = true,
                 _ => self.dirty = true,
             }
         }
 
-        if self.dirty {
+        // a server or a channel that was just moved to is shown now, out of what is held of
+        // it already, rather than when discord next says something
+        self.dirty |= self.built.is_some_and(|built| built != selected(app));
+        let due = self.rebuilt.is_none_or(|at| at.elapsed() >= Self::GATHER);
+        if self.dirty || (self.stale && due) {
             self.refresh(app);
             self.dirty = false;
+            self.rebuilt = Some(std::time::Instant::now());
         }
     }
 
     /// rebuild the snapshot for whatever is selected
     fn refresh(&mut self, app: &mut App) {
-        let guild = app
-            .snapshot
-            .guilds
-            .get(app.guild_index)
-            .and_then(|row| row.id.parse::<u64>().ok())
-            .map(janem_discord::GuildId);
-        // a thread being read is just a channel with a parent, so it goes down the
-        // same path and the same cache
-        let channel = match &app.thread_open {
-            Some((id, _)) => id.parse::<u64>().ok().map(janem_discord::ChannelId),
-            // a folded category under the cursor leaves the channel that was open on screen
-            None if app.selected_channel().is_some_and(|row| row.is_category) => {
-                app.loaded_channel.as_ref().and_then(|id| id.parse::<u64>().ok()).map(janem_discord::ChannelId)
-            }
-            None => app
-                .snapshot
-                .channels
-                .get(app.channel_index)
-                .and_then(|row| row.id.parse::<u64>().ok())
-                .map(janem_discord::ChannelId),
-        };
+        let (guild, channel) = selected(app);
+        self.built = Some((guild, channel));
         // the channel this snapshot is for, so a page that arrives for a different
         // channel can be told apart from one that grew under the cursor
         let opened = channel != self.channel;
@@ -559,6 +580,23 @@ impl Live {
         } else {
             app.reconnecting_since = None;
         }
+        // the list of people is made again when somebody in it changed. in a big server
+        // somebody always has, so there it is made again every other second at the most
+        let crowd = guild.map(|id| (id, self.cache.read(|cache| cache.crowd(id))));
+        let kept = match (crowd, self.people) {
+            (Some((id, now)), Some((was, then, at))) if id == was => {
+                let late = now != then;
+                let wait = app.snapshot.members.len() > 1000 && at.elapsed() < Self::CROWD;
+                (!late || wait && !self.arrived).then_some(late)
+            }
+            _ => None,
+        };
+        self.arrived = false;
+        self.stale = kept == Some(true);
+        if kept.is_none() {
+            self.people = crowd.map(|(id, now)| (id, now, std::time::Instant::now()));
+        }
+        let people = kept.map(|_| std::mem::take(&mut app.snapshot.members));
         let next = crate::adapter::snapshot(
             &self.cache,
             &self.dms,
@@ -567,6 +605,7 @@ impl Live {
             channel,
             &self.connection,
             self.latency_ms,
+            people,
         );
         // whether the cursor was on the newest message before the rebuild, and which
         // message that was, so the list can follow a conversation that grows while it is
@@ -579,6 +618,7 @@ impl Live {
             .unwrap_or(app.now);
         let following = app.at_bottom();
         let was_last = app.snapshot.messages.last().map(|row| row.id.clone());
+        let was_on = app.snapshot.messages.get(app.message_index).map(|row| row.id.clone());
         app.snapshot = next;
         app.skip_hidden(1);
         // a list built from the snapshot is only as fresh as the snapshot, so one that is
@@ -610,6 +650,12 @@ impl Live {
             app.message_index = app.snapshot.messages.len().saturating_sub(1);
         } else if following {
             app.follow_newest(was_last.as_deref());
+        } else if let Some(at) =
+            was_on.and_then(|id| app.snapshot.messages.iter().position(|row| row.id == id))
+        {
+            // older messages arriving above, or the oldest being let go, move every message
+            // along, and the cursor stays on the one it was on
+            app.message_index = at;
         }
         // a jump from the inbox lands here, because this is where the page for the
         // channel it pointed at first exists
@@ -629,6 +675,32 @@ impl Live {
         // otherwise leave a "3 new" line here for messages already seen
         app.sync_read_mark();
     }
+}
+
+/// the server and the channel that are being read, by id
+fn selected(app: &App) -> (Option<janem_discord::GuildId>, Option<janem_discord::ChannelId>) {
+    let guild = app
+        .snapshot
+        .guilds
+        .get(app.guild_index)
+        .and_then(|row| row.id.parse::<u64>().ok())
+        .map(janem_discord::GuildId);
+    // a thread being read is just a channel with a parent, so it goes down the
+    // same path and the same cache
+    let channel = match &app.thread_open {
+        Some((id, _)) => id.parse::<u64>().ok().map(janem_discord::ChannelId),
+        // a folded category under the cursor leaves the channel that was open on screen
+        None if app.selected_channel().is_some_and(|row| row.is_category) => {
+            app.loaded_channel.as_ref().and_then(|id| id.parse::<u64>().ok()).map(janem_discord::ChannelId)
+        }
+        None => app
+            .snapshot
+            .channels
+            .get(app.channel_index)
+            .and_then(|row| row.id.parse::<u64>().ok())
+            .map(janem_discord::ChannelId),
+    };
+    (guild, channel)
 }
 
 /// what a key asked the caller to do
@@ -7755,6 +7827,67 @@ mod tests {
             _ => panic!("one link opens without a list"),
         }
         assert!(app.overlay.is_none(), "no box for a single link");
+    }
+
+    #[test]
+    fn a_busy_server_is_gathered_up_and_what_is_being_read_is_not() {
+        use janem_discord::{ChannelId, ClientEvent, GuildId, MessageId, UserId};
+        use serde_json::json;
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (sender, events) = tokio::sync::mpsc::channel(64);
+        let mut live = Live::new(cache.clone(), events);
+        let mut app = main_app();
+        let tell = |name: &str, body: serde_json::Value| {
+            cache.writer().write().expect("the cache").apply(name, &body).expect(name);
+        };
+        let say = |id: u64, channel: u64| {
+            tell(
+                "MESSAGE_CREATE",
+                json!({ "id": id.to_string(), "channel_id": channel.to_string(), "content": "hey",
+                    "author": { "id": "9", "username": "sam" }, "timestamp": "2026-12-22T17:00:00+00:00" }),
+            );
+            ClientEvent::MessageDeleted { channel_id: ChannelId(channel), message_id: MessageId(1) }
+        };
+        tell(
+            "GUILD_CREATE",
+            json!({ "id": "5", "name": "busy", "channels": [
+                { "id": "50", "guild_id": "5", "type": 0, "name": "one", "position": 0 },
+                { "id": "51", "guild_id": "5", "type": 0, "name": "two", "position": 1, "last_message_id": "3" }] }),
+        );
+        tell("GUILD_MEMBERS_CHUNK", json!({ "guild_id": "5", "members": [{ "user": { "id": "9", "username": "sam" } }] }));
+        app.guild_index = 1;
+        app.channel_index = 0;
+        // moving to a server is not something that waits for discord to say anything
+        for _ in 0..3 {
+            live.pump(&mut app);
+        }
+        assert_eq!(app.snapshot.channels.len(), 2);
+
+        // three messages here are there at once, and the cursor stays on the one it is on
+        // when older ones arrive above it
+        for id in [30, 31, 32] {
+            sender.try_send(say(id, 50)).expect("room");
+        }
+        live.pump(&mut app);
+        assert_eq!(app.snapshot.messages.len(), 3);
+        app.message_index = 1;
+        for id in [10, 11] {
+            sender.try_send(say(id, 50)).expect("room");
+        }
+        live.pump(&mut app);
+        assert_eq!(app.snapshot.messages[app.message_index].id, "31");
+
+        // somebody coming online can wait a moment, and is not forgotten
+        assert_eq!(app.snapshot.members[0].status, "offline");
+        tell("PRESENCE_UPDATE", json!({ "user": "9", "guild_id": "5", "status": "online" }));
+        let online =
+            ClientEvent::PresenceUpdated { guild_id: Some(GuildId(5)), user_id: UserId(9), status: "online".into() };
+        sender.try_send(online).expect("room");
+        live.pump(&mut app);
+        assert_eq!(app.snapshot.members[0].status, "offline");
+        live.rebuilt = None;
+        live.pump(&mut app);
+        assert_eq!(app.snapshot.members[0].status, "online");
     }
 
     #[test]

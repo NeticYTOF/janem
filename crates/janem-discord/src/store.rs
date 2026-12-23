@@ -8,13 +8,18 @@
 //! Writes are one line at a time, appended, so a crash mid-write loses at most the
 //! last line and never corrupts what came before.
 
-use std::collections::HashSet;
-use std::io::{BufRead, BufReader, Write};
+use std::collections::{BTreeMap, HashSet};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use crate::error::Error;
 use crate::ids::{ChannelId, MessageId};
 use crate::model::Message;
+
+/// a channel's file is cut back once it is bigger than this
+const FULL: u64 = 32 * 1024 * 1024;
+/// and this much of its newest end is kept, which is more than anything reads back
+const KEPT: usize = 16 * 1024 * 1024;
 
 /// the message log on disk
 #[derive(Debug, Clone)]
@@ -41,31 +46,44 @@ impl Store {
         if self.last_id(&path)? == Some(message.id) {
             return Ok(());
         }
-        let line = serde_json::to_string(message)
-            .map_err(|e| Error::Internal(format!("store: {e}")))?;
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)?;
-        writeln!(file, "{line}")?;
-        Ok(())
+        self.write(&path, [message])
+    }
+
+    /// append what is new in a page of one channel's history
+    ///
+    /// opening a channel brings the same page every time, so what the end of the file
+    /// already has is left out: otherwise the file grows by a page on every visit
+    pub fn append_page(&self, messages: &[Message]) -> Result<(), Error> {
+        let Some(first) = messages.first() else { return Ok(()) };
+        let path = self.channel_path(first.channel_id);
+        let known: HashSet<MessageId> = tail(&path, 1000)?.iter().filter_map(|line| id_of(line)).collect();
+        self.write(&path, messages.iter().filter(|message| !known.contains(&message.id)))
+    }
+
+    fn write<'a>(
+        &self,
+        path: &Path,
+        messages: impl IntoIterator<Item = &'a Message>,
+    ) -> Result<(), Error> {
+        let mut lines = String::new();
+        for message in messages {
+            lines += &serde_json::to_string(message)
+                .map_err(|e| Error::Internal(format!("store: {e}")))?;
+            lines.push('\n');
+        }
+        if lines.is_empty() {
+            return Ok(());
+        }
+        let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+        file.write_all(lines.as_bytes())?;
+        let size = file.metadata()?.len();
+        drop(file);
+        if size > FULL { cut(path) } else { Ok(()) }
     }
 
     /// the id of the newest line in a channel file, when there is one
     fn last_id(&self, path: &Path) -> Result<Option<MessageId>, Error> {
-        let text = match std::fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(err) => return Err(Error::Io(err)),
-        };
-        let last = text.lines().rev().find(|line| !line.trim().is_empty());
-        let Some(last) = last else { return Ok(None) };
-        let value: serde_json::Value = match serde_json::from_str(last) {
-            Ok(value) => value,
-            Err(_) => return Ok(None),
-        };
-        let id = value.get("id").and_then(|v| v.as_str()).unwrap_or_default();
-        Ok(MessageId::parse(id).ok())
+        Ok(tail(path, 1)?.last().and_then(|line| id_of(line)))
     }
 
     /// the directory attachments are kept in, created if needed
@@ -79,27 +97,17 @@ impl Store {
     }
 
     /// the newest `limit` messages in a channel, oldest first
+    ///
+    /// an older page can have been written after newer messages, so more lines are read
+    /// than asked for, and it is the ids that say which messages are the newest
     pub fn recent(&self, channel: ChannelId, limit: usize) -> Result<Vec<Message>, Error> {
-        let path = self.channel_path(channel);
-        let file = match std::fs::File::open(&path) {
-            Ok(file) => file,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(err) => return Err(Error::Io(err)),
-        };
-        let mut messages: Vec<Message> = Vec::new();
-        for line in BufReader::new(file).lines() {
-            let line = line?;
-            if line.trim().is_empty() {
-                continue;
-            }
-            if let Ok(message) = serde_json::from_str::<Message>(&line) {
-                messages.push(message);
-            }
+        let lines = tail(&self.channel_path(channel), (limit * 2).max(200))?;
+        let mut found: BTreeMap<MessageId, Message> = BTreeMap::new();
+        for message in lines.iter().filter_map(|line| serde_json::from_str::<Message>(line).ok()) {
+            found.insert(message.id, message);
         }
-        if messages.len() > limit {
-            messages.drain(0..messages.len() - limit);
-        }
-        Ok(messages)
+        let over = found.len().saturating_sub(limit);
+        Ok(found.into_values().skip(over).collect())
     }
 
     /// every channel this store has history for
@@ -139,6 +147,58 @@ impl Store {
     }
 }
 
+/// the id of the message on a line
+fn id_of(line: &str) -> Option<MessageId> {
+    #[derive(serde::Deserialize)]
+    struct Id {
+        id: MessageId,
+    }
+    serde_json::from_str::<Id>(line).ok().map(|line| line.id)
+}
+
+/// the last lines of a file, oldest first, without reading the rest of it
+///
+/// a busy channel's file is megabytes and what is wanted is at its end, so it is read
+/// backwards, a bigger piece each time until there is enough
+fn tail(path: &Path, lines: usize) -> Result<Vec<String>, Error> {
+    let mut file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(Error::Io(err)),
+    };
+    let size = file.metadata()?.len();
+    let mut piece = 8 * 1024;
+    loop {
+        let from = size.saturating_sub(piece);
+        file.seek(SeekFrom::Start(from))?;
+        let mut bytes = Vec::with_capacity(piece.min(size) as usize);
+        (&mut file).take(size - from).read_to_end(&mut bytes)?;
+        let mut found: Vec<&[u8]> = bytes.split(|byte| *byte == b'\n').collect();
+        if from > 0 {
+            // it starts in the middle of a line, most likely
+            found.remove(0);
+        }
+        found.retain(|line| !line.trim_ascii().is_empty());
+        if from == 0 || found.len() >= lines {
+            let over = found.len().saturating_sub(lines);
+            return Ok(found[over..].iter().map(|line| String::from_utf8_lossy(line).into_owned()).collect());
+        }
+        piece *= 4;
+    }
+}
+
+/// keep only the newest end of a file that has grown too long
+fn cut(path: &Path) -> Result<(), Error> {
+    let bytes = std::fs::read(path)?;
+    let from = bytes.len().saturating_sub(KEPT);
+    let from = bytes[from..].iter().position(|byte| *byte == b'\n').map_or(from, |at| from + at + 1);
+    // written beside it and moved over it, so a crash leaves one whole file or the other
+    let beside = path.with_extension("cut");
+    std::fs::write(&beside, &bytes[from..])?;
+    std::fs::rename(&beside, path)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,6 +231,32 @@ mod tests {
         assert_eq!(recent.len(), 3);
         assert_eq!(recent[0].content, "message 1");
         assert_eq!(recent[2].content, "message 3");
+    }
+
+    #[test]
+    fn a_page_seen_again_is_not_written_again_and_an_older_one_finds_its_place() {
+        let store = temp_store("pages");
+        let page = |ids: std::ops::RangeInclusive<u64>| ids.map(|id| message(id, 200)).collect::<Vec<_>>();
+        store.append(&message(100, 200)).unwrap();
+        store.append_page(&page(51..=100)).unwrap();
+        let once = std::fs::metadata(store.channel_path(ChannelId(200))).unwrap().len();
+        store.append_page(&page(51..=100)).unwrap();
+        assert_eq!(std::fs::metadata(store.channel_path(ChannelId(200))).unwrap().len(), once);
+        store.append_page(&page(1..=50)).unwrap();
+        let ids: Vec<u64> = store.recent(ChannelId(200), 20).unwrap().iter().map(|m| m.id.0).collect();
+        assert_eq!(ids, (81..=100).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_file_that_has_grown_too_long_is_cut_back_to_its_newest_end() {
+        let store = temp_store("cut");
+        let path = store.channel_path(ChannelId(200));
+        let line = serde_json::to_string(&message(1, 200)).unwrap() + "\n";
+        std::fs::write(&path, line.repeat(FULL as usize / line.len() + 2)).unwrap();
+        store.append(&message(2, 200)).unwrap();
+        assert!(std::fs::metadata(&path).unwrap().len() <= KEPT as u64);
+        let kept = store.recent(ChannelId(200), 10).unwrap();
+        assert_eq!(kept.last().unwrap().content, "message 2");
     }
 
     #[test]

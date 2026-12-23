@@ -88,7 +88,7 @@ pub(super) fn grid(buf: &mut Buffer, app: &App, area: Rect) {
             let rows = stop.saturating_sub(y);
             match &preview.path {
                 Some(path) if rows > 0 => {
-                    let drawn = app.media.borrow_mut().get(path, inside.width, rows).cloned();
+                    let drawn = app.media.borrow_mut().get(path, inside.width, rows);
                     match drawn {
                         Some(image) => {
                             for line in image.lines() {

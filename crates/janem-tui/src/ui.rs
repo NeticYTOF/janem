@@ -38,6 +38,12 @@ use text::{draft_rows, fit_tail, wrap_kept};
 /// falls on, and a name with no id beside it takes the hue its messages are drawn in
 fn person(app: &App, name: &str, id: Option<u64>) -> Color {
     let member = app.snapshot.members.iter().find(|member| member.name == name);
+    tint(app, member, name, id)
+}
+
+/// the same for somebody who has been looked up already. going through the members for
+/// every name on screen is nothing in a small server and a whole frame in a big one
+fn tint(app: &App, member: Option<&crate::app::MemberRow>, name: &str, id: Option<u64>) -> Color {
     if let Some((r, g, b)) = member.and_then(|member| member.role_color) {
         // a name is written on the page and on a popup, so it has to be read on both
         return [Token::Overlay, Token::Canvas].iter().fold(Color::Rgb(r, g, b), |color, on| {

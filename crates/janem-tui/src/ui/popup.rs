@@ -365,8 +365,11 @@ pub(super) fn draw_picture(buf: &mut Buffer, app: &App, overlay: &Overlay, area:
                 // format this build cannot read are three different fixes
                 None => {
                     why = Some(cache.why(path).unwrap_or("not drawn yet").to_owned());
-                    // and the file is looked for again on the next frame
-                    cache.forget(path);
+                    // and a file that is on its way is looked for again on the next frame. one
+                    // that is here and cannot be read will not have got better by then
+                    if why.as_deref() == Some("still downloading") {
+                        cache.forget(path);
+                    }
                 }
             }
         }

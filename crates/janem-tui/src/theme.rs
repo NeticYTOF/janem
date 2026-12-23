@@ -137,6 +137,12 @@ impl Default for Theme {
 }
 
 impl Theme {
+    /// a number that is another one when anything drawn with this theme would look different
+    pub fn stamp(&self, state: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
+        (self.look as usize, self.colors, self.fill, self.coarse, self.icons).hash(state);
+    }
+
     /// a look as it ships
     pub fn of(look: Look) -> Self {
         let mut theme = Self {

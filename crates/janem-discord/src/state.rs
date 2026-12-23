@@ -100,6 +100,8 @@ pub struct VoiceInRoom {
 #[derive(Debug, Default)]
 pub struct Cache {
     me: Option<User>,
+    /// the gateway's name for this connection, which running a command has to quote
+    session: String,
     guilds: Vec<Guild>,
     channels: HashMap<ChannelId, Channel>,
     /// the channels this account may not look into, which discord names all the same
@@ -259,6 +261,11 @@ impl Cache {
     /// one message, if it is cached
     pub fn message(&self, channel: ChannelId, id: MessageId) -> Option<&Message> {
         self.messages.get(&channel)?.iter().rev().find(|m| m.id == id)
+    }
+
+    /// the gateway session, empty before it is up
+    pub fn session(&self) -> &str {
+        &self.session
     }
 
     /// a user
@@ -521,6 +528,7 @@ impl Cache {
             .map_err(|e| Error::Protocol(format!("ready.user: {e}")))?;
         self.remember_user(&user);
         self.me = Some(user);
+        self.session = body.get("session_id").and_then(Value::as_str).unwrap_or_default().to_owned();
 
         if let Some(guilds) = body.get("guilds").and_then(|v| v.as_array()) {
             for raw in guilds {

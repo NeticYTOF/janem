@@ -754,6 +754,8 @@ pub enum Action {
     None,
     /// leave
     Quit,
+    /// tell the channel something is being written in it
+    Typing { channel: String },
     /// silence one person in the call, or let them back
     MutePerson {
         /// who
@@ -4918,6 +4920,7 @@ pub fn run(
     let mut watch = Stopwatch::wanted();
     // what is on screen decides what is asked for next, so it is looked at again whenever
     // discord said something or a key did
+    let mut typed: Option<std::time::Instant> = None;
     let (mut look, mut heard, mut built) = (true, 0, None);
     let (mut reading, mut since) = (None, std::time::Instant::now());
     loop {
@@ -5034,6 +5037,7 @@ pub fn run(
         }
         let started = std::time::Instant::now();
         look = true;
+        let before = app.composer.len();
         let action = match event::read()? {
             Event::Key(key) => handle_key(app, key),
             Event::Mouse(mouse) => handle_mouse(app, mouse),
@@ -5088,6 +5092,18 @@ pub fn run(
             }
             Action::SwitchAccount { account } => return Ok(Outcome::Switch { account }),
             _ => {}
+        }
+        // discord shows the dots for ten seconds, so once in eight keeps them up
+        if app.editing
+            && app.composer.len() > before
+            && !app.composer.starts_with('/')
+            && typed.is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(8))
+            && let Some(channel) = app.composer_channel()
+        {
+            typed = Some(std::time::Instant::now());
+            if let Some(notice) = on_action(app, Action::Typing { channel }) {
+                app.notice = Some(notice);
+            }
         }
         if let Some(notice) = on_action(app, action) {
             app.notice = Some(notice);

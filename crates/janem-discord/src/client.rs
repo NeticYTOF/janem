@@ -1373,7 +1373,7 @@ async fn run_loop(
                         .and_then(|(_, list)| list.iter().find(|command| command.name == *name))
                         .cloned();
                     match found {
-                        Some(found) => match rest.run_command(channel_id, guild_id, &found, args).await {
+                        Some(found) => match rest.run_command(channel_id, guild_id, &found, args, &cache.read(|cache| cache.session().to_owned())).await {
                             Ok(()) => {
                                 let _ = events
                                     .send(ClientEvent::CommandOk { nonce, message: None })

@@ -630,6 +630,16 @@ fn run_tui(
                     Err(err) => Some(format!("could not react: {}", err.message())),
                 }
             }
+            Action::Typing { channel } => {
+                if let (Some(sender), Some(runtime), Ok(raw)) =
+                    (sender.as_ref(), runtime_handle.as_ref(), channel.parse::<u64>())
+                {
+                    let channel_id = janem_discord::ChannelId(raw);
+                    // nothing to say if it does not go: the message is what matters
+                    let _ = runtime.block_on(sender.send(Command::Typing { channel_id }));
+                }
+                None
+            }
             Action::Camera { on } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {

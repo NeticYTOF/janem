@@ -443,6 +443,7 @@ impl Rest {
         guild: Option<GuildId>,
         command: &crate::model::AppCommand,
         args: &[String],
+        session: &str,
     ) -> Result<(), Error> {
         // a required option with nothing after it is refused here, with the names in
         // the sentence, rather than letting discord say the command was invalid
@@ -469,7 +470,7 @@ impl Rest {
             "type": 2,
             "application_id": command.application_id,
             "channel_id": channel.to_string(),
-            "session_id": "",
+            "session_id": session,
             "data": data,
             "nonce": nonce(),
         });

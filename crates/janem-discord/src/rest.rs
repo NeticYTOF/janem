@@ -56,6 +56,9 @@ pub enum Route {
     Channel,
     /// messages in a channel
     ChannelMessages,
+    /// sending one. discord counts this apart from reading the channel, so a long
+    /// scroll through history never holds a message back
+    MessageSend,
     /// one message
     Message,
     /// changing one message's words. a different bucket from reading it, which is
@@ -65,6 +68,8 @@ pub enum Route {
     MessageDelete,
     /// reactions on one message
     Reactions,
+    /// taking your reaction off again, which is counted apart from putting it there
+    ReactionRemove,
     /// typing indicator in a channel
     Typing,
     /// read acknowledgement in a channel
@@ -131,10 +136,12 @@ impl Route {
             Self::GuildMemberSearch => "GET /guilds/{guild}/members/search",
             Self::Channel => "GET /channels/{channel}",
             Self::ChannelMessages => "GET /channels/{channel}/messages",
+            Self::MessageSend => "POST /channels/{channel}/messages",
             Self::Message => "GET /channels/{channel}/messages/{message}",
             Self::MessageEdit => "PATCH /channels/{channel}/messages/{message}",
             Self::MessageDelete => "DELETE /channels/{channel}/messages/{message}",
             Self::Reactions => "PUT /channels/{channel}/messages/{message}/reactions",
+            Self::ReactionRemove => "DELETE /channels/{channel}/messages/{message}/reactions",
             Self::Typing => "POST /channels/{channel}/typing",
             Self::ReadAck => "POST /channels/{channel}/messages/{message}/ack",
             Self::Pins => "GET /channels/{channel}/pins",
@@ -573,7 +580,7 @@ impl Rest {
             "nonce": nonce
         });
         let path = format!("/channels/{channel}/messages");
-        self.request(Method::Post, Route::ChannelMessages, &path, Some(channel.0), Some(body), None)
+        self.request(Method::Post, Route::MessageSend, &path, Some(channel.0), Some(body), None)
             .await
     }
 
@@ -1161,7 +1168,7 @@ impl Rest {
             });
         }
         let path = format!("/channels/{channel}/messages");
-        self.request(Method::Post, Route::ChannelMessages, &path, Some(channel.0), Some(body), None)
+        self.request(Method::Post, Route::MessageSend, &path, Some(channel.0), Some(body), None)
             .await
     }
 
@@ -1216,7 +1223,7 @@ impl Rest {
         let encoded = urlencode(emoji);
         let path = format!("/channels/{channel}/messages/{message}/reactions/{encoded}/@me");
         let _: Value = self
-            .request(Method::Delete, Route::Reactions, &path, Some(channel.0), None, None)
+            .request(Method::Delete, Route::ReactionRemove, &path, Some(channel.0), None, None)
             .await?;
         Ok(())
     }

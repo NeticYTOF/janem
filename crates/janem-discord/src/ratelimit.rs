@@ -315,6 +315,26 @@ mod tests {
     }
 
     #[test]
+    fn sending_a_message_is_not_throttled_by_reading_the_channel() {
+        let limiter = RateLimiter::with_clock(TestClock::new());
+        let read = crate::rest::Route::ChannelMessages.key();
+        let send = crate::rest::Route::MessageSend.key();
+        assert_ne!(read, send, "discord counts sending apart from reading");
+
+        // a channel's history is being paged through and its bucket is empty
+        limiter.observe(read, Some(1), None, Some(1), Some(0), Some(Duration::from_secs(10)));
+        assert!(limiter.reserve(read, Some(1)).wait > Duration::ZERO);
+        // a message still goes out straight away
+        assert_eq!(limiter.reserve(send, Some(1)).wait, Duration::ZERO, "a send is not a read");
+
+        assert_ne!(
+            crate::rest::Route::Reactions.key(),
+            crate::rest::Route::ReactionRemove.key(),
+            "taking a reaction off is counted apart from putting it on"
+        );
+    }
+
+    #[test]
     fn refund_gives_a_slot_back() {
         let limiter = RateLimiter::with_clock(TestClock::new());
         limiter.observe(

@@ -1176,16 +1176,16 @@ fn run_tui(
                 let _ = runtime_handle.block_on(sender.send(command));
                 None
             }
-            Action::CompleteCommand { name, args, line } => {
+            Action::CompleteCommand { name, id, args, line } => {
                 let (sender, runtime_handle) = (sender.as_ref()?, runtime_handle.as_ref()?);
                 let channel_id = janem_discord::ChannelId(app.composer_channel()?.parse().ok()?);
                 let guild = app.selected_guild().filter(|row| row.id != "dm").and_then(|row| row.id.parse().ok());
                 let guild_id = guild.map(janem_discord::GuildId);
-                let command = Command::CompleteCommand { channel_id, guild_id, name, args, line };
+                let command = Command::CompleteCommand { channel_id, guild_id, name, id, args, line };
                 let _ = runtime_handle.block_on(sender.send(command));
                 None
             }
-            Action::RunCommand { name, args } => {
+            Action::RunCommand { name, id, args } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {
                     return Some("not connected yet, so the command did not run".to_owned());
@@ -1207,6 +1207,7 @@ fn run_tui(
                     channel_id: janem_discord::ChannelId(channel_id),
                     guild_id: guild,
                     name,
+                    id,
                     args,
                 };
                 let _ = runtime_handle.block_on(sender.send(command));

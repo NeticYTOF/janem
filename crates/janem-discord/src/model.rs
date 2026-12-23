@@ -341,6 +341,9 @@ pub struct AppCommand {
     pub description: String,
     #[serde(default, deserialize_with = "or_default")]
     pub application_id: String,
+    /// what the app it belongs to is called, which is listed beside the commands
+    #[serde(default, deserialize_with = "or_default")]
+    pub app: String,
     /// which writing of the command this is. discord takes no command without it
     #[serde(default, deserialize_with = "or_default")]
     pub version: String,

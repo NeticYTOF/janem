@@ -1160,6 +1160,8 @@ pub enum Action {
     CompleteCommand {
         /// the command, without the slash
         name: String,
+        /// which of the commands by that name, when it is known
+        id: String,
         /// what was typed after it, the word being typed last
         args: Vec<String>,
         /// the line up to the cursor
@@ -1169,6 +1171,8 @@ pub enum Action {
     RunCommand {
         /// its name, without the slash
         name: String,
+        /// which of the commands by that name, when it is known
+        id: String,
         /// what was typed after it
         args: Vec<String>,
     },
@@ -1869,7 +1873,8 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                     && app.edit_target.is_none()
                     && let Some((name, args)) = split_command(&app.as_sent(&text))
                 {
-                    return Action::RunCommand { name, args };
+                    let id = app.command(&name).map(|command| command.id.clone()).unwrap_or_default();
+                    return Action::RunCommand { name, id, args };
                 }
                 // somewhere that can be read and not written in says so before anything
                 // is typed away
@@ -3631,6 +3636,8 @@ pub enum Outcome {
 /// the words a person can type
 fn command_row(command: &janem_discord::AppCommand) -> crate::app::CommandRow {
     crate::app::CommandRow {
+        id: command.id.clone(),
+        app: command.app.clone(),
         name: command.name.clone(),
         description: command.description.clone(),
         options: command.options.iter().map(command_option_row).collect(),
@@ -3668,9 +3675,8 @@ pub fn suggest(app: &mut App) {
         && !rest.contains(' ')
     {
         let needle = rest.to_lowercase();
-        let items: Vec<(String, String)> = app
-            .snapshot
-            .commands
+        let all = &app.snapshot.commands;
+        let (items, codes): (Vec<_>, Vec<_>) = all
             .iter()
             .filter(|command| {
                 command.name.to_lowercase().starts_with(&needle)
@@ -3678,12 +3684,13 @@ pub fn suggest(app: &mut App) {
             })
             .take(8)
             .map(|command| {
-                (
-                    format!("/{}  {}", command.name, command.description),
-                    format!("/{} ", command.name),
-                )
+                // whose it is matters when another app has one by the same name
+                let twice = all.iter().filter(|other| other.name == command.name).count() > 1;
+                let whose = if twice && !command.app.is_empty() { format!("{}: ", command.app) } else { String::new() };
+                let said = format!("/{}  {whose}{}", command.name, command.description);
+                ((said, format!("/{} ", command.name)), command.id.clone())
             })
-            .collect();
+            .unzip();
         app.autocomplete = if items.is_empty() {
             None
         } else {
@@ -3693,7 +3700,7 @@ pub fn suggest(app: &mut App) {
                 title: None,
                 start: 0,
                 items,
-                codes: Vec::new(),
+                codes,
                 selected: 0,
             })
         };
@@ -3712,10 +3719,7 @@ pub fn suggest(app: &mut App) {
             return suggest_offered(app);
         }
         let offered = app
-            .snapshot
-            .commands
-            .iter()
-            .find(|command| command.name.eq_ignore_ascii_case(name))
+            .command(name)
             .and_then(|command| command.values_for(args));
         let (title, values) = offered.unwrap_or_default();
         // the word being typed is the tail of the line, so the list replaces from where
@@ -3766,14 +3770,14 @@ fn as_one_word(choice: &str) -> String {
 
 /// the word at the cursor, when the app behind a command has choices for it: the command, where
 /// in the box the word starts, what the option is called and what of the word is there
-fn completing(app: &App) -> Option<(String, usize, String, String)> {
+fn completing(app: &App) -> Option<((String, String), usize, String, String)> {
     let text = &app.composer[..app.composer_cursor_byte()];
     let rest = text.strip_prefix('/').filter(|_| app.edit_target.is_none())?;
     let at = rest.find(char::is_whitespace)?;
     let args = rest[at..].trim_start();
-    let command = app.snapshot.commands.iter().find(|command| command.name.eq_ignore_ascii_case(&rest[..at]))?;
+    let command = app.command(&rest[..at])?;
     let (option, start, typed) = command.completing(args)?;
-    Some((command.name.clone(), text.len() - args.len() + start, option.name.clone(), typed.to_owned()))
+    Some(((command.name.clone(), command.id.clone()), text.len() - args.len() + start, option.name.clone(), typed.to_owned()))
 }
 
 /// what the app behind a command offered for the word being typed
@@ -3816,7 +3820,7 @@ fn suggest_offered(app: &mut App) {
 /// ask the app behind a command what the word being typed could be, once the typing rests
 fn wanted_choices(app: &mut App) -> Action {
     let here = app.editing && app.snapshot.connection == crate::app::Connection::Ready;
-    let Some((name, start, _, typed)) = completing(app).filter(|_| here) else {
+    let Some(((name, id), start, _, typed)) = completing(app).filter(|_| here) else {
         app.choice_search = None;
         return Action::None;
     };
@@ -3829,15 +3833,14 @@ fn wanted_choices(app: &mut App) -> Action {
     if search.asked || search.shut || search.since.elapsed() < SETTLED {
         return Action::None;
     }
+    search.asked = true;
     // one that was picked is not looked for again
-    let known = app.offered.as_ref().is_some_and(|(at, _, names)| *at == start && names.iter().any(|name| *name == typed.trim()));
-    if known {
+    if app.offered.as_ref().is_some_and(|(at, _, names)| *at == start && names.iter().any(|name| *name == typed.trim())) {
         return Action::None;
     }
-    search.asked = true;
     let mut args = split_command(&app.as_sent(&line[..start])).map(|(_, args)| args).unwrap_or_default();
     args.push(typed);
-    Action::CompleteCommand { name, args, line }
+    Action::CompleteCommand { name, id, args, line }
 }
 
 /// the app behind a command answered, and the line may have moved on since
@@ -9571,7 +9574,7 @@ mod tests {
         assert_eq!(
             handle_key(&mut app, key(KeyCode::Enter)),
             Action::RunCommand {
-                name: "ping".to_owned(),
+                id: String::new(), name: "ping".to_owned(),
                 args: vec!["hello".to_owned(), "there".to_owned()],
             }
         );
@@ -9597,7 +9600,7 @@ mod tests {
         }
         assert_eq!(
             handle_key(&mut app, key(KeyCode::Enter)),
-            Action::RunCommand { name: "ping".to_owned(), args: vec!["now".to_owned()] }
+            Action::RunCommand { id: String::new(), name: "ping".to_owned(), args: vec!["now".to_owned()] }
         );
     }
 
@@ -9640,7 +9643,7 @@ mod tests {
         app.choice_search.as_mut().expect("a word").since -= SETTLED;
         let line = "/play \"living room\" red f".to_owned();
         let args = vec!["living room".to_owned(), "red f".to_owned()];
-        assert_eq!(wanted_choices(&mut app), Action::CompleteCommand { name: "play".into(), args, line: line.clone() });
+        assert_eq!(wanted_choices(&mut app), Action::CompleteCommand { id: String::new(), name: "play".into(), args, line: line.clone() });
         assert_eq!(wanted_choices(&mut app), Action::None);
 
         // an answer about another line is not about this one
@@ -9657,7 +9660,30 @@ mod tests {
         assert_eq!(wanted_choices(&mut app), Action::None);
         assert!(app.choice_search.is_none(), "there is nothing more to ask");
         let args = vec!["living room".to_owned(), "Red Fan (3:20)".to_owned()];
-        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::RunCommand { name: "play".into(), args });
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::RunCommand { id: String::new(), name: "play".into(), args });
+    }
+
+    #[test]
+    fn of_two_commands_by_one_name_the_one_picked_is_run() {
+        use crate::app::CommandRow;
+        let mut app = main_app();
+        let row = |id: &str, app: &str| CommandRow {
+            id: id.into(), app: app.into(), name: "help".into(), description: "what it does".into(), options: Vec::new(),
+        };
+        app.snapshot.commands = vec![row("1", "tunes"), row("2", "polls")];
+        handle_key(&mut app, key(KeyCode::Char('i')));
+        for ch in "/hel".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        let list = app.autocomplete.as_ref().expect("both are listed");
+        let labels: Vec<&str> = list.items.iter().map(|(label, _)| label.as_str()).collect();
+        assert_eq!(labels, ["/help  tunes: what it does", "/help  polls: what it does"]);
+        handle_key(&mut app, key(KeyCode::Down));
+        handle_key(&mut app, key(KeyCode::Tab));
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::RunCommand { name: "help".to_owned(), id: "2".to_owned(), args: Vec::new() }
+        );
     }
 
     #[test]
@@ -9677,7 +9703,7 @@ mod tests {
         assert!(app.autocomplete.is_none());
         assert_eq!(
             handle_key(&mut app, key(KeyCode::Enter)),
-            Action::RunCommand { name: "remind".to_owned(), args: vec!["ship".to_owned(), "now".to_owned()] }
+            Action::RunCommand { id: String::new(), name: "remind".to_owned(), args: vec!["ship".to_owned(), "now".to_owned()] }
         );
     }
 
@@ -12878,7 +12904,7 @@ mod tests {
         assert_eq!(app.autocomplete.as_ref().expect("people are offered").trigger, '@');
         handle_key(&mut app, key(KeyCode::Enter));
         let ran = handle_key(&mut app, key(KeyCode::Enter));
-        assert_eq!(ran, Action::RunCommand { name: "give".to_owned(), args: vec![format!("<@{id}>")] });
+        assert_eq!(ran, Action::RunCommand { id: String::new(), name: "give".to_owned(), args: vec![format!("<@{id}>")] });
 
         // a post in a forum is a thread, and asks for what a thread asks for
         app.forum = Some(("c3".to_owned(), "showcase".to_owned()));

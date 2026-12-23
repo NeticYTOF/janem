@@ -35,8 +35,7 @@ pub(super) fn command_hint(app: &App) -> Option<String> {
     let at = rest.find(char::is_whitespace)?;
     let name = &rest[..at];
     let args = rest[at..].trim_start();
-    let command =
-        app.snapshot.commands.iter().find(|command| command.name.eq_ignore_ascii_case(name))?;
+    let command = app.command(name)?;
     let wanted = command.wanted_next(args)?;
     Some(format!("/{} takes {wanted}", command.name))
 }

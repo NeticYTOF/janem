@@ -417,6 +417,8 @@ pub enum Command {
         guild_id: Option<GuildId>,
         /// the command's name, without the slash
         name: String,
+        /// and its id, because two apps can have one by the same name. empty when it is not known
+        id: String,
         /// what was typed after it, the word being typed last
         args: Vec<String>,
         /// the line it is about, which comes back with the answer
@@ -432,6 +434,8 @@ pub enum Command {
         guild_id: Option<GuildId>,
         /// the command's name, without the slash
         name: String,
+        /// and its id, because two apps can have one by the same name. empty when it is not known
+        id: String,
         /// what was typed after it
         args: Vec<String>,
     },
@@ -1471,9 +1475,9 @@ async fn run_loop(
                     }
                     continue;
                 }
-                if let Command::CompleteCommand { channel_id, guild_id, name, args, line } = &command {
+                if let Command::CompleteCommand { channel_id, guild_id, name, id, args, line } = &command {
                     let place = guild_id.map_or(channel_id.0, |guild| guild.0);
-                    if let Some(found) = offered_here(&offered, place, name) {
+                    if let Some(found) = offered_here(&offered, place, name, id) {
                         let session = cache.read(|cache| cache.session().to_owned());
                         let sent = crate::rest::nonce();
                         asked = Some((sent.clone(), found.id.clone(), line.clone()));
@@ -1487,12 +1491,12 @@ async fn run_loop(
                     }
                     continue;
                 }
-                if let Command::RunCommand { nonce, channel_id, guild_id, name, args } = &command {
+                if let Command::RunCommand { nonce, channel_id, guild_id, name, id, args } = &command {
                     let nonce = nonce.clone();
                     let channel_id = *channel_id;
                     let guild_id = *guild_id;
                     let place = guild_id.map_or(channel_id.0, |guild| guild.0);
-                    match offered_here(&offered, place, name) {
+                    match offered_here(&offered, place, name, id) {
                         // nothing discord says is heard while this loop waits, so it does not
                         Some(mut found) => {
                             let of = heard.iter().filter(|(command, _)| *command == found.id);
@@ -1577,11 +1581,12 @@ async fn run_loop(
     }
 }
 
-/// a command of the place being read, by its name
-fn offered_here(offered: &Offered, place: u64, name: &str) -> Option<crate::model::AppCommand> {
+/// a command of the place being read, by its id or else by its name
+fn offered_here(offered: &Offered, place: u64, name: &str, id: &str) -> Option<crate::model::AppCommand> {
     let known = offered.lock().expect("commands lock poisoned");
     let (_, list) = known.as_ref().filter(|(at, _)| *at == place)?;
-    list.iter().find(|command| command.name == name).cloned()
+    let same = |command: &&crate::model::AppCommand| if id.is_empty() { command.name == name } else { command.id == id };
+    list.iter().find(same).cloned()
 }
 
 /// what an app offered for its command is what the command takes there by those names
@@ -2681,7 +2686,7 @@ mod tests {
         bench.commands.send(Command::FetchCommands { nonce: "a".into(), channel_id: ChannelId(7) }).await.unwrap();
         assert!(matches!(bench.events.recv().await, Some(ClientEvent::Commands { .. })));
         let run = Command::RunCommand {
-            nonce: "b".into(), channel_id: ChannelId(7), guild_id: None, name: "ping".into(), args: Vec::new(),
+            nonce: "b".into(), channel_id: ChannelId(7), guild_id: None, name: "ping".into(), id: String::new(), args: Vec::new(),
         };
         bench.commands.send(run).await.unwrap();
         assert!(matches!(bench.events.recv().await, Some(ClientEvent::CommandOk { .. })));
@@ -2710,18 +2715,25 @@ mod tests {
     async fn what_an_app_offers_is_asked_for_and_sent_as_what_it_stands_for() {
         let (base, mut asked) = answering(&[(
             "GET /channels/7/application-command-index",
-            r#"{ "application_commands": [{ "id": "1", "name": "play", "application_id": "2", "type": 1, "version": "33", "guild_id": "10",
+            r#"{ "applications": [{ "id": "2", "name": "tunes" }], "application_commands": [
+                { "id": "9", "name": "play", "application_id": "8", "type": 1, "version": "1" },
+                { "id": "1", "name": "play", "application_id": "2", "type": 1, "version": "33", "guild_id": "10",
                 "options": [{ "type": 4, "name": "volume" }, { "type": 3, "name": "song", "autocomplete": true }] }] }"#,
         )])
         .await;
         let mut bench = bench(&base);
         bench.commands.send(Command::FetchCommands { nonce: "a".into(), channel_id: ChannelId(7) }).await.unwrap();
-        assert!(matches!(bench.events.recv().await, Some(ClientEvent::Commands { .. })));
+        match bench.events.recv().await {
+            Some(ClientEvent::Commands { commands, .. }) => {
+                assert_eq!(commands.iter().map(|command| command.app.as_str()).collect::<Vec<_>>(), ["", "tunes"]);
+            }
+            other => panic!("no commands: {other:?}"),
+        }
         asked.recv().await.unwrap();
         let body = |sent: String| serde_json::from_str::<Value>(sent.split_once("\r\n\r\n").unwrap().1).unwrap();
 
         let ask = Command::CompleteCommand {
-            channel_id: ChannelId(7), guild_id: None, name: "play".into(), args: vec!["3".into(), "red f".into()], line: "/play 3 red f".into(),
+            channel_id: ChannelId(7), guild_id: None, name: "play".into(), id: "1".into(), args: vec!["3".into(), "red f".into()], line: "/play 3 red f".into(),
         };
         bench.commands.send(ask).await.unwrap();
         let sent = body(asked.recv().await.unwrap());
@@ -2749,7 +2761,7 @@ mod tests {
         // the name goes out as what it stands for, and anything else as it was typed
         for (typed, value) in [("Red Fan (3:20)", "track:9"), ("a blue one", "a blue one")] {
             let run = Command::RunCommand {
-                nonce: "b".into(), channel_id: ChannelId(7), guild_id: None, name: "play".into(), args: vec!["3".into(), typed.into()],
+                nonce: "b".into(), channel_id: ChannelId(7), guild_id: None, name: "play".into(), id: "1".into(), args: vec!["3".into(), typed.into()],
             };
             bench.commands.send(run).await.unwrap();
             let sent = body(asked.recv().await.unwrap());

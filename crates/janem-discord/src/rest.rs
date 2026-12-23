@@ -481,6 +481,9 @@ impl Rest {
         let body: Value = self
             .request(Method::Get, Route::ChannelCommands, &path, Some(major), None, None)
             .await?;
+        let apps = body.get("applications").and_then(Value::as_array).into_iter().flatten();
+        let apps: std::collections::HashMap<&str, &str> =
+            apps.filter_map(|app| Some((app.get("id")?.as_str()?, app.get("name")?.as_str()?))).collect();
         let list = body
             .get("application_commands")
             .and_then(Value::as_array)
@@ -491,6 +494,10 @@ impl Rest {
             .filter_map(|command| serde_json::from_value(command).ok())
             // the ones for a person or a message are not typed
             .filter(|command: &crate::model::AppCommand| command.kind <= 1)
+            .map(|command| crate::model::AppCommand {
+                app: apps.get(command.application_id.as_str()).map_or_else(String::new, |&name| name.to_owned()),
+                ..command
+            })
             .collect())
     }
 

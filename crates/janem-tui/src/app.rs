@@ -518,6 +518,9 @@ pub struct Snapshot {
 /// a slash command the composer can suggest
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CommandRow {
+    pub id: String,
+    /// the app it belongs to
+    pub app: String,
     /// what it is called, without the slash
     pub name: String,
     /// the one line that says what it does
@@ -3544,6 +3547,16 @@ impl App {
         self.named.push((said.to_owned(), code));
     }
 
+    /// the command by a name. two apps can have one each, and then it is the one that was picked
+    #[must_use]
+    pub fn command(&self, name: &str) -> Option<&CommandRow> {
+        let same = || self.snapshot.commands.iter().filter(|command| command.name.eq_ignore_ascii_case(name));
+        let picked = |command: &&CommandRow| {
+            self.named.iter().any(|(said, id)| said.strip_prefix('/') == Some(&command.name) && *id == command.id)
+        };
+        same().find(picked).or_else(|| same().next())
+    }
+
     /// how long what is in the box is when it goes out, which is what discord counts
     ///
     /// going through every name there is takes a while in a big server, so it is only done
@@ -5105,11 +5118,15 @@ pub fn mock_snapshot() -> Snapshot {
         ],
         commands: vec![
             CommandRow {
+                id: String::new(),
+                app: String::new(),
                 name: "ping".into(),
                 description: "check the bot is alive".into(),
                 options: Vec::new(),
             },
             CommandRow {
+                id: String::new(),
+                app: String::new(),
                 name: "remind".into(),
                 description: "set a reminder".into(),
                 options: vec![
@@ -5134,6 +5151,8 @@ pub fn mock_snapshot() -> Snapshot {
             // a command that is really a menu, so the sample data covers asking one
             // level at a time
             CommandRow {
+                id: String::new(),
+                app: String::new(),
                 name: "thread".into(),
                 description: "start a thread here".into(),
                 options: vec![

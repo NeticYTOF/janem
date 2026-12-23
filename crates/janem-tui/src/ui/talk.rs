@@ -294,9 +294,9 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
         .filter(|(_, (start, end))| shown(*start, *end))
         .map(|(index, _)| index)
         .collect();
-    // a conversation shorter than the pane sits at the bottom of it, by the box
-    let pad = height.saturating_sub(total);
-    let top = inner.y as usize + pad;
+    // a conversation shorter than the pane starts on its first row and leaves the rest of
+    // the pane under it empty. one that is longer fills the pane, so this is its top as well
+    let top = inner.y as usize;
     *app.message_rows.borrow_mut() = spans
         .iter()
         .map(|(start, end)| {

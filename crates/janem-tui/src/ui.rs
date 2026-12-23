@@ -1039,6 +1039,91 @@ mod tests {
         assert!(!line.contains("aarav"), "and the name is still not repeated: {line}");
     }
 
+    /// the row under the title: where the conversation area starts
+    const FIRST: u16 = 1;
+
+    #[test]
+    fn a_short_conversation_starts_on_the_first_row_and_the_rest_is_empty_under_it() {
+        for (width, height) in [(200u16, 56u16), (240, 60), (320, 90), (400, 110)] {
+            let mut app = main_app();
+            let at_rest = pane(&app, width, height, |regions| regions.messages);
+            let first = at_rest.lines().nth(usize::from(FIRST)).unwrap_or_default();
+            assert!(first.contains("yesterday"), "{width}x{height} opens on {first:?}");
+            // the plate goes straight under the rule, and nothing moves as the cursor walks
+            let rows = app.message_rows.borrow().clone();
+            assert_eq!(rows[0].0, FIRST + 1, "{width}x{height}");
+            assert!(rows.windows(2).all(|pair| pair[1].0 > pair[0].1), "{width}x{height}: {rows:?}");
+            app.focus = Pane::Messages;
+            for index in 0..rows.len() {
+                app.message_index = index;
+                let _ = cells(&app, width, height);
+                assert_eq!(*app.message_rows.borrow(), rows, "{width}x{height} on {index}");
+            }
+
+            // with the clocks gone there is no day to say, so the first plate is the first row
+            for message in &mut app.snapshot.messages {
+                message.at = None;
+            }
+            let _ = cells(&app, width, height);
+            assert_eq!(app.message_rows.borrow()[0].0, FIRST, "{width}x{height}");
+
+            // and the line over what is new goes between two messages without moving the first
+            let channel = app.snapshot.channels.iter().position(|row| !row.is_category && !row.is_voice);
+            app.channel_index = channel.expect("a text channel");
+            let channel = app.reading_channel().expect("a channel is being read");
+            app.read_marks.insert(channel, app.snapshot.messages[0].id.clone());
+            let ruled = pane(&app, width, height, |regions| regions.messages);
+            let rule = ruled.lines().position(|row| row.contains("new since")).expect("the rule");
+            let rows = app.message_rows.borrow().clone();
+            assert_eq!((rows[0].0, rows[1].0), (FIRST, rule as u16 + 1), "{width}x{height}");
+        }
+    }
+
+    #[test]
+    fn a_long_conversation_keeps_the_newest_message_at_the_bottom() {
+        let mut app = main_app();
+        let template = app.snapshot.messages[1].clone();
+        let day = 86_400;
+        app.now = 1_800_000_000;
+        app.snapshot.typing.clear();
+        let now = app.now;
+        let said = |count: i64| -> Vec<crate::app::MessageRow> {
+            (0..count)
+                .map(|at| {
+                    let mut row = template.clone();
+                    (row.id, row.body) = (format!("m{at}"), format!("number {at}."));
+                    // the last two are today, and everything before them is yesterday
+                    row.at = Some(if at + 2 < count { now - day + at * 1000 % 9_000 } else { now });
+                    row
+                })
+                .collect()
+        };
+        for (width, height) in LADDER {
+            // one message at a time, over the edge between a short history and a long one
+            let mut before: Option<(u16, u16)> = None;
+            let mut filled = false;
+            for count in 2..=i64::from(height) {
+                app.snapshot.messages = said(count);
+                app.message_index = count as usize - 1;
+                let text = pane(&app, width, height, |regions| regions.messages);
+                let newest = *app.message_rows.borrow().last().expect("a message");
+                assert!(text.contains(&format!("number {}.", count - 1)), "{width}x{height}");
+                assert_eq!(text.matches("today").count(), 1, "{width}x{height} with {count}");
+                // the newest only ever moves down, until the pane is full, and then it stays
+                if let Some(before) = before {
+                    assert!(newest.1 >= before.1, "{width}x{height} with {count}: {newest:?}");
+                    filled |= newest == before;
+                }
+                before = Some(newest);
+            }
+            assert!(filled, "{width}x{height} never filled");
+            // full, there is nothing between the newest message and the row people type on
+            let area = app.regions.get().messages;
+            let box_top = area.bottom() - super::write::height(&app, super::Column::of(area.width));
+            assert_eq!(before.expect("a message").1 + 2, box_top, "{width}x{height}");
+        }
+    }
+
     #[test]
     fn a_divider_says_where_the_new_messages_start() {
         let mut app = main_app();

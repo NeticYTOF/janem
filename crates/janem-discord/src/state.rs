@@ -1692,21 +1692,15 @@ impl Cache {
         }
     }
 
-    /// what another device has read, many channels at once
+    /// the newest message of many channels at once. in a server nobody is looking at this comes
+    /// now and then in place of the messages, and is the only word that anything was said there.
+    /// how far they were read is not in it
     fn apply_unreads(&mut self, body: &Value) {
         let rows = body.get("channel_unread_updates").and_then(Value::as_array);
         for row in rows.into_iter().flatten() {
-            let Some(channel) = id_in(row, "id").map(ChannelId) else { continue };
-            let entry = self.read_state.entry(channel).or_insert(ReadState {
-                id: channel,
-                last_message_id: None,
-                mention_count: 0,
-            });
-            if let Some(read) = id_in(row, "last_message_id") {
-                entry.last_message_id = Some(MessageId(read));
-            }
-            if let Some(count) = row.get("mention_count").and_then(Value::as_u64) {
-                entry.mention_count = count as u32;
+            let known = id_in(row, "id").and_then(|id| self.channels.get_mut(&ChannelId(id)));
+            if let (Some(channel), Some(newest)) = (known, id_in(row, "last_message_id")) {
+                channel.last_message_id = channel.last_message_id.max(Some(MessageId(newest)));
             }
         }
     }
@@ -3369,6 +3363,22 @@ mod tests {
         // and a mute is more than any of them
         cache.apply("USER_GUILD_SETTINGS_UPDATE", &json!({ "guild_id": "10", "muted": true, "message_notifications": 0 })).unwrap();
         assert!(!told(&mut cache, "22", named()));
+    }
+
+    #[test]
+    fn what_was_said_in_a_server_nobody_looks_at_is_new_and_not_read() {
+        let channels = json!([{ "id": "11", "type": 0, "name": "general", "last_message_id": "50" }]);
+        let roles = json!([{ "id": "10", "name": "@everyone", "permissions": "1024" }]);
+        let mut cache = ready(json!([server("10", channels, roles)]));
+        cache.apply("MESSAGE_ACK", &json!({ "channel_id": "11", "message_id": "50" })).unwrap();
+        assert!(!cache.is_unread(ChannelId(11)));
+        let body = json!({ "guild_id": "10", "channel_unread_updates": [{ "id": "11", "last_message_id": "60" }, { "id": "404", "last_message_id": "9" }] });
+        cache.apply("CHANNEL_UNREAD_UPDATE", &body).unwrap();
+        assert!(cache.is_unread(ChannelId(11)));
+        assert_eq!(cache.read_state(ChannelId(11)).unwrap().last_message_id, Some(MessageId(50)));
+        // and it is read by reading it
+        cache.apply("MESSAGE_ACK", &json!({ "channel_id": "11", "message_id": "60" })).unwrap();
+        assert!(!cache.is_unread(ChannelId(11)));
     }
 
     #[test]

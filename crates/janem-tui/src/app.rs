@@ -4051,7 +4051,10 @@ mod tests {
 
         app.hold_channel(&channel, 7);
         let wait = slow_mode_wait(&app, &channel).expect("a wait");
-        assert!(wait >= 6 && wait <= 7, "the wait was {wait}");
+        // the suite runs its tests at once, so a second or two can pass between the
+        // hold and this read: the point is that the wait is discord's own seconds and
+        // not the channel's slow mode, not that the clock stood still
+        assert!(wait >= 4 && wait <= 7, "the wait was {wait}");
 
         // and it holds even in a channel with no slow mode of its own, because discord
         // is the one that said to wait

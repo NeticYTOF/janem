@@ -1167,7 +1167,7 @@ async fn run_loop(
                         {
                             let _ = store.append(&message);
                         }
-                        let ready = name == "READY";
+                        let ready = starts_the_session(&name);
                         if let Some(event) = apply_dispatch(&cache, &name, &body)
                             && events.send(event).await.is_err()
                         {
@@ -1536,6 +1536,13 @@ fn dm_list_changed(name: &str, body: &Value) -> bool {
         }
         _ => false,
     }
+}
+
+/// whether this is the frame the session starts on. ready comes first and, on an
+/// account too big for one frame, the snapshot that carries the rest comes straight
+/// after it. both mean the screen can be drawn with what is known now
+fn starts_the_session(name: &str) -> bool {
+    matches!(name, "READY" | "READY_SUPPLEMENTAL")
 }
 
 /// the status the account says it now has, when a settings change names one. a
@@ -2408,6 +2415,14 @@ mod tests {
             }
             other => panic!("wrong event: {other:?}"),
         }
+    }
+
+    #[test]
+    fn the_second_frame_of_a_big_account_starts_the_session_too() {
+        assert!(starts_the_session("READY"));
+        assert!(starts_the_session("READY_SUPPLEMENTAL"));
+        assert!(!starts_the_session("MESSAGE_CREATE"));
+        assert!(!starts_the_session("GUILD_CREATE"));
     }
 
     #[test]

@@ -596,6 +596,9 @@ impl Cache {
             "MESSAGE_REACTION_ADD" => self.apply_reaction(body, Some(true)),
             "MESSAGE_REACTION_REMOVE" => self.apply_reaction(body, Some(false)),
             "MESSAGE_REACTION_REMOVE_ALL" | "MESSAGE_REACTION_REMOVE_EMOJI" => self.apply_reaction(body, None),
+            "MESSAGE_POLL_VOTE_ADD" | "MESSAGE_POLL_VOTE_REMOVE" => {
+                self.apply_vote(body, name == "MESSAGE_POLL_VOTE_ADD")
+            }
             "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" | "GUILD_ROLE_DELETE" => {
                 if name == "GUILD_ROLE_DELETE" { self.apply_role_delete(body) } else { self.apply_role(body) }
                 // what a role may do decides which channels there are to look into, and its name
@@ -1351,6 +1354,50 @@ impl Cache {
         if let Some(guild) = self.server_mut(body) {
             guild.roles.retain(|known| known.id.0 != role);
         }
+    }
+
+    /// somebody picked an answer of a poll, or took that back
+    fn apply_vote(&mut self, body: &Value, added: bool) {
+        let answer = body.get("answer_id").and_then(Value::as_u64).and_then(|id| u32::try_from(id).ok());
+        let (Some(channel), Some(id), Some(answer)) =
+            (id_in(body, "channel_id"), id_in(body, "message_id"), answer)
+        else {
+            return;
+        };
+        let mine = id_in(body, "user_id").is_some_and(|user| self.me.as_ref().is_some_and(|me| me.id.0 == user));
+        let list = self.messages.get_mut(&ChannelId(channel));
+        let message = list.and_then(|list| list.iter_mut().rev().find(|message| message.id.0 == id));
+        let Some(poll) = message.and_then(|message| message.poll.as_mut()) else { return };
+        let counts = &mut poll.results.get_or_insert_default().answer_counts;
+        let at = counts.iter().position(|count| count.id == answer).unwrap_or_else(|| {
+            counts.push(crate::model::PollCount { id: answer, ..Default::default() });
+            counts.len() - 1
+        });
+        let count = &mut counts[at];
+        // your own is counted as it is sent, and then discord says it as well
+        if mine && count.me_voted == added {
+            return;
+        }
+        if mine {
+            count.me_voted = added;
+        }
+        count.count = if added { count.count + 1 } else { count.count.saturating_sub(1) };
+    }
+
+    /// what this account has picked in a poll, before and after picking one more answer. the
+    /// one that was picked already is taken back
+    pub(crate) fn votes(&self, channel: ChannelId, message: MessageId, answer: u32) -> (Vec<u32>, Vec<u32>) {
+        let poll = self.message(channel, message).and_then(|message| message.poll.as_ref());
+        let counts = poll.and_then(|poll| poll.results.as_ref()).map(|results| &results.answer_counts);
+        let was: Vec<u32> =
+            counts.into_iter().flatten().filter(|count| count.me_voted).map(|count| count.id).collect();
+        let several = poll.is_some_and(|poll| poll.allow_multiselect);
+        let mut now = was.clone();
+        now.retain(|id| *id != answer && several);
+        if !was.contains(&answer) {
+            now.push(answer);
+        }
+        (was, now)
     }
 
     fn apply_emojis(&mut self, body: &Value) {

@@ -500,6 +500,9 @@ pub struct Poll {
     pub question: PollQuestion,
     #[serde(default, deserialize_with = "each")]
     pub answers: Vec<PollAnswer>,
+    /// whether somebody can pick more than one
+    #[serde(default, deserialize_with = "or_default")]
+    pub allow_multiselect: bool,
     #[serde(default)]
     pub results: Option<PollResults>,
 }

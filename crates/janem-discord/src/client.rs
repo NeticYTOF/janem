@@ -1683,7 +1683,7 @@ fn apply_dispatch(cache: &CacheView, name: &str, body: &Value) -> Option<ClientE
         }
         // the message is what changed, so it goes out the way an edit does
         "MESSAGE_REACTION_ADD" | "MESSAGE_REACTION_REMOVE" | "MESSAGE_REACTION_REMOVE_ALL"
-        | "MESSAGE_REACTION_REMOVE_EMOJI" => {
+        | "MESSAGE_REACTION_REMOVE_EMOJI" | "MESSAGE_POLL_VOTE_ADD" | "MESSAGE_POLL_VOTE_REMOVE" => {
             let channel_id = ChannelId::parse(body.get("channel_id")?.as_str()?).ok()?;
             let id = MessageId::parse(body.get("message_id")?.as_str()?).ok()?;
             let message = Box::new(cache.message(channel_id, id)?.clone());
@@ -2339,8 +2339,20 @@ async fn handle_command(
                 .await;
         }
         Command::VotePoll { nonce, channel_id, message_id, answer } => {
-            match rest.vote_poll(channel_id, message_id, answer).await {
-                Ok(()) => {}
+            let (was, now) = cache.read(|cache| cache.votes(channel_id, message_id, answer));
+            match rest.vote_poll(channel_id, message_id, &now).await {
+                Ok(()) => {
+                    let me = cache.read(|cache| cache.me().map(|me| me.id.to_string()));
+                    let taken = was.iter().filter(|id| !now.contains(id)).map(|id| ("MESSAGE_POLL_VOTE_REMOVE", id));
+                    let given = now.iter().filter(|id| !was.contains(id)).map(|id| ("MESSAGE_POLL_VOTE_ADD", id));
+                    for (name, answer) in taken.chain(given) {
+                        let body = serde_json::json!({ "channel_id": channel_id.to_string(),
+                            "message_id": message_id.to_string(), "user_id": me, "answer_id": answer });
+                        if let Some(event) = apply_dispatch(&cache, name, &body) {
+                            let _ = events.send(event).await;
+                        }
+                    }
+                }
                 Err(error) => fail(nonce, error).await,
             }
         }
@@ -2636,6 +2648,57 @@ mod tests {
         page().await;
         bench.signals.send(ready()).await.unwrap();
         page().await;
+    }
+
+    #[tokio::test]
+    async fn a_vote_is_sent_whole_and_counted_once() {
+        let (base, mut asked) = answering(&[]).await;
+        let mut bench = bench(&base);
+        let hear = |name: &str, body: Value| GatewaySignal::Dispatch { name: name.to_owned(), body, sequence: 1 };
+        bench.signals.send(hear("READY", json!({ "user": { "id": "1", "username": "me" }, "guilds": [] }))).await.unwrap();
+        let poll = json!({ "question": { "text": "tea?" }, "answers": [
+            { "answer_id": 1, "poll_media": { "text": "yes" } }, { "answer_id": 2, "poll_media": { "text": "no" } }] });
+        let asks = json!({ "id": "5", "channel_id": "7", "author": { "id": "9", "username": "x" }, "content": "",
+            "timestamp": "2026-01-01T00:00:00+00:00", "poll": poll });
+        bench.signals.send(hear("MESSAGE_CREATE", asks)).await.unwrap();
+        let vote = |who: &str, answer: u32| json!({ "channel_id": "7", "message_id": "5", "user_id": who, "answer_id": answer });
+        bench.signals.send(hear("MESSAGE_POLL_VOTE_ADD", vote("9", 1))).await.unwrap();
+        while !matches!(bench.events.recv().await, Some(ClientEvent::MessageUpdated { .. })) {}
+        let counts = |bench: &Bench| {
+            let message = bench.cache.read(|cache| cache.message(ChannelId(7), MessageId(5)).cloned()).unwrap();
+            let counts = message.poll.unwrap().results.unwrap().answer_counts;
+            let mut counts: Vec<_> = counts.iter().map(|count| (count.id, count.count, count.me_voted)).collect();
+            counts.sort_unstable();
+            counts
+        };
+        // picking one, picking the other instead, and taking that back
+        let steps = [
+            (1, "[1]", vec![(1, 2, true)]),
+            (2, "[2]", vec![(1, 1, false), (2, 1, true)]),
+            (2, "[]", vec![(1, 1, false), (2, 0, false)]),
+        ];
+        for (answer, sent, after) in steps {
+            let pick = Command::VotePoll { nonce: "v".into(), channel_id: ChannelId(7), message_id: MessageId(5), answer };
+            bench.commands.send(pick).await.unwrap();
+            let said = loop {
+                let said = asked.recv().await.unwrap();
+                if said.starts_with("PUT") {
+                    break said;
+                }
+            };
+            assert!(said.starts_with("PUT /channels/7/polls/5/answers/@me "), "{said}");
+            assert!(said.ends_with(&format!("{{\"answer_ids\":{sent}}}")), "{said}");
+            while counts(&bench) != after {
+                let wait = std::time::Duration::from_secs(2);
+                tokio::time::timeout(wait, bench.events.recv()).await.expect("it was not counted").unwrap();
+            }
+            // discord says it as well, and it is not a second vote
+            if sent != "[]" {
+                bench.signals.send(hear("MESSAGE_POLL_VOTE_ADD", vote("1", answer))).await.unwrap();
+                while !matches!(bench.events.recv().await, Some(ClientEvent::MessageUpdated { .. })) {}
+                assert_eq!(counts(&bench), after);
+            }
+        }
     }
 
     #[tokio::test]

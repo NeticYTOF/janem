@@ -43,7 +43,7 @@ pub mod op {
 }
 
 /// intents janem asks for: guilds, members, presences, messages and content,
-/// reactions, typing, read state and scheduled events. voice is out.
+/// reactions, typing, read state, scheduled events, and the votes on a poll. voice is out.
 pub const INTENTS: u64 = (1 << 0)
     | (1 << 1)
     | (1 << 8)
@@ -54,7 +54,9 @@ pub const INTENTS: u64 = (1 << 0)
     | (1 << 13)
     | (1 << 14)
     | (1 << 15)
-    | (1 << 16);
+    | (1 << 16)
+    | (1 << 24)
+    | (1 << 25);
 
 /// a frame from the gateway, before it is interpreted
 #[derive(Debug, Clone, Deserialize)]

@@ -148,7 +148,7 @@ impl Route {
             Self::PinChange => "PUT /channels/{channel}/pins/{message}",
             Self::ForumPosts => "GET /channels/{channel}/threads/archived/public",
             Self::ForumPost => "POST /channels/{channel}/threads",
-            Self::PollVote => "PUT /channels/{channel}/polls/{message}/answers/{answer}",
+            Self::PollVote => "PUT /channels/{channel}/polls/{message}/answers/@me",
             Self::ChannelCommands => "GET /channels/{channel}/application-command-index",
             Self::Interaction => "POST /interactions",
             Self::GifSearch => "GET /gifs/search",
@@ -391,21 +391,13 @@ impl Rest {
             .collect())
     }
 
-    /// vote for one answer of a poll on a message
-    ///
-    /// a poll's answers are numbered inside the message, and voting is a put to the
-    /// answer's own route. discord answers with the message, which is the same shape
-    /// the history carries, so the caller can replace what it shows.
-    pub async fn vote_poll(
-        &self,
-        channel: ChannelId,
-        message: MessageId,
-        answer: u32,
-    ) -> Result<(), Error> {
-        let path = format!("/channels/{channel}/polls/{message}/answers/{answer}");
-        let _: Value = self
-            .request(Method::Put, Route::PollVote, &path, Some(channel.0), None, None)
-            .await?;
+    /// say which answers of a poll this account picks. it is all of them at once, and none is
+    /// taking the vote back
+    pub async fn vote_poll(&self, channel: ChannelId, message: MessageId, answers: &[u32]) -> Result<(), Error> {
+        let path = format!("/channels/{channel}/polls/{message}/answers/@me");
+        let body = serde_json::json!({ "answer_ids": answers });
+        let _: Value =
+            self.request(Method::Put, Route::PollVote, &path, Some(channel.0), Some(body), None).await?;
         Ok(())
     }
 

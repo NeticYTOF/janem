@@ -1173,24 +1173,12 @@ async fn run_loop(
                         {
                             return;
                         }
-                        // a group dm's people changed. the rail was built from the
-                        // list the server sent rather than from what is cached, so
-                        // that list is asked for again instead of being guessed at
-                        if matches!(
-                            name.as_str(),
-                            "CHANNEL_RECIPIENT_ADD" | "CHANNEL_RECIPIENT_REMOVE"
-                        ) {
-                            let rest = Arc::clone(&rest);
-                            let events = events.clone();
-                            tokio::spawn(async move {
-                                if let Ok(channels) = rest.direct_messages().await {
-                                    let _ = events
-                                        .send(ClientEvent::DirectMessages {
-                                            channels: channels.into_iter().map(Box::new).collect(),
-                                        })
-                                        .await;
-                                }
-                            });
+                        // a dm was made, renamed, closed or had somebody put in it
+                        // or taken out. the rail is built from the list the server
+                        // sends rather than from what is cached, so it is asked for
+                        // again instead of being guessed at
+                        if dm_list_changed(&name, &body) {
+                            refresh_direct_messages(Arc::clone(&rest), events.clone());
                         }
                         // the rail's folders live in the account's settings, not in the
                         // ready payload, so they are asked for once the socket is up and
@@ -1503,6 +1491,35 @@ async fn run_loop(
             else => return,
         }
     }
+}
+
+/// whether a dispatch changes the list of direct messages the rail is built from.
+/// a channel with no server on it is a dm or a group of them, and anything that
+/// makes, renames or closes one of those, or moves a person in or out of it,
+/// changes that list
+fn dm_list_changed(name: &str, body: &Value) -> bool {
+    match name {
+        "CHANNEL_RECIPIENT_ADD" | "CHANNEL_RECIPIENT_REMOVE" => true,
+        // a server's own channel is drawn from the cache, so it asks for nothing
+        "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "CHANNEL_DELETE" => {
+            body.get("guild_id").map(Value::is_null).unwrap_or(true)
+        }
+        _ => false,
+    }
+}
+
+/// ask the server for the direct message list again, since the rail is built from
+/// that list rather than from what happens to be cached
+fn refresh_direct_messages(rest: Arc<Rest>, events: mpsc::Sender<ClientEvent>) {
+    tokio::spawn(async move {
+        if let Ok(channels) = rest.direct_messages().await {
+            let _ = events
+                .send(ClientEvent::DirectMessages {
+                    channels: channels.into_iter().map(Box::new).collect(),
+                })
+                .await;
+        }
+    });
 }
 
 /// fold one dispatch into the cache and turn it into the event the interface sees
@@ -2342,6 +2359,34 @@ mod tests {
             }
             other => panic!("wrong event: {other:?}"),
         }
+    }
+
+    #[test]
+    fn only_a_dm_changing_asks_for_the_dm_list_again() {
+        // somebody joining or leaving a group dm
+        assert!(dm_list_changed(
+            "CHANNEL_RECIPIENT_ADD",
+            &json!({ "channel_id": "300", "user": { "id": "3" } })
+        ));
+        assert!(dm_list_changed("CHANNEL_RECIPIENT_REMOVE", &json!({})));
+        // a dm being made, renamed or closed carries no server on it
+        assert!(dm_list_changed("CHANNEL_CREATE", &json!({ "id": "300", "type": 1 })));
+        assert!(dm_list_changed("CHANNEL_DELETE", &json!({ "id": "300" })));
+        assert!(dm_list_changed(
+            "CHANNEL_UPDATE",
+            &json!({ "id": "300", "guild_id": null })
+        ));
+        // a server's own channel is drawn from the cache, so the list is left alone
+        assert!(!dm_list_changed(
+            "CHANNEL_CREATE",
+            &json!({ "id": "200", "guild_id": "100", "type": 0 })
+        ));
+        assert!(!dm_list_changed(
+            "CHANNEL_DELETE",
+            &json!({ "id": "200", "guild_id": "100" })
+        ));
+        // and a message is not a change to the list of conversations
+        assert!(!dm_list_changed("MESSAGE_CREATE", &json!({ "channel_id": "300" })));
     }
 
     #[test]

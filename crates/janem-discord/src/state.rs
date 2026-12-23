@@ -141,6 +141,8 @@ pub struct Cache {
     users: HashMap<UserId, User>,
     members: HashMap<GuildId, HashMap<UserId, Member>>,
     presences: HashMap<(GuildId, UserId), &'static str>,
+    /// the last thing said about whether somebody is around, wherever it was said
+    around: HashMap<UserId, &'static str>,
     voice: HashMap<(GuildId, UserId), VoiceWhere>,
     relationships: Vec<Relationship>,
     read_state: HashMap<ChannelId, ReadState>,
@@ -392,6 +394,11 @@ impl Cache {
         self.presences.get(&(guild, user)).copied().unwrap_or("offline")
     }
 
+    /// whether somebody is around, server or no server. nothing when discord never said
+    pub fn around(&self, user: UserId) -> Option<&'static str> {
+        self.around.get(&user).copied()
+    }
+
     /// how far a channel has been read
     pub fn read_state(&self, channel: ChannelId) -> Option<&ReadState> {
         self.read_state.get(&channel)
@@ -540,7 +547,14 @@ impl Cache {
             "READY" => self.apply_ready(body)?,
             // the rest of what ready could not fit, sent as a second frame
             "READY_SUPPLEMENTAL" => self.apply_supplemental(body)?,
-            "GUILD_CREATE" | "GUILD_UPDATE" => self.apply_guild(body)?,
+            "GUILD_CREATE" => {
+                self.drop_gone(body);
+                if let Some(id) = id_in(body, "id").map(GuildId) {
+                    self.voice.retain(|(guild, _), _| *guild != id);
+                }
+                self.apply_guild(body)?
+            }
+            "GUILD_UPDATE" => self.apply_guild(body)?,
             "GUILD_DELETE" => {
                 if let Some(id) = body.get("id").and_then(|v| v.as_str()) {
                     let id = GuildId::parse(id)?;
@@ -664,7 +678,9 @@ impl Cache {
             for guild in left.collect::<Vec<_>>() {
                 self.leave(guild);
             }
+            self.voice.clear();
             for raw in guilds {
+                self.drop_gone(raw);
                 // one that is down has only its id, and is sent again when it is back
                 if raw.get("unavailable").and_then(Value::as_bool) == Some(true) {
                     continue;
@@ -692,6 +708,7 @@ impl Cache {
                 self.channels.insert(channel.id, channel);
             }
         }
+        self.take_merged(body);
         self.take_settings(body);
         self.take_read_state(body);
         Ok(())
@@ -724,10 +741,15 @@ impl Cache {
         self.take_settings(body);
         self.take_read_state(body);
         for raw in body.get("guilds").and_then(Value::as_array).into_iter().flatten() {
-            if let Ok(guild) = Guild::deserialize(raw) {
-                self.ingest_guild(guild);
+            if raw.get("name").is_some() || raw.get("properties").is_some() {
+                let _ = self.apply_guild(raw);
+            } else if let Some(guild) = id_in(raw, "id").map(GuildId) {
+                // most of the time all there is to say about a server is who is in voice
+                let states = raw.get("voice_states").and_then(|all| crate::model::each(all).ok());
+                self.sit(guild, &states.unwrap_or_default());
             }
         }
+        self.take_merged(body);
         Ok(())
     }
 
@@ -751,38 +773,25 @@ impl Cache {
         }
         if let Some(presences) = &guild.presences {
             for presence in presences {
-                self.presences
-                    .insert((guild.id, presence.user_id), status_word(&presence.status));
+                let status = status_word(&presence.status);
+                self.presences.insert((guild.id, presence.user_id), status);
+                self.around.insert(presence.user_id, status);
             }
         }
         // a guild create carries who is already sitting in voice, so a client that
         // joins a busy server knows before anybody moves
-        for state in &guild.voice_states {
-            match state.channel_id {
-                Some(channel) => {
-                    self.voice.insert(
-                        (guild.id, state.user_id),
-                        VoiceWhere {
-                            channel,
-                            self_mute: state.self_mute,
-                            self_deaf: state.self_deaf,
-                            self_stream: state.self_stream,
-                            self_video: state.self_video,
-                        },
-                    );
-                }
-                None => {
-                    self.voice.remove(&(guild.id, state.user_id));
-                }
-            }
-        }
+        self.sit(guild.id, &guild.voice_states);
         match self.guilds.iter_mut().find(|g| g.id == guild.id) {
             Some(existing) => {
                 existing.name = guild.name;
                 existing.icon = guild.icon;
-                existing.roles = guild.roles;
-                existing.emojis = guild.emojis;
-                existing.member_count = guild.member_count;
+                // everybody has a role, so without one this was not all there is to say
+                if !guild.roles.is_empty() {
+                    existing.roles = guild.roles;
+                    existing.emojis = guild.emojis;
+                }
+                // a server that is renamed does not say how many are in it
+                existing.member_count = guild.member_count.or(existing.member_count);
                 existing.owner_id = guild.owner_id;
             }
             None => self.guilds.push(Guild {
@@ -794,6 +803,82 @@ impl Cache {
             }),
         }
         self.look(id, None);
+    }
+
+    /// who is in voice in a server
+    fn sit(&mut self, guild: GuildId, states: &[crate::model::GuildVoiceState]) {
+        for state in states {
+            let Some(channel) = state.channel_id else {
+                self.voice.remove(&(guild, state.user_id));
+                continue;
+            };
+            let at = VoiceWhere {
+                channel,
+                self_mute: state.self_mute,
+                self_deaf: state.self_deaf,
+                self_stream: state.self_stream,
+                self_video: state.self_video,
+            };
+            self.voice.insert((guild, state.user_id), at);
+        }
+    }
+
+    /// a server is sent whole when it is first heard of, and again when a session starts over.
+    /// a channel that is not in it any more was deleted in between
+    fn drop_gone(&mut self, body: &Value) {
+        let Some(guild) = id_in(body, "id").map(GuildId) else { return };
+        let Some(sent) = body.get("channels").and_then(Value::as_array).filter(|sent| !sent.is_empty()) else {
+            return;
+        };
+        let still: HashSet<u64> = sent.iter().filter_map(|raw| id_in(raw, "id")).collect();
+        self.channels.retain(|id, known| {
+            // a thread is not sent with the channels, and goes with the one it is in
+            let of = if matches!(known.kind, 10..=12) { known.parent_id } else { Some(*id) };
+            known.guild_id != Some(guild) || of.is_none_or(|id| still.contains(&id.0))
+        });
+    }
+
+    /// people and whether they are around, listed beside the servers rather than inside them:
+    /// the first list is about the first server, and so on
+    fn take_merged(&mut self, body: &Value) {
+        let list = |value: Option<&Value>| value.and_then(Value::as_array).cloned().unwrap_or_default();
+        let guilds: Vec<Option<u64>> = list(body.get("guilds")).iter().map(|raw| id_in(raw, "id")).collect();
+        for (guild, people) in guilds.iter().zip(list(body.get("merged_members"))) {
+            let Some(guild) = guild.map(GuildId) else { continue };
+            for raw in list(Some(&people)) {
+                let Ok(mut member) = Member::deserialize(&raw) else { continue };
+                if let Some(user) = &member.user {
+                    self.remember_user(user);
+                } else {
+                    // only their id is here, because the person was sent already
+                    let id = id_in(&raw, "user_id").map(UserId);
+                    let me = self.me.as_ref().filter(|me| Some(me.id) == id);
+                    member.user = me.or_else(|| self.users.get(&id?)).cloned();
+                }
+                if let Some(id) = member.user.as_ref().map(|user| user.id) {
+                    self.members.entry(guild).or_default().insert(id, member);
+                }
+            }
+            self.stir(guild);
+            self.look(guild, None);
+        }
+        let merged = body.get("merged_presences");
+        let of = |raw: &Value| {
+            let id = id_in(raw, "user_id").or_else(|| id_in(raw.get("user")?, "id"))?;
+            Some((UserId(id), status_word(raw.get("status")?.as_str()?)))
+        };
+        for (guild, people) in guilds.iter().zip(list(merged.and_then(|all| all.get("guilds")))) {
+            let Some(guild) = guild.map(GuildId) else { continue };
+            for (user, status) in list(Some(&people)).iter().filter_map(of) {
+                self.presences.insert((guild, user), status);
+                self.around.insert(user, status);
+            }
+        }
+        let friends = list(merged.and_then(|all| all.get("friends")));
+        // without the lists put together, friends come on their own
+        for (user, status) in friends.iter().chain(&list(body.get("presences"))).filter_map(of) {
+            self.around.insert(user, status);
+        }
     }
 
     /// this account in a server
@@ -1541,8 +1626,9 @@ impl Cache {
             .get("status")
             .and_then(|v| v.as_str())
             .unwrap_or("offline");
+        let status = status_word(status);
+        self.around.insert(user_id, status);
         if let Some(guild_id) = guild_id {
-            let status = status_word(status);
             if self.presences.insert((guild_id, user_id), status) != Some(status) {
                 self.stir(guild_id);
             }
@@ -2492,6 +2578,67 @@ mod tests {
         assert!(counts(&mut cache, me), "a name is still a name");
         cache.apply("USER_GUILD_SETTINGS_UPDATE", &hush(false)).unwrap();
         assert!(counts(&mut cache, all) && counts(&mut cache, role));
+    }
+
+    #[test]
+    fn what_comes_right_after_signing_in_says_who_is_in_voice_and_who_is_around() {
+        let mut cache = ready(json!([
+            server("10", json!([{ "id": "11", "type": 0 }]), json!([])),
+            server("20", json!([{ "id": "21", "type": 2 }]), json!([])),
+        ]));
+        cache.apply("READY_SUPPLEMENTAL", &json!({
+            "guilds": [{ "id": "10", "voice_states": [] },
+                { "id": "20", "voice_states": [{ "user_id": "9", "channel_id": "21", "self_mute": true }] }],
+            "merged_members": [[], [{ "user_id": "1", "roles": ["55"], "nick": "boss" }]],
+            "merged_presences": { "guilds": [[], [{ "user_id": "9", "status": "dnd" }]],
+                "friends": [{ "user_id": "8", "status": "idle" }] },
+        })).unwrap();
+        let rooms = cache.voice_rooms(GuildId(20));
+        assert_eq!((rooms.len(), rooms[0].0, rooms[0].1[0].user), (1, ChannelId(21), UserId(9)));
+        assert_eq!(cache.guild(GuildId(20)).unwrap().name, "somewhere", "and the server is as it was");
+        assert_eq!(cache.own(GuildId(20)).unwrap().roles, [crate::ids::RoleId(55)]);
+        assert_eq!(cache.presence(GuildId(20), UserId(9)), "dnd");
+        assert_eq!((cache.around(UserId(9)), cache.around(UserId(8))), (Some("dnd"), Some("idle")));
+        assert_eq!(cache.around(UserId(7)), None);
+        cache.apply("PRESENCE_UPDATE", &json!({ "user": { "id": "8" }, "status": "online" })).unwrap();
+        assert_eq!(cache.around(UserId(8)), Some("online"), "a friend is not in any server here");
+    }
+
+    #[test]
+    fn a_server_that_is_renamed_keeps_what_was_not_said_again() {
+        let mut home = server("10", json!([{ "id": "11", "type": 0 }]), json!([]));
+        home["roles"] = json!([{ "id": "10", "name": "@everyone", "permissions": "1024" }]);
+        home["member_count"] = json!(240);
+        let mut cache = ready(json!([home]));
+        assert_eq!(cache.channels(GuildId(10)).len(), 1);
+        cache.apply("GUILD_UPDATE", &json!({ "id": "10", "name": "elsewhere" })).unwrap();
+        let guild = cache.guild(GuildId(10)).unwrap();
+        assert_eq!((guild.name.as_str(), guild.member_count, guild.roles.len()), ("elsewhere", Some(240), 1));
+        assert_eq!(cache.channels(GuildId(10)).len(), 1);
+    }
+
+    #[test]
+    fn a_session_that_starts_over_lets_go_of_what_went_away_meanwhile() {
+        let sat = |users: &[&str]| -> Vec<Value> {
+            users.iter().map(|id| json!({ "user_id": id, "channel_id": "12" })).collect()
+        };
+        let place = |channels: Value, users: &[&str]| {
+            let mut place = server("10", channels, json!([]));
+            place["voice_states"] = json!(sat(users));
+            place
+        };
+        let all = json!([{ "id": "11", "type": 0 }, { "id": "12", "type": 2 }, { "id": "13", "type": 0 }]);
+        let mut cache = ready(json!([place(all, &["8", "9"])]));
+        for (thread, parent) in [("14", "11"), ("15", "13")] {
+            let thread = json!({ "id": thread, "guild_id": "10", "parent_id": parent, "type": 11, "name": "t" });
+            cache.apply("THREAD_CREATE", &thread).unwrap();
+        }
+        let left = json!([{ "id": "11", "type": 0 }, { "id": "12", "type": 2 }]);
+        cache.apply("READY", &json!({ "user": { "id": "1", "username": "me" },
+            "guilds": [place(left, &["9"])] })).unwrap();
+        let known = [11, 12, 13, 14, 15].map(|id| cache.channel(ChannelId(id)).is_some());
+        assert_eq!(known, [true, true, false, true, false], "13 went, and the thread in it");
+        assert_eq!(cache.voice_rooms(GuildId(10))[0].1.len(), 1, "and one of them hung up");
     }
 
     #[test]

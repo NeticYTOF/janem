@@ -132,8 +132,9 @@ pub fn close_code_needs_fresh_identify(code: u16) -> bool {
     matches!(code, 4007 | 4009)
 }
 
-/// the identify payload
-pub fn identify(token: &str) -> Value {
+/// the identify payload. what janem appears as goes with it, or somebody who is invisible is
+/// online to everybody until the status is sent after it
+pub fn identify(token: &str, presence: &Value) -> Value {
     json!({
         "op": op::IDENTIFY,
         "d": {
@@ -145,6 +146,7 @@ pub fn identify(token: &str) -> Value {
                 "device": "janem"
             },
             "compress": false,
+            "presence": presence["d"],
         }
     })
 }
@@ -268,10 +270,23 @@ pub fn backoff(attempt: u32) -> Duration {
     Duration::from_secs(seconds.min(30))
 }
 
-/// run the socket loop until the shutdown token fires.
+/// how many times in a row it has not worked, after a connection that lasted this long. one
+/// that held for a while did work: discord ends every connection now and then, and the wait
+/// after that is not to grow with each of them for as long as janem is open
+fn tries(before: u32, lasted: Duration) -> u32 {
+    if lasted >= Duration::from_secs(60) { 1 } else { before.saturating_add(1) }
+}
+
+/// how long a connection may take to come up. one that is neither made nor refused, as after
+/// a laptop was asleep, would otherwise be waited for until janem is closed
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// run the socket loop until the shutdown token fires. `presence` is what to appear as from
+/// the start, and any that is sent later takes its place
 pub async fn run(
     token: String,
     url: String,
+    mut presence: Value,
     signals: mpsc::Sender<GatewaySignal>,
     mut shutdown: tokio::sync::watch::Receiver<bool>,
     mut outbound: mpsc::UnboundedReceiver<Value>,
@@ -288,10 +303,12 @@ pub async fn run(
             Some(back) => way_back(back, &url),
             None => url.clone(),
         };
+        let began = tokio::time::Instant::now();
 
         match connect_once(
             &token,
             &target,
+            &mut presence,
             &mut session,
             &mut signals,
             &mut shutdown,
@@ -311,8 +328,7 @@ pub async fn run(
                 if !resumable {
                     session.clear();
                 }
-                attempt = attempt.saturating_add(1);
-                tokio::time::sleep(backoff(attempt)).await;
+                attempt = tries(attempt, began.elapsed());
             }
             Err(err) => {
                 let _ = signals
@@ -321,9 +337,15 @@ pub async fn run(
                         resumable: session.resumable(),
                     })
                     .await;
-                attempt = attempt.saturating_add(1);
-                tokio::time::sleep(backoff(attempt)).await;
+                // the address to come back to may be what is wrong, and the first one takes a
+                // session back as well
+                session.resume_url = None;
+                attempt = tries(attempt, began.elapsed());
             }
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(backoff(attempt)) => {}
+            _ = shutdown.changed() => return,
         }
     }
 }
@@ -341,18 +363,24 @@ enum Outcome {
 async fn connect_once(
     token: &str,
     url: &str,
+    presence: &mut Value,
     session: &mut Session,
     signals: &mut mpsc::Sender<GatewaySignal>,
     shutdown: &mut tokio::sync::watch::Receiver<bool>,
     outbound: &mut mpsc::UnboundedReceiver<Value>,
 ) -> Result<Outcome, Error> {
-    let (ws, _response) = tokio_tungstenite::connect_async(url)
-        .await
-        .map_err(|e| Error::Network(format!("gateway connect: {e}")))?;
-    let (mut write, mut read) = ws.split();
-
-    let hello_frame = tokio::select! {
-        frame = read.next() => frame,
+    let greeted = async {
+        let (ws, _response) = tokio_tungstenite::connect_async(url)
+            .await
+            .map_err(|e| Error::Network(format!("gateway connect: {e}")))?;
+        let (write, mut read) = ws.split();
+        let hello = read.next().await;
+        Ok::<_, Error>((write, read, hello))
+    };
+    let (mut write, mut read, hello_frame) = tokio::select! {
+        greeted = tokio::time::timeout(PATIENCE, greeted) => {
+            greeted.map_err(|_| Error::Network("discord did not answer".into()))??
+        }
         _ = shutdown.changed() => return Ok(Outcome::Shutdown),
     };
     let hello = match hello_frame {
@@ -374,7 +402,7 @@ async fn connect_once(
             session.sequence.unwrap_or(0),
         )
     } else {
-        identify(token)
+        identify(token, presence)
     };
     write
         .send(WsMessage::Text(first.to_string().into()))
@@ -385,6 +413,9 @@ async fn connect_once(
     heartbeat_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut awaiting_ack = false;
     let mut last_heartbeat = std::time::Instant::now();
+    // discord hangs up on whoever says anything before it has said who it is talking to, so
+    // what was asked for while there was no connection waits for that
+    let mut welcome = false;
 
     loop {
         tokio::select! {
@@ -407,9 +438,12 @@ async fn connect_once(
 
             // anything the interface asked the socket to say: a status, and later
             // whatever else only the gateway can carry
-            payload = outbound.recv() => {
+            payload = outbound.recv(), if welcome => {
                 match payload {
                     Some(payload) => {
+                        if payload["op"] == op::PRESENCE_UPDATE {
+                            *presence = payload.clone();
+                        }
                         write
                             .send(WsMessage::Text(payload.to_string().into()))
                             .await
@@ -498,6 +532,7 @@ async fn connect_once(
                     }
                     op::DISPATCH => {
                         let name = frame.t.clone().unwrap_or_default();
+                        welcome |= matches!(name.as_str(), "READY" | "RESUMED");
                         if name == "READY" {
                             session.id = frame
                                 .d
@@ -576,7 +611,7 @@ mod tests {
 
     #[test]
     fn identify_asks_for_the_intents_we_need() {
-        let payload = identify("token-here");
+        let payload = identify("token-here", &Value::Null);
         assert_eq!(payload["d"]["intents"].as_u64().unwrap(), INTENTS);
         assert_eq!(payload["op"].as_u64(), Some(2));
     }
@@ -634,6 +669,51 @@ mod tests {
         assert!(close_code_is_fatal(4014));
         assert!(!close_code_is_fatal(4000));
         assert!(close_code_needs_fresh_identify(4007));
+    }
+
+    #[test]
+    fn a_connection_that_held_starts_the_waiting_over() {
+        let (short, long) = (Duration::from_secs(3), Duration::from_secs(3600));
+        assert_eq!((tries(0, short), tries(4, short)), (1, 5));
+        assert_eq!(tries(40, long), 1, "it has been up for an hour, so this is the first time");
+    }
+
+    #[tokio::test]
+    async fn nothing_is_said_before_the_welcome_and_the_status_is_right_from_the_start() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let (signals, mut heard) = mpsc::channel(64);
+        let (stop, stopped) = tokio::sync::watch::channel(false);
+        let (say, said) = mpsc::unbounded_channel();
+        tokio::spawn(async move { while heard.recv().await.is_some() {} });
+        let hidden = presence_update("invisible", None);
+        let running = tokio::spawn(run("t".to_owned(), url, hidden, signals, stopped, said));
+        say.send(presence_update("dnd", None)).unwrap();
+        // the first time round, and again after a session that cannot be picked up
+        for status in ["invisible", "dnd"] {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let tell = async |ws: &mut tokio_tungstenite::WebSocketStream<_>, frame: Value| {
+                ws.send(WsMessage::Text(frame.to_string().into())).await.unwrap();
+            };
+            tell(&mut ws, json!({ "op": 10, "d": { "heartbeat_interval": 60000 } })).await;
+            let mut early = Vec::new();
+            while let Ok(Some(Ok(WsMessage::Text(text)))) =
+                tokio::time::timeout(Duration::from_millis(200), ws.next()).await
+            {
+                early.push(serde_json::from_str::<Value>(text.as_str()).unwrap());
+            }
+            assert_eq!(early[0]["d"]["presence"]["status"], status);
+            assert!(early.iter().all(|frame| frame["op"] == 2 || frame["op"] == 1), "{early:?}");
+            if status == "invisible" {
+                tell(&mut ws, json!({ "op": 0, "t": "READY", "s": 1, "d": { "session_id": "s" } })).await;
+                let Some(Ok(WsMessage::Text(text))) = ws.next().await else { panic!("it was never sent") };
+                assert_eq!(serde_json::from_str::<Value>(text.as_str()).unwrap()["d"]["status"], "dnd");
+                tell(&mut ws, json!({ "op": 9, "d": false })).await;
+            }
+        }
+        stop.send(true).unwrap();
+        tokio::time::timeout(Duration::from_secs(1), running).await.expect("it stops when told to").unwrap();
     }
 
     #[test]

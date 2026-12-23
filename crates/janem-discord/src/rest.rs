@@ -269,10 +269,7 @@ impl Rest {
         let mut attempt = 0;
         let (status, text) = loop {
             attempt += 1;
-            let reservation = self.limiter.reserve(&route_key, major);
-            if !reservation.wait.is_zero() {
-                tokio::time::sleep(reservation.wait).await;
-            }
+            self.turn(&route_key, major).await;
 
             let mut request = self
                 .http
@@ -336,6 +333,18 @@ impl Rest {
             crate::diary::note(|| format!("{route_key} could not be read: {e}"));
             Error::Protocol(format!("bad json from {path}: {e}"))
         })
+    }
+
+    /// wait until a request may go. having waited is not having a place: whoever else was
+    /// waiting woke up at the same moment, so it is asked for again
+    async fn turn(&self, route_key: &str, major: Option<u64>) {
+        loop {
+            let wait = self.limiter.reserve(route_key, major).wait;
+            if wait.is_zero() {
+                return;
+            }
+            tokio::time::sleep(wait).await;
+        }
     }
 
     fn absorb_headers(&self, route_key: &str, major: Option<u64>, headers: &HeaderMap) {
@@ -780,19 +789,18 @@ impl Rest {
         let path_string = format!("/channels/{channel}/messages");
         let url = format!("{}{}", self.base, path_string);
         let route_key = "POST /channels/{channel}/messages";
-        let reservation = self.limiter.reserve(route_key, Some(channel.0));
-        if !reservation.wait.is_zero() {
-            tokio::time::sleep(reservation.wait).await;
-        }
+        self.turn(route_key, Some(channel.0)).await;
 
         let response = self
             .http
             .post(&url)
             .header(reqwest::header::AUTHORIZATION, &self.token)
+            .timeout(patience(sizes.iter().sum()))
             .multipart(form)
             .send()
             .await
             .map_err(|err| Error::Network(err.to_string()))?;
+        self.absorb_headers(route_key, Some(channel.0), response.headers());
 
         let status = response.status();
         let text = response.text().await.unwrap_or_default();
@@ -814,6 +822,7 @@ impl Rest {
             .http
             // where files are kept is not where the account is, so it is not told who asks
             .get(url)
+            .timeout(patience(MAX_DOWNLOAD))
             .send()
             .await
             .map_err(|err| Error::Network(err.to_string()))?;
@@ -1363,6 +1372,12 @@ impl Rest {
     }
 }
 
+/// how long to give a request that carries this much. half a minute is plenty for words, and a
+/// big file on a slow line is still on its way then
+fn patience(bytes: u64) -> Duration {
+    Duration::from_secs(30 + bytes / (64 * 1024))
+}
+
 /// what to say about files that weigh too much, when they do
 ///
 /// the sizes are the files' own, so this answers before anything is read
@@ -1726,6 +1741,13 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_big_file_is_given_the_time_it_takes() {
+        assert_eq!(patience(0), Duration::from_secs(30));
+        // ten megabytes a minute is a slow line, and it gets there
+        assert!(patience(50 * 1024 * 1024) > Duration::from_secs(5 * 60));
+    }
 
     #[test]
     fn a_file_that_weighs_too_much_is_named_with_its_size() {

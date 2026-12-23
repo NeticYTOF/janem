@@ -31,6 +31,10 @@ impl Clock for SystemClock {
     }
 }
 
+/// how long a bucket that has just filled up is taken to last. the first answer out of it says
+/// how long it really does
+const REFILL: Duration = Duration::from_secs(1);
+
 /// one bucket's state
 #[derive(Debug, Clone, Copy)]
 struct Bucket {
@@ -118,7 +122,10 @@ impl<C: Clock> RateLimiter<C> {
             }
             Some(bucket) => {
                 if bucket.reset_at <= now {
+                    // full again, once: without a new end to it, it would be full again for
+                    // everybody who asks until the first answer is back
                     bucket.remaining = bucket.limit.max(1);
+                    bucket.reset_at = now + REFILL;
                 }
                 bucket.remaining = bucket.remaining.saturating_sub(1);
                 Reservation { key_hash: hash, wait: Duration::ZERO }
@@ -261,6 +268,20 @@ mod tests {
         // after the reset it is free again
         clock.advance(Duration::from_secs(6));
         assert_eq!(limiter.reserve("POST /channels/{id}/messages", Some(1)).wait, Duration::ZERO);
+    }
+
+    #[test]
+    fn everybody_who_waited_does_not_go_at_once() {
+        let clock = TestClock::new();
+        let limiter = RateLimiter::with_clock(clock.clone());
+        let route = "PUT /reactions";
+        limiter.observe(route, Some(1), Some("abc"), Some(2), Some(0), Some(Duration::from_secs(5)));
+        let ask = || (0..6).filter(|_| limiter.reserve(route, Some(1)).wait.is_zero()).count();
+        assert_eq!(ask(), 0);
+        clock.advance(Duration::from_secs(5));
+        assert_eq!(ask(), 2, "there is room for two");
+        clock.advance(Duration::from_secs(1));
+        assert_eq!(ask(), 2, "and for two more after that");
     }
 
     #[test]

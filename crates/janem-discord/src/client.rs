@@ -865,6 +865,7 @@ impl Client {
         tokio::spawn(gateway::run(
             token,
             config.gateway_url.clone(),
+            presence.clone(),
             signal_tx,
             shutdown_rx.clone(),
             outbound_rx,

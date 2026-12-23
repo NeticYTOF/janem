@@ -1175,6 +1175,17 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 app.editing = false;
                 Action::None
             }
+            // emptying the box is the one composer key that has to work while the
+            // words are going in, which is the only time anybody wants it
+            _ if wanted == Some(crate::keymap::Binding::ClearInput) => {
+                if app.composer.is_empty() {
+                    app.notice = Some("the box is already empty".to_owned());
+                } else {
+                    app.composer.clear();
+                    app.composer_at = None;
+                }
+                Action::None
+            }
             _ if wanted == Some(crate::keymap::Binding::SuggestPrev)
                 && app.autocomplete.is_some() => {
                 if let Some(autocomplete) = &mut app.autocomplete {
@@ -1724,6 +1735,17 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
             Action::None
         }
         Binding::PasteClipboard => paste_clipboard(app),
+        Binding::ClearInput => {
+            // the box is emptied, nothing else: what was attached is not text and stays
+            // until it is taken off by its own key
+            if app.composer.is_empty() {
+                app.notice = Some("the box is already empty".to_owned());
+                return Action::None;
+            }
+            app.composer.clear();
+            app.composer_at = None;
+            Action::None
+        }
         // the line above the first unread message says how much is new; this is the key
         // that goes there, and the same answer means the two can never disagree
         Binding::JumpUnread => {
@@ -6112,6 +6134,25 @@ mod tests {
     }
 
     #[test]
+    fn the_box_can_be_emptied_without_sending_anything() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        // typing, because that is when anybody wants the box emptied
+        app.editing = true;
+        app.composer = "half a thought".to_owned();
+        app.composer_at = Some(3);
+        let ctrl_u = KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL);
+        assert_eq!(handle_key(&mut app, ctrl_u), Action::None);
+        assert!(app.composer.is_empty(), "the box is emptied");
+        assert_eq!(app.composer_at, None, "and the cursor goes with the text");
+
+        // with nothing in it there is nothing to empty, and it says so rather than
+        // taking the key and doing nothing at all
+        assert_eq!(handle_key(&mut app, ctrl_u), Action::None);
+        assert_eq!(app.notice.as_deref(), Some("the box is already empty"));
+    }
+
+    #[test]
     fn a_notification_in_another_server_switches_to_that_server_first() {
         let mut app = main_app();
         let elsewhere = crate::app::OverlayItem {
@@ -9014,9 +9055,10 @@ mod tests {
     fn half_a_page_moves_the_window_and_gets_to_the_end_of_a_long_message() {
         let mut app = main_app();
         app.focus = Pane::Messages;
+        // ctrl+u is the box's kill-line, so a page of the view is the page keys
         let (down, up) = (
-            KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL),
-            KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL),
+            KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE),
+            KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE),
         );
         app.snapshot.messages[1].body =
             (0..60).map(|line| format!("line {line}")).collect::<Vec<_>>().join("\n\n");

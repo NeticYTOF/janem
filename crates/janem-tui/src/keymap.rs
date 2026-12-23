@@ -145,6 +145,8 @@ pub enum Binding {
     OpenInEditor,
     /// put what is on the clipboard in the composer
     PasteClipboard,
+    /// empty the box without sending it
+    ClearInput,
     /// keep the emoji under the cursor at the top of the picker, or let it go
     PinEmoji,
     /// put the link to the file in the viewer on the clipboard
@@ -190,7 +192,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 70] = [
+    pub const ALL: [Binding; 71] = [
         Binding::MoveDown,
         Binding::MoveUp,
         Binding::PaneNext,
@@ -251,6 +253,7 @@ impl Binding {
         Binding::SuggestPrev,
         Binding::OpenInEditor,
         Binding::PasteClipboard,
+        Binding::ClearInput,
         Binding::HalfPageDown,
         Binding::HalfPageUp,
         Binding::PinEmoji,
@@ -329,6 +332,7 @@ impl Binding {
             Binding::HalfPageUp => "half_page_up",
             Binding::OpenInEditor => "open_in_editor",
             Binding::PasteClipboard => "paste_clipboard",
+            Binding::ClearInput => "clear_input",
             Binding::PinEmoji => "pin_emoji",
             Binding::ViewerCopyUrl => "viewer_copy_url",
             Binding::ViewerSave => "viewer_save",
@@ -405,6 +409,7 @@ impl Binding {
             Binding::HalfPageUp => "half a page up",
             Binding::OpenInEditor => "write it in your editor",
             Binding::PasteClipboard => "paste the clipboard",
+            Binding::ClearInput => "empty the box without sending it",
             Binding::PinEmoji => "keep this emoji on top, or let it go",
             Binding::ViewerCopyUrl => "copy the link to this file",
             Binding::ViewerSave => "save this file",
@@ -472,6 +477,7 @@ impl Binding {
                 | Binding::SuggestPrev
                 | Binding::OpenInEditor
                 | Binding::PasteClipboard
+                | Binding::ClearInput
                 | Binding::Dismiss
         )
     }
@@ -820,7 +826,10 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         set(Binding::PasteClipboard, &[ctrl('v')]);
         // d and u are half a page in vim and less, and the page keys are for everybody else
         set(Binding::HalfPageDown, &[ctrl('d'), plain(KeyCode::PageDown)]);
-        set(Binding::HalfPageUp, &[ctrl('u'), plain(KeyCode::PageUp)]);
+        // pageup alone: ctrl+u is kill-line in every line editor there is, so it is the
+        // box's, not the view's
+        set(Binding::HalfPageUp, &[plain(KeyCode::PageUp)]);
+        set(Binding::ClearInput, &[ctrl('u')]);
         // f for a favourite. a letter would be typed into the filter
         set(Binding::PinEmoji, &[ctrl('f')]);
         set(Binding::ViewerCopyUrl, &[plain(KeyCode::Char('y'))]);

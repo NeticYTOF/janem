@@ -351,3 +351,12 @@ a key, a dispatch arm and a test, and they carry the key in the tables below.
 - ComposerAction::EditText
 - ComposerAction::ToggleReplyPing
 - ComposerCompletionAction::ToggleEmojiPin
+
+## janem's own choices, not Concord's
+
+Concord leaves some of these unbound or binds them somewhere this file could not find, so
+these are janem's own and are recorded as such rather than as parity:
+
+| action | key | why |
+| --- | --- | --- |
+| ComposerAction::ClearInput | ctrl+u | kill-line is what every line editor has trained people to expect on that key. HalfPageUp keeps PageUp alone so the two do not fight. |

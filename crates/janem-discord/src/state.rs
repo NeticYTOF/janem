@@ -46,6 +46,10 @@ pub mod permission {
     pub const HISTORY: u64 = 1 << 16;
     /// call everyone, and any role at all
     pub const MENTION_EVERYONE: u64 = 1 << 17;
+    /// go into a voice channel
+    pub const CONNECT: u64 = 1 << 20;
+    /// be heard in one
+    pub const SPEAK: u64 = 1 << 21;
     /// server mute in a call
     pub const MUTE: u64 = 1 << 22;
     /// server deafen in a call
@@ -396,6 +400,13 @@ impl Cache {
             name.unwrap_or_default().to_lowercase()
         });
         list
+    }
+
+    /// whether a voice channel has as many people in it as it holds, this account aside
+    pub fn is_full(&self, channel: ChannelId) -> bool {
+        let limit = self.channels.get(&channel).map_or(0, |known| known.user_limit as usize);
+        let there = || self.voice.iter().filter(|((_, user), at)| at.channel == channel && !self.is_me(Some(user.0)));
+        limit > 0 && there().count() >= limit
     }
 
     /// who is sitting in voice in one guild, channel by channel, in channel order
@@ -3379,6 +3390,21 @@ mod tests {
         // and it is read by reading it
         cache.apply("MESSAGE_ACK", &json!({ "channel_id": "11", "message_id": "60" })).unwrap();
         assert!(!cache.is_unread(ChannelId(11)));
+    }
+
+    #[test]
+    fn a_voice_channel_is_full_when_it_holds_no_more() {
+        let mut cache = Cache::new();
+        cache.apply("READY", &json!({ "user": { "id": "1", "username": "me" }, "guilds": [] })).unwrap();
+        cache.apply("CHANNEL_CREATE", &json!({ "id": "30", "guild_id": "10", "type": 2, "name": "lounge", "user_limit": 2 })).unwrap();
+        for user in ["1", "2"] {
+            cache.apply("VOICE_STATE_UPDATE", &json!({ "guild_id": "10", "user_id": user, "channel_id": "30" })).unwrap();
+        }
+        assert!(!cache.is_full(ChannelId(30)), "whoever is in it already has a place");
+        cache.apply("VOICE_STATE_UPDATE", &json!({ "guild_id": "10", "user_id": "3", "channel_id": "30" })).unwrap();
+        assert!(cache.is_full(ChannelId(30)));
+        cache.apply("CHANNEL_UPDATE", &json!({ "id": "30", "guild_id": "10", "type": 2, "name": "lounge", "user_limit": 0 })).unwrap();
+        assert!(!cache.is_full(ChannelId(30)));
     }
 
     #[test]

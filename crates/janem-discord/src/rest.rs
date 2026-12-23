@@ -1355,7 +1355,7 @@ impl Rest {
 
     /// change the pronouns this server shows on your profile in it
     pub async fn guild_pronouns(&self, guild: GuildId, pronouns: &str) -> Result<(), Error> {
-        let path = format!("/guilds/{guild}/members/@me");
+        let path = format!("/guilds/{guild}/profile/@me");
         let body = serde_json::json!({ "pronouns": pronouns });
         let _: Value = self.request(Method::Patch, Route::Chore, &path, None, Some(body), None).await?;
         Ok(())

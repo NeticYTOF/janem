@@ -2168,6 +2168,8 @@ pub struct App {
     pub barred: Option<janem_discord::Barred>,
     /// how the server, its channels and the thread being read stand, by their ids
     pub standings: std::collections::HashMap<u64, janem_discord::Standing>,
+    /// the voice channel under the cursor holds nobody else
+    pub full: bool,
     /// the thread being read is locked
     pub locked: bool,
     /// the forum being read takes no post without a tag
@@ -2429,6 +2431,7 @@ impl App {
             granted: None,
             barred: None,
             standings: std::collections::HashMap::new(),
+            full: false,
             locked: false,
             needs_tag: false,
             player: "mpv".to_owned(),
@@ -3053,6 +3056,21 @@ impl App {
         }
         let write = if answering { permission::SEND_IN_THREADS } else { permission::SEND };
         (!self.may(write)).then(|| "you can read here but not write".to_owned())
+    }
+
+    /// why the voice channel under the cursor cannot be joined, when that is known. discord
+    /// does not answer somebody it does not let in
+    #[must_use]
+    pub fn shut_out(&self) -> Option<String> {
+        use janem_discord::permission;
+        if let Some(barred) = self.barred {
+            return Some(barred.said(self.clock()));
+        }
+        if !self.may(permission::CONNECT) {
+            return Some("you cannot join that voice channel".to_owned());
+        }
+        // whoever can move people can come in anyway
+        (self.full && !self.holds(permission::MOVE)).then(|| "that voice channel is full".to_owned())
     }
 
     /// what the time is, which moves on while nothing else does

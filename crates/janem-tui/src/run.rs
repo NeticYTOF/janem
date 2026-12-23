@@ -795,6 +795,7 @@ impl Live {
             let forum = app.forum.as_ref().and_then(|(id, _)| id.parse().ok()).map(janem_discord::ChannelId);
             (locked, forum.and_then(known).is_some_and(janem_discord::Channel::needs_tag))
         });
+        app.full = channel.is_some_and(|channel| self.cache.read(|cache| cache.is_full(channel)));
         app.barred = guild.and_then(|guild| self.cache.read(|cache| cache.barred(guild, app.clock())));
         if let Some(at) = on.and_then(|id| app.snapshot.guilds.iter().position(|row| row.id == id)) {
             app.guild_index = at;
@@ -2927,7 +2928,14 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
                 .filter(|channel| channel.is_voice || app.snapshot.calls.contains(&channel.id))
                 .map(|channel| channel.id.clone());
             match wanted {
+                Some(_) if app.shut_out().is_some() => {
+                    app.notice = app.shut_out();
+                    Action::None
+                }
                 Some(id) => {
+                    if !app.may(janem_discord::permission::SPEAK) {
+                        app.notice = Some("you can listen there but not speak".to_owned());
+                    }
                     app.voice = Some(id.clone());
                     app.voice_state = "joining voice".to_owned();
                     Action::JoinVoice { channel: Some(id) }
@@ -4689,6 +4697,11 @@ fn go_in(app: &mut App) -> Action {
                 app.notice = Some(format!("you are in {name}, {key} leaves"));
                 return Action::None;
             }
+            // the call that is going on is not left for one that lets nobody in
+            if let Some(why) = app.shut_out() {
+                app.notice = Some(why);
+                return Action::None;
+            }
             // others can see somebody join, so it takes the same press twice
             if app.ringing.as_ref() != Some(&id) {
                 app.notice = Some(format!("the same again joins {name}"));
@@ -4698,7 +4711,8 @@ fn go_in(app: &mut App) -> Action {
             app.ringing = None;
             app.voice = Some(id.clone());
             app.voice_state = "joining voice".to_owned();
-            app.notice = Some(format!("joining {name}, {key} leaves"));
+            let only = if app.may(janem_discord::permission::SPEAK) { "" } else { ", you can only listen there" };
+            app.notice = Some(format!("joining {name}, {key} leaves{only}"));
             return Action::JoinVoice { channel: Some(id) };
         }
         let forum = row.is_forum;
@@ -10303,6 +10317,31 @@ mod tests {
             app.snapshot.inbox.push(row);
             assert_eq!(app.take_notes()[0].title, title);
         }
+    }
+
+    #[test]
+    fn a_call_is_not_left_for_a_channel_that_lets_nobody_in() {
+        use janem_discord::permission;
+        let mut app = main_app();
+        app.focus = Pane::Channels;
+        app.channel_index = app.snapshot.channels.iter().position(|row| row.id == "c6").expect("a voice channel");
+        app.voice = Some("another".to_owned());
+        app.granted = Some(permission::VIEW);
+        for _ in 0..2 {
+            assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        }
+        assert_eq!(app.voice.as_deref(), Some("another"));
+        assert_eq!(app.notice.as_deref(), Some("you cannot join that voice channel"));
+
+        // v is the other way in, and a full one is shut to all but those who move people
+        app.voice = None;
+        app.full = true;
+        app.granted = Some(permission::VIEW | permission::CONNECT);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('v'))), Action::None);
+        assert!(app.voice.is_none() && app.notice.as_deref() == Some("that voice channel is full"), "{:?}", app.notice);
+        app.granted = Some(permission::VIEW | permission::CONNECT | permission::MOVE);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('v'))), Action::JoinVoice { channel: Some("c6".to_owned()) });
+        assert_eq!(app.notice.as_deref(), Some("you can listen there but not speak"));
     }
 
     #[test]

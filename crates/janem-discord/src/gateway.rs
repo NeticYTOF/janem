@@ -42,10 +42,13 @@ pub mod op {
     pub const HEARTBEAT_ACK: u8 = 11;
 }
 
-/// intents janem asks for: guilds, members, presences, messages and content,
-/// reactions, typing, read state, scheduled events, and the votes on a poll. voice is out.
+/// intents janem asks for: guilds, members, emoji and stickers, who is in voice, presences,
+/// messages and content, reactions, typing, scheduled events, and the votes on a poll. what is
+/// not asked for never arrives, so everything that is handled has to be here
 pub const INTENTS: u64 = (1 << 0)
     | (1 << 1)
+    | (1 << 3)
+    | (1 << 7)
     | (1 << 8)
     | (1 << 9)
     | (1 << 10)
@@ -616,6 +619,11 @@ mod tests {
         let payload = identify("token-here", &Value::Null);
         assert_eq!(payload["d"]["intents"].as_u64().unwrap(), INTENTS);
         assert_eq!(payload["op"].as_u64(), Some(2));
+        // without these two nobody is seen coming into a call or going, and a new emoji is not
+        // there until the next start
+        for (bit, what) in [(3, "GUILD_EMOJIS_UPDATE"), (7, "VOICE_STATE_UPDATE")] {
+            assert_ne!(INTENTS & 1 << bit, 0, "{what} is handled and would not come");
+        }
     }
 
     #[test]

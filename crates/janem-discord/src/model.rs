@@ -644,6 +644,9 @@ pub struct Channel {
     pub last_message_id: Option<MessageId>,
     #[serde(default)]
     pub rate_limit_per_user: Option<u32>,
+    /// how many people a voice channel holds, or 0 for as many as come
+    #[serde(default, deserialize_with = "or_default")]
+    pub user_limit: u32,
     #[serde(default, deserialize_with = "each_of_some")]
     pub recipients: Option<Vec<User>>,
     #[serde(default)]

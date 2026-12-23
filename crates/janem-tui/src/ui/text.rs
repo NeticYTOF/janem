@@ -8,7 +8,7 @@ pub(crate) fn cell_width(text: &str) -> usize {
     text.chars().map(|ch| ch.width().unwrap_or(0)).sum()
 }
 
-/// cut a string to a width in cells, with an ellipsis when something was cut
+/// cut a string to a width in cells, between words, with an ellipsis where it was cut
 pub fn fit(text: &str, width: usize) -> String {
     if width == 0 {
         return String::new();
@@ -26,6 +26,17 @@ pub fn fit(text: &str, width: usize) -> String {
         out.push(ch);
         used += wide;
     }
+    // a cut goes between words, unless that would throw most of the line away: half a word
+    // reads as a different word
+    let next = text[out.len()..].chars().next();
+    let breaks = |ch: char| ch.is_whitespace() || ch == '-' || ch == '_';
+    if !next.is_some_and(char::is_whitespace)
+        && let Some((at, ch)) = out.char_indices().rev().find(|(_, ch)| breaks(*ch))
+        && cell_width(&out[..at]) * 3 >= width
+    {
+        out.truncate(at + if ch.is_whitespace() { 0 } else { ch.len_utf8() });
+    }
+    out.truncate(out.trim_end().len());
     out.push('\u{2026}');
     out
 }

@@ -1,7 +1,7 @@
 //! The box you type in, and the suggestions above it.
 //!
 //! It is set as the next line of the conversation: your plate in the gutter, and beside it
-//! a strip that turns to paper while letters are letters.
+//! the words, on a strip as wide as the column that turns to paper while letters are letters.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -202,28 +202,32 @@ pub(super) fn composer(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
     // or a command is something the screen shows rather than something to remember
     let awake = app.motion.to("box", f32::from(app.editing), 140.0);
     let paper = Paper::of(theme, awake);
-    let mut field = Rect {
-        x: area.x + column.text - 1,
-        width: column.measure + 2,
-        ..area
-    }
-    .intersection(area);
+    // the strip is the foot of the column: as wide as the messages over it, edge to edge
+    let mut field = area;
+    let from = area.x + column.text;
     // the line above the strip says what enter will do, so nothing is a surprise
     if let Some((said, token)) = banner(app) {
         let room = column.measure as usize + 1;
         // the keys are the half that has to be read, so the message gives way to them
         let said = if cell_width(&said) > room {
-            said.replacen("editing this message", "editing", 1)
+            let short = said.replacen("editing this message", "editing", 1);
+            match short.rsplit_once(" - ") {
+                Some((head, keys)) if cell_width(&short) > room => {
+                    let left = room.saturating_sub(cell_width(keys) + 3);
+                    format!("{} - {keys}", fit(head, left))
+                }
+                _ => short,
+            }
         } else {
             said
         };
         let line = [Span::styled(fit(&said, room), theme.style(token))];
-        paint::write(buf, field.x + 1, field.y, area.right(), &line);
+        paint::write(buf, from, field.y, area.right(), &line);
         field = Rect { y: field.y + 1, height: field.height - 1, ..field };
     }
     paint::slab(buf, field, paper.tone);
     let input = Rect {
-        x: field.x + 1,
+        x: from,
         y: field.y + 1,
         width: column.measure,
         height: field.height.saturating_sub(2),
@@ -236,9 +240,9 @@ pub(super) fn composer(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
         let color = person(app, &app.snapshot.me, None);
         let mine = plate(app, &app.snapshot.me, color, column.gutter as usize);
         let wide = cell_width(&mine.content) as u16;
-        let at = Rect { x: field.x - wide, y: input.y, width: wide, height: 1 };
+        let at = Rect { x: from - 1 - wide, y: input.y, width: wide, height: 1 };
         paint::write(buf, at.x, at.y, at.right(), &[mine]);
-        paint::veil(buf, at, theme.color(Token::Canvas), (1.0 - awake) * 0.55);
+        paint::veil(buf, at, paper.tone, (1.0 - awake) * 0.55);
     }
 
     if app.composer.is_empty() {

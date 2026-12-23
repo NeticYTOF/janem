@@ -2595,10 +2595,10 @@ pub fn handle_mouse(app: &mut App, mouse: MouseEvent) -> Action {
                 // the member list grows to the left, so its width is what is left
                 // between the cursor and its right edge
                 let wanted = regions.members.right().saturating_sub(mouse.column);
-                app.member_width.set(wanted.clamp(14, 40));
+                app.member_width.set(crate::ui::grid::people_setting(wanted, regions.window));
             } else {
                 let wanted = mouse.column.saturating_sub(regions.channels.x);
-                app.channel_width.set(wanted.clamp(12, 40));
+                app.channel_width.set(crate::ui::grid::channel_setting(wanted, regions.window));
             }
             Action::None
         }
@@ -4853,7 +4853,9 @@ mod tests {
             modifiers: KeyModifiers::NONE,
         };
         handle_mouse(&mut app, drag);
-        assert_eq!(app.member_width.get(), 30);
+        // the setting is a share of the window, so the edge is what is looked at
+        let _ = crate::dump_frame(&app, 140, 40);
+        assert_eq!(app.regions.get().members.width, 30);
 
         let up = MouseEvent {
             kind: MouseEventKind::Up(MouseButton::Left),
@@ -4863,7 +4865,7 @@ mod tests {
         };
         handle_mouse(&mut app, up);
         let text = std::fs::read_to_string(&path).expect("the config was written");
-        assert!(text.contains("member_width = 30"), "{text}");
+        assert!(text.contains(&format!("member_width = {}", app.member_width.get())), "{text}");
         let _ = std::fs::remove_file(&path);
     }
 

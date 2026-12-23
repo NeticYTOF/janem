@@ -10,7 +10,7 @@ use janem_tui::app::{App, Connection, MessageRow, VoiceRow, mock_snapshot};
 use janem_tui::{OverlayKind, Pane, Screen, Theme, dump_frame_ansi};
 
 const SCENES: &str = "arrive, popup, drawer, close, walk, scroll, rail, members, notice, login, typing, page, \
-    offline, lost, call, reply, edit, empty, thread, post";
+    offline, lost, call, reply, edit, empty, thread, post, full, forum";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -100,6 +100,29 @@ fn main() {
             app.focus = Pane::Messages;
             app.thread_open = Some(("t1".into(), "the homelab box".into()));
             app.snapshot.thread_parent = Some(("c1".into(), "general".into()));
+        }
+        // a channel somebody has been talking in all day, which is what a tall window is for
+        "full" => {
+            let said = app.snapshot.messages.clone();
+            let long = "the switch in the hall was dropping every third packet, which looked like \
+                the box being down but was not, so i moved it over, watched it for an hour, and \
+                wrote down which port is the bad one because i will not remember it in a month";
+            app.snapshot.messages = (0..60)
+                .map(|at| {
+                    let mut row = said[[0, 1, 1, 0, 2][at % 5]].clone();
+                    row.id = format!("f{at}");
+                    row.at = said[0].at.map(|start| start + at as i64 * 400);
+                    if at % 5 == 3 {
+                        row.body = long.to_owned();
+                    }
+                    row
+                })
+                .collect();
+            app.message_index = 59;
+        }
+        "forum" => {
+            app.forum = Some(("c3".into(), "showcase".into()));
+            app.snapshot.messages.clear();
         }
         "post" => {
             app.forum = Some(("c3".into(), "showcase".into()));

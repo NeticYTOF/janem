@@ -25,14 +25,20 @@ pub(super) fn grid(buf: &mut Buffer, app: &App, area: Rect) {
         return;
     }
     let grid = Rect { x: area.x + 1, width: area.width.saturating_sub(2), ..area };
-    // as many tiles as fit at a readable size, at most four, each an equal share of the
-    // row, and never more columns than there are posts to put in them
+    // as many tiles as fit at a readable size, each an equal share of the row, and never more columns than there are posts to put in them
     let (gap, narrowest) = (1u16, 26u16);
-    let columns = ((grid.width + gap) / (narrowest + gap)).clamp(1, 4).min(posts.len() as u16);
+    let columns = ((grid.width + gap) / (narrowest + gap)).clamp(1, (grid.width / 40).max(4)).min(posts.len() as u16);
     let wide = grid.width.saturating_sub(gap * (columns - 1)) / columns;
     // a wider tile gets taller, because the picture is the point of a media channel and
     // four rows of it on a big screen is a stamp rather than a thumbnail
-    let tall = if wide >= 34 { 11 } else { 8 };
+    let pictures = posts.iter().any(|post| {
+        app.post_previews.get(&post.id).is_some_and(|preview| preview.url.is_some())
+    });
+    let tall = match wide {
+        34.. if pictures => (wide / 4).clamp(11, 18),
+        34.. => 11,
+        _ => 8,
+    };
     let visible = (grid.height / tall).max(1);
     let row_of = app.post_index as u16 / columns;
     let first = (row_of + 1).saturating_sub(visible);

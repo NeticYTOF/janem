@@ -1145,6 +1145,8 @@ impl OverlayKind {
 /// same numbers back.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Regions {
+    /// how wide the window was, which is what the lists take their shares of
+    pub window: u16,
     /// the server rail
     pub rail: ratatui::layout::Rect,
     /// the channel list
@@ -1865,7 +1867,8 @@ pub struct App {
     /// where and when the last left click landed, so a second one close in time and
     /// place counts as a double click
     pub last_click: std::cell::RefCell<Option<(std::time::Instant, u16, u16)>>,
-    /// how wide the channel list is, which a drag on its edge can change
+    /// how wide the channel list is, which a drag on its edge can change. it is a share
+    /// of the window rather than a count of cells: `ui::grid` turns one into the other
     pub channel_width: std::cell::Cell<u16>,
     /// how wide the member list is, which the keyboard can change the way a drag
     /// changes the channel list
@@ -2245,10 +2248,17 @@ impl App {
         // remembered in the file, so a width is set once rather than every start
         let key = if which == "the member list" { "member_width" } else { "channel_width" };
         let saved = self.save_setting("ui", key, &next.to_string());
+        // the setting is a share of the window, so what is said is what it came to here
+        let window = self.regions.get().window;
+        let wide = if which == "the member list" {
+            crate::ui::grid::people_cells(next, window)
+        } else {
+            crate::ui::grid::channel_cells(next, window)
+        };
         self.notice = Some(match (next == now, saved) {
-            (true, _) => format!("{which} stays at {next} columns"),
-            (false, true) => format!("{which}: {next} columns"),
-            (false, false) => format!("{which}: {next} columns, for this run only"),
+            (true, _) => format!("{which} stays at {wide} columns"),
+            (false, true) => format!("{which}: {wide} columns"),
+            (false, false) => format!("{which}: {wide} columns, for this run only"),
         });
     }
 

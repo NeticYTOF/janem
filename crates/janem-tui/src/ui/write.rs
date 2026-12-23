@@ -172,36 +172,16 @@ pub(super) fn count(buf: &mut Buffer, app: &App, area: Rect) {
     paint::write(buf, x, area.y, area.right(), &[Span::styled(said, style)]);
 }
 
-/// the colours of a strip that is typed on: the strip, the words, the quiet words, and
-/// the cell the next letter lands in
-pub(super) struct Paper {
-    pub tone: Color,
-    pub words: Color,
-    pub quiet: Color,
-    pub cursor: Color,
-}
-
-impl Paper {
-    /// paper while it is awake, and a strip of the page while it is not
-    pub fn of(theme: &Theme, awake: f32) -> Self {
-        let (paper, ink) = (theme.color(Token::TextStrong), theme.color(Token::Bg));
-        let part = |asleep, up| paint::mix(theme.color(asleep), up, awake);
-        Self {
-            tone: part(Token::SurfaceAlt, paper),
-            words: part(Token::Text, ink),
-            quiet: part(Token::Faint, paint::mix(paper, ink, 0.62)),
-            cursor: part(Token::Accent, theme.color(Token::Overlay)),
-        }
-    }
-}
-
 /// the box
 pub(super) fn composer(buf: &mut Buffer, app: &App, area: Rect, column: Column) {
     let theme = &app.theme;
     // the strip is paper only while it is being typed on, so whether a letter is a letter
     // or a command is something the screen shows rather than something to remember
     let awake = app.motion.to("box", f32::from(app.editing), 140.0);
-    let paper = Paper::of(theme, awake);
+    let resting = theme.color(Token::BorderFocus);
+    let edge = paint::mix(resting, theme.color(Token::Accent), awake);
+    // the cell the next letter lands in
+    let cursor = Style::default().bg(theme.color(Token::Accent)).fg(theme.paper());
     // the strip is the foot of the column: as wide as the messages over it, edge to edge
     let mut field = area;
     let from = area.x + column.text;
@@ -225,7 +205,15 @@ pub(super) fn composer(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
         paint::write(buf, from, field.y, area.right(), &line);
         field = Rect { y: field.y + 1, height: field.height - 1, ..field };
     }
-    paint::slab(buf, field, paper.tone);
+    paint::frame(buf, theme, field, edge);
+    // a box that is being typed in says so on its own rim
+    if app.editing {
+        let said = [Span::styled(format!(" {} writing ", theme.look().recipe().mark), theme.bold(Token::Accent))];
+        let wide = paint::width_of(&said) as u16;
+        if field.width > wide + 6 && field.height > 1 {
+            paint::write(buf, field.right() - wide - 2, field.bottom() - 1, field.right(), &said);
+        }
+    }
     let input = Rect {
         x: from,
         y: field.y + 1,
@@ -267,12 +255,12 @@ pub(super) fn composer(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
             }
         };
         let from = if app.editing {
-            buf[(input.x, input.y)].set_bg(paper.cursor);
+            buf[(input.x, input.y)].set_style(cursor);
             input.x + 1
         } else {
             input.x
         };
-        let style = Style::default().fg(paper.quiet).add_modifier(Modifier::ITALIC);
+        let style = theme.style(Token::Faint).add_modifier(Modifier::ITALIC);
         let words = [Span::styled(fit(&words, input.width as usize), style)];
         paint::write(buf, from, input.y, input.right() + 1, &words);
         return;
@@ -325,12 +313,10 @@ pub(super) fn composer(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
             input.x,
             y,
             input.right(),
-            &[Span::styled(text.clone(), Style::default().fg(paper.words))],
+            &[Span::styled(text.clone(), theme.style(Token::Text))],
         );
         if index == row && focused {
-            let cell = &mut buf[(input.x + column as u16, y)];
-            cell.set_bg(paper.cursor);
-            cell.set_fg(paper.tone);
+            buf[(input.x + column as u16, y)].set_style(cursor);
         }
     }
 }
@@ -368,7 +354,7 @@ pub(super) fn suggestions(buf: &mut Buffer, app: &App, area: Rect, column: Colum
     let x = (area.x + column.text - 1).min(area.right() - wide);
     let card = Rect { x, y: area.bottom() - up, width: wide, height: up };
     let tone: Color = theme.color(Token::Overlay);
-    paint::slab(buf, card, tone);
+    paint::frame(buf, theme, card, theme.color(Token::BorderFocus));
     let end = card.right() - 1;
     paint::write(
         buf,
@@ -401,7 +387,12 @@ pub(super) fn suggestions(buf: &mut Buffer, app: &App, area: Rect, column: Colum
             }
         })
         .collect();
-    let list = Rect { y: card.y + 2, height: up.saturating_sub(3), ..card };
+    let list = Rect {
+        x: card.x + 1,
+        y: card.y + 2,
+        width: card.width - 2,
+        height: up.saturating_sub(3),
+    };
     paint::list(buf, app, "suggestions", list, &rows, Some(offered.selected), true, tone);
 }
 

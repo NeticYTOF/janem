@@ -13,12 +13,19 @@ use crate::paint::{self, Row};
 use crate::theme::{Theme, Token};
 
 /// the first row of a pane: what the pane is a list of, and the line that is its top edge
-fn title(buf: &mut Buffer, app: &App, area: Rect, words: &str) {
+fn title(buf: &mut Buffer, app: &App, area: Rect, words: &str, keys: bool) {
     let theme = &app.theme;
     let room = (area.width as usize).saturating_sub(4);
     let mut at = area.x;
     if !words.is_empty() {
-        let words = [Span::styled(fit(words, room), theme.bold(Token::TextStrong))];
+        // the list the keys are in wears the look's mark, so where you are is never a guess
+        let words = if keys {
+            let mark = theme.look().recipe().mark;
+            let said = fit(words, room.saturating_sub(2));
+            [Span::styled(format!("{mark} {said}"), theme.bold(Token::Accent))]
+        } else {
+            [Span::styled(fit(words, room), theme.bold(Token::TextStrong))]
+        };
         at = paint::write(buf, area.x + 2, area.y, area.right(), &words) + 1;
     }
     paint::rule(buf, theme, at, area.y, area.right());
@@ -32,7 +39,7 @@ fn edge(buf: &mut Buffer, app: &App, area: Rect, x: u16, pulled: bool) {
         let cell = &mut buf[(x, y)];
         // the thumb of a long list runs on the same line and is what that part of it says
         if cell.symbol() != paint::THUMB {
-            let line = if y == area.y { "\u{252c}" } else { "\u{2502}" };
+            let line = if y == area.y { "\u{252c}" } else { paint::upright() };
             cell.reset();
             cell.set_symbol(line).set_fg(color).set_bg(app.theme.color(Token::Surface));
         }
@@ -221,7 +228,7 @@ pub(super) fn guilds(buf: &mut Buffer, app: &App, area: Rect) {
     let short = super::grid::initials(area.width);
     let plane = theme.color(Token::Surface);
     paint::fill(buf, area, plane);
-    title(buf, app, area, if short { "" } else { "servers" });
+    title(buf, app, area, if short { "" } else { "servers" }, focused);
     let inner = body(area);
     let entries = rail(app);
     let mut rows: Vec<Row> = Vec::new();
@@ -256,7 +263,7 @@ pub(super) fn guilds(buf: &mut Buffer, app: &App, area: Rect) {
             let color = entry.color.map(|color| {
                 Color::Rgb((color >> 16) as u8, (color >> 8) as u8, color as u8)
             });
-            let color = color.map(|color| paint::legible(color, plane, theme.color(Token::TextStrong)));
+            let color = color.map(|color| paint::legible(color, theme.paper(), theme.color(Token::TextStrong)));
             let style = Style::default().fg(color.unwrap_or(theme.color(Token::Faint)));
             let gap = if short { "" } else { " " };
             left.push(Span::styled(format!("{caret}{gap}"), style));
@@ -364,7 +371,7 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
         Some(guild) => guild.name.as_str(),
         None => "channels",
     };
-    title(buf, app, area, server);
+    title(buf, app, area, server, focused);
     let inner = body(area);
     let width = (inner.width as usize).saturating_sub(3);
     let reading = app.reading_channel();
@@ -626,7 +633,7 @@ fn posts(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
         Some(tag) => format!("{} {name} \u{b7} {tag}", theme.icons.forum_channel),
         None => format!("{} {name}", theme.icons.forum_channel),
     };
-    title(buf, app, area, &heading);
+    title(buf, app, area, &heading, holds(app, Pane::Channels));
     let inner = body(area);
     let width = (inner.width as usize).saturating_sub(3);
     let focused = holds(app, Pane::Channels);
@@ -687,7 +694,7 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect) {
     let total = (app.snapshot.member_count as usize).max(shown);
     let people = if total == 1 { "1 person".to_owned() } else { format!("{total} people") };
     let mut inner = body(area);
-    title(buf, app, area, &people);
+    title(buf, app, area, &people, focused);
     if let Some(said) = presence_note(app, area.width as usize) {
         if inner.height > 3 {
             paint::write(
@@ -733,7 +740,7 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect) {
                 (true, Some((r, g, b))) => {
                     let color = Color::Rgb(r, g, b);
                     Style::default()
-                        .fg(paint::quiet(color, plane, theme.color(Token::TextStrong)))
+                        .fg(paint::quiet(color, theme.paper(), theme.color(Token::TextStrong)))
                         .add_modifier(Modifier::BOLD)
                 }
                 _ => theme.bold(Token::Faint),
@@ -764,7 +771,7 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect) {
             color
         } else {
             let faint = theme.color(Token::Faint);
-            paint::quiet(paint::mix(color, faint, 0.7), plane, faint)
+            paint::quiet(paint::mix(color, faint, 0.7), theme.paper(), faint)
         };
         let right = if member.bot {
             vec![Span::styled(theme.icons.bot, theme.style(Token::Faint))]

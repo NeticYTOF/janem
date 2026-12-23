@@ -25,6 +25,9 @@ pub enum Binding {
     Help,
     /// open settings
     Settings,
+    /// pick how janem looks
+    Looks,
+    NextLook,
     /// the command list
     Palette,
     /// jump to a channel
@@ -200,7 +203,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 75] = [
+    pub const ALL: [Binding; 77] = [
         Binding::RemoveLastAttachment,
         Binding::CopyChannelId,
         Binding::MoveDown,
@@ -250,6 +253,8 @@ impl Binding {
         Binding::Palette,
         Binding::Inbox,
         Binding::Settings,
+        Binding::Looks,
+        Binding::NextLook,
         Binding::Help,
         Binding::Dismiss,
         Binding::Leader,
@@ -285,6 +290,8 @@ impl Binding {
             Binding::Compose => "compose",
             Binding::Help => "help",
             Binding::Settings => "settings",
+            Binding::Looks => "looks",
+            Binding::NextLook => "next_look",
             Binding::Palette => "palette",
             Binding::Switcher => "switcher",
             Binding::Inbox => "inbox",
@@ -366,6 +373,8 @@ impl Binding {
             Binding::Compose => "type a message",
             Binding::Help => "this list",
             Binding::Settings => "settings",
+            Binding::Looks => "change the theme",
+            Binding::NextLook => "next theme",
             Binding::Palette => "all commands",
             Binding::Switcher => "go to a channel",
             Binding::Inbox => "notifications",
@@ -824,6 +833,9 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
             Binding::Settings,
             &[plain(KeyCode::Char(',')), Key { code: KeyCode::Char('n'), ctrl: true, alt: false }],
         );
+        // C for colours: the one key that changes what all of it looks like
+        set(Binding::Looks, &[plain(KeyCode::Char('C'))]);
+        set(Binding::NextLook, &[plain(KeyCode::F(2))]);
         set(Binding::Help, &[plain(KeyCode::Char('?'))]);
         set(Binding::Dismiss, &[plain(KeyCode::Esc)]);
         set(Binding::Quit, &[plain(KeyCode::Char('q'))]);

@@ -9,8 +9,8 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 use janem_discord::auth::Account;
-use janem_discord::{Client, ClientEvent, Command, Config, TokenStore};
-use janem_tui::{Action, App, LoginState, Screen, Theme};
+use janem_discord::{Client, ClientEvent, Command, Config, LoginStep, Secret, SignIn, TokenStore};
+use janem_tui::{Action, App, Screen, Theme};
 use std::time::Duration;
 
 #[derive(Parser)]
@@ -36,6 +36,15 @@ struct Cli {
     #[arg(long, global = true)]
     open_folder: bool,
 
+    /// the look to draw with: creme, marble, porcelain, sakura, matcha, dusk, koi, tide,
+    /// rain, aurora, lagoon or kintsugi
+    #[arg(long, global = true)]
+    look: Option<String>,
+
+    /// draw the look's scenery in the dumped frame
+    #[arg(long, global = true)]
+    scenery: bool,
+
     /// print the dumped frame with ansi colours
     #[arg(long, global = true)]
     ansi: bool,
@@ -44,7 +53,10 @@ struct Cli {
     #[arg(long, global = true, default_value = "main")]
     screen: String,
 
-    /// which login state to dump, when --screen login is used
+    /// which login state to dump, when --screen login is used: idle, opening, waiting,
+    /// capturing, failed, blocked, token, token-checking, token-refused, password,
+    /// password-checking, password-refused, mfa, mfa-texting, code-app, code-text,
+    /// code-refused, qr-fetching, qr, qr-expired, qr-scanned, qr-cancelled or saving
     #[arg(long, global = true, default_value = "idle")]
     login_state: String,
 
@@ -80,6 +92,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// add a see-through "janem" profile to Windows Terminal, changing no other profile
+    Translucent {
+        /// take it away again
+        #[arg(long)]
+        remove: bool,
+    },
     /// run the interface
     Tui {
         /// draw mock state instead of connecting to discord
@@ -114,21 +132,20 @@ fn main() -> anyhow::Result<()> {
     // webview's memory goes when the window closes
 
     let cli = Cli::parse();
-    let theme = load_theme(&cli.theme);
+    let mut theme = load_theme(&cli.theme);
+    if let Some(name) = &cli.look {
+        let look = janem_tui::Look::named(name)
+            .ok_or_else(|| anyhow::anyhow!("there is no theme called {name}"))?;
+        theme.wear(look);
+    }
 
     if let Some(size) = &cli.dump_frame {
         let (width, height) = parse_size(size)?;
         let mut app = App::new(theme);
         app.snapshot = janem_tui::app::mock_snapshot();
+        app.scenery = cli.scenery;
         if cli.screen == "login" {
-            app.screen = Screen::Login(match cli.login_state.as_str() {
-                "opening" => LoginState::Opening,
-                "waiting" => LoginState::Waiting,
-                "capturing" => LoginState::Capturing,
-                "failed" => LoginState::Failed("discord said the password was wrong".to_owned()),
-                "blocked" => LoginState::Blocked("discord wants a code from a new device".to_owned()),
-                _ => LoginState::Idle,
-            });
+            app.screen = Screen::Login(login_fixture(&cli.login_state)?);
         } else {
             app.enter_main();
         }
@@ -278,6 +295,7 @@ fn main() -> anyhow::Result<()> {
 
     match cli.command.unwrap_or(Cmd::Tui { mock: false }) {
         Cmd::Tui { mock } => run_tui(theme, config, config_path, cli.theme, mock),
+        Cmd::Translucent { remove } => translucent(remove),
         #[cfg(feature = "audio")]
         Cmd::Devices => list_devices(),
         Cmd::Probe { token, seconds } => {
@@ -315,6 +333,30 @@ fn list_devices() -> anyhow::Result<()> {
     println!("  [voice]");
     println!("  input = \"the microphone name\"");
     println!("  output = \"the speaker name\"");
+    Ok(())
+}
+
+/// write, or take away, janem's own Windows Terminal profile
+fn translucent(remove: bool) -> anyhow::Result<()> {
+    let path = janem_tui::backdrop::profile_path()
+        .ok_or_else(|| anyhow::anyhow!("this is only for Windows Terminal, on Windows. elsewhere, \
+            turn on your terminal's own opacity setting: janem lets it through"))?;
+    if remove {
+        match std::fs::remove_file(&path) {
+            Ok(()) => println!("removed. restart Windows Terminal to see it go."),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => println!("there was nothing to remove."),
+            Err(err) => return Err(err.into()),
+        }
+        return Ok(());
+    }
+    let program = std::env::current_exe()?;
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    std::fs::write(&path, janem_tui::backdrop::profile(&program.to_string_lossy()))?;
+    println!("added a see-through profile called janem: {}", path.display());
+    println!("close every Windows Terminal window, open it again, and pick janem from the menu beside the tabs.");
+    println!("no other profile was changed. `janem translucent --remove` takes it away.");
     Ok(())
 }
 
@@ -377,6 +419,10 @@ fn run_tui(
     app.channel_width.set(ui_number(&config, "channel_width", 23).clamp(12, 40));
     app.member_width.set(ui_number(&config, "member_width", 24).clamp(14, 40));
 
+    app.scenery = ui_flag(&config, "scenery", true);
+    // picked in the list, a theme is written here, so it survives the run
+    app.theme_path = theme_path.clone().or_else(janem_tui::theme::default_path);
+
     if mock {
         app.snapshot = janem_tui::app::mock_snapshot();
         app.enter_main();
@@ -384,8 +430,6 @@ fn run_tui(
         return Ok(());
     }
 
-    // a colour picked in settings is written here, so it survives the run
-    app.theme_path = theme_path.clone().or_else(janem_tui::theme::default_path);
     // the settings screen shows the real paths, so they are set once here
     app.paths = (
         Config::default_path().map(|path| path.to_string_lossy().into_owned()),
@@ -431,7 +475,7 @@ fn run_tui(
         }
         None => {
             app.set_accounts(account_rows(&accounts), current);
-            app.screen = Screen::Login(LoginState::Idle);
+            app.screen = Screen::Login(SignIn::default());
         }
     }
 
@@ -1286,38 +1330,26 @@ fn run_tui(
                 // one account at a time: the connection for the account in use goes
                 // before another window opens, and its state goes with it
                 leave(&mut handle, &mut runtime, &mut live);
-                app.screen = Screen::Login(LoginState::Opening);
+                app.screen = Screen::Login(SignIn::window(LoginStep::Opening));
                 match sign_in() {
                     Ok(token) => {
-                        app.screen = Screen::Login(LoginState::Capturing);
-                        let mut accounts = TokenStore::Secure.accounts().unwrap_or_default();
-                        match keep_session(&token) {
-                            Some(account) => {
-                                if !accounts.iter().any(|known| known.id == account.id) {
-                                    accounts.push(account.clone());
-                                }
-                                app.set_accounts(account_rows(&accounts), Some(account.id));
-                            }
-                            None => {
-                                // discord did not name the account, which is the only
-                                // thing that could fail here. the session is kept and
-                                // named on the next start rather than thrown away
-                                let _ = TokenStore::Secure.save_for(None, &token);
-                                app.set_accounts(account_rows(&accounts), None);
-                                app.notice = Some(
-                                    "signed in, but discord did not answer, so this account is named on the next start"
-                                        .to_owned(),
-                                );
-                            }
-                        }
-                        let started = start_backend(&config, token)?;
+                        app.screen = Screen::Login(SignIn::window(LoginStep::Capturing));
+                        let started = open_session(&mut app, &config, token)?;
                         runtime = Some(started.0);
                         handle = Some(started.1);
                         live = Some(started.2);
-                        app.enter_main();
                     }
-                    Err(step) => app.screen = Screen::Login(step),
+                    Err(why) => app.screen = Screen::Login(SignIn::failed(why)),
                 }
+            }
+            janem_tui::Outcome::SignedIn(token) => {
+                // signed in without a window, and only now is there a session to swap to: the
+                // account in use has been up the whole time and goes before the new one starts
+                leave(&mut handle, &mut runtime, &mut live);
+                let started = open_session(&mut app, &config, token.show().to_owned())?;
+                runtime = Some(started.0);
+                handle = Some(started.1);
+                live = Some(started.2);
             }
             janem_tui::Outcome::Switch { account } => {
                 // the account being left is closed before the other one is read, so
@@ -1341,7 +1373,7 @@ fn run_tui(
                     }
                     None => {
                         app.set_accounts(account_rows(&accounts), None);
-                        app.screen = Screen::Login(LoginState::Failed(format!(
+                        app.screen = Screen::Login(SignIn::failed(format!(
                             "the session for {name} is gone, sign in again"
                         )));
                     }
@@ -1406,21 +1438,111 @@ fn adopt_session(token: &str) -> Option<Account> {
     Some(account)
 }
 
+/// file a session under its account and open the client with it, whichever way in it came
+fn open_session(
+    app: &mut App,
+    config: &Config,
+    token: String,
+) -> anyhow::Result<(tokio::runtime::Runtime, janem_discord::Handle, janem_tui::Live)> {
+    let mut accounts = TokenStore::Secure.accounts().unwrap_or_default();
+    match keep_session(&token) {
+        Some(account) => {
+            if !accounts.iter().any(|known| known.id == account.id) {
+                accounts.push(account.clone());
+            }
+            app.set_accounts(account_rows(&accounts), Some(account.id));
+        }
+        None => {
+            // discord did not name the account, which is the only thing that could fail
+            // here. the session is kept and named on the next start rather than thrown away
+            let _ = TokenStore::Secure.save_for(None, &token);
+            app.set_accounts(account_rows(&accounts), None);
+            app.notice = Some(
+                "signed in, but discord did not answer, so this account is named on the next start"
+                    .to_owned(),
+            );
+        }
+    }
+    let started = start_backend(config, token)?;
+    app.enter_main();
+    Ok(started)
+}
+
+/// the sign-in screen at one of its steps, for looking at. it gets there the way a person
+/// would, by the same events, and nothing in it is anybody's
+fn login_fixture(name: &str) -> anyhow::Result<SignIn> {
+    use janem_discord::LoginEvent::*;
+    use janem_discord::sign_in::{Challenge, MfaMethod, QrCode};
+    let words = |text: &str| Paste(Secret::from(text));
+    let sent = || {
+        vec![Pick(2), words("someone@example.com"), NextField, words("not a password"), Enter]
+    };
+    let both = || {
+        NeedsCode(Challenge {
+            ticket: "made up".into(),
+            instance: "made up".into(),
+            methods: vec![MfaMethod::Totp, MfaMethod::Sms],
+        })
+    };
+    // the shape of the address a phone is given, with no handshake behind it
+    let code = QrCode::of(&format!("https://discord.com/ra/{}", "not-a-handshake-".repeat(3).split_at(43).0))
+        .map_err(anyhow::Error::msg)?;
+    let with = |mut first: Vec<janem_discord::LoginEvent>, rest: Vec<janem_discord::LoginEvent>| {
+        first.extend(rest);
+        first
+    };
+    let events = match name {
+        "idle" => vec![],
+        "opening" => vec![Window(LoginStep::Opening)],
+        "waiting" => vec![Window(LoginStep::Waiting)],
+        "capturing" => vec![Window(LoginStep::Capturing)],
+        "failed" => vec![Window(LoginStep::Failed("the window was closed before sign in finished".into()))],
+        "blocked" => vec![Window(LoginStep::Blocked("discord wants a code from a new device".into()))],
+        "token" => vec![Pick(3), words("not-a-token-not-a-token-not-a-token")],
+        "token-checking" => vec![Pick(3), words("not-a-token-not-a-token-not-a-token"), Enter],
+        "token-refused" => vec![
+            Pick(3),
+            words("not-a-token-not-a-token-not-a-token"),
+            Enter,
+            Refused("discord does not know that token. it may have been signed out since".into()),
+        ],
+        "password" => vec![Pick(2), words("someone@example.com"), NextField, words("not a password")],
+        "password-checking" => sent(),
+        "password-refused" => with(sent(), vec![Refused("discord says the email, the phone number or the password is wrong".into())]),
+        "mfa" => with(sent(), vec![both()]),
+        "mfa-texting" => with(sent(), vec![both(), Pick(1)]),
+        "code-app" => with(sent(), vec![both(), Pick(0), words("123")]),
+        "code-text" => with(sent(), vec![both(), Pick(1), CodeSent(Some("+*******00".into())), words("123")]),
+        "code-refused" => with(sent(), vec![both(), Pick(0), words("123456"), Enter, Refused("discord says that code is not right, or has run out".into())]),
+        "qr-fetching" => vec![Pick(1)],
+        "qr" => vec![Pick(1), Qr(code)],
+        "qr-expired" => vec![Pick(1), Qr(code), QrExpired { again: 1, of: 3 }],
+        "qr-scanned" => vec![Pick(1), Qr(code), QrScanned("someone".into())],
+        "qr-cancelled" => vec![Pick(1), Qr(code), QrCancelled],
+        "saving" => vec![SignedIn("made up".into())],
+        other => anyhow::bail!("there is no login state called {other}"),
+    };
+    let mut sign_in = SignIn::default();
+    for event in events {
+        sign_in.on(event);
+    }
+    Ok(sign_in)
+}
+
 /// open the sign-in window and hand back what it captures
 ///
 /// the caller files it under the account it belongs to: naming that account takes a
 /// request to discord, and the token is the one thing that must not outlive this call
-fn sign_in() -> Result<String, LoginState> {
-    let ending = sign_in_window(Duration::from_secs(900))
-        .map_err(|err| LoginState::Failed(err.message()))?;
+fn sign_in() -> Result<String, String> {
+    let ending = sign_in_window(Duration::from_secs(900)).map_err(|err| err.message())?;
     match ending {
         janem_discord::LoginEnding::SignedIn(token) => Ok(token),
-        janem_discord::LoginEnding::ClosedEarly => Err(LoginState::Failed(
-            "the window was closed before sign in finished".to_owned(),
-        )),
-        janem_discord::LoginEnding::TimedOut => Err(LoginState::Failed(
-            "the sign-in window was open too long, try again".to_owned(),
-        )),
+        janem_discord::LoginEnding::ClosedEarly => {
+            Err("the window was closed before sign in finished".to_owned())
+        }
+        janem_discord::LoginEnding::TimedOut => {
+            Err("the sign-in window was open too long, try again".to_owned())
+        }
     }
 }
 
@@ -1507,6 +1629,7 @@ fn overlay_kind(kind: &str) -> janem_tui::OverlayKind {
     match kind {
         "switcher" => janem_tui::OverlayKind::Switcher,
         "leader" => janem_tui::OverlayKind::Leader,
+        "themes" => janem_tui::OverlayKind::Looks,
         "theme" => janem_tui::OverlayKind::Theme,
         "actions" => janem_tui::OverlayKind::Actions,
         "pins" => janem_tui::OverlayKind::Pins,
@@ -1541,9 +1664,10 @@ fn overlay_kind(kind: &str) -> janem_tui::OverlayKind {
 }
 
 fn load_theme(path: &Option<PathBuf>) -> Theme {
-    match path {
+    // the file the theme picker writes to is the one read at the next start
+    match path.clone().or_else(janem_tui::theme::default_path) {
         Some(path) => {
-            let (theme, warnings) = Theme::load(path);
+            let (theme, warnings) = Theme::load(&path);
             for warning in warnings {
                 eprintln!("{warning}");
             }

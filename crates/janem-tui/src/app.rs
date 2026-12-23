@@ -605,32 +605,15 @@ impl EmojiRow {
 /// which screen is up
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Screen {
-    /// the sign-in card
-    Login(LoginState),
+    /// signing in
+    Login(janem_discord::SignIn),
     /// the client itself
     Main,
 }
 
-/// where the sign-in flow is
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LoginState {
-    /// waiting for the person to press enter
-    Idle,
-    /// the window is being created
-    Opening,
-    /// the window is open and discord is asking for something
-    Waiting,
-    /// the session was found and is being stored
-    Capturing,
-    /// something went wrong, in words
-    Failed(String),
-    /// discord wants something janem cannot do for them
-    Blocked(String),
-}
-
 impl Default for Screen {
     fn default() -> Self {
-        Self::Login(LoginState::Idle)
+        Self::Login(janem_discord::SignIn::default())
     }
 }
 
@@ -684,6 +667,20 @@ fn settings_items(app: &App) -> Vec<OverlayItem> {
     });
     items.push(OverlayItem {
         label: "theme".to_owned(),
+        key: Some("enter".to_owned()),
+        description: Some(format!("{} - {}", app.theme.look().name(), app.theme.look().recipe().about)),
+    });
+    items.push(OverlayItem {
+        label: "scenery".to_owned(),
+        key: Some("enter".to_owned()),
+        description: Some(if app.scenery {
+            "on - the theme's scene moves in the empty places".to_owned()
+        } else {
+            "off - empty places stay empty".to_owned()
+        }),
+    });
+    items.push(OverlayItem {
+        label: "single colours".to_owned(),
         key: Some("enter".to_owned()),
         description: Some(match &app.theme_path {
             Some(path) => format!(
@@ -1000,6 +997,8 @@ pub enum OverlayKind {
     Stickers,
     /// the leader window: one key, then one letter
     Leader,
+    /// the looks, tried on as the cursor walks them
+    Looks,
     /// every colour the interface uses, to change one
     Theme,
     /// the colours one token can be set to
@@ -1061,6 +1060,7 @@ impl OverlayKind {
                 Self::Pins
                     | Self::Inbox
                     | Self::Settings
+                    | Self::Looks
                     | Self::Theme
                     | Self::Colours
                     | Self::Accounts
@@ -1090,7 +1090,8 @@ impl OverlayKind {
             Self::Gifs => "gifs",
             Self::Stickers => "stickers",
             Self::Leader => "leader",
-            Self::Theme => "theme",
+            Self::Looks => "themes",
+            Self::Theme => "single colours",
             Self::Colours => "pick a colour",
             Self::Accounts => "accounts",
             Self::Choice => "pick one",
@@ -1119,6 +1120,7 @@ impl OverlayKind {
         let close = keymap.keys_label(Binding::Dismiss);
         match self {
             Self::Confirm => format!("y deletes it   {close} keeps it"),
+            Self::Looks => format!("{pick} keep it   {close} put it back"),
             Self::Reactions => {
                 format!("{pick} pick   {} pin   {close} close", keymap.first_label(Binding::PinEmoji))
             }
@@ -1158,6 +1160,8 @@ pub struct Regions {
     /// the channel header's thread count, when one was drawn: the row, and the columns
     /// it runs from and to. a number that raises a question is worth being able to press
     pub header_threads: Option<(u16, u16, u16)>,
+    /// the theme's name on the bottom line, the same way: pressing it opens the list
+    pub look_button: Option<(u16, u16, u16)>,
 }
 
 /// one setting whose values are a list to pick from
@@ -1254,6 +1258,18 @@ fn account_line(app: &App) -> String {
     }
 }
 
+/// the looks, each under its own name with a line about it
+fn look_items(on: crate::looks::Look) -> Vec<OverlayItem> {
+    crate::looks::Look::ALL
+        .into_iter()
+        .map(|look| OverlayItem {
+            label: look.name().to_owned(),
+            key: (look == on).then(|| "now".to_owned()),
+            description: Some(look.recipe().about.to_owned()),
+        })
+        .collect()
+}
+
 /// every colour the interface uses, with what it is set to now
 fn theme_items(app: &App) -> Vec<OverlayItem> {
     crate::theme::Token::ALL
@@ -1273,8 +1289,8 @@ fn colour_items(app: &App) -> Vec<OverlayItem> {
         return Vec::new();
     };
     let now = crate::theme::colour_text(app.theme.color(token));
-    let default = crate::theme::colour_text(token.default_color());
-    crate::theme::palette()
+    let default = crate::theme::colour_text(app.theme.look().color(token));
+    crate::theme::palette(app.theme.look())
         .into_iter()
         .map(|value| OverlayItem {
             label: value.clone(),
@@ -1904,6 +1920,13 @@ pub struct App {
     pub guild_rows: std::cell::RefCell<Vec<Option<(u16, u16)>>>,
     /// the row each forum post was drawn on, for the mouse
     pub post_rows: std::cell::RefCell<Vec<Option<(u16, u16)>>>,
+    /// whether the look's scene is drawn in the empty places. off until the client turns
+    /// it on, so a test reads a screen with nothing on it but what it says
+    pub scenery: bool,
+    /// the moment the scene is at, which holds still while the window is not looked at
+    pub scene_at: std::cell::Cell<f32>,
+    /// the look to go back to while another is being tried on in the list
+    pub look_before: Option<crate::looks::Look>,
 }
 
 impl App {
@@ -1923,7 +1946,7 @@ impl App {
             editing: false,
             reply_to: None,
             edit_target: None,
-            screen: Screen::Login(LoginState::Idle),
+            screen: Screen::default(),
             overlay: None,
             media: std::cell::RefCell::new(crate::media::ImageCache::new()),
             requested_media: std::collections::HashSet::new(),
@@ -2030,6 +2053,9 @@ impl App {
             talk: std::cell::RefCell::default(),
             guild_rows: std::cell::RefCell::default(),
             post_rows: std::cell::RefCell::default(),
+            scenery: false,
+            scene_at: std::cell::Cell::new(4.0),
+            look_before: None,
         }
     }
 
@@ -2451,6 +2477,57 @@ impl App {
     }
 
     /// write one key into the config file, and say whether it landed
+    /// wear the look under the cursor of the list, to see it before choosing it
+    pub fn preview_look(&mut self) {
+        let Some(overlay) = self.overlay.as_ref().filter(|open| open.kind == OverlayKind::Looks) else {
+            return;
+        };
+        let under = overlay
+            .filtered()
+            .get(overlay.selected)
+            .and_then(|item| crate::looks::Look::named(&item.label));
+        let wanted = under.or(self.look_before);
+        if let Some(look) = wanted.filter(|look| *look != self.theme.look()) {
+            self.theme.wear(look);
+        }
+    }
+
+    /// choose a look for good, and write it down
+    pub fn keep_look(&mut self, look: crate::looks::Look) {
+        self.look_before = None;
+        self.theme.wear(look);
+        let name = look.name();
+        let kept = self.theme_path.clone().is_some_and(|path| {
+            let entry = ("look".to_owned(), format!("\"{name}\""));
+            janem_discord::config::patch(&path, "", &[entry]).is_ok()
+        });
+        self.notice = Some(if kept {
+            format!("theme: {name}")
+        } else {
+            format!("theme: {name}, for this run only")
+        });
+    }
+
+    /// put on the look after this one and keep it, for flipping through them in place
+    pub fn next_look(&mut self) {
+        let all = crate::looks::Look::ALL;
+        let at = all.iter().position(|look| *look == self.theme.look()).unwrap_or(0);
+        self.keep_look(all[(at + 1) % all.len()]);
+    }
+
+    /// show or clear the scenery, and remember which
+    pub fn toggle_scenery(&mut self) {
+        let on = !self.scenery;
+        self.scenery = on;
+        let kept = self.save_setting("ui", "scenery", if on { "true" } else { "false" });
+        self.notice = Some(match (on, kept) {
+            (true, true) => "scenery is on".to_owned(),
+            (false, true) => "scenery is off".to_owned(),
+            (true, false) => "scenery is on, for this run only".to_owned(),
+            (false, false) => "scenery is off, for this run only".to_owned(),
+        });
+    }
+
     /// write one colour into the theme file, keeping everything else in it
     pub fn save_theme(&mut self, token: crate::theme::Token, value: &str) -> bool {
         let Some(path) = self.theme_path.clone() else {
@@ -3421,6 +3498,14 @@ impl App {
             OverlayKind::Leader => Overlay::of(kind, leader_items(self)),
             OverlayKind::Streams => Overlay::of(kind, stream_items(self)),
             OverlayKind::CallAudio => Overlay::of(kind, call_items(self)),
+            OverlayKind::Looks => {
+                // what was on is remembered once, so leaving puts exactly that back
+                let on = *self.look_before.get_or_insert(self.theme.look());
+                let mut overlay = Overlay::of(kind, look_items(on));
+                overlay.selected =
+                    crate::looks::Look::ALL.iter().position(|look| *look == on).unwrap_or(0);
+                overlay
+            }
             OverlayKind::Theme => Overlay::of(kind, theme_items(self)),
             OverlayKind::Colours => Overlay::of(kind, colour_items(self)),
             OverlayKind::Choice => {
@@ -3546,6 +3631,10 @@ impl App {
     /// close whatever is on top
     pub fn close_overlay(&mut self) {
         self.overlay = None;
+        // a look that was only being tried on comes off with the list
+        if let Some(look) = self.look_before.take() {
+            self.theme.wear(look);
+        }
     }
 
     /// the selected guild row
@@ -4883,6 +4972,8 @@ pub(crate) const PALETTE: &[(&str, crate::keymap::Binding, &str)] = {
         ("notifications", Binding::Inbox, "inbox"),
         ("the leader window", Binding::Leader, "app"),
         ("settings", Binding::Settings, "app"),
+        ("change the theme", Binding::Looks, "app"),
+        ("next theme", Binding::NextLook, "app"),
         ("show keys", Binding::Help, "help"),
         ("quit", Binding::Quit, "app"),
     ]
@@ -5009,6 +5100,7 @@ PALETTE
         // open_overlay
         OverlayKind::Settings
         | OverlayKind::Leader
+        | OverlayKind::Looks
         | OverlayKind::Theme
         | OverlayKind::Colours
         | OverlayKind::Accounts

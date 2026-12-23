@@ -88,6 +88,8 @@ a letter out means the window does not offer it. The key that opens the window i
 | `move_up` | `k`, `up` | one row up, pulling older messages when the top is reached |
 | `pane_next` | `l`, `right`, `tab` | focus the next pane |
 | `pane_prev` | `h`, `left`, `shift+tab` | focus the pane before |
+| `looks` | `C` | pick a theme |
+| `next_look` | `f2` | the next theme, straight away |
 | `open` | `enter` | open what is selected: message actions, a member card, or the channel switcher |
 | `open_selected` | `o` | open the row under the cursor in the server rail or the channel list |
 | `react` | `r` | the reaction picker for the selected message |

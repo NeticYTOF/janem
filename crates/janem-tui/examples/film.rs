@@ -67,7 +67,7 @@ fn main() {
             app.notice = Some("replying to agneya".into());
             app.age_notices();
         }
-        "login" => app.screen = Screen::Login(janem_tui::LoginState::Waiting),
+        "login" => app.screen = Screen::Login(janem_discord::SignIn::window(janem_discord::LoginStep::Waiting)),
         "page" => app.channel_index = 2,
         "typing" => {}
         // the rest are states rather than movements, for looking at one frame of each

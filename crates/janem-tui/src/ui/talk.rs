@@ -372,10 +372,20 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
                 let landed = app.motion.fired(&format!("landed:{}", message.id));
                 if landed < 1.0 {
                     let words = Rect { x: inner.x + 1, width: inner.width - 1, ..line };
-                    paint::veil(buf, words, tone, 1.0 - landed);
+                    let under = if tone == Color::Reset { theme.paper() } else { tone };
+                    paint::veil(buf, words, under, 1.0 - landed);
                 }
             }
         }
+    }
+
+    let rows = app.message_rows.borrow().get(app.message_index).copied();
+    if focused
+        && !app.editing
+        && let Some((first, last)) = rows
+        && first <= last
+    {
+        picked_card(buf, theme, inner, first, last);
     }
 
     if counted {
@@ -404,7 +414,37 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
     // a channel fades up when it is opened, so the change of subject is seen
     let page = app.motion.enter(&format!("page:{}", app.talk.borrow().channel), 180.0);
     // it starts half there, since walking down the channels should not blink
-    paint::veil(buf, area, plane, (1.0 - page) * 0.5);
+    paint::veil(buf, area, theme.paper(), (1.0 - page) * 0.5);
+}
+
+/// a line round the message the cursor is on, drawn only into cells that have nothing on
+/// them, so it takes no row of its own and never costs a word
+fn picked_card(buf: &mut Buffer, theme: &Theme, pane: Rect, first: u16, last: u16) {
+    let color = theme.color(Token::Accent);
+    let above = first.checked_sub(1).filter(|y| *y >= pane.y);
+    let below = Some(last + 1).filter(|y| *y < pane.bottom());
+    let blank = |buf: &Buffer, y: u16| (pane.left()..pane.right()).all(|x| buf[(x, y)].symbol() == " ");
+    let top = above.filter(|y| blank(buf, *y)).unwrap_or(first);
+    let bottom = below.filter(|y| blank(buf, *y)).unwrap_or(last);
+    if pane.width < 8 || bottom <= top {
+        return;
+    }
+    let area = Rect { y: top, height: bottom - top + 1, ..pane };
+    let mut sheet = Buffer::empty(area);
+    paint::outline(&mut sheet, theme, area, color);
+    for y in area.top()..area.bottom() {
+        // a row of air of its own takes a whole line across. a row with words on it takes
+        // only the sides, or the line would run through the spaces between them
+        let across = y < first || y > last;
+        for x in area.left()..area.right() {
+            let side = x == area.left() || x == area.right() - 1;
+            let drawn = &sheet[(x, y)];
+            if (across || side && buf[(x, y)].symbol() == " ") && drawn.symbol() != " " {
+                let glyph = if across { drawn.symbol() } else { paint::upright() };
+                buf[(x, y)].set_symbol(glyph).set_fg(drawn.fg);
+            }
+        }
+    }
 }
 
 /// the first message the window can open on and still reach the end of the conversation
@@ -1105,21 +1145,18 @@ pub(super) fn notice(buf: &mut Buffer, app: &App, area: Rect) {
         width: wide.saturating_sub(late),
         height: tall,
     };
-    paint::slab(buf, card, theme.color(Token::Overlay));
+    paint::frame(buf, theme, card, theme.color(Token::Accent));
     for (row, line) in lines.iter().enumerate() {
         let y = card.y + 1 + row as u16;
         paint::write(
             buf,
-            card.x,
+            card.x + 2,
             y,
-            card.right(),
-            &[
-                Span::styled("\u{258e} ", theme.style(Token::Accent)),
-                Span::styled(line.clone(), theme.style(Token::TextStrong)),
-            ],
+            card.right().saturating_sub(1),
+            &[Span::styled(line.clone(), theme.style(Token::TextStrong))],
         );
     }
-    paint::veil(buf, card, theme.color(Token::Canvas), 1.0 - shown);
+    paint::veil(buf, card, theme.paper(), 1.0 - shown);
 }
 
 /// the one line a narrow screen gets about the call it is sitting in

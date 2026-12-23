@@ -11,6 +11,7 @@ use ratatui::style::{Color, Style};
 use ratatui::text::Span;
 
 use crate::app::App;
+use crate::looks::Stroke;
 use crate::theme::{Theme, Token};
 use crate::ui::cell_width;
 
@@ -108,39 +109,71 @@ pub fn tint(buf: &mut Buffer, area: Rect, color: Color) {
     buf.set_style(area, Style::default().bg(color));
 }
 
-/// a slab: a field of colour whose first and last rows are half a cell tall
-///
-/// the half that is not the slab keeps the tone that was already there, so a slab sits
-/// on anything
-pub fn slab(buf: &mut Buffer, area: Rect, color: Color) {
+/// the glyphs one hand draws with: along, down, and the four corners
+fn hand(stroke: Stroke, at: u16) -> (&'static str, &'static str, [&'static str; 4]) {
+    const ROUND: [&str; 4] = ["\u{256d}", "\u{256e}", "\u{2570}", "\u{256f}"];
+    match stroke {
+        Stroke::Plain => ("\u{2500}", "\u{2502}", ROUND),
+        Stroke::Stitch => ("\u{254d}", "\u{254f}", ROUND),
+        Stroke::Inlay => ("\u{2501}", "\u{2503}", ["\u{25c6}"; 4]),
+        Stroke::Double => ("\u{2550}", "\u{2551}", ["\u{2554}", "\u{2557}", "\u{255a}", "\u{255d}"]),
+        // the brush presses for a few cells and lifts for a couple
+        Stroke::Brush => (if at % 9 < 6 { "\u{2501}" } else { "\u{2500}" }, "\u{2502}", ROUND),
+        Stroke::Dash => ("\u{2504}", "\u{2506}", ROUND),
+        Stroke::Dots => ("\u{2508}", "\u{250a}", ["\u{2218}"; 4]),
+        Stroke::Seam => (
+            ["\u{2500}", "\u{2500}", "\u{2501}", "\u{2500}", "\u{254c}"][usize::from(at * 7 % 11 % 5)],
+            "\u{2503}",
+            ["\u{2727}"; 4],
+        ),
+    }
+}
+
+/// the upright between two panes. it is the same quiet line in every look: the hand is for
+/// cards, and a divider is only there to say where one thing stops
+pub fn upright() -> &'static str {
+    "\u{2502}"
+}
+
+/// a line round a rectangle in the look's hand, its colour washing gently along it
+pub fn outline(buf: &mut Buffer, theme: &Theme, area: Rect, color: Color) {
     let area = area.intersection(buf.area);
-    if area.height < 2 {
-        fill(buf, area, color);
+    if area.width < 2 || area.height < 2 {
         return;
     }
-    edge(buf, Rect { height: 1, ..area }, color, "\u{2584}");
-    edge(buf, Rect { y: area.bottom() - 1, height: 1, ..area }, color, "\u{2580}");
-    fill(buf, Rect { y: area.y + 1, height: area.height - 2, ..area }, color);
-}
-
-/// a line round a rectangle, on the rows and columns a slab would have had its edges on
-pub fn outline(buf: &mut Buffer, area: Rect, style: Style) {
-    use ratatui::widgets::{Block, BorderType, Widget};
-    Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(style)
-        .render(area.intersection(buf.area), buf);
-}
-
-fn edge(buf: &mut Buffer, area: Rect, color: Color, half: &str) {
-    for x in area.left()..area.right() {
-        let cell = &mut buf[(x, area.y)];
-        let under = cell.bg;
-        cell.reset();
-        cell.set_symbol(half);
-        cell.set_fg(color);
-        cell.set_bg(under);
+    let stroke = theme.look().recipe().stroke;
+    let wash = |x: u16, y: u16| mix(color, theme.pigment(f32::from(x + y) / 70.0), 0.2);
+    let (right, bottom) = (area.right() - 1, area.bottom() - 1);
+    let mut put = |x: u16, y: u16, glyph: &str| {
+        buf[(x, y)].set_symbol(glyph).set_fg(wash(x, y));
+    };
+    for x in area.x + 1..right {
+        put(x, area.y, hand(stroke, x).0);
+        put(x, bottom, hand(stroke, x + 4).0);
     }
+    for y in area.y + 1..bottom {
+        put(area.x, y, hand(stroke, y).1);
+        put(right, y, hand(stroke, y).1);
+    }
+    let corners = hand(stroke, 0).2;
+    put(area.x, area.y, corners[0]);
+    put(right, area.y, corners[1]);
+    put(area.x, bottom, corners[2]);
+    put(right, bottom, corners[3]);
+}
+
+/// a card: what was there is cleared away, and a line drawn round it
+///
+/// its blank cells are marked as its own, so the scenery stays outside it
+pub fn frame(buf: &mut Buffer, theme: &Theme, area: Rect, color: Color) {
+    let area = area.intersection(buf.area);
+    fill(buf, area, theme.color(Token::Overlay));
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            buf[(x, y)].set_fg(Color::Indexed(0));
+        }
+    }
+    outline(buf, theme, area, color);
 }
 
 /// draw everything in a rectangle nearer to one colour, as if seen through a veil of it
@@ -328,8 +361,10 @@ fn mark(buf: &mut Buffer, theme: &Theme, line: Rect) {
 
 /// a thin line along a row, up to `end`
 pub fn rule(buf: &mut Buffer, theme: &Theme, x: u16, y: u16, end: u16) {
-    let long = end.saturating_sub(x) as usize;
-    write(buf, x, y, end, &[Span::styled("\u{2500}".repeat(long), theme.style(Token::Border))]);
+    let color = theme.color(Token::Border);
+    for at in x..end.min(buf.area.right()) {
+        write(buf, at, y, end, &[Span::styled("\u{2500}", Style::default().fg(color))]);
+    }
 }
 
 /// what the thumb of a long list is drawn with
@@ -389,8 +424,8 @@ mod tests {
 
     #[test]
     fn a_role_colour_nobody_could_read_is_moved_until_they_can() {
-        let plane = Token::Overlay.default_color();
-        let text = Token::TextStrong.default_color();
+        let plane = crate::looks::Look::Koi.color(Token::Bg);
+        let text = crate::looks::Look::Koi.color(Token::TextStrong);
         for role in [Color::Rgb(0, 0, 90), Color::Rgb(20, 40, 30), Color::Rgb(120, 0, 0)] {
             assert!(contrast(role, plane) < 4.5);
             assert!(contrast(legible(role, plane, text), plane) >= 4.5, "{role:?}");

@@ -13,7 +13,9 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 
 use crate::keymap::Binding;
-use crate::app::{App, LoginState, OverlayKind, Pane, Screen};
+use crate::app::{App, OverlayKind, Pane, Screen};
+use janem_discord::sign_in::Step;
+use janem_discord::{LoginDriver, LoginEvent, LoginRequest, Secret, SignIn};
 
 /// a running backend the interface reads from
 pub struct Live {
@@ -750,8 +752,10 @@ pub enum Action {
         /// the account's user id
         account: String,
     },
-    /// sign in to another account, in a window of its own
+    /// sign in to another account, by any of the ways in
     AddAccount,
+    /// something the sign-in screen wants done, which the loop does itself
+    SignIn(LoginRequest),
     /// vote for one answer of a poll on the message under the cursor
     VotePoll {
         /// which message
@@ -927,7 +931,59 @@ fn voice_volume(app: &mut crate::app::App, up: bool) -> Action {
     Action::PersonVolume { user_id: row.user_id.clone(), louder: up }
 }
 
+/// a key on the sign-in screen
+fn login_key(sign_in: &mut SignIn, key: &KeyEvent) -> Action {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let alt = key.modifiers.contains(KeyModifiers::ALT);
+    // the key that types the third sign on a key arrives as both at once, and an @ typed
+    // that way is still an @
+    let letter = ctrl == alt;
+    let event = match key.code {
+        KeyCode::Enter => LoginEvent::Enter,
+        KeyCode::Esc => LoginEvent::Back,
+        KeyCode::Up => LoginEvent::Up,
+        KeyCode::Down => LoginEvent::Down,
+        KeyCode::Tab | KeyCode::BackTab => LoginEvent::NextField,
+        KeyCode::Backspace => LoginEvent::Erase,
+        KeyCode::Char(ch) if sign_in.typing() => match ch {
+            'v' if ctrl && !alt => match crate::outside::clipboard() {
+                Ok(text) => LoginEvent::Paste(text.into()),
+                Err(why) => {
+                    sign_in.error = Some(why);
+                    return Action::None;
+                }
+            },
+            ch if letter => LoginEvent::Type(ch),
+            _ => return Action::None,
+        },
+        KeyCode::Char('q') if letter && sign_in.step == Step::Choose => LoginEvent::Back,
+        KeyCode::Char('k') if letter => LoginEvent::Up,
+        KeyCode::Char('j') if letter => LoginEvent::Down,
+        KeyCode::Char(digit @ '1'..='9') if letter => {
+            LoginEvent::Pick(digit as usize - '1' as usize)
+        }
+        _ => return Action::None,
+    };
+    login_event(sign_in, event)
+}
+
+/// what the sign-in screen wants done about something
+fn login_event(sign_in: &mut SignIn, event: LoginEvent) -> Action {
+    match sign_in.on(event) {
+        None => Action::None,
+        Some(LoginRequest::OpenWindow) => Action::Login,
+        Some(LoginRequest::Leave) if !sign_in.adding => Action::Quit,
+        Some(request) => Action::SignIn(request),
+    }
+}
+
 pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
+    let action = key_press(app, key);
+    app.preview_look();
+    action
+}
+
+fn key_press(app: &mut App, key: KeyEvent) -> Action {
     // a release is only ever the end of holding to talk, and only where the terminal
     // reports one at all
     if key.kind == KeyEventKind::Release {
@@ -944,6 +1000,12 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
 
     if ctrl && key.code == KeyCode::Char('c') {
         return Action::Quit;
+    }
+
+    // signing in comes before every other use of a key. there can be a client behind it, and
+    // a digit in a password must not vote in a poll there
+    if let Screen::Login(sign_in) = &mut app.screen {
+        return login_key(sign_in, &key);
     }
 
     // a key that opens a chord does nothing on its own: it waits for its letter, and the
@@ -1084,18 +1146,6 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
         }
     }
 
-    // the login screen has exactly two keys, and says so on the card
-    if let Screen::Login(state) = &app.screen {
-        return match key.code {
-            KeyCode::Enter => match state {
-                LoginState::Opening | LoginState::Waiting | LoginState::Capturing => Action::None,
-                _ => Action::Login,
-            },
-            KeyCode::Char('q') | KeyCode::Esc => Action::Quit,
-            _ => Action::None,
-        };
-    }
-
     // an open overlay takes the keyboard first
     if let Some((kind, typing)) =
         app.overlay.as_ref().map(|overlay| (overlay.kind, overlay.typing()))
@@ -1199,6 +1249,16 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 return pick_overlay(app, kind);
             }
         }
+        return Action::None;
+    }
+
+    // the theme can be flipped while a message is being written, so long as the key for it
+    // is not one that would have been typed
+    if app.editing
+        && !matches!(key.code, KeyCode::Char(_) if !ctrl)
+        && app.keymap.lookup(&key) == Some(crate::keymap::Binding::NextLook)
+    {
+        app.next_look();
         return Action::None;
     }
 
@@ -1538,6 +1598,12 @@ fn pick_overlay(app: &mut App, kind: OverlayKind) -> Action {
         OverlayKind::MoveToFolder => pick_move_folder(app, picked.as_ref()),
         OverlayKind::Choice => pick_choice(app, picked.as_ref()),
         OverlayKind::Accounts => pick_account(app, picked.as_ref()),
+        OverlayKind::Looks => {
+            if let Some(look) = picked.as_ref().and_then(|item| crate::looks::Look::named(&item.label)) {
+                app.keep_look(look);
+            }
+            Action::None
+        }
         OverlayKind::Theme => pick_theme(app, picked.as_ref()),
         OverlayKind::Colours => pick_colour(app, picked.as_ref()),
         OverlayKind::Prompt => pick_prompt(app, &typed),
@@ -1709,8 +1775,11 @@ fn half_page(app: &mut App, down: bool) -> Action {
 
 /// put text from outside where typing is going
 fn paste(app: &mut App, text: &str) -> Action {
+    if let Screen::Login(sign_in) = &mut app.screen {
+        return login_event(sign_in, LoginEvent::Paste(text.into()));
+    }
     let text = crate::outside::clean(text);
-    if text.is_empty() || matches!(app.screen, Screen::Login(_)) {
+    if text.is_empty() {
         return Action::None;
     }
     if let Some(overlay) = &mut app.overlay {
@@ -1859,6 +1928,14 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         }
         Binding::Help => {
             app.open_overlay(OverlayKind::Keymap);
+            Action::None
+        }
+        Binding::Looks => {
+            app.open_overlay(OverlayKind::Looks);
+            Action::None
+        }
+        Binding::NextLook => {
+            app.next_look();
             Action::None
         }
         Binding::Settings => {
@@ -2338,7 +2415,16 @@ fn pick_settings(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
             app.open_overlay(OverlayKind::Settings);
         }
         "account" => app.open_overlay(OverlayKind::Accounts),
-        "theme" => app.open_overlay(OverlayKind::Theme),
+        "theme" => app.open_overlay(OverlayKind::Looks),
+        "single colours" => app.open_overlay(OverlayKind::Theme),
+        "scenery" => {
+            let at = app.overlay.as_ref().map(|overlay| overlay.selected).unwrap_or(0);
+            app.toggle_scenery();
+            app.open_overlay(OverlayKind::Settings);
+            if let Some(overlay) = &mut app.overlay {
+                overlay.selected = at;
+            }
+        }
         "notifications" => app.choose(crate::app::Choice::Notifications),
         "noise filter" => {
             let on = app.toggle_noise();
@@ -2580,6 +2666,16 @@ fn pick_prompt(app: &mut App, text: &str) -> Action {
 /// their text, so a click there focuses the pane and leaves the selection alone
 /// rather than guessing at a message.
 pub fn handle_mouse(app: &mut App, mouse: MouseEvent) -> Action {
+    let action = mouse_event(app, mouse);
+    app.preview_look();
+    action
+}
+
+fn mouse_event(app: &mut App, mouse: MouseEvent) -> Action {
+    // the panes a click would land on are not on the screen while somebody signs in
+    if matches!(app.screen, Screen::Login(_)) {
+        return Action::None;
+    }
     let under = app.pane_at(mouse.column, mouse.row);
     let regions = app.regions.get();
     if app.overlay.is_some() {
@@ -2677,6 +2773,13 @@ pub fn handle_mouse(app: &mut App, mouse: MouseEvent) -> Action {
             }
             // the channel's thread count is a thing to press: it opens the list narrowed
             // to this channel, which is the question the number just raised
+            if let Some((row, from, to)) = regions.look_button
+                && mouse.row == row
+                && (from..=to).contains(&mouse.column)
+            {
+                app.open_overlay(OverlayKind::Looks);
+                return Action::None;
+            }
             if let Some((row, from, to)) = regions.header_threads {
                 if mouse.row == row && mouse.column >= from && mouse.column <= to {
                     if let Some(channel) = app.reading_channel() {
@@ -2803,8 +2906,10 @@ fn wanted_commands(app: &mut App) -> Action {
 pub enum Outcome {
     /// the person quit
     Quit,
-    /// the person asked to sign in, so the caller owns the terminal again
+    /// the person asked to sign in in a window, so the caller owns the terminal again
     Login,
+    /// the person signed in here, and this is the session to file and open
+    SignedIn(Secret),
     /// the person asked for another account, so the caller owns the connection again
     Switch {
         /// the account's user id
@@ -4399,6 +4504,17 @@ fn popup_mouse(app: &mut App, mouse: MouseEvent) -> Action {
     Action::None
 }
 
+/// something came back for the sign-in screen. a session is the only thing it hands on
+fn login_answer(app: &mut App, event: LoginEvent) -> Option<Secret> {
+    let Screen::Login(sign_in) = &mut app.screen else {
+        return None;
+    };
+    match sign_in.on(event) {
+        Some(LoginRequest::Keep(token)) => Some(token),
+        _ => None,
+    }
+}
+
 /// restore the terminal however the loop ends
 struct Restore;
 
@@ -4428,6 +4544,7 @@ fn take_terminal() -> std::io::Result<()> {
 
 /// give the terminal back the way it was
 fn give_terminal_back() {
+    crate::backdrop::send(crate::backdrop::GIVE_BACK);
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableBracketedPaste);
     let _ = crossterm::execute!(
         std::io::stdout(),
@@ -4488,8 +4605,18 @@ pub fn run(
     app.motion.set(app.settings.motion);
     app.load_pinned_emoji();
 
+    // a terminal that will not change its own background gets the paper painted on
+    app.theme.fill |= crate::backdrop::deaf_here();
+    app.theme.coarse = !crate::backdrop::fine_here();
+    let mut worn = String::new();
     let mut shown_title = String::new();
+    let mut signing_in = LoginDriver::default();
     loop {
+        while let Some(event) = signing_in.next() {
+            if let Some(token) = login_answer(app, event) {
+                return Ok(Outcome::SignedIn(token));
+            }
+        }
         if let Some(live) = live.as_deref_mut() {
             live.pump(app);
         }
@@ -4523,6 +4650,11 @@ pub fn run(
         // a notice is about something that just happened, so it is aged before the
         // frame that would otherwise show it for the rest of the session
         app.age_notices();
+        let paper = crate::backdrop::wear(&app.theme);
+        if paper != worn {
+            crate::backdrop::send(&paper);
+            worn = paper;
+        }
         // the call goes out to a file for an overlay, and only when it changed
         app.export_voice_state();
         // a frame is shown whole or not at all, in a terminal that knows how: half of one
@@ -4533,7 +4665,12 @@ pub fn run(
         // a popup is written between frames, so it can never tear one
         crate::notify::send(&app.take_notes());
 
-        if !event::poll(app.motion.wait())? {
+        // scenery is worth more frames than the resting tick, while somebody is looking
+        let mut wait = app.motion.wait();
+        if app.scenery && app.focused && app.motion.on() {
+            wait = wait.min(std::time::Duration::from_millis(40));
+        }
+        if !event::poll(wait)? {
             continue;
         }
         let wanted = wanted_commands(app);
@@ -4592,6 +4729,7 @@ pub fn run(
             let edited = crate::outside::edit(&app.composer, &crate::outside::editor());
             take_terminal()?;
             terminal.clear()?;
+            worn.clear();
             take_edited(app, edited);
         }
         match action {
@@ -4602,7 +4740,22 @@ pub fn run(
                 continue;
             }
             Action::Quit => return Ok(Outcome::Quit),
-            Action::Login | Action::AddAccount => return Ok(Outcome::Login),
+            Action::Login => return Ok(Outcome::Login),
+            // the client that is running stays up behind this, so somebody who changes their
+            // mind has lost nothing
+            Action::AddAccount => {
+                app.close_overlay();
+                app.screen = Screen::Login(SignIn::over(live.is_some()));
+                continue;
+            }
+            Action::SignIn(LoginRequest::Leave) => {
+                app.screen = Screen::Main;
+                continue;
+            }
+            Action::SignIn(request) => {
+                signing_in.start(request);
+                continue;
+            }
             Action::SwitchAccount { account } => return Ok(Outcome::Switch { account }),
             _ => {}
         }
@@ -8686,6 +8839,34 @@ mod tests {
     }
 
     #[test]
+    fn a_theme_is_tried_on_as_it_is_walked_to_kept_by_enter_and_put_back_by_esc() {
+        use crate::Look;
+        let mut app = main_app();
+        let path = std::env::temp_dir().join(format!("janem-pick-{}.toml", std::process::id()));
+        let _ = std::fs::write(&path, "[color]\naccent = \"#010203\"\n");
+        app.theme_path = Some(path.clone());
+
+        handle_key(&mut app, key(KeyCode::Char('C')));
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::Looks));
+        handle_key(&mut app, key(KeyCode::Down));
+        assert_eq!(app.theme.look(), Look::ALL[1], "the one under the cursor is on");
+        handle_key(&mut app, key(KeyCode::Esc));
+        assert_eq!(app.theme.look(), Look::ALL[0], "and esc takes it off again");
+
+        handle_key(&mut app, key(KeyCode::Char('C')));
+        handle_key(&mut app, key(KeyCode::Down));
+        handle_key(&mut app, key(KeyCode::Down));
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert!(app.overlay.is_none());
+        assert_eq!(app.theme.look(), Look::ALL[2]);
+        let (read, warnings) = crate::Theme::load(&path);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(read.look(), Look::ALL[2], "and it is there at the next start");
+        assert_eq!(read.color(crate::Token::Accent), ratatui::style::Color::Rgb(1, 2, 3));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
     fn a_colour_picked_in_settings_is_set_and_written_down() {
         let mut app = main_app();
         let path = std::env::temp_dir().join(format!("janem-theme-{}.toml", std::process::id()));
@@ -8696,8 +8877,8 @@ mod tests {
         let theme_row = app
             .overlay
             .as_ref()
-            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "theme"))
-            .expect("settings offers the theme");
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "single colours"))
+            .expect("settings offers the colours");
         if let Some(overlay) = &mut app.overlay {
             overlay.selected = theme_row;
         }
@@ -8957,7 +9138,7 @@ mod tests {
             handle_key(&mut app, key(KeyCode::Enter)),
             Action::SwitchAccount { account: "2".to_owned() }
         );
-        // and the last row opens another window
+        // and the last row is the way to another
         app.open_overlay(OverlayKind::Accounts);
         if let Some(overlay) = &mut app.overlay {
             overlay.selected = 2;
@@ -9527,7 +9708,8 @@ mod tests {
             handle_key(&mut app, up);
             let frame = crate::dump_frame(&app, 100, 30);
             seen.extend((0..60).filter(|line| {
-                frame.lines().any(|row| row.trim_end().split_whitespace().last() == Some(&line.to_string()))
+                frame.lines().any(|row| // the picked message has a line round it, which is not a word of it
+                row.trim_end_matches(['\u{2502}', ' ']).split_whitespace().last() == Some(&line.to_string()))
             }));
             assert!(frame.lines().any(|row| row.contains("agneya") || row.contains("aarav")));
         }
@@ -9640,8 +9822,53 @@ mod tests {
     fn enter_on_the_login_card_asks_to_sign_in() {
         let mut app = App::new(Theme::default());
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::Login);
-        app.screen = Screen::Login(LoginState::Waiting);
+        app.screen = Screen::Login(SignIn::window(janem_discord::LoginStep::Waiting));
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+    }
+
+    #[test]
+    fn a_password_typed_over_a_running_client_reaches_nothing_but_its_field() {
+        let mut app = main_app();
+        // a poll under the cursor, which a digit votes in on any other screen
+        app.focus = Pane::Messages;
+        app.message_index = 0;
+        app.snapshot.messages[0].poll_answers =
+            ["one", "two", "three"].map(|text| (1, text.to_owned())).to_vec();
+        app.screen = Screen::Login(SignIn::over(true));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('3'))), Action::None);
+        // every letter that does something elsewhere, and an @ from the key that needs AltGr
+        let typed = "1qjk 2/?";
+        for ch in typed.chars() {
+            assert_eq!(handle_key(&mut app, key(KeyCode::Char(ch))), Action::None, "{ch:?}");
+        }
+        let altgr = KeyEvent::new(KeyCode::Char('@'), KeyModifiers::CONTROL | KeyModifiers::ALT);
+        assert_eq!(handle_key(&mut app, altgr), Action::None);
+        let field = |app: &App| match &app.screen {
+            Screen::Login(sign_in) => sign_in.login.show().to_owned(),
+            Screen::Main => panic!("the screen went away"),
+        };
+        assert_eq!(field(&app), format!("{typed}@"));
+        assert!(app.composer.is_empty() && app.overlay.is_none() && app.notice.is_none());
+        paste(&mut app, "pasted\r\n");
+        assert_eq!(field(&app), format!("{typed}@pasted"));
+        // back to the ways in, and back again to the client that was there all along
+        assert_eq!(handle_key(&mut app, key(KeyCode::Esc)), Action::None);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Esc)), Action::SignIn(LoginRequest::Leave));
+        // with nothing behind it, the same key is the way out
+        let mut app = App::new(Theme::default());
+        assert_eq!(handle_key(&mut app, key(KeyCode::Esc)), Action::Quit);
+    }
+
+    #[test]
+    fn a_session_is_the_only_thing_the_sign_in_screen_hands_on() {
+        let mut app = App::new(Theme::default());
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('2'))), Action::SignIn(LoginRequest::FetchQr));
+        assert_eq!(login_answer(&mut app, LoginEvent::QrScanned("someone".into())), None);
+        let token = login_answer(&mut app, LoginEvent::SignedIn("made up".into()));
+        assert_eq!(token, Some("made up".into()));
+        // an answer that comes when nobody is signing in goes nowhere
+        app.enter_main();
+        assert_eq!(login_answer(&mut app, LoginEvent::SignedIn("made up".into())), None);
     }
 
     #[test]

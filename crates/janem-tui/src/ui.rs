@@ -32,20 +32,6 @@ pub(crate) use text::cell_width;
 pub use text::{fit, wrap};
 use text::{draft_rows, fit_tail, wrap_kept};
 
-/// the glazes people get when their server has not given them one. they are as light as
-/// each other, so nobody is louder than anybody else, and none of them is the saffron
-/// that means you. light enough to be read on a grey terminal as well as a black one
-const HUES: [Color; 8] = [
-    Color::Rgb(0xb0, 0xd2, 0xf0),
-    Color::Rgb(0xb8, 0xd9, 0x93),
-    Color::Rgb(0xf6, 0xc1, 0xc9),
-    Color::Rgb(0x91, 0xdc, 0xd0),
-    Color::Rgb(0xf8, 0xc2, 0xb1),
-    Color::Rgb(0xd7, 0xc8, 0xf0),
-    Color::Rgb(0xdd, 0xcc, 0xaf),
-    Color::Rgb(0xc7, 0xcf, 0xdc),
-];
-
 /// the colour that is a person's, wherever their name is written
 ///
 /// a role colour is the server's own answer and wins. after that it is the hue their id
@@ -55,7 +41,7 @@ fn person(app: &App, name: &str, id: Option<u64>) -> Color {
     if let Some((r, g, b)) = member.and_then(|member| member.role_color) {
         // a name is written on the page and on a popup, so it has to be read on both
         return [Token::Overlay, Token::Canvas].iter().fold(Color::Rgb(r, g, b), |color, on| {
-            paint::legible(color, app.theme.color(*on), app.theme.color(Token::TextStrong))
+            paint::legible(color, app.theme.ground(*on), app.theme.color(Token::TextStrong))
         });
     }
     let hue = id
@@ -65,12 +51,12 @@ fn person(app: &App, name: &str, id: Option<u64>) -> Color {
             said.find(|row| row.author == name).map(|row| u64::from(row.author_hue))
         })
         .unwrap_or_else(|| name.bytes().map(u64::from).sum());
-    HUES[(hue % 8) as usize]
+    app.theme.hue(hue)
 }
 
 /// a person's nameplate: their name in ink on their own colour, and not a cell more
 fn plate(app: &App, name: &str, color: Color, room: usize) -> Span<'static> {
-    let ink = app.theme.color(Token::Bg);
+    let ink = app.theme.paper();
     Span::styled(fit(name, room), Style::default().fg(ink).bg(color).add_modifier(Modifier::BOLD))
 }
 
@@ -121,7 +107,13 @@ fn paint(buf: &mut Buffer, app: &App, area: Rect) {
         return;
     }
     match &app.screen {
-        Screen::Login(state) => login::draw(buf, app, state, area),
+        Screen::Login(state) => {
+            login::draw(buf, app, state, area);
+            // never beside a code a camera has to read
+            if state.step != janem_discord::sign_in::Step::Qr {
+                scene(buf, app, area);
+            }
+        }
         Screen::Main => {
             main(buf, app, area);
         }
@@ -138,6 +130,31 @@ fn paint(buf: &mut Buffer, app: &App, area: Rect) {
         } else {
             popup::draw(buf, app, overlay, area);
         }
+    }
+    // a terminal that will not take the paper gets it painted, or the ink could not be read
+    if theme.fill {
+        for cell in &mut buf.content {
+            if cell.bg == Color::Reset {
+                cell.bg = theme.paper();
+            }
+            if cell.fg == Color::Reset {
+                cell.fg = theme.color(Token::Text);
+            }
+        }
+    }
+}
+
+/// the look's scene, in whatever the screen has left empty
+fn scene(buf: &mut Buffer, app: &App, area: Rect) {
+    if app.scenery {
+        if app.focused {
+            app.scene_at.set(app.motion.seconds());
+        }
+        let now = app.scene_at.get();
+        // a look put on comes up out of its paper
+        let shown = app.motion.enter(&format!("scene:{}", app.theme.look().name()), 1100.0);
+        crate::scenery::draw(buf, &app.theme, area, now, shown);
+        crate::scenery::gleam(buf, &app.theme, area, now);
     }
 }
 
@@ -171,6 +188,7 @@ fn main(buf: &mut Buffer, app: &App, area: Rect) {
         // filled in by the header when it draws a count, so a frame with none leaves it
         // empty rather than pointing at where the last one was
         header_threads: None,
+        look_button: None,
     });
 
     side::guilds(buf, app, columns[0]);
@@ -182,6 +200,7 @@ fn main(buf: &mut Buffer, app: &App, area: Rect) {
     status::draw(buf, app, rows[1]);
     // a share goes over the panes but under a popup, and never over the status line
     preview(buf, app, main);
+    scene(buf, app, main);
 }
 
 fn conversation(buf: &mut Buffer, app: &App, area: Rect) {
@@ -241,13 +260,16 @@ fn preview(buf: &mut Buffer, app: &App, area: Rect) {
         height: tall + 3,
     };
     let theme = &app.theme;
-    paint::slab(buf, card, theme.color(Token::Overlay));
+    paint::frame(buf, theme, card, theme.color(Token::BorderFocus));
     let title = [
         Span::styled("\u{25cf} ", theme.style(Token::Danger)),
         Span::styled(format!("preview: {}", share.name), theme.bold(Token::TextStrong)),
     ];
     paint::write(buf, card.x + 1, card.y + 1, card.right(), &title);
-    let (dark, bright) = (theme.color(Token::Bg), theme.color(Token::TextStrong));
+    // a picture is light on dark whatever the paper is, or a light look would show a negative
+    let (one, other) = (theme.paper(), theme.color(Token::TextStrong));
+    let (dark, bright) =
+        if theme.look().recipe().light { (other, one) } else { (one, other) };
     let tone = |x: u16, y: u16| {
         let row = &share.blocks[(y as usize * share.blocks.len()) / (tall as usize * 2)];
         let light = row.get(x as usize * row.len() / wide as usize).copied().unwrap_or(0);
@@ -316,17 +338,14 @@ mod tests {
                 app.focus = focus;
                 let buffer = cells(&app, width, height);
                 let at = app.regions.get();
-                let color = |token| app.theme.color(token);
+                let accent = app.theme.color(Token::Accent);
                 for y in 0..height {
                     for x in 0..width {
                         let cell = &buffer[(x, y)];
                         let talk = (at.messages.x..at.messages.right()).contains(&x);
-                        let picked = [color(Token::Accent), color(Token::SurfaceAlt)].contains(&cell.bg);
-                        let name = talk && cell.fg == color(Token::Bg);
-                        // the box is the last three rows over the status line
-                        let field = talk && y + 4 >= height;
+                        let name = talk && cell.fg == app.theme.paper();
                         assert!(
-                            cell.bg == Color::Reset || picked || name || field,
+                            cell.bg == Color::Reset || cell.bg == accent || name,
                             "{width}x{height} {focus:?}: ({x}, {y}) is filled with {:?}",
                             cell.bg
                         );
@@ -339,87 +358,57 @@ mod tests {
         }
     }
 
-    /// the quiet words, found on the frame rather than in the table of tokens, because what
-    /// is drawn with a token can be mixed with something else on the way
+    /// the words, found on the frame rather than in the table of tokens, because what is
+    /// drawn with a token can be mixed with something else on the way
     #[test]
-    fn every_quiet_word_on_the_bare_terminal_reads_on_a_grey_one() {
-        use crate::paint::{BLACK, GREY, contrast};
-        let mut app = main_app();
-        app.snapshot.messages[0].mentions_me = false;
-        // a role somebody picked on a dark page, which is the hardest heading there is
-        app.snapshot.members[0].role_color = Some((0x20, 0x30, 0x90));
-        let loud = [Token::Accent, Token::Ok, Token::Warn, Token::Danger, Token::Info, Token::Code]
-            .map(|token| app.theme.color(token));
-        for (width, height) in LADDER {
-            let buffer = cells(&app, width, height);
-            let at = app.regions.get();
-            let reads = |x: u16, y: u16| {
-                let cell = &buffer[(x, y)];
-                let (black, grey) = (contrast(cell.fg, BLACK), contrast(cell.fg, GREY));
-                assert!(
-                    black >= 7.0 && grey >= 3.0,
-                    "{width}x{height} ({x}, {y}) {:?} in {:?} is {black:.2} and {grey:.2}",
-                    cell.symbol(),
-                    cell.fg
-                );
-            };
-            let word = |x: u16, y: u16| {
-                let cell = &buffer[(x, y)];
-                cell.bg == Color::Reset && cell.symbol().chars().all(char::is_alphanumeric)
-            };
-            // everything but the loud colours, and the names of the people who are here
-            let names: Vec<Color> = app
-                .snapshot
-                .members
-                .iter()
-                .filter(|member| member.status != "offline")
-                .map(|member| person(&app, &member.name, member.id.parse().ok()))
-                .collect();
-            let mut quiet = 0;
-            for y in 0..height {
-                for x in (0..width).filter(|x| word(*x, y)) {
-                    let color = buffer[(x, y)].fg;
-                    if !loud.contains(&color) && !names.contains(&color) {
-                        reads(x, y);
-                        quiet += 1;
+    fn every_word_on_the_screen_reads_on_the_paper_of_every_look() {
+        use crate::paint::contrast;
+        for look in crate::Look::ALL {
+            let mut app = main_app();
+            app.theme.wear(look);
+            app.scenery = true;
+            app.snapshot.messages[0].mentions_me = false;
+            // a role somebody picked on a dark page, which is the hardest heading there is
+            app.snapshot.members[0].role_color = Some((0x20, 0x30, 0x90));
+            for (width, height) in LADDER {
+                let buffer = cells(&app, width, height);
+                for y in 0..height {
+                    for x in 0..width {
+                        let cell = &buffer[(x, y)];
+                        let letter = cell.symbol().chars().all(char::is_alphanumeric);
+                        // somebody who is out is faded on purpose, and held to less
+                        if cell.bg != Color::Reset || !letter {
+                            continue;
+                        }
+                        let ratio = contrast(cell.fg, app.theme.paper());
+                        assert!(
+                            ratio >= 3.0,
+                            "{} {width}x{height} ({x}, {y}) {:?} is {ratio:.2}",
+                            look.name(),
+                            cell.symbol()
+                        );
                     }
                 }
             }
-            assert!(quiet > 100, "{width}x{height} had {quiet} quiet letters");
-            // and the member list's headings whatever colour they are, which a name can share
-            let people = app.member_rows.borrow().clone();
-            for (top, _) in people.iter().flatten() {
-                let above = top.saturating_sub(1);
-                if at.members.width > 0 && !people.contains(&Some((above, above))) {
-                    let row = at.members.x + 2..at.members.right();
-                    row.filter(|x| word(*x, above)).for_each(|x| reads(x, above));
-                }
-            }
         }
     }
 
     #[test]
-    fn paper_is_only_there_while_letters_are_letters_and_always_in_one_place() {
+    fn the_box_lights_up_only_while_letters_are_letters() {
         let mut app = main_app();
         app.focus = Pane::Messages;
-        let paper = app.theme.color(Token::TextStrong);
         for (width, height) in [(80u16, 24u16), (100, 30), (140, 40)] {
-            app.editing = false;
-            assert!(rows_filled(&cells(&app, width, height), paper).is_empty());
-            app.editing = true;
-            let box_at = rows_filled(&cells(&app, width, height), paper);
-            assert_eq!(box_at.len(), 1, "{width}x{height}");
-            // a drawer is typed in on the row the box was on, whatever it is a list of
-            app.editing = false;
-            for kind in [OverlayKind::Palette, OverlayKind::Threads, OverlayKind::Gifs] {
-                app.open_overlay(kind);
-                assert_eq!(rows_filled(&cells(&app, width, height), paper), box_at, "{kind:?}");
-                app.close_overlay();
+            for editing in [false, true] {
+                app.editing = editing;
+                let frame = crate::dump_frame(&app, width, height);
+                assert_eq!(frame.contains("writing"), editing, "{frame}");
+                let buffer = cells(&app, width, height);
+                let lit = buffer.content.iter().any(|cell| cell.bg == app.theme.color(Token::Accent));
+                assert_eq!(lit, editing, "{width}x{height}: the cursor is there while typing only");
             }
         }
     }
 
-    /// what a screen costs in rows, counted rather than looked at
     #[test]
     fn a_message_takes_five_rows_and_a_list_takes_one_to_an_entry() {
         let mut app = main_app();
@@ -708,8 +697,8 @@ mod tests {
                 assert!(beside, "{width}x{height}: {row:?}");
             }
             // the box is as wide as the pane, edge to edge
-            let strip = row(height - 4);
-            assert!(strip.chars().all(|ch| ch == '\u{2584}'), "{width}x{height}: {strip:?}");
+            let rim = row(height - 4);
+            assert!(rim.starts_with('\u{256d}') && rim.ends_with('\u{256e}'), "{width}x{height}: {rim:?}");
             // and a line runs all the way down between one pane and the next
             for x in [at.channels.right() - 1, at.members.x] {
                 assert!(x >= width || (1..at.channels.bottom()).all(|y| buffer[(x, y)].symbol() == "\u{2502}"));
@@ -1596,7 +1585,7 @@ mod tests {
                 let row: String =
                     line.chars().skip(area.x as usize).take(area.width as usize).collect();
                 // the line down the side of a list is not part of what the row says
-                let row = row.trim_end_matches(['\u{2502}', '\u{252c}']);
+                let row = row.trim_end_matches(['\u{2502}', '\u{2502}', '\u{252c}']);
                 row.split_whitespace().collect::<Vec<_>>().join(" ") + "\n"
             })
             .collect()

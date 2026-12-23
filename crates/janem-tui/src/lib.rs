@@ -9,10 +9,12 @@
 
 pub mod adapter;
 pub mod app;
+pub mod backdrop;
 pub mod clipboard;
 pub mod emoji;
 pub mod icons;
 pub mod keymap;
+pub mod looks;
 pub mod markdown;
 pub mod media;
 pub mod motion;
@@ -20,16 +22,18 @@ pub mod notify;
 pub mod outside;
 pub mod paint;
 pub mod run;
+pub mod scenery;
 pub mod syntax;
 pub mod theme;
 pub mod ui;
 
 pub use app::{
-    App, Autocomplete, Choice, Connection, LoginState, Overlay, OverlayKind, Pane, Screen, Settings,
+    App, Autocomplete, Choice, Connection, Overlay, OverlayKind, Pane, Screen, Settings,
     Snapshot,
 };
 pub use keymap::{Binding, Key, Keymap, Loaded};
 pub use run::{Action, Live, Outcome, handle_key, handle_mouse, run, suggest};
+pub use looks::Look;
 pub use theme::{Theme, Token};
 
 /// render one frame into an offscreen buffer and return it as text.
@@ -200,7 +204,7 @@ mod tests {
     #[test]
     fn a_failed_login_says_what_happened_and_what_to_do() {
         let mut app = App::new(Theme::default());
-        app.screen = Screen::Login(LoginState::Failed("discord said the password was wrong".into()));
+        app.screen = Screen::Login(janem_discord::SignIn::failed("discord said the password was wrong"));
         let text = dump_frame(&app, 100, 30);
         assert!(text.contains("password was wrong"), "{text}");
         assert!(text.contains("try again"), "{text}");

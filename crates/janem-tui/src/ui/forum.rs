@@ -61,7 +61,7 @@ pub(super) fn grid(buf: &mut Buffer, app: &App, area: Rect) {
         // a tile is a line round a post rather than a fill, and the picked one's is lit
         let lamp = if app.focus == Pane::Channels { Token::Accent } else { Token::AccentDim };
         let edge = paint::mix(theme.color(Token::Border), theme.color(lamp), lit);
-        paint::outline(buf, tile, Style::default().fg(edge));
+        paint::outline(buf, theme, tile, edge);
         let inside = Rect {
             x: tile.x + 2,
             y: tile.y + 1,

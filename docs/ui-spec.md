@@ -48,21 +48,15 @@ server rail would take.
  . ready 38ms  aarav                            j/k move  i type  ? keys
 ```
 
-Four colours have one job each, and that is the whole idea:
+Three things hold in every theme:
 
-- the terminal's own background is behind everything, and only a panel is filled: the row
-  the keys are on, nameplates, the box that is typed in, popups. cobalt is the popups.
-- a person is a tile. everybody has one colour, their role colour when they have one and
-  one of eight picked by their id when they do not. in the conversation it is a plate
-  exactly as wide as their name, in ink; elsewhere it is the colour of their name.
-- saffron is you. the row the keys are on is filled with it, and no other row is, so
-  there is never a question of where a key will land. mentions of you are written in it.
-- one channel is open and one row has the keys. when the keys are elsewhere the open row
-  keeps a saffron edge and a lighter ground. a category heading is never either: it has no
-  fill, and when it is folded and the keys are on it only its words light up.
-- paper is where letters go. the composer turns to paper while it is being typed in and a
-  popup's filter is always paper, and nothing else on the screen is light, so whether `j`
-  is a letter or a key can be seen rather than remembered.
+- no theme fills the window. the paper is asked of the terminal as its own background
+  (OSC 10, 11 and 12) and given back on the way out, so a see-through terminal stays
+  see-through. the only filled cells are the row the keys are on, nameplates and the cursor.
+- a person is a tile: their role colour when they have one, else one of eight picked by id.
+- the accent is you: the row the keys are on, mentions, the card round the picked message
+  and the rim of the box while you are writing in it (which also says `writing`). the list
+  the keys are in wears the theme's mark beside its title.
 
 A message is a plate with its clock one cell beside it, its words on the rows under that,
 and one row of air before somebody else speaks. What the same person says within seven
@@ -119,46 +113,53 @@ never listed twice.
 Below 60x20 the client shows a single centred line saying the terminal is too
 small, with the size it needs. It does not try to cram the layout.
 
+## themes
+
+| theme | paper | line | scene |
+| --- | --- | --- | --- |
+| `creme` (default) | cream | running stitch | flowers in a breeze |
+| `marble` | white | inlay | light running down gold veins |
+| `porcelain` | white glaze | double rim | blue waves |
+| `sakura` | blush | brush | a branch and falling petals |
+| `matcha` | tea green | brush | bamboo |
+| `dusk` | peach | plain | hills, sun, birds |
+| `koi` | pond green | plain | koi swimming, lilies and lotus |
+| `tide` | navy | plain | moon and swell |
+| `rain` | slate | dashes | rain and rings |
+| `aurora` | night | plain | curtains of light |
+| `lagoon` | deep water | beads | jellyfish and motes |
+| `kintsugi` | black glaze | mended seam | gold cracks |
+
+the line in that table is how cards are drawn (the message box, popups, the picked
+message). the dividers between panes and the rules under titles are the same quiet line in
+every theme. a light crosses the window now and then, along whatever lines it passes.
+
+`f2` puts on the next theme and keeps it, also while a message is being written. `C`, or a
+click on the theme's name in the bottom line, opens the list: the theme under the cursor
+is on while the cursor is there, `enter` keeps it (`look = "koi"` in `theme.toml`), `esc`
+puts the old one back.
+
+the scenery is drawn in small solid blocks, two by four to a cell, only where there is room:
+nothing beside it, and no word within three columns or a row. creatures and plants are
+placed whole in the empty stretches, so none is cut in half by text. it holds still when
+`motion` is off or the window is not focused, and can be turned off in settings. windows
+terminal, wezterm, kitty and ghostty have the block characters; any other terminal gets
+braille dots.
+
+a program cannot make a terminal see-through. any terminal's own opacity setting shows
+through janem. on windows terminal `janem translucent` writes a profile fragment of
+janem's own, and `janem translucent --remove` takes it away. a terminal that ignores
+OSC 11 (apple terminal, the linux console) gets the paper painted instead; `fill = true`
+in `theme.toml` asks for that anywhere.
+
 ## tokens
 
-Every colour is a named token. No widget picks a raw colour. Themes are TOML
-files that set tokens and may link one token to another, and every token has a
-default so a partial theme is valid.
+Every colour is a named token and a theme gives each one a value; `theme.toml` may change
+any of them under `[color]`, and settings has the same under `single colours`. A test holds
+text to a contrast of 9 and every other word to 4.5 on the paper of every theme.
 
-### colour
-
-| token | default | used for |
-| --- | --- | --- |
-| `bg` | `#0a1128` | the ink on every plate, saffron row and strip of paper, and the dark behind a picture |
-| `surface` | the terminal's | behind the lists |
-| `canvas` | the terminal's | behind everything else that is not a panel |
-| `surface_alt` | `#25346a` | the picked message, the composer while nobody types in it |
-| `overlay` | `#1f3f8e` | popups |
-| `border` | `#3a4d8a` | thin rules, the empty part of a poll bar |
-| `border_focus` | `#6f87cc` | scroll thumbs |
-| `text` | `#e4e2dd` | message bodies, list items |
-| `text_strong` | `#fbf5e6` | titles, and the paper that is typed on |
-| `muted` | `#d8e2f0` | secondary text |
-| `faint` | `#cce5f0` | timestamps, placeholders, headings |
-| `accent` | `#ffc54f` | you: the row the keys are on, mentions |
-| `accent_dim` | `#b98a3a` | the picked forum tile while the keys are elsewhere |
-| `ok` | `#85e1a4` | online, connected |
-| `warn` | `#fec294` | idle, degraded, rate limited |
-| `danger` | `#fdbfb6` | errors, dnd, destructive actions |
-| `info` | `#85ddd5` | links, tags, threads |
-| `code` | `#cfe3b0` | code |
-| `mention_bg` | the terminal's | behind a message that mentions you |
-| `unread` | `#fbf5e6` | unread names and dots |
-
-A role colour too close to the tone behind it is moved towards `text_strong` until it
-reaches a contrast of 4.5, and one that already reads is left as it was chosen. A test
-holds the text tokens to 4.5 on the panels, and off them, where there is only the
-terminal, to 7 on black and on `#808080` to 3 for text, `muted` and `faint` and 2.5 for the
-rest. White is 3.95 on that grey, so 3 leaves the quiet words about as light as the loud
-ones, and what makes them quiet is that they are cool where the conversation is warm. A role
-heading and the name of somebody who is out are held to 3 as well. On `#c0c0c0` white is
-1.82 and no colour that reads on black reaches 3; the quiet words are 1.4 there, which is
-what the conversation is. A theme file can give `surface` and `canvas` a colour.
+A role colour too close to the paper is moved towards `text_strong` until it reaches a
+contrast of 4.5, and one that already reads is left as it was chosen.
 
 ### text
 
@@ -170,9 +171,8 @@ theme it is often past reading.
 
 ### spacing
 
-One unit is one cell. Panes touch, with a thin line between them. A slab - the composer, a card -
-ends in half a cell at the top and bottom, which gives it padding without spending a whole
-row. A line of a message is never longer than 84 cells, however wide the terminal is.
+One unit is one cell. Panes touch, with a thin line between them. A card - the composer, a popup -
+has a line round it in the theme's own hand. A line of a message is never longer than 84 cells, however wide the terminal is.
 
 ### glyphs
 

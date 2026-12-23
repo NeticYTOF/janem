@@ -104,6 +104,12 @@ impl Motion {
         self.now.set(self.now.get() + ms);
     }
 
+    /// how long the clock has run, in seconds, for scenery that never arrives anywhere.
+    /// when still it is one chosen moment, so every dump of a screen is the same
+    pub fn seconds(&self) -> f32 {
+        if self.on.get() { (self.now.get() / 1000.0 % 3600.0) as f32 } else { 4.0 }
+    }
+
     /// the start of a frame
     pub(crate) fn begin(&self) {
         self.frame.set(self.frame.get() + 1);

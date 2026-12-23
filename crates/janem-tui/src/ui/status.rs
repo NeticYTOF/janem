@@ -35,6 +35,18 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, area: Rect) {
     if app.voice.is_some() {
         call(app, &mut spans);
     }
+    // the theme by name, which is also the button that changes it. a narrow line has
+    // better things to say
+    if area.width >= 100 && app.overlay.is_none() {
+        let made = theme.look().recipe();
+        let name = format!("{} {}", made.mark, made.name);
+        let from = area.x + 1 + paint::width_of(&spans) as u16 + 2;
+        let mut regions = app.regions.get();
+        regions.look_button = Some((area.y, from, from + cell_width(&name) as u16 - 1));
+        app.regions.set(regions);
+        spans.push(Span::raw("  "));
+        spans.push(Span::styled(name, theme.style(Token::Accent)));
+    }
     let used = paint::width_of(&spans) + 2;
     paint::write(buf, area.x + 1, area.y, area.right(), &spans);
 
@@ -130,12 +142,15 @@ fn hint(app: &App, width: u16) -> String {
             key(Binding::ForumFilter),
         ),
         Pane::Channels if width >= 120 => format!(
-            "j/k pick a channel  h/l move  i type  {} send a file  {} join voice  {} go to  ? keys",
+            "j/k pick a channel  h/l move  i type  {} send a file  {} join voice  {} go to  {} themes  ? keys",
             key(Binding::AttachFile),
             key(Binding::Voice),
             key(Binding::Switcher),
+            key(Binding::Looks),
         ),
-        Pane::Channels => "j/k pick a channel  h/l move  i type  ? keys".to_owned(),
+        Pane::Channels => {
+            format!("j/k pick a channel  h/l move  i type  {} themes  ? keys", key(Binding::Looks))
+        }
         // the grid is a view of the list beside it, so the hint says where the keys that
         // walk it live rather than pretending the tiles are the thing
         Pane::Messages if app.forum.is_some() && app.snapshot.messages.is_empty() && !app.editing => {

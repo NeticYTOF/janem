@@ -12,7 +12,6 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
 
-use super::write::Paper;
 use super::{cell_width, fit, person, plate, side, wrap};
 use crate::app::{App, Overlay, OverlayItem, OverlayKind};
 use crate::keymap::Binding;
@@ -151,10 +150,8 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     // laid on the screen
     let sheet = Rect { x: 0, y: 0, width: wide, height: tall };
     let mut page = Buffer::empty(sheet);
-    paint::slab(&mut page, sheet, tone);
-    if drawer {
-        paint::fill(&mut page, Rect { y: 1, height: tall - 1, ..sheet }, tone);
-    }
+    let edge = theme.color(Token::BorderFocus);
+    paint::frame(&mut page, theme, sheet, edge);
     let (left, right) = (3, wide - 2);
 
     let list = Rect { x: 1, y: head, width: wide - 2, height: tall.saturating_sub(head + foot + said) };
@@ -223,7 +220,8 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     // up out of the box, or out from the edge nearest what it is about, the words coming
     // up as it does
     let open = app.motion.enter(&format!("popup:{kind:?}"), 170.0);
-    paint::veil(&mut page, Rect { y: 1, height: list.bottom() - 1, ..sheet }, tone, 1.0 - open);
+    let inner = Rect { x: 1, y: 1, width: wide.saturating_sub(2), height: list.bottom().saturating_sub(1) };
+    paint::veil(&mut page, inner, theme.paper(), 1.0 - open);
     let fixed = if drawer { foot } else { 1 };
     let shown = ((tall as f32 * (0.35 + 0.65 * open)).round() as u16).clamp((fixed + 2).min(tall), tall);
     let upward = drawer || message_rows(app).is_some_and(|rows| about_a_message(kind) && card.bottom() <= rows.y);
@@ -233,20 +231,14 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
         let from = if row + fixed >= shown { tall - shown + row } else { row };
         let y = if upward { card.bottom() - shown + row } else { card.y + row };
         for x in 0..wide {
-            let mut cell = page[(x, from)].clone();
-            let under = &mut buf[(card.x + x, y)];
-            if cell.bg == ratatui::style::Color::Reset {
-                cell.bg = under.bg;
-            }
-            *under = cell;
+            buf[(card.x + x, y)] = page[(x, from)].clone();
         }
     }
 }
 
 /// the line that is typed in, on the same row and the same paper as the composer
 fn typing_line(page: &mut Buffer, theme: &Theme, overlay: &Overlay, area: Rect) {
-    let paper = Paper::of(theme, 1.0);
-    paint::slab(page, area, paper.tone);
+    paint::frame(page, theme, area, theme.color(Token::Accent));
     let hint = match overlay.kind {
         OverlayKind::Prompt => "type your status",
         // these two ask the server, so the line says what is being searched rather than
@@ -264,11 +256,11 @@ fn typing_line(page: &mut Buffer, theme: &Theme, overlay: &Overlay, area: Rect) 
         rest.next();
         query = rest.as_str();
     }
-    let words = Style::default().fg(paper.words);
+    let words = theme.style(Token::Text);
     let at = paint::write(page, area.x + 2, y, end, &[Span::styled(query.to_owned(), words)]);
-    page[(at, y)].set_bg(paper.cursor);
+    page[(at, y)].set_style(Style::default().bg(theme.color(Token::Accent)).fg(theme.paper()));
     if overlay.query.is_empty() {
-        let quiet = Style::default().fg(paper.quiet).add_modifier(Modifier::ITALIC);
+        let quiet = theme.style(Token::Faint).add_modifier(Modifier::ITALIC);
         paint::write(page, at + 1, y, end, &[Span::styled(hint, quiet)]);
     }
 }
@@ -280,16 +272,14 @@ fn typing_line(page: &mut Buffer, theme: &Theme, overlay: &Overlay, area: Rect) 
 /// handing the file to whatever the operating system opens pictures with
 pub(super) fn draw_picture(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     let theme = &app.theme;
-    // a picture is looked at on the darkest thing there is, with nothing beside it
-    let tone = theme.color(Token::Bg);
+    // a picture is looked at on bare paper, with nothing beside it
     // the status line is the one row the viewer leaves alone, so the connection and the
     // clock stay readable while a picture is up
     let card = Rect { height: area.height.saturating_sub(1), ..area };
     for y in card.y..card.bottom() {
         for x in card.x..card.right() {
             let cell = &mut buf[(x, y)];
-            cell.set_symbol(" ");
-            cell.set_bg(tone);
+            cell.reset();
         }
     }
     app.popup_area.set(card);
@@ -446,7 +436,11 @@ fn rows(
     // does not shuffle while somebody types
     let described = !hidden(kind)
         && overlay.items.iter().any(|item| item.description.as_ref().is_some_and(|d| !d.is_empty()));
-    let swatch = if matches!(kind, OverlayKind::Theme | OverlayKind::Colours) { 3 } else { 0 };
+    let swatch = match kind {
+        OverlayKind::Theme | OverlayKind::Colours => 3,
+        OverlayKind::Looks => 6,
+        _ => 0,
+    };
     let widest =
         overlay.items.iter().map(|item| cell_width(&item.label)).max().unwrap_or(0) + swatch;
     let place = matches!(kind, OverlayKind::Switcher | OverlayKind::Threads);
@@ -634,6 +628,23 @@ fn label(
             let color = person(app, known.map(|m| m.name.as_str()).unwrap_or(&item.label), None);
             return vec![Span::styled(words, Style::default().fg(color))];
         }
+        // a look shows the colours it is made of
+        OverlayKind::Looks => {
+            if let Some(look) = crate::looks::Look::named(&item.label) {
+                let mut spans: Vec<Span<'static>> = look
+                    .recipe()
+                    .pigments
+                    .iter()
+                    .map(|pigment| {
+                        let color = crate::looks::hex(*pigment);
+                        Span::styled("\u{2588}", Style::default().fg(color))
+                    })
+                    .collect();
+                spans.push(Span::raw(" "));
+                spans.push(Span::styled(words, plain));
+                return spans;
+            }
+        }
         // a colour is shown as well as named
         OverlayKind::Theme | OverlayKind::Colours => {
             let value = match overlay.kind {
@@ -691,6 +702,7 @@ pub(super) fn empty_line(kind: OverlayKind) -> String {
         OverlayKind::Reactions => "no emoji to react with",
         OverlayKind::Accounts => "no accounts saved, enter adds one",
         OverlayKind::Colours => "nothing to recolour yet, pick one in theme",
+        OverlayKind::Looks => "no theme by that name",
         OverlayKind::Theme => "no colours to change",
         OverlayKind::Leader => "no leader keys, they come from the keymap file",
         OverlayKind::Choice => "nothing to pick from",

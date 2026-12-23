@@ -1,5 +1,8 @@
-//! Theme: named tokens, defaults for every one, and a TOML file that may set any
-//! subset of them.
+//! Theme: a look, its colours by name, and a TOML file that names a look and may change
+//! any colour of it.
+//!
+//! No look fills the window. The paper is a colour the terminal's own background is asked to
+//! be (see `backdrop`), so whatever the terminal lets through still comes through it.
 //!
 //! Nothing in the interface picks a raw colour. A widget asks the theme for a
 //! token by name, so a theme file can restyle the whole client without touching a
@@ -9,18 +12,21 @@
 use ratatui::style::{Color, Modifier, Style};
 use serde::Deserialize;
 
+use crate::looks::{GLAZES, INKS, Look, hex};
+
 /// every colour the interface uses, by name
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Token {
-    /// the ink: what is written on saffron, on paper and on a nameplate, and the dark a picture is looked at on
+    /// the paper: what the terminal's own background is asked to be, and what is written on
+    /// the one row that is filled
     Bg,
-    /// the lists either side of the conversation. the terminal's own background unless a theme says otherwise
+    /// the lists either side of the conversation. the paper unless a file says otherwise
     Surface,
-    /// everything else that is not a panel. the terminal's own background unless a theme says otherwise
+    /// everything else that is not a panel. the paper unless a file says otherwise
     Canvas,
-    /// the picked message, the composer while nobody is typing in it
+    /// the open row while the keys are elsewhere. the paper unless a file says otherwise
     SurfaceAlt,
-    /// popups and menus
+    /// popups and menus. the paper unless a file says otherwise
     Overlay,
     /// thin rules and the empty part of a bar
     Border,
@@ -28,7 +34,7 @@ pub enum Token {
     BorderFocus,
     /// message bodies, list items
     Text,
-    /// titles, and the paper that is typed on
+    /// titles, and what is being typed
     TextStrong,
     /// timestamps, secondary text
     Muted,
@@ -48,37 +54,13 @@ pub enum Token {
     Info,
     /// inline code and code blocks
     Code,
-    /// behind a message that mentions you. the terminal's own background unless a theme says otherwise
+    /// behind a message that mentions you. the paper unless a file says otherwise
     MentionBg,
     /// unread markers
     Unread,
 }
 
 impl Token {
-    /// the default palette
-    pub const fn default_color(self) -> Color {
-        match self {
-            Self::Bg => Color::Rgb(0x0a, 0x11, 0x28),
-            Self::Surface | Self::Canvas | Self::MentionBg => Color::Reset,
-            Self::SurfaceAlt => Color::Rgb(0x25, 0x34, 0x6a),
-            Self::Overlay => Color::Rgb(0x1f, 0x3f, 0x8e),
-            Self::Border => Color::Rgb(0x3a, 0x4d, 0x8a),
-            Self::BorderFocus => Color::Rgb(0x6f, 0x87, 0xcc),
-            Self::Text => Color::Rgb(0xe4, 0xe2, 0xdd),
-            Self::TextStrong => Color::Rgb(0xfb, 0xf5, 0xe6),
-            Self::Muted => Color::Rgb(0xd8, 0xe2, 0xf0),
-            Self::Faint => Color::Rgb(0xcc, 0xe5, 0xf0),
-            Self::Accent => Color::Rgb(0xff, 0xc5, 0x4f),
-            Self::AccentDim => Color::Rgb(0xb9, 0x8a, 0x3a),
-            Self::Ok => Color::Rgb(0x85, 0xe1, 0xa4),
-            Self::Warn => Color::Rgb(0xfe, 0xc2, 0x94),
-            Self::Danger => Color::Rgb(0xfd, 0xbf, 0xb6),
-            Self::Info => Color::Rgb(0x85, 0xdd, 0xd5),
-            Self::Code => Color::Rgb(0xcf, 0xe3, 0xb0),
-            Self::Unread => Color::Rgb(0xfb, 0xf5, 0xe6),
-        }
-    }
-
     /// the name a theme file uses for this token
     pub const fn name(self) -> &'static str {
         match self {
@@ -130,25 +112,87 @@ impl Token {
     ];
 }
 
-/// a resolved theme: a colour per token plus the icon set name
+/// a resolved theme: the look it started from, a colour per token and the icon set
 #[derive(Debug, Clone)]
 pub struct Theme {
+    look: Look,
     colors: [Color; Token::ALL.len()],
+    /// the single colours somebody chose, kept so that changing the look does not lose them
+    asked: Vec<(Token, Color)>,
+    /// paint the paper into every cell rather than asking the terminal for it. it cannot be
+    /// seen through, so it is only for a terminal that will not change its own background
+    pub fill: bool,
+    /// draw the scenery in dots, for a terminal that has no character for a small block
+    pub coarse: bool,
     /// which glyph set to draw with
     pub icons: crate::icons::Icons,
 }
 
 impl Default for Theme {
     fn default() -> Self {
-        let mut colors = [Color::Reset; Token::ALL.len()];
-        for (index, token) in Token::ALL.iter().enumerate() {
-            colors[index] = token.default_color();
-        }
-        Self { colors, icons: crate::icons::Icons::nerd() }
+        Self::of(Look::default())
     }
 }
 
 impl Theme {
+    /// a look as it ships
+    pub fn of(look: Look) -> Self {
+        let mut theme = Self {
+            look,
+            colors: [Color::Reset; Token::ALL.len()],
+            asked: Vec::new(),
+            fill: false,
+            coarse: false,
+            icons: crate::icons::Icons::nerd(),
+        };
+        theme.wear(look);
+        theme
+    }
+
+    /// change the look, keeping the icons and every single colour somebody chose
+    pub fn wear(&mut self, look: Look) {
+        self.look = look;
+        for token in Token::ALL {
+            self.colors[token as usize] = look.color(token);
+        }
+        for (token, color) in &self.asked {
+            self.colors[*token as usize] = *color;
+        }
+    }
+
+    /// which look this is
+    pub const fn look(&self) -> Look {
+        self.look
+    }
+
+    /// what the words are read against: what the terminal's background was asked to be
+    pub const fn paper(&self) -> Color {
+        self.color(Token::Bg)
+    }
+
+    /// what is behind the words on a plane. the paper stands in for a plane that is not
+    /// filled, because the terminal's own background has no numbers to work with
+    pub fn ground(&self, plane: Token) -> Color {
+        match self.color(plane) {
+            Color::Reset => self.paper(),
+            color => color,
+        }
+    }
+
+    /// a pigment any distance round the ring of them, blended into the next one along
+    pub fn pigment(&self, at: f32) -> Color {
+        let ring = &self.look.recipe().pigments;
+        let at = at.rem_euclid(1.0) * ring.len() as f32;
+        let one = at as usize % ring.len();
+        crate::paint::mix(hex(ring[one]), hex(ring[(one + 1) % ring.len()]), at.fract())
+    }
+
+    /// the colour somebody gets when their server has not given them one
+    pub fn hue(&self, at: u64) -> Color {
+        let hues = if self.look.recipe().light { &INKS } else { &GLAZES };
+        hex(hues[(at % hues.len() as u64) as usize])
+    }
+
     /// the colour for a token
     pub const fn color(&self, token: Token) -> Color {
         self.colors[token as usize]
@@ -176,6 +220,10 @@ impl Theme {
     /// change one colour, which is what the settings screen does
     pub fn set(&mut self, token: Token, color: Color) {
         self.colors[token as usize] = color;
+        self.asked.retain(|(known, _)| *known != token);
+        if color != self.look.color(token) {
+            self.asked.push((token, color));
+        }
     }
 
     /// read a theme file. a missing file is the default theme; a bad colour is a
@@ -194,6 +242,16 @@ impl Theme {
                 return (theme, warnings);
             }
         };
+        if let Some(name) = &file.look {
+            match Look::named(name) {
+                Some(look) => theme.wear(look),
+                None => {
+                    let known = Look::ALL.map(Look::name).join(", ");
+                    warnings.push(format!("theme: no look called {name:?}, there are {known}"));
+                }
+            }
+        }
+        theme.fill = file.fill;
         for (name, value) in file.color.iter() {
             let token = Token::ALL
                 .iter()
@@ -201,7 +259,7 @@ impl Theme {
                 .find(|token| token.name() == name.as_str());
             match token {
                 Some(token) => match parse_color(value) {
-                    Some(color) => theme.colors[token as usize] = color,
+                    Some(color) => theme.set(token, color),
                     None => warnings.push(format!("theme: {name} = {value:?} is not a colour")),
                 },
                 None => warnings.push(format!("theme: unknown token {name:?}")),
@@ -223,6 +281,10 @@ impl Theme {
 
 #[derive(Debug, Deserialize, Default)]
 struct ThemeFile {
+    #[serde(default)]
+    look: Option<String>,
+    #[serde(default)]
+    fill: bool,
     #[serde(default)]
     color: std::collections::BTreeMap<String, String>,
     #[serde(default)]
@@ -255,8 +317,8 @@ pub fn colour_text(color: Color) -> String {
 }
 
 /// the colours the settings screen offers: the sixteen the terminal names itself, then
-/// every colour this theme ships with, so a token can always be put back the way it was
-pub fn palette() -> Vec<String> {
+/// every colour this look ships with, so a token can always be put back the way it was
+pub fn palette(look: Look) -> Vec<String> {
     let mut out: Vec<String> = [
         "black", "red", "green", "yellow", "blue", "magenta", "cyan", "gray", "darkgray",
         "lightred", "lightgreen", "lightyellow", "lightblue", "lightmagenta", "lightcyan",
@@ -266,7 +328,7 @@ pub fn palette() -> Vec<String> {
     .map(|name| (*name).to_owned())
     .collect();
     for token in Token::ALL {
-        let text = colour_text(token.default_color());
+        let text = colour_text(look.color(token));
         if !out.contains(&text) {
             out.push(text);
         }
@@ -294,7 +356,8 @@ pub fn parse_color(value: &str) -> Option<Color> {
         let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
         return Some(Color::Rgb(r, g, b));
     }
-    Some(match value {
+    // the picker writes the names without the underscore and people write them with it
+    Some(match value.to_ascii_lowercase().replace('_', "").as_str() {
         "black" => Color::Black,
         "red" => Color::Red,
         "green" => Color::Green,
@@ -303,15 +366,15 @@ pub fn parse_color(value: &str) -> Option<Color> {
         "magenta" => Color::Magenta,
         "cyan" => Color::Cyan,
         "gray" | "grey" => Color::Gray,
-        "dark_gray" | "dark_grey" => Color::DarkGray,
-        "light_red" => Color::LightRed,
-        "light_green" => Color::LightGreen,
-        "light_yellow" => Color::LightYellow,
-        "light_blue" => Color::LightBlue,
-        "light_magenta" => Color::LightMagenta,
-        "light_cyan" => Color::LightCyan,
+        "darkgray" | "darkgrey" => Color::DarkGray,
+        "lightred" => Color::LightRed,
+        "lightgreen" => Color::LightGreen,
+        "lightyellow" => Color::LightYellow,
+        "lightblue" => Color::LightBlue,
+        "lightmagenta" => Color::LightMagenta,
+        "lightcyan" => Color::LightCyan,
         "white" => Color::White,
-        "reset" | "terminal_default" => Color::Reset,
+        "reset" | "terminaldefault" => Color::Reset,
         _ => return None,
     })
 }
@@ -319,92 +382,88 @@ pub fn parse_color(value: &str) -> Option<Color> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::paint::contrast;
 
     #[test]
-    fn defaults_are_the_spec_palette() {
-        let theme = Theme::default();
-        assert_eq!(theme.color(Token::Bg), Color::Rgb(0x0a, 0x11, 0x28));
-        assert_eq!(theme.color(Token::Accent), Color::Rgb(0xff, 0xc5, 0x4f));
-        // the default surface is whatever the terminal has behind it
-        for token in [Token::Surface, Token::Canvas, Token::MentionBg] {
-            assert_eq!(theme.color(token), Color::Reset, "{}", token.name());
+    fn every_word_can_be_read_on_the_paper_of_every_look() {
+        let mut wrong = Vec::new();
+        for look in Look::ALL {
+            let theme = Theme::of(look);
+            let mut least = |what: String, color: Color, least: f32| {
+                let ratio = contrast(color, theme.paper());
+                if ratio < least {
+                    wrong.push(format!("{} {what} is {ratio:.2}, wants {least}", look.name()));
+                }
+            };
+            for token in Token::ALL {
+                let wanted = match token {
+                    Token::Text | Token::TextStrong | Token::Unread => 9.0,
+                    Token::Border => 1.3,
+                    Token::BorderFocus | Token::AccentDim => 2.0,
+                    Token::Bg | Token::Surface | Token::Canvas => continue,
+                    Token::SurfaceAlt | Token::Overlay | Token::MentionBg => continue,
+                    _ => 4.5,
+                };
+                least(token.name().to_owned(), theme.color(token), wanted);
+            }
+            for at in 0..8 {
+                least(format!("hue {at}"), theme.hue(at), 4.5);
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn no_look_fills_the_window_so_all_of_them_can_be_seen_through() {
+        for look in Look::ALL {
+            let theme = Theme::of(look);
+            for plane in [Token::Surface, Token::Canvas, Token::SurfaceAlt, Token::Overlay, Token::MentionBg] {
+                assert_eq!(theme.color(plane), Color::Reset, "{} {}", look.name(), plane.name());
+            }
+            assert!(!theme.fill);
         }
     }
 
     #[test]
-    fn every_word_can_be_read_on_every_plane_it_is_written_on() {
-        use crate::paint::contrast;
-        let planes = [Token::Bg, Token::SurfaceAlt, Token::Overlay].map(Token::default_color);
-        let words = [
-            Token::Text,
-            Token::TextStrong,
-            Token::Muted,
-            Token::Faint,
-            Token::Accent,
-            Token::Ok,
-            Token::Warn,
-            Token::Danger,
-            Token::Info,
-            Token::Code,
-        ];
-        for plane in planes {
-            for word in words {
-                let ratio = contrast(word.default_color(), plane);
-                assert!(ratio >= 4.5, "{} on {plane:?} is {ratio:.2}", word.name());
+    fn every_look_is_a_place_of_its_own() {
+        for look in Look::ALL {
+            assert_eq!(Look::named(look.name()), Some(look));
+            for other in Look::ALL.into_iter().filter(|other| *other != look) {
+                assert_ne!(other.recipe().scene, look.recipe().scene);
+                assert_ne!(other.recipe().paper, look.recipe().paper);
+                assert_ne!(other.recipe().mark, look.recipe().mark);
             }
         }
-        // outside a panel there is no plane, only the terminal, so the same words are held
-        // to a black one and to a middle grey one. white itself is only 3.95 on that grey
-        for word in words {
-            let color = word.default_color();
-            let (black, grey) = (contrast(color, crate::paint::BLACK), contrast(color, crate::paint::GREY));
-            let least = match word {
-                Token::Text | Token::TextStrong | Token::Muted | Token::Faint => 3.0,
-                _ => 2.49,
-            };
-            assert!(black >= 7.0, "{} on black is {black:.2}", word.name());
-            assert!(grey >= least, "{} on grey is {grey:.2}", word.name());
-        }
-        // the quiet words are never brighter than what somebody said. on a light grey terminal
-        // nothing that reads on a black one gets far - white is 1.82 there - so what they are
-        // held to is that they read as well as the conversation does
-        let light = Color::Rgb(0xc0, 0xc0, 0xc0);
-        let body = Token::Text.default_color();
-        for quiet in [Token::Muted, Token::Faint].map(Token::default_color) {
-            assert!(contrast(quiet, crate::paint::BLACK) <= contrast(body, crate::paint::BLACK));
-            assert!(contrast(quiet, light) >= contrast(body, light) - 0.02);
-        }
-        // ink is read on the three light things: the row the keys are on, the paper that
-        // is typed on, and everybody's nameplate
-        for light in [Token::Accent, Token::TextStrong, Token::Danger] {
-            let ratio = contrast(Token::Bg.default_color(), light.default_color());
-            assert!(ratio >= 7.0, "ink on {} is {ratio:.2}", light.name());
-        }
+        assert_eq!(Look::named(" Marble "), Some(Look::Marble));
+        assert_eq!(Look::named("nowhere"), None);
     }
 
     #[test]
     fn a_colour_reads_back_the_way_it_was_written() {
-        for token in Token::ALL {
-            let text = colour_text(token.default_color());
-            assert_eq!(
-                parse_color(&text),
-                Some(token.default_color()),
-                "{text} should read back as the colour it came from"
-            );
-            // and every default is offered in the palette, so it can be put back
-            assert!(palette().contains(&text), "{text} is missing from the palette");
+        for look in Look::ALL {
+            // everything the picker offers can be picked, and every default can be put back
+            for text in palette(look) {
+                assert!(parse_color(&text).is_some(), "{text} is offered and cannot be read");
+            }
+            for token in Token::ALL {
+                let text = colour_text(look.color(token));
+                assert_eq!(parse_color(&text), Some(look.color(token)), "{text}");
+                assert!(palette(look).contains(&text), "{text} is missing from the palette");
+            }
         }
         assert_eq!(colour_text(Color::Rgb(0x0b, 0x0c, 0x0e)), "#0b0c0e");
         assert_eq!(colour_text(Color::Red), "red");
     }
 
     #[test]
-    fn setting_a_colour_changes_only_that_one() {
+    fn a_colour_somebody_chose_survives_a_change_of_look() {
         let mut theme = Theme::default();
         let before = theme.color(Token::Text);
         theme.set(Token::Accent, Color::Rgb(1, 2, 3));
-        assert_eq!(theme.color(Token::Accent), Color::Rgb(1, 2, 3));
         assert_eq!(theme.color(Token::Text), before);
+        theme.wear(Look::Tide);
+        assert_eq!(theme.color(Token::Accent), Color::Rgb(1, 2, 3));
+        assert_eq!(theme.color(Token::Text), Look::Tide.color(Token::Text));
     }
 
     #[test]
@@ -416,14 +475,19 @@ mod tests {
     }
 
     #[test]
-    fn a_partial_theme_keeps_the_rest() {
-        let dir = std::env::temp_dir().join("janem-theme-test");
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("theme.toml");
-        std::fs::write(&path, "[color]\naccent = \"#00ff00\"\n").unwrap();
+    fn a_file_names_a_look_and_may_change_one_colour_of_it() {
+        let path = std::env::temp_dir().join(format!("janem-look-{}.toml", std::process::id()));
+        std::fs::write(&path, "look = \"koi\"\n[color]\naccent = \"#00ff00\"\n").unwrap();
         let (theme, warnings) = Theme::load(&path);
         assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(theme.look(), Look::Koi);
         assert_eq!(theme.color(Token::Accent), Color::Rgb(0, 255, 0));
-        assert_eq!(theme.color(Token::Bg), Token::Bg.default_color());
+        assert_eq!(theme.paper(), Look::Koi.color(Token::Bg));
+
+        std::fs::write(&path, "look = \"nowhere\"\n").unwrap();
+        let (theme, warnings) = Theme::load(&path);
+        assert_eq!(theme.look(), Look::default());
+        assert!(warnings[0].contains("creme, marble"), "{warnings:?}");
+        let _ = std::fs::remove_file(&path);
     }
 }

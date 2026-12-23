@@ -252,6 +252,9 @@ pub struct SignIn {
     pub again: Option<(u8, u8)>,
     /// who the phone that scanned the code is signed in as
     pub scanned: Option<String>,
+    /// whether there is a client behind this to go back to, because somebody who is signed in
+    /// is adding another account
+    pub adding: bool,
     challenge: Option<Challenge>,
 }
 
@@ -271,12 +274,18 @@ impl Default for SignIn {
             qr: None,
             again: None,
             scanned: None,
+            adding: false,
             challenge: None,
         }
     }
 }
 
 impl SignIn {
+    /// the four ways, over a client that is still running when there is one
+    pub fn over(running: bool) -> Self {
+        Self { adding: running, ..Self::default() }
+    }
+
     /// the four ways, with what went wrong over them
     pub fn failed(why: impl Into<String>) -> Self {
         Self { error: Some(why.into()), ..Self::default() }

@@ -151,13 +151,21 @@ fn hint(app: &App, width: u16) -> String {
         Pane::Messages if app.editing => {
             "enter sends  alt+enter new line  @ mention  : emoji  esc stops typing".to_owned()
         }
+        // what can be done to the message the cursor is on, at every width: a line this
+        // short gives up whole keys from the end, so the ones people reach for come first
         Pane::Messages if width >= 120 => format!(
-            "j/k scroll  i type  {} open  {} reply  {} react  ? keys",
-            key(Binding::OpenSelected),
+            "j/k scroll  i type  {} reply  {} react  {} open  {} more  ? keys",
             key(Binding::MessageReply),
             key(Binding::React),
+            key(Binding::OpenSelected),
+            key(Binding::Open),
         ),
-        Pane::Messages => "j/k scroll  i type  ? keys".to_owned(),
+        Pane::Messages => format!(
+            "i type  {} reply  {} react  {} more  ? keys",
+            key(Binding::MessageReply),
+            key(Binding::React),
+            key(Binding::Open),
+        ),
         Pane::Members => "j/k pick a member  enter opens them  h/l move".to_owned(),
     }
 }

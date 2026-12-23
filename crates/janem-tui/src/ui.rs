@@ -1,10 +1,12 @@
 //! Drawing. Everything here reads from [`App`] and writes to the frame; nothing in it
 //! talks to the network, holds a lock or formats anything the backend already did.
 //!
-//! The idea the whole screen hangs on: the people are the colour. The interface itself
-//! is a few tones of one dark green with no lines drawn between them, every person has a
-//! hue that is theirs wherever their name appears, and pink means you - your cursor,
-//! your mentions, the box when you are typing in it.
+//! The idea the whole screen hangs on is glazed tile on a page of ink. Four colours have
+//! one job each. Cobalt is the client: the index down the left, the header, every popup.
+//! A person is a tile: a plate in their own colour, hung in a gutter beside one straight
+//! column of words, the way a script is set. Saffron is you: the row your keys are on is
+//! filled with it, and nothing else is. And paper, the only light thing on the screen, is
+//! where letters go, so whether `j` is a letter or a key is never something to remember.
 
 mod forum;
 mod login;
@@ -18,7 +20,7 @@ mod write;
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::Color;
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 
 use crate::app::{App, Pane, Screen};
@@ -30,18 +32,18 @@ pub(crate) use text::cell_width;
 pub use text::{fit, wrap};
 use text::{draft_rows, fit_tail, wrap_kept};
 
-/// the hues people get when their server has not given them one. they are as light as
-/// each other, so nobody is louder than anybody else, and none of them is the pink that
-/// means you
+/// the glazes people get when their server has not given them one. they are as light as
+/// each other, so nobody is louder than anybody else, and none of them is the saffron
+/// that means you
 const HUES: [Color; 8] = [
-    Color::Rgb(0x86, 0xbd, 0xf2),
-    Color::Rgb(0xa9, 0xd6, 0x82),
-    Color::Rgb(0xf2, 0xad, 0x74),
-    Color::Rgb(0xc2, 0xab, 0xf6),
-    Color::Rgb(0xee, 0x94, 0x88),
-    Color::Rgb(0xe6, 0xc9, 0x62),
-    Color::Rgb(0x6e, 0xd6, 0xc6),
-    Color::Rgb(0xb9, 0xc6, 0xd8),
+    Color::Rgb(0x8c, 0xc2, 0xf5),
+    Color::Rgb(0xa6, 0xd1, 0x7d),
+    Color::Rgb(0xf2, 0x9b, 0xb4),
+    Color::Rgb(0x5f, 0xd0, 0xc5),
+    Color::Rgb(0xf5, 0x8f, 0x7c),
+    Color::Rgb(0xc6, 0xb3, 0xf5),
+    Color::Rgb(0xd9, 0xc7, 0xa8),
+    Color::Rgb(0xa9, 0xb8, 0xd6),
 ];
 
 /// the colour that is a person's, wherever their name is written
@@ -65,6 +67,42 @@ fn person(app: &App, name: &str, id: Option<u64>) -> Color {
         })
         .unwrap_or_else(|| name.bytes().map(u64::from).sum());
     HUES[(hue % 8) as usize]
+}
+
+/// a person's nameplate: their name in ink on their own colour
+fn plate(app: &App, name: &str, color: Color, room: usize) -> Span<'static> {
+    let ink = app.theme.color(Token::Bg);
+    Span::styled(
+        format!(" {} ", fit(name, room.saturating_sub(2))),
+        Style::default().fg(ink).bg(color).add_modifier(Modifier::BOLD),
+    )
+}
+
+/// where the words of the conversation start and how long a line of them is. the
+/// composer, the drawer and the cards about a message all line up with it
+#[derive(Debug, Clone, Copy)]
+struct Column {
+    /// the cells the nameplates hang in, or none when they sit above the words instead
+    gutter: u16,
+    /// how far into the pane the words start
+    text: u16,
+    /// how long a line of words is
+    measure: u16,
+}
+
+impl Column {
+    fn of(width: u16) -> Self {
+        let gutter = match width {
+            88.. => 16,
+            66.. => 13,
+            48.. => 10,
+            // too narrow to spare a gutter
+            _ => 0,
+        };
+        let text = if gutter == 0 { 3 } else { gutter + 3 };
+        // a paragraph longer than this is one the eye loses its place in
+        Self { gutter, text, measure: width.saturating_sub(text + 2).clamp(10, 84) }
+    }
 }
 
 /// how much air the screen can afford
@@ -131,22 +169,14 @@ fn paint(buf: &mut Buffer, app: &App, area: Rect) {
     }
 }
 
-/// the client itself: four planes and a line
+/// the client itself: an index of places, a page of talk, the people, and a line
 fn main(buf: &mut Buffer, app: &App, area: Rect) {
     let rows = Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).split(area);
     let main = rows[0];
     let look = Look { roomy: area.height >= 28 };
 
-    // the rail is two letters a server until the keys are in it, or until there is so
-    // much room that the names cost nothing. it slides between the two
-    // a fitted name with an ellipsis beats two letters at every size janem promises to
-    // work at: "hack cl…" reads as a deliberate cut, "hc" reads as a broken row
-    let named = main.width >= 80;
-    // the rail is one width: a name fitted with an ellipsis is the thing being looked
-    // at, so it does not shrink to two letters and it does not slide between sizes
-    let rail = if named { 12u16 } else { 7 };
     // both lists keep the width they were dragged to, within reason
-    let channels = app.channel_width.get().clamp(12, 40).min(main.width / 2);
+    let index = app.channel_width.get().clamp(12, 40).min(main.width * 2 / 5);
     // on a narrow screen the people are not worth a column of the conversation until
     // someone asks for them, so there the list slides in when the keys go to it
     let members = if main.width >= 110 {
@@ -158,29 +188,33 @@ fn main(buf: &mut Buffer, app: &App, area: Rect) {
     };
     let members = app.motion.to("members", members as f32, 180.0).round() as u16;
     let columns = Layout::horizontal([
-        Constraint::Length(rail),
-        Constraint::Length(channels),
+        Constraint::Length(index),
         Constraint::Min(30),
         Constraint::Length(members),
     ])
     .split(main);
+    // the servers sit on top of the channels of the one that is open, in one column, so
+    // both have room for whole names and the conversation has the width a rail would take
+    let servers = side::servers_height(app, main.height, look);
+    let servers = app.motion.to("servers", servers as f32, 180.0).round() as u16;
+    let index = Layout::vertical([Constraint::Length(servers), Constraint::Min(3)]).split(columns[0]);
 
     // the mouse needs to know where these went, so the draw pass writes them down
     app.regions.set(crate::app::Regions {
-        rail: columns[0],
-        channels: columns[1],
-        messages: columns[2],
-        members: columns[3],
+        rail: index[0],
+        channels: index[1],
+        messages: columns[1],
+        members: columns[2],
         // filled in by the header when it draws a count, so a frame with none leaves it
         // empty rather than pointing at where the last one was
         header_threads: None,
     });
 
-    side::guilds(buf, app, columns[0], look);
-    side::channels(buf, app, columns[1], look);
-    conversation(buf, app, columns[2], look);
-    if columns[3].width > 0 {
-        side::members(buf, app, columns[3], look);
+    side::guilds(buf, app, index[0], look);
+    side::channels(buf, app, index[1], look);
+    conversation(buf, app, columns[1], look);
+    if columns[2].width > 0 {
+        side::members(buf, app, columns[2], look);
     }
     status::draw(buf, app, rows[1]);
     // a share goes over the panes but under a popup, and never over the status line
@@ -189,26 +223,28 @@ fn main(buf: &mut Buffer, app: &App, area: Rect) {
 
 fn conversation(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
     paint::fill(buf, area, app.theme.color(Token::Canvas));
+    let column = Column::of(area.width);
     // on a cramped screen the people in the call are squeezed out of the channel list,
     // so the call gets a line of its own above the box: which call, and how to leave it
-    let strip = u16::from(area.width < 40 && app.voice.is_some());
+    let strip = u16::from(area.width < 44 && app.voice.is_some());
     let rows = Layout::vertical([
         Constraint::Length(look.top()),
         Constraint::Min(3),
         Constraint::Length(1),
         Constraint::Length(strip),
-        Constraint::Length(write::height(app, area.width)),
+        Constraint::Length(write::height(app, column)),
     ])
     .split(area);
-    talk::messages(buf, app, rows[1]);
+    talk::messages(buf, app, rows[1], column);
+    paint::fill(buf, rows[0], app.theme.color(Token::Surface));
     talk::header(buf, app, look.title(rows[0]));
-    talk::typing(buf, app, rows[2]);
+    talk::typing(buf, app, rows[2], column);
     write::count(buf, app, rows[2]);
     if strip > 0 {
         talk::call_strip(buf, app, rows[3]);
     }
-    write::composer(buf, app, rows[4]);
-    write::suggestions(buf, app, rows[1]);
+    write::composer(buf, app, rows[4], column);
+    write::suggestions(buf, app, rows[1].union(rows[2]), column);
     talk::notice(buf, app, rows[1]);
 }
 
@@ -446,9 +482,10 @@ mod tests {
         assert!(wide.contains(" reply"), "{wide}");
         assert!(wide.contains(" react"), "{wide}");
 
-        // and a narrow one keeps the short hint rather than a clipped long one
+        // and a narrow one gives up the keys nobody has to be told, and still says what can
+        // be done to the message the cursor is on
         let narrow = crate::dump_frame(&app, 100, 30);
-        assert!(narrow.contains("j/k scroll  i type  ? keys"), "{narrow}");
+        assert!(narrow.contains("i type  R reply  r react  enter more"), "{narrow}");
     }
 
     #[test]
@@ -1185,8 +1222,8 @@ mod tests {
         assert!(frame.contains("owner 1"), "no heading for the highest role:\n{frame}");
         assert!(frame.contains("maintainer 1"), "{frame}");
         assert!(frame.contains("bot 1"), "{frame}");
-        assert!(frame.contains("ONLINE 2"), "no heading for the people with no role:\n{frame}");
-        assert!(frame.contains("OFFLINE 1"), "no heading for the people who are out:\n{frame}");
+        assert!(frame.contains("online 2"), "no heading for the people with no role:\n{frame}");
+        assert!(frame.contains("offline 1"), "no heading for the people who are out:\n{frame}");
 
         let lines: Vec<&str> = frame.lines().collect();
         let owner = lines
@@ -1204,7 +1241,7 @@ mod tests {
         );
         let offline = lines
             .iter()
-            .position(|line| line.contains("OFFLINE 1"))
+            .position(|line| line.contains("offline 1"))
             .expect("the offline heading");
         assert!(lines[offline + 1].contains("gone"), "{frame}");
     }
@@ -1968,6 +2005,6 @@ mod tests {
         app.message_index = 0;
         let frame = crate::dump_frame(&app, 80, 24);
         assert!(frame.contains("more below - end"), "{frame}");
-        assert!(frame.contains("i to type in #general"), "{frame}");
+        assert!(frame.contains("i to type"), "{frame}");
     }
 }

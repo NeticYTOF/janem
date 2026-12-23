@@ -1,26 +1,18 @@
 //! The conversation: the header, what was said, who is typing, and what janem has to say.
 //!
-//! Everything a person says has their colour running down the side of it, unbroken for
-//! as long as they keep talking, so who is speaking is something seen rather than read.
+//! It is set like a script. Who is speaking hangs in the gutter as a plate of their colour,
+//! what they say runs down one straight column beside it, and the clock keeps the right.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Color, Style};
 use ratatui::text::Span;
 
-use super::{cell_width, fit, person, wrap, wrap_kept};
+use super::{Column, cell_width, fit, person, plate, wrap, wrap_kept};
 use crate::app::{App, Connection, MessageRow, Pane};
 use crate::keymap::Binding;
 use crate::paint;
 use crate::theme::{Theme, Token};
-
-/// the longest line worth reading. a paragraph that runs the width of a big screen is
-/// one the eye loses its place in
-const MEASURE: usize = 92;
-/// the cursor, the speaker's colour, and a space
-const GUTTER: u16 = 3;
-/// what a clock needs at the end of a line, with the space before it
-const CLOCK: usize = 9;
 
 /// what the last frame looked like, which is what tells an arrival from a page load and
 /// a scroll from a list that grew
@@ -78,11 +70,11 @@ pub(super) fn header(buf: &mut Buffer, app: &App, area: Rect) {
             (n, w) => format!("{glyph} {n} threads, {w} unread"),
         }
     };
-    let from = area.x + 1;
+    let from = area.x + 2;
     let right = cell_width(&threads);
     let used = paint::width_of(&spans);
     if let Some(topic) = app.snapshot.channel_topic.as_ref().filter(|_| grid.is_none()) {
-        let taken = used + 5 + if right > 0 { right + 2 } else { 0 };
+        let taken = used + 6 + if right > 0 { right + 2 } else { 0 };
         let room = (area.width as usize).saturating_sub(taken);
         if room > 8 {
             // a topic can be a paragraph; the header has room for its first line
@@ -116,6 +108,8 @@ enum Piece {
 /// a line of a message
 #[derive(Default)]
 struct Said {
+    /// what hangs in the gutter beside the line, against the words
+    gutter: Vec<Span<'static>>,
     spans: Vec<Span<'static>>,
     /// what sits at the end of the line, against the right of the measure
     right: Vec<Span<'static>>,
@@ -130,7 +124,7 @@ impl Said {
 }
 
 /// what was said
-pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect) {
+pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) {
     let theme = &app.theme;
     let plane = theme.color(Token::Canvas);
     if app.snapshot.messages.is_empty() {
@@ -139,7 +133,7 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect) {
         if app.forum.is_some() {
             super::forum::grid(buf, app, area);
         } else {
-            nothing_said(buf, app, area);
+            nothing_said(buf, app, area, column);
         }
         return;
     }
@@ -153,7 +147,7 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect) {
             paint::tint(buf, Rect { height: 1, ..inner }, paint::mix(plane, color, 0.16));
             paint::write(
                 buf,
-                inner.x + GUTTER,
+                inner.x + column.text,
                 inner.y,
                 inner.right(),
                 &[Span::styled(said, Style::default().fg(color))],
@@ -162,7 +156,7 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect) {
         }
     }
 
-    let measure = (inner.width.saturating_sub(GUTTER + 2) as usize).clamp(10, MEASURE);
+    let measure = column.measure as usize;
     let mut pieces: Vec<Piece> = Vec::new();
     // where each message starts and ends in line space
     let mut spans: Vec<(usize, usize)> = Vec::with_capacity(app.snapshot.messages.len());
@@ -201,8 +195,7 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect) {
         let color = person(app, &message.author, Some(u64::from(message.author_hue)));
         colors.push(color);
         let start = pieces.len();
-        let picked = !app.editing && about == Some(&message.id);
-        for line in lines_of(app, message, color, measure, picked, together) {
+        for line in lines_of(app, message, color, column, together) {
             pieces.push(Piece::Said(index, line));
         }
         spans.push((start, pieces.len().saturating_sub(1)));
@@ -261,7 +254,7 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect) {
         let line = Rect { y, height: 1, ..inner };
         match piece {
             Piece::Air => {}
-            Piece::Rule(words, token) => rule(buf, theme, line, measure, words, *token),
+            Piece::Rule(words, token) => rule(buf, theme, line, column, words, *token),
             Piece::Said(index, said) => {
                 let message = &app.snapshot.messages[*index];
                 let here = about == Some(&message.id);
@@ -280,7 +273,13 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect) {
                 if tone != plane {
                     paint::tint(buf, line, tone);
                 }
-                let from = inner.x + GUTTER;
+                let from = inner.x + column.text;
+                // a message whose start has gone off the top still says who is speaking
+                let cut = row == 0 && skip > spans[*index].0 && column.gutter > 0;
+                let sticky = [plate(app, &message.author, colors[*index], column.gutter as usize)];
+                let gutter = if cut { &sticky[..] } else { &said.gutter[..] };
+                let hung = paint::width_of(gutter) as u16;
+                paint::write(buf, from.saturating_sub(hung + 1), y, from, gutter);
                 let end = (from + measure as u16).min(inner.right());
                 if let Some(fill) = said.fill {
                     paint::tint(buf, Rect { x: from, width: end - from, ..line }, fill);
@@ -290,9 +289,16 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect) {
                 paint::write(buf, end.saturating_sub(right), y, end, &said.right);
 
                 let edited = editing == Some(message.id.as_str());
-                buf[(inner.x + 1, y)]
-                    .set_symbol("\u{258e}")
-                    .set_fg(if edited { theme.color(Token::Accent) } else { colors[*index] });
+                if message.mentions_me {
+                    buf[(inner.x, y)]
+                        .set_symbol("\u{258e}")
+                        .set_fg(theme.color(Token::AccentDim));
+                }
+                if edited {
+                    buf[(inner.x + 1, y)]
+                        .set_symbol("\u{258e}")
+                        .set_fg(theme.color(Token::Accent));
+                }
                 if here {
                     buf[(inner.x, y)]
                         .set_symbol(theme.icons.selection.trim_end())
@@ -300,7 +306,7 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect) {
                 }
                 // a message on its way out is a shade of itself until discord has it
                 if message.pending {
-                    let words = Rect { x: from, width: end - from, ..line };
+                    let words = Rect { x: inner.x + 2, width: end - inner.x - 2, ..line };
                     paint::veil(buf, words, tone, 0.35);
                 }
                 // and one that has just come in arrives out of the page
@@ -313,32 +319,25 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect) {
         }
     }
 
-    // lines leave by the top of the window through a little mist, which is also what
-    // says there is more above
-    if skip > 0 && height > 6 && !matches!(spans.get(app.message_index), Some((start, _)) if *start <= skip && focused)
-    {
-        paint::veil(buf, Rect { height: 1, y: inner.y, ..inner }, plane, 0.4);
-    }
-
     if counted {
         let key = app.keymap.keys_label(Binding::Newest);
         let mut said = format!("{below} more below - {key} goes to the newest");
-        if cell_width(&said) + 4 > inner.width as usize {
+        if cell_width(&said) + 1 > (inner.width - column.text) as usize {
             // the count and the key are what the line is for
             said = format!("{below} more below - {key}");
         }
         let y = inner.bottom() - 1;
         let line = Rect { y, height: 1, ..inner };
-        paint::fill(buf, line, theme.color(Token::Surface));
+        paint::fill(buf, line, theme.color(Token::SurfaceAlt));
         paint::write(
             buf,
-            inner.x + 1,
+            inner.x + column.text - 2,
             y,
             inner.right(),
             &[
                 Span::styled("\u{2193} ", theme.style(Token::Accent)),
                 Span::styled(
-                    fit(&said, (inner.width as usize).saturating_sub(4)),
+                    fit(&said, (inner.width - column.text) as usize),
                     theme.style(Token::Muted),
                 ),
             ],
@@ -394,25 +393,23 @@ fn settle(app: &App, spans: &[(usize, usize)], target: usize, bottom: usize, hei
     at.round() as usize
 }
 
-/// a line across the conversation with words in the middle of it
-fn rule(buf: &mut Buffer, theme: &Theme, line: Rect, measure: usize, words: &str, token: Token) {
-    let from = line.x + 1;
-    let wide = (measure + 2).min(line.width.saturating_sub(2) as usize);
-    let words = format!(" {} ", fit(words, wide.saturating_sub(6)));
-    let left = if token == Token::Accent { 2 } else { (wide - cell_width(&words)) / 2 };
-    let right = wide.saturating_sub(left + cell_width(&words));
-    let dash = |count: usize| {
-        let color = if token == Token::Accent { Token::AccentDim } else { Token::Border };
-        Span::styled("\u{2500}".repeat(count), theme.style(color))
+/// a line across the conversation: the words in the gutter where the plates hang when they
+/// are short enough, and the rule running off the end of them
+fn rule(buf: &mut Buffer, theme: &Theme, line: Rect, column: Column, words: &str, token: Token) {
+    let yours = token == Token::Accent;
+    let end = (line.x + column.text + column.measure).min(line.right());
+    let words = fit(words, (end - line.x) as usize - 4);
+    let wide = cell_width(&words) as u16;
+    let from = if wide <= column.gutter {
+        line.x + column.text - 1 - wide
+    } else {
+        line.x + 2
     };
-    let style = if token == Token::Accent { theme.bold(token) } else { theme.style(token) };
-    paint::write(
-        buf,
-        from,
-        line.y,
-        line.right(),
-        &[dash(left), Span::styled(words, style), dash(right)],
-    );
+    let style = if yours { theme.bold(token) } else { theme.style(token) };
+    let at = paint::write(buf, from, line.y, end, &[Span::styled(words, style)]) + 1;
+    let dash = theme.style(if yours { Token::AccentDim } else { Token::Border });
+    let left = end.saturating_sub(at) as usize;
+    paint::write(buf, at, line.y, end, &[Span::styled("\u{2500}".repeat(left), dash)]);
 }
 
 /// how much is new and who said the newest of it, because "something new" and "three
@@ -432,7 +429,7 @@ fn new_since(app: &App, index: usize) -> String {
 }
 
 /// a channel with nothing in it
-fn nothing_said(buf: &mut Buffer, app: &App, area: Rect) {
+fn nothing_said(buf: &mut Buffer, app: &App, area: Rect, column: Column) {
     let theme = &app.theme;
     let middle = area.y + area.height / 2;
     let centre = |buf: &mut Buffer, y: u16, spans: &[Span]| {
@@ -441,15 +438,22 @@ fn nothing_said(buf: &mut Buffer, app: &App, area: Rect) {
         paint::write(buf, x, y, area.right(), spans);
     };
     if !matches!(app.snapshot.connection, Connection::Ready) {
-        // before the first page arrives there is nothing to be empty yet
-        for (row, wide) in [0.62f32, 0.38, 0.0, 0.5, 0.7, 0.24].iter().enumerate() {
+        // before the first page arrives there is nothing to be empty yet, so the shape of a
+        // conversation is there without the words in it
+        for (row, (name, wide)) in
+            [(0.6f32, 0.62f32), (0.0, 0.38), (0.0, 0.0), (0.8, 0.5), (0.0, 0.7), (0.0, 0.24)].iter().enumerate()
+        {
             let y = middle.saturating_sub(3) + row as u16;
-            let wide = (area.width.saturating_sub(GUTTER + 2) as f32 * wide) as u16;
+            if y >= area.bottom() {
+                break;
+            }
             let light = 0.35 + 0.45 * app.motion.breath(1600.0, row as f32 * 0.07);
             let tone = paint::mix(theme.color(Token::Canvas), theme.color(Token::SurfaceAlt), light);
-            if y < area.bottom() {
-                paint::tint(buf, Rect { x: area.x + GUTTER, y, width: wide, height: 1 }, tone);
-            }
+            let from = area.x + column.text;
+            let words = (column.measure as f32 * wide) as u16;
+            paint::tint(buf, Rect { x: from, y, width: words, height: 1 }, tone);
+            let hung = (column.gutter as f32 * name) as u16;
+            paint::tint(buf, Rect { x: from - 1 - hung, y, width: hung, height: 1 }, tone);
         }
         return;
     }
@@ -529,20 +533,22 @@ fn lines_of(
     app: &App,
     message: &MessageRow,
     color: Color,
-    measure: usize,
-    picked: bool,
+    column: Column,
     // true when the message above is the same person's, close in time: the name is
     // already on screen, so only the words and the clock are drawn
     grouped: bool,
 ) -> Vec<Said> {
     let theme = &app.theme;
+    let measure = column.measure as usize;
+    let hung = column.gutter > 0;
     let mut out: Vec<Said> = Vec::new();
 
     // what a reply answers, above the reply, in the words it answered when they are here
     if let Some((id, author)) = &message.reply_to {
         let answered = app.snapshot.messages.iter().find(|row| &row.id == id);
         let hue = answered.map(|row| u64::from(row.author_hue));
-        let mut spans = vec![Span::styled("\u{256d}\u{2574}", theme.style(Token::Faint))];
+        let elbow = vec![Span::styled("\u{256d}\u{2500}", theme.style(Token::Faint))];
+        let (gutter, mut spans) = if hung { (elbow, Vec::new()) } else { (Vec::new(), elbow) };
         match answered {
             Some(row) => {
                 spans.push(Span::styled(
@@ -559,8 +565,9 @@ fn lines_of(
                 theme.style(Token::Faint),
             )),
         }
-        out.push(Said::of(spans));
+        out.push(Said { gutter, ..Said::of(spans) });
     }
+    let head = out.len();
 
     let mut clock: Vec<Span<'static>> = Vec::new();
     if app.edit_target.as_deref() == Some(message.id.as_str()) {
@@ -577,51 +584,51 @@ fn lines_of(
     }
     clock.push(Span::styled(message.time.clone(), theme.style(Token::Faint)));
 
-    if !grouped {
-        let mut right = clock.clone();
-        // the message under the cursor says what can be done to it, where the eye is
-        if picked {
-            let key = |binding| app.keymap.keys_label(binding);
-            let hint = format!(
-                "{} react  {} reply  {} more  ",
-                key(Binding::React),
-                key(Binding::MessageReply),
-                key(Binding::Open),
-            );
-            let used = cell_width(&message.author) + paint::width_of(&right) + cell_width(&hint);
-            if used + 3 < measure {
-                let mut keys = paint::keys(theme, &hint);
-                keys.push(Span::raw("   "));
-                keys.append(&mut right);
-                right = keys;
-            }
-        }
-        let room = measure.saturating_sub(paint::width_of(&right) + 1);
+    // too narrow for a gutter, so the plate gets a line of its own with the clock at the
+    // end of it
+    if !grouped && !hung {
+        let room = measure.saturating_sub(paint::width_of(&clock) + 1);
         out.push(Said {
-            spans: vec![Span::styled(
-                fit(&message.author, room),
-                Style::default().fg(color).add_modifier(Modifier::BOLD),
-            )],
-            right,
-            fill: None,
+            spans: vec![plate(app, &message.author, color, room)],
+            right: clock.clone(),
+            ..Said::default()
         });
     }
 
-    // a grouped message has no line for its clock, so its first line is wrapped short
-    // enough to leave the clock its place at the end
-    let first = if grouped { measure.saturating_sub(paint::width_of(&clock).max(CLOCK - 1) + 1) } else { measure };
+    // the first line shares its row with the clock, so it is wrapped short enough to leave
+    // the clock its place at the end
+    let shares = grouped || hung;
+    let beside = measure.saturating_sub(paint::width_of(&clock) + 2);
     let bare = message.body.trim().is_empty()
         && !(message.extras.is_empty() && message.attachments.is_empty() && message.medias.is_empty());
-    if !bare || grouped {
+    if bare && shares {
+        // a message that is only a file has no words to stand beside the plate, so the row
+        // says what came
+        let count = message.attachments.len().max(message.medias.len());
+        let said = match count {
+            0 => "",
+            1 => "sent a file",
+            _ => "sent some files",
+        };
+        out.push(Said {
+            right: clock.clone(),
+            ..Said::of(vec![Span::styled(said, theme.style(Token::Faint))])
+        });
+    } else if !bare {
+        let first = if shares { beside } else { measure };
         for (at, line) in
             crate::markdown::lines_after(&message.body, theme, first, measure).into_iter().enumerate()
         {
             out.push(Said {
                 spans: line.spans,
-                right: if at == 0 && grouped { clock.clone() } else { Vec::new() },
+                right: if at == 0 && shares { clock.clone() } else { Vec::new() },
                 fill: line.style.bg,
+                ..Said::default()
             });
         }
+    }
+    if !grouped && hung && let Some(line) = out.get_mut(head) {
+        line.gutter = vec![plate(app, &message.author, color, column.gutter as usize)];
     }
     extras(theme, message, color, measure, &mut out);
     files(theme, message, measure, &mut out);
@@ -666,8 +673,8 @@ fn extras(theme: &Theme, message: &MessageRow, color: Color, measure: usize, out
                         Span::styled("\u{258e} ", theme.style(Token::Info)),
                         Span::styled(line, style),
                     ],
-                    right: Vec::new(),
                     fill: Some(card),
+                    ..Said::default()
                 });
             }
             continue;
@@ -867,18 +874,19 @@ fn reactions(theme: &Theme, message: &MessageRow, measure: usize, out: &mut Vec<
 }
 
 /// who is typing, with three dots that take turns
-pub(super) fn typing(buf: &mut Buffer, app: &App, area: Rect) {
+pub(super) fn typing(buf: &mut Buffer, app: &App, area: Rect, column: Column) {
     let theme = &app.theme;
     if app.snapshot.typing.is_empty() {
         return;
     }
-    let mut spans = Vec::new();
+    // the dots are where the next plate will hang
+    let mut dots = Vec::new();
     for dot in 0..3 {
         let light = app.motion.breath(1100.0, dot as f32 * 0.16);
         let color = paint::mix(theme.color(Token::Border), theme.color(Token::Text), light);
-        spans.push(Span::styled("\u{2022}", Style::default().fg(color)));
+        dots.push(Span::styled("\u{2022}", Style::default().fg(color)));
     }
-    spans.push(Span::raw(" "));
+    let mut spans = Vec::new();
     let people: Vec<&str> = app
         .snapshot
         .typing
@@ -900,7 +908,13 @@ pub(super) fn typing(buf: &mut Buffer, app: &App, area: Rect) {
         }
         spans.push(words(if people.len() == 1 { " is typing" } else { " are typing" }));
     }
-    paint::write(buf, area.x + GUTTER, area.y, area.right(), &spans);
+    let mut from = area.x + column.text;
+    if column.gutter > 0 {
+        paint::write(buf, from - 4, area.y, from, &dots);
+    } else {
+        from = paint::write(buf, from, area.y, area.right(), &dots) + 1;
+    }
+    paint::write(buf, from, area.y, area.right(), &spans);
 }
 
 /// something janem has to say, on a card that slides in under the header and leaves by
@@ -928,7 +942,7 @@ pub(super) fn notice(buf: &mut Buffer, app: &App, area: Rect) {
         width: wide.saturating_sub(late),
         height: tall,
     };
-    paint::slab(buf, card, theme.color(Token::Border));
+    paint::slab(buf, card, theme.color(Token::Overlay));
     for (row, line) in lines.iter().enumerate() {
         let y = card.y + 1 + row as u16;
         paint::write(

@@ -1,0 +1,171 @@
+//! Things asked of discord whose answer is a list to read: who reacted, who somebody is, what
+//! mentioned you, a forum's old threads, and what a search finds.
+
+use serde_json::Value;
+
+use crate::ids::{ChannelId, GuildId, MessageId, UserId};
+
+/// one question
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ask {
+    /// who put each reaction on a message
+    Reactors(ChannelId, MessageId),
+    /// somebody's profile, and the note you keep on them
+    Person(UserId, Option<GuildId>),
+    /// the messages that mentioned you lately
+    Mentions,
+    /// the closed threads of a channel
+    Archived(ChannelId),
+    /// discord's own search of a server, or of one dm
+    Search { guild: Option<GuildId>, channel: ChannelId, words: String },
+}
+
+/// one line of an answer, and where enter on it goes
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Row {
+    pub text: String,
+    pub guild: Option<GuildId>,
+    pub channel: Option<ChannelId>,
+    pub message: Option<MessageId>,
+    /// the channel is a thread, which is opened rather than looked up in the list
+    pub thread: bool,
+}
+
+impl Row {
+    pub(crate) fn said(text: impl Into<String>) -> Self {
+        Self { text: text.into(), ..Self::default() }
+    }
+}
+
+fn number(value: &Value, key: &str) -> Option<u64> {
+    value.get(key)?.as_str()?.parse().ok()
+}
+
+fn words<'a>(value: &'a Value, pointer: &str) -> Option<&'a str> {
+    value.pointer(pointer)?.as_str().filter(|said| !said.trim().is_empty())
+}
+
+fn name(user: &Value) -> &str {
+    words(user, "/global_name").or_else(|| words(user, "/username")).unwrap_or("someone")
+}
+
+/// a message as one line that goes to it
+pub(crate) fn message_row(message: &Value) -> Row {
+    let said: String = words(message, "/content")
+        .unwrap_or("(a picture, a file or a card)")
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .take(90)
+        .collect();
+    Row {
+        text: format!("{}: {said}", message.get("author").map_or("someone", name)),
+        guild: number(message, "guild_id").map(GuildId),
+        channel: number(message, "channel_id").map(ChannelId),
+        message: number(message, "id").map(MessageId),
+        thread: false,
+    }
+}
+
+/// the people who put one emoji on a message
+pub(crate) fn reactor_rows(emoji: &str, users: &Value) -> Vec<Row> {
+    let shown = emoji.split(':').next().unwrap_or(emoji);
+    users.as_array().into_iter().flatten().map(|user| Row::said(format!("{shown}  {}", name(user)))).collect()
+}
+
+/// a profile as lines
+pub(crate) fn person_rows(profile: &Value, note: Option<&str>) -> Vec<Row> {
+    let mut rows = Vec::new();
+    if let Some(user) = profile.get("user") {
+        rows.push(Row::said(format!("{} (@{})", name(user), words(user, "/username").unwrap_or("?"))));
+    }
+    for (label, pointer) in [
+        ("nickname here", "/guild_member/nick"),
+        ("pronouns", "/user_profile/pronouns"),
+    ] {
+        if let Some(said) = words(profile, pointer) {
+            rows.push(Row::said(format!("{label}: {said}")));
+        }
+    }
+    if let Some(bio) = words(profile, "/user_profile/bio").or_else(|| words(profile, "/user/bio")) {
+        rows.extend(bio.lines().filter(|line| !line.trim().is_empty()).map(Row::said));
+    }
+    let count = |key: &str| profile.get(key).and_then(Value::as_array).map_or(0, Vec::len);
+    rows.push(Row::said(format!("{} servers you share", count("mutual_guilds"))));
+    rows.push(Row::said(match note.filter(|note| !note.is_empty()) {
+        Some(note) => format!("your note: {note}"),
+        None => "no note. /note writes one while they are picked in the people list".to_owned(),
+    }));
+    rows
+}
+
+/// the closed threads of a channel
+pub(crate) fn thread_rows(body: &Value) -> Vec<Row> {
+    body.get("threads")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|thread| Row {
+            text: words(thread, "/name").unwrap_or("a thread").to_owned(),
+            guild: number(thread, "guild_id").map(GuildId),
+            channel: number(thread, "id").map(ChannelId),
+            message: None,
+            thread: true,
+        })
+        .collect()
+}
+
+/// what a search found. each hit comes wrapped in a list of its own
+pub(crate) fn search_rows(body: &Value) -> Vec<Row> {
+    let Some(found) = body.get("messages").and_then(Value::as_array) else {
+        return vec![Row::said("discord is still reading this server, ask again in a moment")];
+    };
+    found.iter().filter_map(|around| around.get(0)).map(message_row).collect()
+}
+
+/// `from:name` and `has:image` narrow a search, and everything else is looked for
+pub(crate) fn search_query(typed: &str, person: impl Fn(&str) -> Option<UserId>) -> String {
+    let mut content = Vec::new();
+    let mut narrow = String::new();
+    for word in typed.split_whitespace() {
+        if let Some(who) = word.strip_prefix("from:").and_then(&person) {
+            narrow.push_str(&format!("&author_id={who}"));
+        } else if let Some(who) = word.strip_prefix("mentions:").and_then(&person) {
+            narrow.push_str(&format!("&mentions={who}"));
+        } else if let Some(what) = word
+            .strip_prefix("has:")
+            .filter(|what| ["link", "embed", "file", "video", "image", "sound", "sticker"].contains(what))
+        {
+            narrow.push_str(&format!("&has={what}"));
+        } else if word == "pinned:true" {
+            narrow.push_str("&pinned=true");
+        } else {
+            content.push(word);
+        }
+    }
+    let content = crate::rest::encode_query(&content.join(" "));
+    if content.is_empty() { narrow.trim_start_matches('&').to_owned() } else { format!("content={content}{narrow}") }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_search_narrows_by_who_and_what_and_looks_for_the_rest() {
+        let person = |name: &str| (name == "wren").then_some(UserId(7));
+        assert_eq!(search_query("from:wren has:image the backup", person), "content=the+backup&author_id=7&has=image");
+        assert_eq!(search_query("has:link", person), "has=link");
+        // somebody unknown is just a word
+        assert!(search_query("from:nobody", person).starts_with("content="));
+    }
+
+    #[test]
+    fn a_hit_is_a_line_that_knows_where_it_was_said() {
+        let body = json!({ "messages": [[{ "id": "3", "channel_id": "2", "content": "a\nb", "author": { "username": "wren" } }]] });
+        let rows = search_rows(&body);
+        assert_eq!((rows[0].text.as_str(), rows[0].channel, rows[0].message), ("wren: a b", Some(ChannelId(2)), Some(MessageId(3))));
+        assert!(search_rows(&json!({ "code": 110000 }))[0].text.contains("still reading"));
+        assert_eq!(reactor_rows("cat:5", &json!([{ "username": "wren" }]))[0].text, "cat  wren");
+    }
+}

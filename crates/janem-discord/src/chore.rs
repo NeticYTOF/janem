@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::ids::{ChannelId, GuildId};
+use crate::ids::{ChannelId, GuildId, UserId};
 
 /// one thing to do
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +26,14 @@ pub enum Chore {
     PinPost(ChannelId, bool),
     /// delete a thread and what was said in it
     DeleteThread(ChannelId),
+    /// what a followed thread tells you about: 2 everything, 4 mentions, 8 nothing
+    ThreadNews(ChannelId, u8),
+    /// hush somebody in a call for everybody, or let them be heard
+    ServerMute(GuildId, UserId, bool),
+    /// stop somebody in a call hearing it, or let them again
+    ServerDeafen(GuildId, UserId, bool),
+    /// put somebody in another call, or out of this one
+    Move(GuildId, UserId, Option<ChannelId>),
 }
 
 /// the request for a chore: the method, the path and what goes with it. `until` is when a
@@ -53,10 +61,20 @@ pub(crate) fn request(chore: Chore, until: Option<String>) -> Option<(&'static s
         }
         Chore::Archive(channel, on) => ("PATCH", format!("/channels/{channel}"), Some(json!({ "archived": on }))),
         Chore::Lock(channel, on) => ("PATCH", format!("/channels/{channel}"), Some(json!({ "locked": on }))),
+        Chore::ThreadNews(channel, flags) => {
+            ("PATCH", format!("/channels/{channel}/thread-members/@me/settings"), Some(json!({ "flags": flags })))
+        }
+        Chore::ServerMute(guild, user, on) => member(guild, user, json!({ "mute": on })),
+        Chore::ServerDeafen(guild, user, on) => member(guild, user, json!({ "deaf": on })),
+        Chore::Move(guild, user, to) => member(guild, user, json!({ "channel_id": to.map(|id| id.to_string()) })),
         Chore::PinPost(channel, on) => {
             ("PATCH", format!("/channels/{channel}"), Some(json!({ "flags": if on { 2 } else { 0 } })))
         }
     })
+}
+
+fn member(guild: GuildId, user: UserId, body: Value) -> (&'static str, String, Option<Value>) {
+    ("PATCH", format!("/guilds/{guild}/members/{user}"), Some(body))
 }
 
 #[cfg(test)]

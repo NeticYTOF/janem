@@ -1215,6 +1215,35 @@ impl Rest {
         Ok(())
     }
 
+    /// read something that only a person asking for it wants
+    pub async fn read(&self, path: &str) -> Result<Value, Error> {
+        self.request(Method::Get, Route::Chore, path, None, None, None).await
+    }
+
+    /// change what this account is called in one server, and nothing puts it back to nothing
+    pub async fn nickname(&self, guild: GuildId, nick: &str) -> Result<(), Error> {
+        let path = format!("/guilds/{guild}/members/@me");
+        let body = serde_json::json!({ "nick": nick });
+        let _: Value = self.request(Method::Patch, Route::Chore, &path, None, Some(body), None).await?;
+        Ok(())
+    }
+
+    /// the note only you can see on somebody
+    pub async fn set_note(&self, user: crate::ids::UserId, note: &str) -> Result<(), Error> {
+        let path = format!("/users/@me/notes/{user}");
+        let body = serde_json::json!({ "note": note });
+        let _: Value = self.request(Method::Put, Route::Chore, &path, None, Some(body), None).await?;
+        Ok(())
+    }
+
+    /// a message read aloud to whoever has that switched on
+    pub async fn send_aloud(&self, channel: ChannelId, content: &str) -> Result<(), Error> {
+        let path = format!("/channels/{channel}/messages");
+        let body = serde_json::json!({ "content": content, "tts": true });
+        let _: Value = self.request(Method::Post, Route::Chore, &path, None, Some(body), None).await?;
+        Ok(())
+    }
+
     /// start a typing indicator
     pub async fn typing(&self, channel: ChannelId) -> Result<(), Error> {
         let path = format!("/channels/{channel}/typing");
@@ -1747,7 +1776,7 @@ mod tests {
 ///
 /// a space is a plus and everything that is not unreserved is escaped, because a
 /// search for `a&b` must not arrive as two parameters
-fn encode_query(text: &str) -> String {
+pub(crate) fn encode_query(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for byte in text.bytes() {
         match byte {

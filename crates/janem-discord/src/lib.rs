@@ -10,6 +10,7 @@
 
 pub mod auth;
 pub mod login_driver;
+mod ask;
 mod chore;
 pub mod client;
 pub mod config;
@@ -32,6 +33,7 @@ pub mod voice;
 pub use auth::TokenStore;
 pub use login_driver::LoginDriver;
 pub use client::{Client, ClientEvent, Command, ConnectionState, Handle};
+pub use ask::{Ask, Row};
 pub use chore::Chore;
 pub use config::Config;
 pub use error::{Error, ErrorClass};

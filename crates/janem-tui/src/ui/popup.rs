@@ -22,7 +22,7 @@ use crate::theme::{Theme, Token};
 fn about_a_message(kind: OverlayKind) -> bool {
     matches!(
         kind,
-        OverlayKind::Actions | OverlayKind::RowActions | OverlayKind::Reactions | OverlayKind::Confirm | OverlayKind::Links
+        OverlayKind::Actions | OverlayKind::RowActions | OverlayKind::Answers | OverlayKind::Reactions | OverlayKind::Confirm | OverlayKind::Links
     )
 }
 

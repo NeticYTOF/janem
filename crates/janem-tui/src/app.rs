@@ -809,6 +809,11 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
             description: Some(member.name.clone()),
         },
         OverlayItem {
+            label: "full profile".to_owned(),
+            key: Some("enter".to_owned()),
+            description: Some("bio, servers you share, your note".to_owned()),
+        },
+        OverlayItem {
             label: "copy user id".to_owned(),
             key: Some("enter".to_owned()),
             // the id itself is not shown: it is long, and it is going to the clipboard
@@ -979,6 +984,8 @@ pub enum OverlayKind {
     Actions,
     /// what you can do to a server, a channel or a thread
     RowActions,
+    /// what discord answered
+    Answers,
     /// emoji to react with
     Reactions,
     /// one member's card
@@ -1083,6 +1090,7 @@ impl OverlayKind {
             Self::Links => "links",
             Self::Actions => "message",
             Self::RowActions => "do what",
+            Self::Answers => "found",
             Self::Reactions => "react",
             Self::Profile => "member",
             Self::Settings => "settings",
@@ -1495,6 +1503,9 @@ fn action_items(app: &App) -> Vec<OverlayItem> {
         item("pin".to_owned(), Some(&key(Binding::Pins)), Some("needs perms")),
         item("copy message id".to_owned(), Some("I"), None),
     ];
+    if app.selected_message().is_some_and(|message| !message.reactions.is_empty()) {
+        items.push(item("who reacted".to_owned(), Some("w"), None));
+    }
     // a picture that is not on screen can be tried again from here, which is where a
     // person looks when a message is not what they expected
     if app.selected_message().is_some_and(|row| !row.medias.is_empty()) {
@@ -1818,6 +1829,8 @@ pub struct App {
     pub closed_folders: Vec<String>,
     /// the rows of the list of what can be done to a server, channel or thread
     pub chores: Vec<(String, crate::run::Action)>,
+    /// the lines of the last answer discord gave to a question
+    pub answers: Vec<janem_discord::Row>,
     /// the one that is waiting to be said yes to
     pub chore_asked: Option<crate::run::Action>,
     /// when a message last went out of each channel, so a slow mode can be respected
@@ -2037,6 +2050,7 @@ impl App {
             naming_folder: None,
             closed_folders: Vec::new(),
             chores: Vec::new(),
+            answers: Vec::new(),
             chore_asked: None,
             last_sent: std::collections::HashMap::new(),
             retry_at: std::collections::HashMap::new(),
@@ -3121,6 +3135,15 @@ impl App {
             }
             OverlayKind::People => Overlay::of(kind, people_items(self)),
             OverlayKind::Actions => Overlay::of(kind, action_items(self)),
+            OverlayKind::Answers => Overlay::of(
+                kind,
+                self.answers
+                    .iter()
+                    .enumerate()
+                    // the number is which row this is, and is not drawn
+                    .map(|(at, row)| OverlayItem { label: row.text.clone(), key: None, description: Some(at.to_string()) })
+                    .collect(),
+            ),
             OverlayKind::RowActions => Overlay::of(
                 kind,
                 self.chores
@@ -5097,7 +5120,7 @@ PALETTE
         // message under the cursor
         OverlayKind::Actions => Vec::new(),
         // built in open_overlay, from what the keys are on
-        OverlayKind::RowActions => Vec::new(),
+        OverlayKind::RowActions | OverlayKind::Answers => Vec::new(),
         // and who is sharing, because it reads the app's own call as well as the snapshot
         OverlayKind::Streams => Vec::new(),
         // and the call's own levels, for the same reason

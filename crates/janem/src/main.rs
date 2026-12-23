@@ -630,6 +630,35 @@ fn run_tui(
                     Err(err) => Some(format!("could not react: {}", err.message())),
                 }
             }
+            Action::Ask(_) | Action::Nickname { .. } | Action::Note { .. } | Action::Aloud { .. } => {
+                let (Some(sender), Some(runtime)) = (sender.as_ref(), runtime_handle.as_ref()) else {
+                    return Some("not connected yet".to_owned());
+                };
+                let number = |id: &str| id.parse::<u64>().ok();
+                let command = match action {
+                    Action::Ask(ask) => Some(Command::Ask { nonce: nonce(), ask }),
+                    Action::Nickname { guild, nick } => number(&guild).map(|id| Command::Nickname {
+                        nonce: nonce(),
+                        guild_id: janem_discord::GuildId(id),
+                        nick,
+                    }),
+                    Action::Note { user, note } => number(&user).map(|id| Command::Note {
+                        nonce: nonce(),
+                        user_id: janem_discord::UserId(id),
+                        note,
+                    }),
+                    Action::Aloud { channel, content } => number(&channel).map(|id| Command::Aloud {
+                        nonce: nonce(),
+                        channel_id: janem_discord::ChannelId(id),
+                        content,
+                    }),
+                    _ => None,
+                };
+                command.and_then(|command| {
+                    let sent = runtime.block_on(sender.send(command));
+                    sent.err().map(|err| format!("could not do that: {}", err.message()))
+                })
+            }
             Action::Chore(chore) => {
                 let (Some(sender), Some(runtime)) = (sender.as_ref(), runtime_handle.as_ref()) else {
                     return Some("not connected yet".to_owned());

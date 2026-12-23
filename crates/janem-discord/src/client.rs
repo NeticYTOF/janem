@@ -49,6 +49,14 @@ pub enum ConnectionState {
 /// everything the interface can ask the backend to do
 #[derive(Debug)]
 pub enum Command {
+    /// a question whose answer is a list
+    Ask { nonce: String, ask: crate::Ask },
+    /// what this account is called in one server
+    Nickname { nonce: String, guild_id: GuildId, nick: String },
+    /// the private note on somebody
+    Note { nonce: String, user_id: crate::ids::UserId, note: String },
+    /// a message read aloud
+    Aloud { nonce: String, channel_id: ChannelId, content: String },
     /// something done to a server, a channel or a thread
     Chore { nonce: String, chore: crate::Chore },
     /// post a message
@@ -420,6 +428,8 @@ pub enum Command {
 /// everything the backend tells the interface
 #[derive(Debug)]
 pub enum ClientEvent {
+    /// the answer to a question, ready to be listed
+    Answer { rows: Vec<crate::Row> },
     /// the connection state changed
     Connection(ConnectionState),
     /// who is talking right now, from the sound that is actually arriving rather than
@@ -1560,6 +1570,64 @@ fn apply_dispatch(cache: &CacheView, name: &str, body: &Value) -> Option<ClientE
     })
 }
 
+/// ask one question and lay the answer out as rows
+async fn answer(rest: &Rest, cache: &CacheView, ask: crate::Ask) -> Result<Vec<crate::Row>, Error> {
+    use crate::ask::{message_row, person_rows, reactor_rows, search_query, search_rows, thread_rows};
+    use crate::{Ask, Row};
+    let mut rows = match ask {
+        Ask::Reactors(channel, message) => {
+            let emoji: Vec<String> = cache.read(|cache| {
+                let reactions = cache.message(channel, message).and_then(|found| found.reactions.as_ref());
+                reactions.into_iter().flatten().map(|reaction| reaction.emoji.reaction_text()).collect()
+            });
+            let mut rows = Vec::new();
+            for emoji in emoji {
+                let wire = crate::rest::encode_query(&emoji);
+                let path = format!("/channels/{channel}/messages/{message}/reactions/{wire}?limit=100");
+                rows.extend(reactor_rows(&emoji, &rest.read(&path).await?));
+            }
+            rows
+        }
+        Ask::Person(user, guild) => {
+            let server = guild.map_or_else(String::new, |guild| format!("&guild_id={guild}"));
+            let profile = rest.read(&format!("/users/{user}/profile?with_mutual_guilds=true{server}")).await?;
+            // nobody has a note on most people, and discord says that as not found
+            let note = rest.read(&format!("/users/@me/notes/{user}")).await.ok();
+            person_rows(&profile, note.as_ref().and_then(|body| body.get("note")?.as_str()))
+        }
+        Ask::Mentions => {
+            let body = rest.read("/users/@me/mentions?limit=25&roles=true&everyone=true").await?;
+            let mut rows: Vec<Row> = body.as_array().into_iter().flatten().map(message_row).collect();
+            // a mention does not say which server it was in, and the cache does
+            cache.read(|cache| {
+                for row in &mut rows {
+                    row.guild = row.channel.and_then(|id| cache.channel(id)?.guild_id);
+                }
+            });
+            rows
+        }
+        Ask::Archived(channel) => {
+            thread_rows(&rest.read(&format!("/channels/{channel}/threads/archived/public?limit=50")).await?)
+        }
+        Ask::Search { guild, channel, words } => {
+            let query = search_query(&words, |name| cache.read(|cache| cache.user_named(name)));
+            let path = match guild {
+                Some(guild) => format!("/guilds/{guild}/messages/search?{query}"),
+                None => format!("/channels/{channel}/messages/search?{query}"),
+            };
+            let mut rows = search_rows(&rest.read(&path).await?);
+            for row in &mut rows {
+                row.guild = row.guild.or(guild);
+            }
+            rows
+        }
+    };
+    if rows.is_empty() {
+        rows.push(Row::said("nothing"));
+    }
+    Ok(rows)
+}
+
 async fn handle_command(
     rest: Arc<Rest>,
     cache: CacheView,
@@ -2009,6 +2077,30 @@ async fn handle_command(
             }
         }
         Command::Chore { nonce, chore } => match rest.chore(chore).await {
+            Ok(()) => {
+                let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
+        Command::Ask { nonce, ask } => match answer(&rest, &cache, ask).await {
+            Ok(rows) => {
+                let _ = events.send(ClientEvent::Answer { rows }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
+        Command::Nickname { nonce, guild_id, nick } => match rest.nickname(guild_id, &nick).await {
+            Ok(()) => {
+                let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
+        Command::Note { nonce, user_id, note } => match rest.set_note(user_id, &note).await {
+            Ok(()) => {
+                let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
+        Command::Aloud { nonce, channel_id, content } => match rest.send_aloud(channel_id, &content).await {
             Ok(()) => {
                 let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
             }

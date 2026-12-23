@@ -263,6 +263,11 @@ impl Cache {
         self.messages.get(&channel)?.iter().rev().find(|m| m.id == id)
     }
 
+    /// somebody by the name they sign in with
+    pub fn user_named(&self, name: &str) -> Option<UserId> {
+        self.users.values().find(|user| user.username.eq_ignore_ascii_case(name)).map(|user| user.id)
+    }
+
     /// the gateway session, empty before it is up
     pub fn session(&self) -> &str {
         &self.session

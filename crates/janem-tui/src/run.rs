@@ -426,6 +426,16 @@ impl Live {
                         );
                     }
                 }
+                janem_discord::ClientEvent::Answer { rows } => {
+                    // asked for by hand, but not worth taking the box away from somebody
+                    if app.editing {
+                        app.notice = Some("the answer arrived while you were typing, ask again".to_owned());
+                    } else {
+                        app.answers = rows;
+                        app.open_overlay(OverlayKind::Answers);
+                    }
+                    self.dirty = true;
+                }
                 janem_discord::ClientEvent::Gifs { gifs, .. } => {
                     app.snapshot.gifs = gifs
                         .iter()
@@ -754,6 +764,14 @@ pub enum Action {
     None,
     /// leave
     Quit,
+    /// a question whose answer is a list
+    Ask(janem_discord::Ask),
+    /// what this account is called in the server being read
+    Nickname { guild: String, nick: String },
+    /// the private note on somebody
+    Note { user: String, note: String },
+    /// a message read aloud
+    Aloud { channel: String, content: String },
     /// do something to a server, a channel or a thread
     Chore(janem_discord::Chore),
     /// tell the channel something is being written in it
@@ -1498,6 +1516,9 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 }
                 // a slash command is not a message: it goes to discord as an
                 // interaction, with the words after the name as its arguments
+                if let Some(action) = own_command(app, text.trim()) {
+                    return action;
+                }
                 let (text, plain) = match said_instead(text.trim()) {
                     Some(words) => (words, true),
                     None => (text, false),
@@ -1709,6 +1730,7 @@ fn pick_overlay(app: &mut App, kind: OverlayKind) -> Action {
     match kind {
         OverlayKind::Actions => pick_message_action(app, picked.as_ref()),
         OverlayKind::RowActions => pick_chore(app, picked.as_ref()),
+        OverlayKind::Answers => pick_answer(app, picked.as_ref()),
         OverlayKind::Switcher => pick_switcher(app, picked.as_ref()),
         OverlayKind::Threads => pick_thread(app, picked.as_ref()),
         OverlayKind::Palette => pick_palette(app, picked.as_ref()),
@@ -4082,6 +4104,14 @@ fn pick_profile(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
             None => Action::None,
         };
     }
+    if item.label == "full profile" {
+        let user = app.snapshot.members.get(app.member_index).and_then(|member| member.id.parse().ok());
+        let guild = app.selected_guild().and_then(|row| row.id.parse().ok()).map(janem_discord::GuildId);
+        app.close_overlay();
+        return user.map_or(Action::None, |user| {
+            Action::Ask(janem_discord::Ask::Person(janem_discord::UserId(user), guild))
+        });
+    }
     if item.label == "change your bio" {
         app.close_overlay();
         app.bio_prompt();
@@ -4297,6 +4327,17 @@ fn pick_message_action(app: &mut App, picked: Option<&crate::app::OverlayItem>) 
             Action::None
         }
         "open thread" => open_thread(app),
+        "who reacted" => {
+            let message = app.selected_message().and_then(|row| row.id.parse().ok());
+            let channel = app.reading_channel().and_then(|id| id.parse().ok());
+            match (channel, message) {
+                (Some(channel), Some(message)) => Action::Ask(janem_discord::Ask::Reactors(
+                    janem_discord::ChannelId(channel),
+                    janem_discord::MessageId(message),
+                )),
+                _ => Action::None,
+            }
+        }
         "pin" => {
             let Some(message) = app.selected_message().map(|row| row.id.clone()) else {
                 app.notice = Some("there is no message under the cursor".to_owned());
@@ -4670,6 +4711,9 @@ fn chores(app: &App) -> Vec<(String, Action)> {
         && let Some(thread) = app.thread_open.as_ref().and_then(|(id, _)| number(id)).map(ChannelId)
     {
         for (words, chore) in [
+            ("tell me everything here", Chore::ThreadNews(thread, 2)),
+            ("tell me mentions only", Chore::ThreadNews(thread, 4)),
+            ("tell me nothing", Chore::ThreadNews(thread, 8)),
             ("follow this thread", Chore::Follow(thread, true)),
             ("stop following", Chore::Follow(thread, false)),
             ("close the thread", Chore::Archive(thread, true)),
@@ -4685,6 +4729,7 @@ fn chores(app: &App) -> Vec<(String, Action)> {
         return out;
     }
     if app.focus == Pane::Guilds {
+        out.push(("recent mentions".to_owned(), Action::Ask(janem_discord::Ask::Mentions)));
         let Some(guild) = server else { return out };
         out.push(("mark the server read".to_owned(), Action::AckGuild { guild: guild.0.to_string() }));
         quieting(&mut out, Some(guild), None);
@@ -4693,8 +4738,29 @@ fn chores(app: &App) -> Vec<(String, Action)> {
     }
     let Some(row) = app.selected_channel() else { return out };
     let Some(channel) = number(&row.id).map(ChannelId) else { return out };
+    // the people in the call you are in, when the keys are on it
+    if let Some(guild) = server
+        && app.voice.as_deref() == Some(row.id.as_str())
+        && let Some(member) = app.voice_members.get(app.voice_index)
+        && let Some(user) = number(&member.user_id).map(janem_discord::UserId)
+    {
+        let name = &member.name;
+        out.push((format!("server mute {name}"), Action::Chore(Chore::ServerMute(guild, user, true))));
+        out.push((format!("server unmute {name}"), Action::Chore(Chore::ServerMute(guild, user, false))));
+        out.push((format!("server deafen {name}"), Action::Chore(Chore::ServerDeafen(guild, user, true))));
+        out.push((format!("server undeafen {name}"), Action::Chore(Chore::ServerDeafen(guild, user, false))));
+        out.push((format!("disconnect {name}"), Action::Chore(Chore::Move(guild, user, None))));
+        for other in app.snapshot.channels.iter().filter(|other| other.is_voice && other.id != row.id) {
+            if let Some(to) = number(&other.id).map(ChannelId) {
+                out.push((format!("move {name} to {}", other.name), Action::Chore(Chore::Move(guild, user, Some(to)))));
+            }
+        }
+    }
     if !row.is_category {
         out.push(("mark as read".to_owned(), Action::Chore(Chore::Read(channel))));
+        if server.is_some() {
+            out.push(("closed threads".to_owned(), Action::Ask(janem_discord::Ask::Archived(channel))));
+        }
     }
     quieting(&mut out, server, Some(channel));
     if server.is_none() {
@@ -4708,6 +4774,61 @@ fn ask_first(app: &mut App, what: &str, action: Action) {
     app.chores = vec![("no".to_owned(), Action::None), (format!("yes, {what}"), Action::None)];
     app.open_overlay(OverlayKind::RowActions);
     app.chore_asked = Some(action);
+}
+
+/// the slash words that are janem's own, and do something rather than say something
+fn own_command(app: &mut App, text: &str) -> Option<Action> {
+    let (name, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+    let rest = rest.trim().to_owned();
+    let server = app.selected_guild().filter(|row| row.id != "dm").map(|row| row.id.clone());
+    Some(match name {
+        "/nick" => match server {
+            Some(guild) => Action::Nickname { guild, nick: rest },
+            None => {
+                app.notice = Some("a nickname belongs to a server".to_owned());
+                Action::None
+            }
+        },
+        "/note" => match app.snapshot.members.get(app.member_index) {
+            Some(member) => {
+                app.notice = Some(format!("note on {}: saving", member.name));
+                Action::Note { user: member.id.clone(), note: rest }
+            }
+            None => {
+                app.notice = Some("pick somebody in the people list first".to_owned());
+                Action::None
+            }
+        },
+        "/tts" if !rest.is_empty() => Action::Aloud { channel: app.composer_channel()?, content: rest },
+        "/find" if !rest.is_empty() => {
+            let channel = janem_discord::ChannelId(app.reading_channel()?.parse().ok()?);
+            let guild = server.and_then(|id| id.parse().ok()).map(janem_discord::GuildId);
+            Action::Ask(janem_discord::Ask::Search { guild, channel, words: rest })
+        }
+        _ => return None,
+    })
+}
+
+/// enter on a line of an answer: go to where it was said, when it says where
+fn pick_answer(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
+    let Some(at) = picked.and_then(|item| item.description.as_deref()?.parse::<usize>().ok()) else {
+        return Action::None;
+    };
+    let Some(row) = app.answers.get(at).cloned() else { return Action::None };
+    let Some(channel) = row.channel.map(|id| id.to_string()) else { return Action::None };
+    app.close_overlay();
+    if row.thread {
+        app.thread_open = Some((channel.clone(), row.text));
+        app.focus = Pane::Messages;
+        return Action::SelectChannel(channel);
+    }
+    let message = row.message.map(|id| id.to_string()).unwrap_or_default();
+    let item = crate::app::OverlayItem {
+        label: String::new(),
+        key: row.guild.map(|id| id.to_string()),
+        description: Some(format!("{channel}:{message}")),
+    };
+    pick_inbox(app, Some(&item))
 }
 
 /// what is typed with a slash and never leaves as a command: discord's own clients turn these

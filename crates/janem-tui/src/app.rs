@@ -465,6 +465,8 @@ pub struct Snapshot {
     pub member_count: u32,
     /// who is sitting in voice, by channel id, for every channel but the one in the call
     pub voice_rooms: Vec<(String, Vec<VoiceElsewhere>)>,
+    /// the conversations with a call going on in them, by id
+    pub calls: Vec<String>,
     /// the channel's pins, as (message id, one line about it)
     pub pins: Vec<(String, String)>,
     /// gifs for the picker, as (title, the url to send, how big it is)
@@ -1970,6 +1972,10 @@ pub struct App {
     pub settings: Settings,
     /// messages already told to the desktop, so one message pops up once
     pub told: std::collections::HashSet<String>,
+    /// the calls ringing now, so that each is said once
+    pub rung: std::collections::HashSet<String>,
+    /// who is calling and was not told to the desktop yet
+    pub callers: Vec<String>,
     /// whether the terminal has focus, which decides whether a mention is news
     pub focused: bool,
     /// the time now, in whole seconds since the epoch, so the interface can say "today"
@@ -2272,6 +2278,8 @@ impl App {
             choosing_token: None,
             confirming: None,
             told: std::collections::HashSet::new(),
+            rung: std::collections::HashSet::new(),
+            callers: Vec::new(),
             focused: true,
             now: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -3167,6 +3175,7 @@ impl App {
     /// focus, and never for the inbox that was already there when janem started: a
     /// backlog is not news
     pub fn take_notes(&mut self) -> Vec<crate::notify::Note> {
+        let callers = std::mem::take(&mut self.callers);
         if !self.settings.notifications {
             return Vec::new();
         }
@@ -3206,6 +3215,8 @@ impl App {
         }
         // a burst is a reconnect replaying, not four people talking at once
         notes.truncate(3);
+        // a call is only news while it rings
+        notes.extend(callers.into_iter().map(|title| crate::notify::Note { title, body: "is calling".to_owned() }));
         notes
     }
 
@@ -5066,6 +5077,7 @@ pub fn mock_snapshot() -> Snapshot {
         ],
         // somebody sitting in the voice channel the mock is not in, so the list has a
         // room to draw that is not the call
+        calls: Vec::new(),
         voice_rooms: vec![(
             "c6".into(),
             vec![

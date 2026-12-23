@@ -1106,8 +1106,10 @@ fn run_tui(
                     .filter(|id| id != "dm")
                     .and_then(|id| id.parse::<u64>().ok())
                     .map(janem_discord::GuildId);
-                // leaving needs no server on screen: the call knows which one it is in
-                if guild.is_none() && channel.is_some() {
+                // leaving needs no server on screen: the call knows which one it is in. a call
+                // between people is in none
+                let between = channel.as_ref().is_some_and(|id| app.snapshot.calls.contains(id));
+                if guild.is_none() && channel.is_some() && !between {
                     return Some("voice needs a server channel".to_owned());
                 }
                 let channel_id = match &channel {

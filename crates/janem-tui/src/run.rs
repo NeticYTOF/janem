@@ -363,7 +363,27 @@ impl Live {
                         format!("voice: connected, {} in the call", app.voice_members.len());
                 }
             }
+            janem_discord::ClientEvent::Call { channel_id, ringing } => {
+                let id = channel_id.to_string();
+                if !ringing {
+                    app.rung.remove(&id);
+                } else if app.rung.insert(id) {
+                    let known = |cache: &janem_discord::Cache| cache.channel(channel_id).map(|channel| channel.display_name());
+                    let who = self.cache.read(known).unwrap_or_else(|| "somebody".to_owned());
+                    let key = app.keymap.keys_label(Binding::Voice);
+                    app.notice = Some(format!("{who} is calling, {key} on the conversation answers"));
+                    app.callers.push(who);
+                }
+                self.dirty = true;
+            }
             janem_discord::ClientEvent::Voice { state } => {
+                    // taken out of the call by somebody else. one that is only now being
+                    // joined is not the one that ended
+                    if state == janem_discord::VoiceState::Idle && app.voice_state != "joining voice" {
+                        app.voice = None;
+                        app.sharing = false;
+                        app.voice_members.clear();
+                    }
                     app.voice_state = match &state {
                         janem_discord::VoiceState::Idle => "voice: not in a call".to_owned(),
                         janem_discord::VoiceState::Requesting => "voice: asking to join".to_owned(),
@@ -2817,7 +2837,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
             // borrowed from the app
             let wanted = app
                 .selected_channel()
-                .filter(|channel| channel.is_voice)
+                .filter(|channel| channel.is_voice || app.snapshot.calls.contains(&channel.id))
                 .map(|channel| channel.id.clone());
             match wanted {
                 Some(id) => {
@@ -12940,6 +12960,49 @@ mod tests {
         handle_key(&mut app, key(KeyCode::Tab));
         assert_eq!(app.composer, "@wren ");
         assert_eq!(app.as_sent("@wren and @sam"), "<@8> and <@9>");
+    }
+
+    #[test]
+    fn a_call_from_somebody_is_said_once_and_can_be_answered() {
+        use janem_discord::ClientEvent;
+        use serde_json::json;
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (sender, events) = tokio::sync::mpsc::channel(8);
+        let mut live = Live::new(cache.clone(), events);
+        let mut app = main_app();
+        app.take_notes();
+        let tell = |name: &str, body: serde_json::Value| {
+            cache.writer().write().unwrap().apply(name, &body).expect(name);
+        };
+        tell("READY", json!({ "user": { "id": "1", "username": "me" }, "guilds": [] }));
+        tell("CHANNEL_CREATE", json!({ "id": "70", "type": 1, "recipients": [{ "id": "8", "username": "wren" }] }));
+        app.guild_index = 0;
+        app.channel_index = 0;
+        for _ in 0..3 {
+            live.pump(&mut app);
+        }
+        app.take_notes();
+        app.focus = Pane::Channels;
+        // nobody is calling, and one key does not ring somebody up
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('v'))), Action::None);
+
+        tell("CALL_CREATE", json!({ "channel_id": "70", "ringing": ["1"], "voice_states": [{ "user_id": "8" }] }));
+        let ring = || ClientEvent::Call { channel_id: janem_discord::ChannelId(70), ringing: true };
+        for _ in 0..2 {
+            sender.try_send(ring()).expect("room");
+        }
+        live.pump(&mut app);
+        assert!(app.notice.as_deref().is_some_and(|said| said.starts_with("wren is calling")), "{:?}", app.notice);
+        let notes = app.take_notes();
+        assert_eq!(notes.iter().filter(|note| note.title == "wren").count(), 1, "{notes:?}");
+        let answer = handle_key(&mut app, key(KeyCode::Char('v')));
+        assert_eq!(answer, Action::JoinVoice { channel: Some("70".to_owned()) });
+
+        // being taken out of it is not being in it
+        sender.try_send(ClientEvent::Voice { state: janem_discord::VoiceState::Requesting }).expect("room");
+        sender.try_send(ClientEvent::Voice { state: janem_discord::VoiceState::Idle }).expect("room");
+        live.pump(&mut app);
+        assert_eq!(app.voice, None);
     }
 
     #[test]

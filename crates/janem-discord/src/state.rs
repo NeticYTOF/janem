@@ -153,6 +153,8 @@ pub struct Cache {
     /// the last thing said about whether somebody is around, wherever it was said
     around: HashMap<UserId, &'static str>,
     voice: HashMap<(GuildId, UserId), VoiceWhere>,
+    /// the calls going on between people, and whether each is ringing this account
+    calls: HashMap<ChannelId, bool>,
     relationships: Vec<Relationship>,
     read_state: HashMap<ChannelId, ReadState>,
     typing: HashMap<ChannelId, Vec<TypingEntry>>,
@@ -702,6 +704,13 @@ impl Cache {
             "TYPING_START" => self.apply_typing(body)?,
             "PRESENCE_UPDATE" => self.apply_presence(body)?,
             "VOICE_STATE_UPDATE" => self.apply_voice_state(body)?,
+            "CALL_CREATE" | "CALL_UPDATE" => self.apply_call(body)?,
+            "CALL_DELETE" => {
+                if let Some(channel) = id_in(body, "channel_id").map(ChannelId) {
+                    self.calls.remove(&channel);
+                    self.voice.retain(|(guild, _), at| guild.0 != 0 || at.channel != channel);
+                }
+            }
             "GUILD_MEMBER_ADD" | "GUILD_MEMBER_UPDATE" => self.apply_member(body)?,
             "GUILD_MEMBER_REMOVE" => self.apply_member_remove(body)?,
             // the same members arrive this way whether the gateway chunked them or
@@ -765,6 +774,7 @@ impl Cache {
                 self.leave(guild);
             }
             self.voice.clear();
+            self.calls.clear();
             for raw in guilds {
                 self.drop_gone(raw);
                 self.take_followed(raw);
@@ -1793,6 +1803,39 @@ impl Cache {
         Ok(())
     }
 
+    /// a call between people: who is in it when it is first heard of, and who it rings
+    fn apply_call(&mut self, body: &Value) -> Result<(), Error> {
+        let channel = id_in(body, "channel_id")
+            .map(ChannelId)
+            .ok_or_else(|| Error::Protocol("a call in no conversation".to_owned()))?;
+        if let Some(ringing) = body.get("ringing").and_then(Value::as_array) {
+            let me = self.me.as_ref().map(|me| me.id.to_string());
+            let mine = ringing.iter().any(|id| id.as_str().is_some() && id.as_str() == me.as_deref());
+            self.calls.insert(channel, mine);
+        } else {
+            self.calls.entry(channel).or_insert(false);
+        }
+        for state in body.get("voice_states").and_then(Value::as_array).into_iter().flatten() {
+            let mut state = state.clone();
+            // being listed under the call is what says where they are
+            if state.get("channel_id").is_none_or(Value::is_null) {
+                state["channel_id"] = channel.to_string().into();
+            }
+            self.apply_voice_state(&state)?;
+        }
+        Ok(())
+    }
+
+    /// the conversations with a call going on in them
+    pub fn calls(&self) -> impl Iterator<Item = ChannelId> {
+        self.calls.keys().copied()
+    }
+
+    /// whether a call is ringing this account
+    pub fn rings(&self, channel: ChannelId) -> bool {
+        self.calls.get(&channel) == Some(&true)
+    }
+
     fn apply_voice_state(&mut self, body: &Value) -> Result<(), Error> {
         // a call between people is in no server, and is kept under none
         let guild = match body.get("guild_id").and_then(Value::as_str) {
@@ -2387,12 +2430,25 @@ mod tests {
             )
             .expect("a leave");
         // an empty room is not in the list at all: the list carries rooms with people
+        let rooms = cache.voice_rooms(GuildId(100));
+        assert_eq!(rooms.len(), 1, "{rooms:?}");
         // a call between people is not in a server, and is not an error either
         let call = json!({ "guild_id": null, "user_id": "2", "channel_id": "700" });
         cache.apply("VOICE_STATE_UPDATE", &call).expect("a call");
         assert_eq!(cache.in_call(ChannelId(700)).len(), 1);
-        let rooms = cache.voice_rooms(GuildId(100));
-        assert_eq!(rooms.len(), 1, "{rooms:?}");
+
+        // it rings until it is answered here or anywhere else, and is over when nobody is left
+        cache.apply("READY", &json!({ "user": { "id": "1", "username": "me" }, "guilds": [{ "id": "100" }] })).unwrap();
+        let call = json!({ "channel_id": "700", "ringing": ["1"], "voice_states": [{ "user_id": "2", "session_id": "s" }] });
+        cache.apply("CALL_CREATE", &call).unwrap();
+        assert!(cache.rings(ChannelId(700)));
+        assert_eq!(cache.in_call(ChannelId(700)).len(), 1);
+        cache.apply("CALL_UPDATE", &json!({ "channel_id": "700", "ringing": [] })).unwrap();
+        assert!(!cache.rings(ChannelId(700)));
+        assert_eq!(cache.calls().collect::<Vec<_>>(), [ChannelId(700)]);
+        cache.apply("CALL_DELETE", &json!({ "channel_id": "700" })).unwrap();
+        assert!(cache.calls().next().is_none() && cache.in_call(ChannelId(700)).is_empty());
+        let _ = cache.voice_rooms(GuildId(100));
         assert_eq!(rooms[0].0, ChannelId(501));
         assert_eq!(rooms[0].1.len(), 2);
         // another guild's states are not in this guild's rooms

@@ -354,6 +354,7 @@ pub fn snapshot(
                 .and_then(|guild| guild.member_count)
                 .unwrap_or(0),
             voice_rooms,
+            calls: cache.calls().map(|channel| channel.to_string()).collect(),
             typing,
             channel_name,
             channel_topic,

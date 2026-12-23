@@ -456,6 +456,13 @@ pub enum ClientEvent {
         /// who
         user_ids: Vec<String>,
     },
+    /// a call between people began, changed or ended
+    Call {
+        /// the conversation it is in
+        channel_id: ChannelId,
+        /// whether it is ringing this account
+        ringing: bool,
+    },
     /// a thread was made, changed or archived, so the server's list of active threads is
     /// out of date. the thread itself is already in the cache, which is why the marker on
     /// a channel can move without waiting for that list
@@ -1195,7 +1202,7 @@ async fn run_loop(
                         if matches!(
                             name.as_str(),
                             "VOICE_STATE_UPDATE" | "READY" | "READY_SUPPLEMENTAL" | "GUILD_CREATE"
-                                | "GUILD_MEMBER_UPDATE" | "GUILD_MEMBERS_CHUNK"
+                                | "GUILD_MEMBER_UPDATE" | "GUILD_MEMBERS_CHUNK" | "CALL_CREATE" | "CALL_UPDATE"
                         ) {
                             let there = match ChannelId::parse(&ticket.channel_id) {
                                 Ok(channel) => cache.read(|cache| cache.in_call(channel)),
@@ -1776,6 +1783,10 @@ fn apply_dispatch(cache: &CacheView, name: &str, body: &Value) -> Option<ClientE
                 last_message_id: state.and_then(|s| s.last_message_id),
                 mention_count: state.map(|s| s.mention_count).unwrap_or(0),
             })
+        }
+        "CALL_CREATE" | "CALL_UPDATE" | "CALL_DELETE" => {
+            let channel_id = ChannelId::parse(body.get("channel_id")?.as_str()?).ok()?;
+            Some(ClientEvent::Call { channel_id, ringing: cache.rings(channel_id) })
         }
         // these are only in the cache, and nothing else says that the screen is behind it
         "VOICE_STATE_UPDATE" | "GUILD_MEMBER_ADD" | "GUILD_MEMBER_UPDATE" | "GUILD_MEMBER_REMOVE"

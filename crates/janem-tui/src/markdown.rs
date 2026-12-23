@@ -34,7 +34,7 @@ pub struct Flags {
 impl Flags {
     fn style(self, theme: &Theme) -> Style {
         let mut style = if self.code {
-            theme.style(Token::Code).bg(theme.color(Token::Bg))
+            theme.style(Token::Code)
         } else if self.link {
             theme.style(Token::Info)
         } else {
@@ -317,9 +317,6 @@ pub fn lines(text: &str, theme: &Theme, width: usize) -> Vec<Line<'static>> {
 
 /// the same, with the first line held to a width of its own, for a message whose first
 /// line shares its row with something else
-///
-/// a line that is code carries its tone on the line rather than on the words, so
-/// whoever draws it can lay that tone under the whole width
 pub fn lines_after(text: &str, theme: &Theme, first: usize, rest: usize) -> Vec<Line<'static>> {
     let mut out: Vec<Line<'static>> = Vec::new();
 
@@ -334,7 +331,7 @@ pub fn lines_after(text: &str, theme: &Theme, first: usize, rest: usize) -> Vec<
                 // words are coloured by what the fence said the block is
                 let mut spans = vec![Span::styled("\u{258e}", theme.style(Token::Code))];
                 spans.extend(crate::syntax::line(&code, &language, theme, width));
-                out.push(Line::from(spans).style(Style::default().bg(theme.color(Token::Bg))));
+                out.push(Line::from(spans));
             }
             Block::Text(runs) => out.extend(wrap_runs(&runs, theme, "", "")),
             Block::Quote(runs) => out.extend(wrap_runs(&runs, theme, "▏", "▏")),

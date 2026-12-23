@@ -1,8 +1,9 @@
 //! Paint: colour arithmetic, slabs of colour, and lists.
 //!
-//! The interface is built out of planes rather than boxes. A pane is a tone, a field is
-//! a slab whose top and bottom edges are half a cell tall, and a drawer is a slab that
-//! stands on the status line. Everything that knows how to do that to a buffer is here.
+//! What lies behind the words is the terminal's own background, and only a panel is
+//! filled: the row the keys are on, a nameplate, the box that is typed in, a popup. A
+//! field is a slab whose top and bottom edges are half a cell tall. Everything that knows
+//! how to do that to a buffer is here.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -12,6 +13,13 @@ use ratatui::text::Span;
 use crate::app::App;
 use crate::theme::{Theme, Token};
 use crate::ui::cell_width;
+
+/// the two terminals every word that is not on a panel has to be read on
+pub const BLACK: Color = Color::Rgb(0, 0, 0);
+pub const GREY: Color = Color::Rgb(0x80, 0x80, 0x80);
+
+/// what words fade out towards when there is no telling what is behind them
+const AWAY: Color = Color::Rgb(0x4a, 0x50, 0x60);
 
 fn rgb(color: Color) -> Option<(u8, u8, u8)> {
     match color {
@@ -56,9 +64,14 @@ pub fn contrast(a: Color, b: Color) -> f32 {
 /// a role colour is picked on discord's own background by a person who has never seen
 /// this one, and navy on pine is a name nobody can read
 pub fn legible(color: Color, on: Color, text: Color) -> Color {
+    // the terminal's own background could be anything, so black and grey stand in for it
+    let reads = |color: Color| match rgb(on) {
+        Some(_) => contrast(color, on) >= 4.5,
+        None => contrast(color, BLACK) >= 4.5 && contrast(color, GREY) >= 2.5,
+    };
     let mut out = color;
     for step in 1..=8 {
-        if contrast(out, on) >= 4.5 {
+        if reads(out) {
             break;
         }
         out = mix(color, text, step as f32 / 8.0);
@@ -99,6 +112,15 @@ pub fn slab(buf: &mut Buffer, area: Rect, color: Color) {
     fill(buf, Rect { y: area.y + 1, height: area.height - 2, ..area }, color);
 }
 
+/// a line round a rectangle, on the rows and columns a slab would have had its edges on
+pub fn outline(buf: &mut Buffer, area: Rect, style: Style) {
+    use ratatui::widgets::{Block, BorderType, Widget};
+    Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(style)
+        .render(area.intersection(buf.area), buf);
+}
+
 fn edge(buf: &mut Buffer, area: Rect, color: Color, half: &str) {
     for x in area.left()..area.right() {
         let cell = &mut buf[(x, area.y)];
@@ -111,16 +133,21 @@ fn edge(buf: &mut Buffer, area: Rect, color: Color, half: &str) {
 }
 
 /// draw everything in a rectangle nearer to one colour, as if seen through a veil of it
+///
+/// the terminal's own background has no numbers to mix with. a veil of it takes the words
+/// toward a slate instead, and a cell that shows it is never given a fill
 pub fn veil(buf: &mut Buffer, area: Rect, color: Color, share: f32) {
     if share <= 0.0 {
         return;
     }
     let area = area.intersection(buf.area);
+    let color = if rgb(color).is_some() { color } else { AWAY };
+    let through = |from: Color| if rgb(from).is_some() { mix(from, color, share) } else { from };
     for y in area.top()..area.bottom() {
         for x in area.left()..area.right() {
             let cell = &mut buf[(x, y)];
-            cell.fg = mix(cell.fg, color, share);
-            cell.bg = mix(cell.bg, color, share);
+            cell.fg = through(cell.fg);
+            cell.bg = through(cell.bg);
         }
     }
 }
@@ -187,8 +214,11 @@ pub fn window(was: Option<usize>, selected: usize, total: usize, rows: usize) ->
 }
 
 /// the tone of a row that is open or picked while the keys are somewhere else: a step
-/// lighter than whatever plane it lies on
+/// lighter than whatever plane it lies on, or a tone of its own on the bare terminal
 pub fn raised(theme: &Theme, plane: Color) -> Color {
+    if rgb(plane).is_none() {
+        return theme.color(Token::SurfaceAlt);
+    }
     mix(plane, theme.color(Token::TextStrong), 0.15)
 }
 
@@ -274,7 +304,7 @@ pub fn list(
             ink(buf, theme, line, ground, row.fill.unwrap_or(theme.color(Token::Accent)));
         }
     }
-    thumb(buf, theme, area, offset, rows.len(), plane);
+    thumb(buf, theme, area, offset, rows.len());
     offset
 }
 
@@ -286,7 +316,7 @@ fn mark(buf: &mut Buffer, theme: &Theme, line: Rect) {
 }
 
 /// how far down a long list the window is, on the edge of the list
-fn thumb(buf: &mut Buffer, theme: &Theme, area: Rect, offset: usize, total: usize, plane: Color) {
+fn thumb(buf: &mut Buffer, theme: &Theme, area: Rect, offset: usize, total: usize) {
     let height = area.height as usize;
     if total <= height || height < 3 {
         return;
@@ -296,7 +326,7 @@ fn thumb(buf: &mut Buffer, theme: &Theme, area: Rect, offset: usize, total: usiz
     for row in at..at + tall {
         buf[(area.right() - 1, area.y + row as u16)]
             .set_symbol("\u{2590}")
-            .set_fg(mix(plane, theme.color(Token::BorderFocus), 0.8));
+            .set_fg(theme.color(Token::BorderFocus));
     }
 }
 
@@ -339,15 +369,32 @@ mod tests {
 
     #[test]
     fn a_role_colour_nobody_could_read_is_moved_until_they_can() {
-        let plane = Token::Canvas.default_color();
+        let plane = Token::Overlay.default_color();
         let text = Token::TextStrong.default_color();
         for role in [Color::Rgb(0, 0, 90), Color::Rgb(20, 40, 30), Color::Rgb(120, 0, 0)] {
             assert!(contrast(role, plane) < 4.5);
             assert!(contrast(legible(role, plane, text), plane) >= 4.5, "{role:?}");
         }
+        // on the bare terminal it has to read on a black one and on a grey one
+        for role in [Color::Rgb(0, 0, 90), Color::Rgb(120, 0, 0), Color::Rgb(90, 90, 90)] {
+            let moved = legible(role, Color::Reset, text);
+            assert!(contrast(moved, BLACK) >= 4.5 && contrast(moved, GREY) >= 2.5, "{role:?}");
+        }
         // and one that already reads is left exactly as it was chosen
         let fine = Color::Rgb(0xf0, 0xc0, 0x60);
         assert_eq!(legible(fine, plane, text), fine);
+    }
+
+    #[test]
+    fn a_veil_never_fills_the_bare_terminal() {
+        let area = Rect::new(0, 0, 2, 1);
+        let mut buf = Buffer::empty(area);
+        buf[(0, 0)].set_symbol("a").set_fg(Color::Rgb(200, 200, 200));
+        for color in [Color::Reset, Color::Rgb(1, 2, 3)] {
+            veil(&mut buf, area, color, 0.9);
+            assert!((0..2).all(|x| buf[(x, 0)].bg == Color::Reset));
+            assert!(rgb(buf[(0, 0)].fg).is_some());
+        }
     }
 
     #[test]

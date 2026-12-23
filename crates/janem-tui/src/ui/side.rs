@@ -25,6 +25,12 @@ fn title(buf: &mut Buffer, app: &App, area: Rect, look: Look, words: &str) {
     );
 }
 
+/// whether the keys are in this list. under a popup they are in the popup, and only one row
+/// on the screen is ever filled with saffron
+fn holds(app: &App, pane: Pane) -> bool {
+    app.focus == pane && app.overlay.is_none()
+}
+
 /// what is left of a pane under its title
 fn body(area: Rect, look: Look) -> Rect {
     let top = look.top().min(area.height);
@@ -197,11 +203,9 @@ pub(super) fn guilds(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
         app.guild_rows.borrow_mut().clear();
         return;
     }
-    let focused = app.focus == Pane::Guilds;
+    let focused = holds(app, Pane::Guilds);
     let short = super::grid::initials(area.width);
-    // the servers are a deeper glaze than the channels beside them, and that step is the
-    // only edge between the two
-    let plane = paint::mix(theme.color(Token::Surface), theme.color(Token::Bg), 0.38);
+    let plane = theme.color(Token::Surface);
     paint::fill(buf, area, plane);
     if !short {
         title(buf, app, area, look, "servers");
@@ -347,7 +351,7 @@ pub(super) fn channels(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
 
 fn channel_list(buf: &mut Buffer, app: &App, area: Rect, look: Look, plane: Color) {
     let theme = &app.theme;
-    let focused = app.focus == Pane::Channels;
+    let focused = holds(app, Pane::Channels);
     let server = match app.snapshot.guilds.get(app.guild_index) {
         Some(guild) if guild.id == "dm" => "direct messages",
         Some(guild) => guild.name.as_str(),
@@ -616,7 +620,7 @@ fn posts(buf: &mut Buffer, app: &App, area: Rect, look: Look, plane: Color) {
     title(buf, app, area, look, &heading);
     let inner = body(area, look);
     let width = (inner.width as usize).saturating_sub(3);
-    let focused = app.focus == Pane::Channels;
+    let focused = holds(app, Pane::Channels);
     let rows: Vec<Row> = app
         .snapshot
         .posts
@@ -667,9 +671,7 @@ fn presence_note(app: &App, width: usize) -> Option<&'static str> {
 /// the people in the server, under the highest role each of them has
 pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
     let theme = &app.theme;
-    let focused = app.focus == Pane::Members;
-    // the people are a pane from the header to the status line, in the tone of the channels
-    // on the other side, so a short list ends inside something rather than in the open
+    let focused = holds(app, Pane::Members);
     let plane = theme.color(Token::Surface);
     paint::fill(buf, area, plane);
     let shown = app.snapshot.members.len();
@@ -752,7 +754,7 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
         let (dot, token) = presence(theme, &member.status);
         let color = person(app, &member.name, member.id.parse().ok());
         // somebody who is out keeps their colour, with the light off
-        let color = if here { color } else { paint::mix(color, plane, 0.5) };
+        let color = if here { color } else { paint::mix(color, theme.color(Token::Faint), 0.7) };
         let right = if member.bot {
             vec![Span::styled(theme.icons.bot, theme.style(Token::Faint))]
         } else {

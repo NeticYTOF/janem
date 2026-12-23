@@ -58,15 +58,10 @@ pub(super) fn grid(buf: &mut Buffer, app: &App, area: Rect) {
         }
         let here = index == app.post_index;
         let lit = app.motion.to(&format!("tile:{}", post.id), f32::from(here), if here { 0.0 } else { 220.0 });
-        let resting = paint::mix(theme.color(Token::Canvas), theme.color(Token::SurfaceAlt), 0.4);
-        let tone = paint::mix(resting, theme.color(Token::SurfaceAlt), lit);
-        paint::slab(buf, tile, tone);
-        if here {
-            let color = if app.focus == Pane::Channels { Token::Accent } else { Token::AccentDim };
-            for y in tile.y + 1..tile.bottom() - 1 {
-                buf[(tile.x, y)].set_symbol("\u{258c}").set_fg(theme.color(color));
-            }
-        }
+        // a tile is a line round a post rather than a fill, and the picked one's is lit
+        let lamp = if app.focus == Pane::Channels { Token::Accent } else { Token::AccentDim };
+        let edge = paint::mix(theme.color(Token::Border), theme.color(lamp), lit);
+        paint::outline(buf, tile, Style::default().fg(edge));
         let inside = Rect {
             x: tile.x + 2,
             y: tile.y + 1,
@@ -105,7 +100,7 @@ pub(super) fn grid(buf: &mut Buffer, app: &App, area: Rect) {
                 }
                 None if preview.url.is_some() => {
                     let light = 0.5 + 0.5 * app.motion.breath(1600.0, 0.0);
-                    let color = paint::mix(tone, theme.color(Token::Muted), light);
+                    let color = paint::mix(theme.color(Token::Border), theme.color(Token::Muted), light);
                     put(
                         &[Span::styled(fit("loading the picture", room), Style::default().fg(color))],
                         &mut y,

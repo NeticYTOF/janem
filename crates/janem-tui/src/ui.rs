@@ -35,16 +35,16 @@ use text::{draft_rows, fit_tail, wrap_kept};
 
 /// the glazes people get when their server has not given them one. they are as light as
 /// each other, so nobody is louder than anybody else, and none of them is the saffron
-/// that means you
+/// that means you. light enough to be read on a grey terminal as well as a black one
 const HUES: [Color; 8] = [
-    Color::Rgb(0x8c, 0xc2, 0xf5),
-    Color::Rgb(0xa6, 0xd1, 0x7d),
-    Color::Rgb(0xf2, 0x9b, 0xb4),
-    Color::Rgb(0x5f, 0xd0, 0xc5),
-    Color::Rgb(0xf5, 0x8f, 0x7c),
-    Color::Rgb(0xc6, 0xb3, 0xf5),
-    Color::Rgb(0xd9, 0xc7, 0xa8),
-    Color::Rgb(0xa9, 0xb8, 0xd6),
+    Color::Rgb(0xb0, 0xd2, 0xf0),
+    Color::Rgb(0xb8, 0xd9, 0x93),
+    Color::Rgb(0xf6, 0xc1, 0xc9),
+    Color::Rgb(0x91, 0xdc, 0xd0),
+    Color::Rgb(0xf8, 0xc2, 0xb1),
+    Color::Rgb(0xd7, 0xc8, 0xf0),
+    Color::Rgb(0xdd, 0xcc, 0xaf),
+    Color::Rgb(0xc7, 0xcf, 0xdc),
 ];
 
 /// the colour that is a person's, wherever their name is written
@@ -54,12 +54,10 @@ const HUES: [Color; 8] = [
 fn person(app: &App, name: &str, id: Option<u64>) -> Color {
     let member = app.snapshot.members.iter().find(|member| member.name == name);
     if let Some((r, g, b)) = member.and_then(|member| member.role_color) {
-        return paint::legible(
-            Color::Rgb(r, g, b),
-            // the lightest thing a name is written on
-            app.theme.color(Token::Overlay),
-            app.theme.color(Token::TextStrong),
-        );
+        // a name is written on the page and on a popup, so it has to be read on both
+        return [Token::Overlay, Token::Canvas].iter().fold(Color::Rgb(r, g, b), |color, on| {
+            paint::legible(color, app.theme.color(*on), app.theme.color(Token::TextStrong))
+        });
     }
     let hue = id
         .or_else(|| member.and_then(|member| member.id.parse().ok()))
@@ -136,7 +134,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
 
 fn paint(buf: &mut Buffer, app: &App, area: Rect) {
     let theme = &app.theme;
-    paint::fill(buf, area, theme.color(Token::Bg));
+    paint::fill(buf, area, theme.color(Token::Canvas));
     let least = match app.screen {
         Screen::Login(_) => (40, 12),
         Screen::Main => (60, 20),
@@ -158,7 +156,6 @@ fn paint(buf: &mut Buffer, app: &App, area: Rect) {
         Screen::Login(state) => login::draw(buf, app, state, area),
         Screen::Main => {
             main(buf, app, area);
-            popup::dim(buf, app, area);
         }
     }
     // a popup that opens again starts at the top of itself
@@ -336,6 +333,42 @@ mod tests {
             }
             app.focus = Pane::Messages;
             assert!(rows_filled(&cells(&app, width, height), accent).is_empty());
+        }
+    }
+
+    /// the sizes every screen is looked at
+    const LADDER: [(u16, u16); 9] = [
+        (80, 24), (100, 30), (120, 34), (140, 40), (160, 44), (200, 56), (240, 60), (320, 90), (400, 110),
+    ];
+
+    #[test]
+    fn nothing_is_filled_but_the_panels() {
+        for (width, height) in LADDER {
+            for focus in [Pane::Guilds, Pane::Channels, Pane::Messages, Pane::Members] {
+                let mut app = main_app();
+                app.focus = focus;
+                let buffer = cells(&app, width, height);
+                let at = app.regions.get();
+                let color = |token| app.theme.color(token);
+                for y in 0..height {
+                    for x in 0..width {
+                        let cell = &buffer[(x, y)];
+                        let talk = (at.messages.x..at.messages.right()).contains(&x);
+                        let picked = [color(Token::Accent), color(Token::SurfaceAlt)].contains(&cell.bg);
+                        let name = talk && cell.fg == color(Token::Bg);
+                        // the box is the last three rows over the status line
+                        let field = talk && y + 4 >= height;
+                        assert!(
+                            cell.bg == Color::Reset || picked || name || field,
+                            "{width}x{height} {focus:?}: ({x}, {y}) is filled with {:?}",
+                            cell.bg
+                        );
+                    }
+                }
+                // and what is not a panel is most of the screen by far
+                let bare = buffer.content.iter().filter(|cell| cell.bg == Color::Reset).count();
+                assert!(bare * 10 > buffer.content.len() * 6, "{width}x{height} {focus:?}: {bare}");
+            }
         }
     }
 
@@ -584,9 +617,7 @@ mod tests {
     #[test]
     fn the_header_the_words_and_the_box_are_one_column_against_the_people() {
         let app = main_app();
-        let ladder =
-            [(80u16, 24u16), (100, 30), (120, 34), (140, 40), (160, 44), (200, 56), (240, 60), (320, 90), (400, 110)];
-        for (width, height) in ladder {
+        for (width, height) in LADDER {
             let buffer = cells(&app, width, height);
             let at = app.regions.get();
             // the four panes touch, and between them they are the whole window

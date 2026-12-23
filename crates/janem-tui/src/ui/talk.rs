@@ -165,8 +165,6 @@ struct Said {
     spans: Vec<Span<'static>>,
     /// what sits at the end of the line, against the right of the measure
     right: Vec<Span<'static>>,
-    /// a tone behind the whole measure, for code and cards
-    fill: Option<Color>,
 }
 
 impl Said {
@@ -196,7 +194,6 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
     if let Some((said, token)) = stale(app) {
         if inner.height > 1 {
             let color = theme.color(token);
-            paint::tint(buf, Rect { height: 1, ..inner }, paint::mix(plane, color, 0.16));
             paint::write(
                 buf,
                 inner.x + column.text,
@@ -341,9 +338,6 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
                 let hung = paint::width_of(gutter) as u16;
                 paint::write(buf, from.saturating_sub(hung + 1), y, from, gutter);
                 let end = (from + measure as u16).min(inner.right());
-                if let Some(fill) = said.fill {
-                    paint::tint(buf, Rect { x: from, width: end - from, ..line }, fill);
-                }
                 let right = paint::width_of(&said.right) as u16;
                 paint::write(buf, from, y, end.saturating_sub(right), &said.spans);
                 paint::write(buf, end.saturating_sub(right), y, end, &said.right);
@@ -352,7 +346,7 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
                 if message.mentions_me {
                     buf[(inner.x, y)]
                         .set_symbol("\u{258e}")
-                        .set_fg(theme.color(Token::AccentDim));
+                        .set_fg(theme.color(Token::Accent));
                 }
                 if edited {
                     buf[(inner.x + 1, y)]
@@ -364,10 +358,14 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
                         .set_symbol(theme.icons.selection.trim_end())
                         .set_fg(theme.color(Token::Accent));
                 }
-                // a message on its way out is a shade of itself until discord has it
+                // a message on its way out is quiet until discord has it
                 if message.pending {
-                    let words = Rect { x: inner.x + 2, width: end - inner.x - 2, ..line };
-                    paint::veil(buf, words, tone, 0.35);
+                    for x in from..end {
+                        // the plate has a ground of its own and keeps its ink
+                        if buf[(x, y)].bg == tone {
+                            buf[(x, y)].set_fg(theme.color(Token::Faint));
+                        }
+                    }
                 }
                 // and one that has just come in arrives out of the page
                 let landed = app.motion.fired(&format!("landed:{}", message.id));
@@ -387,8 +385,6 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
             said = format!("{below} more below - {key}");
         }
         let y = inner.bottom() - 1;
-        let line = Rect { y, height: 1, ..inner };
-        paint::fill(buf, line, theme.color(Token::SurfaceAlt));
         paint::write(
             buf,
             inner.x + column.text - 2,
@@ -629,12 +625,13 @@ fn nothing_said(buf: &mut Buffer, app: &App, area: Rect, column: Column) {
                 break;
             }
             let light = 0.35 + 0.45 * app.motion.breath(1600.0, row as f32 * 0.07);
-            let tone = paint::mix(theme.color(Token::Canvas), theme.color(Token::SurfaceAlt), light);
+            let tone = paint::mix(theme.color(Token::Border), theme.color(Token::BorderFocus), light);
+            let bar = |wide: u16| [Span::styled("\u{2584}".repeat(wide as usize), Style::default().fg(tone))];
             let from = area.x + column.text;
             let words = (column.measure as f32 * wide) as u16;
-            paint::tint(buf, Rect { x: from, y, width: words, height: 1 }, tone);
+            paint::write(buf, from, y, area.right(), &bar(words));
             let hung = (column.gutter as f32 * name) as u16;
-            paint::tint(buf, Rect { x: from - 1 - hung, y, width: hung, height: 1 }, tone);
+            paint::write(buf, from - 1 - hung, y, from, &bar(hung));
         }
         return;
     }
@@ -803,7 +800,6 @@ fn lines_of(
             out.push(Said {
                 spans: line.spans,
                 right: if at == 0 && shares { clock.clone() } else { Vec::new() },
-                fill: line.style.bg,
                 ..Said::default()
             });
         }
@@ -834,7 +830,6 @@ fn lines_of(
 /// an embed, a sticker or a poll, under the words it came with
 fn extras(theme: &Theme, message: &MessageRow, color: Color, measure: usize, out: &mut Vec<Said>) {
     const BAR: char = '\u{258e}';
-    let card = paint::mix(theme.color(Token::Canvas), theme.color(Token::Bg), 0.55);
     // the bars of one poll start in the same column, so their lengths can be compared
     let full = |ch: char| ch == '\u{2588}' || ch == '\u{2591}';
     let widest = message
@@ -854,7 +849,6 @@ fn extras(theme: &Theme, message: &MessageRow, color: Color, measure: usize, out
                         Span::styled("\u{258e} ", theme.style(Token::Info)),
                         Span::styled(line, style),
                     ],
-                    fill: Some(card),
                     ..Said::default()
                 });
             }
@@ -1043,18 +1037,19 @@ pub(super) fn picture_rows(
 
 /// what people thought of it, as chips that go onto another line rather than off the edge
 fn reactions(theme: &Theme, message: &MessageRow, measure: usize, out: &mut Vec<Said>) {
-    // a step above the tone of a picked message, so a chip is a chip there as well
-    let chip = paint::mix(theme.color(Token::SurfaceAlt), theme.color(Token::BorderFocus), 0.3);
     let mut spans: Vec<Span<'static>> = Vec::new();
     for reaction in &message.reactions {
         let (name, count) = reaction.rsplit_once(' ').unwrap_or((reaction, ""));
         let wide = cell_width(reaction) + 2;
-        if !spans.is_empty() && paint::width_of(&spans) + wide > measure {
+        if !spans.is_empty() && paint::width_of(&spans) + 2 + wide > measure {
             out.push(Said::of(std::mem::take(&mut spans)));
         }
-        spans.push(Span::styled(format!(" {name} "), theme.style(Token::Text).bg(chip)));
-        spans.push(Span::styled(format!("{count} "), theme.bold(Token::Text).bg(chip)));
-        spans.push(Span::raw(" "));
+        if !spans.is_empty() {
+            spans.push(Span::raw("  "));
+        }
+        spans.push(Span::styled(format!("[{name} "), theme.style(Token::Info)));
+        spans.push(Span::styled(count.to_owned(), theme.bold(Token::Info)));
+        spans.push(Span::styled("]", theme.style(Token::Info)));
     }
     if !spans.is_empty() {
         out.push(Said::of(spans));
@@ -1159,7 +1154,6 @@ pub(super) fn call_strip(buf: &mut Buffer, app: &App, area: Rect) {
         .and_then(|id| app.snapshot.channels.iter().find(|channel| &channel.id == id))
         .map(|channel| channel.name.clone())
         .unwrap_or_else(|| "call".to_owned());
-    paint::fill(buf, area, theme.color(Token::SurfaceAlt));
     // the way out comes straight after the name, because a line this short can end up
     // clipped and the thing it can least afford to lose is how to leave
     let mut spans = vec![

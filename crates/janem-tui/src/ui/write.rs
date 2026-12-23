@@ -190,7 +190,7 @@ impl Paper {
             tone: part(Token::SurfaceAlt, paper),
             words: part(Token::Text, ink),
             quiet: part(Token::Faint, paint::mix(paper, ink, 0.62)),
-            cursor: part(Token::Accent, theme.color(Token::Surface)),
+            cursor: part(Token::Accent, theme.color(Token::Overlay)),
         }
     }
 }

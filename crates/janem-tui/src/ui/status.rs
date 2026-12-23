@@ -15,18 +15,11 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, area: Rect) {
     let theme = &app.theme;
     let (label, token) = connection(app);
     let ready = matches!(app.snapshot.connection, Connection::Ready);
-    // the line is quiet until something is wrong, and then the whole of it says so: a
-    // connection that is down is the one thing nobody should have to go looking for
-    let alarm = app.motion.to("alarm", f32::from(!ready), 300.0);
-    let base = theme.color(Token::Bg);
-    let tone = paint::mix(base, theme.color(token), if ready { 0.0 } else { 0.24 * alarm });
-    paint::fill(buf, area, tone);
-
     let pulse = if ready { 1.0 } else { 0.35 + 0.65 * app.motion.breath(1400.0, 0.0) };
     let mut spans = vec![
         Span::styled(
             "\u{25cf} ",
-            ratatui::style::Style::default().fg(paint::mix(tone, theme.color(token), pulse)),
+            ratatui::style::Style::default().fg(paint::mix(theme.color(Token::Border), theme.color(token), pulse)),
         ),
         Span::styled(label, theme.style(if ready { Token::Muted } else { token })),
     ];

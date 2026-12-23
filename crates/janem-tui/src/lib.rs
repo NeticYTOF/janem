@@ -91,16 +91,10 @@ pub fn dump_frame_ansi(app: &App, width: u16, height: u16) -> String {
                     codes.push(code.to_owned());
                 }
             }
-            if let Some(fg) = style.fg {
-                if let ratatui::style::Color::Rgb(r, g, b) = fg {
-                    codes.push(format!("38;2;{r};{g};{b}"));
-                }
-            }
-            if let Some(bg) = style.bg {
-                if let ratatui::style::Color::Rgb(r, g, b) = bg {
-                    codes.push(format!("48;2;{r};{g};{b}"));
-                }
-            }
+            // every colour that is not the terminal's own is written, a named one included,
+            // so a dump with no background in it is a frame with no background in it
+            codes.extend(style.fg.and_then(|color| sgr(color, 38, 30)));
+            codes.extend(style.bg.and_then(|color| sgr(color, 48, 40)));
             if codes.is_empty() {
                 out.push_str(cell.symbol());
             } else {
@@ -110,6 +104,25 @@ pub fn dump_frame_ansi(app: &App, width: u16, height: u16) -> String {
         out.push('\n');
     }
     out
+}
+
+/// a colour as an escape writes it: `long` starts one with numbers, `short` is the first of
+/// the eight named ones. the terminal's own colour is no escape at all
+fn sgr(color: ratatui::style::Color, long: u8, short: u8) -> Option<String> {
+    use ratatui::style::Color::*;
+    let named = [
+        Black, Red, Green, Yellow, Blue, Magenta, Cyan, Gray, DarkGray, LightRed, LightGreen,
+        LightYellow, LightBlue, LightMagenta, LightCyan, White,
+    ];
+    match color {
+        Reset => None,
+        Rgb(r, g, b) => Some(format!("{long};2;{r};{g};{b}")),
+        Indexed(at) => Some(format!("{long};5;{at}")),
+        named_one => {
+            let at = named.iter().position(|name| *name == named_one)? as u8;
+            Some((if at < 8 { short + at } else { short + 52 + at }).to_string())
+        }
+    }
 }
 
 #[cfg(test)]

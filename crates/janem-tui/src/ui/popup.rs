@@ -4,7 +4,7 @@
 //! where the composer was, and the line that filters it is the line that was the composer,
 //! so whatever is being typed is typed in the same place and the list grows up out of it.
 //! It leaves the index alone. The two things that are about something on screen open
-//! beside it instead: what acts on a message opens under that message and leaves it lit,
+//! beside it instead: what acts on a message opens under that message,
 //! and a person's card opens beside their name.
 
 use ratatui::buffer::Buffer;
@@ -19,47 +19,12 @@ use crate::keymap::Binding;
 use crate::paint::{self, Row};
 use crate::theme::{Theme, Token};
 
-/// how dark the room gets
-const DARK: f32 = 0.62;
-
 /// whether the popup is about the message under the cursor
 fn about_a_message(kind: OverlayKind) -> bool {
     matches!(
         kind,
         OverlayKind::Actions | OverlayKind::Reactions | OverlayKind::Confirm | OverlayKind::Links
     )
-}
-
-/// turn the lights down behind a popup, all but the message it is about
-pub(super) fn dim(buf: &mut Buffer, app: &App, area: Rect) {
-    let target = if app.overlay.is_some() { DARK } else { 0.0 };
-    let share = app.motion.to("dark", target, 170.0);
-    if share <= 0.0 {
-        return;
-    }
-    let lit = app
-        .overlay
-        .as_ref()
-        .filter(|overlay| about_a_message(overlay.kind))
-        .and_then(|_| message_rows(app));
-    let kept = lit.map(|rows| {
-        let mut kept = Buffer::empty(rows);
-        for y in rows.top()..rows.bottom() {
-            for x in rows.left()..rows.right() {
-                kept[(x, y)] = buf[(x, y)].clone();
-            }
-        }
-        kept
-    });
-    paint::veil(buf, area, app.theme.color(Token::Bg), share);
-    if let Some(kept) = kept {
-        let rows = kept.area;
-        for y in rows.top()..rows.bottom() {
-            for x in rows.left()..rows.right() {
-                buf[(x, y)] = kept[(x, y)].clone();
-            }
-        }
-    }
 }
 
 /// where the message under the cursor is on screen

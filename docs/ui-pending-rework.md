@@ -1,0 +1,138 @@
+# UI pending rework: what was added since f944e65
+
+This is a brief for whoever reworks this interface next, not a spec for what it should
+be. It describes the UI that was added on top of f944e65, exactly where it lives, what
+each key does, and what is rough about it. Everything here is committed and on `main`.
+
+Nothing in this file is a promise that the shape is right. It is a description of what is
+there so a rework does not have to read the diff.
+
+## What landed, and where it is decided
+
+All of it is on your own member card, the card that opens on `full profile` for the
+account you are signed in as. Nothing new was drawn anywhere else.
+
+| piece | commit | what it added |
+| --- | --- | --- |
+| your own card can set the picture on it | 55dd2d6 | a row, a prompt, a file read, and a data uri on PATCH /users/@me |
+| your own card can change your pronouns | fef1d4a | a row and a prompt over the pronouns call that already existed |
+| your own card can set your nickname here | 58e4a7d | a row and a prompt, only drawn while a server is open |
+| your own card can set the pronouns this server shows | 439948f | a row, a prompt, and a new call to PATCH /guilds/{guild}/members/@me |
+| the docs say what the card can change now | 7352a43 | parity.md and roadmap.md, no code |
+
+The other UI since f944e65 is not described here; it is the owner's own work and lives in
+his commits (scenery, sharp pictures, the rail, the lists, the login screen). This file is
+only about the profile editing rows.
+
+## The card, row by row
+
+The rows are built in `profile_items(app: &App)` in `crates/janem-tui/src/app.rs` (around
+line 824), drawn by the popup renderer in `crates/janem-tui/src/ui/popup.rs`, opened by
+`pick_profile` in `crates/janem-tui/src/run.rs` (around line 4488), and the answers to the
+prompts are read in `pick_prompt` in the same file (around line 2925).
+
+The card is one list. For the account's own card the rows are, in this order:
+
+1. `dm`
+2. `start a group dm` - `pick people, then start it`
+3. `mention`
+4. `full profile` - `bio, servers you share, your note`
+5. `copy user id` - `for a report or a link`
+6. `joined 2024-02-11`
+7. `change your bio` - `empty clears it`
+8. `change your name` - `across discord`
+9. `change your picture` - `the path to a png, jpeg, gif or webp`
+10. `change your pronouns` - `empty clears them`
+11. `change your nickname here` - `empty puts your name back` (only while a server is open)
+12. `change your pronouns here` - `empty clears them` (only while a server is open)
+
+Rows 7 to 12 are the new ones. Rows 11 and 12 are skipped entirely when no server is open,
+so the card is the same list whether or not you are in one.
+
+### What each row does
+
+Every row opens a one-line prompt on `enter`, and the prompt is the same overlay the bio
+and thread-rename prompts use (`OverlayKind::Prompt`). `enter` in the prompt commits the
+answer, `esc` closes it and sends nothing.
+
+| row | prompt title | empty answer | cap | what it sends |
+| --- | --- | --- | --- | --- |
+| change your bio | `your bio` | clears the bio | 190 chars | `PATCH /users/@me` `{bio}` |
+| change your name | `your name across discord` | refused: notice `a name cannot be empty`, nothing sent | 32 chars | `PATCH /users/@me` `{global_name}` |
+| change your picture | `the path to your picture` | refused: notice `a picture needs a path` | - | `PATCH /users/@me` `{avatar: data uri}` |
+| change your pronouns | `your pronouns` | clears them | 40 chars | `PATCH /users/@me/profile` `{pronouns}` |
+| change your nickname here | `your nickname here` | puts the account's name back | 32 chars | `PATCH /guilds/{guild}/members/@me` `{nick}` |
+| change your pronouns here | `your pronouns here` | clears them | 40 chars | `PATCH /guilds/{guild}/members/@me` `{pronouns}` |
+
+The picture row is the only one that reads the disk. `App::avatar_data_uri(path)` in
+`crates/janem-tui/src/app.rs` reads the file, takes the shape from the file's own
+extension (png, jpg, jpeg, gif, webp) and returns `data:<type>;base64,<bytes>`. An
+extension it does not know says `that is not a png, a jpeg, a gif or a webp`; a file that
+does not open says `could not read that picture: <reason>`; an empty file says `that
+picture is empty`. Nothing is sent in any of those cases.
+
+### The files that implement it
+
+- `crates/janem-tui/src/app.rs`: `profile_items` (the rows), the prompt openers
+  `bio_prompt`, `rename_self_prompt`, `avatar_prompt`, `pronouns_prompt`,
+  `nickname_prompt`, `guild_pronouns_prompt`, the flags they set (`editing_bio`,
+  `renaming_self`, `editing_avatar`, `editing_pronouns`, `editing_nickname`,
+  `editing_guild_pronouns`), and `App::avatar_data_uri`.
+- `crates/janem-tui/src/run.rs`: `pick_profile` (which row was picked), `pick_prompt` (what
+  the typed answer becomes), the `Action` variants `EditBio`, `EditAvatar`,
+  `EditPronouns`, `Nickname`, `GuildPronouns`, and the tests.
+- `crates/janem/src/main.rs`: turns each `Action` into a `Command`, and is where "not
+  connected yet" is said.
+- `crates/janem-discord/src/rest.rs`: `edit_bio`, `edit_avatar`, `edit_pronouns` (around
+  line 596), `nickname` (1240), `guild_pronouns` (1248).
+- `crates/janem-discord/src/client.rs`: the `Command` variants and the handlers that call
+  those.
+
+### Tests that cover it
+
+In `crates/janem-tui/src/run.rs`:
+
+- `your_own_card_can_change_your_bio_and_an_empty_answer_clears_it` (around 7684)
+- `your_own_card_can_change_the_picture_on_it` (7724): a path that does not open says why
+  and sends nothing; a four-byte png becomes `data:image/png;base64,AQIDBA==`
+- `your_own_card_can_change_the_pronouns_on_it` (7775)
+- `your_own_card_can_change_your_nickname_in_this_server` (7815)
+- `your_own_card_can_change_the_pronouns_this_server_shows` (7856)
+- `your_own_card_can_change_the_name_discord_shows` (7896)
+
+Every one of them asserts the row is on the card, that `enter` opens the prompt, and that
+the answer becomes the right action.
+
+## What is rough, row by row
+
+Honest, in the order it will bite a rework:
+
+- **The card is a menu, not a form.** The inventory's shape is a profile popup with Global
+  and Guild tabs where each field is edited in place, with `j/k` between fields and `s` to
+  save. What is here is one flat list of rows that each open a prompt. Six rows that all
+  look alike, four of them about pronouns or names, is a poor way to show that some of them
+  are about the account and some only about this server.
+- **The picture row takes a typed path.** No file picker, no clipboard paste, and no
+  preview: what you typed is what gets sent. There was a preview in progress (show the
+  picture in the viewer, `enter` sends, `esc` keeps the old one, with the viewer's hint
+  line changed to `enter sends it`), and it was reverted before commit, so it is **not in
+  the tree**. If the rework wants it, that is the shape it had.
+- **No hint line on any of these prompts.** The bio, name, picture, pronoun and nickname
+  prompts are all empty boxes with a title. Nothing says what a valid answer looks like
+  except the row's own description, which is gone once the prompt is open.
+- **The lengths are guesses.** 32 for a name and a nickname, 40 for pronouns, 190 for a
+  bio. Discord's own limits are not checked here and are not the same per field.
+- **Nothing is optimistically applied.** Every one of these waits for the gateway to send
+  the change back, so the card behind the prompt shows the old value until the round trip
+  lands. That is deliberate (one answer, from one place) but it looks like nothing happened
+  for a moment.
+- **Errors are a notice line.** A refused picture path, a failed call, and a name that was
+  left empty all come back as the same one-line notice at the bottom. There is no
+  per-field status, which the inventory's own login form does have.
+- **None of it has been run against a live account.** The picture, pronoun, nickname and
+  guild-pronoun calls have unit tests and the shapes Discord documents, and nothing more.
+  The account route is not something that can be smoke-tested.
+- **The guild rows assume the open server.** They read the guild from whatever server the
+  rail is on when the answer is committed, not from the server the card was opened in. Open
+  the card, switch server with the rail, then commit, and the nickname goes to the server
+  you switched to.

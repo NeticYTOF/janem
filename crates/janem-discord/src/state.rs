@@ -1256,7 +1256,7 @@ impl Cache {
 
     /// whether a message is one this account is told about by name: a dm, a mention of it,
     /// of everyone or of a role it has. its own words and a blocked person's never are
-    fn calls_me(&self, message: &Message) -> bool {
+    pub fn calls_me(&self, message: &Message) -> bool {
         let Some(me) = self.me.as_ref().map(|me| me.id) else { return false };
         if message.author.id == me || self.is_blocked(message.author.id) {
             return false;

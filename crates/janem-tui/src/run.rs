@@ -4630,7 +4630,7 @@ fn edit_selected(app: &mut App) -> Action {
         app.notice = Some("there is no message under the cursor".to_owned());
         return Action::None;
     };
-    if !is_mine(app, message) {
+    if !message.mine {
         app.notice = Some("you can only edit your own messages".into());
         return Action::None;
     }
@@ -4646,7 +4646,7 @@ fn delete_selected(app: &mut App) -> Action {
         app.notice = Some("there is no message under the cursor".to_owned());
         return Action::None;
     };
-    if !is_mine(app, message) && !app.holds(janem_discord::permission::MANAGE_MESSAGES) {
+    if !message.mine && !app.holds(janem_discord::permission::MANAGE_MESSAGES) {
         app.notice = Some("you can only delete your own messages".into());
         return Action::None;
     }
@@ -4664,11 +4664,6 @@ fn delete_selected(app: &mut App) -> Action {
     app.open_overlay(OverlayKind::Confirm);
     app.notice = Some("delete that message? y says yes, esc keeps it".to_owned());
     Action::None
-}
-
-/// whether a message was written by the signed-in account
-fn is_mine(app: &App, message: &crate::app::MessageRow) -> bool {
-    !app.snapshot.me.is_empty() && message.author == app.snapshot.me
 }
 
 /// go to a message a search found
@@ -7253,7 +7248,8 @@ mod tests {
         let mut app = main_app();
         app.focus = crate::app::Pane::Messages;
         app.editing = true;
-        app.snapshot.me = "nobody".into();
+        let rows = app.snapshot.messages.clone();
+        app.snapshot.messages.iter_mut().for_each(|row| row.mine = false);
         handle_key(&mut app, key(KeyCode::Up));
         assert!(app.composer.is_empty());
         assert!(
@@ -7262,7 +7258,7 @@ mod tests {
             app.notice
         );
 
-        app.snapshot.me = "aarav".into();
+        app.snapshot.messages = rows;
         app.notice = None;
         handle_key(&mut app, key(KeyCode::Up));
         let (id, body) = app.last_mine().expect("the mock has a message from aarav");
@@ -8031,7 +8027,7 @@ mod tests {
             .first()
             .map(|member| member.id.clone())
             .expect("a member to be the account");
-        app.snapshot.me = me;
+        app.snapshot.me_id = me;
         app.member_index = 0;
         app.open_overlay(OverlayKind::Profile);
         let labels: Vec<String> = app
@@ -8071,7 +8067,7 @@ mod tests {
             .first()
             .map(|member| member.id.clone())
             .expect("a member to be the account");
-        app.snapshot.me = me;
+        app.snapshot.me_id = me;
         app.member_index = 0;
         app.open_overlay(OverlayKind::Profile);
         let labels: Vec<String> = app
@@ -8122,7 +8118,7 @@ mod tests {
             .first()
             .map(|member| member.id.clone())
             .expect("a member to be the account");
-        app.snapshot.me = me;
+        app.snapshot.me_id = me;
         app.member_index = 0;
         app.open_overlay(OverlayKind::Profile);
         let labels: Vec<String> = app
@@ -8162,7 +8158,7 @@ mod tests {
             .first()
             .map(|member| member.id.clone())
             .expect("a member to be the account");
-        app.snapshot.me = me;
+        app.snapshot.me_id = me;
         app.member_index = 0;
         let guild = app.selected_guild().map(|row| row.id.clone()).expect("a server to be open");
         app.open_overlay(OverlayKind::Profile);
@@ -8203,7 +8199,7 @@ mod tests {
             .first()
             .map(|member| member.id.clone())
             .expect("a member to be the account");
-        app.snapshot.me = me;
+        app.snapshot.me_id = me;
         app.member_index = 0;
         let guild = app.selected_guild().map(|row| row.id.clone()).expect("a server to be open");
         app.open_overlay(OverlayKind::Profile);
@@ -8244,7 +8240,7 @@ mod tests {
             .first()
             .map(|member| member.id.clone())
             .expect("a member to be the account");
-        app.snapshot.me = me;
+        app.snapshot.me_id = me;
         app.member_index = 0;
         app.open_overlay(OverlayKind::Profile);
         let labels: Vec<String> = app
@@ -9879,7 +9875,7 @@ mod tests {
         app.channel_index = app.snapshot.channels.iter().position(|row| !row.is_category).unwrap();
         wanted_channel(&mut app);
         app.message_index = 0;
-        app.snapshot.messages[0].author = app.snapshot.me.clone();
+        app.snapshot.messages[0].mine = true;
         app.snapshot.messages[0].body = "see you at 5:00 PM".to_owned();
         app.snapshot.messages[0].written = Some("see you at <t:1700000000:t>".to_owned());
         // saved, and then given up on: either way what was half written comes back
@@ -9895,6 +9891,50 @@ mod tests {
             assert_eq!(app.composer, "half a thought");
             assert!(app.edit_target.is_none() && app.drafts.is_empty());
         }
+    }
+
+    #[test]
+    fn people_are_who_they_are_and_not_what_they_are_called() {
+        use serde_json::json;
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (sender, events) = tokio::sync::mpsc::channel(4);
+        let mut live = Live::new(cache.clone(), events);
+        let mut app = App::new(Theme::default());
+        app.enter_main();
+        let me = json!({ "id": "1", "username": "sam" });
+        let role = |id: &str, position: u8, color: u32| json!({ "id": id, "name": id, "position": position,
+            "color": color, "permissions": "0" });
+        cache.writer().write().unwrap().apply("READY", &json!({ "user": me, "guilds": [{ "id": "10", "name": "home",
+            "channels": [{ "id": "11", "type": 0, "name": "talk" }],
+            "roles": [role("10", 0, 0), role("5", 1, 0x00ff00), role("6", 2, 0xff0000), role("7", 3, 0)],
+            "members": [{ "roles": [], "nick": "captain", "user": me },
+                { "roles": ["5", "7", "6"], "nick": "sam", "user": { "id": "9", "username": "wren" } }] }] })).unwrap();
+        for (id, from) in [("51", json!({ "id": "9", "username": "wren" })), ("52", me)] {
+            cache.writer().write().unwrap().apply("MESSAGE_CREATE", &json!({ "id": id, "channel_id": "11",
+                "guild_id": "10", "author": from, "content": "@everyone hi", "mention_everyone": true,
+                "timestamp": "2026-01-01T00:00:00+00:00" })).unwrap();
+        }
+        for _ in 0..3 {
+            if let Some(at) = app.snapshot.guilds.iter().position(|row| row.id == "10") {
+                app.guild_index = at;
+            }
+            sender.try_send(janem_discord::ClientEvent::Moved).unwrap();
+            live.rebuilt = None;
+            live.pump(&mut app);
+        }
+        let said: Vec<_> = app.snapshot.messages.iter().map(|row| (row.author.as_str(), row.mine)).collect();
+        assert_eq!(said, [("sam", false), ("captain", true)], "each by the name they have here");
+        assert_eq!(app.snapshot.messages.iter().map(|row| row.mentions_me).collect::<Vec<_>>(), [true, false]);
+        assert_eq!(app.last_mine().unwrap().0, "52");
+        // the card that offers to change things is this account's own
+        for (id, offered) in [("1", true), ("9", false)] {
+            app.member_index = app.snapshot.members.iter().position(|row| row.id == id).unwrap();
+            app.open_overlay(OverlayKind::Profile);
+            let items = &app.overlay.as_ref().unwrap().items;
+            assert_eq!(items.iter().any(|item| item.label == "change your name"), offered);
+        }
+        let color = app.snapshot.members[app.member_index].role_color;
+        assert_eq!(color, Some((255, 0, 0)), "the highest role that has a colour");
     }
 
     #[test]

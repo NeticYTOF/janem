@@ -140,10 +140,16 @@ impl Canvas {
 
     /// paint the whole canvas the same way, on as many threads as it is worth
     pub fn wash(&mut self, ink: impl Fn(f32, f32) -> (Rgb, f32) + Sync) {
+        self.wash_below(0.0, ink);
+    }
+
+    /// the same for what never comes up past some height, which leaves the rest alone
+    pub fn wash_below(&mut self, top: f32, ink: impl Fn(f32, f32) -> (Rgb, f32) + Sync) {
         let (w, veil) = (self.w as usize, &self.veil);
-        share(&mut self.dots, w, 40_000, |first, dots| {
+        let skip = top.clamp(0.0, self.h) as usize * w;
+        share(&mut self.dots[skip..], w, 40_000, |first, dots| {
             for (at, dot) in dots.iter_mut().enumerate() {
-                let at = first + at;
+                let at = skip + first + at;
                 if veil[at] > 0.0 {
                     let (color, much) = ink((at % w) as f32 + 0.5, (at / w) as f32 + 0.5);
                     if much > 0.003 {
@@ -197,15 +203,19 @@ impl Canvas {
         }
     }
 
-    /// thin out what stands here towards its foot, down to the paper, as if into mist
-    pub fn mist(&mut self, from: Point, to: Point) {
-        let (x0, x1) = (from.0.max(0.0) as usize, to.0.clamp(0.0, self.w) as usize);
-        let (y0, y1) = (from.1.max(0.0) as usize, to.1.clamp(0.0, self.h) as usize);
-        let (w, paper) = (self.w as usize, self.paper);
-        for y in y0..y1 {
-            let much = smooth(from.1, to.1, y as f32 + 1.0);
-            for dot in self.dots[y * w..(y + 1) * w].iter_mut().take(x1).skip(x0) {
-                *dot = mix(*dot, paper, much);
+    /// paint something whose foot thins out, from one height down to another, to what was there
+    /// before it, as if it stood in mist
+    pub fn mist(&mut self, from: f32, to: f32, paint: impl FnOnce(&mut Self)) {
+        let w = self.w as usize;
+        let rows = from.max(0.0) as usize..to.clamp(0.0, self.h) as usize;
+        let was = self.dots[(rows.start * w).min(rows.end * w)..rows.end * w].to_vec();
+        paint(self);
+        let (x0, x1) = (self.within.0.max(0) as usize, self.within.2.max(0) as usize);
+        for (y, was) in rows.zip(was.chunks(w)) {
+            let much = smooth(from, to, y as f32 + 1.0);
+            for x in x0..x1.min(w) {
+                let dot = &mut self.dots[y * w + x];
+                *dot = mix(*dot, was[x], much);
             }
         }
     }

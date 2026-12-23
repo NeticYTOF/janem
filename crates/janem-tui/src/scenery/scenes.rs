@@ -44,12 +44,23 @@ pub(super) fn paint(c: &mut Canvas, world: &mut World, scene: Scene, t: f32) {
         Scene::Veins => inlay(c, &mut world.still, t, &DAY),
         Scene::Seigaiha => seigaiha(c, t, zoom),
         Scene::Petals => {
+            valley(c, t, zoom);
             each(c, &homes, |c, home| bough(c, home, t, zoom));
             drift(c, t, &BLOSSOM, zoom);
         }
         Scene::Bamboo => {
+            misty(c, t, zoom);
             drift(c, t, &LEAVES, zoom);
-            each(c, &homes, |c, home| grove(c, home, t, zoom));
+            each(c, &homes, |c, home| {
+                let foot = home.patch.y + home.patch.h;
+                if foot < c.h - 6.0 {
+                    // a stand with a line of words under it has no ground to be in
+                    let from = foot - (home.patch.h * 0.4).min(20.0 * zoom);
+                    c.mist(from, foot, |c| grove(c, home, t, zoom));
+                } else {
+                    grove(c, home, t, zoom);
+                }
+            });
         }
         Scene::Hills => {
             // the first home is the sun's, and it goes down behind the hills
@@ -63,9 +74,10 @@ pub(super) fn paint(c: &mut Canvas, world: &mut World, scene: Scene, t: f32) {
         Scene::Ocean => {
             stars(c, t, 0.62, rgb(0xcfe0ff));
             each(c, &homes, |c, home| moon(c, home, t, zoom));
-            ocean(c, t, zoom);
+            let moon = homes.first().map(|home| (home.patch.x + home.patch.w / 2.0, smooth(0.0, 1.0, home.here)));
+            ocean(c, t, zoom, moon);
         }
-        Scene::Rainfall => rain(c, t),
+        Scene::Rainfall => rain(c, t, zoom),
         Scene::Curtains => aurora(c, t, zoom),
         Scene::Glow => {
             deep(c, t);
@@ -332,6 +344,42 @@ fn gull(c: &mut Canvas, at: Point, span: f32, t: f32, color: Rgb, much: f32) {
 
 // ---- sakura ----
 
+/// a mountain a long way off with snow on it, and the cherry trees along the valley
+fn valley(c: &mut Canvas, t: f32, zoom: f32) {
+    let (w, h) = (c.w, c.h);
+    let tall = (h * 0.36).min(62.0 * zoom);
+    let (middle, half) = (w * 0.17, tall * 1.55);
+    let foot = h - tall * 0.12;
+    let paper = c.paper;
+    c.shape((middle - half, foot - tall), (middle + half, h), |x, y| {
+        let out = ((x - middle).abs() / half).min(1.0);
+        // steep at the top and running out flat, with the tip of it blown off
+        let top = foot - tall * (1.0 - out).powf(1.75).min(0.86) - noise(x * 0.21, 4.0) * 1.6;
+        let there = (y - top + 0.5).clamp(0.0, 1.0);
+        let down = (y - foot + tall) / tall;
+        let line = 0.40 + 0.13 * noise(x * 0.24 / zoom, 9.0) + 0.05 * (x * 0.55 / zoom).sin();
+        let shade = smooth(-0.1, 0.25, (x - middle) / half + (noise(x * 0.12, y * 0.1) - 0.5) * 0.2);
+        let rock = mix(rgb(0xcfa9c9), rgb(0xb48fbb), shade);
+        let snow = mix(rgb(0xffffff), rgb(0xead9ec), shade);
+        let color = mix(snow, rock, smooth(line - 0.02, line + 0.03, down));
+        // its foot is in haze
+        (mix(color, paper, smooth(0.45, 1.0, down) * 0.8), there * 0.9)
+    });
+    for (row, colors) in [(rgb(0xf6c3d2), rgb(0xfbdce5)), (rgb(0xec9ab4), rgb(0xf8c4d3))].into_iter().enumerate() {
+        let near = row as f32;
+        let step = (8.0 + near * 3.0) * zoom;
+        for tree in 0..(w / step) as usize + 2 {
+            let seed = tree * 7 + row * 101;
+            let r = (4.6 + near * 1.8 + chance(seed, 1) * 3.2) * zoom.min(h / 70.0);
+            let x = (tree as f32 + (chance(seed, 2) - 0.5) * 1.1) * step + wind(t, tree as f32 * step) * 0.5;
+            let y = h - (1.0 - near) * r * 1.1 + 1.0 - chance(seed, 3) * 5.0 * zoom;
+            c.disc((x, y), r, colors.0, 1.0);
+            c.disc((x - r * 0.25, y - r * 0.32), r * 0.62, colors.1, 0.9);
+            c.disc((x + r * 0.45, y - r * 0.1), r * 0.3, colors.1, 0.6);
+        }
+    }
+}
+
 fn bough(c: &mut Canvas, home: &Home, t: f32, zoom: f32) {
     let Patch { x, y, w, h } = home.patch;
     let (bark, lit) = (rgb(0x6d4350), rgb(0xa67583));
@@ -414,6 +462,37 @@ fn drift(c: &mut Canvas, t: f32, what: &Drift, zoom: f32) {
 
 // ---- matcha ----
 
+/// hills behind the bamboo, each paler than the one before it, with mist lying between
+fn misty(c: &mut Canvas, t: f32, zoom: f32) {
+    let (w, h) = (c.w as usize, c.h);
+    let tall = (h * 0.3).min(52.0 * zoom);
+    let colors = [rgb(0xd3e3b8), rgb(0xbdd59b), rgb(0xa5c37e)];
+    let tops: Vec<[f32; 3]> = (0..w)
+        .map(|x| {
+            let x = x as f32 / zoom;
+            std::array::from_fn(|k| {
+                let k = k as f32;
+                let rise = noise(x * (0.018 + k * 0.004) + k * 17.0, 2.0) * 0.75 + noise(x * 0.06 + k * 5.0, 7.0) * 0.12;
+                h - tall * (0.62 - k * 0.24 + rise * (0.5 - k * 0.08))
+            })
+        })
+        .collect();
+    let paper = c.paper;
+    c.wash_below(tops.iter().flatten().copied().fold(h, f32::min) - 1.0, |x, y| {
+        let mut out = (paper, 0.0f32);
+        for (k, top) in tops[x as usize].iter().enumerate() {
+            let there = (y - top + 0.5).clamp(0.0, 1.0);
+            if there <= 0.0 {
+                continue;
+            }
+            let lies = 0.55 + 0.45 * noise(x * 0.03 / zoom - t * 0.12 + k as f32 * 9.0, y * 0.08);
+            let color = mix(colors[k], paper, smooth(0.0, tall * 0.34, y - top) * lies);
+            out = (mix(out.0, color, there), out.1.max(there));
+        }
+        out
+    });
+}
+
 fn grove(c: &mut Canvas, home: &Home, t: f32, zoom: f32) {
     let Patch { x, y, w, h } = home.patch;
     let foot = y + h;
@@ -462,10 +541,6 @@ fn grove(c: &mut Canvas, home: &Home, t: f32, zoom: f32) {
                 c.leaf(crown, tip, 2.0 * zoom, 0.4, (rgb(0x5d8a2f), rgb(0xa9c96b)), fade);
             }
         }
-    }
-    // a stand with a line of words under it has no ground to be in: its foot goes into mist
-    if foot < c.h - 6.0 {
-        c.mist((x, foot - (h * 0.4).min(20.0 * zoom)), (x + w, foot));
     }
 }
 
@@ -737,7 +812,7 @@ fn moon(c: &mut Canvas, home: &Home, t: f32, zoom: f32) {
     c.oval((at.0 + drift, at.1 + r * 0.5), w * 0.27, 1.5, 0.0, rgb(0x5f7fb6), 0.5);
 }
 
-fn ocean(c: &mut Canvas, t: f32, zoom: f32) {
+fn ocean(c: &mut Canvas, t: f32, zoom: f32, moon: Option<(f32, f32)>) {
     let (w, h) = (c.w as usize, c.h);
     let tall = (h * 0.34).min(60.0 * zoom);
     let colors = [rgb(0x16305f), rgb(0x1d4480), rgb(0x265f9f), rgb(0x2f7fb8), rgb(0x3d9cc6)];
@@ -749,7 +824,7 @@ fn ocean(c: &mut Canvas, t: f32, zoom: f32) {
     let tops: Vec<[f32; 5]> = (0..w)
         .map(|x| std::array::from_fn(|k| h - tall * (1.0 - k as f32 * 0.19) + 6.0 + swell(x as f32, k as f32)))
         .collect();
-    c.wash(|x, y| {
+    c.wash_below(tops.iter().flatten().copied().fold(h, f32::min) - 1.0, |x, y| {
         let tops = &tops[x as usize];
         let mut out = (colors[0], 0.0f32);
         for (k, top) in tops.iter().enumerate() {
@@ -764,25 +839,144 @@ fn ocean(c: &mut Canvas, t: f32, zoom: f32) {
             color = mix(color, rgb(0xdff4ff), foam * (0.4 + k as f32 * 0.13));
             let glint = noise(x * 0.16 - t * 0.5, y * 0.9 + k as f32 * 9.0 + t * 0.35);
             color = mix(color, rgb(0xa9dcf5), smooth(0.8, 0.97, glint) * 0.3);
+            // the moon lays a road on the water, broken up by every wave
+            if let Some((middle, much)) = moon {
+                let down = (y - (h - tall)) / tall;
+                let wide = (5.0 + down * 13.0) * zoom;
+                let off = (x - middle + (y * 0.5 + t * 1.3).sin() * 2.0).abs() / wide;
+                if off < 1.0 {
+                    let broken = noise(x * 0.13 / zoom + t * 0.3, y * 0.8 - t * 1.1 + k as f32 * 3.0);
+                    color = mix(color, rgb(0xfdf0c8), smooth(0.36, 0.66, broken) * (1.0 - off * off) * 0.85 * much);
+                }
+            }
             out = (mix(out.0, color, there), out.1.max(there));
         }
         out
     });
+    boat(c, t, zoom, |x| h - tall * 0.81 + 6.0 + swell(x, 1.0));
+}
+
+/// one small sail with a lantern in it, a long time crossing
+fn boat(c: &mut Canvas, t: f32, zoom: f32, water: impl Fn(f32) -> f32) {
+    let big = zoom.min(c.h / 80.0).max(0.6);
+    let run = c.w + 60.0 * big;
+    let x = (t * 1.5 + run * 0.78).rem_euclid(run) - 30.0 * big;
+    let y = water(x);
+    let tilt = ((water(x + 5.0) - water(x - 5.0)) / 10.0).clamp(-0.4, 0.4);
+    let at = |along: f32, up: f32| (x + (along + up * tilt) * big, y + (along * tilt - up) * big);
+    let (wood, sail, lit) = (rgb(0x3a2430), rgb(0xf3e6cf), rgb(0xffc873));
+    c.glow(at(-3.0, 3.0), 11.0 * big, lit, 0.4 + (t * 2.3).sin() * 0.05);
+    for n in 0..9 {
+        // the sail, row by row, bellied by the wind
+        let p = n as f32 / 8.0;
+        let belly = (p * PI).sin() * 1.6;
+        c.stroke(at(1.0, 3.0 + p * 13.0), at(1.8 + (1.0 - p) * 6.5 + belly, 3.0 + p * 12.0), (1.7 * big, 1.7 * big), mix(mix(sail, lit, 0.35), sail, p), 1.0);
+    }
+    c.stroke(at(0.0, 1.0), at(0.0, 17.0), (1.1, 0.8), wood, 1.0);
+    c.stroke(at(-7.0, 1.6), at(8.0, 1.6), (1.6 * big, 1.6 * big), rgb(0x7a4a45), 1.0);
+    c.stroke(at(-5.5, 0.2), at(6.2, 0.2), (2.2 * big, 2.2 * big), wood, 1.0);
+    c.disc(at(-3.0, 4.0), 1.3 * big, rgb(0xffe3a8), 1.0);
+    for n in 0..4 {
+        // and the lantern again in the water, in pieces
+        let down = 2.5 + n as f32 * 1.9;
+        let sway = (t * 2.0 + n as f32 * 1.7).sin() * 1.3;
+        c.stroke((x + (sway - 5.0) * big, y + down * big), (x + (sway - 1.0) * big, y + down * big), (0.9, 0.9), lit, 0.6 - n as f32 * 0.13);
+    }
 }
 
 // ---- rain ----
 
-fn rain(c: &mut Canvas, t: f32) {
+/// a row of houses along a wet street, somebody still up in some of them
+fn street(c: &mut Canvas, t: f32, zoom: f32) {
     let (w, h) = (c.w, c.h);
-    // lamps a street away, out of focus
-    for lamp in 0..(w / 46.0) as usize + 1 {
-        let at = (chance(lamp, 81) * w, h * (0.42 + chance(lamp, 82) * 0.46));
-        let r = 3.0 + chance(lamp, 83) * 4.0;
-        let color = [rgb(0xf2b872), rgb(0xe88f5e), rgb(0x7fb0d8), rgb(0xf5d29a)][lamp % 4];
-        let much = 0.2 + 0.07 * (t * (0.4 + chance(lamp, 84)) + lamp as f32).sin();
-        c.glow(at, r * 3.2, color, much * 1.1);
-        c.disc(at, r, color, much * 0.8);
-        c.stroke((at.0, h - 6.0), (at.0, h), (r * 0.5, r * 0.2), color, much * 0.6);
+    let kerb = h - (h * 0.09).min(13.0 * zoom);
+    let tall = (h * 0.27).min(38.0 * zoom);
+    // which house stands at each dot along, how far in from its left wall, and how wide it is
+    let row = |seed: usize| {
+        let mut out = Vec::with_capacity(w as usize);
+        let mut house = seed;
+        while out.len() < w as usize {
+            let wide = ((19.0 + chance(house, 91) * 17.0) * zoom) as usize;
+            out.extend((0..wide).map(|x| (house, x as f32, wide as f32)));
+            house += 1;
+        }
+        out
+    };
+    let rows = [row(500), row(900)];
+    let paper = c.paper;
+    let town = |x: f32, y: f32| {
+        let mut out = (paper, 0.0f32);
+        for (near, row) in rows.iter().enumerate() {
+            let (house, along, wide) = row[(x.max(0.0) as usize).min(row.len() - 1)];
+            let high = tall * if near == 0 { 0.7 + chance(house, 92) * 0.3 } else { 0.34 + chance(house, 92) * 0.3 };
+            let slope = (along - wide / 2.0).abs() / (wide / 2.0);
+            // a pitched roof, and on some of them a chimney
+            let roof = (5.0 + chance(house, 93) * 5.0) * zoom.min(h / 90.0);
+            let mut top = kerb - high + slope * roof;
+            let chimney = wide * (0.22 + chance(house, 94) * 0.1);
+            if chance(house, 95) > 0.45 && (along - chimney).abs() < 1.6 * zoom {
+                top = top.min(kerb - high - 1.0 * zoom);
+            }
+            let there = (y - top + 0.5).clamp(0.0, 1.0);
+            if there <= 0.0 {
+                continue;
+            }
+            let wall = if near == 0 { rgb(0x222d3c) } else { rgb(0x2b3848) };
+            // the wet edge of the roof has the sky on it
+            let mut color = mix(rgb(0x53687f), wall, smooth(0.0, 2.2, y - top));
+            let (bay, floor) = (7.0 * zoom, 9.0 * zoom);
+            let rooms = ((wide - 5.0 * zoom) / bay).floor().max(1.0);
+            let left = (wide - rooms * bay) / 2.0;
+            let (column, level) = (((along - left) / bay).floor(), ((kerb - y) / floor).floor());
+            let under = kerb - (level + 1.0) * floor > kerb - high + roof;
+            if under && (0.0..rooms).contains(&column) {
+                let (px, py) = ((along - left) / bay - column, (kerb - y) / floor - level);
+                if (0.24..0.76).contains(&px) && (0.3..0.8).contains(&py) {
+                    let id = house * 17 + column as usize * 5 + level as usize;
+                    // lights go on and off, one at a time and not often
+                    let up = smooth(0.5, 0.56, noise(t * 0.035 + chance(id, 97) * 50.0, id as f32));
+                    let lamp = [rgb(0xf6c27a), rgb(0xf0a765), rgb(0xffdca0)][id % 3];
+                    color = mix(rgb(0x18202c), mix(lamp, rgb(0xb5683f), py * 0.4), up * if near == 0 { 0.7 } else { 0.95 });
+                }
+            }
+            out = (mix(out.0, color, there), out.1.max(there));
+        }
+        out
+    };
+    c.wash_below(kerb - tall - 3.0 * zoom, |x, y| {
+        if y < kerb {
+            return town(x, y);
+        }
+        // the street has all of it again, upside down and shaken
+        let down = y - kerb;
+        let shake = (y * 1.1 + t * 2.4).sin() * (0.6 + down * 0.14) + (noise(x * 0.2, y * 0.7 - t) - 0.5) * 2.5;
+        let (color, much) = town(x + shake, kerb - 1.0 - down * 2.1);
+        let wet = mix(rgb(0x1b2531), color, much * 0.55 * (1.0 - down / (h - kerb + 1.0) * 0.5));
+        (mix(rgb(0x5a6f86), wet, smooth(0.0, 1.6, down)), 1.0)
+    });
+}
+
+fn rain(c: &mut Canvas, t: f32, zoom: f32) {
+    let (w, h) = (c.w, c.h);
+    street(c, t, zoom);
+    // street lamps, each with its own round of lit rain
+    let foot = h - (h * 0.05).min(7.0 * zoom);
+    let high = (h * 0.3).min(40.0 * zoom);
+    let apart = 88.0 * zoom;
+    for lamp in 0..(w / apart) as usize + 1 {
+        let x = (lamp as f32 + 0.3 + chance(lamp, 81) * 0.4) * apart;
+        let head = (x + 5.0 * zoom, foot - high);
+        let much = 0.5 + 0.04 * (t * 1.7 + lamp as f32 * 2.0).sin();
+        let (iron, warm) = (rgb(0x3d4b5c), rgb(0xffc67d));
+        c.glow((head.0, head.1 + 2.0), 19.0 * zoom, rgb(0xf2a65a), much);
+        c.stroke((x, foot), (x, head.1), (1.5, 1.2), iron, 1.0);
+        c.stroke((x, head.1), (head.0, head.1 - 1.0), (1.2, 1.2), iron, 1.0);
+        c.oval((head.0, head.1 + 1.0), 2.8 * zoom, 1.7 * zoom, 0.0, rgb(0xffe9c0), 1.0);
+        for n in 0..6 {
+            let y = foot + n as f32 * 1.3;
+            let sway = (t * 2.2 + n as f32 * 1.4).sin() * 1.4;
+            c.stroke((head.0 + sway - 2.5, y), (head.0 + sway + 2.5, y), (0.9, 0.9), warm, 0.55 - n as f32 * 0.07);
+        }
     }
     for drop in 0..((w * h / 230.0) as usize).min(600) {
         let near = chance(drop, 1);
@@ -813,6 +1007,21 @@ fn rain(c: &mut Canvas, t: f32) {
 }
 
 // ---- aurora ----
+
+/// how far the firs stand up out of the near ridge: each a spire with its boughs in steps
+fn firs(x: f32) -> f32 {
+    [(6.0, 0.0), (8.5, 40.0)]
+        .map(|(step, seed)| {
+            let tree = (x / step).floor();
+            let id = (tree + seed) as usize;
+            let off = (x - (tree + 0.35 + chance(id, 61) * 0.3) * step).abs();
+            let tall = 4.0 + chance(id, 62) * 9.0;
+            let bough = (off / 0.9).floor() * 0.9 * 0.75 + off * 0.25;
+            (tall - bough * 3.4).max(0.0)
+        })
+        .into_iter()
+        .fold(0.0, f32::max)
+}
 
 fn aurora(c: &mut Canvas, t: f32, zoom: f32) {
     let (w, h) = (c.w as usize, c.h);
@@ -868,12 +1077,12 @@ fn aurora(c: &mut Canvas, t: f32, zoom: f32) {
             let jag = |x: f32, s: f32| 1.0 - (noise(x, s) * 2.0 - 1.0).abs();
             [
                 h - tall * (0.3 + 0.7 * jag(x / zoom * 0.014 + 3.0, 5.0)) - jag(x * 0.07, 6.0) * 4.0,
-                h - tall * (0.12 + 0.4 * jag(x / zoom * 0.02 + 9.0, 2.0)) - jag(x * 0.11, 3.0) * 3.0,
+                h - tall * (0.08 + 0.3 * jag(x / zoom * 0.02 + 9.0, 2.0)) - firs(x / zoom) * zoom.min(h / 70.0),
             ]
         })
         .collect();
     let light = mix(green, teal, 0.4);
-    c.wash(|x, y| {
+    c.wash_below(ridge.iter().flatten().copied().fold(h, f32::min) - 1.0, |x, y| {
         let [far, near] = ridge[x as usize];
         let there = (y - far + 0.5).clamp(0.0, 1.0);
         let slope = ridge[(x as usize + 1).min(w - 1)][0] - far;

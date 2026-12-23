@@ -121,13 +121,13 @@ centred line which size it needs.
 | `creme` | cream | running stitch | flowers in a breeze |
 | `marble` | white | inlay | light running down gold veins |
 | `porcelain` | white glaze | double rim | blue waves |
-| `sakura` | blush | brush | a branch and falling petals |
-| `matcha` | tea green | brush | bamboo |
+| `sakura` | blush | brush | a snowy mountain over cherry trees, a branch and falling petals |
+| `matcha` | tea green | brush | bamboo in front of misty hills |
 | `dusk` | peach | plain | hills, sun, birds |
 | `koi` | pond green | plain | koi swimming, lilies and lotus |
-| `tide` | navy | plain | moon and swell |
-| `rain` | slate | dashes | rain and rings |
-| `aurora` | night | plain | curtains of light |
+| `tide` | navy | plain | a moon and its road on the swell, a lantern boat |
+| `rain` | slate | dashes | rain on a street of lit houses |
+| `aurora` | night | plain | curtains of light over a ridge of firs |
 | `lagoon` | deep water | beads | jellyfish and motes |
 | `kintsugi` | black glaze | mended seam | gold cracks |
 

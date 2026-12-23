@@ -22,16 +22,20 @@
 >   `esc`, 80 keys at once, and resizing from 50x15 to 170x44 all work; about 10% of one core.
 > - Things only move into the scenery after the page has been still for 0.35 s (`World::quiet`), and
 >   a group never paints outside its own place (`Canvas::within`).
-> - **Polish round after `3f24857`** (check `git status`: it may still be uncommitted):
+> - **Polish round after `3f24857`** (committed as `7f768ee`):
 >   - Sizes: 24x9 is the least (sign-in 30x10). Below 60 columns one pane shows at a time
 >     (`TWO_FROM` in `ui/grid.rs`); panes too thin to draw are skipped; popups go `short`.
 >   - Scenes grow with the window (`scenes::zoom`, 1 to 2.6).
 >   - A message landing stirs the scene: `motion.fire("stir", ..)` runs `App::scene_clock` faster.
 >   - The main screen fades in over 0.7 s ("dawn"). Each launch gets its own arrangement and
 >     starting time, set in `run()`; tests and dumps stay fixed.
->   - Big windows share the painting between cores (`canvas::share`). 240x60 is 4 to 7 ms a frame;
->     400x110 is 8 to 16 ms, so koi, tide, porcelain and aurora may drop to 30 fps there. The first
+>   - Big windows share the painting between cores (`canvas::share`). 240x60 is 5 to 11 ms a frame;
+>     400x110 is 10 to 20 ms, so most looks may drop to 30 fps there. The first
 >     marble or kintsugi frame works out the stone: 10 ms at 130x36, about 95 ms at 400x110.
+> - **Places, not patterns** (after `7f768ee`): rain is a wet street of houses whose windows go on
+>   and off (`street`), sakura has a snowy mountain over cherry trees (`valley`), tide has the moon's
+>   road on the water and a lantern boat (`boat`), matcha has misty hills (`misty`), aurora has firs.
+>   `Canvas::mist` fades a foot to what was behind it; `wash_below` skips the empty sky.
 > - Still not tried: `janem translucent`, a live Discord session, and the crossfade by eye.
 
 Written 2026-12-23 for a session that knows nothing. Read all of it before changing anything.

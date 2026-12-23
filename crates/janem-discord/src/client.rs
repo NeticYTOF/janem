@@ -460,6 +460,9 @@ pub enum ClientEvent {
     /// out of date. the thread itself is already in the cache, which is why the marker on
     /// a channel can move without waiting for that list
     ThreadsChanged(crate::GuildId),
+    /// a pin or an unpin in one channel. discord sends this and nothing else for it, so
+    /// it is the only honest signal that a pin list on screen has gone stale
+    PinsChanged(ChannelId),
     /// a picture from a share being watched, already reduced to brightness blocks
     Share {
         /// who is sharing, when the call knows which person that ssrc belongs to
@@ -1532,6 +1535,12 @@ fn apply_dispatch(cache: &CacheView, name: &str, body: &Value) -> Option<ClientE
         }
         "THREAD_LIST_SYNC" => {
             Some(ClientEvent::ThreadsChanged(GuildId::parse(body.get("guild_id")?.as_str()?).ok()?))
+        }
+        // a pin or an unpin: it names the channel it happened in, so only the list that
+        // could be on screen is asked for again
+        "CHANNEL_PINS_UPDATE" => {
+            let channel = ChannelId::parse(body.get("channel_id")?.as_str()?).ok()?;
+            Some(ClientEvent::PinsChanged(channel))
         }
         // a thread made or archived: the cache has it either way, and the list of active
         // threads is asked for again by whoever is reading the server

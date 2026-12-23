@@ -254,6 +254,14 @@ impl Live {
                         self.stale = true;
                     }
                 }
+                janem_discord::ClientEvent::PinsChanged(channel) => {
+                    // only the channel it names can be the one whose pins are on screen,
+                    // so a pin in somebody else's channel costs nothing
+                    if app.reading_channel().as_deref() == Some(channel.to_string().as_str()) {
+                        self.pins_dirty = true;
+                        self.dirty = true;
+                    }
+                }
                 janem_discord::ClientEvent::ThreadsChanged(_) => {
                     // the list is asked for again on the next tick rather than here: this
                     // only drains events, and a request is a thing the loop sends. one ask
@@ -9243,6 +9251,40 @@ mod tests {
             "the pin list is asked for again when somebody else pins"
         );
         assert!(!live.take_pins_refresh(), "and once per burst, not per pin");
+    }
+
+    #[test]
+    fn a_pin_or_an_unpin_asks_for_the_pins_of_that_channel_only() {
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (sender, events) = tokio::sync::mpsc::channel(4);
+        let mut live = Live::new(cache, events);
+        let mut app = main_app();
+        // what is being read is whatever the app says it is, so the test says it: a
+        // thread that is open is the channel the box is on
+        let open: u64 = 42;
+        app.thread_open = Some((open.to_string(), "1".to_owned()));
+        assert_eq!(app.reading_channel().as_deref(), Some("42"));
+
+        // a pin somewhere else is not this list's business
+        sender
+            .try_send(janem_discord::ClientEvent::PinsChanged(janem_discord::ChannelId(open + 1)))
+            .expect("the event channel has room");
+        live.pump(&mut app);
+        assert!(
+            !live.take_pins_refresh(),
+            "a pin in another channel leaves the list alone"
+        );
+
+        // the channel being read is the one the box can be showing
+        sender
+            .try_send(janem_discord::ClientEvent::PinsChanged(janem_discord::ChannelId(open)))
+            .expect("the event channel has room");
+        live.pump(&mut app);
+        assert!(
+            live.take_pins_refresh(),
+            "the pins of the channel being read are asked for again"
+        );
+        assert!(!live.take_pins_refresh(), "and once per burst, not per event");
     }
 
     #[test]

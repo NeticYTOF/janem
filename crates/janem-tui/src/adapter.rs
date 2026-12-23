@@ -245,9 +245,10 @@ pub fn snapshot(
                     let people = people
                         .into_iter()
                         .map(|person| crate::app::VoiceElsewhere {
-                            name: cache
-                                .member_name(guild_id, person.user)
-                                .unwrap_or_else(|| person.user.to_string()),
+                            name: match person.name {
+                                name if name.is_empty() => person.user.to_string(),
+                                name => name,
+                            },
                             muted: person.muted,
                             deaf: person.deaf,
                             stream: person.stream,

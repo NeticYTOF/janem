@@ -106,6 +106,9 @@ pub struct VoiceWhere {
     pub self_stream: bool,
     /// with their camera on
     pub self_video: bool,
+    /// what they were called when they came in, which is all there is for somebody who is
+    /// not in the list of people. empty when it was not said
+    pub name: String,
 }
 
 /// one person sitting in a voice channel, as the server last said
@@ -116,6 +119,8 @@ pub struct VoiceWhere {
 pub struct VoiceInRoom {
     /// who it is
     pub user: UserId,
+    /// what to call them, empty when nobody said
+    pub name: String,
     /// muted on their end
     pub muted: bool,
     /// deafened on their end
@@ -382,6 +387,7 @@ impl Cache {
             }
             rooms.entry(where_.channel).or_default().push(VoiceInRoom {
                 user: *user,
+                name: self.voice_name(guild, *user, where_),
                 muted: where_.self_mute,
                 deaf: where_.self_deaf,
                 stream: where_.self_stream,
@@ -389,6 +395,31 @@ impl Cache {
             });
         }
         rooms.into_iter().collect()
+    }
+
+    /// what somebody in voice is called there
+    fn voice_name(&self, guild: GuildId, user: UserId, at: &VoiceWhere) -> String {
+        let told = || Some(at.name.clone()).filter(|name| !name.is_empty());
+        let known = || self.users.get(&user).map(|user| user.display_name().to_owned());
+        self.member_name(guild, user).or_else(told).or_else(known).unwrap_or_default()
+    }
+
+    /// everybody in one call, by name, so that nobody moves when somebody else mutes
+    pub fn in_call(&self, channel: ChannelId) -> Vec<crate::voice::VoiceMember> {
+        let there = self.voice.iter().filter(|(_, at)| at.channel == channel);
+        let mut there: Vec<_> = there
+            .map(|((guild, user), at)| crate::voice::VoiceMember {
+                user_id: user.to_string(),
+                name: self.voice_name(*guild, *user, at),
+                channel_id: channel.to_string(),
+                self_mute: at.self_mute,
+                self_deaf: at.self_deaf,
+                self_stream: at.self_stream,
+                self_video: at.self_video,
+            })
+            .collect();
+        there.sort_by_cached_key(|member| (member.name.to_lowercase(), member.user_id.clone()));
+        there
     }
 
     /// what to call somebody in a guild: their nickname, their display name, or nothing
@@ -874,6 +905,7 @@ impl Cache {
                 self_deaf: state.self_deaf,
                 self_stream: state.self_stream,
                 self_video: state.self_video,
+                name: String::new(),
             };
             self.voice.insert((guild, state.user_id), at);
         }
@@ -1762,16 +1794,14 @@ impl Cache {
     }
 
     fn apply_voice_state(&mut self, body: &Value) -> Result<(), Error> {
-        let guild = body
-            .get("guild_id")
-            .and_then(Value::as_str)
-            .ok_or_else(|| Error::Protocol("voice state with no guild".to_owned()))?;
-        let guild = GuildId::parse(guild)?;
-        let user = body
-            .get("user_id")
-            .and_then(Value::as_str)
+        // a call between people is in no server, and is kept under none
+        let guild = match body.get("guild_id").and_then(Value::as_str) {
+            Some(guild) => GuildId::parse(guild)?,
+            None => GuildId(0),
+        };
+        let said = crate::voice::member_from_state(body)
             .ok_or_else(|| Error::Protocol("voice state with no user".to_owned()))?;
-        let user = UserId::parse(user)?;
+        let user = UserId::parse(&said.user_id)?;
         match body.get("channel_id").and_then(Value::as_str) {
             Some(channel) => {
                 self.voice.insert(
@@ -1785,6 +1815,7 @@ impl Cache {
                             .and_then(Value::as_bool)
                             .unwrap_or(false),
                         self_video: body.get("self_video").and_then(Value::as_bool).unwrap_or(false),
+                        name: said.name,
                     },
                 );
             }
@@ -2356,6 +2387,10 @@ mod tests {
             )
             .expect("a leave");
         // an empty room is not in the list at all: the list carries rooms with people
+        // a call between people is not in a server, and is not an error either
+        let call = json!({ "guild_id": null, "user_id": "2", "channel_id": "700" });
+        cache.apply("VOICE_STATE_UPDATE", &call).expect("a call");
+        assert_eq!(cache.in_call(ChannelId(700)).len(), 1);
         let rooms = cache.voice_rooms(GuildId(100));
         assert_eq!(rooms.len(), 1, "{rooms:?}");
         assert_eq!(rooms[0].0, ChannelId(501));

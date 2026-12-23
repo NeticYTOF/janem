@@ -929,9 +929,8 @@ async fn run_loop(
     // opens once both are here
     let mut ticket = crate::voice::VoiceTicket::default();
     let mut voice_open = false;
-    // who is in each voice channel, from the gateway's voice states
-    let mut voice_members: std::collections::HashMap<String, Vec<crate::voice::VoiceMember>> =
-        std::collections::HashMap::new();
+    // the call that is on, and who was last said to be in it
+    let mut in_call: (String, Vec<crate::voice::VoiceMember>) = Default::default();
     // the task that owns a joined call, so leaving can stop it instead of leaving a
     // socket and a microphone running behind an idle screen
     let mut voice_task: Option<tokio::task::JoinHandle<()>> = None;
@@ -1024,30 +1023,6 @@ async fn run_loop(
                         // socket opens once there is enough to open it with.
                         let me = cache.read(|cache| cache.me().map(|user| user.id.to_string()));
                         if name == "VOICE_STATE_UPDATE" {
-                            // who is where, kept for the interface. a state with no
-                            // channel is somebody leaving voice, and their row goes.
-                            if let Some(member) = crate::voice::member_from_state(&body) {
-                                for list in voice_members.values_mut() {
-                                    list.retain(|known| known.user_id != member.user_id);
-                                }
-                                if !member.channel_id.is_empty() {
-                                    voice_members
-                                        .entry(member.channel_id.clone())
-                                        .or_default()
-                                        .push(member.clone());
-                                }
-                                let joined = ticket.channel_id.clone();
-                                if !joined.is_empty() {
-                                    let list =
-                                        voice_members.get(&joined).cloned().unwrap_or_default();
-                                    let _ = events
-                                        .send(ClientEvent::VoiceMembers {
-                                            channel_id: joined,
-                                            members: list,
-                                        })
-                                        .await;
-                                }
-                            }
                             let mine = body.get("user_id").and_then(|id| id.as_str()).map(str::to_owned);
                             if mine == me {
                                 match crate::voice::session_from_state(&body) {
@@ -1210,6 +1185,27 @@ async fn run_loop(
                             && events.send(event).await.is_err()
                         {
                             return;
+                        }
+                        // everybody in the call is listed, whoever was there first, and again
+                        // when one of them comes, goes, mutes or is called something else
+                        if matches!(
+                            name.as_str(),
+                            "VOICE_STATE_UPDATE" | "READY" | "READY_SUPPLEMENTAL" | "GUILD_CREATE"
+                                | "GUILD_MEMBER_UPDATE" | "GUILD_MEMBERS_CHUNK"
+                        ) {
+                            let there = match ChannelId::parse(&ticket.channel_id) {
+                                Ok(channel) => cache.read(|cache| cache.in_call(channel)),
+                                Err(_) => Vec::new(),
+                            };
+                            let now = (ticket.channel_id.clone(), there);
+                            if now != in_call {
+                                // a call that was left is said to be empty
+                                let left = now.0.is_empty();
+                                let channel_id = if left { in_call.0.clone() } else { now.0.clone() };
+                                in_call = now;
+                                let members = in_call.1.clone();
+                                let _ = events.send(ClientEvent::VoiceMembers { channel_id, members }).await;
+                            }
                         }
                         // a dm was made, renamed, closed or had somebody put in it
                         // or taken out. the rail is built from the list the server
@@ -2629,6 +2625,44 @@ mod tests {
         let read = json!([{ "channel_id": "11", "message_id": "50", "read_state_type": 0 }]);
         assert_eq!(sent["read_states"], read, "only what was behind, and only what holds messages");
         assert!(bench.cache.read(|cache| cache.to_read(GuildId(10)).is_empty() && !cache.is_unread(ChannelId(11))));
+    }
+
+    #[tokio::test]
+    async fn everybody_who_is_in_a_call_is_listed_and_not_only_who_comes_after() {
+        let mut bench = bench("http://127.0.0.1:9");
+        let hear = |name: &str, body: Value| GatewaySignal::Dispatch { name: name.to_owned(), body, sequence: 1 };
+        for (name, body) in [
+            ("READY", json!({ "user": { "id": "1", "username": "me" }, "guilds": [] })),
+            ("GUILD_CREATE", json!({ "id": "10", "name": "here", "voice_states": [{ "user_id": "9", "channel_id": "11" }],
+                "members": [{ "nick": "captain", "user": { "id": "9", "username": "sam" } }],
+                "channels": [{ "id": "11", "guild_id": "10", "type": 2, "name": "talk", "position": 0 }] })),
+            ("VOICE_STATE_UPDATE", json!({ "guild_id": "10", "channel_id": "11", "user_id": "1", "session_id": "s",
+                "member": { "user": { "id": "1", "username": "me" } } })),
+        ] {
+            bench.signals.send(hear(name, body)).await.unwrap();
+        }
+        async fn listed(bench: &mut Bench) -> Vec<String> {
+            let wait = std::time::Duration::from_secs(2);
+            loop {
+                match tokio::time::timeout(wait, bench.events.recv()).await {
+                    Ok(Some(ClientEvent::VoiceMembers { members, .. })) => {
+                        return members.into_iter().map(|member| member.name).collect();
+                    }
+                    Ok(Some(_)) => {}
+                    _ => panic!("nobody was listed"),
+                }
+            }
+        }
+        assert_eq!(listed(&mut bench).await, ["captain", "me"]);
+        // somebody this client has never heard of goes by what they are called there
+        let stranger = json!({ "guild_id": "10", "channel_id": "11", "user_id": "8",
+            "member": { "nick": "bo", "user": { "id": "8", "username": "robert" } } });
+        bench.signals.send(hear("VOICE_STATE_UPDATE", stranger)).await.unwrap();
+        assert_eq!(listed(&mut bench).await, ["bo", "captain", "me"]);
+        // and a call that was left has nobody in it
+        let left = json!({ "guild_id": "10", "channel_id": null, "user_id": "1", "session_id": "s" });
+        bench.signals.send(hear("VOICE_STATE_UPDATE", left)).await.unwrap();
+        assert!(listed(&mut bench).await.is_empty());
     }
 
     #[tokio::test]

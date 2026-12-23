@@ -312,6 +312,8 @@ impl Live {
                 self.dirty = true;
             }
             janem_discord::ClientEvent::VoiceMembers { channel_id, members } => {
+                // the cursor stays on whoever it was on, or the wrong one is muted
+                let on = app.voice_members.get(app.voice_index).map(|row| row.user_id.clone());
                 app.voice_members = members
                     .iter()
                     .map(|member| crate::app::VoiceRow {
@@ -346,6 +348,8 @@ impl Live {
                             .unwrap_or(false),
                     })
                     .collect();
+                let at = app.voice_members.iter().position(|row| on.as_ref() == Some(&row.user_id));
+                app.voice_index = at.unwrap_or(app.voice_index).min(app.voice_members.len().saturating_sub(1));
                 // the status line counts who is in the call, because a number is the
                 // fastest way to know whether the call is the one you meant to join
                 if app.voice.as_deref() == Some(channel_id.as_str())
@@ -367,7 +371,10 @@ impl Live {
                             // whether this build can carry sound is kept for the status
                             // line's microphone slot, which is the one place that says it
                             app.voice_sound = *sound;
-                            "voice: connected".to_owned()
+                            match app.voice_members.len() {
+                                0 => "voice: connected".to_owned(),
+                                there => format!("voice: connected, {there} in the call"),
+                            }
                         }
                         janem_discord::VoiceState::Closed(reason) => format!("voice: {reason}"),
                     };

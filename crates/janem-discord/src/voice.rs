@@ -945,9 +945,11 @@ pub struct VoiceMember {
 pub fn member_from_state(body: &Value) -> Option<VoiceMember> {
     // a guild voice state carries the member, so the name comes with it rather than
     // needing a second lookup
-    let user = body.get("member").and_then(|member| member.get("user"));
-    let name = user
-        .and_then(|user| user.get("global_name").and_then(Value::as_str))
+    let member = body.get("member");
+    let user = member.and_then(|member| member.get("user"));
+    let name = member
+        .and_then(|member| member.get("nick").and_then(Value::as_str))
+        .or_else(|| user.and_then(|user| user.get("global_name").and_then(Value::as_str)))
         .or_else(|| user.and_then(|user| user.get("username").and_then(Value::as_str)))
         .unwrap_or_default()
         .to_owned();

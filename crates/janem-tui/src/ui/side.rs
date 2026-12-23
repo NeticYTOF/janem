@@ -342,6 +342,13 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, look: Look, plane: Colo
     let mut owners: Vec<Option<usize>> = Vec::new();
     let mut selected = None;
     for (index, channel) in app.snapshot.channels.iter().enumerate() {
+        // a filter narrows the list to what matches, and a category has no place in a
+        // narrowed list: what is left is the channels themselves
+        if let Some(wanted) = &app.channel_filter {
+            if channel.is_category || !channel.name.to_lowercase().contains(wanted) {
+                continue;
+            }
+        }
         // a folded category is one row standing in for what is under it
         if app.hidden_by_fold(index) {
             continue;

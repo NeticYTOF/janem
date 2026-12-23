@@ -1720,6 +1720,10 @@ pub struct App {
     /// the channel a jump across servers is heading for, by id: it is not in the
     /// snapshot until its own server's channels arrive, so it is picked up then
     pub pending_channel: Option<String>,
+    /// what the channel list is narrowed to, when it is narrowed at all
+    pub channel_filter: Option<String>,
+    /// whether the box on screen is the channel list's filter rather than anything else
+    pub filtering_channels: bool,
     /// the forum whose posts the channel list is showing, as (id, name)
     pub forum: Option<(String, String)>,
     /// the post under the cursor inside that forum
@@ -1932,6 +1936,8 @@ impl App {
             commands_for: None,
             jump_to: None,
             pending_channel: None,
+            channel_filter: None,
+            filtering_channels: false,
             forum: None,
             post_index: 0,
     forum_tag_list: Vec::new(),
@@ -4789,6 +4795,7 @@ pub(crate) const PALETTE: &[(&str, crate::keymap::Binding, &str)] = {
         ("half a page up", Binding::HalfPageUp, "channel"),
         ("half a page down", Binding::HalfPageDown, "channel"),
         ("fold the category you are in", Binding::Fold, "channel"),
+        ("narrow the channel list to what matches", Binding::PaneFilter, "channel"),
         ("load more members", Binding::MembersMore, "channel"),
         ("pins in this channel", Binding::Pins, "message"),
         ("find a gif", Binding::Gifs, "any"),

@@ -48,6 +48,10 @@ struct Cli {
     #[arg(long, global = true, default_value = "idle")]
     login_state: String,
 
+    /// narrow the dumped channel list to this, so the frame shows a filter at work
+    #[arg(long, global = true)]
+    channel_filter: Option<String>,
+
     /// how close the dumped viewer is looking, in doublings
     #[arg(long, global = true, default_value_t = 0)]
     viewer_zoom: u8,
@@ -241,6 +245,7 @@ fn main() -> anyhow::Result<()> {
             // opened by the branch above rather than by open_overlay
             app.viewer_zoom = cli.viewer_zoom;
         }
+        app.channel_filter = cli.channel_filter.as_ref().map(|text| text.to_lowercase());
         let text = if cli.ansi {
             janem_tui::dump_frame_ansi(&app, width, height)
         } else {

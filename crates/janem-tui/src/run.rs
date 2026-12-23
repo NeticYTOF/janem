@@ -720,7 +720,9 @@ impl Live {
         // put back every picture that has already been fetched, so scrolling and
         // rebuilding the snapshot does not throw the images away
         for row in &mut app.snapshot.messages {
-            if let Some(paths) = self.media.get(&row.id) {
+            if !app.settings.pictures {
+                row.medias.clear();
+            } else if let Some(paths) = self.media.get(&row.id) {
                 row.medias = paths.clone();
             }
         }
@@ -2595,6 +2597,14 @@ fn pick_settings(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
             let on = app.toggle_noise();
             return Action::SetNoiseSuppression { on };
         }
+        row @ ("24 hour time" | "pictures" | "send typing") => {
+            let at = app.overlay.as_ref().map(|overlay| overlay.selected).unwrap_or(0);
+            app.toggle_setting(row);
+            app.open_overlay(OverlayKind::Settings);
+            if let Some(overlay) = &mut app.overlay {
+                overlay.selected = at;
+            }
+        }
         "motion" => {
             // the list is open and the row is the same row, so it is changed in place
             app.toggle_motion();
@@ -3421,6 +3431,9 @@ fn take_last_file(app: &mut App) -> Action {
 }
 
 fn wanted_attachment(app: &mut App) -> Action {
+    if !app.settings.pictures {
+        return Action::None;
+    }
     // the cursor's message goes first, so what a person is looking at arrives before
     // what is merely nearby
     let mut order = app.visible_messages.borrow().clone();
@@ -5370,6 +5383,7 @@ pub fn run(
         if app.editing
             && app.composer.len() > before
             && !app.composer.starts_with('/')
+            && app.settings.typing
             && typed.is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(8))
             && let Some(channel) = app.composer_channel()
         {

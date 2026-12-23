@@ -652,6 +652,7 @@ fn with_times(content: &str) -> String {
             let mut parts = from[3..end].split(':');
             let when = Local.timestamp_opt(parts.next()?.parse().ok()?, 0).single()?;
             let format = match parts.next() {
+                Some("t") if HOURS24.load(std::sync::atomic::Ordering::Relaxed) => "%H:%M",
                 Some("t") => "%-I:%M %p",
                 Some("T") => "%-I:%M:%S %p",
                 Some("d") => "%-d/%-m/%Y",
@@ -692,10 +693,20 @@ fn ago(seconds: i64) -> String {
     if seconds > 0 { format!("in {count} {unit}") } else { format!("{count} {unit} ago") }
 }
 
+static HOURS24: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// how times are written from here on
+pub fn use_24_hours(on: bool) {
+    HOURS24.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub fn clock(timestamp: &str) -> String {
     use chrono::{DateTime, Local};
     match DateTime::parse_from_rfc3339(timestamp) {
-        Ok(parsed) => parsed.with_timezone(&Local).format("%-I:%M %p").to_string().to_lowercase(),
+        Ok(parsed) => {
+            let form = if HOURS24.load(std::sync::atomic::Ordering::Relaxed) { "%H:%M" } else { "%-I:%M %p" };
+            parsed.with_timezone(&Local).format(form).to_string().to_lowercase()
+        }
         Err(_) => String::new(),
     }
 }

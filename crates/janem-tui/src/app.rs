@@ -723,6 +723,17 @@ fn settings_items(app: &App) -> Vec<OverlayItem> {
             "off - everything is simply there".to_owned()
         }),
     });
+    for (label, on, when_on, when_off) in [
+        ("24 hour time", app.settings.clock24, "on - 17:05", "off - 5:05 pm"),
+        ("pictures", app.settings.pictures, "on - drawn under the message", "off - named, and o opens them"),
+        ("send typing", app.settings.typing, "on - others see the dots", "off - nobody is told"),
+    ] {
+        items.push(OverlayItem {
+            label: label.to_owned(),
+            key: Some("enter".to_owned()),
+            description: Some(if on { when_on } else { when_off }.to_owned()),
+        });
+    }
     items.push(OverlayItem {
         label: "messages kept per channel".to_owned(),
         key: Some("enter".to_owned()),
@@ -1203,6 +1214,12 @@ pub struct Settings {
     pub noise_suppression: bool,
     /// whether things move from one place to another or are simply there
     pub motion: bool,
+    /// whether times are written out of twenty four
+    pub clock24: bool,
+    /// whether pictures are fetched and drawn in the conversation
+    pub pictures: bool,
+    /// whether others are told when something is being typed
+    pub typing: bool,
     /// the accounts janem holds a session for, as (id, name), for the switch list
     pub accounts: Vec<(String, String)>,
     /// the id of the account in use, when it is one of them
@@ -1221,6 +1238,9 @@ impl Default for Settings {
             notifications: true,
             noise_suppression: true,
             motion: true,
+            clock24: false,
+            pictures: true,
+            typing: true,
             accounts: Vec::new(),
             account: None,
             folded: Vec::new(),
@@ -2435,6 +2455,22 @@ impl App {
             (true, false) => "motion is on, for this run only".to_owned(),
             (false, false) => "motion is off, for this run only".to_owned(),
         });
+    }
+
+    /// flip one of the plain yes or no settings, by the name its row has
+    pub fn toggle_setting(&mut self, row: &str) {
+        let (name, value) = match row {
+            "24 hour time" => ("clock24", &mut self.settings.clock24),
+            "pictures" => ("pictures", &mut self.settings.pictures),
+            "send typing" => ("typing", &mut self.settings.typing),
+            _ => return,
+        };
+        *value = !*value;
+        let on = *value;
+        crate::adapter::use_24_hours(self.settings.clock24);
+        if !self.save_setting("ui", name, if on { "on" } else { "off" }) {
+            self.notice = Some(format!("{row} is changed for this run only"));
+        }
     }
 
     /// turn the room filter on or off, remember it, and say what it is now

@@ -399,6 +399,9 @@ fn run_tui(
         noise_suppression: ui_flag(&config, "noise_suppression", true),
         // whether anything on screen moves
         motion: ui_flag(&config, "motion", true),
+        clock24: ui_flag(&config, "clock24", false),
+        pictures: ui_flag(&config, "pictures", true),
+        typing: ui_flag(&config, "typing", true),
         // the categories folded shut last time, from the same ui table
         folded: config
             .ui
@@ -420,6 +423,7 @@ fn run_tui(
     app.channel_width.set(ui_number(&config, "channel_width", 23).clamp(12, 40));
     app.member_width.set(ui_number(&config, "member_width", 24).clamp(14, 40));
 
+    janem_tui::adapter::use_24_hours(app.settings.clock24);
     app.scenery = ui_flag(&config, "scenery", true);
     // picked in the list, a theme is written here, so it survives the run
     app.theme_path = theme_path.clone().or_else(janem_tui::theme::default_path);

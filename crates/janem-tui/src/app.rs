@@ -820,6 +820,13 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
             description: None,
         });
     }
+    if member.id == app.snapshot.me {
+        items.push(OverlayItem {
+            label: "change your name".to_owned(),
+            key: Some("enter".to_owned()),
+            description: Some("across discord".to_owned()),
+        });
+    }
     if member.bot {
         items.push(OverlayItem {
             label: "a bot".to_owned(),
@@ -1648,6 +1655,8 @@ pub struct App {
     /// the thread whose name is being typed, when the prompt is a rename: a prompt that
     /// forgot why it was opened would rename the wrong thing
     pub renaming_thread: Option<String>,
+    /// a prompt is open to change the name discord shows for this account
+    pub renaming_self: bool,
     /// has the direct message list been asked for yet
     pub dm_requested: bool,
     /// the servers whose threads have been asked for, so a channel row can say when a
@@ -1904,6 +1913,7 @@ impl App {
             requested_media: std::collections::HashSet::new(),
             thread_open: None,
             renaming_thread: None,
+    renaming_self: false,
             dm_requested: false,
         threads_asked: std::collections::HashSet::new(),
             autocomplete: None,
@@ -2034,6 +2044,18 @@ impl App {
     /// the hint is the box's own, because an empty answer here keeps the name rather
     /// than clearing anything, and one place builds this prompt so the menu and the
     /// frame a render draws cannot say different things
+    /// the prompt that changes the name discord shows for this account
+    pub fn rename_self_prompt(&mut self, current: &str) {
+        self.renaming_self = true;
+        self.open_overlay(OverlayKind::Prompt);
+        if let Some(overlay) = &mut self.overlay {
+            overlay.title = Some("your name across discord".to_owned());
+            // the box starts empty: the card behind it already says what the name is
+            overlay.query = String::new();
+            let _ = current;
+        }
+    }
+
     pub fn rename_thread_prompt(&mut self, thread: &str, name: &str) {
         let mut overlay = Overlay::of(OverlayKind::Prompt, Vec::new());
         overlay.title = Some("the thread's name".to_owned());

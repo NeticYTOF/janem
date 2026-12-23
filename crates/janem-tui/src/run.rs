@@ -213,7 +213,13 @@ impl Live {
                 janem_discord::ClientEvent::Error(error) => {
                     app.notice = Some(error.message());
                 }
-                janem_discord::ClientEvent::SearchResults { messages, .. } => {
+                janem_discord::ClientEvent::SearchResults { messages, query, .. } => {
+                    // the answer to a box that was closed, or to half of what is in it by
+                    // now, is not wanted any more
+                    let asked = app.overlay.as_ref().filter(|overlay| overlay.kind == OverlayKind::Search);
+                    if asked.is_none_or(|overlay| overlay.query.trim() != query.trim()) {
+                        continue;
+                    }
                     app.snapshot.search_results = messages
                         .iter()
                         .map(|message| {
@@ -458,6 +464,9 @@ impl Live {
                     self.dirty = true;
                 }
                 janem_discord::ClientEvent::Gifs { gifs, .. } => {
+                    if app.overlay.as_ref().is_none_or(|overlay| overlay.kind != OverlayKind::Gifs) {
+                        continue;
+                    }
                     app.snapshot.gifs = gifs
                         .iter()
                         .map(|gif| (gif.title.clone(), gif.url.clone(), gif.dims()))
@@ -477,6 +486,13 @@ impl Live {
                     app.gif_searched = Some(query);
                 }
                 janem_discord::ClientEvent::Pins { channel_id, messages } => {
+                    // pinning something brings the list as well, and nobody asked to see it
+                    let wanted = std::mem::take(&mut app.pins_wanted);
+                    let open = app.overlay.as_ref().map(|overlay| overlay.kind);
+                    let here = pins_are_here(app, &channel_id.to_string());
+                    if !here && !wanted {
+                        continue;
+                    }
                     app.snapshot.pins = messages
                         .iter()
                         .map(|message| {
@@ -491,9 +507,9 @@ impl Live {
                     // moved on is kept, but it does not open over the channel being read,
                     // because a list of another channel's pins under this one's name is a
                     // list that lies about where it came from
-                    if pins_are_here(app, &channel_id.to_string()) {
+                    if here && (open == Some(OverlayKind::Pins) || wanted && open.is_none()) {
                         app.open_overlay(OverlayKind::Pins);
-                    } else {
+                    } else if !here {
                         app.notice = Some(
                             "pins arrived for another channel, shift+p asks again here".to_owned(),
                         );
@@ -705,6 +721,9 @@ impl Live {
         app.snapshot.posts = was.posts;
         app.snapshot.commands = was.commands;
         app.snapshot.stickers = was.stickers;
+        app.snapshot.gifs = was.gifs;
+        app.snapshot.pins = was.pins;
+        app.snapshot.search_results = was.search_results;
         self.freshen_posts(app);
         app.granted = self.cache.read(|cache| {
             // an old post is not known, and what goes in it is up to its forum
@@ -2532,14 +2551,19 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
             app.open_overlay(OverlayKind::Reactions);
             Action::None
         }
-        Binding::Pins => match app.selected_channel().map(|channel| channel.id.clone()) {
-            Some(channel) => Action::FetchPins { channel },
+        Binding::Pins => match app.reading_channel() {
+            Some(channel) => {
+                app.pins_wanted = true;
+                Action::FetchPins { channel }
+            }
             None => {
                 app.notice = Some("pick a channel first, j and k walk the channel list".to_owned());
                 Action::None
             }
         },
         Binding::Search => {
+            // what was found last time may have been somewhere else
+            app.snapshot.search_results.clear();
             app.open_overlay(OverlayKind::Search);
             Action::None
         }
@@ -4962,7 +4986,7 @@ fn pick_message_action(app: &mut App, picked: Option<&crate::app::OverlayItem>) 
                 _ => Action::None,
             }
         }
-        "pin" => {
+        "pin" | "unpin" => {
             let Some(message) = app.selected_message().map(|row| row.id.clone()) else {
                 app.notice = Some("there is no message under the cursor".to_owned());
                 return Action::None;
@@ -4971,9 +4995,9 @@ fn pick_message_action(app: &mut App, picked: Option<&crate::app::OverlayItem>) 
                 app.notice = Some("pick a channel first, j and k walk the channel list".to_owned());
                 return Action::None;
             };
-            // the same row pins and unpins: which one it is comes from the pin list,
+            // the same row pins and unpins: which one it is comes from the message itself,
             // so nobody has to know a second key
-            let pinned = app.snapshot.pins.iter().any(|(id, _)| id == &message);
+            let pinned = app.selected_message().is_some_and(|row| row.pinned);
             app.notice = Some(if pinned {
                 "unpinned".to_owned()
             } else {
@@ -9557,9 +9581,59 @@ mod tests {
         );
         assert_eq!(
             app.overlay.as_ref().map(|overlay| overlay.items.len()),
-            Some(0),
-            "the open pin list followed the snapshot, which is empty here"
+            Some(shown),
+            "something else happening leaves the list as it was"
         );
+        let answer = |id: u64| janem_discord::ClientEvent::Pins {
+            channel_id: janem_discord::ChannelId(id),
+            messages: Vec::new(),
+        };
+        // the server is not one the cache has, so a thread stands for what is being read
+        app.thread_open = Some(("77".to_owned(), "a thread".to_owned()));
+        sender.try_send(answer(77)).unwrap();
+        live.pump(&mut app);
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.items.len()), Some(0));
+    }
+
+    #[test]
+    fn an_answer_nobody_is_waiting_for_opens_nothing() {
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (sender, events) = tokio::sync::mpsc::channel(8);
+        let mut live = Live::new(cache, events);
+        let mut app = main_app();
+        app.thread_open = Some(("77".to_owned(), "a thread".to_owned()));
+        let here = janem_discord::ChannelId(77);
+        let pins = || janem_discord::ClientEvent::Pins { channel_id: here, messages: Vec::new() };
+        let found = |query: &str| janem_discord::ClientEvent::SearchResults {
+            nonce: String::new(),
+            channel_id: here,
+            query: query.to_owned(),
+            messages: Vec::new(),
+        };
+        let gifs =
+            || janem_discord::ClientEvent::Gifs { nonce: String::new(), query: String::new(), gifs: Vec::new() };
+        // the list that comes after pinning a message, a search and a gif search given up on
+        for late in [pins(), found("up"), gifs()] {
+            sender.try_send(late).unwrap();
+            live.pump(&mut app);
+            assert!(app.overlay.is_none());
+        }
+        // and the one that was asked for does open, in the thread it was asked for in
+        let asked = handle_key(&mut app, key(KeyCode::Char('P')));
+        assert_eq!(asked, Action::FetchPins { channel: "77".to_owned() });
+        sender.try_send(pins()).unwrap();
+        live.pump(&mut app);
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::Pins));
+        // what was found for half a word does not replace what is there for the whole of it
+        app.open_overlay(OverlayKind::Search);
+        app.overlay.as_mut().unwrap().query = "upstairs".to_owned();
+        app.snapshot.search_results = vec![("5".to_owned(), "wren: upstairs".to_owned())];
+        sender.try_send(found("up")).unwrap();
+        live.pump(&mut app);
+        assert_eq!(app.snapshot.search_results.len(), 1);
+        sender.try_send(found("upstairs")).unwrap();
+        live.pump(&mut app);
+        assert!(app.snapshot.search_results.is_empty());
     }
 
     #[test]
@@ -10534,8 +10608,9 @@ mod tests {
         assert!(app.notice.as_deref().unwrap_or_default().contains("pinned"));
 
         // once it is in the pin list, the same row takes it back out
-        app.snapshot.pins = vec![(id, "a pin".to_owned())];
+        app.snapshot.messages[0].pinned = true;
         app.open_overlay(OverlayKind::Actions);
+        assert_eq!(app.overlay.as_ref().unwrap().items[row].label, "unpin");
         if let Some(overlay) = &mut app.overlay {
             overlay.selected = row;
         }

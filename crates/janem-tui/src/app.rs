@@ -254,6 +254,8 @@ pub struct MessageRow {
     pub body: String,
     /// was it edited
     pub edited: bool,
+    /// is it pinned in its channel
+    pub pinned: bool,
     /// does it mention you
     pub mentions_me: bool,
     /// a send that has not been confirmed yet
@@ -1610,6 +1612,7 @@ fn action_items(app: &App) -> Vec<OverlayItem> {
     // what is not offered is what discord would refuse
     let moderates = app.holds(permission::MANAGE_MESSAGES);
     let whose = (!moderates).then_some("yours only");
+    let pinned = app.selected_message().is_some_and(|row| row.pinned);
     let mut items = vec![
         item("reply".to_owned(), Some(&key(Binding::MessageReply)), None),
         item("react".to_owned(), Some(&key(Binding::React)), None),
@@ -1618,12 +1621,12 @@ fn action_items(app: &App) -> Vec<OverlayItem> {
         item("copy link".to_owned(), Some("L"), None),
         item("edit".to_owned(), Some(&key(Binding::MessageEdit)), Some("yours only")),
         item("delete".to_owned(), Some(&key(Binding::MessageDelete)), whose),
-        item("pin".to_owned(), Some(&key(Binding::Pins)), None),
+        item(if pinned { "unpin" } else { "pin" }.to_owned(), Some(&key(Binding::Pins)), None),
         item("copy message id".to_owned(), Some("I"), None),
         item("translate".to_owned(), Some("T"), None),
     ];
     if !app.may(permission::PIN | permission::MANAGE_MESSAGES) {
-        items.retain(|item| item.label != "pin");
+        items.retain(|item| item.label != "pin" && item.label != "unpin");
     }
     if app.selected_message().and_then(playable).is_some() {
         items.push(item("play it".to_owned(), Some("m"), Some("in a player")));
@@ -1950,6 +1953,8 @@ pub struct App {
     pub choosing: Option<Choice>,
     /// the gif search the picker is showing, so typing a new one searches again
     pub gif_searched: Option<String>,
+    /// the pins were asked for by hand, so the answer opens the list of them
+    pub pins_wanted: bool,
     /// where the panes were drawn last frame, for the mouse
     pub regions: std::cell::Cell<Regions>,
     /// the channel whose slash commands have been asked for
@@ -2229,6 +2234,7 @@ impl App {
             notes_started: false,
             choosing: None,
             gif_searched: None,
+            pins_wanted: false,
             regions: std::cell::Cell::new(Regions::default()),
             commands_for: None,
             jump_to: None,
@@ -4613,6 +4619,7 @@ pub fn mock_snapshot() -> Snapshot {
             reply_to: None,
             body: "the homelab box is back up, **finally**, moved to the other switch. `uptime` agrees, see https://example.com/uptime".into(),
             edited: false,
+            pinned: false,
             mentions_me: false,
             pending: false,
             failed: false,
@@ -4638,6 +4645,7 @@ pub fn mock_snapshot() -> Snapshot {
             reply_to: None,
             body: "nice. two things:\n- is orry alive\n- does the backup run again".into(),
             edited: false,
+            pinned: false,
             mentions_me: false,
             pending: false,
             failed: false,
@@ -4663,6 +4671,7 @@ pub fn mock_snapshot() -> Snapshot {
             reply_to: None,
             body: "yeah it is, uptime 14 days. ~~the backup job was failing~~ i fixed it:\n```sh\n0 4 * * * /opt/backup.sh  # nightly\n```".into(),
             edited: true,
+            pinned: false,
             mentions_me: true,
             pending: false,
             failed: false,
@@ -4695,6 +4704,7 @@ pub fn mock_snapshot() -> Snapshot {
             reply_to: None,
             body: "sending the new build in a sec".into(),
             edited: false,
+            pinned: false,
             mentions_me: false,
             pending: true,
             failed: false,

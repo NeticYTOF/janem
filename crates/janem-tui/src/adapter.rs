@@ -430,6 +430,7 @@ fn message_row(message: &Message, me: Option<UserId>) -> MessageRow {
             .map(|answered| (answered.id.to_string(), answered.author.display_name().to_owned())),
         body: with_times(&message.content),
         edited: message.is_edited(),
+        pinned: message.pinned == Some(true),
         mentions_me: me.is_some_and(|id| message.mentions_user(id)),
         pending: false,
         failed: false,

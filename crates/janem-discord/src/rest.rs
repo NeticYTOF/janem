@@ -1333,6 +1333,7 @@ impl Rest {
         };
         let method = match method {
             "PUT" => Method::Put,
+            "POST" => Method::Post,
             "DELETE" => Method::Delete,
             _ => Method::Patch,
         };

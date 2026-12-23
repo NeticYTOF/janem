@@ -1124,6 +1124,23 @@ fn run_tui(
                     channel_id,
                     self_mute: false,
                     self_deaf: false,
+                    ring: false,
+                };
+                let _ = runtime_handle.block_on(sender.send(command));
+                None
+            }
+            Action::Call { channel } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    app.voice = None;
+                    return Some("not connected yet, so nobody was called".to_owned());
+                };
+                let command = Command::JoinVoice {
+                    guild_id: None,
+                    channel_id: Some(channel),
+                    self_mute: false,
+                    self_deaf: false,
+                    ring: true,
                 };
                 let _ = runtime_handle.block_on(sender.send(command));
                 None

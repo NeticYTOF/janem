@@ -36,6 +36,10 @@ pub enum Chore {
     ServerDeafen(GuildId, UserId, bool),
     /// put somebody in another call, or out of this one
     Move(GuildId, UserId, Option<ChannelId>),
+    /// ring everybody else in a conversation, whose call has to be going already
+    Ring(ChannelId),
+    /// stop a call ringing here, and leave it to whoever is in it
+    Decline(ChannelId),
 }
 
 /// the request for a chore: the method, the path and what goes with it. `until` is when a
@@ -72,6 +76,9 @@ pub(crate) fn request(chore: Chore, until: Option<String>) -> Option<(&'static s
         Chore::ServerMute(guild, user, on) => member(guild, user, json!({ "mute": on })),
         Chore::ServerDeafen(guild, user, on) => member(guild, user, json!({ "deaf": on })),
         Chore::Move(guild, user, to) => member(guild, user, json!({ "channel_id": to.map(|id| id.to_string()) })),
+        Chore::Ring(channel) => ("POST", format!("/channels/{channel}/call/ring"), Some(json!({ "recipients": null }))),
+        // nobody named is this account
+        Chore::Decline(channel) => ("POST", format!("/channels/{channel}/call/stop-ringing"), Some(json!({}))),
         Chore::PinPost(channel, on) => {
             ("PATCH", format!("/channels/{channel}"), Some(json!({ "flags": if on { 2 } else { 0 } })))
         }

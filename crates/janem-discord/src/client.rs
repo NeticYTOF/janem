@@ -362,6 +362,8 @@ pub enum Command {
         self_mute: bool,
         /// keep the speakers shut
         self_deaf: bool,
+        /// ring the others once the call is there, which is what calling somebody is
+        ring: bool,
     },
     /// share the screen in the voice channel we are already in, or stop sharing
     ShareScreen {
@@ -978,6 +980,8 @@ async fn run_loop(
     // when a join that has not been answered yet should be given up on, so "asking to
     // join" cannot last for the rest of the session
     let mut join_deadline: Option<tokio::time::Instant> = None;
+    // the conversation whose people are to be rung as soon as discord says its call is there
+    let mut to_ring: Option<ChannelId> = None;
     // a screen share is its own connection, its own ticket and its own task
     let mut share_ticket = crate::voice::stream::StreamTicket::default();
     // a build without the video feature has nothing to put in these, so they are
@@ -1236,6 +1240,14 @@ async fn run_loop(
                             heard.truncate(200);
                             let _ = events.send(ClientEvent::Choices { line, names }).await;
                         }
+                        if name == "CALL_CREATE"
+                            && let Some(channel) = to_ring.take_if(|id| body["channel_id"].as_str() == Some(&id.to_string()))
+                        {
+                            let ring = Command::Chore { nonce: String::new(), chore: crate::Chore::Ring(channel) };
+                            tokio::spawn(handle_command(
+                                Arc::clone(&rest), cache.clone(), store.clone(), ring, events.clone(),
+                            ));
+                        }
                         let ready = starts_the_session(&name);
                         if let Some(event) = apply_dispatch(&cache, &name, &body)
                             && events.send(event).await.is_err()
@@ -1393,7 +1405,9 @@ async fn run_loop(
                     noise_on.store(*on, std::sync::atomic::Ordering::Relaxed);
                     continue;
                 }
-                if let Command::JoinVoice { guild_id, channel_id, self_mute, self_deaf } = &command {
+                if let Command::JoinVoice { guild_id, channel_id, self_mute, self_deaf, ring } = &command {
+                    // a call somebody else got going first is only joined
+                    to_ring = channel_id.filter(|id| *ring && !cache.read(|cache| cache.calls().any(|call| call == *id)));
                     // joining is one frame on the gateway; the answer arrives as two
                     // dispatches, which the state machine below picks up
                     // leaving is about the call that is going on, whatever is on screen by now
@@ -2859,7 +2873,7 @@ mod tests {
             hear("VOICE_SERVER_UPDATE", json!({ "guild_id": "10", "token": format!("t{room}"), "endpoint": at(room) }))
         };
         let join = |channel: u64| Command::JoinVoice {
-            guild_id: Some(GuildId(10)), channel_id: Some(ChannelId(channel)), self_mute: false, self_deaf: false,
+            guild_id: Some(GuildId(10)), channel_id: Some(ChannelId(channel)), self_mute: false, self_deaf: false, ring: false,
         };
         // the event side is kept empty, or the loop waits for room in it
         let mut events = std::mem::replace(&mut bench.events, mpsc::channel(1).1);
@@ -2928,7 +2942,7 @@ mod tests {
         bench.signals.send(hear("VOICE_STATE_UPDATE", sat)).await.unwrap();
         while !matches!(bench.events.recv().await, Some(ClientEvent::Moved)) {}
         // the direct messages are on screen, so there is no server to name
-        let leave = Command::JoinVoice { guild_id: None, channel_id: None, self_mute: false, self_deaf: false };
+        let leave = Command::JoinVoice { guild_id: None, channel_id: None, self_mute: false, self_deaf: false, ring: false };
         bench.commands.send(leave).await.unwrap();
         let sent = loop {
             let sent = bench.outbound.recv().await.unwrap();
@@ -2938,6 +2952,32 @@ mod tests {
         };
         assert_eq!(sent["d"]["guild_id"], "10");
         assert!(sent["d"]["channel_id"].is_null());
+    }
+
+    #[tokio::test]
+    async fn calling_somebody_rings_them_once_the_call_is_there() {
+        let (base, mut asked) = answering(&[]).await;
+        let mut bench = bench(&base);
+        let call = |ring| Command::JoinVoice {
+            guild_id: None, channel_id: Some(ChannelId(70)), self_mute: false, self_deaf: false, ring,
+        };
+        let hear = |name: &str, body: Value| GatewaySignal::Dispatch { name: name.to_owned(), body, sequence: 1 };
+        bench.commands.send(call(true)).await.unwrap();
+        while bench.outbound.recv().await.unwrap()["op"] != 4 {}
+        // somebody else's call is not the one
+        bench.signals.send(hear("CALL_CREATE", json!({ "channel_id": "71", "ringing": [] }))).await.unwrap();
+        bench.signals.send(hear("CALL_CREATE", json!({ "channel_id": "70", "ringing": [] }))).await.unwrap();
+        let sent = asked.recv().await.unwrap();
+        assert!(sent.starts_with("POST /channels/70/call/ring "), "{sent}");
+        assert!(sent.ends_with(r#"{"recipients":null}"#), "{sent}");
+        // one that is going already is only joined, and nobody is rung a second time
+        bench.commands.send(call(true)).await.unwrap();
+        while bench.outbound.recv().await.unwrap()["op"] != 4 {}
+        bench.signals.send(hear("CALL_CREATE", json!({ "channel_id": "70", "ringing": [] }))).await.unwrap();
+        let decline = Command::Chore { nonce: "n".to_owned(), chore: crate::Chore::Decline(ChannelId(70)) };
+        bench.commands.send(decline).await.unwrap();
+        let sent = asked.recv().await.unwrap();
+        assert!(sent.starts_with("POST /channels/70/call/stop-ringing "), "{sent}");
     }
 
     #[tokio::test]

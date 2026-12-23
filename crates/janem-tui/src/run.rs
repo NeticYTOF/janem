@@ -1126,6 +1126,11 @@ pub enum Action {
         /// which channel, or none to leave
         channel: Option<String>,
     },
+    /// start a call in a conversation, and ring whoever is in it
+    Call {
+        /// which conversation
+        channel: janem_discord::ChannelId,
+    },
     /// start a post in a forum
     CreateForumPost {
         /// which forum
@@ -2954,8 +2959,12 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
                     Action::JoinVoice { channel: Some(id) }
                 }
                 _ => {
-                    app.notice =
-                        Some("v joins a voice channel: put the cursor on one first".to_owned());
+                    let list = app.keymap.keys_label(Binding::RowActions);
+                    app.notice = Some(if app.selected_guild().is_some_and(|row| row.id == "dm") {
+                        format!("there is no call here: {list} has one to start")
+                    } else {
+                        "v joins a voice channel: put the cursor on one first".to_owned()
+                    });
                     Action::None
                 }
             }
@@ -5938,6 +5947,14 @@ fn chores(app: &App) -> Vec<(String, Action)> {
     }
     quieting(&mut out, server, Some(channel));
     if server.is_none() {
+        if app.rung.contains(&row.id) {
+            out.insert(0, ("decline the call".to_owned(), Action::Chore(Chore::Decline(channel))));
+        }
+        if app.voice.as_deref() == Some(row.id.as_str()) {
+            out.insert(0, ("ring them again".to_owned(), Action::Chore(Chore::Ring(channel))));
+        } else if !app.snapshot.calls.contains(&row.id) && app.shut_out().is_none() {
+            out.push((format!("call {}", row.name), Action::Call { channel }));
+        }
         out.push(("close the dm, or leave the group".to_owned(), Action::Chore(Chore::Close(channel))));
     }
     out
@@ -6052,6 +6069,13 @@ fn pick_chore(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
     if matches!(action, Action::Chore(Chore::LeaveGuild(_) | Chore::Close(_) | Chore::DeleteThread(_))) {
         ask_first(app, &label, action);
         return Action::None;
+    }
+    if let Action::Call { channel } = &action {
+        // whatever was going on elsewhere is left for it
+        (app.sharing, app.camera) = (false, false);
+        app.voice_members.clear();
+        app.voice = Some(channel.to_string());
+        app.voice_state = "joining voice".to_owned();
     }
     app.notice = Some(format!("{label}: asked"));
     action
@@ -12496,6 +12520,8 @@ mod tests {
     #[test]
     fn v_on_a_text_channel_says_what_it_needs() {
         let mut app = main_app();
+        // the mock rail starts with the dms row, where v is about calling somebody
+        app.guild_index = 1;
         app.focus = Pane::Channels;
         app.channel_index = 1;
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('v'))), Action::None);
@@ -13598,6 +13624,21 @@ mod tests {
         app.focus = Pane::Channels;
         // nobody is calling, and one key does not ring somebody up
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('v'))), Action::None);
+        assert_eq!(app.notice.as_deref(), Some("there is no call here: . has one to start"));
+        let offers = |app: &App| chores(app).into_iter().map(|(words, _)| words).collect::<Vec<_>>();
+        assert!(offers(&app).contains(&"call wren".to_owned()), "{:?}", offers(&app));
+        assert!(!offers(&app).contains(&"decline the call".to_owned()));
+        // picking it is being in it, until discord says otherwise
+        open_chores(&mut app);
+        let down = app.chores.iter().position(|(words, _)| words == "call wren").expect("a row for it");
+        for _ in 0..down {
+            handle_key(&mut app, key(KeyCode::Down));
+        }
+        let picked = handle_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(picked, Action::Call { channel: janem_discord::ChannelId(70) });
+        assert_eq!(app.voice.as_deref(), Some("70"));
+        assert!(offers(&app).contains(&"ring them again".to_owned()));
+        app.voice = None;
 
         tell("CALL_CREATE", json!({ "channel_id": "70", "ringing": ["1"], "voice_states": [{ "user_id": "8" }] }));
         let ring = || ClientEvent::Call { channel_id: janem_discord::ChannelId(70), ringing: true };
@@ -13608,6 +13649,8 @@ mod tests {
         assert!(app.notice.as_deref().is_some_and(|said| said.starts_with("wren is calling")), "{:?}", app.notice);
         let notes = app.take_notes();
         assert_eq!(notes.iter().filter(|note| note.title == "wren").count(), 1, "{notes:?}");
+        assert_eq!(offers(&app).first().map(String::as_str), Some("decline the call"));
+        assert!(!offers(&app).contains(&"call wren".to_owned()));
         let answer = handle_key(&mut app, key(KeyCode::Char('v')));
         assert_eq!(answer, Action::JoinVoice { channel: Some("70".to_owned()) });
 

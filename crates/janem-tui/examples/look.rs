@@ -117,6 +117,7 @@ fn busy(app: &mut App, dms: bool) {
             unread: kind == "+" || kind == "@",
             mentions: if kind == "@" { 4 } else { 0 },
             slow_mode: 0,
+            around: dms.then(|| ["online", "idle", "offline", "dnd", "offline"][at % 5]),
         }
     };
     let said: &[&str] = if dms {

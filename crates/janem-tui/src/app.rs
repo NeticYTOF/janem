@@ -141,6 +141,9 @@ pub struct ChannelRow {
     pub mentions: u32,
     /// seconds between messages, when the channel has a slow mode
     pub slow_mode: u64,
+    /// whether the person this is a conversation with is around, when it is one with a person
+    /// and discord has said
+    pub around: Option<&'static str>,
 }
 
 /// a thread the server says is active, as the switcher lists it
@@ -4583,13 +4586,13 @@ pub fn mock_snapshot() -> Snapshot {
     ];
 
     let channels = vec![
-        ChannelRow { id: "c0".into(), name: "TEXT CHANNELS".into(), is_category: true, is_voice: false, is_forum: false, unread: false, mentions: 0, slow_mode: 0 },
-        ChannelRow { id: "c1".into(), name: "general".into(), is_category: false, is_voice: false, is_forum: false, unread: true, mentions: 0, slow_mode: 0 },
-        ChannelRow { id: "c2".into(), name: "help".into(), is_category: false, is_voice: false, is_forum: false, unread: true, mentions: 2, slow_mode: 0 },
-        ChannelRow { id: "c3".into(), name: "showcase".into(), is_category: false, is_voice: false, is_forum: true, unread: false, mentions: 0, slow_mode: 0 },
-        ChannelRow { id: "c4".into(), name: "off-topic".into(), is_category: false, is_voice: false, is_forum: false, unread: false, mentions: 0, slow_mode: 0 },
-        ChannelRow { id: "c5".into(), name: "VOICE".into(), is_category: true, is_voice: false, is_forum: false, unread: false, mentions: 0, slow_mode: 0 },
-        ChannelRow { id: "c6".into(), name: "lounge".into(), is_category: false, is_voice: true, is_forum: false, unread: false, mentions: 0, slow_mode: 0 },
+        ChannelRow { id: "c0".into(), name: "TEXT CHANNELS".into(), is_category: true, is_voice: false, is_forum: false, unread: false, mentions: 0, slow_mode: 0, around: None },
+        ChannelRow { id: "c1".into(), name: "general".into(), is_category: false, is_voice: false, is_forum: false, unread: true, mentions: 0, slow_mode: 0, around: None },
+        ChannelRow { id: "c2".into(), name: "help".into(), is_category: false, is_voice: false, is_forum: false, unread: true, mentions: 2, slow_mode: 0, around: None },
+        ChannelRow { id: "c3".into(), name: "showcase".into(), is_category: false, is_voice: false, is_forum: true, unread: false, mentions: 0, slow_mode: 0, around: None },
+        ChannelRow { id: "c4".into(), name: "off-topic".into(), is_category: false, is_voice: false, is_forum: false, unread: false, mentions: 0, slow_mode: 0, around: None },
+        ChannelRow { id: "c5".into(), name: "VOICE".into(), is_category: true, is_voice: false, is_forum: false, unread: false, mentions: 0, slow_mode: 0, around: None },
+        ChannelRow { id: "c6".into(), name: "lounge".into(), is_category: false, is_voice: true, is_forum: false, unread: false, mentions: 0, slow_mode: 0, around: None },
     ];
 
     let messages = vec![
@@ -4741,6 +4744,7 @@ pub fn mock_snapshot() -> Snapshot {
             unread: true,
             mentions: 0,
             slow_mode: 0,
+            around: Some("idle"),
         }],
         threads: vec![
             ThreadRow {

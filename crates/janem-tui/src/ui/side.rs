@@ -509,6 +509,12 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
         if right.is_empty() && (channel.is_voice || channel.is_forum) {
             right.push(Span::styled(glyph(theme, channel), theme.style(Token::Faint)));
         }
+        // and somebody who is around says so in the same place. who is not goes without: a
+        // column of empty rings is most of the people anybody knows
+        if let Some(status) = channel.around.filter(|status| right.is_empty() && *status != "offline") {
+            let (dot, token) = presence(theme, status);
+            right.push(Span::styled(dot, theme.style(token)));
+        }
         let name = if people { channel.name.as_str() } else { plain(&channel.name) };
         let room = width.saturating_sub(room_for(&right));
         // a name brightens as it goes unread rather than blinking on
@@ -898,6 +904,34 @@ pub(super) fn presence(theme: &Theme, status: &str) -> (&'static str, Token) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn somebody_who_is_around_has_a_dot_and_nobody_else_does() {
+        let mut app = App::new(Theme::default());
+        app.snapshot = crate::app::mock_snapshot();
+        let dm = app.snapshot.guilds.iter().position(|guild| guild.id == "dm").expect("the direct messages");
+        app.guild_index = dm;
+        let mut person = app.snapshot.dms[0].clone();
+        person.unread = false;
+        let row = |app: &mut App, around: Option<&'static str>, mentions: u32| {
+            app.snapshot.dms = vec![ChannelRow { around, mentions, ..person.clone() }];
+            app.snapshot.channels = app.snapshot.dms.clone();
+            let area = Rect::new(0, 0, 30, 12);
+            let mut buf = Buffer::empty(area);
+            channels(&mut buf, app, area);
+            let line = |y: u16| (0..area.width).map(|x| buf[(x, y)].symbol().to_owned()).collect::<String>();
+            (0..area.height).map(line).find(|line| line.contains("sleepy")).expect("the row")
+        };
+        let dot = app.theme.icons.dnd;
+        assert!(row(&mut app, Some("dnd"), 0).contains(dot));
+        assert!(!row(&mut app, Some("dnd"), 3).contains(dot), "what is waiting comes first");
+        for quiet in [Some("offline"), None] {
+            let line = row(&mut app, quiet, 0);
+            let icons = &app.theme.icons;
+            let dots = [icons.online, icons.idle, icons.dnd, icons.offline];
+            assert!(dots.iter().all(|dot| !line.contains(dot)), "{line}");
+        }
+    }
 
     #[test]
     fn a_name_is_said_without_what_a_server_dressed_it_in() {

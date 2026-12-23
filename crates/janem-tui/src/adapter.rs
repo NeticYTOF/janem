@@ -355,6 +355,11 @@ pub fn connection_of(state: &ConnectionState) -> Connection {
 }
 
 fn channel_row(cache: &janem_discord::Cache, channel: &Channel) -> ChannelRow {
+    // a group is not around or away, only a person is
+    let person = match channel.recipients.as_deref() {
+        Some([person]) if channel.kind == 1 => Some(person.id),
+        _ => None,
+    };
     ChannelRow {
         id: channel.id.to_string(),
         name: channel.display_name(),
@@ -363,6 +368,7 @@ fn channel_row(cache: &janem_discord::Cache, channel: &Channel) -> ChannelRow {
         is_forum: channel.is_forum(),
         unread: cache.is_unread(channel.id),
         slow_mode: channel.rate_limit_per_user.unwrap_or(0) as u64,
+        around: person.and_then(|person| cache.around(person)),
         mentions: cache
             .read_state(channel.id)
             .map(|state| state.mention_count)

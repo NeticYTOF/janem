@@ -6228,7 +6228,12 @@ mod tests {
         assert_eq!(app.channel_filter.as_deref(), Some("help"));
         let narrowed = crate::dump_frame(&app, 100, 30);
         assert!(narrowed.contains("# help"), "{narrowed}");
+        // the heading it belongs to stays, so a text channel never reads as a direct message
+        assert!(narrowed.contains("TEXT CHANNELS"), "the heading stays:\n{narrowed}");
         assert!(!narrowed.contains("showcase"), "the rest is narrowed away:\n{narrowed}");
+        assert!(!narrowed.contains("off-topic"), "the rest is narrowed away:\n{narrowed}");
+        // and a section with nothing left in it takes its heading with it
+        assert!(!narrowed.contains("VOICE"), "an empty section goes:\n{narrowed}");
         assert_eq!(app.snapshot.channels[app.channel_index].name, "help");
 
         // and an empty line puts the whole list back

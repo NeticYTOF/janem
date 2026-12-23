@@ -342,15 +342,31 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, look: Look, plane: Colo
     let mut owners: Vec<Option<usize>> = Vec::new();
     let mut selected = None;
     for (index, channel) in app.snapshot.channels.iter().enumerate() {
-        // a filter narrows the list to what matches, and a category has no place in a
-        // narrowed list: what is left is the channels themselves
+        // a filter narrows the list to what matches. a category stays when something
+        // under it survived, and goes when nothing did: a channel must never end up
+        // sitting under another section's heading
         if let Some(wanted) = &app.channel_filter {
-            if channel.is_category || !channel.name.to_lowercase().contains(wanted) {
+            if channel.is_category {
+                let mut kept = false;
+                for under in app.snapshot.channels.iter().skip(index + 1) {
+                    if under.is_category {
+                        break;
+                    }
+                    if under.name.to_lowercase().contains(wanted) {
+                        kept = true;
+                        break;
+                    }
+                }
+                if !kept {
+                    continue;
+                }
+            } else if !channel.name.to_lowercase().contains(wanted) {
                 continue;
             }
         }
-        // a folded category is one row standing in for what is under it
-        if app.hidden_by_fold(index) {
+        // a folded category is one row standing in for what is under it. a filter is
+        // looking for something, so it opens the folds rather than hiding a match in one
+        if app.channel_filter.is_none() && app.hidden_by_fold(index) {
             continue;
         }
         let here = index == app.channel_index;

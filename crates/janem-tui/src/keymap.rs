@@ -875,9 +875,13 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         // ctrl+x then a takes the last file off the message. a chord rather than a key of
         // its own because every plain key in the composer is text, and ctrl+backspace is
         // already delete-word everywhere else
-        // it has no key of its own, so the file writes it as an empty list and the chord
-        // table below is what runs it
-        set(Binding::RemoveLastAttachment, &[]);
+        // a binding whose only key is a chord has no key of its own, so the file writes it
+        // as an empty list and the chord table below is what runs it. done for every
+        // binding rather than for the ones that happen to have a chord today, so the file
+        // and the defaults can never disagree about which bindings exist
+        for binding in Binding::ALL {
+            bindings.entry(binding).or_default();
+        }
         let mut chords = BTreeMap::new();
         chords.insert(("ctrl+x".to_owned(), 'a'), Binding::RemoveLastAttachment);
         chords.insert(("ctrl+x".to_owned(), 'c'), Binding::CopyChannelId);

@@ -338,6 +338,19 @@ pub fn snapshot(
             channel_topic,
             latency_ms,
             emojis,
+            roles: guild
+                .and_then(|id| cache.guild(id))
+                .map(|guild| {
+                    // the one everybody has carries the server's own id, and is @everyone
+                    let named = guild.roles.iter().filter(|role| role.id.0 != guild.id.0);
+                    let row = |role: &janem_discord::Role| crate::app::RoleRow {
+                        id: role.id.to_string(),
+                        name: role.name.clone(),
+                        mentionable: role.mentionable,
+                    };
+                    named.map(row).collect()
+                })
+                .unwrap_or_default(),
         }
     })
 }

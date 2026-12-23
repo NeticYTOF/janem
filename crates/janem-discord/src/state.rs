@@ -42,6 +42,8 @@ pub mod permission {
     pub const MANAGE_MESSAGES: u64 = 1 << 13;
     /// read what was said before
     pub const HISTORY: u64 = 1 << 16;
+    /// call everyone, and any role at all
+    pub const MENTION_EVERYONE: u64 = 1 << 17;
     /// server mute in a call
     pub const MUTE: u64 = 1 << 22;
     /// server deafen in a call

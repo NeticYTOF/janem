@@ -514,7 +514,7 @@ fn run_tui(
                         let command = Command::SendMessage {
                             nonce,
                             channel_id,
-                            content: text,
+                            content: app.as_sent(&text),
                             reply_to,
                         };
                         match runtime_handle.block_on(sender.send(command)) {
@@ -580,7 +580,7 @@ fn run_tui(
                     nonce: sent.clone(),
                     channel_id: janem_discord::ChannelId(channel_id),
                     message_id: janem_discord::MessageId(message_id),
-                    content: body,
+                    content: app.as_sent(&body),
                 };
                 match runtime_handle.block_on(sender.send(command)) {
                     Ok(()) => None,
@@ -660,7 +660,7 @@ fn run_tui(
                     Action::Aloud { channel, content } => number(&channel).map(|id| Command::Aloud {
                         nonce: nonce(),
                         channel_id: janem_discord::ChannelId(id),
-                        content,
+                        content: app.as_sent(&content),
                     }),
                     _ => None,
                 };
@@ -873,7 +873,7 @@ fn run_tui(
                     nonce: sent.clone(),
                     channel_id,
                     paths,
-                    content,
+                    content: app.as_sent(&content),
                     reply_to,
                 };
                 match runtime_handle.block_on(sender.send(command)) {
@@ -1138,7 +1138,7 @@ fn run_tui(
                     nonce: nonce(),
                     channel_id: janem_discord::ChannelId(forum_id),
                     title,
-                    body,
+                    body: app.as_sent(&body),
                     tags,
                 };
                 let _ = runtime_handle.block_on(sender.send(command));

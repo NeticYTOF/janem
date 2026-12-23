@@ -1679,6 +1679,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 } else {
                     app.composer.clear();
                     app.composer_at = None;
+                    app.autocomplete = None;
                 }
                 Action::None
             }
@@ -1824,7 +1825,8 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 }
                 // discord refuses a message over its limit, so the box stops short of
                 // the refusal and says how far over it is, keeping the words in the box
-                let counted = text.chars().count();
+                // a name goes out as who it is, which is longer than it looks
+                let counted = app.as_sent(&text).chars().count();
                 let most = app.snapshot.limits.message;
                 if counted > most {
                     app.notice = Some(format!(
@@ -1945,19 +1947,23 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
             // presses away instead of a retype
             KeyCode::Left => {
                 app.composer_move(-1);
+                follow_word(app);
                 Action::None
             }
             KeyCode::Right => {
                 app.composer_move(1);
+                follow_word(app);
                 Action::None
             }
             KeyCode::Home => {
                 app.set_composer_cursor(0);
+                follow_word(app);
                 Action::None
             }
             KeyCode::End => {
                 let end = app.composer.chars().count();
                 app.set_composer_cursor(end);
+                follow_word(app);
                 Action::None
             }
             KeyCode::Delete => {
@@ -3571,7 +3577,8 @@ fn command_option_row(option: &janem_discord::CommandOption) -> crate::app::Comm
 /// the token is whatever follows the last `@`, `#` or `:` with no space in between,
 /// which is how discord's own composer decides too
 pub fn suggest(app: &mut App) {
-    let text = &app.composer;
+    // the word at the cursor is the one being typed, wherever in the message that is
+    let text = &app.composer[..app.composer_cursor_byte()];
     let start = text
         .char_indices()
         .rev()
@@ -3610,6 +3617,7 @@ pub fn suggest(app: &mut App) {
                 title: None,
                 start: 0,
                 items,
+                codes: Vec::new(),
                 selected: 0,
             })
         };
@@ -3653,6 +3661,7 @@ pub fn suggest(app: &mut App) {
                 title: Some(title),
                 start: text.len() - word.len(),
                 items,
+                codes: Vec::new(),
                 selected: 0,
             })
         };
@@ -3676,14 +3685,29 @@ pub fn suggest(app: &mut App) {
 
     let needle = query.to_lowercase();
     let mut items: Vec<(String, String)> = Vec::new();
+    let mut codes: Vec<String> = Vec::new();
     match trigger {
         '@' => {
             for member in &app.snapshot.members {
                 if member.name.to_lowercase().starts_with(&needle) {
                     items.push((member.name.clone(), format!("@{} ", member.name)));
+                    codes.push(format!("<@{}>", member.id));
                 }
                 if items.len() >= 8 {
                     break;
+                }
+            }
+            // a role comes after the people, when it is one that can be called
+            let any = app.holds(janem_discord::permission::MENTION_EVERYONE);
+            let roles = app.snapshot.roles.iter().filter(|role| any || role.mentionable);
+            for role in roles.filter(|role| role.name.to_lowercase().starts_with(&needle)).take(4) {
+                items.push((format!("{}  a role", role.name), format!("@{} ", role.name)));
+                codes.push(format!("<@&{}>", role.id));
+            }
+            for (word, who) in [("everyone", "everybody here"), ("here", "everybody who is around")] {
+                if any && word.starts_with(&needle) {
+                    items.push((format!("{word}  {who}"), format!("@{word} ")));
+                    codes.push(String::new());
                 }
             }
         }
@@ -3694,6 +3718,7 @@ pub fn suggest(app: &mut App) {
                 }
                 if channel.name.to_lowercase().starts_with(&needle) {
                     items.push((channel.name.clone(), format!("#{} ", channel.name)));
+                    codes.push(format!("<#{}>", channel.id));
                 }
                 if items.len() >= 8 {
                     break;
@@ -3735,8 +3760,16 @@ pub fn suggest(app: &mut App) {
         title: None,
         start,
         items,
+        codes,
         selected: 0,
     });
+}
+
+/// the cursor went to another word while something was being suggested for the one it was in
+fn follow_word(app: &mut App) {
+    if app.autocomplete.is_some() {
+        suggest(app);
+    }
 }
 
 /// put the highlighted suggestion into the message
@@ -3748,8 +3781,17 @@ fn accept_autocomplete(app: &mut App) -> bool {
         return false;
     };
     let insert = insert.clone();
-    let start = autocomplete.start;
-    app.composer.truncate(start);
+    let (start, end) = (autocomplete.start, app.composer_cursor_byte());
+    if app.composer.get(start..end).is_none() {
+        return false;
+    }
+    if let Some(code) = autocomplete.codes.get(autocomplete.selected).filter(|code| !code.is_empty()) {
+        app.name_means(insert.trim_end(), code.clone());
+    }
+    // only the word that was being typed is replaced, and what comes after it stays
+    let at = app.composer[..start].chars().count();
+    app.composer.replace_range(start..end, "");
+    app.set_composer_cursor(at);
     app.composer_insert(&insert);
     true
 }
@@ -4803,6 +4845,9 @@ fn pick_profile(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
         return Action::None;
     }
     if let Some(name) = &item.description {
+        if let Some(id) = app.snapshot.members.get(app.member_index).map(|member| member.id.clone()) {
+            app.name_means(&format!("@{name}"), format!("<@{id}>"));
+        }
         app.composer_insert(&format!("@{name} "));
         app.editing = true;
     }
@@ -12422,6 +12467,62 @@ mod tests {
         assert_eq!(handle_key(&mut app, key(KeyCode::Tab)), Action::None);
         assert_eq!(app.composer, "hi @agneya ");
         assert!(app.autocomplete.is_none(), "the box stayed open after a pick");
+    }
+
+    #[test]
+    fn a_name_goes_out_as_who_it_is() {
+        let mut app = main_app();
+        let mut row = app.snapshot.members[0].clone();
+        app.snapshot.members = [("7", "sam"), ("8", "sam smith"), ("9", "wren"), ("10", "wren")]
+            .map(|(id, name)| {
+                (row.id, row.name) = (id.to_owned(), name.to_owned());
+                row.clone()
+            })
+            .into();
+        let role = |id: &str, name: &str, mentionable| crate::app::RoleRow {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            mentionable,
+        };
+        app.snapshot.roles = vec![role("70", "crew", true), role("71", "staff", false)];
+        let place = app.snapshot.channels.iter().find(|row| row.name == "showcase").unwrap().id.clone();
+        for (said, sent) in [
+            ("@sam hi", "<@7> hi".to_owned()),
+            ("hi @sam smith, and @sam.", "hi <@8>, and <@7>.".to_owned()),
+            ("see #showcase", format!("see <#{place}>")),
+            ("#showcase-old is another", "#showcase-old is another".to_owned()),
+            ("@crew but not @staff", "<@&70> but not @staff".to_owned()),
+            // two people are called this, so it is nobody until one is picked
+            ("@wren", "@wren".to_owned()),
+            ("sam@sam.com and https://x.com/@sam", "sam@sam.com and https://x.com/@sam".to_owned()),
+            ("`@sam` is code, @sam is not", "`@sam` is code, <@7> is not".to_owned()),
+            ("```\n@sam\n``` @samuel <@7>", "```\n@sam\n``` @samuel <@7>".to_owned()),
+            ("@everyone @here", "@everyone @here".to_owned()),
+        ] {
+            assert_eq!(app.as_sent(said), sent);
+        }
+        // whoever may call everyone may call any role
+        app.granted = Some(janem_discord::permission::MENTION_EVERYONE);
+        assert_eq!(app.as_sent("@staff"), "<@&71>");
+
+        // the second of the two is picked out of the list, in the middle of a sentence
+        app.editing = true;
+        app.composer = "ask  about it".to_owned();
+        app.composer_at = Some(4);
+        for ch in "@wr".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        handle_key(&mut app, key(KeyCode::Down));
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(app.composer, "ask @wren  about it", "the rest of the sentence is still there");
+        assert_eq!(app.as_sent(&app.composer), "ask <@10>  about it");
+        // and a suggestion does not outlive the words it was for
+        app.composer = "@sa".to_owned();
+        app.composer_at = None;
+        suggest(&mut app);
+        assert!(app.autocomplete.is_some());
+        handle_key(&mut app, key(KeyCode::Home));
+        assert!(app.autocomplete.is_none());
     }
 
     #[test]

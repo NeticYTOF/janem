@@ -310,6 +310,9 @@ pub struct Autocomplete {
     pub start: usize,
     /// what can be inserted, as (what is shown, what goes in the message)
     pub items: Vec<(String, String)>,
+    /// what discord calls each of them, for the ones that stand for somebody or somewhere.
+    /// two people can have the same name, and the one that was picked is the one meant
+    pub codes: Vec<String>,
     /// the highlighted row
     pub selected: usize,
 }
@@ -475,6 +478,8 @@ pub struct Snapshot {
     pub latency_ms: Option<u128>,
     /// this server's own emoji, the ones people actually use
     pub emojis: Vec<EmojiRow>,
+    /// the roles of the server being read, for calling one by its name
+    pub roles: Vec<RoleRow>,
 }
 
 /// a slash command the composer can suggest
@@ -594,6 +599,15 @@ impl CommandOptionRow {
     pub fn is_subcommand(&self) -> bool {
         self.kind == 1 || self.kind == 2
     }
+}
+
+/// one of a server's roles
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RoleRow {
+    pub id: String,
+    pub name: String,
+    /// whether anybody may call it
+    pub mentionable: bool,
 }
 
 /// one of a server's custom emoji
@@ -1904,6 +1918,8 @@ pub struct App {
     pub threads_asked: std::collections::HashSet<String>,
     /// what the composer is suggesting, when it is suggesting anything
     pub autocomplete: Option<Autocomplete>,
+    /// who and where was picked by name, as the words in the box and what discord calls it
+    pub named: Vec<(String, String)>,
     /// "channel:message" pairs already marked read, so an ack is sent once
     pub acked: std::collections::HashSet<String>,
     /// where the config and the cache are, as (config, cache)
@@ -2214,6 +2230,7 @@ impl App {
             dm_requested: false,
         threads_asked: std::collections::HashSet::new(),
             autocomplete: None,
+            named: Vec::new(),
             acked: std::collections::HashSet::new(),
             paths: (None, None),
             loaded_channel: None,
@@ -3391,6 +3408,75 @@ impl App {
     pub fn text_accepted(&mut self, nonce: &str) {
         self.sending_text.retain(|(sent, ..)| sent != nonce);
         self.sending_replies.remove(nonce);
+    }
+
+    /// remember who a name that was put in the box stands for
+    pub fn name_means(&mut self, said: &str, code: String) {
+        self.named.retain(|(known, _)| known != said);
+        self.named.push((said.to_owned(), code));
+    }
+
+    /// words the way discord wants them: a name in the box is only a name, and nobody is told
+    /// about it unless it goes out as who it is
+    pub fn as_sent(&self, text: &str) -> String {
+        if !text.contains(['@', '#']) {
+            return text.to_owned();
+        }
+        let here = &self.snapshot;
+        let any_role = self.holds(janem_discord::permission::MENTION_EVERYONE);
+        let people = here.members.iter().map(|row| (format!("@{}", row.name), format!("<@{}>", row.id)));
+        let roles = here.roles.iter().filter(|row| row.mentionable || any_role);
+        let roles = roles.map(|row| (format!("@{}", row.name), format!("<@&{}>", row.id)));
+        let places = here.channels.iter().filter(|row| !row.is_category);
+        let places = places.map(|row| (format!("#{}", row.name), format!("<#{}>", row.id)));
+        // these two are words discord knows as they are
+        let known = people.chain(roles).chain(places).filter(|(said, _)| said != "@everyone" && said != "@here");
+        // a name that more than one has is nobody, unless one of them was picked
+        let mut codes: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+        for (said, code) in known {
+            codes.entry(said).or_default().push(code);
+        }
+        let mut names: Vec<(&str, &str)> = Vec::new();
+        for (said, codes) in &codes {
+            let picked = self.named.iter().find(|(name, code)| name == said && codes.contains(code));
+            match (picked, codes.as_slice()) {
+                (Some((_, code)), _) => names.push((said, code)),
+                (None, [code]) => names.push((said, code)),
+                _ => {}
+            }
+        }
+        // the longest first, or somebody called "sam smith" is told as "sam"
+        names.sort_by_key(|(said, _)| std::cmp::Reverse(said.len()));
+
+        let mut out = String::with_capacity(text.len() + 32);
+        let mut rest = text;
+        while let Some(first) = rest.chars().next() {
+            if first == '`' {
+                // what is quoted as code is said letter for letter
+                let ticks = rest.len() - rest.trim_start_matches('`').len();
+                let end = rest[ticks..].find(&rest[..ticks]).map_or(ticks, |at| ticks + at + ticks);
+                out.push_str(&rest[..end]);
+                rest = &rest[end..];
+                continue;
+            }
+            let before = out.chars().next_back();
+            let opens = before.is_none_or(|ch| !ch.is_alphanumeric() && !"</@#&=_".contains(ch));
+            let found = names.iter().filter(|_| opens && matches!(first, '@' | '#')).find(|(said, _)| {
+                let ends = |ch: char| !ch.is_alphanumeric() && ch != '_' && !(first == '#' && ch == '-');
+                rest.strip_prefix(said).is_some_and(|after| after.chars().next().is_none_or(ends))
+            });
+            match found {
+                Some((said, code)) => {
+                    out.push_str(code);
+                    rest = &rest[said.len()..];
+                }
+                None => {
+                    out.push(first);
+                    rest = &rest[first.len_utf8()..];
+                }
+            }
+        }
+        out
     }
 
     /// what the message going out now answers, remembered in case it is refused
@@ -4800,6 +4886,7 @@ pub fn mock_snapshot() -> Snapshot {
         member_count: 24,
         guilds,
         // two of the server's own emoji, so the pickers show the custom path
+        roles: Vec::new(),
         emojis: vec![
             EmojiRow { id: "1180000000000000009".into(), name: "catjam".into(), animated: false },
             EmojiRow { id: "1180000000000000010".into(), name: "shipit".into(), animated: true },

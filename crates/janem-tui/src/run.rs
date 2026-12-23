@@ -960,6 +960,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
         };
         return match app.keymap.chord(&prefix, letter) {
             Some(crate::keymap::Binding::RemoveLastAttachment) => take_last_file(app),
+            Some(crate::keymap::Binding::CopyChannelId) => copy_channel_id(app),
             Some(other) => {
                 app.notice = Some(format!("{} has no chord yet", other.name()));
                 Action::None
@@ -1786,6 +1787,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         }
         Binding::PasteClipboard => paste_clipboard(app),
         Binding::RemoveLastAttachment => take_last_file(app),
+        Binding::CopyChannelId => copy_channel_id(app),
         Binding::ClearInput => {
             // the box is emptied, nothing else: what was attached is not text and stays
             // until it is taken off by its own key
@@ -3101,6 +3103,11 @@ fn wanted_direct_messages(app: &mut App) -> Action {
 /// drew is looked at, so a channel of screenshots fills in as it is read rather than
 /// only where the cursor happens to sit. one picture a frame, because a burst of
 /// twenty requests for a busy channel is not a thing to do to a rate limit
+/// put the id of the channel being read on the clipboard
+fn copy_channel_id(app: &mut App) -> Action {
+    copy_and_say(app, app.reading_channel(), "this channel's id")
+}
+
 /// take the last file off the message being written
 fn take_last_file(app: &mut App) -> Action {
     match app.pending_files.pop() {
@@ -6365,6 +6372,21 @@ mod tests {
                 assert!(!narrow.is_empty(), "step {step}: nothing came out of the drawing");
             }
         }
+    }
+
+    #[test]
+    fn ctrl_x_then_c_copies_the_id_of_the_channel_being_read() {
+        let mut app = main_app();
+        app.focus = Pane::Channels;
+        let id = app.reading_channel().expect("a channel is being read");
+        let _ = handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('c'))), Action::None);
+        let notice = app.notice.clone().unwrap_or_default();
+        assert!(
+            notice.contains("this channel's id") || notice.contains(&id),
+            "the sentence names what was copied: {notice}"
+        );
+        assert!(app.chord.is_none(), "the prefix is spent");
     }
 
     #[test]

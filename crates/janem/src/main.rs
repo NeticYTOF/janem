@@ -958,6 +958,26 @@ fn run_tui(
                     Err(err) => Some(format!("could not load older messages: {}", err.message())),
                 }
             }
+            Action::LoadNewer { channel, after } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                let (Ok(channel_id), Ok(after_id)) = (channel.parse::<u64>(), after.parse::<u64>())
+                else {
+                    return None;
+                };
+                let command = Command::FetchHistory {
+                    channel_id: janem_discord::ChannelId(channel_id),
+                    before: None,
+                    after: Some(janem_discord::MessageId(after_id)),
+                    limit: 50,
+                };
+                match runtime_handle.block_on(sender.send(command)) {
+                    Ok(()) => None,
+                    Err(err) => Some(format!("could not load the messages after it: {}", err.message())),
+                }
+            }
             Action::OpenDirectMessage { user } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {

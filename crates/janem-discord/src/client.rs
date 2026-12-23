@@ -18,7 +18,7 @@ use crate::gateway::{self, GatewaySignal};
 use crate::ids::{ChannelId, GuildId, MessageId, UserId};
 use crate::model::{Channel, Guild, Message, User};
 use crate::rest::Rest;
-use crate::state::{Cache, CacheView, GuildSummary};
+use crate::state::{Cache, CacheView, GuildSummary, Page};
 use crate::store::Store;
 
 /// where the connection stands. the interface draws this and never decides it.
@@ -628,6 +628,15 @@ pub enum ClientEvent {
         messages: Vec<Message>,
         /// is there more before these
         more: bool,
+    },
+    /// the page around a message was asked for, and this is over
+    Jumped {
+        /// where
+        channel_id: ChannelId,
+        /// the message
+        message_id: MessageId,
+        /// whether the page came
+        read: bool,
     },
     /// a channel was marked read
     ReadStateUpdated {
@@ -2161,7 +2170,7 @@ async fn handle_command(
             cache.writer().write().expect("cache lock poisoned").open(channel_id);
             // what the store already has goes on screen first: a restart, or a slow
             // network, should not mean an empty channel for a second
-            if before.is_none() {
+            if before.is_none() && after.is_none() {
                 if let Some(store) = &store {
                     if let Ok(known) = store.recent(channel_id, limit as usize) {
                         if !known.is_empty() {
@@ -2193,13 +2202,12 @@ async fn handle_command(
                     {
                         let writer = cache.writer();
                         let mut guard = writer.write().expect("cache lock poisoned");
-                        if before.is_none() && after.is_none() {
-                            guard.join_page(channel_id, &messages, more);
-                        }
-                        for message in &messages {
-                            let body = serde_json::to_value(message).unwrap_or(Value::Null);
-                            let _ = guard.keep_message(&body);
-                        }
+                        let at = match (before, after) {
+                            (Some(id), _) => Page::Before(id),
+                            (None, Some(id)) => Page::After(id),
+                            (None, None) => Page::Newest,
+                        };
+                        guard.keep_page(channel_id, &messages, at);
                     }
                     if let Some(store) = &store {
                         let _ = store.append_page(&messages);
@@ -2228,19 +2236,17 @@ async fn handle_command(
                     {
                         let writer = cache.writer();
                         let mut guard = writer.write().expect("cache lock poisoned");
-                        for message in &messages {
-                            let body = serde_json::to_value(message).unwrap_or(Value::Null);
-                            let _ = guard.keep_message(&body);
-                        }
+                        guard.keep_page(channel_id, &messages, Page::Around);
                     }
                     if let Some(store) = &store {
                         let _ = store.append_page(&messages);
                     }
-                    let _ = events
-                        .send(ClientEvent::CommandOk { nonce: String::new(), message: None })
-                        .await;
+                    let _ = events.send(ClientEvent::Jumped { channel_id, message_id, read: true }).await;
                 }
-                Err(error) => fail(String::new(), error).await,
+                Err(error) => {
+                    fail(String::new(), error).await;
+                    let _ = events.send(ClientEvent::Jumped { channel_id, message_id, read: false }).await;
+                }
             }
         }
         // asked for over the gateway, before it gets here

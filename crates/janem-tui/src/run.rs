@@ -584,6 +584,10 @@ impl Live {
                 {
                     self.stale = true;
                 }
+                janem_discord::ClientEvent::Jumped { message_id, read, .. } => {
+                    self.refresh(app);
+                    app.jumped(&message_id.to_string(), read);
+                }
                 janem_discord::ClientEvent::PresenceUpdated { .. }
                 | janem_discord::ClientEvent::Moved => self.stale = true,
                 _ => self.dirty = true,
@@ -1020,6 +1024,13 @@ pub enum Action {
         channel: String,
         /// the oldest message id, which is where the next page starts
         before: String,
+    },
+    /// ask for the page of messages right after one, where something is missing
+    LoadNewer {
+        /// where
+        channel: String,
+        /// the message the gap is after
+        after: String,
     },
     /// ask for the threads of a server, so the switcher can list them
     FetchThreads {
@@ -2065,7 +2076,11 @@ fn half_page(app: &mut App, down: bool) -> Action {
     };
     let into = app.reading_into.take().filter(|(known, _)| *known == id).map(|(_, lines)| lines);
     let (to, into) = app.talk.borrow().half_page(app.message_index, into, down);
+    let from = app.message_index;
     app.message_index = to.min(app.snapshot.messages.len() - 1);
+    if let Some(action) = at_a_gap(app, from, down) {
+        return action;
+    }
     let landed = app.snapshot.messages[app.message_index].id.clone();
     app.reading_into = into.map(|lines| (landed.clone(), lines));
     app.talk.borrow_mut().open_on(&landed);
@@ -2344,6 +2359,9 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         Binding::MoveDown => {
             let was = focused_index(app);
             app.move_selection(1);
+            if let Some(action) = at_a_gap(app, was, true) {
+                return action;
+            }
             if at_the_end(app, was) {
                 app.notice = Some(match app.focus {
                     Pane::Messages => "that is the newest message here".to_owned(),
@@ -2357,6 +2375,9 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
             let older = load_older(app);
             let was = focused_index(app);
             app.move_selection(-1);
+            if let Some(action) = at_a_gap(app, was, false) {
+                return action;
+            }
             match older {
                 Action::None => {
                     // a key that could not move says where the end is, rather than
@@ -3167,15 +3188,20 @@ fn mouse_event(app: &mut App, mouse: MouseEvent) -> Action {
             if let Some(pane) = under {
                 app.focus = pane;
             }
+            let was = focused_index(app);
             app.move_selection(1);
-            selected_channel_action(app)
+            at_a_gap(app, was, true).unwrap_or_else(|| selected_channel_action(app))
         }
         MouseEventKind::ScrollUp => {
             if let Some(pane) = under {
                 app.focus = pane;
             }
             let older = load_older(app);
+            let was = focused_index(app);
             app.move_selection(-1);
+            if let Some(action) = at_a_gap(app, was, false) {
+                return action;
+            }
             match older {
                 Action::None => selected_channel_action(app),
                 action => action,
@@ -3641,6 +3667,10 @@ fn wanted_channel(app: &mut App) -> Action {
     // away before the new channel's own draft is brought back
     app.stash_draft();
     app.loaded_channel = Some(channel.clone());
+    // a jump somewhere else was given up on by going here
+    if app.pending_channel.is_none() {
+        app.jump_to.take_if(|(wanted, _)| *wanted != channel);
+    }
     app.walked(&channel);
     // the newest is what somebody opening a conversation came for
     app.message_index = app.snapshot.messages.len().saturating_sub(1);
@@ -3656,6 +3686,10 @@ fn wanted_ack(app: &mut App) -> Action {
     let Some(message) = app.snapshot.messages.last().map(|row| row.id.clone()) else {
         return Action::None;
     };
+    // with newer ones still to come, this one is not how far anybody has read
+    if app.snapshot.gaps.contains(&message) {
+        return Action::None;
+    }
     let Some(channel) = app.reading_channel() else {
         return Action::None;
     };
@@ -3873,6 +3907,50 @@ fn focused_index(app: &App) -> usize {
         Pane::Messages => app.message_index,
         Pane::Guilds => app.guild_index,
     }
+}
+
+/// the messages on screen can have something missing between them, after a jump far back or
+/// a while with no connection. the cursor stops there rather than stepping over it, and what
+/// is missing is asked for
+fn at_a_gap(app: &mut App, was: usize, down: bool) -> Option<Action> {
+    if app.focus != Pane::Messages || app.snapshot.gaps.is_empty() {
+        return None;
+    }
+    let rows = &app.snapshot.messages;
+    let open = |at: &usize| rows.get(*at).is_some_and(|row| app.snapshot.gaps.contains(&row.id));
+    let now = app.message_index;
+    let last = rows.len().saturating_sub(1);
+    let edge = if down {
+        (was..now).find(open).or_else(|| (now == last && was == last && open(&last)).then_some(last))?
+    } else {
+        (now..was).rev().find(open)? + 1
+    };
+    let id = rows.get(edge)?.id.clone();
+    let channel = app.reading_channel()?;
+    app.message_index = edge;
+    app.reading_into = None;
+    app.notice = Some("fetching the messages that go here".to_owned());
+    // a wheel says it moved many times over, and once is enough to be told
+    let lately = |(asked, at): &(String, std::time::Instant)| *asked == id && at.elapsed().as_secs() < 3;
+    if app.bridging.as_ref().is_some_and(lately) {
+        return Some(Action::None);
+    }
+    app.bridging = Some((id.clone(), std::time::Instant::now()));
+    Some(if down { Action::LoadNewer { channel, after: id } } else { Action::LoadOlder { channel, before: id } })
+}
+
+/// a jump to a message that is not in the page that came asks for the page it is in
+fn wanted_jump(app: &mut App) -> Action {
+    let Some((channel, message)) = app.jump_to.clone() else {
+        return Action::None;
+    };
+    let here = app.reading_channel().as_ref() == Some(&channel) && app.loaded_channel.as_ref() == Some(&channel);
+    if !here || app.snapshot.messages.is_empty() || app.jump_asked.as_ref() == Some(&message) {
+        return Action::None;
+    }
+    app.jump_asked = Some(message.clone());
+    app.notice = Some("fetching the messages around that one".to_owned());
+    Action::JumpToMessage { channel, message }
 }
 
 /// at the top of the loaded history, ask for the page before it
@@ -4496,6 +4574,7 @@ fn pick_search(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Actio
         return Action::None;
     };
     app.jump_to = Some((channel.clone(), id.clone()));
+    app.jump_asked = Some(id.clone());
     app.notice = Some("fetching the messages around that hit".to_owned());
     Action::JumpToMessage { channel, message: id }
 }
@@ -5740,7 +5819,7 @@ pub fn run(
         look |= rested && app.loaded_channel != reading;
         if std::mem::take(&mut look) {
             let asks: &[fn(&mut App) -> Action] = if rested {
-                &[wanted_channel, wanted_commands, wanted_attachment, wanted_post_preview, wanted_post_image]
+                &[wanted_channel, wanted_jump, wanted_commands, wanted_attachment, wanted_post_preview, wanted_post_image]
             } else {
                 &[]
             };
@@ -8104,6 +8183,7 @@ mod tests {
         app.snapshot.channels = vec![crate::app::ChannelRow {
             id: "999".to_owned(),
             name: "elsewhere".to_owned(),
+            is_category: false,
             ..app.snapshot.channels[0].clone()
         }];
         app.snapshot.messages = vec![crate::app::MessageRow {
@@ -12012,7 +12092,7 @@ mod tests {
     #[test]
     fn a_jump_from_the_inbox_waits_for_the_page_it_is_in() {
         let mut app = main_app();
-        let channel = app.snapshot.channels[0].id.clone();
+        let channel = app.snapshot.channels.iter().find(|row| !row.is_category).unwrap().id.clone();
         app.snapshot.inbox[0].channel = channel.clone();
         app.snapshot.inbox[0].message_id = "far-back".into();
         app.open_overlay(OverlayKind::Inbox);
@@ -12033,22 +12113,65 @@ mod tests {
     }
 
     #[test]
-    fn a_jump_to_a_message_older_than_the_page_says_so() {
+    fn a_jump_to_a_message_older_than_the_page_goes_and_gets_it() {
         let mut app = main_app();
-        let channel = app.snapshot.channels[0].id.clone();
+        let channel = app.snapshot.channels.iter().find(|row| !row.is_category).unwrap().id.clone();
         app.snapshot.inbox[0].channel = channel.clone();
         app.snapshot.inbox[0].message_id = "far-back".into();
         app.open_overlay(OverlayKind::Inbox);
         handle_key(&mut app, key(KeyCode::Enter));
+        app.loaded_channel = Some(channel.clone());
 
-        // the page arrives without it, which means it is further back than what loaded
+        // the newest page arrives without it, so the page it is in is asked for, once
         app.settle_jump();
-        assert_eq!(app.jump_to, None);
-        assert!(
-            app.notice.as_deref().unwrap_or_default().contains("further back"),
-            "{:?}",
-            app.notice
-        );
+        assert_eq!(wanted_jump(&mut app), Action::JumpToMessage { channel, message: "far-back".to_owned() });
+        assert_eq!(wanted_jump(&mut app), Action::None);
+        // something else being said meanwhile is no reason to give up on it
+        app.settle_jump();
+        assert!(app.jump_to.is_some());
+        // the page came, and it was not in it
+        app.jumped("far-back", true);
+        assert_eq!((&app.jump_to, &app.jump_asked), (&None, &None));
+        assert!(app.notice.as_deref().unwrap_or_default().contains("not there any more"), "{:?}", app.notice);
+    }
+
+    #[test]
+    fn a_jump_in_a_thread_lands_in_the_thread() {
+        let mut app = main_app();
+        app.thread_open = Some(("900000000000000001".to_owned(), "a thread".to_owned()));
+        app.message_index = 0;
+        app.jump_to = Some(("900000000000000001".to_owned(), app.snapshot.messages[1].id.clone()));
+        app.settle_jump();
+        assert_eq!((app.message_index, app.jump_to), (1, None));
+    }
+
+    #[test]
+    fn the_cursor_stops_where_messages_are_missing_and_asks_for_them() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.channel_index = app.snapshot.channels.iter().position(|row| !row.is_category).unwrap();
+        let ids: Vec<String> = app.snapshot.messages.iter().map(|row| row.id.clone()).collect();
+        app.snapshot.gaps = vec![ids[1].clone()];
+        app.message_index = 0;
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('j'))), Action::None);
+        assert_eq!(app.message_index, 1, "up to it is only walking");
+        match handle_key(&mut app, key(KeyCode::Char('j'))) {
+            Action::LoadNewer { after, .. } => assert_eq!(after, ids[1]),
+            other => panic!("expected what comes after it, got {other:?}"),
+        }
+        assert_eq!(app.message_index, 1);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('j'))), Action::None, "it has been asked for");
+        assert_eq!(app.message_index, 1);
+        // and from the other side it is what comes before
+        app.message_index = 2;
+        match handle_key(&mut app, key(KeyCode::Char('k'))) {
+            Action::LoadOlder { before, .. } => assert_eq!(before, ids[2]),
+            other => panic!("expected what comes before it, got {other:?}"),
+        }
+        assert_eq!(app.message_index, 2);
+        app.snapshot.gaps.clear();
+        handle_key(&mut app, key(KeyCode::Char('k')));
+        assert_eq!(app.message_index, 1, "with it filled the way is clear");
     }
 
     #[test]

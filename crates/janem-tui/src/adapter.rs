@@ -278,6 +278,7 @@ pub fn snapshot(
             guilds,
             channels,
             messages,
+            gaps: channel.map(|id| cache.gaps(id)).into_iter().flatten().map(|id| id.to_string()).collect(),
             pins: Vec::new(),
         stickers: Vec::new(),
         gifs: Vec::new(),

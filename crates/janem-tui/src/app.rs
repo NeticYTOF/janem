@@ -420,6 +420,8 @@ pub struct Snapshot {
     pub channels: Vec<ChannelRow>,
     /// the messages for the selected channel, oldest first
     pub messages: Vec<MessageRow>,
+    /// the messages something is missing right after, which is asked for on the way across
+    pub gaps: Vec<String>,
     /// the member list
     pub members: Vec<MemberRow>,
     /// how many people the server has altogether, which is more than the list until
@@ -1951,6 +1953,10 @@ pub struct App {
     /// a message an inbox row pointed at, kept until the channel's page arrives, as
     /// (channel id, message id)
     pub jump_to: Option<(String, String)>,
+    /// the message whose page a jump is waiting for
+    pub jump_asked: Option<String>,
+    /// the message the gap being filled is next to, and since when
+    pub bridging: Option<(String, std::time::Instant)>,
     /// the channel a jump across servers is heading for, by id: it is not in the
     /// snapshot until its own server's channels arrive, so it is picked up then
     pub pending_channel: Option<String>,
@@ -2222,6 +2228,8 @@ impl App {
             regions: std::cell::Cell::new(Regions::default()),
             commands_for: None,
             jump_to: None,
+            jump_asked: None,
+            bridging: None,
             pending_channel: None,
             channel_filter: None,
             filtering_channels: false,
@@ -4027,7 +4035,7 @@ impl App {
         let Some((channel, message)) = self.jump_to.clone() else {
             return;
         };
-        if self.selected_channel().map(|row| row.id.as_str()) != Some(channel.as_str()) {
+        if self.reading_channel().as_deref() != Some(channel.as_str()) {
             return;
         }
         if let Some(position) = self
@@ -4041,13 +4049,16 @@ impl App {
             self.focus = Pane::Messages;
             self.message_index = position;
             self.jump_to = None;
-            return;
         }
-        if self.snapshot.messages.is_empty() {
-            return;
+    }
+
+    /// the page a jump was waiting for has been read, or could not be
+    pub fn jumped(&mut self, message: &str, read: bool) {
+        self.settle_jump();
+        self.jump_asked.take_if(|asked| asked == message);
+        if self.jump_to.take_if(|(_, wanted)| wanted == message).is_some() && read {
+            self.notice = Some("that message is not there any more".to_owned());
         }
-        self.jump_to = None;
-        self.notice = Some("that message is further back than the messages loaded".to_owned());
     }
 
     /// close whatever is on top
@@ -4715,6 +4726,7 @@ pub fn mock_snapshot() -> Snapshot {
         ],
         channels,
         messages,
+        gaps: Vec::new(),
         search_results: vec![("m1".into(), "agneya: the homelab box is back up".into())],
         thread_parent: None,
         dms: vec![ChannelRow {

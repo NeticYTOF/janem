@@ -145,6 +145,9 @@ pub struct Cache {
     relationships: Vec<Relationship>,
     read_state: HashMap<ChannelId, ReadState>,
     typing: HashMap<ChannelId, Vec<TypingEntry>>,
+    /// where the messages held of a channel stop being one conversation: something was said
+    /// right after each of these that has not been read from discord
+    gaps: HashMap<ChannelId, HashSet<MessageId>>,
     max_messages: usize,
     /// the channels that were opened last, the one being read at the end
     opened: VecDeque<ChannelId>,
@@ -160,6 +163,19 @@ fn status_word(status: &str) -> &'static str {
         "dnd" => "dnd",
         _ => "offline",
     }
+}
+
+/// which page of a channel's history it is
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Page {
+    /// the end of it
+    Newest,
+    /// what comes right before a message
+    Before(MessageId),
+    /// what comes right after one
+    After(MessageId),
+    /// what is on both sides of one
+    Around,
 }
 
 impl Cache {
@@ -529,6 +545,9 @@ impl Cache {
                     let id = ChannelId::parse(id)?;
                     self.channels.remove(&id);
                     self.messages.remove(&id);
+                    self.gaps.remove(&id);
+                    self.typing.remove(&id);
+                    self.read_state.remove(&id);
                 }
             }
             // somebody added to a group dm, or taken out of one. a group is named
@@ -619,6 +638,7 @@ impl Cache {
         // again at once, and is joined up when it comes
         let reading = self.opened.back().copied();
         self.messages.retain(|channel, _| Some(*channel) == reading);
+        self.gaps.retain(|channel, _| Some(*channel) == reading);
         if let Some(guilds) = body.get("guilds").and_then(|v| v.as_array()) {
             // a server that was left in the meantime is not in the list
             let still: HashSet<u64> = guilds.iter().filter_map(|raw| id_in(raw, "id")).collect();
@@ -1031,13 +1051,24 @@ impl Cache {
     pub(crate) fn keep_message(&mut self, body: &Value) -> Result<(), Error> {
         let message = Message::deserialize(body)
             .map_err(|e| Error::Protocol(format!("message: {e}")))?;
+        let channel = message.channel_id;
+        self.put(message);
+        let room = self.room(channel);
+        if let Some(list) = self.messages.get_mut(&channel) {
+            while list.len() > room {
+                list.pop_front();
+            }
+        }
+        Ok(())
+    }
+
+    fn put(&mut self, message: Message) {
         self.remember_user(&message.author);
         if let Some(channel) = self.channels.get_mut(&message.channel_id) {
             channel.last_message_id = channel.last_message_id.max(Some(message.id));
         }
         let mut message = message;
         slim(&mut message);
-        let room = self.room(message.channel_id);
         let list = self.messages.entry(message.channel_id).or_default();
         // a page of history can arrive after what was said since, so a message goes where
         // its id says it belongs. it is nearly always the end
@@ -1046,10 +1077,6 @@ impl Cache {
             Some(at) => list.insert(at + 1, message),
             None => list.push_front(message),
         }
-        while list.len() > room {
-            list.pop_front();
-        }
-        Ok(())
     }
 
     fn apply_message_update(&mut self, body: &Value) -> Result<(), Error> {
@@ -1282,6 +1309,7 @@ impl Cache {
             stays
         });
         let channels = &self.channels;
+        self.gaps.retain(|channel, _| channels.contains_key(channel));
         self.hidden.retain(|channel| channels.contains_key(channel));
         self.members.remove(&id);
         self.joined.remove(&id);
@@ -1295,19 +1323,92 @@ impl Cache {
         self.opened.back().copied()
     }
 
-    /// the newest page of a channel is about to be put with what is held of it. when the page
-    /// does not reach back to that, there is a hole nobody would see, and going up from the
-    /// oldest message would never fill it: so what is behind the page is let go, and is asked
-    /// for again on the way up. and what is held but not in the page, where the page has been,
-    /// was deleted while nobody was listening. `more` is whether anything is behind the page
-    pub(crate) fn join_page(&mut self, channel: ChannelId, page: &[Message], more: bool) {
+    /// put a page of history, oldest first, with what is held of the channel.
+    ///
+    /// a page has everything in it that was said between its two ends, so what is held from
+    /// there and is not in it has been deleted. where it does not reach what is held on either
+    /// side, there is a gap, and that is written down: nobody would see it otherwise, and
+    /// nothing would ever fill it. when there turns out to be nothing in it, asking says so. a
+    /// short page does not: one message that could not be read makes it short as well
+    pub(crate) fn keep_page(&mut self, channel: ChannelId, page: &[Message], at: Page) {
         let ids: HashSet<MessageId> = page.iter().map(|message| message.id).collect();
-        let (Some(oldest), Some(newest)) = (ids.iter().min(), ids.iter().max()) else { return };
+        let latest = self.channels.get(&channel).and_then(|known| known.last_message_id);
+        let list = self.messages.entry(channel).or_default();
+        let gaps = self.gaps.entry(channel).or_default();
+        let (Some(oldest), Some(newest)) = (ids.iter().min().copied(), ids.iter().max().copied()) else {
+            match at {
+                // nothing comes after it, or nothing that is still there
+                Page::After(id) => {
+                    let next = list.iter().map(|message| message.id).find(|known| *known > id);
+                    gaps.retain(|gap| *gap < id || next.is_some_and(|next| *gap >= next));
+                }
+                Page::Before(id) => {
+                    list.retain(|message| message.id >= id);
+                    gaps.retain(|gap| *gap >= id);
+                }
+                Page::Newest | Page::Around => {}
+            }
+            return;
+        };
+        let held = |id: MessageId| list.iter().any(|message| message.id == id);
+        let (low, high) = (held(oldest), held(newest));
+        list.retain(|message| ids.contains(&message.id) || message.id > newest || message.id < oldest);
+        let (from, to) = match at {
+            Page::Before(id) => (oldest, id),
+            Page::After(id) => (id, newest),
+            Page::Newest | Page::Around => (oldest, newest),
+        };
+        gaps.retain(|gap| *gap < from || *gap >= to);
+        let under = list.iter().rev().map(|message| message.id).find(|known| *known < oldest);
+        if let Some(under) = under
+            && !low
+            && !matches!(at, Page::After(_))
+        {
+            gaps.insert(under);
+        }
+        let past = latest > Some(newest) || list.back().is_some_and(|message| message.id > newest);
+        if matches!(at, Page::Around | Page::After(_)) && past && !high {
+            gaps.insert(newest);
+        }
+        for message in page {
+            self.put(message.clone());
+        }
+        self.make_room(channel, newest);
+    }
+
+    /// let go of what there is no room for, now that a page ending at `newest` has come. it is
+    /// what somebody is reading, so when it is an old one it is not the oldest that goes: that
+    /// would be the page itself, every time, and there would be no reading any further back
+    fn make_room(&mut self, channel: ChannelId, newest: MessageId) {
+        let room = self.room(channel);
         let Some(list) = self.messages.get_mut(&channel) else { return };
-        let joined = more && list.iter().any(|message| message.id == *oldest);
-        list.retain(|message| {
-            message.id > *newest || ids.contains(&message.id) || joined && message.id < *oldest
-        });
+        let over = list.len().saturating_sub(room);
+        if over == 0 {
+            return;
+        }
+        let end = list.len().saturating_sub(QUIET);
+        let start = end.saturating_sub(over);
+        // the very newest stay either way, for whoever goes back down to them
+        if start > 0 && list[start - 1].id >= newest {
+            let edge = list[start - 1].id;
+            list.drain(start..end);
+            let next = list[start].id;
+            let gaps = self.gaps.entry(channel).or_default();
+            gaps.retain(|gap| *gap < edge || *gap >= next);
+            gaps.insert(edge);
+        } else {
+            list.drain(..over);
+        }
+    }
+
+    /// the messages held of a channel that something is missing after
+    pub fn gaps(&self, channel: ChannelId) -> Vec<MessageId> {
+        let (Some(gaps), Some(list)) = (self.gaps.get(&channel), self.messages.get(&channel)) else {
+            return Vec::new();
+        };
+        // the message itself may have been deleted since, and then it is the one before it
+        let over = |gap: &MessageId| list.iter().rev().map(|message| message.id).find(|id| id <= gap);
+        gaps.iter().filter_map(over).collect()
     }
 
     /// somebody who has just said something is not still typing it
@@ -2265,23 +2366,71 @@ mod tests {
         assert_eq!(names(&cache), ["someone"], "what they were typing is here");
     }
 
+    fn page(ids: impl IntoIterator<Item = u64>) -> Vec<Message> {
+        ids.into_iter().map(|id| Message::deserialize(message_json(id, 7, "hey")).unwrap()).collect()
+    }
+
+    fn holds(cache: &Cache) -> (Vec<u64>, Vec<u64>) {
+        let mut gaps: Vec<u64> = cache.gaps(ChannelId(7)).iter().map(|id| id.0).collect();
+        gaps.sort_unstable();
+        (cache.conversation(ChannelId(7)).map(|message| message.id.0).collect(), gaps)
+    }
+
     #[test]
-    fn a_page_that_does_not_reach_what_is_held_leaves_no_hole() {
-        let mut cache = Cache::new();
-        let held = |cache: &Cache| cache.messages(ChannelId(7), 99).iter().map(|m| m.id.0).collect::<Vec<_>>();
-        let page = |ids: &[u64]| -> Vec<Message> {
-            ids.iter().map(|id| Message::deserialize(message_json(*id, 7, "hey")).unwrap()).collect()
-        };
-        for id in [1, 2, 3, 4, 90] {
-            cache.keep_message(&message_json(id, 7, "hey")).unwrap();
-        }
-        cache.join_page(ChannelId(7), &page(&[3, 5, 6]), true);
-        assert_eq!(held(&cache), [1, 2, 3, 90], "it reaches back to 3, and 4 has been deleted");
-        cache.join_page(ChannelId(7), &page(&[50, 51]), true);
-        assert_eq!(held(&cache), [90], "4 to 49 were never seen, and 90 came after the page");
-        cache.keep_message(&message_json(60, 7, "hey")).unwrap();
-        cache.join_page(ChannelId(7), &page(&[61, 90]), false);
-        assert_eq!(held(&cache), [90], "the page is all there is, so 60 is gone");
+    fn a_page_that_does_not_reach_what_is_held_says_where_the_gap_is() {
+        let (mut cache, here) = (Cache::new(), ChannelId(7));
+        cache.keep_page(here, &page([1, 2, 3, 4]), Page::Newest);
+        assert_eq!(holds(&cache), (vec![1, 2, 3, 4], vec![]));
+        cache.keep_page(here, &page([3, 5, 6]), Page::Newest);
+        assert_eq!(holds(&cache), (vec![1, 2, 3, 5, 6], vec![]), "it reaches back to 3, and 4 has been deleted");
+        cache.keep_page(here, &page([50, 51]), Page::Newest);
+        assert_eq!(holds(&cache), (vec![1, 2, 3, 5, 6, 50, 51], vec![6]));
+        // a jump into the middle of it has something missing on both sides
+        cache.keep_page(here, &page([20, 21]), Page::Around);
+        assert_eq!(holds(&cache).1, [6, 21]);
+        // filled from below, and it takes two goes
+        cache.keep_page(here, &page([22, 23]), Page::After(MessageId(21)));
+        assert_eq!(holds(&cache).1, [6, 23]);
+        cache.keep_page(here, &page([49, 50]), Page::After(MessageId(23)));
+        assert_eq!(holds(&cache).1, [6], "50 was there already, so that is joined up");
+        // and from above
+        cache.keep_page(here, &page([18, 19]), Page::Before(MessageId(20)));
+        assert_eq!(holds(&cache).1, [6], "that is still not all of it");
+        cache.apply("MESSAGE_DELETE", &json!({ "id": "6", "channel_id": "7" })).unwrap();
+        assert_eq!(holds(&cache).1, [5], "the gap is after whatever is there now");
+        cache.keep_page(here, &page([5, 17]), Page::Before(MessageId(18)));
+        assert_eq!(holds(&cache), (vec![1, 2, 3, 5, 17, 18, 19, 20, 21, 22, 23, 49, 50, 51], vec![]));
+        cache.keep_page(here, &[], Page::Before(MessageId(17)));
+        assert_eq!(holds(&cache).0[0], 17, "and before that there is nothing any more");
+    }
+
+    #[test]
+    fn a_gap_with_nothing_left_in_it_closes() {
+        let (mut cache, here) = (Cache::new(), ChannelId(7));
+        cache.keep_page(here, &page([9]), Page::Newest);
+        cache.keep_page(here, &page([2, 3]), Page::Around);
+        assert_eq!(holds(&cache), (vec![2, 3, 9], vec![3]));
+        cache.keep_page(here, &[], Page::After(MessageId(3)));
+        assert_eq!(holds(&cache), (vec![2, 3, 9], vec![]));
+    }
+
+    #[test]
+    fn reading_back_further_than_there_is_room_for_still_gets_somewhere() {
+        let (mut cache, here) = (Cache::new(), ChannelId(7));
+        cache.open(here);
+        let room = (MESSAGES_PER_CHANNEL * READING) as u64;
+        cache.keep_page(here, &page(1000..1000 + room), Page::Newest);
+        cache.keep_page(here, &page(950..1000), Page::Before(MessageId(1000)));
+        let (held, gaps) = holds(&cache);
+        assert_eq!((held.len() as u64, held[0], held[held.len() - 1]), (room, 950, 999 + room));
+        // what went was in between, and can be read again on the way down
+        let newest = 1000 + room - QUIET as u64;
+        assert_eq!(gaps, [newest - 51]);
+        assert!(held.contains(&(newest - 51)) && !held.contains(&(newest - 50)) && held.contains(&newest));
+        cache.keep_page(here, &page(newest - 50..newest), Page::After(MessageId(newest - 51)));
+        let (held, gaps) = holds(&cache);
+        assert_eq!((held.len() as u64, held[0]), (room, 1000), "and then it is the oldest that goes");
+        assert_eq!(gaps, [newest - 1], "a full page may have more after it, and the next one says");
     }
 
     #[test]

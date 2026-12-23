@@ -1088,14 +1088,16 @@ fn run_tui(
                 else {
                     return Some("not connected yet, so voice cannot join".to_owned());
                 };
-                let Some(guild) = app
+                let guild = app
                     .selected_guild()
                     .map(|row| row.id.clone())
                     .filter(|id| id != "dm")
                     .and_then(|id| id.parse::<u64>().ok())
-                else {
+                    .map(janem_discord::GuildId);
+                // leaving needs no server on screen: the call knows which one it is in
+                if guild.is_none() && channel.is_some() {
                     return Some("voice needs a server channel".to_owned());
-                };
+                }
                 let channel_id = match &channel {
                     Some(id) => match id.parse::<u64>() {
                         Ok(id) => Some(janem_discord::ChannelId(id)),
@@ -1104,7 +1106,7 @@ fn run_tui(
                     None => None,
                 };
                 let command = Command::JoinVoice {
-                    guild_id: janem_discord::GuildId(guild),
+                    guild_id: guild,
                     channel_id,
                     self_mute: false,
                     self_deaf: false,

@@ -100,7 +100,7 @@ impl VoiceTicket {
 /// and a server update carrying the token, which is why joining is two messages and
 /// not one call.
 pub fn join(
-    guild_id: &str,
+    guild_id: Option<&str>,
     channel_id: Option<&str>,
     self_mute: bool,
     self_deaf: bool,
@@ -1011,7 +1011,7 @@ pub fn voice_state_video(guild_id: &str, channel_id: &str, video: bool) -> Value
             "guild_id": guild_id,
             "channel_id": channel_id,
             "self_mute": false,
-            "self_deaf": true,
+            "self_deaf": false,
             "self_video": video,
         }
     })
@@ -1087,6 +1087,7 @@ mod tests {
     #[test]
     fn the_voice_state_that_starts_video_says_so() {
         let message = voice_state_video("11", "22", true);
+        assert_eq!(message["d"]["self_deaf"], false, "showing a screen is not stopping listening");
         assert_eq!(message["op"], 4);
         assert_eq!(message["d"]["self_video"], true);
         assert_eq!(message["d"]["channel_id"], "22");
@@ -1188,7 +1189,7 @@ mod tests {
 
     #[test]
     fn joining_is_one_frame_with_the_channel_in_it() {
-        let payload = join("1", Some("2"), true, false);
+        let payload = join(Some("1"), Some("2"), true, false);
         assert_eq!(payload["op"], 4);
         assert_eq!(payload["d"]["guild_id"], "1");
         assert_eq!(payload["d"]["channel_id"], "2");
@@ -1198,7 +1199,7 @@ mod tests {
 
     #[test]
     fn leaving_is_the_same_frame_with_no_channel() {
-        let payload = join("1", None, false, false);
+        let payload = join(Some("1"), None, false, false);
         assert_eq!(payload["d"]["channel_id"], Value::Null);
     }
 

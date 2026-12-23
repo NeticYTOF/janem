@@ -355,7 +355,7 @@ pub enum Command {
     /// join a voice channel, or leave with no channel
     JoinVoice {
         /// which server
-        guild_id: GuildId,
+        guild_id: Option<GuildId>,
         /// which channel, or none to leave
         channel_id: Option<ChannelId>,
         /// keep the microphone shut
@@ -1318,8 +1318,11 @@ async fn run_loop(
                 if let Command::JoinVoice { guild_id, channel_id, self_mute, self_deaf } = &command {
                     // joining is one frame on the gateway; the answer arrives as two
                     // dispatches, which the state machine below picks up
+                    // leaving is about the call that is going on, whatever is on screen by now
+                    let going = Some(ticket.guild_id.clone()).filter(|guild| !guild.is_empty());
+                    let guild = if channel_id.is_some() { guild_id.map(|guild| guild.to_string()) } else { going };
                     let payload = crate::voice::join(
-                        &guild_id.to_string(),
+                        guild.as_deref(),
                         channel_id.map(|channel| channel.to_string()).as_deref(),
                         *self_mute,
                         *self_deaf,
@@ -1338,6 +1341,15 @@ async fn run_loop(
                         ticket = crate::voice::VoiceTicket::default();
                         voice_open = false;
                         if let Some(task) = voice_task.take() {
+                            task.abort();
+                        }
+                        // and a share goes with the call, rather than on filming the screen
+                        #[cfg(feature = "video")]
+                        {
+                            share_wanted = false;
+                        }
+                        share_ticket = crate::voice::stream::StreamTicket::default();
+                        if let Some(task) = share_task.take() {
                             task.abort();
                         }
                         callers_now = None;
@@ -2436,7 +2448,7 @@ mod tests {
         signals: mpsc::Sender<GatewaySignal>,
         events: mpsc::Receiver<ClientEvent>,
         cache: CacheView,
-        _outbound: mpsc::UnboundedReceiver<Value>,
+        outbound: mpsc::UnboundedReceiver<Value>,
         _shutdown: watch::Sender<bool>,
     }
 
@@ -2460,7 +2472,7 @@ mod tests {
             Value::Null,
             crate::config::VoiceConfig::default(),
         ));
-        Bench { commands, signals, events, cache, _outbound: out_rx, _shutdown: shutdown }
+        Bench { commands, signals, events, cache, outbound: out_rx, _shutdown: shutdown }
     }
 
     /// answer every request with what is under its first line, and give back what was sent
@@ -2555,6 +2567,27 @@ mod tests {
         let read = json!([{ "channel_id": "11", "message_id": "50", "read_state_type": 0 }]);
         assert_eq!(sent["read_states"], read, "only what was behind, and only what holds messages");
         assert!(bench.cache.read(|cache| cache.to_read(GuildId(10)).is_empty() && !cache.is_unread(ChannelId(11))));
+    }
+
+    #[tokio::test]
+    async fn leaving_a_call_is_said_to_the_server_the_call_is_in() {
+        let mut bench = bench("http://127.0.0.1:9");
+        let hear = |name: &str, body: Value| GatewaySignal::Dispatch { name: name.to_owned(), body, sequence: 1 };
+        bench.signals.send(hear("READY", json!({ "user": { "id": "1", "username": "me" }, "guilds": [] }))).await.unwrap();
+        let sat = json!({ "guild_id": "10", "channel_id": "11", "user_id": "1", "session_id": "s" });
+        bench.signals.send(hear("VOICE_STATE_UPDATE", sat)).await.unwrap();
+        while !matches!(bench.events.recv().await, Some(ClientEvent::Moved)) {}
+        // the direct messages are on screen, so there is no server to name
+        let leave = Command::JoinVoice { guild_id: None, channel_id: None, self_mute: false, self_deaf: false };
+        bench.commands.send(leave).await.unwrap();
+        let sent = loop {
+            let sent = bench.outbound.recv().await.unwrap();
+            if sent["op"] == 4 {
+                break sent;
+            }
+        };
+        assert_eq!(sent["d"]["guild_id"], "10");
+        assert!(sent["d"]["channel_id"].is_null());
     }
 
     #[tokio::test]

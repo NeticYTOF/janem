@@ -360,4 +360,5 @@ these are janem's own and are recorded as such rather than as parity:
 | action | key | why |
 | --- | --- | --- |
 | ComposerAction::ClearInput | ctrl+u | kill-line is what every line editor has trained people to expect on that key. HalfPageUp keeps PageUp alone so the two do not fight. |
+| ComposerAction::RemoveLastAttachment | ctrl+x then a | a chord, because ctrl+backspace is delete-word everywhere and every plain key in the composer is text. the prefix does nothing on its own, and a letter that runs no chord says so instead of landing in the box. |
 | ChannelListAction::FilterChannels | ctrl+f | Concord has no default for this one. ctrl+f is the find key in every other list in janem's family, and the prompt it opens is the one that already takes a line and gives it back. |

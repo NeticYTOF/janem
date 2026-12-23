@@ -187,7 +187,11 @@ pub fn snapshot(
         let messages = match channel {
             Some(channel_id) => cache
                 .conversation(channel_id)
-                .map(|message| message_row(message, me))
+                .map(|message| {
+                    let mut row = message_row(message, me);
+                    name_places(cache, guild, &mut row);
+                    row
+                })
                 .collect(),
             None => Vec::new(),
         };
@@ -372,9 +376,46 @@ fn channel_row(cache: &janem_discord::Cache, channel: &Channel) -> ChannelRow {
     }
 }
 
+/// the channels and the roles a message names, by the names they have here
+fn name_places(cache: &janem_discord::Cache, guild: Option<GuildId>, row: &mut MessageRow) {
+    let mut found = Vec::new();
+    for part in row.body.split('<').skip(1) {
+        let Some(code) = part.split_once('>').map(|(code, _)| code) else { continue };
+        let name = if let Some(id) = code.strip_prefix("@&").and_then(|id| id.parse().ok()) {
+            guild
+                .and_then(|guild| cache.guild(guild))
+                .and_then(|guild| guild.roles.iter().find(|role| role.id == janem_discord::RoleId(id)))
+                .map(|role| format!("@{}", role.name))
+        } else if let Some(id) = code.strip_prefix('#').and_then(|id| id.parse().ok()) {
+            cache.channel(ChannelId(id)).and_then(|channel| channel.name.as_ref()).map(|name| format!("#{name}"))
+        } else {
+            None
+        };
+        if let Some(name) = name {
+            found.push((format!("<{code}>"), name));
+        }
+    }
+    row.names.extend(found);
+}
+
 fn message_row(message: &Message, me: Option<UserId>) -> MessageRow {
     let hue = (message.author.id.0 % 8) as u8;
     MessageRow {
+        face: message.author.avatar.as_ref().map(|face| format!("{}/{face}", message.author.id)),
+        names: message
+            .mentions
+            .iter()
+            .flat_map(|user| {
+                let name = format!("@{}", user.display_name());
+                [(format!("<@{}>", user.id), name.clone()), (format!("<@!{}>", user.id), name)]
+            })
+            .collect(),
+        reaction_ids: message
+            .reactions
+            .iter()
+            .flatten()
+            .map(|reaction| reaction.emoji.id.map(|id| id.to_string()))
+            .collect(),
         id: message.id.to_string(),
         author: message.author.display_name().to_owned(),
         initials: message.author.initials(),
@@ -765,6 +806,27 @@ mod extras_tests {
 
         // a long one is cut at seventy characters rather than running on
         assert!(inbox_preview(&"word ".repeat(40)).chars().count() <= 70);
+    }
+
+    #[test]
+    fn a_message_knows_its_face_and_the_names_of_who_and_where_it_says() {
+        let message = parse(json!({
+            "id": "1", "channel_id": "2",
+            "author": { "id": "9", "username": "wren", "avatar": "a_12ab" },
+            "content": "<@7> see <#5>",
+            "timestamp": "2026-12-21T02:00:00+00:00",
+            "mentions": [{ "id": "7", "username": "sol", "global_name": "Sol" }],
+            "reactions": [
+                { "count": 2, "me": false, "emoji": { "id": "44", "name": "fish" } },
+                { "count": 1, "me": false, "emoji": { "id": null, "name": "ok" } }
+            ]
+        }));
+        let row = message_row(&message, None);
+        assert_eq!(row.face.as_deref(), Some("9/a_12ab"));
+        assert!(row.names.contains(&("<@7>".to_owned(), "@Sol".to_owned())));
+        assert_eq!(row.reaction_ids, [Some("44".to_owned()), None]);
+        // the body itself keeps the codes, or changing the message would lose them
+        assert_eq!(row.body, "<@7> see <#5>");
     }
 
     #[test]

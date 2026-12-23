@@ -68,9 +68,7 @@ what janem does differently.
 
 ## next
 
-1. pictures drawn with the terminal's own image protocol (kitty, sixel, iterm2), and with it
-   avatars and custom emoji as pictures.
-2. editing the account's avatar.
+1. editing the account's avatar.
 
 ## deliberately out of scope for now
 

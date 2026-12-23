@@ -23,6 +23,7 @@ pub mod outside;
 pub mod paint;
 pub mod run;
 pub mod scenery;
+pub mod sharp;
 pub mod syntax;
 pub mod theme;
 pub mod ui;

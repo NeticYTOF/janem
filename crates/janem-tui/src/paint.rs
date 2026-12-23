@@ -164,13 +164,15 @@ pub fn outline(buf: &mut Buffer, theme: &Theme, area: Rect, color: Color) {
 
 /// a card: what was there is cleared away, and a line drawn round it
 ///
-/// its blank cells are marked as its own, so the scenery stays outside it
+/// its cells are marked as its own, so the scenery stays outside it and is not behind its words
 pub fn frame(buf: &mut Buffer, theme: &Theme, area: Rect, color: Color) {
     let area = area.intersection(buf.area);
     fill(buf, area, theme.color(Token::Overlay));
     for y in area.top()..area.bottom() {
         for x in area.left()..area.right() {
-            buf[(x, y)].set_fg(Color::Indexed(0));
+            let cell = &mut buf[(x, y)];
+            cell.set_fg(Color::Indexed(0));
+            cell.underline_color = Color::Indexed(0);
         }
     }
     outline(buf, theme, area, color);

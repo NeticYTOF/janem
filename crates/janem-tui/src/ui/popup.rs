@@ -359,12 +359,14 @@ pub(super) fn draw_picture(buf: &mut Buffer, app: &App, overlay: &Overlay, area:
                 Some(rendered) => {
                     // zoomed, the picture was asked for in more cells than the pane has and
                     // only its middle is drawn: the same picture, seen closer
-                    let rendered = rendered.centre(inner.width, inner.height);
+                    let whole = (rendered.width, rendered.height);
+                    let near = rendered.centre(inner.width, inner.height);
+                    let (rendered, mark) = app.sharp.borrow_mut().middle(path, whole, near);
                     // centred, so a picture that is not the shape of the pane sits in the
                     // middle of it rather than in a corner
                     let left = inner.x + inner.width.saturating_sub(rendered.width) / 2;
                     let top = inner.y + inner.height.saturating_sub(rendered.height) / 2;
-                    for (at, line) in rendered.lines().iter().enumerate() {
+                    for (at, line) in rendered.marked(mark).iter().enumerate() {
                         paint::write(buf, left, top + at as u16, inner.right(), &line.spans);
                     }
                 }

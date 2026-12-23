@@ -10,6 +10,7 @@ license.workspace = true
 janem-discord.workspace = true
 base64.workspace = true
 chrono.workspace = true
+color_quant = "1.1"
 crossterm.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 ratatui.workspace = true

@@ -279,6 +279,12 @@ pub struct MessageRow {
     pub thread_id: Option<String>,
     /// the message this one answers, as (its id, who wrote it), when it is a reply
     pub reply_to: Option<(String, String)>,
+    /// whose picture is beside it, as discord files it: the account, a slash, the picture
+    pub face: Option<String>,
+    /// what the codes in the body stand for: `<@12>` and the name of whoever that is
+    pub names: Vec<(String, String)>,
+    /// the emoji of each reaction, when somebody made it: its id
+    pub reaction_ids: Vec<Option<String>>,
 }
 
 /// what the composer is suggesting as you type
@@ -644,7 +650,7 @@ fn settings_items(app: &App) -> Vec<OverlayItem> {
         ),
         line("servers", app.snapshot.guilds.len().to_string()),
         line("channels here", app.snapshot.channels.iter().filter(|row| !row.is_category).count().to_string()),
-        line("images", crate::media::pictures_line(crate::media::detect())),
+        line("images", crate::media::pictures_line(app.sharp.borrow().how())),
     ];
     // the two that can be changed right here, with the value they have now
     items.push(OverlayItem {
@@ -1829,6 +1835,12 @@ pub struct App {
     pub overlay: Option<Overlay>,
     /// decoded images, kept between frames
     pub media: std::cell::RefCell<crate::media::ImageCache>,
+    /// and the same as real pictures, where the terminal takes them
+    pub sharp: std::cell::RefCell<crate::sharp::Sharp>,
+    /// how far a popup has dimmed what is behind it, this frame
+    pub(crate) hush: std::cell::Cell<f32>,
+    /// how the config says to draw pictures: auto, sixel, kitty, iterm2 or blocks
+    pub images: String,
     /// messages whose picture has already been asked for, so it is asked once
     pub requested_media: std::collections::HashSet<String>,
     /// a thread being read inside the channel, as (id, name)
@@ -2134,6 +2146,9 @@ impl App {
             screen: Screen::default(),
             overlay: None,
             media: std::cell::RefCell::new(crate::media::ImageCache::new()),
+            sharp: Default::default(),
+            hush: Default::default(),
+            images: "auto".to_owned(),
             requested_media: std::collections::HashSet::new(),
             thread_open: None,
             renaming_thread: None,
@@ -4455,6 +4470,9 @@ pub fn mock_snapshot() -> Snapshot {
 
     let messages = vec![
         MessageRow {
+            face: None,
+            names: Vec::new(),
+            reaction_ids: Vec::new(),
             id: "m1".into(),
             author: "agneya".into(),
             initials: "AG".into(),
@@ -4477,6 +4495,9 @@ pub fn mock_snapshot() -> Snapshot {
             poll_answers: Vec::new(),
         },
         MessageRow {
+            face: None,
+            names: Vec::new(),
+            reaction_ids: Vec::new(),
             id: "m2".into(),
             author: "aarav".into(),
             initials: "AA".into(),
@@ -4499,6 +4520,9 @@ pub fn mock_snapshot() -> Snapshot {
             poll_answers: Vec::new(),
         },
         MessageRow {
+            face: None,
+            names: Vec::new(),
+            reaction_ids: Vec::new(),
             id: "m3".into(),
             author: "agneya".into(),
             initials: "AG".into(),
@@ -4528,6 +4552,9 @@ pub fn mock_snapshot() -> Snapshot {
             poll_answers: Vec::new(),
         },
         MessageRow {
+            face: None,
+            names: Vec::new(),
+            reaction_ids: Vec::new(),
             id: "m4".into(),
             author: "aarav".into(),
             initials: "AA".into(),

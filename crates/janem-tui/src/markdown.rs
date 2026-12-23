@@ -204,6 +204,7 @@ fn url_end(text: &str) -> usize {
 /// what they mean. a tile is too small to draw them, and a tile that says `**bold**`
 /// is a tile that looks like a bug
 pub fn plain(text: &str) -> String {
+    let text = &spoken(text, &[], |name, _| format!(":{name}:"));
     // a link becomes its label first: the label is what the writer meant, and the url
     // in the middle of a sentence is not
     let text = labels_only(text);
@@ -228,6 +229,30 @@ pub fn plain(text: &str) -> String {
         }
     }
     words.join(" ")
+}
+
+/// a message with words where discord writes codes: the names of the people, the roles and the
+/// channels in it, and whatever `emoji` puts for an emoji somebody made, given its name and id
+pub fn spoken(text: &str, names: &[(String, String)], emoji: impl FnMut(&str, &str) -> String) -> String {
+    let mut out = crate::sharp::each_emoji(text, emoji);
+    for (code, name) in names {
+        if out.contains(code.as_str()) {
+            out = out.replace(code.as_str(), name);
+        }
+    }
+    // one nobody here knows the name of is still not a number to be read
+    for (start, said) in [("<@&", "@a role"), ("<@!", "@someone"), ("<@", "@someone"), ("<#", "#a channel")] {
+        let mut from = 0;
+        while let Some(at) = out[from..].find(start).map(|at| at + from) {
+            let digits = out[at + start.len()..].bytes().take_while(u8::is_ascii_digit).count();
+            let end = at + start.len() + digits;
+            if digits > 0 && out[end..].starts_with('>') {
+                out.replace_range(at..=end, said);
+            }
+            from = at + 1;
+        }
+    }
+    out
 }
 
 /// `[a label](a url)` becomes `a label`
@@ -605,5 +630,15 @@ mod tests {
         let code = out.last().expect("the code line");
         assert_eq!(code.spans.len(), 2, "the bar and the line: {:?}", code.spans);
         assert!(code.spans[1].content.contains("let x = 42;"));
+    }
+
+    #[test]
+    fn the_codes_in_a_message_are_said_as_names() {
+        let names = [("<@12>".to_owned(), "@wren".to_owned()), ("<#4>".to_owned(), "#pets".to_owned())];
+        let said = |text: &str| spoken(text, &names, |name, _| format!(":{name}:"));
+        assert_eq!(said("<@12> look in <#4> <:hi:99>"), "@wren look in #pets :hi:");
+        assert_eq!(said("<@13> <@!13> <@&5> <#9>"), "@someone @someone @a role #a channel");
+        assert_eq!(said("a <@ b <@> <@x> 1<2"), "a <@ b <@> <@x> 1<2");
+        assert_eq!(plain("**hi** <a:wave:7>"), "hi :wave:");
     }
 }

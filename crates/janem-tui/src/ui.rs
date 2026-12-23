@@ -97,8 +97,10 @@ impl Column {
 /// draw the whole interface
 pub fn draw(frame: &mut Frame, app: &App) {
     app.motion.begin();
+    app.sharp.borrow_mut().allow(app.settings.pictures);
     let area = frame.area();
     paint(frame.buffer_mut(), app, area);
+    app.sharp.borrow_mut().gather(frame.buffer_mut(), (app.theme.paper(), app.hush.replace(0.0)));
     app.motion.finish();
 }
 
@@ -150,6 +152,7 @@ fn paint(buf: &mut Buffer, app: &App, area: Rect) {
         // that is being looked at
         if overlay.kind != crate::app::OverlayKind::Looks {
             let open = app.motion.enter("hush", 200.0);
+            app.hush.set(0.5 * open);
             paint::veil(buf, area, theme.paper(), 0.5 * open);
         }
         // the picture viewer is the one box that is not a list, so it draws itself
@@ -1669,7 +1672,7 @@ mod tests {
             height: 2,
         };
         let names = vec!["one.png".to_owned(), "two.png".to_owned()];
-        let lines = picture_rows(&[Some(picture(10)), Some(picture(20))], &names, 8, &theme);
+        let lines = picture_rows(&[Some(picture(10)), Some(picture(20))], &[], &names, 8, &theme);
         assert_eq!(lines.len(), 2, "both pictures are two rows tall");
         let text: String = lines[0].spans.iter().map(|span| span.content.to_string()).collect();
         assert_eq!(
@@ -1688,7 +1691,7 @@ mod tests {
             height: 2,
         };
         let names = vec!["one.png".to_owned(), "two.png".to_owned()];
-        let lines = picture_rows(&[Some(ready), None], &names, 12, &theme);
+        let lines = picture_rows(&[Some(ready), None], &[], &names, 12, &theme);
         let text: String = lines[0].spans.iter().map(|span| span.content.to_string()).collect();
         assert!(text.contains("[two.png]"), "the empty one says which: {text:?}");
         // and the drawn one is still its own four cells wide

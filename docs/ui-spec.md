@@ -573,7 +573,15 @@ fetched from the beginning of the thread, then its attachment. Until it lands th
 says "loading the picture"; if it cannot be drawn it says "[picture]"; a post with no
 picture shows the first of what it said.
 
-A message's pictures draw under it as half blocks. One picture takes the pane's width,
+Where the terminal takes pictures (sixel, kitty's way or iterm2's) every picture is real
+pixels, and so are two small ones that are blocks and letters elsewhere: the face beside a
+message, three cells by two and round, and an emoji somebody made, two cells in a line of
+words. Everything is drawn in blocks first and swapped when the frame is done, cell for cell,
+and only where nothing is over it: so a popup, a notice or a half scrolled page never has a
+picture through it, and a popup dims the pictures behind it with the rest of the room. A big
+picture is blocks while the page moves and sharp a tenth of a second after it stops.
+
+A message's pictures draw under it. One picture takes the pane's width,
 up to 48 cells; two to four share it in a row with a one cell gap, so a post of four
 screenshots reads as four pictures rather than one. A picture that is shorter than its
 neighbours leaves its columns empty instead of pulling the row left, and one that has

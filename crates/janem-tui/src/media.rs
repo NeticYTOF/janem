@@ -1,14 +1,10 @@
 //! Images in the terminal, and the fallback when there is none.
 //!
 //! - every picture is drawn as half blocks: two pixels per cell, one colour each,
-//!   which works in every terminal that has truecolor. this is the drawing path.
-//! - kitty, sixel and iterm2 are detected from the environment, and that detection
-//!   is honest about being only that: it names what the terminal is so the settings
-//!   line can say it, and nothing is handed to the terminal yet. an inline image has
-//!   to be placed at a cell whose position the app knows, and the message list
-//!   scrolls inside ratatui's paragraph widget, so where a picture lands is not a
-//!   number janem has. kitty's unicode placeholders or a message list drawn line by
-//!   line would be what it takes, and neither has been done.
+//!   which works in every terminal that has truecolor.
+//! - where the terminal takes pictures - sixel, kitty's way or iterm2's - what is drawn
+//!   here is then swapped for the real thing. that is in `sharp.rs`; which of them this
+//!   terminal takes is found out here.
 //! - if the file cannot be read or decoded, the caller draws a placeholder line
 //!   instead. A broken image never breaks the frame.
 //!
@@ -41,44 +37,88 @@ impl Protocol {
             Protocol::Kitty => "kitty",
             Protocol::Sixel => "sixel",
             Protocol::Iterm2 => "iterm2",
-            Protocol::HalfBlocks => "a terminal without pictures",
+            Protocol::HalfBlocks => "half blocks",
         }
     }
 }
 
 /// what the settings screen says about pictures
-///
-/// the terminal is named, because it is the thing a person checks when a picture is
-/// not what they expected, and what is drawn is named too: every picture is half
-/// blocks in every terminal today, and a line that named only the protocol would
-/// promise more than the screen does
 pub fn pictures_line(protocol: Protocol) -> String {
     match protocol {
-        Protocol::HalfBlocks => "half blocks, two pixels a cell".to_owned(),
-        other => format!(
-            "half blocks, two pixels a cell - this terminal looks like {} and janem does not draw {} pictures yet",
-            other.label(),
-            other.label()
-        ),
+        Protocol::HalfBlocks => "half blocks, two dots a cell: this terminal takes no pictures".to_owned(),
+        other => format!("sharp, as {}", other.label()),
     }
 }
 
-/// work out what this terminal supports from the environment, which is the only
-/// thing a terminal program can honestly do
-pub fn detect() -> Protocol {
-    let env = |key: &str| std::env::var(key).unwrap_or_default();
-    if !env("KITTY_WINDOW_ID").is_empty() || env("TERM").contains("kitty") {
-        return Protocol::Kitty;
+/// what the terminal is, going by what it leaves in the environment. `asked` is what the
+/// config says to use, which wins when it is one of them
+pub fn detect(asked: &str, env: impl Fn(&str) -> String) -> Option<Protocol> {
+    match asked.trim().to_ascii_lowercase().as_str() {
+        "blocks" => return Some(Protocol::HalfBlocks),
+        "sixel" => return Some(Protocol::Sixel),
+        "kitty" => return Some(Protocol::Kitty),
+        "iterm2" => return Some(Protocol::Iterm2),
+        _ => {}
     }
-    if env("TERM_PROGRAM").eq_ignore_ascii_case("iterm")
-        || env("LC_TERMINAL").eq_ignore_ascii_case("iterm2")
-    {
-        return Protocol::Iterm2;
+    let (term, program) = (env("TERM"), env("TERM_PROGRAM"));
+    // a multiplexer keeps the screen itself, and pictures are not in what it keeps
+    if !env("TMUX").is_empty() || term.starts_with("screen") || term.starts_with("tmux") || !env("ZELLIJ").is_empty() {
+        return Some(Protocol::HalfBlocks);
     }
-    if env("TERM").contains("sixel") || !env("SIXEL").is_empty() {
-        return Protocol::Sixel;
+    if !env("KITTY_WINDOW_ID").is_empty() || term.contains("kitty") || term.contains("ghostty") || program == "ghostty" {
+        return Some(Protocol::Kitty);
     }
-    Protocol::HalfBlocks
+    if program == "iTerm.app" || program == "WezTerm" || env("LC_TERMINAL").eq_ignore_ascii_case("iterm2") {
+        return Some(Protocol::Iterm2);
+    }
+    if term.contains("sixel") || term.starts_with("foot") || term.starts_with("mlterm") {
+        return Some(Protocol::Sixel);
+    }
+    // windows terminal takes sixel from 1.22 on, and is asked which it is
+    env("WT_SESSION").is_empty().then_some(Protocol::HalfBlocks)
+}
+
+/// how this terminal takes pictures, and how many dots it has in a cell. it may have to be
+/// asked, so this is once, before anything is drawn
+pub fn terminal(asked: &str) -> (Protocol, (u32, u32)) {
+    let how = detect(asked, |key| std::env::var(key).unwrap_or_default()).unwrap_or_else(|| {
+        if answers_sixel(&ask()) { Protocol::Sixel } else { Protocol::HalfBlocks }
+    });
+    // windows terminal counts a cell as ten by twenty whatever the size of its letters
+    let cell = crossterm::terminal::window_size()
+        .ok()
+        .filter(|size| size.width > 0 && size.height > 0 && size.columns > 0 && size.rows > 0)
+        .map_or((10, 20), |size| (u32::from(size.width / size.columns), u32::from(size.height / size.rows)));
+    (how, cell)
+}
+
+/// ask the terminal what it can do, and wait a moment for it to say
+fn ask() -> String {
+    use crossterm::event::{self, Event, KeyCode, KeyEventKind};
+    crate::backdrop::send("\x1b[c");
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(400);
+    let mut said = String::new();
+    while let Some(left) = until.checked_duration_since(std::time::Instant::now()) {
+        if !event::poll(left).unwrap_or(false) {
+            break;
+        }
+        // on windows what a terminal answers comes in as if it had been typed
+        if let Ok(Event::Key(key)) = event::read()
+            && key.kind != KeyEventKind::Release
+            && let KeyCode::Char(ch) = key.code
+        {
+            said.push(ch);
+            if ch == 'c' {
+                break;
+            }
+        }
+    }
+    said
+}
+
+/// whether sixel, which is number four, is among what it says it can do
+fn answers_sixel(said: &str) -> bool {
+    said.rsplit('?').next().and_then(|rest| rest.strip_suffix('c')).is_some_and(|list| list.split(';').skip(1).any(|one| one == "4"))
 }
 
 /// one image, decoded and resized to what the pane can show
@@ -117,13 +157,25 @@ impl Rendered {
 
     /// turn the rows into drawable lines
     pub fn lines(&self) -> Vec<Line<'static>> {
+        self.marked(None)
+    }
+
+    /// the same, with a mark on every cell saying which picture and which row of it this is,
+    /// which is how a finished frame says where its pictures are
+    pub fn marked(&self, mark: Option<u16>) -> Vec<Line<'static>> {
         self.rows
             .iter()
-            .map(|row| {
+            .enumerate()
+            .map(|(at, row)| {
+                let mark = mark.filter(|_| at < 256).map(|mark| {
+                    let [high, low] = mark.to_be_bytes();
+                    Color::Rgb(high, low, at as u8)
+                });
                 Line::from(
                     row.iter()
                         .map(|(top, bottom)| {
-                            Span::styled("\u{2580}", Style::default().fg(*top).bg(*bottom))
+                            let style = Style { underline_color: mark, ..Style::default() };
+                            Span::styled("\u{2580}", style.fg(*top).bg(*bottom))
                         })
                         .collect::<Vec<_>>(),
                 )
@@ -434,14 +486,27 @@ mod tests {
     fn the_settings_line_says_what_is_drawn_not_only_what_the_terminal_is() {
         assert_eq!(
             super::pictures_line(super::Protocol::HalfBlocks),
-            "half blocks, two pixels a cell"
+            "half blocks, two dots a cell: this terminal takes no pictures"
         );
-        let kitty = super::pictures_line(super::Protocol::Kitty);
-        assert!(kitty.contains("half blocks"), "{kitty}");
-        assert!(kitty.contains("looks like kitty"), "{kitty}");
-        assert!(kitty.contains("does not draw kitty pictures yet"), "{kitty}");
-        // a terminal that looks like nothing in particular is not named at all
-        assert!(!super::pictures_line(super::Protocol::HalfBlocks).contains("looks like"));
+        assert_eq!(super::pictures_line(super::Protocol::Sixel), "sharp, as sixel");
+    }
+
+    #[test]
+    fn a_terminal_is_known_by_what_it_leaves_and_by_what_it_answers() {
+        use super::Protocol::*;
+        let with = |asked: &str, set: &[(&str, &str)]| {
+            super::detect(asked, |key| set.iter().find(|(name, _)| *name == key).map_or("", |(_, value)| value).to_owned())
+        };
+        assert_eq!(with("", &[]), Some(HalfBlocks));
+        assert_eq!(with("auto", &[("WT_SESSION", "x")]), None, "it has to be asked");
+        assert_eq!(with("blocks", &[("WT_SESSION", "x")]), Some(HalfBlocks));
+        assert_eq!(with("auto", &[("TERM", "xterm-kitty")]), Some(Kitty));
+        assert_eq!(with("auto", &[("TERM", "xterm-kitty"), ("TMUX", "1")]), Some(HalfBlocks));
+        assert_eq!(with("auto", &[("TERM_PROGRAM", "WezTerm")]), Some(Iterm2));
+        assert_eq!(with("auto", &[("TERM", "foot")]), Some(Sixel));
+        assert!(super::answers_sixel("[?61;4;6;7;14;21;22;23;24;28;32;42;52c"));
+        assert!(!super::answers_sixel("[?61;6;7;14;21;22;23;24;28;32;42c"));
+        assert!(!super::answers_sixel(""));
     }
 
     #[test]

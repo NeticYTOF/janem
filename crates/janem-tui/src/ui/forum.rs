@@ -91,7 +91,8 @@ pub(super) fn grid(buf: &mut Buffer, app: &App, area: Rect) {
                     let drawn = app.media.borrow_mut().get(path, inside.width, rows);
                     match drawn {
                         Some(image) => {
-                            for line in image.lines() {
+                            let mark = app.sharp.borrow_mut().mark(path, &image);
+                            for line in image.marked(mark) {
                                 put(&line.spans, &mut y);
                             }
                         }

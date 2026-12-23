@@ -79,6 +79,11 @@ impl Memory {
         (to, into)
     }
 
+    /// lay every message out again the next time they are drawn
+    pub fn relay(&mut self) {
+        self.laid.clear();
+    }
+
     /// open the window on this message the next time it is drawn
     pub fn open_on(&mut self, id: &str) {
         self.top = Some(id.to_owned());
@@ -259,6 +264,7 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
     let stamp = {
         let mut state = DefaultHasher::new();
         theme.stamp(&mut state);
+        app.sharp.borrow().on().hash(&mut state);
         (column.measure, column.hang, app.thread_open.is_some()).hash(&mut state);
         for binding in [Binding::OpenSelected, Binding::ThreadOpen] {
             app.keymap.keys_label(binding).hash(&mut state);
@@ -378,6 +384,7 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
 
     let editing = app.edit_target.as_deref();
     let near = theme.near();
+    let mut faces: Vec<(u16, String)> = Vec::new();
     for (row, piece) in pieces.iter().skip(skip).take(height).enumerate() {
         if skip + row < from {
             continue;
@@ -421,6 +428,14 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
                 let from = inner.x + column.text + column.hang;
                 if column.hang > 0 && matches!(piece, Piece::Line(_, _, 0)) && !matches!(pieces.get((skip + row).wrapping_sub(1)), Some(Piece::Line(before, ..)) if before + 1 == *index) {
                     paint::write(buf, inner.x + column.text, y, from, &[tile(app, &message.author, color_of(message))]);
+                    // with a face it is a tile two rows tall, for the face to be put on
+                    let next = pieces.get(skip + row + 1).filter(|_| row + 1 < height);
+                    if let Some(Piece::Line(same, ..)) = next
+                        && same == index
+                        && let Some(url) = message.face.as_deref().and_then(crate::sharp::face_url)
+                    {
+                        faces.push((y, url));
+                    }
                 }
                 let end = (from + measure as u16).min(inner.right());
                 let right = paint::width_of(&said.right) as u16;
@@ -459,6 +474,20 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
                     let under = if tone == Color::Reset { theme.paper() } else { tone };
                     paint::veil(buf, words, under, 1.0 - landed);
                 }
+            }
+        }
+    }
+
+    for (y, url) in faces {
+        let left = inner.x + column.text;
+        let tile = buf[(left, y)].bg;
+        let Some(mark) = app.sharp.borrow_mut().face(url, tile) else { continue };
+        let [high, low] = mark.to_be_bytes();
+        for row in 0..crate::sharp::FACE.1 {
+            for x in left..left + crate::sharp::FACE.0 {
+                let cell = &mut buf[(x, y + row)];
+                cell.set_bg(tile);
+                cell.underline_color = Color::Rgb(high, low, row as u8);
             }
         }
     }
@@ -858,7 +887,8 @@ fn lines_of(
                     Style::default().fg(person(app, author, hue)),
                 ));
                 let room = measure.saturating_sub(paint::width_of(&spans));
-                let words = crate::markdown::plain(&row.body);
+                let words = crate::markdown::spoken(&row.body, &row.names, |name, _| format!(":{name}:"));
+                let words = crate::markdown::plain(&words);
                 let words = if words.is_empty() { "a file".to_owned() } else { words };
                 spans.push(Span::styled(fit(&words, room), theme.style(Token::Faint)));
             }
@@ -876,7 +906,10 @@ fn lines_of(
     if !bare {
         let kept = if grouped { cell_width(&message.time) + 2 } else { 0 };
         let first = measure.saturating_sub(kept.max(paint::width_of(&clock) + 2 * usize::from(grouped)));
-        for line in crate::markdown::lines_after(&message.body, theme, first, measure) {
+        let body = crate::markdown::spoken(&message.body, &message.names, |name, id| {
+            app.sharp.borrow_mut().emoji(id).unwrap_or_else(|| format!(":{name}:"))
+        });
+        for line in crate::markdown::lines_after(&body, theme, first, measure) {
             out.push(Said::of(line.spans));
         }
     }
@@ -884,7 +917,7 @@ fn lines_of(
     grounded(theme, measure, &mut out);
     files(theme, message, measure, &mut out);
     pictures(app, message, measure, &mut out);
-    reactions(theme, message, measure, &mut out);
+    reactions(app, message, measure, &mut out);
     if let Some(thread) = &message.thread_id
         && app.thread_open.is_none()
         && let Some(row) = app.snapshot.threads.iter().find(|row| &row.id == thread)
@@ -1078,7 +1111,12 @@ fn pictures(app: &App, message: &MessageRow, measure: usize, out: &mut Vec<Said>
     } else {
         let names: Vec<String> =
             message.medias.iter().take(count).map(|path| name(path)).collect();
-        for line in picture_rows(&rendered, &names, room, theme) {
+        let marks: Vec<Option<u16>> = rendered
+            .iter()
+            .zip(&message.medias)
+            .map(|(drawn, path)| app.sharp.borrow_mut().mark(path, drawn.as_ref()?))
+            .collect();
+        for line in picture_rows(&rendered, &marks, &names, room, theme) {
             out.push(Said::of(line.spans));
         }
     }
@@ -1103,12 +1141,17 @@ fn pictures(app: &App, message: &MessageRow, measure: usize, out: &mut Vec<Said>
 /// jump about as they arrive
 pub(super) fn picture_rows(
     images: &[Option<impl std::borrow::Borrow<crate::media::Rendered>>],
+    marks: &[Option<u16>],
     names: &[String],
     room: u16,
     theme: &Theme,
 ) -> Vec<ratatui::text::Line<'static>> {
     let drawn: Vec<Option<Vec<ratatui::text::Line<'static>>>> =
-        images.iter().map(|image| image.as_ref().map(|image| image.borrow().lines())).collect();
+        images
+        .iter()
+        .enumerate()
+        .map(|(at, image)| image.as_ref().map(|image| image.borrow().marked(marks.get(at).copied().flatten())))
+        .collect();
     let rows = drawn.iter().flatten().map(Vec::len).max().unwrap_or(0);
     (0..rows)
         .map(|row| {
@@ -1141,11 +1184,14 @@ pub(super) fn picture_rows(
 }
 
 /// what people thought of it, as chips that go onto another line rather than off the edge
-fn reactions(theme: &Theme, message: &MessageRow, measure: usize, out: &mut Vec<Said>) {
+fn reactions(app: &App, message: &MessageRow, measure: usize, out: &mut Vec<Said>) {
+    let theme = &app.theme;
     let mut spans: Vec<Span<'static>> = Vec::new();
-    for reaction in &message.reactions {
+    for (at, reaction) in message.reactions.iter().enumerate() {
         let (name, count) = reaction.rsplit_once(' ').unwrap_or((reaction, ""));
-        let wide = cell_width(reaction) + 2;
+        let picture = message.reaction_ids.get(at).and_then(Option::as_ref).and_then(|id| app.sharp.borrow_mut().emoji(id));
+        let name = picture.as_deref().unwrap_or(name);
+        let wide = cell_width(name) + cell_width(count) + 3;
         if !spans.is_empty() && paint::width_of(&spans) + 1 + wide > measure {
             out.push(Said::of(std::mem::take(&mut spans)));
         }

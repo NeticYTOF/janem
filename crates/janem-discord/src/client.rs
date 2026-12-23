@@ -215,6 +215,11 @@ pub enum Command {
         /// the post's thread, which is a channel
         channel_id: ChannelId,
     },
+    /// pull a face or an emoji down to the local cache, by where discord keeps it
+    FetchSmall {
+        /// the address
+        url: String,
+    },
     /// pull one attachment down to the local cache
     FetchAttachment {
         /// correlation id
@@ -553,6 +558,13 @@ pub enum ClientEvent {
         message_id: MessageId,
         /// the local path, ready to draw
         path: String,
+    },
+    /// a face or an emoji is on disk, or is not to be had
+    SmallReady {
+        /// the address it was asked for by
+        url: String,
+        /// the local path, or nothing
+        path: Option<String>,
     },
     /// an attachment could not be fetched
     AttachmentFailed {
@@ -1940,6 +1952,10 @@ async fn handle_command(
                 Err(error) => fail(nonce, error).await,
             }
         }
+        Command::FetchSmall { url } => {
+            let path = small(store.as_ref(), &rest, &url).await;
+            let _ = events.send(ClientEvent::SmallReady { url, path }).await;
+        }
         Command::FetchAttachment { nonce, message_id, url, filename } => {
             let Some(store) = store.as_ref() else {
                 fail(nonce, Error::Internal("there is no cache directory to keep files in".into()))
@@ -2285,6 +2301,19 @@ mod tests {
 }
 
 /// a filename that cannot escape the directory it is written into
+/// where a face or an emoji is on disk, fetching it the first time. only discord's own
+/// address is asked, since these are made out of what somebody else's account says
+async fn small(store: Option<&Store>, rest: &Rest, url: &str) -> Option<String> {
+    let kept = url.strip_prefix("https://cdn.discordapp.com/")?;
+    let directory = store?.media_dir().ok()?;
+    let path = directory.join(safe_filename(&kept.replace(['/', '?', '='], "-")));
+    if !path.metadata().is_ok_and(|file| file.len() > 0) {
+        let bytes = rest.download(url).await.ok()?;
+        std::fs::write(&path, bytes).ok()?;
+    }
+    Some(path.to_string_lossy().into_owned())
+}
+
 fn safe_filename(name: &str) -> String {
     let cleaned: String = name
         .chars()

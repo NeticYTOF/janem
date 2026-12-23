@@ -377,6 +377,9 @@ fn run_tui(
     if let Some(player) = config.ui.get("player").and_then(|value| value.as_str()).filter(|name| !name.trim().is_empty()) {
         app.player = player.to_owned();
     }
+    if let Some(images) = config.ui.get("images").and_then(|value| value.as_str()) {
+        app.images = images.to_owned();
+    }
     app.settings = janem_tui::app::Settings {
         status: config.presence.status.clone(),
         activity: config.presence.activity.clone(),
@@ -760,6 +763,13 @@ fn run_tui(
                     Ok(()) => None,
                     Err(err) => Some(format!("could not fetch that file: {}", err.message())),
                 }
+            }
+            Action::FetchSmall { url } => {
+                // one that is not to be had is a letter on a tile, which says enough
+                if let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref()) {
+                    let _ = runtime_handle.block_on(sender.send(Command::FetchSmall { url }));
+                }
+                None
             }
             Action::OpenThread { id, .. } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())

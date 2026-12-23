@@ -530,6 +530,12 @@ impl Live {
                     }
                     self.dirty = true;
                 }
+                janem_discord::ClientEvent::SmallReady { url, path } => {
+                    if app.sharp.borrow_mut().came(url, path) {
+                        app.talk.borrow_mut().relay();
+                    }
+                    self.dirty = true;
+                }
                 janem_discord::ClientEvent::UserSettings { folders } => {
                     // they start shut, the way a drawer does: a list of everything at once is
                     // not a list anybody can read. after that they stay how they were left
@@ -844,6 +850,11 @@ pub enum Action {
     /// go to the next channel anywhere with something new in it, which takes the whole list of
     /// them to find
     NextUnread,
+    /// fetch a face or an emoji, by where it is kept
+    FetchSmall {
+        /// the address
+        url: String,
+    },
     /// a video or a sound, in a player of its own
     Play {
         /// where it is
@@ -5554,6 +5565,8 @@ pub fn run(
     // a terminal that will not change its own background gets the paper painted on
     app.theme.fill |= crate::backdrop::deaf_here();
     app.theme.coarse = !crate::backdrop::fine_here();
+    let (how, cell) = crate::media::terminal(&app.images);
+    app.sharp.borrow_mut().wear(how, cell);
     // and every start is a new arrangement of whatever the look has in it
     let lot = std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), 0u8);
     app.scene_from = (lot % 3000) as f32;
@@ -5628,6 +5641,11 @@ pub fn run(
                     app.notice = Some(notice);
                 }
             }
+            // faces and emoji are small, and a page of them comes at once
+            loop {
+                let Some(url) = app.sharp.borrow_mut().ask() else { break };
+                on_action(app, Action::FetchSmall { url });
+            }
             // a channel is read when somebody is there to read it
             if rested && app.focused {
                 let wanted = wanted_ack(app);
@@ -5662,8 +5680,15 @@ pub fn run(
                     crate::backdrop::send(&paper);
                     worn = paper;
                 }
-                terminal.draw(|frame| crate::ui::draw(frame, app)).map(|_| ())
+                terminal
+                    .draw(|frame| {
+                        crate::ui::draw(frame, app);
+                        // the frame itself is still to be written, so this goes before it
+                        let _ = app.sharp.borrow_mut().before(&mut std::io::stdout());
+                    })
+                    .map(|_| ())
             })?;
+            app.sharp.borrow_mut().after(&mut std::io::stdout())?;
             crossterm::execute!(std::io::stdout(), crossterm::terminal::EndSynchronizedUpdate)?;
             pace.finish();
             if let Some(watch) = &mut watch {
@@ -5676,6 +5701,7 @@ pub fn run(
         // scenery moves all the time, while somebody is looking
         let rest = app.motion.wait();
         let rest = if rested { rest } else { rest.min(RESTED) };
+        let rest = if app.sharp.borrow().waiting() { rest.min(std::time::Duration::from_millis(30)) } else { rest };
         let scenery = app.scenery && app.focused && app.motion.on();
         let moving = rest < Pace::SLOW || scenery || dissolve.moving();
         if !hurried && !(if moving { pace.key_or_frame()? } else { event::poll(rest)? }) {
@@ -5720,6 +5746,7 @@ pub fn run(
             let edited = crate::outside::edit(&app.composer, &crate::outside::editor());
             take_terminal()?;
             terminal.clear()?;
+            app.sharp.borrow_mut().forget();
             worn.clear();
             take_edited(app, edited);
         }
@@ -7796,6 +7823,9 @@ mod tests {
             ..app.snapshot.channels[0].clone()
         }];
         app.snapshot.messages = vec![crate::app::MessageRow {
+            face: None,
+            names: Vec::new(),
+            reaction_ids: Vec::new(),
             id: "m9".to_owned(),
             ..app.snapshot.messages[0].clone()
         }];

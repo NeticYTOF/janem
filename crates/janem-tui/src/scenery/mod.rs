@@ -36,7 +36,8 @@ const UNDER: f32 = 0.5;
 /// behind it already, a picture or a card or the message that is picked, keeps that
 fn afloat(buf: &Buffer, x: u16, y: u16) -> bool {
     let cell = &buf[(x, y)];
-    cell.bg == Color::Reset && cell.fg != Color::Indexed(0) && !cell.modifier.contains(Modifier::REVERSED)
+    let boxed = cell.fg == Color::Indexed(0) || cell.underline_color == Color::Indexed(0);
+    cell.bg == Color::Reset && !boxed && !cell.modifier.contains(Modifier::REVERSED)
 }
 
 /// as much of a colour as can be behind a word that is no harder to read for it

@@ -2988,6 +2988,15 @@ fn pick_prompt(app: &mut App, text: &str) -> Action {
             }
         };
     }
+    // a prompt opened to change your nickname answers that, and it belongs to the server
+    // that is open, which is the one the card was drawn in
+    if std::mem::take(&mut app.editing_nickname) {
+        let Some(guild) = app.selected_guild().map(|row| row.id.clone()) else {
+            app.notice = Some("a nickname belongs to a server".to_owned());
+            return Action::None;
+        };
+        return Action::Nickname { guild, nick: text.trim().chars().take(32).collect() };
+    }
     // a prompt opened to change your own pronouns answers that, and an empty line clears them
     if std::mem::take(&mut app.editing_pronouns) {
         return Action::EditPronouns { pronouns: text.trim().chars().take(40).collect() };
@@ -4501,6 +4510,11 @@ fn pick_profile(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
             .unwrap_or_default();
         app.close_overlay();
         app.rename_self_prompt(&current);
+        return Action::None;
+    }
+    if item.label == "change your nickname here" {
+        app.close_overlay();
+        app.nickname_prompt();
         return Action::None;
     }
     if item.label == "change your pronouns" {
@@ -7778,6 +7792,47 @@ mod tests {
         assert_eq!(
             handle_key(&mut app, key(KeyCode::Enter)),
             Action::EditPronouns { pronouns: String::new() }
+        );
+    }
+
+    #[test]
+    fn your_own_card_can_change_your_nickname_in_this_server() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me = me;
+        app.member_index = 0;
+        let guild = app.selected_guild().map(|row| row.id.clone()).expect("a server to be open");
+        app.open_overlay(OverlayKind::Profile);
+        let labels: Vec<String> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|item| item.label.clone()).collect())
+            .unwrap_or_default();
+        assert!(labels.contains(&"change your nickname here".to_owned()), "{labels:?}");
+        let at = labels.iter().position(|label| label == "change your nickname here").unwrap_or(0);
+        if let Some(overlay) = app.overlay.as_mut() {
+            overlay.selected = at;
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.editing_nickname, "the prompt is open for the nickname");
+        for ch in "aarav".chars() {
+            let _ = handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::Nickname { guild, nick: "aarav".to_owned() }
+        );
+        assert!(!app.editing_nickname);
+        // an empty answer puts the name on the account back
+        app.nickname_prompt();
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::Nickname { guild: app.selected_guild().map(|row| row.id.clone()).unwrap_or_default(), nick: String::new() }
         );
     }
 

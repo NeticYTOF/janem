@@ -894,6 +894,13 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
             key: Some("enter".to_owned()),
             description: Some("empty clears them".to_owned()),
         });
+        if app.selected_guild().is_some() {
+            items.push(OverlayItem {
+                label: "change your nickname here".to_owned(),
+                key: Some("enter".to_owned()),
+                description: Some("empty puts your name back".to_owned()),
+            });
+        }
     }
     if member.bot {
         items.push(OverlayItem {
@@ -1866,6 +1873,8 @@ pub struct App {
     pub editing_avatar: bool,
     /// the prompt that changes the pronouns on this account's profile is open
     pub editing_pronouns: bool,
+    /// the prompt that changes your nickname in the open server is open
+    pub editing_nickname: bool,
     /// has the direct message list been asked for yet
     pub dm_requested: bool,
     /// the servers whose threads have been asked for, so a channel row can say when a
@@ -2170,6 +2179,7 @@ impl App {
     editing_bio: false,
     editing_avatar: false,
     editing_pronouns: false,
+    editing_nickname: false,
             dm_requested: false,
         threads_asked: std::collections::HashSet::new(),
             autocomplete: None,
@@ -2359,6 +2369,19 @@ impl App {
         use base64::Engine;
         let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
         Ok(format!("data:{kind};base64,{encoded}"))
+    }
+
+    /// the prompt that changes your nickname in the server being read
+    ///
+    /// a nickname belongs to one server, so this prompt only exists while one is open;
+    /// an empty answer clears it back to the name on the account
+    pub fn nickname_prompt(&mut self) {
+        self.editing_nickname = true;
+        self.open_overlay(OverlayKind::Prompt);
+        if let Some(overlay) = &mut self.overlay {
+            overlay.title = Some("your nickname here".to_owned());
+            overlay.query = String::new();
+        }
     }
 
     /// the prompt that changes the pronouns on this account's profile

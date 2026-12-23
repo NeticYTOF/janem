@@ -523,6 +523,10 @@ impl Cache {
             "CHANNEL_UNREAD_UPDATE" => self.apply_unreads(body),
             "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" => self.apply_relationship(body)?,
             "RELATIONSHIP_REMOVE" => self.apply_relationship_remove(body)?,
+            // your own account changed somewhere else: a new name, a new picture. the
+            // row the interface draws as you is the same row everybody else's name sits
+            // in, so it is replaced in both places rather than only in one
+            "USER_UPDATE" => self.apply_user_update(body)?,
             "TYPING_START" => self.apply_typing(body)?,
             "PRESENCE_UPDATE" => self.apply_presence(body)?,
             "VOICE_STATE_UPDATE" => self.apply_voice_state(body)?,
@@ -1057,6 +1061,18 @@ impl Cache {
     }
 
     /// a friend removed, a request cancelled or a block lifted
+    /// your own account, as discord now says it is
+    fn apply_user_update(&mut self, body: &Value) -> Result<(), Error> {
+        let user = User::deserialize(body)
+            .map_err(|err| Error::Protocol(format!("USER_UPDATE that could not be read: {err}")))?;
+        let mine = self.me.as_ref().is_some_and(|me| me.id == user.id);
+        self.remember_user(&user);
+        if mine {
+            self.me = Some(user);
+        }
+        Ok(())
+    }
+
     fn apply_relationship_remove(&mut self, body: &Value) -> Result<(), Error> {
         if let Some(id) = body.get("id").and_then(|v| v.as_str()) {
             let id = UserId::parse(id)?;
@@ -1406,6 +1422,50 @@ mod tests {
             .apply("RELATIONSHIP_REMOVE", &json!({ "id": "9" }))
             .expect("a removal");
         assert!(cache.relationships().is_empty());
+    }
+
+    #[test]
+    fn your_own_name_changing_elsewhere_reaches_the_cache() {
+        let mut cache = Cache::new();
+        cache
+            .apply(
+                "READY",
+                &json!({
+                    "user": { "id": "7", "username": "aarav", "global_name": "aarav" },
+                    "guilds": [],
+                    "relationships": [],
+                }),
+            )
+            .expect("ready");
+        assert_eq!(
+            cache.me().map(|me| me.display_name().to_owned()),
+            Some("aarav".to_owned())
+        );
+
+        // the same account, renamed somewhere that is not here
+        cache
+            .apply(
+                "USER_UPDATE",
+                &json!({ "id": "7", "username": "aarav", "global_name": "not aarav" }),
+            )
+            .expect("an update");
+        assert_eq!(
+            cache.me().map(|me| me.display_name().to_owned()),
+            Some("not aarav".to_owned()),
+            "the account the interface draws as you follows the change"
+        );
+
+        // somebody else changing is not you
+        cache
+            .apply(
+                "USER_UPDATE",
+                &json!({ "id": "8", "username": "agneya", "global_name": "agneya" }),
+            )
+            .expect("an update");
+        assert_eq!(
+            cache.me().map(|me| me.display_name().to_owned()),
+            Some("not aarav".to_owned())
+        );
     }
 
     #[test]

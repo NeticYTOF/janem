@@ -75,16 +75,14 @@ time has a visible pending state in `ui-spec.md`.
 
 ## login
 
-The session comes from a window janem owns. On first run the client opens a small
-webview on discord's own login page, the person signs in there exactly as they
-would in a browser, and when that page is signed in the client reads the session
-the page itself holds, hands it to the platform's secure storage, and closes the
-window so the memory goes with it. Nothing is typed into the terminal and no
-other program's cookie store is read: it is the window we control, or nothing.
+There are three ways in: a code scanned with the Discord app on a phone, an email and
+password, or a pasted token. `sign_in.rs` is the one state machine behind them,
+`login_driver.rs` runs what it asks for, and `ui/login.rs` draws it. Every way ends in a
+session handed to the platform's secure storage. No other program's cookie store is read.
 
-The auth module owns that flow and the storage. The rest of the backend only ever
-sees `Option<Token>`, so a test can run the whole backend with a fixture token
-and never open a window.
+A captcha or a security key cannot be answered in a terminal, and the screen says so and
+points at the code. The rest of the backend only ever sees a token, so a test can run it
+with a fixture.
 
 ## the interface's files, one job each
 
@@ -134,14 +132,13 @@ The Discord session is stored in exactly one place: the Windows Credential Manag
 entry `janem` / `discord-session`. There is no file store and no fallback - if the
 platform store refuses a write, sign-in fails with a message saying so and nothing
 is kept. The value is never printed, never logged, never returned in a command's
-output and never drawn: the type that carries it out of the sign-in window has a
+output and never drawn: the type that carries it through sign-in has a
 hand-written `Debug` that prints `<session redacted>`, and the progress state the
 interface draws does not carry it at all. Verification is by use - the probe
 connects and prints the username it comes back as, never the credential.
 
-The sign-in window runs inside the process that stores the session, on Discord's own
-login page, so the session never crosses a process boundary and there is no child
-process whose stdout could become a tool result.
+Signing in runs inside the process that stores the session, so the session never crosses a
+process boundary and there is no child process whose stdout could become a tool result.
 
 ## the store
 

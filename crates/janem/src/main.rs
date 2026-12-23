@@ -9,9 +9,8 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 use janem_discord::auth::Account;
-use janem_discord::{Client, ClientEvent, Command, Config, LoginStep, Secret, SignIn, TokenStore};
+use janem_discord::{Client, ClientEvent, Command, Config, Secret, SignIn, TokenStore};
 use janem_tui::{Action, App, Screen, Theme};
-use std::time::Duration;
 
 #[derive(Parser)]
 #[command(name = "janem", version, about = "a discord client that lives in your terminal")]
@@ -53,10 +52,10 @@ struct Cli {
     #[arg(long, global = true, default_value = "main")]
     screen: String,
 
-    /// which login state to dump, when --screen login is used: idle, opening, waiting,
-    /// capturing, failed, blocked, token, token-checking, token-refused, password,
-    /// password-checking, password-refused, mfa, mfa-texting, code-app, code-text,
-    /// code-refused, qr-fetching, qr, qr-expired, qr-scanned, qr-cancelled or saving
+    /// which login state to dump, when --screen login is used: idle, token, token-checking,
+    /// token-refused, password, password-checking, password-refused, mfa, mfa-texting,
+    /// code-app, code-text, code-refused, qr-fetching, qr, qr-expired, qr-scanned,
+    /// qr-cancelled or saving
     #[arg(long, global = true, default_value = "idle")]
     login_state: String,
 
@@ -128,9 +127,6 @@ fn nonce() -> String {
 }
 
 fn main() -> anyhow::Result<()> {
-    // the window process: the binary re-runs itself as the sign-in window, so the
-    // webview's memory goes when the window closes
-
     let cli = Cli::parse();
     let mut theme = load_theme(&cli.theme);
     if let Some(name) = &cli.look {
@@ -1021,7 +1017,7 @@ fn run_tui(
                             );
                         }
                         app.notice = Some(
-                            "signed out: the session was forgotten, restart janem and the login window opens"
+                            "signed out: the session was forgotten, restart janem to sign in again"
                                 .to_owned(),
                         );
                     }
@@ -1331,24 +1327,8 @@ fn run_tui(
 
         match outcome {
             janem_tui::Outcome::Quit => break,
-            janem_tui::Outcome::Login => {
-                // one account at a time: the connection for the account in use goes
-                // before another window opens, and its state goes with it
-                leave(&mut handle, &mut runtime, &mut live);
-                app.screen = Screen::Login(SignIn::window(LoginStep::Opening));
-                match sign_in() {
-                    Ok(token) => {
-                        app.screen = Screen::Login(SignIn::window(LoginStep::Capturing));
-                        let started = open_session(&mut app, &config, token)?;
-                        runtime = Some(started.0);
-                        handle = Some(started.1);
-                        live = Some(started.2);
-                    }
-                    Err(why) => app.screen = Screen::Login(SignIn::failed(why)),
-                }
-            }
             janem_tui::Outcome::SignedIn(token) => {
-                // signed in without a window, and only now is there a session to swap to: the
+                // only now is there a session to swap to: the
                 // account in use has been up the whole time and goes before the new one starts
                 leave(&mut handle, &mut runtime, &mut live);
                 let started = open_session(&mut app, &config, token.show().to_owned())?;
@@ -1480,7 +1460,7 @@ fn login_fixture(name: &str) -> anyhow::Result<SignIn> {
     use janem_discord::sign_in::{Challenge, MfaMethod, QrCode};
     let words = |text: &str| Paste(Secret::from(text));
     let sent = || {
-        vec![Pick(2), words("someone@example.com"), NextField, words("not a password"), Enter]
+        vec![Pick(1), words("someone@example.com"), NextField, words("not a password"), Enter]
     };
     let both = || {
         NeedsCode(Challenge {
@@ -1498,20 +1478,15 @@ fn login_fixture(name: &str) -> anyhow::Result<SignIn> {
     };
     let events = match name {
         "idle" => vec![],
-        "opening" => vec![Window(LoginStep::Opening)],
-        "waiting" => vec![Window(LoginStep::Waiting)],
-        "capturing" => vec![Window(LoginStep::Capturing)],
-        "failed" => vec![Window(LoginStep::Failed("the window was closed before sign in finished".into()))],
-        "blocked" => vec![Window(LoginStep::Blocked("discord wants a code from a new device".into()))],
-        "token" => vec![Pick(3), words("not-a-token-not-a-token-not-a-token")],
-        "token-checking" => vec![Pick(3), words("not-a-token-not-a-token-not-a-token"), Enter],
+        "token" => vec![Pick(2), words("not-a-token-not-a-token-not-a-token")],
+        "token-checking" => vec![Pick(2), words("not-a-token-not-a-token-not-a-token"), Enter],
         "token-refused" => vec![
-            Pick(3),
+            Pick(2),
             words("not-a-token-not-a-token-not-a-token"),
             Enter,
             Refused("discord does not know that token. it may have been signed out since".into()),
         ],
-        "password" => vec![Pick(2), words("someone@example.com"), NextField, words("not a password")],
+        "password" => vec![Pick(1), words("someone@example.com"), NextField, words("not a password")],
         "password-checking" => sent(),
         "password-refused" => with(sent(), vec![Refused("discord says the email, the phone number or the password is wrong".into())]),
         "mfa" => with(sent(), vec![both()]),
@@ -1519,11 +1494,11 @@ fn login_fixture(name: &str) -> anyhow::Result<SignIn> {
         "code-app" => with(sent(), vec![both(), Pick(0), words("123")]),
         "code-text" => with(sent(), vec![both(), Pick(1), CodeSent(Some("+*******00".into())), words("123")]),
         "code-refused" => with(sent(), vec![both(), Pick(0), words("123456"), Enter, Refused("discord says that code is not right, or has run out".into())]),
-        "qr-fetching" => vec![Pick(1)],
-        "qr" => vec![Pick(1), Qr(code)],
-        "qr-expired" => vec![Pick(1), Qr(code), QrExpired { again: 1, of: 3 }],
-        "qr-scanned" => vec![Pick(1), Qr(code), QrScanned("someone".into())],
-        "qr-cancelled" => vec![Pick(1), Qr(code), QrCancelled],
+        "qr-fetching" => vec![Pick(0)],
+        "qr" => vec![Pick(0), Qr(code)],
+        "qr-expired" => vec![Pick(0), Qr(code), QrExpired { again: 1, of: 3 }],
+        "qr-scanned" => vec![Pick(0), Qr(code), QrScanned("someone".into())],
+        "qr-cancelled" => vec![Pick(0), Qr(code), QrCancelled],
         "saving" => vec![SignedIn("made up".into())],
         other => anyhow::bail!("there is no login state called {other}"),
     };
@@ -1534,36 +1509,6 @@ fn login_fixture(name: &str) -> anyhow::Result<SignIn> {
     Ok(sign_in)
 }
 
-/// open the sign-in window and hand back what it captures
-///
-/// the caller files it under the account it belongs to: naming that account takes a
-/// request to discord, and the token is the one thing that must not outlive this call
-fn sign_in() -> Result<String, String> {
-    let ending = sign_in_window(Duration::from_secs(900)).map_err(|err| err.message())?;
-    match ending {
-        janem_discord::LoginEnding::SignedIn(token) => Ok(token),
-        janem_discord::LoginEnding::ClosedEarly => {
-            Err("the window was closed before sign in finished".to_owned())
-        }
-        janem_discord::LoginEnding::TimedOut => {
-            Err("the sign-in window was open too long, try again".to_owned())
-        }
-    }
-}
-
-#[cfg(feature = "login")]
-fn sign_in_window(timeout: Duration) -> Result<janem_discord::LoginEnding, janem_discord::Error> {
-    janem_discord::login_window::capture(timeout)
-}
-
-#[cfg(not(feature = "login"))]
-fn sign_in_window(_timeout: Duration) -> Result<janem_discord::LoginEnding, janem_discord::Error> {
-    Err(janem_discord::Error::Internal(
-        "this build has no sign-in window".to_owned(),
-    ))
-}
-
-/// start the backend and the pieces the interface reads from it
 /// close the connection in use, and the state that belonged to it
 ///
 /// switching or signing in again starts a fresh client, so the account being left
@@ -1580,6 +1525,7 @@ fn leave(
     *live = None;
 }
 
+/// start the backend and the pieces the interface reads from it
 fn start_backend(
     config: &Config,
     token: String,
@@ -1594,8 +1540,11 @@ fn start_backend(
         .worker_threads(4)
         .enable_all()
         .build()?;
+    // the client starts its tasks where it is made, and this thread is not one of the runtime's
+    let inside = runtime.enter();
     let janem_discord::Client { handle, events } = Client::spawn(config.clone(), token)?;
     let live = janem_tui::Live::new(handle.cache().clone(), events);
+    drop(inside);
     Ok((runtime, handle, live))
 }
 
@@ -1753,4 +1702,29 @@ async fn probe(token: Option<String>, config: Config, seconds: u64) -> anyhow::R
 
     client.handle.shutdown();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_session_opens_from_a_thread_that_is_no_runtimes() {
+        // the interface's own thread, which is where every way in ends. nothing listens at
+        // these addresses, so this is only about the client starting and stopping
+        let folder = std::env::temp_dir().join(format!("janem-opens-{}", std::process::id()));
+        let config = Config {
+            gateway_url: "ws://127.0.0.1:1".to_owned(),
+            api_base: "http://127.0.0.1:1".to_owned(),
+            cache_dir: Some(folder.clone()),
+            ..Config::default()
+        };
+        let (runtime, handle, live) = start_backend(&config, "made up".to_owned()).expect("a client");
+        // and the thread is left as it was, or the first command sent from it would panic
+        assert!(tokio::runtime::Handle::try_current().is_err());
+        runtime.block_on(async { tokio::task::yield_now().await });
+        handle.shutdown();
+        drop((live, handle, runtime));
+        let _ = std::fs::remove_dir_all(folder);
+    }
 }

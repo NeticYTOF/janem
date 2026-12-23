@@ -1,4 +1,4 @@
-//! Signing in, as one state machine with four ways through it.
+//! Signing in, as one state machine with three ways through it.
 //!
 //! [`SignIn`] is what the login screen draws and [`SignIn::on`] is the only thing that
 //! changes it. Everything that can happen is a [`LoginEvent`], whether a person pressed a
@@ -11,7 +11,7 @@
 
 use zeroize::Zeroizing;
 
-use crate::auth::{LoginStep, parse_captured};
+use crate::auth::parse_captured;
 
 /// words nobody but the person typing them should see
 ///
@@ -80,10 +80,8 @@ impl std::fmt::Debug for Secret {
 /// the ways in, in the order the screen lists them
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Way {
-    /// discord's own page, in a window janem opens
-    #[default]
-    Window,
     /// a code scanned with the discord app on a phone
+    #[default]
     Qr,
     /// an email or a phone number, and a password
     Password,
@@ -92,7 +90,7 @@ pub enum Way {
 }
 
 impl Way {
-    pub const ALL: [Self; 4] = [Self::Window, Self::Qr, Self::Password, Self::Token];
+    pub const ALL: [Self; 3] = [Self::Qr, Self::Password, Self::Token];
 }
 
 /// where a second factor comes from
@@ -158,10 +156,8 @@ pub enum Doing {
 /// the screen a person is on
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
-    /// the four ways in
+    /// the ways in
     Choose,
-    /// discord's window, and how far it has got
-    Window(LoginStep),
     Token,
     Password,
     /// the password was right, and discord wants to know how it should be backed up
@@ -188,8 +184,6 @@ pub enum LoginEvent {
     Enter,
     Back,
     // what comes back
-    /// the window moved on
-    Window(LoginStep),
     /// the password was right and there is another step
     NeedsCode(Challenge),
     /// the text message went out, to this much of a number
@@ -215,7 +209,6 @@ pub enum LoginEvent {
 /// what the machine wants done
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoginRequest {
-    OpenWindow,
     CheckToken(Secret),
     CheckPassword { login: Secret, password: Secret },
     SendSms { ticket: Secret },
@@ -281,21 +274,14 @@ impl Default for SignIn {
 }
 
 impl SignIn {
-    /// the four ways, over a client that is still running when there is one
+    /// the ways in, over a client that is still running when there is one
     pub fn over(running: bool) -> Self {
         Self { adding: running, ..Self::default() }
     }
 
-    /// the four ways, with what went wrong over them
+    /// the ways in, with what went wrong over them
     pub fn failed(why: impl Into<String>) -> Self {
         Self { error: Some(why.into()), ..Self::default() }
-    }
-
-    /// discord's window, this far along
-    pub fn window(step: LoginStep) -> Self {
-        let mut out = Self::default();
-        out.on(LoginEvent::Window(step));
-        out
     }
 
     /// what the account can back its password up with
@@ -385,7 +371,6 @@ impl SignIn {
             Step::Choose => {
                 self.error = None;
                 match Way::ALL[self.picked] {
-                    Way::Window => return Some(LoginRequest::OpenWindow),
                     Way::Qr => {
                         self.step = Step::Qr;
                         self.doing = Some(Doing::FetchingQr);
@@ -457,7 +442,7 @@ impl SignIn {
                     LoginRequest::CheckCode { method, code, ticket, instance },
                 )
             }
-            Step::Qr | Step::Window(_) | Step::Saving => None,
+            Step::Qr | Step::Saving => None,
         }
     }
 
@@ -477,8 +462,8 @@ impl SignIn {
         let running = self.doing.is_some() || self.step == Step::Qr;
         match self.step {
             Step::Choose => return Some(LoginRequest::Leave),
-            // the window is closed with its own x, and a session is not left half filed
-            Step::Window(_) | Step::Saving => return None,
+            // a session is not left half filed
+            Step::Saving => return None,
             Step::Token | Step::Password | Step::Qr => self.choose(None),
             // a cancelled code cannot be tried twice on one ticket with any certainty, so
             // that goes back to the password as well
@@ -508,13 +493,12 @@ impl SignIn {
         self.doing = None;
     }
 
-    /// back to the four ways, on the one that was being tried
+    /// back to the ways in, on the one that was being tried
     fn choose(&mut self, error: Option<String>) {
         let way = match self.step {
             Step::Token => Way::Token,
             Step::Password | Step::MfaMethod | Step::MfaCode(_) => Way::Password,
             Step::Qr => Way::Qr,
-            Step::Window(_) => Way::Window,
             Step::Choose | Step::Saving => Way::ALL[self.picked.min(Way::ALL.len() - 1)],
         };
         self.wipe();
@@ -530,19 +514,9 @@ impl SignIn {
         self.error = error;
     }
 
-    /// what came back, from discord or from the window
+    /// what came back from discord
     fn answered(&mut self, event: LoginEvent) -> Option<LoginRequest> {
         match event {
-            LoginEvent::Window(LoginStep::Failed(why)) => {
-                self.step = Step::Window(LoginStep::Idle);
-                self.choose(Some(why));
-            }
-            LoginEvent::Window(LoginStep::Idle) => self.choose(None),
-            LoginEvent::Window(LoginStep::Done) => self.step = Step::Saving,
-            LoginEvent::Window(step) => {
-                self.error = None;
-                self.step = Step::Window(step);
-            }
             LoginEvent::NeedsCode(challenge) => {
                 self.wipe();
                 self.picked = 0;
@@ -660,9 +634,9 @@ mod tests {
     }
 
     #[test]
-    fn the_list_walks_and_the_first_row_is_the_window() {
+    fn the_list_walks_and_the_first_row_is_the_phone() {
         let mut sign_in = SignIn::default();
-        assert_eq!(sign_in.clone().on(LoginEvent::Enter), Some(LoginRequest::OpenWindow));
+        assert_eq!(sign_in.clone().on(LoginEvent::Enter), Some(LoginRequest::FetchQr));
         feed(&mut sign_in, [LoginEvent::Up, LoginEvent::Down]);
         assert_eq!(sign_in.picked, 1);
         for _ in 0..9 {
@@ -671,27 +645,6 @@ mod tests {
         assert_eq!(sign_in.picked, Way::ALL.len() - 1);
         assert_eq!(sign_in.on(LoginEvent::Pick(9)), None);
         assert_eq!(sign_in.on(LoginEvent::Back), Some(LoginRequest::Leave));
-    }
-
-    #[test]
-    fn the_window_goes_through_its_steps_and_ends_in_a_session() {
-        let mut sign_in = SignIn::default();
-        for step in [LoginStep::Opening, LoginStep::Waiting, LoginStep::Capturing] {
-            sign_in.on(LoginEvent::Window(step.clone()));
-            assert_eq!(sign_in.step, Step::Window(step));
-            // there is nothing to press while the window has the floor
-            assert_eq!(feed(&mut sign_in, [LoginEvent::Enter, LoginEvent::Back]), []);
-        }
-        let kept = sign_in.on(LoginEvent::SignedIn(MADE_UP.into()));
-        assert_eq!(kept, Some(LoginRequest::Keep(MADE_UP.into())));
-        assert_eq!(sign_in.step, Step::Saving);
-    }
-
-    #[test]
-    fn a_window_that_failed_says_why_over_the_ways_in() {
-        let sign_in = SignIn::window(LoginStep::Failed("the window was closed".into()));
-        assert_eq!((&sign_in.step, sign_in.picked), (&Step::Choose, 0));
-        assert_eq!(sign_in.error.as_deref(), Some("the window was closed"));
     }
 
     #[test]
@@ -862,7 +815,7 @@ mod tests {
     #[test]
     fn a_scanned_code_ends_in_a_session() {
         let mut sign_in = SignIn::default();
-        assert_eq!(sign_in.on(LoginEvent::Pick(1)), Some(LoginRequest::FetchQr));
+        assert_eq!(sign_in.on(LoginEvent::Pick(0)), Some(LoginRequest::FetchQr));
         assert_eq!((&sign_in.step, sign_in.doing), (&Step::Qr, Some(Doing::FetchingQr)));
         let code = QrCode::of("https://example.com/").unwrap();
         sign_in.on(LoginEvent::Qr(code.clone()));
@@ -889,7 +842,7 @@ mod tests {
         }
         // when there are no more to come it goes back to the ways in and says so
         sign_in.on(LoginEvent::Refused("the codes ran out".into()));
-        assert_eq!((&sign_in.step, sign_in.picked), (&Step::Choose, 1));
+        assert_eq!((&sign_in.step, sign_in.picked), (&Step::Choose, 0));
         assert_eq!(sign_in.error.as_deref(), Some("the codes ran out"));
     }
 
@@ -909,7 +862,7 @@ mod tests {
         let mut sign_in = at(Way::Token);
         sign_in.on(LoginEvent::Paste(MADE_UP.into()));
         assert_eq!(sign_in.on(LoginEvent::Back), None);
-        assert_eq!((&sign_in.step, sign_in.picked), (&Step::Choose, 3));
+        assert_eq!((&sign_in.step, sign_in.picked), (&Step::Choose, 2));
         clean(&sign_in);
         // from an attempt, there is
         let mut sign_in = sent();

@@ -15,10 +15,8 @@ what janem does differently.
 ## done
 
 - workspace, crate split, docs skeleton, readme in his voice
-- login: a window janem owns, on discord's own login page, the session taken out of
-  the page janem owns and written to windows credential manager, then the window
-  closes. no token box, no pasted secret, no reading another program's cookies, and
-  the session never appears in a file, a log or a frame.
+- login: a code scanned with a phone, an email and password, or a pasted token. the session
+  is written to windows credential manager and never appears in a file, a log or a frame.
 - backend: config, errors, ids, models, gateway with resume and heartbeat jitter,
   rest with per route buckets, rate limits, cache, local store, search, probe,
   attachment fetch.
@@ -42,7 +40,7 @@ what janem does differently.
   the config so opening a server goes back to it.
 - multiple accounts: one session per account in the platform's store, a list in settings
   with the one in use marked, a switch that closes the connection before the other
-  session is read, and a last row that signs in to a new account in its own window.
+  session is read, and a last row that signs in to a new account.
 - the leader window: `space` opens a short list of single letters, each running an
   action, with the letters living in a `[leader_chords]` table in the keymap file so a
   bad name is reported rather than silently dead. `enter` runs the row under the cursor.
@@ -76,5 +74,5 @@ what janem does differently.
 ## deliberately out of scope for now
 
 - the RPC bridge that lets other programs drive the client.
-- a token box. The window is the login; a field for a pasted session token is the
-  thing this design exists to avoid.
+- a sign-in window on discord's own page. It was built and taken out: the three ways in
+  the terminal cover it.

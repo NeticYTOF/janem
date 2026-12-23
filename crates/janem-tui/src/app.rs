@@ -736,7 +736,7 @@ fn settings_items(app: &App) -> Vec<OverlayItem> {
         description: Some(if app.confirm_signout {
             "press enter again and the session is forgotten".to_owned()
         } else {
-            "forget the session and go back to the login window".to_owned()
+            "forget the session and go back to signing in".to_owned()
         }),
     });
     items.push(line(

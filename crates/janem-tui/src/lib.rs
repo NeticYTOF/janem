@@ -196,9 +196,9 @@ mod tests {
     fn the_login_card_draws_its_whole_pitch() {
         let app = App::new(Theme::default());
         let text = dump_frame(&app, 100, 30);
-        assert!(text.contains("sign in with discord"), "{text}");
+        assert!(text.contains("scan a code with your phone"), "{text}");
         assert!(text.contains("a discord client that lives in your terminal"), "{text}");
-        assert!(text.contains("discord's own login"), "{text}");
+        assert!(text.contains("password") && text.contains("paste a token"), "{text}");
     }
 
     #[test]

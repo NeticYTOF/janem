@@ -42,13 +42,12 @@ that is his call, but the file says so instead of implying it away.
 
 | feature | status |
 | --- | --- |
-| sign in in a window janem owns, on discord's own page | done |
-| capture the session the page holds, never read another program's cookies | done (window verified loading discord.com) |
 | store the session in the platform's secure storage | done |
-| sign out | done (settings offers it: one press asks, a second forgets the session from the platform's secure store, and the notice says to restart for the login window. the running connection stays up until then, which the notice also says) |
-| multiple accounts | done (each account's session is filed under its user id in the platform's store, the list of accounts is a name and an id and nothing secret, settings lists them with the one in use marked, picking another closes the current connection and opens that one, and the last row signs in to a new account in its own window. a session stored before accounts existed is filed under its account on the first start. not verified against a second real account yet) |
-| email and password login inside the client | not started |
-| qr code login | not started |
+| sign out | done (settings offers it: one press asks, a second forgets the session from the platform's secure store, and the notice says to restart to sign in again. the running connection stays up until then, which the notice also says) |
+| multiple accounts | done (each account's session is filed under its user id in the platform's store, the list of accounts is a name and an id and nothing secret, settings lists them with the one in use marked, picking another closes the current connection and opens that one, and the last row signs in to a new account. a session stored before accounts existed is filed under its account on the first start. not verified against a second real account yet) |
+| email and password login inside the client | done (not verified against a live account) |
+| qr code login | done (not verified against a live account) |
+| token login | done |
 
 ## messaging
 

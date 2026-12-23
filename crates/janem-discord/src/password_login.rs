@@ -16,9 +16,9 @@ const TEXT: &str = "https://discord.com/api/v9/auth/mfa/sms/send";
 
 const SUSPENDED: &str = "discord has suspended this account. its own app says why and how to appeal";
 
-/// what discord asks for when it is not sure a person is there. the window can show one
+/// what discord asks for when it is not sure a person is there, and there is no way to show one here
 pub(crate) const CAPTCHA: &str =
-    "discord wants a captcha, which a terminal cannot show. the first way in opens a window that can";
+    "discord wants a captcha, which a terminal cannot show. scan a code instead";
 
 /// a client for the requests somebody makes before they have a session
 pub(crate) fn http() -> Result<reqwest::Client, String> {
@@ -143,7 +143,7 @@ fn read_login(status: u16, body: &str) -> LoginEvent {
         .collect();
     if methods.is_empty() {
         return LoginEvent::Refused(
-            "this account is backed up with a security key, which a terminal cannot read. the first way in opens a window that can"
+            "this account is backed up with a security key, which a terminal cannot read. scan a code instead"
                 .to_owned(),
         );
     }

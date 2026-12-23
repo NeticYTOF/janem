@@ -1,17 +1,8 @@
 
 //! Login and the token store.
 //!
-//! The session comes from a window janem owns: a small webview on discord's own
-//! login page. The person signs in there exactly as they would in a browser, and
-//! when that page is signed in the window's own session is read, handed to the
-//! platform's secure storage, and the window is closed so the memory goes with it.
-//!
-//! Nothing here reads another program's cookie store and nothing asks for a token
-//! to be typed into a terminal.
-//!
-//! The webview itself is behind the `login` feature so the rest of the backend
-//! builds and tests without a browser engine. [`store`] is always available: it is
-//! just the platform keychain.
+//! The session comes from one of the ways in that [`crate::sign_in`] knows, and is handed
+//! to the platform's secure storage. Nothing here reads another program's cookie store.
 
 use serde::{Deserialize, Serialize};
 
@@ -212,36 +203,8 @@ fn secure_clear(_name: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// where the sign-in flow is, as the interface draws it
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LoginStep {
-    /// nothing has happened yet
-    Idle,
-    /// the window is being created
-    Opening,
-    /// the window is open on discord's login page
-    Waiting,
-    /// the page is signed in and the session is being read
-    Capturing,
-    /// done, and the session is in the platform's store
-    Done,
-    /// failed, in words a person can read
-    Failed(String),
-    /// discord wants something janem cannot do for them
-    Blocked(String),
-}
-
-/// the url the login window opens on
-pub const LOGIN_URL: &str = "https://discord.com/login";
-
-/// the script that reads the session the page itself holds.
-///
-/// discord's own client keeps it in local storage under `token`, as a json string,
-/// so the value comes back quoted.
-pub const CAPTURE_SCRIPT: &str = "localStorage.getItem('token')";
-
-/// turn what [`CAPTURE_SCRIPT`] returns into a token, or nothing when the page is
-/// not signed in yet
+/// what somebody pasted as a token: without the quotes it has when it was copied with
+/// them, or nothing when it cannot be one
 pub fn parse_captured(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed == "null" {
@@ -330,15 +293,4 @@ mod tests {
         store.clear().expect("the platform store refused a delete");
         assert_eq!(store.load().unwrap(), None, "the store kept it after a clear");
     }
-
-    #[test]
-    fn the_sign_in_step_never_carries_the_session() {
-        // a step is drawn on screen and can end up in a trace, so it holds no token:
-        // after capture the only place a session goes is the platform's store
-        let step = LoginStep::Done;
-        assert_eq!(step, LoginStep::Done);
-        assert!(!format!("{step:?}").contains("mfa"));
-    }
-
 }
-

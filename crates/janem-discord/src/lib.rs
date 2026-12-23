@@ -10,9 +10,6 @@
 
 pub mod auth;
 pub mod login_driver;
-pub mod login_flow;
-#[cfg(feature = "login")]
-pub mod login_window;
 pub mod client;
 pub mod config;
 pub mod error;
@@ -30,9 +27,8 @@ pub mod state;
 pub mod store;
 pub mod voice;
 
-pub use auth::{LoginStep, TokenStore};
+pub use auth::TokenStore;
 pub use login_driver::LoginDriver;
-pub use login_flow::{LoginEnding, LoginWindow, capture_session};
 pub use client::{Client, ClientEvent, Command, ConnectionState, Handle};
 pub use config::Config;
 pub use error::{Error, ErrorClass};

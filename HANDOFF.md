@@ -36,6 +36,11 @@
 >   and off (`street`), sakura has a snowy mountain over cherry trees (`valley`), tide has the moon's
 >   road on the water and a lantern boat (`boat`), matcha has misty hills (`misty`), aurora has firs.
 >   `Canvas::mist` fades a foot to what was behind it; `wash_below` skips the empty sky.
+> - **Signing in** (after `0a5e12d`): the owner had "sign in with discord" (the webview window) removed.
+>   Three ways are left: QR code, password, token. No `wry`, `tao` or `login` feature any more.
+>   `start_backend` must enter its runtime before `Client::spawn`: without that janem panicked
+>   the moment any real session opened. A test in `main.rs` holds it.
+>   `JANEM_PACE=<file>` writes one line a second of frame times and counts, with no names or content.
 > - **Big accounts** (after `22278d4`). Measure with
 >   `cargo run --release --example weigh -p janem-tui [-- huge]`; the mock is far too small to show any of it.
 >   - `store.rs` reads a channel's file from its end (`tail`), leaves out what it already has
@@ -148,7 +153,7 @@ Six passes came before, each from a written brief. Owner verdicts drove them.
 | 3 | `ui/claude-pass-3` | hardening every size; open on a whole message; unmistakable selection |
 | 4 | `ui/claude-pass-4` | rejected "Holy shit taht looks bad": became four proportional Concord columns, no centring |
 | 5 | `ui/claude-pass-5` | Concord row density; terminal's own background, only panels filled |
-| 6 | `ui/claude-pass-6` | current branch: start at top, readable dim text, four ways to sign in |
+| 6 | `ui/claude-pass-6` | current branch: start at top, readable dim text, three ways to sign in |
 
 Passes 1 to 5 are in `main` (head d9b8de3, same as `origin/main`). Pass 6 has three commits
 ahead of main: `7f438db`, `88f7bdd`, `38d7937`. The themes work sits uncommitted on top.
@@ -434,8 +439,8 @@ CLI, config, accounts and sessions, the outer loop around the TUI, dump fixtures
 
 ### `crates/janem-discord/src/`
 `client, gateway, rest, ratelimit, state, store, model, ids, config, error, search, gifs,
-voice*`, and sign-in: `sign_in.rs` (one state machine), `login_driver.rs`, `login_flow.rs`,
-`login_window.rs`, `password_login.rs`, `qr_login.rs`, `auth.rs`.
+voice*`, and sign-in: `sign_in.rs` (one state machine), `login_driver.rs`,
+`password_login.rs`, `qr_login.rs`, `auth.rs`.
 
 ---
 
@@ -459,7 +464,7 @@ voice*`, and sign-in: `sign_in.rs` (one state machine), `login_driver.rs`, `logi
 
 21 tracked files changed, about +1760 / -580, plus about 1300 new lines in the three new files.
 
-### 7.1 Work A: four ways to sign in (pass 6 part 3, older, unfinished)
+### 7.1 Work A: the ways to sign in (pass 6 part 3, older, unfinished)
 
 Commit `38d7937` added the backend state machine. The **UI and binary side is uncommitted**:
 `sign_in.rs` (`adding` flag, `SignIn::over`), `ui/login.rs` (rewritten, +700), `run.rs`
@@ -467,7 +472,7 @@ Commit `38d7937` added the backend state machine. The **UI and binary side is un
 (`Screen::Login(SignIn)` replaces `LoginState`), `lib.rs`, `examples/film.rs`, `main.rs`
 (`open_session`, `Outcome::SignedIn`, `login_fixture` with ~22 `--login-state` names).
 
-The four ways: discord's window, QR code, email/phone + password (TOTP or SMS MFA), pasted token.
+The ways: QR code (first), email/phone + password (TOTP or SMS MFA), pasted token.
 Pass 6 rules: password masked, never logged or kept; wrong MFA code returns to the same step;
 failures shown as a line, never a panic; every path tested without network; no secrets in
 fixtures; follow Concord's flows (`src/tui/login/*`, `src/discord/password_auth.rs`,
@@ -647,9 +652,6 @@ Ten release `--dump-frame` runs with and without `--scenery`: no measurable diff
 before adding more, and consider caching the free mask and patches.
 
 ### 10.4 Docs that are stale
-- `ui-spec.md` `### login` still says "No card, no menu, no fields, no token box" and lists only
-  the window states. **Directly contradicts the code.** README's "login is a window" paragraph
-  and `roadmap.md` ("no token box, no pasted secret") likewise.
 - `ui-spec.md` says message lines are never longer than 84 cells (untrue since pass 4).
 - `ui-spec.md` `## motion` does not mention scenery, gleam or the 40ms tick; `## mouse` and the
   status line row do not mention the clickable theme name.

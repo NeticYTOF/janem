@@ -400,7 +400,7 @@ mod tests {
         app.scenery = true;
         app.motion.advance(16.0);
         cells(&app, 130, 36);
-        let mut steps = |app: &crate::app::App, count: usize| {
+        let steps = |app: &crate::app::App, count: usize| {
             let from = app.scene_at.get();
             for _ in 0..count {
                 app.motion.advance(16.0);

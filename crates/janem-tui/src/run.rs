@@ -37,6 +37,8 @@ pub struct Live {
     rebuilt: Option<std::time::Instant>,
     /// the server and the channel the snapshot was made for
     built: Option<(Option<janem_discord::GuildId>, Option<janem_discord::ChannelId>)>,
+    /// how many events the backend has sent
+    heard: u64,
     /// a page of members that was asked for is here, and is shown at once
     arrived: bool,
     /// whose members the snapshot has, which state of them, and since when
@@ -81,6 +83,7 @@ impl Live {
             rebuilt: None,
             people: None,
             arrived: false,
+            heard: 0,
             built: None,
             media: std::collections::HashMap::new(),
             dms: Vec::new(),
@@ -135,6 +138,7 @@ impl Live {
     /// drain what the backend has said since the last frame
     fn pump(&mut self, app: &mut App) {
         while let Ok(event) = self.events.try_recv() {
+            self.heard += 1;
             match event {
                 janem_discord::ClientEvent::Connection(state) => {
                     self.connection = state;
@@ -726,8 +730,6 @@ pub enum Action {
     },
     /// send this text to the selected channel
     Send(String),
-    /// open the sign-in window
-    Login,
     /// load this channel's history
     SelectChannel(String),
     /// change a message you wrote
@@ -817,7 +819,7 @@ pub enum Action {
         /// the tags it carries, by id
         tags: Vec<String>,
     },
-    /// forget the stored session and go back to the login window
+    /// forget the stored session and go back to signing in
     SignOut,
     /// switch to another account janem holds a session for
     SwitchAccount {
@@ -1043,7 +1045,6 @@ fn login_key(sign_in: &mut SignIn, key: &KeyEvent) -> Action {
 fn login_event(sign_in: &mut SignIn, event: LoginEvent) -> Action {
     match sign_in.on(event) {
         None => Action::None,
-        Some(LoginRequest::OpenWindow) => Action::Login,
         Some(LoginRequest::Leave) if !sign_in.adding => Action::Quit,
         Some(request) => Action::SignIn(request),
     }
@@ -2978,8 +2979,6 @@ fn wanted_commands(app: &mut App) -> Action {
 pub enum Outcome {
     /// the person quit
     Quit,
-    /// the person asked to sign in in a window, so the caller owns the terminal again
-    Login,
     /// the person signed in here, and this is the session to file and open
     SignedIn(Secret),
     /// the person asked for another account, so the caller owns the connection again
@@ -4705,6 +4704,64 @@ impl Pace {
     }
 }
 
+/// a stopwatch for a live session, which only runs when `JANEM_PACE` names a file for it
+///
+/// it writes a line a second of how long things took and how many of them there were. there
+/// is never a name, a word or an id in it, so it can be read by anybody
+struct Stopwatch {
+    file: std::fs::File,
+    since: std::time::Instant,
+    frames: u32,
+    drawn: f32,
+    /// the longest a frame, the backend's news and a key's work each took, in milliseconds
+    worst: [f32; 3],
+}
+
+impl Stopwatch {
+    const FRAME: usize = 0;
+    const NEWS: usize = 1;
+    const KEYS: usize = 2;
+
+    fn wanted() -> Option<Self> {
+        let file = std::fs::File::create(std::env::var_os("JANEM_PACE")?).ok()?;
+        let since = std::time::Instant::now();
+        Some(Self { file, since, frames: 0, drawn: 0.0, worst: [0.0; 3] })
+    }
+
+    fn took(&mut self, what: usize, started: std::time::Instant) {
+        let took = started.elapsed().as_secs_f32() * 1000.0;
+        self.worst[what] = self.worst[what].max(took);
+        if what == Self::FRAME {
+            self.frames += 1;
+            self.drawn += took;
+        }
+    }
+
+    fn tell(&mut self, app: &App, news: u64) {
+        let passed = self.since.elapsed().as_secs_f32();
+        if passed < 1.0 {
+            return;
+        }
+        let of = &app.snapshot;
+        let [frame, pumped, keys] = self.worst;
+        let _ = std::io::Write::write_fmt(
+            &mut self.file,
+            format_args!(
+                "{:.0} fps, frame {:.1} ms worst {frame:.1}, news worst {pumped:.1}, keys worst {keys:.1}, {news} events so far, {} servers {} channels {} messages {} people, {} {}\n",
+                self.frames as f32 / passed,
+                self.drawn / self.frames.max(1) as f32,
+                of.guilds.len(),
+                of.channels.len(),
+                of.messages.len(),
+                of.members.len(),
+                app.theme.look().name(),
+                if app.focused { "in front" } else { "behind" },
+            ),
+        );
+        (self.since, self.frames, self.drawn, self.worst) = (std::time::Instant::now(), 0, 0.0, [0.0; 3]);
+    }
+}
+
 /// what came back from the editor, in the box
 fn take_edited(app: &mut App, edited: Result<String, String>) {
     match edited {
@@ -4720,7 +4777,7 @@ fn take_edited(app: &mut App, edited: Result<String, String>) {
 /// run the interface until the app asks to quit.
 ///
 /// `on_action` is called for everything the interface cannot do itself: sending a
-/// message, opening the sign-in window. It returns the notice to show, if any.
+/// message, switching accounts. It returns the notice to show, if any.
 pub fn run(
     app: &mut App,
     mut live: Option<&mut Live>,
@@ -4748,6 +4805,7 @@ pub fn run(
     let mut signing_in = LoginDriver::default();
     let mut dissolve = crate::theme::Dissolve::default();
     let mut pace = Pace::new();
+    let mut watch = Stopwatch::wanted();
     loop {
         while let Some(event) = signing_in.next() {
             if let Some(token) = login_answer(app, event) {
@@ -4755,7 +4813,12 @@ pub fn run(
             }
         }
         if let Some(live) = live.as_deref_mut() {
+            let started = std::time::Instant::now();
             live.pump(app);
+            if let Some(watch) = &mut watch {
+                watch.took(Stopwatch::NEWS, started);
+                watch.tell(app, live.heard);
+            }
         }
         // a thread made or archived means the list the markers come from is out of date.
         // forgetting that the server was asked makes the next tick ask again, which is
@@ -4807,6 +4870,9 @@ pub fn run(
             })?;
             crossterm::execute!(std::io::stdout(), crossterm::terminal::EndSynchronizedUpdate)?;
             pace.finish();
+            if let Some(watch) = &mut watch {
+                watch.took(Stopwatch::FRAME, pace.started);
+            }
         }
         // a popup is written between frames, so it can never tear one
         crate::notify::send(&app.take_notes());
@@ -4818,6 +4884,7 @@ pub fn run(
         if !hurried && !(if moving { pace.key_or_frame()? } else { event::poll(rest)? }) {
             continue;
         }
+        let started = std::time::Instant::now();
         let wanted = wanted_commands(app);
         if let Some(notice) = on_action(app, wanted) {
             app.notice = Some(notice);
@@ -4885,7 +4952,6 @@ pub fn run(
                 continue;
             }
             Action::Quit => return Ok(Outcome::Quit),
-            Action::Login => return Ok(Outcome::Login),
             // the client that is running stays up behind this, so somebody who changes their
             // mind has lost nothing
             Action::AddAccount => {
@@ -4906,6 +4972,9 @@ pub fn run(
         }
         if let Some(notice) = on_action(app, action) {
             app.notice = Some(notice);
+        }
+        if let Some(watch) = &mut watch {
+            watch.took(Stopwatch::KEYS, started);
         }
     }
 }
@@ -10027,8 +10096,7 @@ mod tests {
     #[test]
     fn enter_on_the_login_card_asks_to_sign_in() {
         let mut app = App::new(Theme::default());
-        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::Login);
-        app.screen = Screen::Login(SignIn::window(janem_discord::LoginStep::Waiting));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::SignIn(LoginRequest::FetchQr));
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
     }
 
@@ -10041,7 +10109,7 @@ mod tests {
         app.snapshot.messages[0].poll_answers =
             ["one", "two", "three"].map(|text| (1, text.to_owned())).to_vec();
         app.screen = Screen::Login(SignIn::over(true));
-        assert_eq!(handle_key(&mut app, key(KeyCode::Char('3'))), Action::None);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('2'))), Action::None);
         // every letter that does something elsewhere, and an @ from the key that needs AltGr
         let typed = "1qjk 2/?";
         for ch in typed.chars() {
@@ -10068,7 +10136,7 @@ mod tests {
     #[test]
     fn a_session_is_the_only_thing_the_sign_in_screen_hands_on() {
         let mut app = App::new(Theme::default());
-        assert_eq!(handle_key(&mut app, key(KeyCode::Char('2'))), Action::SignIn(LoginRequest::FetchQr));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('1'))), Action::SignIn(LoginRequest::FetchQr));
         assert_eq!(login_answer(&mut app, LoginEvent::QrScanned("someone".into())), None);
         let token = login_answer(&mut app, LoginEvent::SignedIn("made up".into()));
         assert_eq!(token, Some("made up".into()));

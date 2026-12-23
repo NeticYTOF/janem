@@ -9,7 +9,6 @@ license.workspace = true
 [features]
 default = ["keychain"]
 keychain = ["dep:keyring"]
-login = ["dep:wry", "dep:tao"]
 # the microphone, the codec and the sender. off by default so a build without
 # native code still works and still says what is missing
 audio = ["dep:cpal", "dep:audiopus"]
@@ -37,8 +36,6 @@ flate2.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
 keyring = { version = "3", optional = true, features = ["windows-native"] }
-tao = { version = "0.34", optional = true }
-wry = { version = "0.53", optional = true }
 qrcode.workspace = true
 rand.workspace = true
 rsa.workspace = true

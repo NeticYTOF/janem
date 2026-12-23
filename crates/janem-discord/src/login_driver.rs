@@ -23,8 +23,8 @@ pub struct LoginDriver {
 }
 
 impl LoginDriver {
-    /// do what the machine asked for. opening the window and keeping a session are for
-    /// whoever owns the terminal, so they only stop what was running
+    /// do what the machine asked for. keeping a session is for whoever
+    /// owns the terminal, so that only stops what was running
     pub fn start(&mut self, request: LoginRequest) {
         match request {
             LoginRequest::CheckToken(token) => self.run(|_| check_token(token)),
@@ -36,9 +36,7 @@ impl LoginDriver {
                 self.run(|_| password_login::check_code(method, code, ticket, instance));
             }
             LoginRequest::FetchQr => self.run(qr_login::run),
-            LoginRequest::Stop | LoginRequest::OpenWindow | LoginRequest::Keep(_) | LoginRequest::Leave => {
-                self.stop();
-            }
+            LoginRequest::Stop | LoginRequest::Keep(_) | LoginRequest::Leave => self.stop(),
         }
     }
 

@@ -1,4 +1,4 @@
-//! The first thing anybody sees: the name, one sentence, and four ways in.
+//! The first thing anybody sees: the name, one sentence, and three ways in.
 //!
 //! The name is five glazed tiles, a letter to each, because that is what the client is
 //! made of once there are people in it. The dot of the j is the only thing that moves. It
@@ -10,7 +10,7 @@
 //! exception, because it needs the room.
 
 use janem_discord::sign_in::{Doing, MfaMethod, QrCode, Step, Way};
-use janem_discord::{LoginStep, SignIn};
+use janem_discord::SignIn;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -99,10 +99,6 @@ fn air() -> Block {
 /// a way in, and what choosing it means
 fn way(way: Way) -> (&'static str, &'static str) {
     match way {
-        Way::Window => (
-            "sign in with discord",
-            "a small window opens on discord's own login page. sign in there, it closes itself after.",
-        ),
         Way::Qr => (
             "scan a code with your phone",
             "for a phone that has the discord app signed in. scan the code, say yes, and that is all.",
@@ -166,27 +162,6 @@ fn step(theme: &Theme, sign_in: &SignIn, width: usize) -> (Vec<Block>, &'static 
                 (false, false) => "enter pick  j/k move  q quit",
             };
         }
-        Step::Window(at) => {
-            let (said, more) = match at {
-                LoginStep::Opening | LoginStep::Idle => {
-                    ("opening the sign-in window", "it can take a second or two.")
-                }
-                LoginStep::Waiting => (
-                    "waiting for you to finish signing in",
-                    "the window is titled discord, it closes itself when it is done.",
-                ),
-                LoginStep::Capturing | LoginStep::Done => ("saving your session", "almost there."),
-                LoginStep::Failed(why) => (why.as_str(), ""),
-                LoginStep::Blocked(why) => (
-                    why.as_str(),
-                    "the window is still open, finish what discord asked for there.",
-                ),
-            };
-            let blocked = matches!(at, LoginStep::Blocked(_));
-            out.push(head(theme, said, width, if blocked { Token::Warn } else { Token::TextStrong }));
-            out.push(air());
-            out.push(about(theme, more, width));
-        }
         Step::Saving => {
             out.extend([title("saving your session"), air(), about(theme, "almost there.", width)]);
         }
@@ -212,7 +187,7 @@ fn step(theme: &Theme, sign_in: &SignIn, width: usize) -> (Vec<Block>, &'static 
             ));
             outcome(
                 &mut out,
-                "discord can lock an account for a while when a password turns up somewhere new, so the first two ways in are the safer ones. the password is sent once and never kept. a captcha needs the window.",
+                "discord can lock an account for a while when a password turns up somewhere new, so scanning a code is the safer way in. the password is sent once and never kept. if discord wants a captcha, scan a code instead.",
             );
             keys = back("enter sign in  tab switch  esc back");
         }
@@ -340,7 +315,7 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, sign_in: &SignIn, area: Rect) {
 
 /// whether there is something to wait for
 fn busy(sign_in: &SignIn) -> bool {
-    sign_in.doing.is_some() || matches!(sign_in.step, Step::Window(_) | Step::Saving)
+    sign_in.doing.is_some() || sign_in.step == Step::Saving
 }
 
 /// write some blocks down from a corner, a row to a line
@@ -597,7 +572,7 @@ mod tests {
 
     /// a password sent off, and this answered
     fn after_password(rest: Vec<LoginEvent>) -> App {
-        let first = vec![Pick(2), words("someone@example.com"), NextField, words("sesame"), Enter];
+        let first = vec![Pick(1), words("someone@example.com"), NextField, words("sesame"), Enter];
         at(first.into_iter().chain(rest))
     }
 
@@ -618,12 +593,11 @@ mod tests {
     fn every_step_says_what_it_is_and_how_to_leave_it_at_every_size() {
         let no = || Refused("a reason to say so".into());
         let steps: Vec<(App, Vec<&str>)> = vec![
-            (at([]), vec!["sign in with discord", "scan a code", "password", "paste a token", "quit"]),
-            (at([Window(LoginStep::Failed("a reason to say so".into()))]), vec!["a reason to say so", "try again"]),
-            (at([Pick(3)]), vec!["token", "enter sign in", "esc back"]),
-            (at([Pick(3), words(&"x".repeat(40)), Enter]), vec!["whose token", "esc stop"]),
-            (at([Pick(3), words(&"x".repeat(40)), Enter, no()]), vec!["a reason to say so", "esc back"]),
-            (at([Pick(2)]), vec!["email or phone", "password", "tab switch", "esc back"]),
+            (at([]), vec!["scan a code", "password", "paste a token", "quit"]),
+            (at([Pick(2)]), vec!["token", "enter sign in", "esc back"]),
+            (at([Pick(2), words(&"x".repeat(40)), Enter]), vec!["whose token", "esc stop"]),
+            (at([Pick(2), words(&"x".repeat(40)), Enter, no()]), vec!["a reason to say so", "esc back"]),
+            (at([Pick(1)]), vec!["email or phone", "password", "tab switch", "esc back"]),
             (after_password(vec![]), vec!["signing in", "esc stop"]),
             (after_password(vec![no()]), vec!["a reason to say so", "example.com"]),
             (after_password(vec![challenge()]), vec!["authenticator app", "text message", "esc back"]),
@@ -631,7 +605,7 @@ mod tests {
             (after_password(vec![challenge(), Pick(0)]), vec!["from your authenticator app", "code"]),
             (after_password(vec![challenge(), Pick(1), CodeSent(Some("+**00".into()))]), vec!["texted a code to +**00"]),
             (after_password(vec![challenge(), Pick(0), words("123456"), Enter, no()]), vec!["authenticator app", "a reason to say so", "esc back"]),
-            (at([Pick(1), QrCancelled]), vec!["turned down on the phone", "try again"]),
+            (at([Pick(0), QrCancelled]), vec!["turned down on the phone", "try again"]),
             (at([SignedIn("made up".into())]), vec!["saving your session"]),
         ];
         for (width, height) in SIZES {
@@ -648,8 +622,8 @@ mod tests {
     fn nothing_secret_is_ever_on_the_screen() {
         for (width, height) in SIZES {
             for app in [
-                at([Pick(3), words("sesame-sesame-sesame")]),
-                at([Pick(2), NextField, words("sesame")]),
+                at([Pick(2), words("sesame-sesame-sesame")]),
+                at([Pick(1), NextField, words("sesame")]),
                 after_password(vec![challenge(), Pick(0), words("sesame")]),
             ] {
                 let frame = crate::dump_frame(&app, width, height);
@@ -667,7 +641,7 @@ mod tests {
                 (0..height).find(|y| (0..width).any(|x| buffer[(x, *y)].symbol() != " "))
             };
             let first = paper(&at([]));
-            for app in [at([Pick(3)]), at([Pick(2)]), after_password(vec![challenge()])] {
+            for app in [at([Pick(2)]), at([Pick(1)]), after_password(vec![challenge()])] {
                 assert_eq!(paper(&app), first, "{width}x{height}");
             }
         }
@@ -698,7 +672,7 @@ mod tests {
     #[test]
     fn a_code_is_drawn_whole_with_its_margin_wherever_there_is_room() {
         let code = code();
-        let app = at([Pick(1), Qr(code.clone())]);
+        let app = at([Pick(0), Qr(code.clone())]);
         for (width, height) in SIZES.into_iter().chain([(45, 34), (50, 40)]) {
             let buffer = cells(&app, width, height);
             let area = Rect::new(0, 0, width, height);
@@ -733,7 +707,7 @@ mod tests {
     #[test]
     fn a_code_that_ran_out_is_not_left_up_to_be_scanned() {
         let up = |app: &App| cells(app, 100, 30).content.iter().any(|cell| cell.bg == PAPER);
-        let first = || vec![Pick(1), Qr(code())];
+        let first = || vec![Pick(0), Qr(code())];
         assert!(up(&at(first())));
         let with = |rest: Vec<LoginEvent>| at(first().into_iter().chain(rest));
         let gone = with(vec![QrExpired { again: 1, of: 3 }]);

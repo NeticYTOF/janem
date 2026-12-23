@@ -22,9 +22,8 @@ not a suggestion and it outranks any layout preference below.
 6. **Never make anyone retype what the app already knows.** The channel you last
    read, the message you were replying to, the text you were drafting after a
    failed send, the search you just ran: all of it comes back.
-7. **The app does the work.** Login opens the window, the window closes itself,
-   the token is stored, the first channel opens. No manual, no copy-paste, no
-   terminal incantation.
+7. **The app does the work.** Once somebody has signed in the session is stored and the
+   first channel opens. No manual and no terminal incantation.
 
 Login is the worked example of this bar, not an exception to it. See `login`
 below.
@@ -210,28 +209,24 @@ fields; adding a set is adding one struct.
 
 ### login
 
-The name on five glazed tiles, a letter to each, and under it one thing to press. No card,
-no menu, no fields, no token box. The dot of the j hops while janem is waiting for
-something.
+The name on five glazed tiles, a letter to each, and under it three ways in: scan a code
+with a phone (first, and the safer one), email and password, or paste a token. The dot of
+the j hops while janem is waiting for something. Every step says what it is, what went
+wrong if something did, and how to leave it.
 
-States, all of them drawn:
-
-| state | what it shows |
+| step | what it shows |
 | --- | --- |
-| `idle` | what janem is, and `enter` to sign in |
-| `opening` | "opening the sign-in window", `enter` does nothing |
-| `waiting` | "waiting for you to finish signing in", with the window's title repeated so it is obvious which window |
-| `capturing` | "saving your session", a single line, no spinner longer than a second |
-| `failed` | the reason in `danger` in words ("discord said the password was wrong", "the window was closed before sign in finished"), and `enter` to try again |
-| `blocked` | discord asked for something janem cannot do itself (a captcha, a new device email): says exactly that, and keeps the window open |
+| choose | the three ways, with what the chosen one means |
+| code | the code to scan, how many are left, who scanned it, or that it was turned down |
+| password | the two fields, the password as dots |
+| second step | which way to be sent a code, then the code |
+| token | one field, as dots |
+| saving | "saving your session" |
 
-The window is the login. Nothing is typed into the terminal, nothing is pasted,
-and janem never reads another program's cookie store: it opens discord's own page
-in a window it owns, and when that page is signed in it reads the session the
-page itself holds, stores it in the platform's secure storage, and closes the
-window. That is the whole flow.
+A captcha or a security key cannot be answered here: the screen says so and says to scan a
+code instead. janem never reads another program's cookie store.
 
-After `capturing` succeeds the card is replaced by the main screen with the last
+After the session is saved the card is replaced by the main screen with the last
 channel that account had open, or the first channel it can read when there is no
 history.
 
@@ -468,7 +463,7 @@ the same way the line for what arrived since the last visit is drawn.
 | settings | `,` or `ctrl+n` | version, account (press enter to switch or add), connection, latency, counts, image protocol, status, motion, messages kept per channel, config and cache paths, the keymap path and any problem in it | `status` and `messages kept per channel` open a list of values, `custom status` opens a line to type, and all three write the config file when picked; `reload keys` rereads the keymap file; the rest are facts about the running client |
 | pick one | from a settings row | the values that setting takes, each with a sentence saying what it means | applies it, saves it, and says in the status line whether it was saved |
 | leader | `space` outside the composer | every chord the leader answers to, the chord in the first column and what it runs beside it, with the action's own key in brackets when it is a different key | a one-letter chord runs that action and closes the window; a longer chord keeps the window open and narrows it to the chords the letters so far could still become, and runs on its last letter; `enter` runs the row under the cursor; `esc` closes it; letters that start no chord say `no leader chord starts with <letters>` and close |
-| accounts | `account` in settings | every account janem holds a session for, the one in use marked `in use`, and a last row `add an account` | picking another closes the current connection, opens that account, and says `signed in as <name>` in the status line; picking the one in use says so and stays put; the last row runs the same window capture as a first sign in |
+| accounts | `account` in settings | every account janem holds a session for, the one in use marked `in use`, and a last row `add an account` | picking another closes the current connection, opens that account, and says `signed in as <name>` in the status line; picking the one in use says so and stays put; the last row runs the same sign in as the first one |
 | a key that cannot work here | anywhere | the status line says what the key needs, in the words of the thing it needs: `nobody is in the call yet, v joins a voice channel` for the call keys, `there is no message under the cursor` for reply, react, edit and thread, `pick a channel first, j and k walk the channel list` for pins and threads, `a dm has no member list`, `a dm has nothing to mark read`, and `n loads more members, and the member list is its own pane: h and l move between panes` | nothing else happens: no overlay opens, nothing is sent, and the notice clears on the next key that does something |
 | any list with nothing in it | the key that opens it, with nothing to show | one line in the box saying why: `nothing waiting: mentions and dms land here` for the inbox, `nothing pinned in this channel`, `no channels to go to yet`, `no accounts saved, enter adds one`, and `nothing matches <what was typed>` when a filter is what emptied it | nothing to pick, so enter does nothing; `esc` closes it. a blank box is never shown, because an empty frame reads as a broken screen |
 | message actions | `enter` on a message | reply, react, open thread, open link, edit, delete, pin, copy text, copy message id, and on a message that carries files `try the picture again`, `save the picture` and `save the file`, each with its key and any condition (`yours only`, `needs manage messages`) | the row runs its action; `pin` pins the message, or unpins it when it is already in the pin list, and the status line says which |

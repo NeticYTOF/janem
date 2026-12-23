@@ -444,8 +444,9 @@ impl Cache {
     /// whether what is said in a channel is this account's business. every thread anybody
     /// starts is heard of, and only the ones it is in are something it has to read
     fn counts(&self, channel: ChannelId) -> bool {
-        let thread = self.channels.get(&channel).is_some_and(|row| matches!(row.kind, 10..=12));
-        !thread || self.followed.contains(&channel)
+        let thread = self.channels.get(&channel).filter(|row| matches!(row.kind, 10..=12));
+        // one that ended is in no list, and nobody could find what it was that is unread
+        thread.is_none_or(|thread| self.followed.contains(&channel) && !is_over(thread))
     }
 
     /// something newer than the read marker, somewhere that is not muted
@@ -1081,14 +1082,10 @@ impl Cache {
 
     /// the threads of a server that are going on, the newest first
     pub fn threads(&self, guild: GuildId) -> Vec<Channel> {
-        let over = |thread: &Channel| {
-            let about = thread.thread_metadata.as_ref();
-            about.and_then(|about| about.get("archived")).and_then(Value::as_bool) == Some(true)
-        };
         let mut list: Vec<Channel> = self
             .channels(guild)
             .into_iter()
-            .filter(|channel| matches!(channel.kind, 10..=12) && !over(channel))
+            .filter(|channel| matches!(channel.kind, 10..=12) && !is_over(channel))
             .cloned()
             .collect();
         list.sort_by_key(|thread| std::cmp::Reverse(thread.last_message_id.map_or(thread.id.0, |id| id.0)));
@@ -1172,6 +1169,21 @@ impl Cache {
                 let id = thread.id;
                 self.channels.insert(id, Channel { guild_id: Some(guild), ..thread });
                 self.look(guild, Some(id));
+            }
+        }
+        // it names the channels it is about, and a thread in one of those that is not listed
+        // ended while nobody was told. it is kept as an old one, because it may be open
+        let list = |key: &str| body.get(key).and_then(Value::as_array).into_iter().flatten();
+        let about: HashSet<u64> = list("channel_ids").filter_map(|id| id.as_str()?.parse().ok()).collect();
+        let going: HashSet<u64> = list("threads").filter_map(|raw| id_in(raw, "id")).collect();
+        for thread in self.channels.values_mut().filter(|known| matches!(known.kind, 10..=12)) {
+            let listed = !thread.parent_id.is_some_and(|id| about.contains(&id.0)) || going.contains(&thread.id.0);
+            if listed {
+                continue;
+            }
+            match thread.thread_metadata.as_mut().and_then(Value::as_object_mut) {
+                Some(known) => drop(known.insert("archived".to_owned(), Value::Bool(true))),
+                None => thread.thread_metadata = Some(serde_json::json!({ "archived": true })),
             }
         }
         // these are this account's own places in them, each under the thread's id
@@ -1907,6 +1919,12 @@ impl Cache {
 
 }
 
+/// whether a thread has ended
+fn is_over(thread: &Channel) -> bool {
+    let about = thread.thread_metadata.as_ref();
+    about.and_then(|about| about.get("archived")).and_then(Value::as_bool) == Some(true)
+}
+
 /// a number discord wrote as a string
 fn id_in(body: &Value, key: &str) -> Option<u64> {
     body.get(key)?.as_str()?.parse().ok()
@@ -2439,6 +2457,27 @@ mod tests {
     }
 
     #[test]
+    fn a_thread_that_ended_while_nobody_was_told_is_not_going_on_any_more() {
+        let mut cache = ready(json!([server("10", json!([{ "id": "11", "type": 0 }, { "id": "12", "type": 0 }]), json!([]))]));
+        let thread = |id: &str, parent: &str| json!({ "id": id, "guild_id": "10", "parent_id": parent,
+            "type": 11, "name": "t", "thread_metadata": { "archived": false, "locked": true } });
+        for (id, parent) in [("30", "11"), ("31", "11"), ("32", "12")] {
+            cache.apply("THREAD_CREATE", &thread(id, parent)).unwrap();
+        }
+        let going = |cache: &Cache| cache.threads(GuildId(10)).iter().map(|thread| thread.id.0).collect::<Vec<_>>();
+        // a list that does not say what it is about takes nothing away
+        let mut list = json!({ "guild_id": "10", "threads": [thread("30", "11")] });
+        cache.apply("THREAD_LIST_SYNC", &list).unwrap();
+        assert_eq!(going(&cache), [32, 31, 30]);
+        // one about a channel is all there is in that channel, and says nothing of the others
+        list["channel_ids"] = json!(["11"]);
+        cache.apply("THREAD_LIST_SYNC", &list).unwrap();
+        assert_eq!(going(&cache), [32, 30]);
+        let old = cache.channel(ChannelId(31)).unwrap().thread_metadata.clone().unwrap();
+        assert_eq!(old, json!({ "archived": true, "locked": true }), "it can still be read");
+    }
+
+    #[test]
     fn only_a_thread_this_account_is_in_makes_a_server_unread() {
         let mut home = server("10", json!([
             { "id": "20", "type": 4 },
@@ -2473,6 +2512,11 @@ mod tests {
         // and the list of a channel's threads says which of them it is in
         let list = json!({ "guild_id": "10", "threads": [thread("30")], "members": [{ "id": "30", "user_id": "1" }] });
         assert_eq!(tell("THREAD_LIST_SYNC", list).0, [true, false, true]);
+        // one that ended is not
+        let mut over = thread("30");
+        over["thread_metadata"] = json!({ "archived": true });
+        assert_eq!(tell("THREAD_UPDATE", over).0, [false, false, true]);
+        assert_eq!(tell("THREAD_UPDATE", thread("30")).0, [true, false, true]);
         // a category that is muted covers the threads of the channels in it
         let quiet = json!({ "guild_id": "10", "channel_overrides": [{ "channel_id": "20", "muted": true }] });
         assert_eq!(tell("USER_GUILD_SETTINGS_UPDATE", quiet).0, [false, false, false]);

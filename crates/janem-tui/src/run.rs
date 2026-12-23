@@ -171,6 +171,7 @@ impl Live {
                     let files = app.files_refused(&nonce);
                     let words = app.text_refused(&nonce);
                     let edit = app.edit_refused(&nonce);
+                    let post = app.post_refused(&nonce);
                     let said = match &error {
                         janem_discord::Error::RateLimit { retry_after_ms, .. } => format!(
                             "discord {} for {}s",
@@ -191,6 +192,10 @@ impl Live {
                         Some("the edit is back in the box".to_owned())
                     } else if files == crate::app::Refusal::Back {
                         Some("files back under the box".to_owned())
+                    } else if post == crate::app::Refusal::Back {
+                        Some("the post is back in the box".to_owned())
+                    } else if post == crate::app::Refusal::Gone {
+                        Some("the post is kept for the next one you start there".to_owned())
                     } else if words == crate::app::Refusal::Gone {
                         Some("message saved as a draft there".to_owned())
                     } else if edit == crate::app::Refusal::Gone {
@@ -209,6 +214,7 @@ impl Live {
                     app.files_accepted(&nonce);
                     app.text_accepted(&nonce);
                     app.edit_accepted(&nonce);
+                    app.post_accepted(&nonce);
                 }
                 janem_discord::ClientEvent::Error(error) => {
                     app.notice = Some(error.message());
@@ -1873,6 +1879,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                     && app.edit_target.is_none()
                     && let Some((name, args)) = split_command(&app.as_sent(&text))
                 {
+                    app.command_line = text;
                     let id = app.command(&name).map(|command| command.id.clone()).unwrap_or_default();
                     return Action::RunCommand { name, id, args };
                 }
@@ -2893,8 +2900,8 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
                     (app.posting, app.notice) = (None, Some(why));
                     return Action::None;
                 }
-                app.editing = true;
-                app.composer.clear();
+                let forum = app.posting.take().unwrap_or_default();
+                app.start_post(forum);
                 app.notice = Some(format!(
                     "a post in {name}: the first line is the title, alt+enter for a new line, the rest is the post"
                 ));
@@ -7090,6 +7097,37 @@ mod tests {
             "saved".to_owned(),)];
         app.edit_accepted("edit-4");
         assert!(app.sending_edit.is_empty());
+    }
+
+    #[test]
+    fn a_refused_post_is_not_lost_wherever_the_cursor_is() {
+        let mut app = main_app();
+        let words = "my fan is loud\nit hums at night".to_owned();
+        let sent = |app: &mut App, nonce: &str| {
+            app.sending_post.push((nonce.to_owned(), "c3".to_owned(), words.clone(), vec!["1".to_owned()]));
+        };
+        app.focus = Pane::Channels;
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        sent(&mut app, "a");
+        assert_eq!(app.post_refused("b"), crate::app::Refusal::NotMine);
+        assert_eq!(app.post_refused("a"), crate::app::Refusal::Back);
+        assert_eq!((app.posting.as_deref(), &app.composer, app.post_tags.len()), (Some("c3"), &words, 1));
+
+        // somewhere else it waits for the next post in that forum, and only that one
+        (app.posting, app.forum, app.editing) = (None, None, false);
+        app.composer.clear();
+        sent(&mut app, "c");
+        assert_eq!(app.post_refused("c"), crate::app::Refusal::Gone);
+        assert!(app.composer.is_empty() && app.posting.is_none());
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        handle_key(&mut app, key(KeyCode::Char('M')));
+        assert_eq!((app.posting.as_deref(), &app.composer), (Some("c3"), &words));
+        assert!(app.kept_posts.is_empty());
+
+        app.composer.clear();
+        sent(&mut app, "d");
+        app.post_accepted("d");
+        assert!(app.sending_post.is_empty());
     }
 
     #[test]

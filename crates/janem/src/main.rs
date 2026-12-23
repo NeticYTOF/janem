@@ -1136,14 +1136,20 @@ fn run_tui(
                 let Ok(forum_id) = forum.parse::<u64>() else {
                     return None;
                 };
+                // a post is the most anybody writes at once, and comes back if it is refused
+                let sent = nonce();
+                app.sending_post.push((sent.clone(), forum, format!("{title}\n{body}"), tags.clone()));
                 let command = Command::CreateForumPost {
-                    nonce: nonce(),
+                    nonce: sent.clone(),
                     channel_id: janem_discord::ChannelId(forum_id),
                     title,
                     body: app.as_sent(&body),
                     tags,
                 };
-                let _ = runtime_handle.block_on(sender.send(command));
+                if let Err(err) = runtime_handle.block_on(sender.send(command)) {
+                    app.post_refused(&sent);
+                    return Some(format!("could not post: {}", err.message()));
+                }
                 None
             }
             Action::FetchForumPosts { channel } => {
@@ -1202,15 +1208,21 @@ fn run_tui(
                     .filter(|id| id != "dm")
                     .and_then(|id| id.parse::<u64>().ok())
                     .map(janem_discord::GuildId);
+                // one that wants another word is put right, not typed again
+                let sent = nonce();
+                app.sending_text.push((sent.clone(), channel.clone(), std::mem::take(&mut app.command_line)));
                 let command = Command::RunCommand {
-                    nonce: nonce(),
+                    nonce: sent.clone(),
                     channel_id: janem_discord::ChannelId(channel_id),
                     guild_id: guild,
                     name,
                     id,
                     args,
                 };
-                let _ = runtime_handle.block_on(sender.send(command));
+                if let Err(err) = runtime_handle.block_on(sender.send(command)) {
+                    app.text_refused(&sent);
+                    return Some(format!("could not run it: {}", err.message()));
+                }
                 None
             }
             Action::PinMessage { channel, message, pinned } => {

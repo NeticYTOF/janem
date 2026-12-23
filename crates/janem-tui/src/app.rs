@@ -2225,6 +2225,12 @@ pub struct App {
     /// an edit a send is carrying: its nonce, the channel, the message it changes and
     /// the words, so a refusal puts the words and the message back in the box
     pub sending_edit: Vec<(String, String, String, String)>,
+    /// a post on its way: its nonce, its forum, everything that was in the box, and its tags
+    pub sending_post: Vec<(String, String, String, Vec<String>)>,
+    /// a post that was refused while something else was on screen, by its forum
+    pub kept_posts: std::collections::HashMap<String, (String, Vec<String>)>,
+    /// the command that was just sent, as it was typed
+    pub command_line: String,
     /// which messages were on screen in the last frame, in reading order, so their
     /// pictures can be asked for without waiting for the cursor to reach them
     pub visible_messages: std::cell::RefCell<Vec<usize>>,
@@ -2433,6 +2439,9 @@ impl App {
     sending_text: Vec::new(),
     sending_replies: std::collections::HashMap::new(),
     sending_edit: Vec::new(),
+    sending_post: Vec::new(),
+    kept_posts: std::collections::HashMap::new(),
+    command_line: String::new(),
     files_at: std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")),
     visible_messages: std::cell::RefCell::new(Vec::new()),
     message_rows: std::cell::RefCell::new(Vec::new()),
@@ -3528,6 +3537,33 @@ impl App {
         }
         self.keep_words(channel, body);
         Refusal::Gone
+    }
+
+    /// put a refused post back in the box, or keep it for the next one started in that forum
+    pub fn post_refused(&mut self, nonce: &str) -> Refusal {
+        let Some(at) = self.sending_post.iter().position(|(sent, ..)| sent == nonce) else {
+            return Refusal::NotMine;
+        };
+        let (_, forum, text, tags) = self.sending_post.remove(at);
+        self.kept_posts.insert(forum.clone(), (text, tags));
+        let here = self.forum.as_ref().is_some_and(|(id, _)| *id == forum) && self.thread_open.is_none();
+        if here && self.composer.trim().is_empty() && self.edit_target.is_none() && self.posting.is_none() {
+            self.start_post(forum);
+            return Refusal::Back;
+        }
+        Refusal::Gone
+    }
+
+    /// the box is for a new post in a forum, with the one that did not go out still in it
+    pub fn start_post(&mut self, forum: String) {
+        (self.composer, self.post_tags) = self.kept_posts.remove(&forum).unwrap_or_default();
+        self.composer_at = None;
+        self.posting = Some(forum);
+        self.editing = true;
+    }
+
+    pub fn post_accepted(&mut self, nonce: &str) {
+        self.sending_post.retain(|(sent, ..)| sent != nonce);
     }
 
     /// the edit landed, so it is not waiting to be tried again

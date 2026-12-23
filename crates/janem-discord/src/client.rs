@@ -2512,6 +2512,7 @@ async fn handle_command(
         Command::CreateForumPost { nonce, channel_id, title, body, tags } => {
             match rest.create_forum_post(channel_id, &title, &body, &tags).await {
                 Ok(post) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
                     let _ = events
                         .send(ClientEvent::ThreadCreated {
                             thread_id: post.id,

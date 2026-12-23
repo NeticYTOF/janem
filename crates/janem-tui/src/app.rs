@@ -241,6 +241,8 @@ pub struct MessageRow {
     pub id: String,
     /// who wrote it
     pub author: String,
+    /// was that the signed-in account
+    pub mine: bool,
     /// the two characters drawn in the avatar block
     pub initials: String,
     /// a colour index 0..8 picked from the author id, so it is stable per user
@@ -421,6 +423,8 @@ pub struct Snapshot {
     pub connection: Connection,
     /// the signed-in account's name
     pub me: String,
+    /// and its id, because a name is not only one person's
+    pub me_id: String,
     /// the server rail
     pub guilds: Vec<GuildRow>,
     /// the channel list for the selected guild
@@ -885,7 +889,7 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
             description: None,
         });
     }
-    if member.id == app.snapshot.me {
+    if member.id == app.snapshot.me_id {
         items.push(OverlayItem {
             label: "change your bio".to_owned(),
             key: Some("enter".to_owned()),
@@ -3277,15 +3281,11 @@ impl App {
     /// it is what up in an empty box puts back in the box, which is how a message gets
     /// fixed or said again without finding it in the history first
     pub fn last_mine(&self) -> Option<(String, String)> {
-        let me = &self.snapshot.me;
-        if me.is_empty() {
-            return None;
-        }
         self.snapshot
             .messages
             .iter()
             .rev()
-            .find(|row| &row.author == me)
+            .find(|row| row.mine)
             .map(|row| (row.id.clone(), row.written.clone().unwrap_or_else(|| row.body.clone())))
     }
 
@@ -4664,6 +4664,7 @@ pub fn mock_snapshot() -> Snapshot {
             reaction_ids: Vec::new(),
             id: "m1".into(),
             author: "agneya".into(),
+            mine: false,
             initials: "AG".into(),
             author_hue: 3,
                 time: "9:41 pm".into(),
@@ -4691,6 +4692,7 @@ pub fn mock_snapshot() -> Snapshot {
             reaction_ids: Vec::new(),
             id: "m2".into(),
             author: "aarav".into(),
+            mine: true,
             initials: "AA".into(),
             author_hue: 5,
                 time: "9:42 pm".into(),
@@ -4718,6 +4720,7 @@ pub fn mock_snapshot() -> Snapshot {
             reaction_ids: Vec::new(),
             id: "m3".into(),
             author: "agneya".into(),
+            mine: false,
             initials: "AG".into(),
             author_hue: 3,
                 time: "9:44 pm".into(),
@@ -4752,6 +4755,7 @@ pub fn mock_snapshot() -> Snapshot {
             reaction_ids: Vec::new(),
             id: "m4".into(),
             author: "aarav".into(),
+            mine: true,
             initials: "AA".into(),
             author_hue: 5,
                 time: "9:45 pm".into(),
@@ -4790,6 +4794,7 @@ pub fn mock_snapshot() -> Snapshot {
     Snapshot {
         connection: Connection::Ready,
         me: "aarav".into(),
+        me_id: String::new(),
         // a server bigger than the page of people the mock carries, so the list has to
         // say that there are more
         member_count: 24,

@@ -253,11 +253,11 @@ fn main() -> anyhow::Result<()> {
                     .snapshot
                     .members
                     .iter()
-                    .position(|member| member.id == app.snapshot.me)
+                    .position(|member| member.id == app.snapshot.me_id)
                     .unwrap_or(0);
                 // and that member is the account, so the card offers what it offers you
                 if let Some(member) = app.snapshot.members.get(app.member_index) {
-                    app.snapshot.me = member.id.clone();
+                    app.snapshot.me_id = member.id.clone();
                 }
                 app.open_overlay(janem_tui::OverlayKind::Profile);
             } else if kind == "thread-rename" {

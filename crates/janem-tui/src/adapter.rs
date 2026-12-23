@@ -182,6 +182,9 @@ pub fn snapshot(
                 .map(|message| {
                     let mut row = message_row(message, me);
                     name_places(cache, guild, &mut row);
+                    if let Some(guild) = guild {
+                        name_people(cache, guild, message, &mut row);
+                    }
                     row
                 })
                 .collect(),
@@ -206,6 +209,8 @@ pub fn snapshot(
                         let mut has: Vec<_> =
                             member.roles.iter().filter_map(|id| roles.get(id).copied()).collect();
                         has.sort_by_key(|role| std::cmp::Reverse(role.position));
+                        // the highest one that has a colour gives it, which is not always the highest
+                        let role_color = has.iter().find_map(|role| role.rgb());
                         MemberRow {
                             id: user_id.to_string(),
                             role_position: has.first().map_or(0, |role| role.position),
@@ -220,11 +225,7 @@ pub fn snapshot(
                                 .or_else(|| member.user.as_ref().map(|u| u.display_name().to_owned()))
                                 .unwrap_or_else(|| "someone".to_owned()),
                             status: cache.presence(guild_id, user_id).to_owned(),
-                            role_color: member
-                                .roles
-                                .first()
-                                .and_then(|role| roles.get(role))
-                                .and_then(|role| role.rgb()),
+                            role_color,
                             bot: member.user.as_ref().and_then(|u| u.bot).unwrap_or(false),
                         }
                     })
@@ -275,6 +276,7 @@ pub fn snapshot(
         Snapshot {
             connection: connection_of(connection),
             me: cache.me().map(|u| u.display_name().to_owned()).unwrap_or_default(),
+            me_id: me.map(|id| id.to_string()).unwrap_or_default(),
             guilds,
             channels,
             messages,
@@ -376,6 +378,28 @@ fn channel_row(cache: &janem_discord::Cache, channel: &Channel) -> ChannelRow {
     }
 }
 
+/// what people are called in the server a message is in, which is what the list beside it says
+fn name_people(cache: &janem_discord::Cache, guild: GuildId, message: &Message, row: &mut MessageRow) {
+    if let Some(name) = cache.member_name(guild, message.author.id) {
+        row.author = name;
+    }
+    if let (Some(to), Some(answered)) = (&mut row.reply_to, &message.referenced_message)
+        && let Some(name) = cache.member_name(guild, answered.author.id)
+    {
+        to.1 = name;
+    }
+    for user in &message.mentions {
+        if let Some(name) = cache.member_name(guild, user.id) {
+            let codes = [format!("<@{}>", user.id), format!("<@!{}>", user.id)];
+            for (_, said) in row.names.iter_mut().filter(|(code, _)| codes.contains(code)) {
+                *said = format!("@{name}");
+            }
+        }
+    }
+    // everybody and a role this account has are ways of being named as well
+    row.mentions_me |= cache.calls_me(message);
+}
+
 /// the channels and the roles a message names, by the names they have here
 fn name_places(cache: &janem_discord::Cache, guild: Option<GuildId>, row: &mut MessageRow) {
     let mut found = Vec::new();
@@ -420,6 +444,7 @@ fn message_row(message: &Message, me: Option<UserId>) -> MessageRow {
         author: message.author.display_name().to_owned(),
         initials: message.author.initials(),
         author_hue: hue,
+        mine: me == Some(message.author.id),
         time: clock(&message.timestamp),
         at: message.at(),
         // the reply target travels with the message, so the list can say who it answers

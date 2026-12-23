@@ -691,6 +691,11 @@ pub enum Action {
         /// the whole list, in the order the rail draws it
         folders: Vec<crate::app::FolderRow>,
     },
+    /// change the name discord shows for this account
+    EditDisplayName {
+        /// the name to carry from now on
+        name: String,
+    },
     /// rename a thread, or archive it so it leaves the active list
     EditThread {
         /// which thread
@@ -2528,6 +2533,15 @@ fn pick_prompt(app: &mut App, text: &str) -> Action {
         }
         return Action::SetFolders { folders: app.folders.clone() };
     }
+    // a prompt opened to change your own name answers that, and nothing else
+    if std::mem::take(&mut app.renaming_self) {
+        let name = text.trim();
+        if name.is_empty() {
+            app.notice = Some("a name cannot be empty".to_owned());
+            return Action::None;
+        }
+        return Action::EditDisplayName { name: name.chars().take(32).collect() };
+    }
     // a prompt opened to rename a thread answers that, not the custom status
     if let Some(thread) = app.renaming_thread.take() {
         let name = text.trim();
@@ -3742,6 +3756,19 @@ fn pick_profile(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
             Some(member) => Action::OpenDirectMessage { user: member.id.clone() },
             None => Action::None,
         };
+    }
+    if item.label == "change your name" {
+        // the card is about one member, and the name it offers to change is the one on
+        // the account, so the current name comes from the same row the card drew
+        let current = app
+            .snapshot
+            .members
+            .get(app.member_index)
+            .map(|member| member.name.clone())
+            .unwrap_or_default();
+        app.close_overlay();
+        app.rename_self_prompt(&current);
+        return Action::None;
     }
     if item.label == "start a group dm" {
         app.group_picks.clear();
@@ -6260,6 +6287,40 @@ mod tests {
             }
             other => panic!("a move saves the list, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn your_own_card_can_change_the_name_discord_shows() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me = me;
+        app.member_index = 0;
+        app.open_overlay(OverlayKind::Profile);
+        let labels: Vec<String> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|item| item.label.clone()).collect())
+            .unwrap_or_default();
+        assert!(labels.contains(&"change your name".to_owned()), "{labels:?}");
+        let at = labels.iter().position(|label| label == "change your name").unwrap_or(0);
+        if let Some(overlay) = app.overlay.as_mut() {
+            overlay.selected = at;
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.renaming_self, "the prompt is open for your own name");
+        for ch in "Aarav".chars() {
+            let _ = handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::EditDisplayName { name: "Aarav".to_owned() }
+        );
+        assert!(!app.renaming_self);
     }
 
     #[test]

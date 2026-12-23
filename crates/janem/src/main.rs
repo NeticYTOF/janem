@@ -229,6 +229,19 @@ fn main() -> anyhow::Result<()> {
                     janem_tui::app::VoiceRow::new("8".into(), "orry".into(), true, false),
                 ];
                 app.open_overlay(janem_tui::OverlayKind::CallAudio);
+            } else if kind == "profile-you" {
+                // your own card, which is the only one that offers to change your name
+                app.member_index = app
+                    .snapshot
+                    .members
+                    .iter()
+                    .position(|member| member.id == app.snapshot.me)
+                    .unwrap_or(0);
+                // and that member is the account, so the card offers what it offers you
+                if let Some(member) = app.snapshot.members.get(app.member_index) {
+                    app.snapshot.me = member.id.clone();
+                }
+                app.open_overlay(janem_tui::OverlayKind::Profile);
             } else if kind == "thread-rename" {
                 // the prompt a rename puts on screen, so the frame shows that box and not
                 // only the menu that opens it
@@ -1202,6 +1215,17 @@ fn run_tui(
                 match runtime_handle.block_on(sender.send(command)) {
                     Ok(()) => None,
                     Err(err) => Some(format!("could not save the folders: {}", err.message())),
+                }
+            }
+            Action::EditDisplayName { name } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                let command = Command::EditDisplayName { nonce: nonce(), name: name.clone() };
+                match runtime_handle.block_on(sender.send(command)) {
+                    Ok(()) => Some(format!("asked discord to call you {name}")),
+                    Err(err) => Some(format!("could not change your name: {}", err.message())),
                 }
             }
             Action::EditThread { channel, name, archived } => {

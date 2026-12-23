@@ -127,6 +127,13 @@ pub enum Command {
         /// the whole list, because discord replaces it rather than patching one folder
         folders: Vec<crate::model::GuildFolder>,
     },
+    /// change the name discord shows for this account
+    EditDisplayName {
+        /// correlation id
+        nonce: String,
+        /// the name to carry from now on
+        name: String,
+    },
     /// rename a thread, or archive it so it leaves the active list
     EditThread {
         /// correlation id
@@ -1556,6 +1563,16 @@ async fn handle_command(
         Command::SetGuildFolders { nonce, folders } => {
             match rest.update_guild_folders(&folders).await {
                 Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::EditDisplayName { nonce, name } => {
+            match rest.edit_display_name(&name).await {
+                Ok(_) => {
+                    // the gateway sends the change back as well, so nothing is patched
+                    // into the cache here: one answer, from one place
                     let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
                 }
                 Err(error) => fail(nonce, error).await,

@@ -575,6 +575,13 @@ impl Rest {
             .await
     }
 
+    /// change the name discord shows for this account
+    pub async fn edit_display_name(&self, name: &str) -> Result<crate::model::User, Error> {
+        let body = serde_json::json!({ "global_name": name });
+        self.request(Method::Patch, Route::CurrentUser, "/users/@me", None, Some(body), None)
+            .await
+    }
+
     /// the guilds this account is in
     pub async fn current_user_guilds(&self) -> Result<Vec<Value>, Error> {
         self.request(Method::Get, Route::CurrentUserGuilds, "/users/@me/guilds", None, None, None)

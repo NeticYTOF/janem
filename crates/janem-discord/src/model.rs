@@ -159,7 +159,12 @@ pub struct Relationship {
     pub id: UserId,
     #[serde(rename = "type")]
     pub kind: i64,
-    pub user: User,
+    /// who it is. an update names them by id alone
+    #[serde(default)]
+    pub user: Option<User>,
+    /// what they say is folded away and tells nobody, and they are not told
+    #[serde(default)]
+    pub user_ignored: bool,
 }
 
 impl Relationship {
@@ -182,6 +187,11 @@ impl Relationship {
     /// blocked, so their messages can be left out rather than shown and then hidden
     pub fn is_blocked(&self) -> bool {
         self.kind == Self::BLOCKED
+    }
+
+    /// somebody whose words are not wanted, whichever of the two ways that was said
+    pub fn is_unheard(&self) -> bool {
+        self.is_blocked() || self.user_ignored
     }
 }
 

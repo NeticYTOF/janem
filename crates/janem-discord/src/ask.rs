@@ -16,6 +16,8 @@ pub enum Ask {
     Person(UserId, Option<GuildId>),
     /// the messages that mentioned you lately
     Mentions,
+    /// everybody you are friends with, have blocked, or have a request open with
+    Friends,
     /// the closed threads of a channel
     Archived(ChannelId),
     /// discord's own search of a server, or of one dm
@@ -31,6 +33,8 @@ pub struct Row {
     pub message: Option<MessageId>,
     /// the channel is a thread, which is opened rather than looked up in the list
     pub thread: bool,
+    /// who the line is about, for what can be done about them
+    pub person: Option<(UserId, String)>,
     /// enter asks this instead of going anywhere, for the rest of a long answer
     pub more: Option<Ask>,
 }
@@ -53,6 +57,30 @@ fn name(user: &Value) -> &str {
     words(user, "/global_name").or_else(|| words(user, "/username")).unwrap_or("someone")
 }
 
+/// the people an account has something with: whoever is waiting for an answer first, then
+/// friends by name, then those it is waiting for, then those not listened to
+pub(crate) fn friend_rows(known: &[crate::model::Relationship]) -> Vec<Row> {
+    use crate::model::Relationship as Kind;
+    let mut rows: Vec<(u8, String, UserId, &str)> = known
+        .iter()
+        .filter_map(|row| {
+            let (place, what) = match row.kind {
+                Kind::INCOMING => (0, "wants to be friends"),
+                Kind::BLOCKED => (3, "blocked"),
+                Kind::OUTGOING => (2, "has not answered yet"),
+                _ if row.user_ignored => (3, "ignored"),
+                Kind::FRIEND => (1, ""),
+                _ => return None,
+            };
+            let name = row.user.as_ref().map_or("someone", |user| user.display_name());
+            Some((place, name.to_owned(), row.id, what))
+        })
+        .collect();
+    rows.sort_by_key(|(place, name, ..)| (*place, name.to_lowercase()));
+    let line = |name: &str, what: &str| if what.is_empty() { name.to_owned() } else { format!("{name}, {what}") };
+    rows.into_iter().map(|(_, name, id, what)| Row { person: Some((id, name.clone())), ..Row::said(line(&name, what)) }).collect()
+}
+
 /// a message as one line that goes to it
 pub(crate) fn message_row(message: &Value) -> Row {
     let said: String = words(message, "/content")
@@ -67,6 +95,7 @@ pub(crate) fn message_row(message: &Value) -> Row {
         channel: number(message, "channel_id").map(ChannelId),
         message: number(message, "id").map(MessageId),
         thread: false,
+        person: None,
         more: None,
     }
 }
@@ -115,6 +144,7 @@ pub(crate) fn thread_rows(body: &Value) -> Vec<Row> {
             channel: number(thread, "id").map(ChannelId),
             message: None,
             thread: true,
+            person: None,
             more: None,
         })
         .collect()
@@ -187,6 +217,23 @@ pub(crate) fn search_query(typed: &str, person: impl Fn(&str) -> Option<UserId>)
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn whoever_waits_for_an_answer_is_first_among_the_friends() {
+        let known: Vec<crate::model::Relationship> = serde_json::from_value(json!([
+            { "id": "1", "type": 1, "user": { "id": "1", "username": "zora" } },
+            { "id": "2", "type": 2, "user": { "id": "2", "username": "rude" } },
+            { "id": "3", "type": 1, "user": { "id": "3", "username": "Abe" } },
+            { "id": "4", "type": 3, "user": { "id": "4", "username": "wren" } },
+            { "id": "5", "type": 0, "user_ignored": true, "user": { "id": "5", "username": "loud" } },
+            { "id": "6", "type": 5, "user": { "id": "6", "username": "played with once" } },
+        ]))
+        .expect("relationships");
+        let rows = friend_rows(&known);
+        let said: Vec<&str> = rows.iter().map(|row| row.text.as_str()).collect();
+        assert_eq!(said, ["wren, wants to be friends", "Abe", "zora", "loud, ignored", "rude, blocked"]);
+        assert_eq!(rows[0].person, Some((UserId(4), "wren".to_owned())));
+    }
 
     #[test]
     fn a_search_narrows_by_who_and_what_and_looks_for_the_rest() {

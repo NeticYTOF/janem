@@ -590,7 +590,7 @@ impl Cache {
     pub fn tells(&self, message: &Message) -> bool {
         const SILENT: u64 = 1 << 12;
         let Some(row) = self.channels.get(&message.channel_id) else { return false };
-        let theirs = !self.is_me(Some(message.author.id.0)) && !self.is_blocked(message.author.id);
+        let theirs = !self.is_me(Some(message.author.id.0)) && !self.is_unheard(message.author.id);
         if !theirs || message.flags & SILENT != 0 || self.hidden.contains(&row.id) || !self.is_unread(row.id) {
             return false;
         }
@@ -709,6 +709,11 @@ impl Cache {
     /// whether you have blocked someone
     pub fn is_blocked(&self, id: UserId) -> bool {
         self.relationships.iter().any(|row| row.id == id && row.is_blocked())
+    }
+
+    /// whether what somebody says is folded away: they are blocked, or ignored
+    pub fn is_unheard(&self, id: UserId) -> bool {
+        self.relationships.iter().any(|row| row.id == id && row.is_unheard())
     }
 
     /// everyone on the friends list, blocked or waiting on a request
@@ -1450,7 +1455,7 @@ impl Cache {
     /// of everyone or of a role it has. its own words and a blocked person's never are
     pub fn calls_me(&self, message: &Message) -> bool {
         let Some(me) = self.me.as_ref().map(|me| me.id) else { return false };
-        if message.author.id == me || self.is_blocked(message.author.id) {
+        if message.author.id == me || self.is_unheard(message.author.id) {
             return false;
         }
         if message.mentions_user(me) {
@@ -1758,9 +1763,12 @@ impl Cache {
         let relationship = Relationship::deserialize(body).map_err(|err| {
             Error::Protocol(format!("a relationship that could not be read: {err}"))
         })?;
-        self.users.insert(relationship.user.id, relationship.user.clone());
+        if let Some(user) = &relationship.user {
+            self.users.insert(user.id, user.clone());
+        }
         match self.relationships.iter_mut().find(|row| row.id == relationship.id) {
-            Some(slot) => *slot = relationship,
+            // an update says who only by id, and they are who they were
+            Some(slot) => *slot = Relationship { user: relationship.user.or(slot.user.take()), ..relationship },
             None => self.relationships.push(relationship),
         }
         Ok(())
@@ -2324,12 +2332,17 @@ mod tests {
         cache
             .apply(
                 "RELATIONSHIP_UPDATE",
-                &json!({ "id": "9", "type": 1, "user": { "id": "9", "username": "agneya" } }),
+                &json!({ "id": "9", "type": 1, "nickname": null, "user_ignored": false }),
             )
             .expect("an accept");
         let rows = cache.relationships();
         assert_eq!(rows.len(), 1, "the update replaces the request");
         assert!(rows[0].is_friend());
+        assert_eq!(rows[0].user.as_ref().map(|user| user.username.as_str()), Some("agneya"), "an update has no name in it");
+
+        // ignored is still a friend, and is not heard
+        cache.apply("RELATIONSHIP_UPDATE", &json!({ "id": "9", "type": 1, "user_ignored": true })).expect("ignored");
+        assert!(cache.is_unheard(UserId(9)) && !cache.is_blocked(UserId(9)));
 
         // removing it takes the row away
         cache

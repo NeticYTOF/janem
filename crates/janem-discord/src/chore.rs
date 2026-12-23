@@ -40,6 +40,14 @@ pub enum Chore {
     Ring(ChannelId),
     /// stop a call ringing here, and leave it to whoever is in it
     Decline(ChannelId),
+    /// say yes to somebody who asked to be friends
+    Accept(UserId),
+    /// a friend, a request or a block, gone: discord has one call for all three
+    Unrelate(UserId),
+    /// block somebody, which also ends being friends
+    Block(UserId),
+    /// fold away what somebody says without telling them, or hear them again
+    Ignore(UserId, bool),
 }
 
 /// the request for a chore: the method, the path and what goes with it. `until` is when a
@@ -79,6 +87,12 @@ pub(crate) fn request(chore: Chore, until: Option<String>) -> Option<(&'static s
         Chore::Ring(channel) => ("POST", format!("/channels/{channel}/call/ring"), Some(json!({ "recipients": null }))),
         // nobody named is this account
         Chore::Decline(channel) => ("POST", format!("/channels/{channel}/call/stop-ringing"), Some(json!({}))),
+        Chore::Accept(user) => ("PUT", format!("/users/@me/relationships/{user}"), Some(json!({}))),
+        Chore::Unrelate(user) => ("DELETE", format!("/users/@me/relationships/{user}"), None),
+        Chore::Block(user) => ("PUT", format!("/users/@me/relationships/{user}"), Some(json!({ "type": 2 }))),
+        Chore::Ignore(user, on) => {
+            (if on { "PUT" } else { "DELETE" }, format!("/users/@me/relationships/{user}/ignore"), None)
+        }
         Chore::PinPost(channel, on) => {
             ("PATCH", format!("/channels/{channel}"), Some(json!({ "flags": if on { 2 } else { 0 } })))
         }
@@ -92,6 +106,17 @@ fn member(guild: GuildId, user: UserId, body: Value) -> (&'static str, String, O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_block_is_a_relationship_of_its_own_kind() {
+        let call = |chore| request(chore, None).expect("a call");
+        let path = "/users/@me/relationships/9".to_owned();
+        assert_eq!(call(Chore::Block(UserId(9))), ("PUT", path.clone(), Some(json!({ "type": 2 }))));
+        // with no kind it is a friend, asked for or accepted
+        assert_eq!(call(Chore::Accept(UserId(9))), ("PUT", path.clone(), Some(json!({}))));
+        assert_eq!(call(Chore::Unrelate(UserId(9))), ("DELETE", path.clone(), None));
+        assert_eq!(call(Chore::Ignore(UserId(9), false)), ("DELETE", format!("{path}/ignore"), None));
+    }
 
     #[test]
     fn a_mute_says_how_long_and_an_unmute_says_only_that() {

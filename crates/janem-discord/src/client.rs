@@ -1930,6 +1930,7 @@ async fn answer(rest: &Rest, cache: &CacheView, ask: crate::Ask) -> Result<Vec<c
             });
             rows
         }
+        Ask::Friends => cache.read(|cache| crate::ask::friend_rows(&cache.relationships())),
         Ask::Archived(channel) => {
             thread_rows(&rest.read(&format!("/channels/{channel}/threads/archived/public?limit=50")).await?)
         }

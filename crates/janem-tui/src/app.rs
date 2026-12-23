@@ -241,6 +241,8 @@ pub struct MessageRow {
     pub id: String,
     /// who wrote it
     pub author: String,
+    /// and which account that is, or nothing for what no account wrote
+    pub author_id: String,
     /// was that the signed-in account
     pub mine: bool,
     /// the two characters drawn in the avatar block
@@ -483,6 +485,8 @@ pub struct Snapshot {
     pub voice_rooms: Vec<(String, Vec<VoiceElsewhere>)>,
     /// the conversations with a call going on in them, by id
     pub calls: Vec<String>,
+    /// what this account has with somebody, as discord numbers it, and whether it ignores them
+    pub relations: std::collections::BTreeMap<u64, (i64, bool)>,
     /// the channel's pins, as (message id, one line about it)
     pub pins: Vec<(String, String)>,
     /// gifs for the picker, as (title, the url to send, how big it is)
@@ -985,6 +989,13 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
         },
     ];
 
+    if member.id != app.snapshot.me_id {
+        items.push(OverlayItem {
+            label: "friend, ignore or block".to_owned(),
+            key: Some("enter".to_owned()),
+            description: None,
+        });
+    }
     if let Some(joined) = &member.joined {
         items.push(OverlayItem {
             label: format!("joined {joined}"),
@@ -1759,6 +1770,9 @@ fn action_items(app: &App) -> Vec<OverlayItem> {
         .is_some_and(|row| !row.attachment_urls.is_empty())
     {
         items.push(item("save the file".to_owned(), None, Some("to your downloads")));
+    }
+    if let Some(row) = app.selected_message().filter(|row| !row.mine && !row.author_id.is_empty()) {
+        items.push(item(format!("about {}", row.author), None, Some("message, ignore or block")));
     }
     if let Some((_, author)) = app.selected_message().and_then(|row| row.reply_to.clone()) {
         items.insert(0, item(format!("go to {author}'s message"), Some("enter"), Some("message")));
@@ -4999,6 +5013,7 @@ pub fn mock_snapshot() -> Snapshot {
 
     let messages = vec![
         MessageRow {
+            author_id: String::new(),
             face: None,
             names: Vec::new(),
             reaction_ids: Vec::new(),
@@ -5028,6 +5043,7 @@ pub fn mock_snapshot() -> Snapshot {
             poll_answers: Vec::new(),
         },
         MessageRow {
+            author_id: String::new(),
             face: None,
             names: Vec::new(),
             reaction_ids: Vec::new(),
@@ -5057,6 +5073,7 @@ pub fn mock_snapshot() -> Snapshot {
             poll_answers: Vec::new(),
         },
         MessageRow {
+            author_id: String::new(),
             face: None,
             names: Vec::new(),
             reaction_ids: Vec::new(),
@@ -5093,6 +5110,7 @@ pub fn mock_snapshot() -> Snapshot {
             poll_answers: Vec::new(),
         },
         MessageRow {
+            author_id: String::new(),
             face: None,
             names: Vec::new(),
             reaction_ids: Vec::new(),
@@ -5136,6 +5154,7 @@ pub fn mock_snapshot() -> Snapshot {
     group_members(&mut members);
 
     Snapshot {
+        relations: Default::default(),
         connection: Connection::Ready,
         me: "aarav".into(),
         me_id: String::new(),

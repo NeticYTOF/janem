@@ -188,11 +188,22 @@ pub fn snapshot(
 
         let inbox = inbox(cache, dms, 40);
 
+        // looked up once, because it is asked of every message
+        let unheard: std::collections::HashMap<UserId, &str> = cache
+            .relationships()
+            .iter()
+            .filter(|row| row.is_unheard())
+            .map(|row| (row.id, if row.is_blocked() { "blocked" } else { "ignored" }))
+            .collect();
         let messages = match channel {
             Some(channel_id) => cache
                 .conversation(channel_id)
                 .map(|message| {
                     let mut row = message_row(message, me);
+                    if let Some(why) = unheard.get(&message.author.id) {
+                        fold_away(&mut row, why);
+                        return row;
+                    }
                     name_places(cache, guild, &mut row);
                     if let Some(guild) = guild {
                         name_people(cache, guild, message, &mut row);
@@ -366,6 +377,7 @@ pub fn snapshot(
                 .and_then(|guild| guild.member_count)
                 .unwrap_or(0),
             voice_rooms,
+            relations: cache.relationships().iter().map(|row| (row.id.0, (row.kind, row.user_ignored))).collect(),
             calls: cache.calls().map(|channel| channel.to_string()).collect(),
             typing,
             channel_name,
@@ -469,6 +481,21 @@ fn name_places(cache: &janem_discord::Cache, guild: Option<GuildId>, row: &mut M
     row.names.extend(found);
 }
 
+/// leave of a message only that it was said, by somebody whose words are not wanted
+fn fold_away(row: &mut MessageRow, why: &str) {
+    row.body = format!("*said by somebody you {why}*");
+    (row.written, row.thread_id) = (None, None);
+    (row.edited, row.mentions_me, row.attachment_is_image) = (false, false, false);
+    row.names.clear();
+    row.reactions.clear();
+    row.reacted.clear();
+    row.reaction_ids.clear();
+    row.attachments.clear();
+    row.attachment_urls.clear();
+    row.poll_answers.clear();
+    row.extras.clear();
+}
+
 fn message_row(message: &Message, me: Option<UserId>) -> MessageRow {
     let hue = (message.author.id.0 % 8) as u8;
     MessageRow {
@@ -489,6 +516,8 @@ fn message_row(message: &Message, me: Option<UserId>) -> MessageRow {
             .collect(),
         id: message.id.to_string(),
         author: message.author.display_name().to_owned(),
+        // what a webhook sends has an id that is nobody's
+        author_id: message.raw.as_ref().is_none_or(|raw| raw.get("webhook_id").is_none_or(|id| id.is_null())).then(|| message.author.id.to_string()).unwrap_or_default(),
         initials: message.author.initials(),
         author_hue: hue,
         mine: me == Some(message.author.id),

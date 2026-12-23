@@ -5176,6 +5176,11 @@ fn pick_profile(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
             Action::Ask(janem_discord::Ask::Person(janem_discord::UserId(user), guild))
         });
     }
+    if item.label == "friend, ignore or block" {
+        let who = app.snapshot.members.get(app.member_index);
+        let who = who.and_then(|member| Some((janem_discord::UserId(member.id.parse().ok()?), member.name.clone())));
+        return who.map_or(Action::None, |(id, name)| open_person(app, id, &name));
+    }
     if item.label == "change your bio" {
         app.close_overlay();
         app.bio_prompt();
@@ -5445,6 +5450,10 @@ fn pick_message_action(app: &mut App, picked: Option<&crate::app::OverlayItem>) 
             app.notice = app.jump_to_reply();
             return Action::None;
         }
+    }
+    if item.label.starts_with("about ") {
+        let who = app.selected_message().and_then(|row| Some((row.author_id.parse().ok()?, row.author.clone())));
+        return who.map_or(Action::None, |(id, name)| open_person(app, janem_discord::UserId(id), &name));
     }
     match item.label.as_str() {
         "reply" => {
@@ -5902,6 +5911,9 @@ fn chores(app: &App) -> Vec<(String, Action)> {
         return out;
     }
     if app.focus == Pane::Guilds {
+        if server.is_none() {
+            out.push(("friends and requests".to_owned(), Action::Ask(janem_discord::Ask::Friends)));
+        }
         out.push(("recent mentions".to_owned(), Action::Ask(janem_discord::Ask::Mentions)));
         let Some(guild) = server else { return out };
         out.push(("mark the server read".to_owned(), Action::AckGuild { guild: guild.0.to_string() }));
@@ -5967,6 +5979,42 @@ fn ask_first(app: &mut App, what: &str, action: Action) {
     app.chore_asked = Some(action);
 }
 
+/// what can be done about somebody, whichever list or message they were found in
+fn open_person(app: &mut App, id: janem_discord::UserId, name: &str) -> Action {
+    use janem_discord::{Ask, Chore, model::Relationship};
+    let (kind, ignored) = app.snapshot.relations.get(&id.0).copied().unwrap_or_default();
+    let guild = app.selected_guild().and_then(|row| row.id.parse().ok()).map(janem_discord::GuildId);
+    let mut out = Vec::new();
+    let mut row = |words: String, action| out.push((words, action));
+    if kind == Relationship::INCOMING {
+        row(format!("be friends with {name}"), Action::Chore(Chore::Accept(id)));
+        row("turn the request down".to_owned(), Action::Chore(Chore::Unrelate(id)));
+    }
+    if kind != Relationship::BLOCKED {
+        row(format!("message {name}"), Action::OpenDirectMessage { user: id.to_string() });
+    }
+    row("full profile".to_owned(), Action::Ask(Ask::Person(id, guild)));
+    match kind {
+        Relationship::OUTGOING => row("take the request back".to_owned(), Action::Chore(Chore::Unrelate(id))),
+        Relationship::FRIEND => row(format!("remove {name} as a friend"), Action::Chore(Chore::Unrelate(id))),
+        _ => {}
+    }
+    if ignored {
+        row(format!("stop ignoring {name}"), Action::Chore(Chore::Ignore(id, false)));
+    } else if kind != Relationship::BLOCKED {
+        row(format!("ignore {name}"), Action::Chore(Chore::Ignore(id, true)));
+    }
+    if kind == Relationship::BLOCKED {
+        row(format!("unblock {name}"), Action::Chore(Chore::Unrelate(id)));
+    } else {
+        row(format!("block {name}"), Action::Chore(Chore::Block(id)));
+    }
+    app.chore_asked = None;
+    app.chores = out;
+    app.open_overlay(OverlayKind::RowActions);
+    Action::None
+}
+
 /// the slash words that are janem's own, and do something rather than say something
 fn own_command(app: &mut App, text: &str) -> Option<Action> {
     let (name, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
@@ -6012,6 +6060,9 @@ fn pick_answer(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Actio
         app.notice = Some("looking further back".to_owned());
         app.close_overlay();
         return Action::Ask(more);
+    }
+    if let Some((id, name)) = row.person {
+        return open_person(app, id, &name);
     }
     let Some(channel) = row.channel.map(|id| id.to_string()) else { return Action::None };
     app.close_overlay();
@@ -6066,7 +6117,8 @@ fn pick_chore(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
     let Some(action) = app.chores.iter().find(|(words, _)| *words == label).map(|(_, action)| action.clone()) else {
         return Action::None;
     };
-    if matches!(action, Action::Chore(Chore::LeaveGuild(_) | Chore::Close(_) | Chore::DeleteThread(_))) {
+    let parting = matches!(action, Action::Chore(Chore::Unrelate(_))) && label.starts_with("remove ");
+    if parting || matches!(action, Action::Chore(Chore::LeaveGuild(_) | Chore::Close(_) | Chore::DeleteThread(_) | Chore::Block(_))) {
         ask_first(app, &label, action);
         return Action::None;
     }
@@ -13599,6 +13651,57 @@ mod tests {
         handle_key(&mut app, key(KeyCode::Tab));
         assert_eq!(app.composer, "@wren ");
         assert_eq!(app.as_sent("@wren and @sam"), "<@8> and <@9>");
+    }
+
+    #[test]
+    fn somebody_can_be_blocked_from_what_they_said_and_is_not_read_after() {
+        use serde_json::json;
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (sender, events) = tokio::sync::mpsc::channel(8);
+        let mut live = Live::new(cache.clone(), events);
+        let mut app = main_app();
+        let tell = |name: &str, body: serde_json::Value| {
+            cache.writer().write().unwrap().apply(name, &body).expect(name);
+        };
+        let wren = json!({ "id": "8", "username": "wren" });
+        tell("READY", json!({ "user": { "id": "1", "username": "me" }, "guilds": [] }));
+        tell("CHANNEL_CREATE", json!({ "id": "70", "type": 1, "recipients": [wren] }));
+        tell("MESSAGE_CREATE", json!({ "id": "500", "channel_id": "70", "author": wren, "content": "a rude word",
+            "timestamp": "2026-01-01T00:00:00Z" }));
+        (app.guild_index, app.channel_index) = (0, 0);
+        for _ in 0..3 {
+            live.pump(&mut app);
+        }
+        app.focus = Pane::Messages;
+        assert_eq!(app.snapshot.messages[0].body, "a rude word");
+
+        // the row is found in the list the way a person finds it
+        fn pick(app: &mut App, words: &str) -> Action {
+            let overlay = app.overlay.as_mut().expect("a list");
+            overlay.selected = overlay.filtered().iter().position(|item| item.label == words).expect(words);
+            handle_key(app, key(KeyCode::Enter))
+        }
+        app.open_overlay(OverlayKind::Actions);
+        assert_eq!(pick(&mut app, "about wren"), Action::None);
+        assert_eq!(pick(&mut app, "block wren"), Action::None, "it asks first");
+        let block = Action::Chore(janem_discord::Chore::Block(janem_discord::UserId(8)));
+        assert_eq!(pick(&mut app, "yes, block wren"), block);
+
+        tell("RELATIONSHIP_ADD", json!({ "id": "8", "type": 2, "user": wren }));
+        sender.try_send(janem_discord::ClientEvent::Moved).expect("room");
+        for _ in 0..3 {
+            live.refresh(&mut app);
+        }
+        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 40)).unwrap();
+        terminal.draw(|frame| crate::ui::draw(frame, &app)).unwrap();
+        let screen = terminal.backend().to_string();
+        assert!(!screen.contains("a rude word"), "{screen}");
+        assert!(screen.contains("said by somebody you blocked"), "{screen}");
+        // and it can be taken back from the same place
+        app.open_overlay(OverlayKind::Actions);
+        pick(&mut app, "about wren");
+        let undo = Action::Chore(janem_discord::Chore::Unrelate(janem_discord::UserId(8)));
+        assert_eq!(pick(&mut app, "unblock wren"), undo);
     }
 
     #[test]

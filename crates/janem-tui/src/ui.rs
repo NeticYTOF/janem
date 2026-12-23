@@ -1443,8 +1443,10 @@ mod tests {
         let frame = crate::dump_frame(&app, 140, 40);
         let left = app.snapshot.member_count as usize - app.snapshot.members.len();
         assert!(left > 0, "the mock server is bigger than its page of people");
+        // the count comes first and the key follows in brackets: the other way round
+        // read like a typo, which is what the frames showed at 140 columns
         assert!(
-            frame.contains(&format!("n  {left} more")),
+            frame.contains(&format!("{left} more (n)")),
             "the list looks complete when it is not:\n{frame}"
         );
         // and in words once the pane is wide enough for them

@@ -779,7 +779,9 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect, look: Look) {
         let long = format!("{} more, {key} loads them", total - shown);
         // the key is the half that matters, so the words give way before it does
         let said = if long.chars().count() > width + 1 {
-            format!("{key}  {} more", total - shown)
+            // the count first, because that is what the row is for, and the key in
+            // brackets after it, because "n  18 more" reads like a typo
+            format!("{} more ({key})", total - shown)
         } else {
             long
         };

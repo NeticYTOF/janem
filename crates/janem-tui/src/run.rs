@@ -691,6 +691,11 @@ pub enum Action {
         /// the whole list, in the order the rail draws it
         folders: Vec<crate::app::FolderRow>,
     },
+    /// change the bio on this account's profile
+    EditBio {
+        /// what the profile should say, empty to clear it
+        bio: String,
+    },
     /// change the name discord shows for this account
     EditDisplayName {
         /// the name to carry from now on
@@ -2535,6 +2540,10 @@ fn pick_prompt(app: &mut App, text: &str) -> Action {
         }
         return Action::SetFolders { folders: app.folders.clone() };
     }
+    // a prompt opened to change your own bio answers that, and an empty line clears it
+    if std::mem::take(&mut app.editing_bio) {
+        return Action::EditBio { bio: text.trim().chars().take(190).collect() };
+    }
     // a prompt opened to change your own name answers that, and nothing else
     if std::mem::take(&mut app.renaming_self) {
         let name = text.trim();
@@ -3763,6 +3772,11 @@ fn pick_profile(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
             Some(member) => Action::OpenDirectMessage { user: member.id.clone() },
             None => Action::None,
         };
+    }
+    if item.label == "change your bio" {
+        app.close_overlay();
+        app.bio_prompt();
+        return Action::None;
     }
     if item.label == "change your name" {
         // the card is about one member, and the name it offers to change is the one on
@@ -6411,6 +6425,46 @@ mod tests {
         assert!(
             notice.contains("their user id") || notice.contains(&id),
             "the notice names what was copied: {notice}"
+        );
+    }
+
+    #[test]
+    fn your_own_card_can_change_your_bio_and_an_empty_answer_clears_it() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me = me;
+        app.member_index = 0;
+        app.open_overlay(OverlayKind::Profile);
+        let labels: Vec<String> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|item| item.label.clone()).collect())
+            .unwrap_or_default();
+        assert!(labels.contains(&"change your bio".to_owned()), "{labels:?}");
+        let at = labels.iter().position(|label| label == "change your bio").unwrap_or(0);
+        if let Some(overlay) = app.overlay.as_mut() {
+            overlay.selected = at;
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.editing_bio, "the prompt is open for the bio");
+        for ch in "homelab".chars() {
+            let _ = handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::EditBio { bio: "homelab".to_owned() }
+        );
+        assert!(!app.editing_bio);
+        // and an empty line clears it, which is what discord does with a blank bio
+        app.bio_prompt();
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::EditBio { bio: String::new() }
         );
     }
 

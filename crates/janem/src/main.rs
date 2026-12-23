@@ -1217,6 +1217,17 @@ fn run_tui(
                     Err(err) => Some(format!("could not save the folders: {}", err.message())),
                 }
             }
+            Action::EditBio { bio } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                let command = Command::EditBio { nonce: nonce(), bio };
+                match runtime_handle.block_on(sender.send(command)) {
+                    Ok(()) => Some("asked discord to change your bio".to_owned()),
+                    Err(err) => Some(format!("could not change your bio: {}", err.message())),
+                }
+            }
             Action::EditDisplayName { name } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {

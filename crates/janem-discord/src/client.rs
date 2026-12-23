@@ -127,6 +127,13 @@ pub enum Command {
         /// the whole list, because discord replaces it rather than patching one folder
         folders: Vec<crate::model::GuildFolder>,
     },
+    /// change the bio on this account's profile
+    EditBio {
+        /// correlation id
+        nonce: String,
+        /// what the profile should say, empty to clear it
+        bio: String,
+    },
     /// change the name discord shows for this account
     EditDisplayName {
         /// correlation id
@@ -1563,6 +1570,14 @@ async fn handle_command(
         Command::SetGuildFolders { nonce, folders } => {
             match rest.update_guild_folders(&folders).await {
                 Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::EditBio { nonce, bio } => {
+            match rest.edit_bio(&bio).await {
+                Ok(_) => {
                     let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
                 }
                 Err(error) => fail(nonce, error).await,

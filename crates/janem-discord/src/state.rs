@@ -155,6 +155,8 @@ pub struct Cache {
     /// the servers where @everyone is asked not to count, and where a role is not
     hushed_everyone: HashSet<GuildId>,
     hushed_roles: HashSet<GuildId>,
+    /// the threads this account is in, which are the only ones that count as unread
+    followed: HashSet<ChannelId>,
     /// what kind of nitro this account has, as discord numbers them
     premium: u64,
     /// how big a file each server takes from anybody
@@ -436,9 +438,28 @@ impl Cache {
 
     /// does this channel have anything newer than its read marker
     pub fn is_unread(&self, channel: ChannelId) -> bool {
+        self.counts(channel) && self.is_behind(channel)
+    }
+
+    /// whether what is said in a channel is this account's business. every thread anybody
+    /// starts is heard of, and only the ones it is in are something it has to read
+    fn counts(&self, channel: ChannelId) -> bool {
+        let thread = self.channels.get(&channel).is_some_and(|row| matches!(row.kind, 10..=12));
+        !thread || self.followed.contains(&channel)
+    }
+
+    /// something newer than the read marker, somewhere that is not muted
+    fn is_behind(&self, channel: ChannelId) -> bool {
         let Some(row) = self.channels.get(&channel) else { return false };
-        let quiet = |id: Option<u64>| id.is_some_and(|id| self.is_muted(id));
-        if quiet(Some(channel.0)) || quiet(row.parent_id.map(|id| id.0)) || quiet(row.guild_id.map(|id| id.0)) {
+        let above = row.parent_id.and_then(|id| self.channels.get(&id));
+        // a thread is in a channel that is in a category, and a mute on any of them covers it
+        let places = [
+            Some(channel.0),
+            row.parent_id.map(|id| id.0),
+            above.and_then(|above| above.parent_id).map(|id| id.0),
+            row.guild_id.map(|id| id.0),
+        ];
+        if places.into_iter().flatten().any(|id| self.is_muted(id)) {
             return false;
         }
         row.last_message_id.is_some_and(|last| last.0 > self.read_to(row))
@@ -455,7 +476,8 @@ impl Cache {
                 let newest = channel.last_message_id?;
                 let named = self.read_state.get(&channel.id).is_some_and(|state| state.mention_count > 0);
                 // a muted one is marked as well: it is behind even if it does not say so
-                (named || newest.0 > self.read_to(channel)).then_some((channel.id, newest))
+                let behind = self.counts(channel.id) && newest.0 > self.read_to(channel);
+                (named || behind).then_some((channel.id, newest))
             })
             .collect();
         out.sort_by_key(|(channel, _)| channel.0);
@@ -473,7 +495,7 @@ impl Cache {
     /// what was said to this account in a channel and has not been read yet, newest first, out
     /// of the messages held
     pub fn waiting_for_me(&self, channel: ChannelId) -> impl Iterator<Item = &Message> {
-        let read = self.channels.get(&channel).filter(|_| self.is_unread(channel)).map(|row| self.read_to(row));
+        let read = self.channels.get(&channel).filter(|_| self.is_behind(channel)).map(|row| self.read_to(row));
         self.newest(channel)
             .take_while(move |message| read.is_some_and(|read| message.id.0 > read))
             .filter(|message| self.calls_me(message))
@@ -556,6 +578,7 @@ impl Cache {
             "READY_SUPPLEMENTAL" => self.apply_supplemental(body)?,
             "GUILD_CREATE" => {
                 self.drop_gone(body);
+                self.take_followed(body);
                 if let Some(id) = id_in(body, "id").map(GuildId) {
                     self.voice.retain(|(guild, _), _| *guild != id);
                 }
@@ -574,8 +597,26 @@ impl Cache {
             }
             // a thread is a channel with a parent, so the same body lands the same way
             "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "THREAD_CREATE" | "THREAD_UPDATE" => {
-                self.apply_channel(body)?
+                self.apply_channel(body)?;
+                let id = id_in(body, "id").map(ChannelId);
+                // it comes with this account's place in it when there is one, and whoever
+                // starts a thread is in it
+                if let (Some(id), Some(member)) = (id, body.get("member").filter(|member| member.is_object())) {
+                    self.follow(id, member);
+                } else if let Some(id) = id
+                    && name == "THREAD_CREATE"
+                    && self.is_me(id_in(body, "owner_id"))
+                {
+                    self.followed.insert(id);
+                }
             }
+            // this account's own place in a thread, which is about nobody else
+            "THREAD_MEMBER_UPDATE" => {
+                if let Some(id) = id_in(body, "id").map(ChannelId) {
+                    self.follow(id, body);
+                }
+            }
+            "THREAD_MEMBERS_UPDATE" => self.apply_thread_members(body),
             "CHANNEL_DELETE" | "THREAD_DELETE" => {
                 if let Some(id) = body.get("id").and_then(|v| v.as_str()) {
                     let id = ChannelId::parse(id)?;
@@ -584,6 +625,7 @@ impl Cache {
                     self.gaps.remove(&id);
                     self.typing.remove(&id);
                     self.read_state.remove(&id);
+                    self.followed.remove(&id);
                 }
             }
             // somebody added to a group dm, or taken out of one. a group is named
@@ -691,6 +733,7 @@ impl Cache {
             self.voice.clear();
             for raw in guilds {
                 self.drop_gone(raw);
+                self.take_followed(raw);
                 // one that is down has only its id, and is sent again when it is back
                 if raw.get("unavailable").and_then(Value::as_bool) == Some(true) {
                     continue;
@@ -846,6 +889,48 @@ impl Cache {
             let of = if matches!(known.kind, 10..=12) { known.parent_id } else { Some(*id) };
             known.guild_id != Some(guild) || of.is_none_or(|id| still.contains(&id.0))
         });
+    }
+
+    /// which threads of a server sent whole this account is in
+    fn take_followed(&mut self, body: &Value) {
+        let Some(guild) = id_in(body, "id").map(GuildId) else { return };
+        let Some(threads) = body.get("threads").and_then(Value::as_array) else { return };
+        let channels = &self.channels;
+        self.followed.retain(|id| channels.get(id).is_some_and(|thread| thread.guild_id != Some(guild)));
+        // the ones it is in are the ones that are sent, unless they say which those are
+        let said = threads.iter().any(|raw| raw.get("member").is_some_and(Value::is_object));
+        for raw in threads {
+            let Some(id) = id_in(raw, "id").map(ChannelId) else { continue };
+            match raw.get("member").filter(|member| member.is_object()) {
+                Some(member) => self.follow(id, member),
+                None if !said => drop(self.followed.insert(id)),
+                None => {}
+            }
+        }
+    }
+
+    /// this account is in a thread, and may have muted it
+    fn follow(&mut self, thread: ChannelId, member: &Value) {
+        self.followed.insert(thread);
+        if member.get("muted").is_some() {
+            self.take_mute(thread.0, member);
+        }
+    }
+
+    /// people went into a thread or out of it, and this account may be one of them
+    fn apply_thread_members(&mut self, body: &Value) {
+        let Some(thread) = id_in(body, "id").map(ChannelId) else { return };
+        let list = |key: &str| body.get(key).and_then(Value::as_array).into_iter().flatten();
+        if let Some(own) = list("added_members").find(|raw| self.is_me(id_in(raw, "user_id"))) {
+            self.follow(thread, own);
+        }
+        if list("removed_member_ids").any(|id| self.is_me(id.as_str().and_then(|id| id.parse().ok()))) {
+            self.followed.remove(&thread);
+        }
+    }
+
+    pub(crate) fn is_me(&self, id: Option<u64>) -> bool {
+        id.is_some() && self.me.as_ref().map(|me| me.id.0) == id
     }
 
     /// people and whether they are around, listed beside the servers rather than inside them:
@@ -1041,14 +1126,20 @@ impl Cache {
         let one = std::iter::once((id(body, "guild_id"), body));
         let rest = body.get("channel_overrides").and_then(Value::as_array).into_iter().flatten();
         for (id, raw) in one.chain(rest.map(|raw| (id(raw, "channel_id"), raw))) {
-            let Some(id) = id else { continue };
-            if raw.get("muted").and_then(Value::as_bool) == Some(true) {
-                let until = raw.pointer("/mute_config/end_time").and_then(Value::as_str);
-                let until = until.and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok());
-                self.muted.insert(id, until.map(|at| at.to_utc()));
-            } else {
-                self.muted.remove(&id);
+            if let Some(id) = id {
+                self.take_mute(id, raw);
             }
+        }
+    }
+
+    /// whether a place is muted, and until when
+    fn take_mute(&mut self, id: u64, raw: &Value) {
+        if raw.get("muted").and_then(Value::as_bool) == Some(true) {
+            let until = raw.pointer("/mute_config/end_time").and_then(Value::as_str);
+            let until = until.and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok());
+            self.muted.insert(id, until.map(|at| at.to_utc()));
+        } else {
+            self.muted.remove(&id);
         }
     }
 
@@ -1081,6 +1172,12 @@ impl Cache {
                 let id = thread.id;
                 self.channels.insert(id, Channel { guild_id: Some(guild), ..thread });
                 self.look(guild, Some(id));
+            }
+        }
+        // these are this account's own places in them, each under the thread's id
+        for own in body.get("members").and_then(Value::as_array).into_iter().flatten() {
+            if let Some(id) = id_in(own, "id").map(ChannelId) {
+                self.follow(id, own);
             }
         }
         Ok(())
@@ -2339,6 +2436,46 @@ mod tests {
         ]), json!([]))]));
         let ids: Vec<u64> = cache.channels(GuildId(10)).iter().map(|c| c.id.0).collect();
         assert_eq!(ids, [12, 11, 30, 33, 32, 31, 20, 22, 21]);
+    }
+
+    #[test]
+    fn only_a_thread_this_account_is_in_makes_a_server_unread() {
+        let mut home = server("10", json!([
+            { "id": "20", "type": 4 },
+            { "id": "11", "type": 0, "parent_id": "20" },
+        ]), json!([]));
+        let thread = |id: &str| json!({ "id": id, "guild_id": "10", "parent_id": "11", "type": 11,
+            "name": "t", "last_message_id": "500", "owner_id": "9" });
+        home["threads"] = json!([thread("30")]);
+        let mut cache = ready(json!([home]));
+        let unread = |cache: &Cache| [30, 31, 32].map(|id| cache.is_unread(ChannelId(id)));
+        let mut tell = |name: &str, body: Value| {
+            cache.apply(name, &body).unwrap();
+            (unread(&cache), cache.guild_summary(GuildId(10)).unread_channels, cache.to_read(GuildId(10)).len())
+        };
+        // somebody else's thread is heard of and is nothing to read
+        assert_eq!(tell("THREAD_CREATE", thread("31")), ([true, false, false], 1, 1));
+        // its own is
+        let mut own = thread("32");
+        own["owner_id"] = json!("1");
+        assert_eq!(tell("THREAD_CREATE", own), ([true, false, true], 2, 2));
+        // others going in change nothing, and going in does
+        let into = |who: &str| json!({ "id": "31", "guild_id": "10", "added_members": [{ "id": "31", "user_id": who }] });
+        assert_eq!(tell("THREAD_MEMBERS_UPDATE", into("9")).0, [true, false, true]);
+        assert_eq!(tell("THREAD_MEMBERS_UPDATE", into("1")).0, [true, true, true]);
+        // a change to the thread does not say who is in it, and nobody leaves by it
+        assert_eq!(tell("THREAD_UPDATE", thread("31")).0, [true, true, true]);
+        let out = json!({ "id": "30", "guild_id": "10", "removed_member_ids": ["1"] });
+        assert_eq!(tell("THREAD_MEMBERS_UPDATE", out).0, [false, true, true]);
+        // a thread can be muted by itself
+        let hush = json!({ "id": "31", "guild_id": "10", "user_id": "1", "muted": true });
+        assert_eq!(tell("THREAD_MEMBER_UPDATE", hush).0, [false, false, true]);
+        // and the list of a channel's threads says which of them it is in
+        let list = json!({ "guild_id": "10", "threads": [thread("30")], "members": [{ "id": "30", "user_id": "1" }] });
+        assert_eq!(tell("THREAD_LIST_SYNC", list).0, [true, false, true]);
+        // a category that is muted covers the threads of the channels in it
+        let quiet = json!({ "guild_id": "10", "channel_overrides": [{ "channel_id": "20", "muted": true }] });
+        assert_eq!(tell("USER_GUILD_SETTINGS_UPDATE", quiet).0, [false, false, false]);
     }
 
     #[test]

@@ -1666,6 +1666,16 @@ fn apply_dispatch(cache: &CacheView, name: &str, body: &Value) -> Option<ClientE
         "THREAD_LIST_SYNC" => {
             Some(ClientEvent::ThreadsChanged(GuildId::parse(body.get("guild_id")?.as_str()?).ok()?))
         }
+        // people come and go in the threads of a busy server all day, and only this account
+        // doing it changes what there is to read
+        "THREAD_MEMBER_UPDATE" => Some(ClientEvent::Moved),
+        "THREAD_MEMBERS_UPDATE" => {
+            let came = body.get("added_members").and_then(Value::as_array).into_iter().flatten();
+            let went = body.get("removed_member_ids").and_then(Value::as_array).into_iter().flatten();
+            let ids = came.filter_map(|raw| raw.get("user_id")).chain(went);
+            let mut ids = ids.filter_map(|id| id.as_str()?.parse().ok());
+            ids.any(|id| cache.is_me(Some(id))).then_some(ClientEvent::Moved)
+        }
         // a pin or an unpin: it names the channel it happened in, so only the list that
         // could be on screen is asked for again
         "CHANNEL_PINS_UPDATE" => {

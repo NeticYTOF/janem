@@ -26,6 +26,11 @@ fn main() {
         app.snapshot.messages.clear();
         app.snapshot.members.clear();
     }
+    match args.last().map(String::as_str) {
+        Some("busy") => busy(&mut app, false),
+        Some("dms") => busy(&mut app, true),
+        _ => {}
+    }
     match args.get(3).map(String::as_str) {
         Some("talk") => app.focus = Pane::Messages,
         Some("people") => app.focus = Pane::Members,
@@ -45,11 +50,6 @@ fn main() {
             }
         }
         None => {}
-    }
-    match args.last().map(String::as_str) {
-        Some("busy") => busy(&mut app, false),
-        Some("dms") => busy(&mut app, true),
-        _ => {}
     }
     app.scenery = true;
     let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("a test terminal");
@@ -156,4 +156,21 @@ fn busy(app: &mut App, dms: bool) {
     app.snapshot.members = more;
     app.snapshot.members.sort_by_key(|member| (member.status == "offline", -member.role_position));
     app.snapshot.member_count = 4210;
+    let place = |guild: &str, server: &str, name: &str, unread, mentions| janem_tui::app::Place {
+        guild: guild.into(),
+        guild_name: server.into(),
+        channel: format!("{guild}-{name}"),
+        name: name.into(),
+        voice: false,
+        unread,
+        mentions,
+    };
+    app.places = vec![
+        place("dm", "", "wren", true, 1),
+        place("2", "\u{1f33f} Fernhollow", "\u{1f33f}\u{2503}allotment", true, 3),
+        place("7", "Linux Users of Nowhere", "support", true, 118),
+        place("13", "Synth Club", "patches", false, 0),
+        place("25", "Neovim", "plugins", true, 0),
+    ];
+    app.trail = vec![("25".into(), "25-plugins".into()), ("13".into(), "13-patches".into())];
 }

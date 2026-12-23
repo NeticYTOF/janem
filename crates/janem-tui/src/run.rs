@@ -695,11 +695,17 @@ impl Live {
             ) {
                 let kind = overlay.kind;
                 let selected = overlay.selected;
+                let on = overlay.filtered().get(selected).map(|item| (item.label.clone(), item.key.clone()));
                 let query = overlay.query.clone();
                 app.open_overlay(kind);
                 if let Some(overlay) = &mut app.overlay {
-                    overlay.selected = selected.min(overlay.items.len().saturating_sub(1));
                     overlay.query = query;
+                    let rows = overlay.filtered();
+                    let same = |item: &&crate::app::OverlayItem| {
+                        on.as_ref().is_some_and(|(label, key)| *label == item.label && *key == item.key)
+                    };
+                    let at = rows.iter().position(same).unwrap_or(selected).min(rows.len().saturating_sub(1));
+                    overlay.selected = at;
                 }
             }
         }
@@ -835,6 +841,9 @@ pub enum Action {
         /// the whole list, in the order the rail draws it
         folders: Vec<crate::app::FolderRow>,
     },
+    /// go to the next channel anywhere with something new in it, which takes the whole list of
+    /// them to find
+    NextUnread,
     /// a video or a sound, in a player of its own
     Play {
         /// where it is
@@ -1129,9 +1138,46 @@ fn login_event(sign_in: &mut SignIn, event: LoginEvent) -> Action {
 }
 
 pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
+    // letting a key go is not doing something else
+    let key = if repeats(app, &key) { KeyEvent::new(key.code, key.modifiers) } else { key };
+    if key.kind == KeyEventKind::Press {
+        app.stepping = false;
+        if key.code != KeyCode::Enter {
+            app.ringing = None;
+        }
+    }
     let action = key_press(app, key);
+    app.box_follows();
     app.preview_look();
     action
+}
+
+/// whether a key being held down goes on doing what it does. some terminals say a held key is
+/// a repeat rather than another press, and there it is walking and typing that go on, never
+/// something that turns on and off
+fn repeats(app: &App, key: &KeyEvent) -> bool {
+    use crate::keymap::Binding;
+    if key.kind != KeyEventKind::Repeat {
+        return false;
+    }
+    let does = app.keymap.lookup(key);
+    match key.code {
+        _ if does == Some(Binding::PushToTalk) => false,
+        KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right => true,
+        KeyCode::PageUp | KeyCode::PageDown | KeyCode::Backspace | KeyCode::Delete => true,
+        KeyCode::Char(_) if key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => false,
+        KeyCode::Char(_) => app.editing || matches!(does, Some(Binding::MoveDown | Binding::MoveUp)),
+        _ => false,
+    }
+}
+
+/// a post that is half written is sent or let go of before going anywhere else
+fn post_holds(app: &mut App) -> bool {
+    let holds = app.posting.is_some() && !app.composer.trim().is_empty();
+    if holds {
+        app.notice = Some("a post is half written: enter sends it, esc leaves it".to_owned());
+    }
+    holds
 }
 
 fn key_press(app: &mut App, key: KeyEvent) -> Action {
@@ -1356,7 +1402,9 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
             // there whatever the file says: a popup must never trap anybody
             _ if wanted == Some(Binding::Dismiss) || (typing && key.code == KeyCode::Esc) => {
                 app.close_overlay();
-                app.cancel_edit();
+                if !app.editing {
+                    app.cancel_edit();
+                }
                 return Action::None;
             }
             _ if wanted == Some(Binding::PinEmoji) => {
@@ -1413,6 +1461,28 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
         return Action::None;
     }
 
+    // so can everything that goes somewhere, or a conversation would be a place to get stuck in
+    if app.editing
+        && !matches!(key.code, KeyCode::Char(_) if !ctrl && !key.modifiers.contains(KeyModifiers::ALT))
+        && let Some(binding) = app.keymap.lookup(&key)
+        && matches!(
+            binding,
+            Binding::Switcher
+                | Binding::Palette
+                | Binding::Inbox
+                | Binding::Settings
+                | Binding::ChannelPrev
+                | Binding::ChannelNext
+                | Binding::NextUnread
+                | Binding::Back
+                | Binding::PushToTalk
+        )
+        && app.keymap.lookup_in_composer(&key).is_none()
+    {
+        app.autocomplete = None;
+        return dispatch(app, binding);
+    }
+
     if app.editing {
         // the composer's own keys come from the file as well, so sending, making a line
         // and taking a suggestion can be moved like every other key
@@ -1423,8 +1493,15 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 if app.autocomplete.take().is_some() {
                     return Action::None;
                 }
-                // leaving the composer also drops a reply, an edit, a post or a file
-                // it was holding
+                // then whatever the box is holding, a reply or a file, is let go of, and the
+                // words stay. only a box with nothing in hand is left
+                if app.edit_target.is_none() && app.posting.is_none() {
+                    let held = app.reply_to.take().is_some() | !app.pending_files.is_empty();
+                    app.pending_files.clear();
+                    if held {
+                        return Action::None;
+                    }
+                }
                 app.reply_to = None;
                 app.posting = None;
                 app.pending_files.clear();
@@ -1479,6 +1556,13 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 accept_autocomplete(app);
                 Action::None
             }
+            // with nothing to finish, tab goes on to the next pane, and back to the one before
+            _ if wanted == Some(Binding::Complete) || key.code == KeyCode::BackTab => {
+                app.editing = false;
+                app.focus = Pane::Messages;
+                app.focus_next(key.code != KeyCode::BackTab);
+                Action::None
+            }
             _ if wanted == Some(Binding::OpenInEditor) => {
                 app.autocomplete = None;
                 app.editor_wanted = true;
@@ -1495,6 +1579,12 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 Action::None
             }
             _ if wanted == Some(crate::keymap::Binding::Send) => {
+                // the server it is in has not come yet, and until it has there is nowhere to
+                // send this but the place that was left
+                if app.box_for.is_some() && app.box_for == app.pending_channel {
+                    app.notice = Some("that channel is still opening, the words are kept".to_owned());
+                    return Action::None;
+                }
                 let text = app.take_composer();
                 app.autocomplete = None;
                 app.editing = false;
@@ -1502,6 +1592,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 // the file is the message
                 if text.trim().is_empty() && app.pending_files.is_empty() {
                     app.cancel_edit();
+                    app.editing = true;
                     return Action::None;
                 }
                 // a post in a forum is a title and a body, and the title is the
@@ -1638,6 +1729,8 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 // files picked from the list go out with whatever was typed above
                 // them, which is the whole reason they are held rather than sent at
                 // once
+                // whoever said one thing is about to say another, so the box stays open
+                app.editing = true;
                 if !app.pending_files.is_empty() {
                     return Action::SendAttachment {
                         paths: std::mem::take(&mut app.pending_files),
@@ -1736,6 +1829,12 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
         .or_else(|| app.keymap.lookup_in_emoji_picker(&key))
         .or_else(|| app.keymap.lookup_in_viewer(&key))
     {
+        if matches!(key.code, KeyCode::Tab | KeyCode::BackTab)
+            && matches!(binding, Binding::PaneNext | Binding::PanePrev)
+        {
+            app.focus_next(binding == Binding::PaneNext);
+            return Action::None;
+        }
         return dispatch(app, binding);
     }
     Action::None
@@ -2131,6 +2230,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
             Action::None
         }
         Binding::Switcher => {
+            app.places_wanted = true;
             app.open_overlay(OverlayKind::Switcher);
             // the threads are not in the cache: they are asked for when the list opens,
             // so a thread can be listed beside the channel it hangs off. the dm list has
@@ -2204,13 +2304,42 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
                 action => action,
             }
         }
+        // the panes are side by side, so going right from the last one goes nowhere. tab is the
+        // key that goes round, and it is dealt with where the key is known
         Binding::PaneNext => {
-            app.focus_next(true);
+            if app.focus == Pane::Members {
+                app.notice = Some("that is the last pane, tab goes round to the first".to_owned());
+            } else {
+                app.focus_next(true);
+            }
             Action::None
         }
         Binding::PanePrev => {
-            app.focus_next(false);
+            if app.focus == Pane::Guilds {
+                app.notice = Some("that is the first pane, shift+tab goes round to the last".to_owned());
+            } else {
+                app.focus_next(false);
+            }
             Action::None
+        }
+        Binding::ChannelPrev => step_channel(app, -1),
+        Binding::ChannelNext => step_channel(app, 1),
+        Binding::NextUnread => Action::NextUnread,
+        Binding::Back => {
+            let reading = app.reading_channel().unwrap_or_default();
+            // out of a thread or a post the way back is the channel it is in
+            if app.thread_open.is_some() || app.forum.is_some() {
+                let action = dispatch(app, Binding::Dismiss);
+                app.notice = Some("back to the channel".to_owned());
+                return action;
+            }
+            match app.trail.iter().rev().find(|(_, channel)| *channel != reading).cloned() {
+                Some((guild, channel)) => go_to(app, &guild, &channel),
+                None => {
+                    app.notice = Some("you have not been anywhere else yet".to_owned());
+                    Action::None
+                }
+            }
         }
         Binding::RowActions => open_chores(app),
         // a closed folder under the cursor is the thing to open
@@ -2869,6 +2998,7 @@ fn pick_prompt(app: &mut App, text: &str) -> Action {
 /// rather than guessing at a message.
 pub fn handle_mouse(app: &mut App, mouse: MouseEvent) -> Action {
     let action = mouse_event(app, mouse);
+    app.box_follows();
     app.preview_look();
     action
 }
@@ -2912,6 +3042,23 @@ fn mouse_event(app: &mut App, mouse: MouseEvent) -> Action {
                 app.dragging.set(false);
                 app.remember_channel_width();
             }
+            Action::None
+        }
+        // over a list the wheel looks up and down it, and leaves the cursor and the
+        // conversation where they are
+        MouseEventKind::ScrollDown | MouseEventKind::ScrollUp
+            if matches!(under, Some(Pane::Guilds | Pane::Channels | Pane::Members)) =>
+        {
+            let list = match under {
+                Some(Pane::Guilds) => "guilds",
+                Some(Pane::Members) => "members",
+                _ if app.forum.is_some() => "posts",
+                _ => "channels",
+            };
+            let at = app.list_offsets.borrow().get(list).copied().unwrap_or(0);
+            let at = if mouse.kind == MouseEventKind::ScrollDown { at + 3 } else { at.saturating_sub(3) };
+            *app.wheel.borrow_mut() = Some((list, at, None));
+            app.list_offsets.borrow_mut().insert(list.to_owned(), at);
             Action::None
         }
         MouseEventKind::ScrollDown => {
@@ -3009,9 +3156,17 @@ fn mouse_event(app: &mut App, mouse: MouseEvent) -> Action {
                     }
                 }
             }
+            // the box is for writing in, so pressing it starts that
+            if regions.composer.contains((mouse.column, mouse.row).into()) {
+                (app.focus, app.editing) = (Pane::Messages, true);
+                return Action::None;
+            }
             let Some(pane) = under else {
                 return Action::None;
             };
+            if pane != Pane::Messages {
+                app.editing = false;
+            }
             app.focus = pane;
             // the messages pane has no fixed row height, so a click is resolved against
             // the spans the last frame recorded rather than against a row number
@@ -3093,8 +3248,15 @@ fn mouse_event(app: &mut App, mouse: MouseEvent) -> Action {
                         return Action::None;
                     }
                     app.channel_index = found;
+                    // pressing it is going into it: ready to write, or on the way to a call
+                    if !app.snapshot.channels[found].is_forum {
+                        return go_in(app);
+                    }
                 }
-                Pane::Members => app.member_index = found,
+                Pane::Members => {
+                    app.member_index = found;
+                    app.open_overlay(OverlayKind::Profile);
+                }
                 Pane::Messages => {}
             }
             selected_channel_action(app)
@@ -3357,7 +3519,9 @@ fn wanted_channel(app: &mut App) -> Action {
     let Some(channel) = app.reading_channel() else {
         return Action::None;
     };
-    if app.loaded_channel.as_deref() == Some(channel.as_str()) {
+    // a post is being written about the forum, whichever of its posts the cursor is on
+    let posting = app.posting.is_some() && app.forum.is_some();
+    if posting || app.loaded_channel.as_deref() == Some(channel.as_str()) {
         return Action::None;
     }
     // where reading got to in the channel being left, so coming back shows the line the
@@ -3375,6 +3539,7 @@ fn wanted_channel(app: &mut App) -> Action {
     // away before the new channel's own draft is brought back
     app.stash_draft();
     app.loaded_channel = Some(channel.clone());
+    app.walked(&channel);
     // the newest is what somebody opening a conversation came for
     app.message_index = app.snapshot.messages.len().saturating_sub(1);
     app.restore_draft();
@@ -3838,17 +4003,154 @@ fn go_in(app: &mut App) -> Action {
             return Action::None;
         }
         if row.is_voice {
+            let (id, name) = (row.id.clone(), row.name.clone());
             let key = app.keymap.keys_label(Binding::Voice);
-            app.notice = Some(format!("{key} joins {}", row.name));
-            return Action::None;
+            if app.voice.as_ref() == Some(&id) {
+                app.notice = Some(format!("you are in {name}, {key} leaves"));
+                return Action::None;
+            }
+            // others can see somebody join, so it takes the same press twice
+            if app.ringing.as_ref() != Some(&id) {
+                app.notice = Some(format!("the same again joins {name}"));
+                app.ringing = Some(id);
+                return Action::None;
+            }
+            app.ringing = None;
+            app.voice = Some(id.clone());
+            app.voice_state = "joining voice".to_owned();
+            app.notice = Some(format!("joining {name}, {key} leaves"));
+            return Action::JoinVoice { channel: Some(id) };
         }
-        if row.is_forum {
+        let forum = row.is_forum;
+        (app.ringing, app.pending_channel) = (None, None);
+        if forum {
             return selected_channel_action(app);
         }
     }
     app.focus = Pane::Messages;
     app.editing = true;
     selected_channel_action(app)
+}
+
+/// go to a channel in whichever server it is in, ready to write there. with no channel it is
+/// the server that is gone to, and its list
+fn go_to(app: &mut App, guild: &str, channel: &str) -> Action {
+    if post_holds(app) {
+        return Action::None;
+    }
+    (app.posting, app.pending_channel) = (None, None);
+    app.reply_to = None;
+    app.cancel_edit();
+    app.notice = None;
+    let away = app.selected_guild().is_none_or(|row| row.id != guild);
+    if away {
+        let Some(at) = app.snapshot.guilds.iter().position(|row| row.id == guild) else {
+            app.notice = Some("that server is not in your list any more".to_owned());
+            return Action::None;
+        };
+        app.guild_index = at;
+    }
+    app.thread_open = None;
+    if app.forum.take().is_some() {
+        app.snapshot.posts.clear();
+        app.post_index = 0;
+    }
+    if channel.is_empty() {
+        app.editing = false;
+        app.focus = Pane::Channels;
+        return Action::None;
+    }
+    if away && guild != "dm" {
+        // the list on screen is still the other server's. the cursor lands on the channel when
+        // this one's list is there
+        app.pending_channel = Some(channel.to_owned());
+        (app.focus, app.editing) = (Pane::Messages, true);
+        return Action::None;
+    }
+    let rows = if away { &app.snapshot.dms } else { &app.snapshot.channels };
+    let Some(at) = rows.iter().position(|row| row.id == channel) else {
+        app.notice = Some("that channel is not in this list any more".to_owned());
+        return Action::None;
+    };
+    let read = !rows[at].is_voice && !rows[at].is_forum;
+    app.channel_index = at;
+    if away {
+        app.pending_channel = Some(channel.to_owned());
+    } else {
+        app.unfold_row(at);
+        app.remember_channel(channel);
+    }
+    app.focus = if read { Pane::Messages } else { Pane::Channels };
+    app.editing = read;
+    if read { Action::SelectChannel(channel.to_owned()) } else { selected_channel_action(app) }
+}
+
+/// the next channel up or down the list that can be read, wherever the keys are. they stay
+/// where they are, and so does the box if it is open
+fn step_channel(app: &mut App, by: isize) -> Action {
+    if post_holds(app) {
+        return Action::None;
+    }
+    let rows = &app.snapshot.channels;
+    let fits = |at: &usize| !(rows[*at].is_category || rows[*at].is_voice || rows[*at].is_forum || app.hidden_by_fold(*at));
+    let next = if by < 0 {
+        (0..app.channel_index.min(rows.len())).rev().find(fits)
+    } else {
+        (app.channel_index + 1..rows.len()).find(fits)
+    };
+    match next {
+        Some(at) => {
+            (app.thread_open, app.reply_to, app.posting) = (None, None, None);
+            app.pending_channel = None;
+            // letting go of an edit shuts the box, and stepping leaves it as it was
+            let editing = app.editing;
+            app.cancel_edit();
+            app.editing = editing;
+            app.forum = None;
+            app.channel_index = at;
+            app.stepping = true;
+        }
+        None => app.notice = Some(format!("that is the {} channel here", if by < 0 { "first" } else { "last" })),
+    }
+    Action::None
+}
+
+/// the next place with something new in it after the one being read, going round. somewhere
+/// that names you comes before somewhere that is only busy
+fn next_unread(app: &mut App) -> Action {
+    let reading = app.reading_channel().unwrap_or_default();
+    let from = app.places.iter().position(|place| place.channel == reading).map_or(0, |at| at + 1);
+    let (before, after) = app.places.split_at(from);
+    let ahead: Vec<&crate::app::Place> =
+        after.iter().chain(before).filter(|place| place.channel != reading && !place.voice).collect();
+    let next = ahead.iter().find(|place| place.mentions > 0).or_else(|| ahead.iter().find(|place| place.unread));
+    match next.map(|place| (place.guild.clone(), place.channel.clone())) {
+        Some((guild, channel)) => go_to(app, &guild, &channel),
+        None => {
+            app.notice = Some("nothing new anywhere, you are all caught up".to_owned());
+            Action::None
+        }
+    }
+}
+
+/// the places there are when all there is to go by is what is on screen
+fn places_here(app: &App) -> Vec<crate::app::Place> {
+    let Some(guild) = app.selected_guild() else { return Vec::new() };
+    let place = |guild: &str, guild_name: &str, row: &crate::app::ChannelRow| crate::app::Place {
+        guild: guild.to_owned(),
+        guild_name: guild_name.to_owned(),
+        channel: row.id.clone(),
+        name: row.name.clone(),
+        voice: row.is_voice,
+        unread: row.unread,
+        mentions: row.mentions,
+    };
+    let mut out: Vec<_> = app.snapshot.dms.iter().map(|row| place("dm", "dms", row)).collect();
+    if guild.id != "dm" {
+        let rows = app.snapshot.channels.iter().filter(|row| !row.is_category);
+        out.extend(rows.map(|row| place(&guild.id, &guild.name, row)));
+    }
+    out
 }
 
 /// whether the row under the cursor in the server list is a closed folder
@@ -4639,6 +4941,9 @@ fn pick_switcher(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
     let Some(item) = picked else {
         return Action::None;
     };
+    if let Some((guild, channel)) = item.key.as_deref().and_then(|key| key.split_once(':')) {
+        return go_to(app, guild, channel);
+    }
     // the row is drawn with the rail's glyph in front of the name, so the channel is the
     // one whose name the row carries, with that glyph or without it. the whole label is
     // compared rather than its end, so a channel called "general" cannot be found by a
@@ -5307,7 +5612,7 @@ pub fn run(
         if now != reading {
             (reading, since) = (now, std::time::Instant::now());
         }
-        let rested = app.focus == Pane::Messages || since.elapsed() >= RESTED;
+        let rested = app.focus == Pane::Messages && !app.stepping || since.elapsed() >= RESTED;
         look |= rested && app.loaded_channel != reading;
         if std::mem::take(&mut look) {
             let asks: &[fn(&mut App) -> Action] = if rested {
@@ -5396,6 +5701,18 @@ pub fn run(
             }
             _ => continue,
         };
+        // going somewhere takes a list of everywhere, and only here is there one to be had
+        let next = action == Action::NextUnread;
+        if next || std::mem::take(&mut app.places_wanted) {
+            app.places = match live.as_deref() {
+                Some(live) => crate::adapter::places(&live.cache, &live.dms),
+                None => places_here(app),
+            };
+            if app.overlay.as_ref().is_some_and(|overlay| overlay.kind == OverlayKind::Switcher) {
+                app.open_overlay(OverlayKind::Switcher);
+            }
+        }
+        let action = if next { next_unread(app) } else { action };
         // the editor has the terminal to itself until it is closed, and the draft comes back
         // as whatever was saved
         if std::mem::take(&mut app.editor_wanted) {
@@ -7612,11 +7929,18 @@ mod tests {
         assert_eq!(press(&mut app, KeyCode::Esc), (Pane::Messages, false));
         assert_eq!(press(&mut app, KeyCode::Esc), (Pane::Channels, false));
         assert_eq!(press(&mut app, KeyCode::Esc), (Pane::Guilds, false));
-        // a voice channel is not walked into with the microphone on by accident
+        // a call is not walked into by accident: it takes two, and anything between them counts
+        // as having thought better of it
         app.focus = Pane::Channels;
         app.channel_index = app.snapshot.channels.iter().position(|row| row.is_voice).unwrap();
         assert_eq!(press(&mut app, KeyCode::Enter), (Pane::Channels, false));
-        assert_eq!(app.notice.as_deref(), Some("v joins lounge"));
+        assert_eq!((app.voice.is_none(), app.notice.as_deref()), (true, Some("the same again joins lounge")));
+        press(&mut app, KeyCode::Char('j'));
+        app.channel_index = app.snapshot.channels.iter().position(|row| row.is_voice).unwrap();
+        press(&mut app, KeyCode::Enter);
+        assert!(app.voice.is_none());
+        press(&mut app, KeyCode::Enter);
+        assert!(app.voice.is_some());
     }
 
     #[test]
@@ -8261,25 +8585,35 @@ mod tests {
     }
 
     #[test]
-    fn the_wheel_walks_the_list_under_the_cursor() {
+    fn the_wheel_looks_down_a_list_and_leaves_the_cursor_and_the_keys_alone() {
         let mut app = main_app();
+        for at in 0..60 {
+            let mut row = app.snapshot.channels[1].clone();
+            (row.id, row.name) = (format!("w{at}"), format!("more-{at}"));
+            app.snapshot.channels.push(row);
+        }
+        app.focus = Pane::Messages;
+        app.editing = true;
         let _ = crate::dump_frame(&app, 140, 40);
-        let regions = app.regions.get();
-        app.channel_index = 1;
-        app.focus = Pane::Guilds;
-
-        // the wheel over the channel list moves the channel selection, not the rail
-        handle_mouse(
-            &mut app,
-            wheel(MouseEventKind::ScrollDown, regions.channels.x + 2, regions.channels.y + 2),
-        );
-        assert_eq!(app.focus, Pane::Channels);
-        assert_eq!(app.channel_index, 2);
-        handle_mouse(
-            &mut app,
-            wheel(MouseEventKind::ScrollUp, regions.channels.x + 2, regions.channels.y + 2),
-        );
-        assert_eq!(app.channel_index, 1);
+        let (area, on) = (app.regions.get().channels, app.channel_index);
+        let offset = |app: &App| app.list_offsets.borrow()["channels"];
+        let from = offset(&app);
+        for _ in 0..4 {
+            let action = handle_mouse(&mut app, wheel(MouseEventKind::ScrollDown, area.x + 2, area.y + 5));
+            assert_eq!(action, Action::None);
+            let _ = crate::dump_frame(&app, 140, 40);
+        }
+        assert!(offset(&app) >= from + 9, "{from} {}", offset(&app));
+        assert_eq!((app.channel_index, app.focus, app.editing), (on, Pane::Messages, true));
+        // it stops at the end, and the first move of the cursor brings the list back to it
+        for _ in 0..80 {
+            handle_mouse(&mut app, wheel(MouseEventKind::ScrollDown, area.x + 2, area.y + 5));
+        }
+        assert!(crate::dump_frame(&app, 140, 40).contains("more-59"));
+        (app.editing, app.focus) = (false, Pane::Channels);
+        handle_key(&mut app, key(KeyCode::Down));
+        let _ = crate::dump_frame(&app, 140, 40);
+        assert!(app.channel_rows.borrow()[app.channel_index].is_some());
     }
 
     #[test]
@@ -9160,15 +9494,7 @@ mod tests {
         app.guild_index = 1;
         app.open_overlay(OverlayKind::Switcher);
         let overlay = app.overlay.as_ref().expect("switcher");
-        assert!(
-            overlay
-                .title
-                .as_deref()
-                .unwrap_or_default()
-                .contains("hack club"),
-            "{:?}",
-            overlay.title
-        );
+        assert!(overlay.groups.iter().any(|(_, name)| *name == "here"));
         let labels: Vec<&str> = overlay.items.iter().map(|item| item.label.as_str()).collect();
         // a text channel and a voice channel are drawn the way the rail draws them
         assert!(labels.contains(&"# general"), "{labels:?}");
@@ -9186,10 +9512,8 @@ mod tests {
         // the dm list is people, so it says so
         app.guild_index = 0;
         app.open_overlay(OverlayKind::Switcher);
-        assert_eq!(
-            app.overlay.as_ref().expect("switcher").title.as_deref(),
-            Some("go to a dm")
-        );
+        let overlay = app.overlay.as_ref().expect("switcher");
+        assert!(overlay.groups.iter().any(|(_, name)| *name == "people"));
     }
 
     #[test]
@@ -10710,7 +11034,176 @@ mod tests {
         }
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::Send("hello".into()));
         assert!(app.composer.is_empty());
+        // and the box is still there for the next thing, until esc
+        assert!(app.editing);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.editing, "enter on nothing is not a way out");
+        handle_key(&mut app, key(KeyCode::Esc));
         assert!(!app.editing);
+    }
+
+    #[test]
+    fn esc_lets_go_of_a_reply_before_it_leaves_the_box() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        handle_key(&mut app, key(KeyCode::Char('R')));
+        app.composer = "half a thought".to_owned();
+        handle_key(&mut app, key(KeyCode::Esc));
+        assert!(app.reply_to.is_none() && app.editing && app.composer == "half a thought");
+        handle_key(&mut app, key(KeyCode::Esc));
+        assert!(!app.editing && app.composer == "half a thought");
+    }
+
+    #[test]
+    fn somebody_who_is_writing_can_still_go_somewhere() {
+        let mut app = main_app();
+        app.guild_index = 1;
+        app.land();
+        handle_key(&mut app, key(KeyCode::Enter));
+        app.focus = Pane::Channels;
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert!(app.editing);
+        wanted_channel(&mut app);
+        let first = app.reading_channel().unwrap();
+        // down the list with the box still open
+        handle_key(&mut app, KeyEvent::new(KeyCode::Down, KeyModifiers::ALT));
+        wanted_channel(&mut app);
+        let second = app.reading_channel().unwrap();
+        assert!(app.editing && first != second);
+        // back, and back again, is to and fro
+        for wanted in [&first, &second, &first] {
+            handle_key(&mut app, KeyEvent::new(KeyCode::Left, KeyModifiers::ALT));
+            wanted_channel(&mut app);
+            assert_eq!(app.reading_channel().as_ref(), Some(wanted));
+            assert!(app.editing);
+        }
+        // and the list of everywhere opens over the box, on the place before this one
+        app.places = places_here(&app);
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+        let overlay = app.overlay.as_ref().expect("the switcher");
+        assert!(overlay.filtered()[0].key.as_ref().is_some_and(|key| key.ends_with(&second)));
+        handle_key(&mut app, key(KeyCode::Esc));
+        assert!(app.overlay.is_none() && app.editing, "closing it goes back to the box");
+    }
+
+    #[test]
+    fn what_is_in_the_box_never_follows_into_another_channel() {
+        let mut app = main_app();
+        app.guild_index = 1;
+        app.land();
+        wanted_channel(&mut app);
+        let first = app.reading_channel().unwrap();
+        (app.focus, app.editing) = (Pane::Messages, true);
+        let alt = |code| KeyEvent::new(code, KeyModifiers::ALT);
+        // half a sentence stays behind at once, before the next page is even asked for
+        app.composer = "only for here".to_owned();
+        handle_key(&mut app, alt(KeyCode::Down));
+        let mut up = alt(KeyCode::Down);
+        up.kind = KeyEventKind::Release;
+        handle_key(&mut app, up);
+        assert!(app.stepping, "letting go of the key is not settling on a channel");
+        assert_eq!(app.composer, "");
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        // the first letter there belongs there
+        handle_key(&mut app, key(KeyCode::Char('h')));
+        wanted_channel(&mut app);
+        assert_eq!(app.composer, "h");
+        handle_key(&mut app, alt(KeyCode::Up));
+        wanted_channel(&mut app);
+        assert_eq!((app.reading_channel(), app.composer.as_str()), (Some(first), "only for here"));
+        // a message being changed is let go of rather than changed from somewhere else
+        app.start_edit("m1".into(), "the old words".into());
+        handle_key(&mut app, alt(KeyCode::Down));
+        assert!(app.edit_target.is_none() && app.editing && app.composer == "h");
+        // and somewhere whose server has not come yet is not sent to
+        app.places = vec![crate::app::Place {
+            guild: "2".into(),
+            channel: "x1".into(),
+            unread: true,
+            ..Default::default()
+        }];
+        next_unread(&mut app);
+        app.box_follows();
+        app.composer = "for x1".to_owned();
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(app.composer, "for x1");
+    }
+
+    #[test]
+    fn a_held_key_goes_on_walking_and_never_flips_a_switch() {
+        let mut app = main_app();
+        app.guild_index = 1;
+        app.land();
+        app.focus = Pane::Channels;
+        let held = |code| {
+            let mut key = key(code);
+            key.kind = KeyEventKind::Repeat;
+            key
+        };
+        let from = app.channel_index;
+        handle_key(&mut app, held(KeyCode::Down));
+        assert!(app.channel_index > from);
+        for code in [KeyCode::Enter, KeyCode::Char('v'), KeyCode::Char('s')] {
+            assert_eq!(handle_key(&mut app, held(code)), Action::None);
+        }
+        assert!(app.voice.is_none());
+    }
+
+    #[test]
+    fn next_unread_goes_to_what_names_you_first_and_then_round() {
+        let mut app = main_app();
+        app.guild_index = 1;
+        app.land();
+        let place = |guild: &str, channel: &str, unread, mentions| crate::app::Place {
+            guild: guild.into(),
+            channel: channel.into(),
+            unread,
+            mentions,
+            ..Default::default()
+        };
+        app.places = vec![place("2", "x1", true, 0), place("3", "x2", true, 4)];
+        assert_eq!(next_unread(&mut app), Action::None);
+        assert_eq!((app.guild_index, app.pending_channel.as_deref()), (3, Some("x2")));
+        assert!(app.editing);
+        app.places.clear();
+        next_unread(&mut app);
+        assert!(app.notice.as_deref().is_some_and(|said| said.contains("caught up")));
+    }
+
+    #[test]
+    fn a_channel_in_another_server_is_found_by_its_name_and_its_server() {
+        let mut app = main_app();
+        app.guild_index = 1;
+        let place = |guild: &str, name: &str| crate::app::Place {
+            guild: "2".into(),
+            guild_name: guild.into(),
+            channel: format!("x{name}"),
+            name: name.into(),
+            ..Default::default()
+        };
+        app.places = vec![place("loadout", "not-general"), place("loadout", "general")];
+        app.open_overlay(OverlayKind::Switcher);
+        let overlay = app.overlay.as_mut().unwrap();
+        assert!(!overlay.filtered().iter().any(|item| item.label.contains("not-general")), "quiet until typed");
+        overlay.query = "general loadout".into();
+        let found: Vec<&str> = overlay.filtered().iter().map(|item| item.label.as_str()).collect();
+        assert_eq!(found, ["# general", "# not-general"]);
+    }
+
+    #[test]
+    fn pressing_the_box_starts_writing_and_pressing_a_channel_goes_into_it() {
+        let mut app = main_app();
+        app.guild_index = 1;
+        let _ = crate::dump_frame(&app, 140, 40);
+        let at = app.regions.get().composer;
+        handle_mouse(&mut app, click(at.x + 5, at.y + 1));
+        assert!(app.editing);
+        app.editing = false;
+        let help = app.snapshot.channels.iter().position(|row| row.name == "help").unwrap();
+        let (row, _) = app.channel_rows.borrow()[help].expect("a row");
+        let across = app.regions.get().channels.x + 3;
+        handle_mouse(&mut app, click(across, row));
+        assert_eq!((app.channel_index, app.focus, app.editing), (help, Pane::Messages, true));
     }
 
     #[test]

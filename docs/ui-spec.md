@@ -200,7 +200,8 @@ fields; adding a set is adding one struct.
 
 | component | notes |
 | --- | --- |
-| going in and out | enter on a server goes to its channels, enter on a channel to the box, esc comes back one step at a time. a channel being walked past opens when the cursor rests on it |
+| going in and out | enter on a server goes to its channels, enter on a channel to the box, esc comes back one step at a time. a channel being walked past opens when the cursor rests on it. a call takes enter twice, and any other key in between forgets the first. the box stays open after sending; esc in it lets go of a reply or held files before it leaves |
+| going across | `alt+up` and `alt+down` step through the channels, `alt+n` or `U` goes to the next unread in any server, `alt+left` or `b` goes back to the last channel. all of them work from any pane and from inside the box, which stays open |
 | channel list | discord's order: no category first, then each category, text above voice. air over a heading, no emoji in front of a name, people without a glyph, one mark to a row |
 | server row | the whole name, how many mentions or dms are waiting, bright when unread, lit when open. a folder is a row with a caret in the colour the folder was given, shut until somebody opens it with `enter`, a click or `Z`. one with no name says how many servers it holds. the keys walk the rows as drawn |
 | channel row | name, a glyph at the end for voice and forums, the thread glyph when a thread under it is unread and the count beside it (`<glyph>3`) when more than one is, bold when unread, mention count, voice user rows beneath. a category row carries the same marker when a thread under any of its channels is unread, counting them all, so a fold never hides one and never rounds two waiting threads down to one |
@@ -249,7 +250,7 @@ history.
 | overlay | opened by | contents |
 | --- | --- | --- |
 | command palette | `ctrl+k` | fuzzy list of every action with its key |
-| channel switcher | `ctrl+p` | the channels of the server being read, each drawn with the rail's own glyph (`# general`, `♪ lounge`) and its unread state or mention count in words down the right; the title names the server (`go to a channel in hack club`) or says `go to a dm` in the dm list; the server's active threads sit directly under the channel each hangs off (a thread whose parent is not listed still gets a row, at the end of the channels), each row shaped `<thread glyph> name` with `in #parent` or `unread in #parent` down the right, and picking one opens the thread; your dms come after the threads, each row the person's name with `dm` or `dm, unread` beside it, and picking one puts the rail on the dm list and the cursor on that person; a dm that has been read stops saying unread here as soon as its dot comes off the rail. the order is channels, then threads, then dms: a thread belongs to a channel of this server, a dm belongs to someone else's conversation. the list is rebuilt when the snapshot is, so a channel that goes unread while the box is open says so, with the cursor and the typed filter kept |
+| go anywhere | `ctrl+p`, while writing too | every place there is, in sections. with nothing typed: `lately` (the channels you were in, the one before this first, so `ctrl+p` `enter` goes back), `waiting elsewhere` (unread in other servers, the ones that name you first), `here` (this server's channels, each with the threads that hang off it), `people` and `servers`. typing looks through every channel of every server as well, the words in any order against the name and the server, and what starts with the word comes before what only holds it. the rows keep the rail's glyphs, and say their server and what is unread down the right. the list is rebuilt when the snapshot is, with the cursor kept on the same place rather than the same row |
 | search | `/` | query box, filters (from, in, has, before, after), result list |
 | message actions | `enter` on a message | reply, edit, delete, react, thread, copy, pin, open link, try the picture again |
 | reaction picker | `r` | recent, guild emoji, unicode, search |
@@ -325,13 +326,13 @@ shows its new key in the help, in the palette and in every hint.
 | --- | --- |
 | `j` / `k`, arrows | move selection in the focused pane |
 | `h` / `l`, `tab` / `shift+tab` | move focus between panes |
-| `enter` | open what is selected: message actions, a member card, or the switcher |
+| `enter` | go into what is selected: a server, a channel, the actions of a message, a member card |
 | `o` | open the row under the cursor in the server rail or the channel list |
 | `i` | focus the composer |
 | `enter` | in the people picker, add the person under the cursor, or start the group dm on the last row |
 | `esc` | close the top overlay, then the thread, then the notice |
 | `ctrl+k` | command palette |
-| `ctrl+p` | channel switcher |
+| `ctrl+p` | go anywhere |
 | `ctrl+i` | notifications inbox |
 | `/` | search in this channel |
 | `r` | react to the selected message |
@@ -423,10 +424,12 @@ and `ctrl+shift+c` copies, so nothing is lost.
   entry with that index: both lists record the row each entry took in the last frame,
   because they draw rows that are not entries (a category heading, a folded category
   that hides rows, the people sitting in a voice channel, an `online` heading). a click
-  on a category row folds or opens it, a click on somebody sitting in a voice channel
-  picks that channel, and a click on a heading picks nothing at all
-- the wheel walks whatever list the cursor is over and focuses it, so a hand on the
-  mouse never has to find the right pane first. over the conversation it does what
+  on a category row folds or opens it, a click on a channel goes into it with the box
+  ready, a voice channel takes two, a click on somebody opens their card, a click on the
+  box starts writing, and a click on a heading picks nothing at all
+- the wheel looks up and down whatever list the mouse is over. the cursor, the channel
+  being read and the box stay as they were, and the next key that moves the cursor brings
+  the list back to it. over the conversation it does what
   `j` and `k` do there, including pulling older messages at the top
 - the conversation is the exception to clicking: its rows are as tall as their text,
   so a click there focuses the pane and leaves the message selection alone rather

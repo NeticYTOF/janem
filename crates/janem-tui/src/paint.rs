@@ -311,6 +311,19 @@ pub fn list(
 
 /// where a list is about to be scrolled to, for making only the rows that will show
 pub fn offset(app: &App, name: &str, selected: Option<usize>, total: usize, area: Rect) -> usize {
+    let rows = area.height as usize;
+    let mut wheel = app.wheel.borrow_mut();
+    if let Some((list, at, on)) = wheel.as_mut()
+        && *list == name
+    {
+        if on.is_none_or(|on| on == selected) {
+            *on = Some(selected);
+            *at = (*at).min(total.saturating_sub(rows));
+            return *at;
+        }
+        // the cursor has moved, so the list is where the cursor is again
+        *wheel = None;
+    }
     let was = app.list_offsets.borrow().get(name).copied();
     window(was, selected.unwrap_or(0), total, area.height as usize)
 }

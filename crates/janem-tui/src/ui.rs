@@ -232,6 +232,7 @@ fn main(buf: &mut Buffer, app: &App, area: Rect) {
         // filled in by the header when it draws a count, so a frame with none leaves it
         // empty rather than pointing at where the last one was
         header_threads: None,
+        composer: Rect::default(),
         look_button: None,
     });
 
@@ -281,6 +282,9 @@ fn conversation(buf: &mut Buffer, app: &App, area: Rect) {
         talk::call_strip(buf, app, rows[3]);
     }
     write::composer(buf, app, rows[4], column);
+    let mut regions = app.regions.get();
+    regions.composer = rows[4];
+    app.regions.set(regions);
     write::suggestions(buf, app, rows[1].union(rows[2]), column);
     talk::notice(buf, app, rows[1]);
 }
@@ -849,7 +853,7 @@ mod tests {
         let mut app = main_app();
         app.open_overlay(OverlayKind::Palette);
         let frame = crate::dump_frame(&app, 80, 24);
-        assert!(frame.contains("ctrl+x a"), "{frame}");
+        assert!(frame.contains("ctrl+p"), "{frame}");
         assert!(!frame.contains("compo\u{2026}") && !frame.contains("chann\u{2026}"), "{frame}");
     }
 

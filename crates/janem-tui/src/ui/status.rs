@@ -128,7 +128,11 @@ fn hint(app: &App) -> String {
     }
     match app.focus {
         Pane::Guilds if crate::run::in_closed_folder(app) => "enter opens the folder  ? keys".to_owned(),
-        Pane::Guilds => format!("enter its channels  {} go to  ? keys", key(Binding::Switcher)),
+        Pane::Guilds => format!(
+            "enter its channels  {} go anywhere  {} next unread  ? keys",
+            key(Binding::Switcher),
+            app.keymap.first_label(Binding::NextUnread),
+        ),
         // in a call the channel pane also drives the people in it
         Pane::Channels if !app.voice_members.is_empty() => format!(
             "[/] pick  m mute  +/- vol  s share  {} talk  v leave",
@@ -141,7 +145,17 @@ fn hint(app: &App) -> String {
             key(Binding::ThreadNew),
             key(Binding::ForumFilter),
         ),
-        Pane::Channels => format!("enter write here  esc servers  {} go to  ? keys", key(Binding::Switcher)),
+        Pane::Channels => format!(
+            "enter {}  esc servers  {} go anywhere  {} next unread  ? keys",
+            match app.selected_channel() {
+                Some(row) if row.is_voice => "twice joins the call",
+                Some(row) if row.is_category => "fold",
+                Some(row) if row.is_forum => "its posts",
+                _ => "write here",
+            },
+            key(Binding::Switcher),
+            app.keymap.first_label(Binding::NextUnread),
+        ),
         // the grid is a view of the list beside it, so the hint says where the keys that
         // walk it live rather than pretending the tiles are the thing
         Pane::Messages if app.forum.is_some() && app.snapshot.messages.is_empty() && !app.editing => {
@@ -150,7 +164,10 @@ fn hint(app: &App) -> String {
         // while a message is being written the letters are letters, so naming what they
         // do outside the box would be naming keys that do not work
         Pane::Messages if app.editing => {
-            "enter sends  alt+enter new line  @ mention  : emoji  esc stops typing".to_owned()
+            format!(
+                "enter sends  esc stops typing  {} go anywhere  alt+enter new line  @ mention  : emoji",
+                key(Binding::Switcher),
+            )
         }
         // what can be done to the message the cursor is on, at every width: a line this
         // short gives up whole keys from the end, so the ones people reach for come first

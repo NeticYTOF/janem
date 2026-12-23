@@ -85,6 +85,32 @@ fn inbox_preview(content: &str) -> String {
     crate::markdown::plain(content).chars().take(70).collect()
 }
 
+/// every channel there is to go to: the dms, then each server's in the order of its own list
+pub fn places(cache: &CacheView, dms: &[Channel]) -> Vec<crate::app::Place> {
+    cache.read(|cache| {
+        let place = |guild: &str, guild_name: &str, channel: &Channel| {
+            let row = channel_row(cache, channel);
+            crate::app::Place {
+                guild: guild.to_owned(),
+                guild_name: guild_name.to_owned(),
+                channel: row.id,
+                name: row.name,
+                voice: row.is_voice,
+                unread: row.unread,
+                mentions: row.mentions,
+            }
+        };
+        let mut out: Vec<_> = dms.iter().map(|dm| place("dm", "dms", dm)).collect();
+        for guild in cache.guild_summaries() {
+            let id = guild.id.to_string();
+            let rows = cache.channels(guild.id);
+            let rows = rows.into_iter().filter(|channel| !channel.is_category() && !matches!(channel.kind, 10..=12));
+            out.extend(rows.map(|channel| place(&id, &guild.name, channel)));
+        }
+        out
+    })
+}
+
 /// build the whole snapshot for one guild and one channel
 ///
 /// `people` is the guild's members when they are known already and nothing about them has

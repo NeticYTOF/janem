@@ -86,11 +86,15 @@ a letter out means the window does not offer it. The key that opens the window i
 | --- | --- | --- |
 | `move_down` | `j`, `down` | one row down in the focused pane |
 | `move_up` | `k`, `up` | one row up, pulling older messages when the top is reached |
-| `pane_next` | `l`, `right`, `tab` | focus the next pane |
-| `pane_prev` | `h`, `left`, `shift+tab` | focus the pane before |
+| `pane_next` | `l`, `right`, `tab` | focus the next pane. `tab` goes round from the last to the first, the other two stop there and say so |
+| `pane_prev` | `h`, `left`, `shift+tab` | focus the pane before, the same way |
+| `channel_next` | `alt+down`, `ctrl+down` | the channel below, from any pane and with a message half written. shut categories and calls are passed over |
+| `channel_prev` | `alt+up`, `ctrl+up` | the channel above |
+| `next_unread` | `U`, `alt+n` | the next channel with something new, in any server. the ones that name you come first |
+| `back` | `b`, `alt+left`, `ctrl+o` | the channel you were in before this one, and again to return |
 | `looks` | `C` | pick a theme |
 | `next_look` | `f2` | the next theme, straight away |
-| `open` | `enter` | open what is selected: message actions, a member card, or the channel switcher |
+| `open` | `enter` | go into what is selected: a server, a channel ready to write in, the actions of a message, somebody's card. a call takes `enter` twice, because the others see you join |
 | `open_selected` | `o` | open the row under the cursor in the server rail or the channel list |
 | `react` | `r` | the reaction picker for the selected message |
 | `thread_open` | `t` | read the thread hung off the selected message |
@@ -121,7 +125,7 @@ tab has one meaning that changes with what the composer is doing: it accepts an
 autocomplete, and while a forum post is being written it walks that forum's tags, adding
 the next one each press and clearing them once all are on, so a tag is never stuck on a
 post with no way to take it off.
-| `switcher` | `ctrl+p` | go to a channel |
+| `switcher` | `ctrl+p` | go anywhere. it opens on where you were last and what is waiting, then what is here, and typing looks through every channel, person and server. words in any order: `general loadout` is general in loadout. it works while a message is being written |
 | `palette` | `ctrl+k` | every command, with its key |
 | `threads` | `T` | every active thread in this server, unread first, then the one that moved last, each row saying which channel it hangs off and whether it is unread. `t` opens the thread a message is in, this lists every thread there is, so the two sit on the same key the way `g` and `G` do. picking one opens it and puts the rail on the channel it hangs off. `tab` in the list asks the other question: the server, or only the channel the rail is on, with the title saying which and the typed filter kept. on the dm list there are no threads and never will be, so the key says where they live instead of opening a box that can only be empty |
 | `inbox` | `ctrl+i` | mentions and unreads. `tab` in the list asks the other question: everywhere, or only the server the rail is on, with the title saying which and the rows carrying their server |
@@ -157,7 +161,12 @@ under it, `up` and `down` walk the autocomplete while it is open and otherwise m
 cursor a line through a draft, `up` in an empty box puts your last message in the
 channel back in the box to edit it, `@`, `#`,
 `:` and a leading `/` open autocomplete, `tab` accepts a suggestion, `esc` closes the
-suggestion and then leaves the composer.
+suggestion, then lets go of a reply or of held files, and then leaves the composer.
+
+the box stays open after a message is sent, so a conversation is typing and `enter`.
+`tab` and `shift+tab` leave it for the next pane or the one before, and what was typed
+waits there. the keys that go somewhere (`ctrl+p`, `ctrl+k`, `ctrl+i`, `alt+up`,
+`alt+down`, `alt+left`, `alt+n`) work from inside it.
 
 the cursor is drawn as a reversed cell, so where the next letter lands is visible
 rather than guessed at, and a line longer than the box wraps inside it instead of
@@ -166,6 +175,13 @@ running off the edge.
 a line that starts with `/` is a slash command: the channel's commands are suggested
 as the name is typed, and `enter` sends it to discord as an interaction with the
 words after the name as its arguments. `/attach` is janem's own and stays here: with a path it sends that file, and on its own it opens a file list you can walk and filter.
+
+## the mouse
+
+a press on a channel goes into it with the box ready, a press on the box starts writing,
+and a press on somebody opens their card. a call takes two presses. the wheel looks up and
+down the list it is over and leaves the cursor, the channel and the box as they were; the
+next arrow key brings the list back to the cursor.
 
 ## why a file and not a settings screen
 

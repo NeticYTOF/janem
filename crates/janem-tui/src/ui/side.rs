@@ -334,7 +334,7 @@ fn thread_badge(theme: &Theme, waiting: u32) -> String {
 
 /// a channel's name without the emoji, the lines and the dots servers put in front of it: every
 /// server has its own, and a column of them is a mess. the title still has all of it
-fn plain(name: &str) -> &str {
+pub(crate) fn plain(name: &str) -> &str {
     let bare = name.trim_start_matches(|ch: char| !ch.is_alphanumeric());
     let bare = bare.trim_end_matches(|ch: char| !ch.is_alphanumeric() && !ch.is_ascii_punctuation());
     if bare.is_empty() { name } else { bare }

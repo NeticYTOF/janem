@@ -157,7 +157,7 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     let (cut, said) = if most < head + foot + said + 9 { (0, 0) } else { (cut, said) };
     // a drawer that is typed in keeps the height of the whole list while it is filtered:
     // the rows change under the eye and the box they are in does not
-    let kept = if field && kind != OverlayKind::Prompt { overlay.items.len() } else { 0 };
+    let kept = if field && kind != OverlayKind::Prompt { overlay.items.len().min(overlay.shown) } else { 0 };
     let wanted = rows.len().max(empty.len()).max(kept) as u16;
     // the picker of a reaction is about a message, so it leaves most of the screen to it
     let wanted = if kind == OverlayKind::Reactions { wanted.min(10) } else { wanted };
@@ -501,6 +501,9 @@ fn rows(
             }
             OverlayKind::Settings => Some(crate::app::settings_group(&item.label).1.to_owned()),
             _ if grouped => Some(std::mem::take(&mut description)),
+            OverlayKind::Switcher if overlay.query.is_empty() => {
+                overlay.groups.iter().rev().find(|(at, _)| *at <= index).map(|(_, name)| (*name).to_owned())
+            }
             _ => None,
         };
         if let Some(name) = heading
@@ -547,7 +550,7 @@ fn rows(
             && kind != OverlayKind::Accounts
             // the folder lists carry the place or the id they stand for as the key, which
             // is plumbing and not something to read on screen
-            && !matches!(kind, OverlayKind::Folders | OverlayKind::MoveToFolder)
+            && !matches!(kind, OverlayKind::Folders | OverlayKind::MoveToFolder | OverlayKind::Switcher)
             && !(kind == OverlayKind::Profile && index == 0)
             && (key != "enter" || here)
         {

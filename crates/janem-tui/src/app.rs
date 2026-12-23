@@ -1124,7 +1124,7 @@ impl OverlayKind {
     pub const fn title(self) -> &'static str {
         match self {
             Self::Palette => "commands",
-            Self::Switcher => "go to",
+            Self::Switcher => "go anywhere",
             Self::Threads => "threads",
             Self::Links => "links",
             Self::Actions => "message",
@@ -1210,8 +1210,29 @@ pub struct Regions {
     /// the channel header's thread count, when one was drawn: the row, and the columns
     /// it runs from and to. a number that raises a question is worth being able to press
     pub header_threads: Option<(u16, u16, u16)>,
+    /// the box that is written in
+    pub composer: ratatui::layout::Rect,
     /// the theme's name on the bottom line, the same way: pressing it opens the list
     pub look_button: Option<(u16, u16, u16)>,
+}
+
+/// somewhere to go: one channel, in whichever server
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Place {
+    /// the server, or `dm`
+    pub guild: String,
+    /// what the server is called
+    pub guild_name: String,
+    /// the channel
+    pub channel: String,
+    /// what it is called
+    pub name: String,
+    /// it is spoken in rather than read
+    pub voice: bool,
+    /// something new is in it
+    pub unread: bool,
+    /// how many times it names you
+    pub mentions: u32,
 }
 
 /// one setting whose values are a list to pick from
@@ -1671,12 +1692,16 @@ pub struct Overlay {
     /// what the box says about its keys, when the kind's own wording is wrong for it: a
     /// rename prompt keeps the name on an empty answer rather than clearing anything
     pub hint: Option<String>,
+    /// the row each part of the list starts at, and what that part is called
+    pub groups: Vec<(usize, &'static str)>,
+    /// how many of the rows are there before anything is typed. the rest are for a search
+    pub shown: usize,
 }
 
 impl Overlay {
     /// build an overlay of a kind with its rows already filled
     pub fn of(kind: OverlayKind, items: Vec<OverlayItem>) -> Self {
-        Self { kind, items, query: String::new(), selected: 0, title: None, hint: None }
+        Self { kind, items, query: String::new(), selected: 0, title: None, hint: None, groups: Vec::new(), shown: usize::MAX }
     }
 
     /// the rows that match the filter, in order
@@ -1690,13 +1715,50 @@ impl Overlay {
                 OverlayKind::Prompt | OverlayKind::Gifs | OverlayKind::Search
             )
         {
-            return self.items.iter().collect();
+            return self.items.iter().take(self.shown).collect();
+        }
+        if self.kind == OverlayKind::Switcher {
+            return self.found();
         }
         let needle = self.query.to_lowercase();
         self.items
             .iter()
             .filter(|item| item.label.to_lowercase().contains(&needle))
             .collect()
+    }
+
+    /// what was typed, looked for in the names of places and the servers they are in. a name
+    /// that starts with it comes first, then a word that does, then anywhere
+    fn found(&self) -> Vec<&OverlayItem> {
+        let typed = self.query.to_lowercase();
+        let words: Vec<&str> = typed.split_whitespace().collect();
+        let mut hits: Vec<(u8, &OverlayItem)> = Vec::new();
+        for item in &self.items {
+            let label = item.label.to_lowercase();
+            // the glyph in front of a name is not part of it
+            let name = label.trim_start_matches(|ch: char| !ch.is_alphanumeric());
+            let place = item.description.as_deref().unwrap_or_default().to_lowercase();
+            if !words.iter().all(|word| label.contains(word) || place.contains(word)) {
+                continue;
+            }
+            let first = words.first().copied().unwrap_or_default();
+            let begins = |text: &str| text.split(|ch: char| !ch.is_alphanumeric()).any(|word| word.starts_with(first));
+            let rank = if name == typed.trim() {
+                0
+            } else if name.starts_with(first) {
+                1
+            } else if begins(name) {
+                2
+            } else if name.contains(first) {
+                3
+            } else {
+                4
+            };
+            hits.push((rank, item));
+        }
+        hits.sort_by_key(|(rank, _)| *rank);
+        hits.truncate(100);
+        hits.into_iter().map(|(_, item)| item).collect()
     }
 
     /// whether letters are letters here: there is a line to type in, or one opened when
@@ -1903,6 +1965,22 @@ pub struct App {
     pub answers: Vec<janem_discord::Row>,
     /// the one that is waiting to be said yes to
     pub chore_asked: Option<crate::run::Action>,
+    /// every channel of every server and every dm, as of the last time somebody asked to go
+    /// somewhere
+    pub places: Vec<Place>,
+    /// the list of places is wanted afresh, which only the loop can do
+    pub places_wanted: bool,
+    /// the channels read lately, as server and channel, the newest last
+    pub trail: Vec<(String, String)>,
+    /// stepping from channel to channel, where only the one stopped at is opened
+    pub stepping: bool,
+    /// the channel the words in the box are for, while it is still being opened
+    pub box_for: Option<String>,
+    /// a call that was pressed once, and is joined if it is pressed again
+    pub ringing: Option<String>,
+    /// a list the wheel has scrolled away from its cursor: which, how far down, and the row the
+    /// cursor was on. the list is back with its cursor as soon as that moves
+    pub wheel: std::cell::RefCell<Option<(&'static str, usize, Option<Option<usize>>)>>,
     /// what this account may do in the channel being read. nothing in a dm, or when the
     /// server has not said enough to know
     pub granted: Option<u64>,
@@ -2127,6 +2205,13 @@ impl App {
             chores: Vec::new(),
             answers: Vec::new(),
             chore_asked: None,
+            places: Vec::new(),
+            places_wanted: false,
+            trail: Vec::new(),
+            stepping: false,
+            ringing: None,
+            box_for: None,
+            wheel: std::cell::RefCell::new(None),
             granted: None,
             player: "mpv".to_owned(),
             last_sent: std::collections::HashMap::new(),
@@ -2194,6 +2279,8 @@ impl App {
             query: current,
             selected: 0,
             hint: None,
+            groups: Vec::new(),
+            shown: usize::MAX,
         });
     }
 
@@ -2512,6 +2599,131 @@ impl App {
             (true, false) => "motion is on, for this run only".to_owned(),
             (false, false) => "motion is off, for this run only".to_owned(),
         });
+    }
+
+    /// everywhere there is to go: where you were lately, what is waiting elsewhere, this
+    /// server, people, the servers, and, once something is typed, every channel there is
+    fn switcher(&self) -> Overlay {
+        use crate::ui::side::plain;
+        let here = self.selected_guild().map(|row| row.id.clone()).unwrap_or_default();
+        let reading = self.reading_channel().unwrap_or_default();
+        let news = |unread: bool, mentions: u32| match mentions {
+            0 if unread => "unread".to_owned(),
+            0 => String::new(),
+            1 => "1 mention".to_owned(),
+            n => format!("{n} mentions"),
+        };
+        let glyph = |voice: bool| if voice { self.theme.icons.voice_channel } else { self.theme.icons.text_channel };
+        let far = |place: &Place| {
+            let label = if place.guild == "dm" {
+                place.name.clone()
+            } else {
+                format!("{} {}", glyph(place.voice), plain(&place.name))
+            };
+            let said = news(place.unread, place.mentions);
+            let server = if place.guild == "dm" { "dm" } else { plain(&place.guild_name) };
+            OverlayItem {
+                label,
+                key: Some(format!("{}:{}", place.guild, place.channel)),
+                description: Some(if said.is_empty() { server.to_owned() } else { format!("{said}, {server}") }),
+            }
+        };
+        let thread_row = |thread: &ThreadRow| OverlayItem {
+            label: format!("{} {}", self.theme.icons.thread, thread.name),
+            key: None,
+            description: Some(match (thread.unread, thread.parent.is_empty()) {
+                (true, false) => format!("unread in #{}", thread.parent),
+                (false, false) => format!("in #{}", thread.parent),
+                (true, true) => "unread".to_owned(),
+                (false, true) => "thread".to_owned(),
+            }),
+        };
+        let mut items: Vec<OverlayItem> = Vec::new();
+        let mut groups = Vec::new();
+        let mut taken: std::collections::HashSet<&str> = std::collections::HashSet::new();
+
+        // the one before this is on top, so the key and enter go back and forth
+        let known: std::collections::HashMap<&str, &Place> =
+            self.places.iter().map(|place| (place.channel.as_str(), place)).collect();
+        groups.push((items.len(), "lately"));
+        for (_, channel) in self.trail.iter().rev().filter(|(_, channel)| *channel != reading) {
+            if let Some(place) = known.get(channel.as_str())
+                && taken.len() < 5
+                && taken.insert(place.channel.as_str())
+            {
+                items.push(far(place));
+            }
+        }
+        groups.push((items.len(), "waiting elsewhere"));
+        let mut waiting: Vec<&Place> = self
+            .places
+            .iter()
+            .filter(|place| place.guild != here && (place.unread || place.mentions > 0))
+            .filter(|place| !taken.contains(place.channel.as_str()))
+            .collect();
+        waiting.sort_by_key(|place| (place.mentions == 0, place.guild != "dm"));
+        for place in waiting.into_iter().take(8) {
+            taken.insert(place.channel.as_str());
+            items.push(far(place));
+        }
+
+        // a thread sits under the channel it hangs off
+        groups.push((items.len(), if here == "dm" { "people" } else { "here" }));
+        for channel in self.snapshot.channels.iter().filter(|channel| !channel.is_category) {
+            if !taken.contains(channel.id.as_str()) {
+                items.push(OverlayItem {
+                    label: format!("{} {}", glyph(channel.is_voice), if here == "dm" { &channel.name } else { plain(&channel.name) }),
+                    key: Some(format!("{here}:{}", channel.id)),
+                    description: Some(news(channel.unread, channel.mentions)),
+                });
+            }
+            items.extend(self.snapshot.threads.iter().filter(|thread| thread.parent_id == channel.id).map(thread_row));
+        }
+        // one whose channel is not in the list, a forum post say, still belongs somewhere
+        let listed = |thread: &&ThreadRow| !self.snapshot.channels.iter().any(|row| row.id == thread.parent_id);
+        items.extend(self.snapshot.threads.iter().filter(listed).map(thread_row));
+
+        if here != "dm" {
+            groups.push((items.len(), "people"));
+            for dm in self.snapshot.dms.iter().filter(|dm| !taken.contains(dm.id.as_str())) {
+                items.push(OverlayItem {
+                    label: dm.name.clone(),
+                    key: Some(format!("dm:{}", dm.id)),
+                    description: Some(if dm.unread { "dm, unread".to_owned() } else { "dm".to_owned() }),
+                });
+            }
+        }
+        groups.push((items.len(), "servers"));
+        for guild in self.snapshot.guilds.iter().filter(|guild| guild.id != here) {
+            let said = news(guild.unread > 0, guild.mentions);
+            items.push(OverlayItem {
+                label: plain(&guild.name).to_owned(),
+                key: Some(format!("{}:", guild.id)),
+                description: Some(if said.is_empty() { "server".to_owned() } else { format!("{said}, server") }),
+            });
+        }
+        let shown = items.len();
+        for place in self.places.iter().filter(|place| place.guild != here && place.guild != "dm") {
+            if !taken.contains(place.channel.as_str()) {
+                items.push(far(place));
+            }
+        }
+        let mut overlay = Overlay::of(OverlayKind::Switcher, items);
+        (overlay.groups, overlay.shown) = (groups, shown);
+        overlay
+    }
+
+    /// a channel was opened: it is the newest place on the trail
+    pub fn walked(&mut self, channel: &str) {
+        let Some(guild) = self.selected_guild().map(|row| row.id.clone()) else { return };
+        if self.thread_open.is_some() || self.forum.is_some() {
+            return;
+        }
+        self.trail.retain(|(_, known)| known != channel);
+        self.trail.push((guild, channel.to_owned()));
+        if self.trail.len() > 20 {
+            self.trail.remove(0);
+        }
     }
 
     /// whether any of these may be done here, taken as yes when it is not known
@@ -3112,10 +3324,12 @@ impl App {
                 .to_owned(),
             );
         }
-        let Some(channel) = self.loaded_channel.clone() else {
+        let Some(channel) = self.box_for.take().or_else(|| self.loaded_channel.clone()) else {
             return;
         };
-        if self.edit_target.is_some() || self.posting.is_some() {
+        if self.edit_target.take().is_some() | self.posting.take().is_some() {
+            self.composer.clear();
+            self.composer_at = None;
             return;
         }
         if self.composer.trim().is_empty() {
@@ -3134,6 +3348,20 @@ impl App {
         };
         self.composer = self.drafts.remove(&channel).unwrap_or_default();
         self.composer_at = None;
+    }
+
+    /// the box belongs to the channel somebody is on the way to the moment they set off, not
+    /// when its page comes: what is typed next is for there, and what was half written stays
+    /// behind. a post being written holds the box where it is
+    pub fn box_follows(&mut self) {
+        let to = self.pending_channel.clone().or_else(|| self.reading_channel());
+        let of = self.box_for.as_ref().or(self.loaded_channel.as_ref());
+        if !self.editing || self.posting.is_some() || to.is_none() || of.is_none() || to.as_ref() == of {
+            return;
+        }
+        self.stash_draft();
+        self.composer = to.as_ref().and_then(|id| self.drafts.remove(id)).unwrap_or_default();
+        self.box_for = to;
     }
 
     /// switch to the client itself
@@ -3519,102 +3747,7 @@ impl App {
                 });
                 overlay
             }
-            OverlayKind::Switcher => {
-                // the rows are drawn the way the rail draws them, so a voice channel is
-                // not mistaken for a text one, and the mention count sits on the row
-                // instead of a bare "unread"
-                // a thread sits under the channel it hangs off, the way the rail would
-                // show it if it showed threads at all: a list that put every thread at
-                // the bottom would make the parent a thing to remember rather than a
-                // thing to see
-                let thread_row = |thread: &ThreadRow| OverlayItem {
-                    label: format!("{} {}", self.theme.icons.thread, thread.name),
-                    key: None,
-                    description: Some(match (thread.unread, thread.parent.is_empty()) {
-                        (true, false) => format!("unread in #{}", thread.parent),
-                        (false, false) => format!("in #{}", thread.parent),
-                        (true, true) => "unread".to_owned(),
-                        (false, true) => "thread".to_owned(),
-                    }),
-                };
-                let mut rows: Vec<OverlayItem> = Vec::new();
-                for channel in self
-                    .snapshot
-                    .channels
-                    .iter()
-                    .filter(|channel| !channel.is_category)
-                {
-                    let glyph = if channel.is_voice {
-                        self.theme.icons.voice_channel
-                    } else {
-                        self.theme.icons.text_channel
-                    };
-                    rows.push(OverlayItem {
-                        label: format!("{glyph} {}", channel.name),
-                        key: None,
-                        description: Some(match channel.mentions {
-                            0 if channel.unread => "unread".to_owned(),
-                            0 => String::new(),
-                            1 => "1 mention".to_owned(),
-                            n => format!("{n} mentions"),
-                        }),
-                    });
-                    for thread in self
-                        .snapshot
-                        .threads
-                        .iter()
-                        .filter(|thread| thread.parent_id == channel.id)
-                    {
-                        rows.push(thread_row(thread));
-                    }
-                }
-                // a thread whose parent is not in the list at all - a forum post, a
-                // channel the fold is hiding - still belongs somewhere rather than
-                // nowhere
-                for thread in self.snapshot.threads.iter().filter(|thread| {
-                    !self
-                        .snapshot
-                        .channels
-                        .iter()
-                        .any(|channel| channel.id == thread.parent_id)
-                }) {
-                    rows.push(thread_row(thread));
-                }
-                let mut overlay = Overlay::of(kind, rows);
-                // the dms are offered while a server is being read; when the rail is
-                // already on the dm list its rows are the channels above, so they are not
-                // repeated here
-                if !self
-                    .snapshot
-                    .guilds
-                    .get(self.guild_index)
-                    .is_some_and(|guild| guild.id == "dm")
-                {
-                    for dm in &self.snapshot.dms {
-                        overlay.items.push(OverlayItem {
-                            label: dm.name.clone(),
-                            key: None,
-                            description: Some(if dm.unread {
-                                "dm, unread".to_owned()
-                            } else {
-                                "dm".to_owned()
-                            }),
-                        });
-                    }
-                }
-                // the list holds one server's channels, so the title is where the server
-                // is named: a list of channel names with no server attached is a list of
-                // names that could belong anywhere
-                overlay.title = Some(match self.snapshot.guilds.get(self.guild_index) {
-                    // the dm list is people rather than a server's channels
-                    Some(guild) if guild.id == "dm" => "go to a dm".to_owned(),
-                    Some(guild) if !guild.name.is_empty() => {
-                        format!("go to a channel in {}", guild.name)
-                    }
-                    _ => "go to".to_owned(),
-                });
-                overlay
-            }
+            OverlayKind::Switcher => self.switcher(),
             OverlayKind::Search => {
                 let mut overlay = overlay_for(kind, &self.snapshot, &self.keymap);
                 // search runs over one channel's messages, so the box says which one: a
@@ -5098,7 +5231,11 @@ pub(crate) const PALETTE: &[(&str, crate::keymap::Binding, &str)] = {
     use crate::keymap::Binding;
     &[
         ("mark, mute or leave this", Binding::RowActions, "switch"),
-        ("go to a channel", Binding::Switcher, "switch"),
+        ("go anywhere", Binding::Switcher, "switch"),
+        ("next channel with something new", Binding::NextUnread, "switch"),
+        ("back to the last channel", Binding::Back, "switch"),
+        ("the channel above", Binding::ChannelPrev, "switch"),
+        ("the channel below", Binding::ChannelNext, "switch"),
         ("widen the list you are in", Binding::PaneWider, "pane"),
         ("narrow the list you are in", Binding::PaneNarrower, "pane"),
         ("search this channel", Binding::Search, "search"),

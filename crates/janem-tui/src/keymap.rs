@@ -162,6 +162,14 @@ pub enum Binding {
     PinEmoji,
     /// mark, mute, leave: what can be done to the thing under the keys
     RowActions,
+    /// the channel above, from wherever the keys are
+    ChannelPrev,
+    /// the channel below, from wherever the keys are
+    ChannelNext,
+    /// the next channel with something new in it, in any server
+    NextUnread,
+    /// the channel that was being read before this one
+    Back,
     /// put the link to the file in the viewer on the clipboard
     ViewerCopyUrl,
     /// save the file in the viewer where the browser would
@@ -205,7 +213,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 78] = [
+    pub const ALL: [Binding; 82] = [
         Binding::RemoveLastAttachment,
         Binding::CopyChannelId,
         Binding::MoveDown,
@@ -277,6 +285,10 @@ impl Binding {
         Binding::HalfPageUp,
         Binding::PinEmoji,
         Binding::RowActions,
+        Binding::ChannelPrev,
+        Binding::ChannelNext,
+        Binding::NextUnread,
+        Binding::Back,
         Binding::ViewerCopyUrl,
         Binding::ViewerSave,
         Binding::ViewerPlay,
@@ -361,6 +373,10 @@ impl Binding {
         Binding::CopyChannelId => "copy_channel_id",
             Binding::PinEmoji => "pin_emoji",
             Binding::RowActions => "row_actions",
+            Binding::ChannelPrev => "channel_prev",
+            Binding::ChannelNext => "channel_next",
+            Binding::NextUnread => "next_unread",
+            Binding::Back => "back",
             Binding::ViewerCopyUrl => "viewer_copy_url",
             Binding::ViewerSave => "viewer_save",
             Binding::ViewerPlay => "viewer_play",
@@ -445,6 +461,10 @@ impl Binding {
             Binding::ClearInput => "empty the box without sending it",
             Binding::PinEmoji => "keep this emoji on top, or let it go",
             Binding::RowActions => "mark, mute or leave what is under the keys",
+            Binding::ChannelPrev => "the channel above, even while typing",
+            Binding::ChannelNext => "the channel below, even while typing",
+            Binding::NextUnread => "the next channel with something new, in any server",
+            Binding::Back => "back to the channel you were just in",
             Binding::ViewerCopyUrl => "copy the link to this file",
             Binding::ViewerSave => "save this file",
             Binding::ViewerPlay => "play it, or open it outside janem",
@@ -879,6 +899,14 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         // f for a favourite. a letter would be typed into the filter
         set(Binding::PinEmoji, &[ctrl('f')]);
         set(Binding::RowActions, &[plain(KeyCode::Char('.'))]);
+        // these work while a message is being written too, so each has a key that is not a
+        // letter. alt with an arrow is what discord has, and a terminal with panes keeps it
+        let alt = |code| Key { code, ctrl: false, alt: true };
+        let held = |code| Key { code, ctrl: true, alt: false };
+        set(Binding::ChannelPrev, &[alt(KeyCode::Up), held(KeyCode::Up)]);
+        set(Binding::ChannelNext, &[alt(KeyCode::Down), held(KeyCode::Down)]);
+        set(Binding::NextUnread, &[plain(KeyCode::Char('U')), alt(KeyCode::Char('n'))]);
+        set(Binding::Back, &[plain(KeyCode::Char('b')), alt(KeyCode::Left), ctrl('o')]);
         set(Binding::ViewerCopyUrl, &[plain(KeyCode::Char('y'))]);
         set(Binding::ViewerSave, &[plain(KeyCode::Char('s'))]);
         set(Binding::ViewerPlay, &[plain(KeyCode::Char('p')), plain(KeyCode::Enter)]);

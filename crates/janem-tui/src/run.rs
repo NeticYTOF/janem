@@ -1893,7 +1893,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 // once
                 // whoever said one thing is about to say another, so the box stays open
                 app.editing = true;
-                if !app.pending_files.is_empty() {
+                if !app.pending_files.is_empty() && app.edit_target.is_none() {
                     return Action::SendAttachment {
                         paths: std::mem::take(&mut app.pending_files),
                         content: text,
@@ -1902,11 +1902,10 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 // the composer either sends a new message or saves an old one, and
                 // the line above the box says which
                 match app.edit_target.take() {
-                    Some(message) => Action::Edit {
-                        channel: app.composer_channel().unwrap_or_default(),
-                        message,
-                        body: text,
-                    },
+                    Some(message) => {
+                        app.after_edit();
+                        Action::Edit { channel: app.composer_channel().unwrap_or_default(), message, body: text }
+                    }
                     None => Action::Send(text),
                 }
             }
@@ -4635,7 +4634,8 @@ fn edit_selected(app: &mut App) -> Action {
         app.notice = Some("you can only edit your own messages".into());
         return Action::None;
     }
-    let (id, body) = (message.id.clone(), message.body.clone());
+    let body = message.written.as_ref().unwrap_or(&message.body);
+    let (id, body) = (message.id.clone(), body.clone());
     app.start_edit(id, body);
     Action::None
 }
@@ -9871,6 +9871,30 @@ mod tests {
         hear("GUILD_MEMBER_REMOVE", json!({ "guild_id": "10", "user": { "id": "8" } }));
         turn(&mut live, &mut app);
         assert!(app.overlay.is_none(), "whoever left has no card to pick from");
+    }
+
+    #[test]
+    fn an_edit_starts_from_what_was_written_and_gives_the_box_back() {
+        let mut app = main_app();
+        app.channel_index = app.snapshot.channels.iter().position(|row| !row.is_category).unwrap();
+        wanted_channel(&mut app);
+        app.message_index = 0;
+        app.snapshot.messages[0].author = app.snapshot.me.clone();
+        app.snapshot.messages[0].body = "see you at 5:00 PM".to_owned();
+        app.snapshot.messages[0].written = Some("see you at <t:1700000000:t>".to_owned());
+        // saved, and then given up on: either way what was half written comes back
+        for last in [KeyCode::Enter, KeyCode::Esc] {
+            app.composer = "half a thought".to_owned();
+            app.editing = false;
+            edit_selected(&mut app);
+            assert_eq!(app.composer, "see you at <t:1700000000:t>");
+            let done = handle_key(&mut app, key(last));
+            if last == KeyCode::Enter {
+                assert!(matches!(done, Action::Edit { body, .. } if body == "see you at <t:1700000000:t>"));
+            }
+            assert_eq!(app.composer, "half a thought");
+            assert!(app.edit_target.is_none() && app.drafts.is_empty());
+        }
     }
 
     #[test]

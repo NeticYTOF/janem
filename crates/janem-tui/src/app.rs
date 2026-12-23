@@ -252,6 +252,8 @@ pub struct MessageRow {
     pub at: Option<i64>,
     /// the body
     pub body: String,
+    /// the body as it was written, when that is not how it reads: a time is a code in it
+    pub written: Option<String>,
     /// was it edited
     pub edited: bool,
     /// is it pinned in its channel
@@ -3284,7 +3286,7 @@ impl App {
             .iter()
             .rev()
             .find(|row| &row.author == me)
-            .map(|row| (row.id.clone(), row.body.clone()))
+            .map(|row| (row.id.clone(), row.written.clone().unwrap_or_else(|| row.body.clone())))
     }
 
     /// the channel a message on its way was sent to, when that is what a number stands for
@@ -4160,6 +4162,13 @@ impl App {
     /// start changing a message: its body goes in the composer, and enter saves it
     /// instead of sending a new one
     pub fn start_edit(&mut self, message_id: String, body: String) {
+        // what was half written waits until the edit is over
+        if self.edit_target.is_none()
+            && let Some(channel) = self.composer_channel()
+        {
+            let words = std::mem::take(&mut self.composer);
+            self.keep_words(channel, words);
+        }
         self.edit_target = Some(message_id);
         self.composer = body;
         self.editing = true;
@@ -4171,7 +4180,15 @@ impl App {
         if self.edit_target.take().is_some() {
             self.composer.clear();
             self.editing = false;
+            self.after_edit();
         }
+    }
+
+    /// put what was being written before an edit back in the box
+    pub fn after_edit(&mut self) {
+        let draft = self.composer_channel().and_then(|channel| self.drafts.remove(&channel));
+        self.composer = draft.unwrap_or_default();
+        self.composer_at = None;
     }
 
     /// whether one discord id is newer than another
@@ -4655,6 +4672,7 @@ pub fn mock_snapshot() -> Snapshot {
             body: "the homelab box is back up, **finally**, moved to the other switch. `uptime` agrees, see https://example.com/uptime".into(),
             edited: false,
             pinned: false,
+            written: None,
             mentions_me: false,
             pending: false,
             failed: false,
@@ -4681,6 +4699,7 @@ pub fn mock_snapshot() -> Snapshot {
             body: "nice. two things:\n- is orry alive\n- does the backup run again".into(),
             edited: false,
             pinned: false,
+            written: None,
             mentions_me: false,
             pending: false,
             failed: false,
@@ -4707,6 +4726,7 @@ pub fn mock_snapshot() -> Snapshot {
             body: "yeah it is, uptime 14 days. ~~the backup job was failing~~ i fixed it:\n```sh\n0 4 * * * /opt/backup.sh  # nightly\n```".into(),
             edited: true,
             pinned: false,
+            written: None,
             mentions_me: true,
             pending: false,
             failed: false,
@@ -4740,6 +4760,7 @@ pub fn mock_snapshot() -> Snapshot {
             body: "sending the new build in a sec".into(),
             edited: false,
             pinned: false,
+            written: None,
             mentions_me: false,
             pending: true,
             failed: false,

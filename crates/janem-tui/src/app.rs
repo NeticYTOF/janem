@@ -3130,8 +3130,14 @@ impl App {
             if self.focused && reading.as_deref() == Some(row.channel.as_str()) {
                 continue;
             }
+            let title = match row.guild.as_str() {
+                // a conversation with one person is called what they are
+                "dm" if row.channel_name == row.author => row.author.clone(),
+                "dm" => format!("{} in {}", row.author, row.channel_name),
+                _ => format!("{} in #{}", row.author, row.channel_name),
+            };
             notes.push(crate::notify::Note {
-                title: format!("{} in #{}", row.author, row.channel_name),
+                title,
                 body: row.preview.clone(),
             });
         }
@@ -3140,6 +3146,11 @@ impl App {
         }
         if !self.notes_started {
             self.notes_started = true;
+            return Vec::new();
+        }
+        // what came while somebody was not to be disturbed waits in the inbox, and is not
+        // brought up all at once when they are back
+        if self.settings.status == "dnd" {
             return Vec::new();
         }
         // a burst is a reconnect replaying, not four people talking at once

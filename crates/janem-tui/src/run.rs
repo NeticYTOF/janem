@@ -9684,6 +9684,25 @@ mod tests {
     }
 
     #[test]
+    fn nothing_pops_up_while_somebody_is_not_to_be_disturbed() {
+        let mut app = main_app();
+        app.focused = false;
+        app.snapshot.inbox.clear();
+        app.take_notes();
+        app.settings.status = "dnd".to_owned();
+        app.snapshot.inbox.push(inbox_row("c9", "m1", "are you there"));
+        assert!(app.take_notes().is_empty());
+        app.settings.status = "online".to_owned();
+        assert!(app.take_notes().is_empty(), "nor when they are back, it is in the inbox");
+        for (message, called, title) in [("m2", "agneya", "agneya"), ("m3", "the crew", "agneya in the crew")] {
+            let mut row = inbox_row("c9", message, "now?");
+            (row.guild, row.channel_name) = ("dm".to_owned(), called.to_owned());
+            app.snapshot.inbox.push(row);
+            assert_eq!(app.take_notes()[0].title, title);
+        }
+    }
+
+    #[test]
     fn of_two_threads_with_one_name_the_one_picked_is_opened() {
         for kind in [OverlayKind::Threads, OverlayKind::Switcher] {
             let mut app = main_app();

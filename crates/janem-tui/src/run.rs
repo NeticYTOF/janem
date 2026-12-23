@@ -688,6 +688,7 @@ impl Live {
         if kept.is_none() {
             self.people = crowd.map(|(id, now)| (id, now, std::time::Instant::now()));
         }
+        let person = app.snapshot.members.get(app.member_index).map(|row| row.id.clone());
         let people = kept.map(|_| std::mem::take(&mut app.snapshot.members));
         let next = crate::adapter::snapshot(
             &self.cache,
@@ -778,7 +779,28 @@ impl Live {
                 }
             }
         }
-        if opened || following && was_last.is_none() {
+        // people come and go and the list is sorted again, and the cursor stays on whoever it
+        // was on: a card that is open is about them, and so is what is picked on it
+        let there = person.as_ref().and_then(|id| app.snapshot.members.iter().position(|row| row.id == *id));
+        app.member_index = there.unwrap_or(app.member_index).min(app.snapshot.members.len().saturating_sub(1));
+        let up = app.overlay.as_ref().map(|overlay| overlay.kind);
+        if person.is_some() && there.is_none() && up == Some(crate::app::OverlayKind::Profile) {
+            app.close_overlay();
+            app.notice = Some("they are not in this list any more".to_owned());
+        }
+        // a menu about a message holds the cursor to that message, or what is picked in it
+        // would be done to whatever was said since
+        let about = matches!(up, Some(crate::app::OverlayKind::Actions | crate::app::OverlayKind::Reactions));
+        if about && was_on.is_some() {
+            match app.snapshot.messages.iter().position(|row| Some(&row.id) == was_on.as_ref()) {
+                Some(at) => app.message_index = at,
+                None => {
+                    app.close_overlay();
+                    app.message_index = app.message_index.min(app.snapshot.messages.len().saturating_sub(1));
+                    app.notice = Some("that message is not there any more".to_owned());
+                }
+            }
+        } else if opened || following && was_last.is_none() {
             // a channel that has just been opened lands on its newest message
             app.message_index = app.snapshot.messages.len().saturating_sub(1);
         } else if following {
@@ -9793,6 +9815,62 @@ mod tests {
         app.channel_index = app.snapshot.channels.iter().position(|row| !row.is_category).unwrap();
         app.message_index = 0;
         assert!(message_link(&app).unwrap().starts_with("https://discord.com/channels/@me/"));
+    }
+
+    #[test]
+    fn a_menu_stays_about_what_it_was_opened_on() {
+        use serde_json::json;
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (sender, events) = tokio::sync::mpsc::channel(4);
+        let mut live = Live::new(cache.clone(), events);
+        let mut app = App::new(Theme::default());
+        app.enter_main();
+        let hear = |name: &str, body: serde_json::Value| {
+            cache.writer().write().unwrap().apply(name, &body).unwrap();
+        };
+        let person = |id: &str, name: &str| json!({ "guild_id": "10", "roles": [], "user": { "id": id, "username": name } });
+        hear("READY", json!({ "user": { "id": "1", "username": "me" }, "guilds": [{ "id": "10", "name": "home",
+            "channels": [{ "id": "11", "type": 0, "name": "talk" }],
+            "members": [person("7", "wren"), person("8", "zed")] }] }));
+        let say = |id: &str| hear("MESSAGE_CREATE", json!({ "id": id, "channel_id": "11", "guild_id": "10",
+            "author": { "id": "9", "username": "orry" }, "content": id, "timestamp": "2026-01-01T00:00:00+00:00" }));
+        let turn = |live: &mut Live, app: &mut App| {
+            for _ in 0..2 {
+                sender.try_send(janem_discord::ClientEvent::Moved).unwrap();
+                (live.rebuilt, live.people) = (None, None);
+                live.pump(app);
+            }
+        };
+        say("51");
+        turn(&mut live, &mut app);
+        app.guild_index = app.snapshot.guilds.iter().position(|row| row.id == "10").unwrap();
+        turn(&mut live, &mut app);
+
+        // the menu is on the newest message when somebody says something newer
+        app.open_overlay(OverlayKind::Actions);
+        say("52");
+        turn(&mut live, &mut app);
+        assert_eq!(app.selected_message().unwrap().id, "51");
+        // the message goes, and the menu goes with it
+        hear("MESSAGE_DELETE", json!({ "id": "51", "channel_id": "11", "guild_id": "10" }));
+        turn(&mut live, &mut app);
+        assert!(app.overlay.is_none() && app.notice.is_some());
+
+        // a card is about one person, and the list is sorted again under it
+        let on = |app: &App| app.snapshot.members[app.member_index].id.clone();
+        app.member_index = app.snapshot.members.iter().position(|row| row.id == "8").unwrap();
+        app.open_overlay(OverlayKind::Profile);
+        for id in ["2", "3", "4"] {
+            hear("GUILD_MEMBER_ADD", person(id, &format!("a{id}")));
+            let here = json!({ "guild_id": "10", "status": "online", "user": { "id": id } });
+            hear("PRESENCE_UPDATE", here);
+        }
+        turn(&mut live, &mut app);
+        assert_eq!(app.snapshot.members.len(), 5);
+        assert_eq!(on(&app), "8");
+        hear("GUILD_MEMBER_REMOVE", json!({ "guild_id": "10", "user": { "id": "8" } }));
+        turn(&mut live, &mut app);
+        assert!(app.overlay.is_none(), "whoever left has no card to pick from");
     }
 
     #[test]

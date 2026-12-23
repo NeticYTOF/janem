@@ -1503,6 +1503,25 @@ fn apply_dispatch(cache: &CacheView, name: &str, body: &Value) -> Option<ClientE
             let message = cache.message(channel_id, id)?.clone();
             Some(ClientEvent::MessageUpdated { channel_id, message: Box::new(message) })
         }
+        // the message is what changed, so it goes out the way an edit does
+        "MESSAGE_REACTION_ADD" | "MESSAGE_REACTION_REMOVE" | "MESSAGE_REACTION_REMOVE_ALL"
+        | "MESSAGE_REACTION_REMOVE_EMOJI" => {
+            let channel_id = ChannelId::parse(body.get("channel_id")?.as_str()?).ok()?;
+            let id = MessageId::parse(body.get("message_id")?.as_str()?).ok()?;
+            let message = Box::new(cache.message(channel_id, id)?.clone());
+            Some(ClientEvent::MessageUpdated { channel_id, message })
+        }
+        "MESSAGE_DELETE_BULK" => {
+            let channel_id = ChannelId::parse(body.get("channel_id")?.as_str()?).ok()?;
+            let message_id = MessageId::parse(body.get("ids")?.get(0)?.as_str()?).ok()?;
+            Some(ClientEvent::MessageDeleted { channel_id, message_id })
+        }
+        "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" | "GUILD_ROLE_DELETE" | "GUILD_EMOJIS_UPDATE" => {
+            Some(ClientEvent::GuildUpdated(GuildId::parse(body.get("guild_id")?.as_str()?).ok()?))
+        }
+        "CHANNEL_UNREAD_UPDATE" => {
+            Some(ClientEvent::ChannelsUpdated(GuildId::parse(body.get("guild_id")?.as_str()?).ok()?))
+        }
         "MESSAGE_DELETE" => {
             let channel_id = ChannelId::parse(body.get("channel_id")?.as_str()?).ok()?;
             let message_id = MessageId::parse(body.get("id")?.as_str()?).ok()?;
@@ -1580,7 +1599,17 @@ async fn handle_command(
             }
         }
         Command::AddReaction { nonce, channel_id, message_id, emoji } => {
-            match rest.add_reaction(channel_id, message_id, &emoji).await {
+            // picking one you already put there takes it back
+            let mine = cache.read(|cache| {
+                let reactions = cache.message(channel_id, message_id).and_then(|message| message.reactions.as_ref());
+                reactions.is_some_and(|list| list.iter().any(|r| r.me && r.emoji.reaction_text() == emoji))
+            });
+            let done = if mine {
+                rest.remove_reaction(channel_id, message_id, &emoji).await
+            } else {
+                rest.add_reaction(channel_id, message_id, &emoji).await
+            };
+            match done {
                 Ok(()) => {
                     let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
                 }

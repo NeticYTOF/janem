@@ -475,6 +475,14 @@ impl Cache {
             "MESSAGE_CREATE" => self.apply_message_create(body)?,
             "MESSAGE_UPDATE" => self.apply_message_update(body)?,
             "MESSAGE_DELETE" => self.apply_message_delete(body)?,
+            "MESSAGE_DELETE_BULK" => self.apply_delete_bulk(body),
+            "MESSAGE_REACTION_ADD" => self.apply_reaction(body, Some(true)),
+            "MESSAGE_REACTION_REMOVE" => self.apply_reaction(body, Some(false)),
+            "MESSAGE_REACTION_REMOVE_ALL" | "MESSAGE_REACTION_REMOVE_EMOJI" => self.apply_reaction(body, None),
+            "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" => self.apply_role(body),
+            "GUILD_ROLE_DELETE" => self.apply_role_delete(body),
+            "GUILD_EMOJIS_UPDATE" => self.apply_emojis(body),
+            "CHANNEL_UNREAD_UPDATE" => self.apply_unreads(body),
             "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" => self.apply_relationship(body)?,
             "RELATIONSHIP_REMOVE" => self.apply_relationship_remove(body)?,
             "TYPING_START" => self.apply_typing(body)?,
@@ -856,6 +864,125 @@ impl Cache {
         Ok(())
     }
 
+    fn apply_delete_bulk(&mut self, body: &Value) {
+        let Some(channel) = id_in(body, "channel_id").map(ChannelId) else { return };
+        let gone: HashSet<u64> = body
+            .get("ids")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|id| id.as_str()?.parse().ok())
+            .collect();
+        if let Some(list) = self.messages.get_mut(&channel) {
+            list.retain(|message| !gone.contains(&message.id.0));
+        }
+    }
+
+    /// one person's reaction coming or going. with neither, a moderator clearing one emoji off a
+    /// message, or all of them when none is named
+    fn apply_reaction(&mut self, body: &Value, added: Option<bool>) {
+        let (Some(channel), Some(id)) = (id_in(body, "channel_id"), id_in(body, "message_id")) else {
+            return;
+        };
+        let mine = id_in(body, "user_id").is_some_and(|user| self.me.as_ref().map(|me| me.id.0) == Some(user));
+        let emoji = body.get("emoji").and_then(|raw| crate::model::Emoji::deserialize(raw).ok());
+        let Some(message) = self
+            .messages
+            .get_mut(&ChannelId(channel))
+            .and_then(|list| list.iter_mut().rev().find(|message| message.id.0 == id))
+        else {
+            return;
+        };
+        let reactions = message.reactions.get_or_insert_default();
+        let Some(emoji) = emoji else {
+            if added.is_none() {
+                reactions.clear();
+            }
+            return;
+        };
+        // a custom emoji is the one with its id, whatever it has been renamed to
+        let same = |other: &crate::model::Emoji| match emoji.id {
+            Some(id) => other.id == Some(id),
+            None => other.id.is_none() && other.name == emoji.name,
+        };
+        let at = reactions.iter().position(|reaction| same(&reaction.emoji));
+        match (added, at) {
+            (Some(true), Some(at)) => {
+                // a reconnect can say the same thing twice, and yours can only be counted once
+                if !(mine && reactions[at].me) {
+                    reactions[at].count += 1;
+                    reactions[at].me |= mine;
+                }
+            }
+            (Some(true), None) => reactions.push(crate::model::Reaction { count: 1, me: mine, emoji }),
+            (Some(false), Some(at)) => {
+                if !mine || reactions[at].me {
+                    reactions[at].count = reactions[at].count.saturating_sub(1);
+                    reactions[at].me &= !mine;
+                }
+                if reactions[at].count == 0 {
+                    reactions.remove(at);
+                }
+            }
+            (None, Some(at)) => {
+                reactions.remove(at);
+            }
+            _ => {}
+        }
+    }
+
+    fn server_mut(&mut self, body: &Value) -> Option<&mut Guild> {
+        let id = id_in(body, "guild_id")?;
+        self.guilds.iter_mut().find(|guild| guild.id.0 == id)
+    }
+
+    fn apply_role(&mut self, body: &Value) {
+        let Some(role) = body.get("role").and_then(|raw| crate::model::Role::deserialize(raw).ok()) else {
+            return;
+        };
+        if let Some(guild) = self.server_mut(body) {
+            match guild.roles.iter_mut().find(|known| known.id == role.id) {
+                Some(known) => *known = role,
+                None => guild.roles.push(role),
+            }
+        }
+    }
+
+    fn apply_role_delete(&mut self, body: &Value) {
+        let Some(role) = id_in(body, "role_id") else { return };
+        if let Some(guild) = self.server_mut(body) {
+            guild.roles.retain(|known| known.id.0 != role);
+        }
+    }
+
+    fn apply_emojis(&mut self, body: &Value) {
+        let Some(emojis) = body.get("emojis").and_then(|raw| crate::model::each(raw).ok()) else {
+            return;
+        };
+        if let Some(guild) = self.server_mut(body) {
+            guild.emojis = emojis;
+        }
+    }
+
+    /// what another device has read, many channels at once
+    fn apply_unreads(&mut self, body: &Value) {
+        let rows = body.get("channel_unread_updates").and_then(Value::as_array);
+        for row in rows.into_iter().flatten() {
+            let Some(channel) = id_in(row, "id").map(ChannelId) else { continue };
+            let entry = self.read_state.entry(channel).or_insert(ReadState {
+                id: channel,
+                last_message_id: None,
+                mention_count: 0,
+            });
+            if let Some(read) = id_in(row, "last_message_id") {
+                entry.last_message_id = Some(MessageId(read));
+            }
+            if let Some(count) = row.get("mention_count").and_then(Value::as_u64) {
+                entry.mention_count = count as u32;
+            }
+        }
+    }
+
     /// a friend, a block or a request, arriving as its own event
     ///
     /// discord sends the whole relationship, so the row is replaced rather than
@@ -1050,6 +1177,11 @@ impl Cache {
 
 }
 
+/// a number discord wrote as a string
+fn id_in(body: &Value, key: &str) -> Option<u64> {
+    body.get(key)?.as_str()?.parse().ok()
+}
+
 /// leave out of a message what nothing reads once it is in the cache: who the sender is in
 /// this server is asked of the members, and of what a reply answers only who and what is
 fn slim(message: &mut Message) {
@@ -1103,6 +1235,34 @@ mod tests {
             "content": content,
             "timestamp": "2026-12-20T17:00:00+00:00"
         })
+    }
+
+    #[test]
+    fn a_reaction_comes_and_goes_and_yours_is_counted_once() {
+        let mut cache = Cache::new();
+        cache.apply("READY", &json!({ "user": { "id": "1", "username": "me" }, "guilds": [] })).expect("ready");
+        cache.apply("MESSAGE_CREATE", &message_json(700, 200, "hello")).expect("a message");
+        let by = |user: u64, emoji: Value| {
+            json!({ "channel_id": "200", "message_id": "700", "user_id": user.to_string(), "emoji": emoji })
+        };
+        let cat = json!({ "id": "5", "name": "cat" });
+        let up = json!({ "id": null, "name": "\u{1f44d}" });
+        let said = |cache: &Cache| {
+            let list = cache.messages(ChannelId(200), 10);
+            let reactions = list[0].reactions.clone().unwrap_or_default();
+            reactions.iter().map(|r| (r.emoji.reaction_text(), r.count, r.me)).collect::<Vec<_>>()
+        };
+        for body in [by(2, cat.clone()), by(1, cat.clone()), by(1, cat.clone()), by(2, up.clone())] {
+            cache.apply("MESSAGE_REACTION_ADD", &body).expect("added");
+        }
+        assert_eq!(said(&cache), [("cat:5".to_owned(), 2, true), ("\u{1f44d}".to_owned(), 1, false)]);
+        cache.apply("MESSAGE_REACTION_REMOVE", &by(1, cat.clone())).expect("removed");
+        cache.apply("MESSAGE_REACTION_REMOVE", &by(2, up)).expect("removed");
+        assert_eq!(said(&cache), [("cat:5".to_owned(), 1, false)]);
+        cache.apply("MESSAGE_REACTION_REMOVE_ALL", &json!({ "channel_id": "200", "message_id": "700" })).expect("cleared");
+        assert!(said(&cache).is_empty());
+        cache.apply("MESSAGE_DELETE_BULK", &json!({ "channel_id": "200", "ids": ["700"] })).expect("gone");
+        assert!(cache.messages(ChannelId(200), 10).is_empty());
     }
 
     #[test]

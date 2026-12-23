@@ -46,7 +46,6 @@ pub enum Route {
     /// a guild's channels
     GuildChannels,
     /// the threads in a guild that are still active
-    GuildActiveThreads,
     /// a guild's members, paginated
     GuildMembers,
     /// member search in one guild
@@ -118,7 +117,6 @@ impl Route {
             Self::GuildAck => "POST /guilds/{guild}/ack",
             Self::Guild => "GET /guilds/{guild}",
             Self::GuildChannels => "GET /guilds/{guild}/channels",
-            Self::GuildActiveThreads => "GET /guilds/{guild}/threads/active",
             Self::GuildMembers => "GET /guilds/{guild}/members",
             Self::GuildMemberSearch => "GET /guilds/{guild}/members/search",
             Self::Channel => "GET /channels/{channel}",
@@ -131,10 +129,10 @@ impl Route {
             Self::ForumPosts => "GET /channels/{channel}/threads/archived/public",
             Self::ForumPost => "POST /channels/{channel}/threads",
             Self::PollVote => "PUT /channels/{channel}/polls/{message}/answers/{answer}",
-            Self::ChannelCommands => "GET /channels/{channel}/application-commands",
+            Self::ChannelCommands => "GET /channels/{channel}/application-command-index",
             Self::Interaction => "POST /interactions",
-            Self::GifSearch => "GET /tenor/search",
-            Self::GifTrending => "GET /tenor/trending",
+            Self::GifSearch => "GET /gifs/search",
+            Self::GifTrending => "GET /gifs/trending-gifs",
             Self::GuildStickers => "GET /guilds/{guild}/stickers",
             Self::StickerPacks => "GET /sticker-packs",
             Self::Relationships => "GET /users/@me/relationships",
@@ -197,14 +195,6 @@ pub struct Rest {
     token: String,
     base: String,
     limiter: RateLimiter,
-}
-
-/// what discord answers with when it is asked for a guild's active threads: the
-/// threads, and the members who joined them, which are not read here
-#[derive(Debug, serde::Deserialize)]
-struct ActiveThreads {
-    #[serde(default)]
-    threads: Vec<crate::model::Channel>,
 }
 
 impl Rest {
@@ -294,7 +284,9 @@ impl Rest {
         }
 
         if !status.is_success() {
-            return Err(Error::from_http(status.as_u16(), &text));
+            let err = Error::from_http(status.as_u16(), &text);
+            crate::diary::note(|| format!("{route_key} {}: {}", status.as_u16(), err.message()));
+            return Err(err);
         }
 
         if text.is_empty() {
@@ -302,8 +294,10 @@ impl Rest {
                 .map_err(|e| Error::Protocol(format!("empty body: {e}")));
         }
 
-        serde_json::from_str(&text)
-            .map_err(|e| Error::Protocol(format!("bad json from {path}: {e}")))
+        serde_json::from_str(&text).map_err(|e| {
+            crate::diary::note(|| format!("{route_key} could not be read: {e}"));
+            Error::Protocol(format!("bad json from {path}: {e}"))
+        })
     }
 
     fn absorb_headers(&self, route_key: &str, major: Option<u64>, headers: &HeaderMap) {
@@ -408,14 +402,18 @@ impl Rest {
             .await
     }
 
-    /// the slash commands this channel offers
-    ///
-    /// the client route, which returns the global commands plus the ones this guild
-    /// registered, filtered to what this account may run
-    pub async fn channel_commands(&self, channel: ChannelId) -> Result<Vec<crate::model::AppCommand>, Error> {
-        let path = format!("/channels/{channel}/application-commands?with_applications=true");
+    /// the slash commands a server offers, or a conversation outside one
+    pub async fn commands(
+        &self,
+        guild: Option<GuildId>,
+        channel: ChannelId,
+    ) -> Result<Vec<crate::model::AppCommand>, Error> {
+        let (path, major) = match guild {
+            Some(guild) => (format!("/guilds/{guild}/application-command-index"), guild.0),
+            None => (format!("/channels/{channel}/application-command-index"), channel.0),
+        };
         let body: Value = self
-            .request(Method::Get, Route::ChannelCommands, &path, Some(channel.0), None, None)
+            .request(Method::Get, Route::ChannelCommands, &path, Some(major), None, None)
             .await?;
         let list = body
             .get("application_commands")
@@ -425,6 +423,8 @@ impl Rest {
         Ok(list
             .into_iter()
             .filter_map(|command| serde_json::from_value(command).ok())
+            // the ones for a person or a message are not typed
+            .filter(|command: &crate::model::AppCommand| command.kind <= 1)
             .collect())
     }
 
@@ -484,14 +484,15 @@ impl Rest {
 
     /// gifs for what was typed
     ///
-    /// this is discord's own tenor route, the one its clients use, so it needs the
+    /// this is discord's own gif route, the one its clients use, so it needs the
     /// account session rather than a key. a query with spaces or emoji is encoded
     /// here rather than left to the caller.
     pub async fn gif_search(&self, query: &str, limit: u8) -> Result<Vec<crate::Gif>, Error> {
         let path = format!(
-            "/tenor/search?q={}&limit={}&locale=en-US",
+            "/gifs/search?q={}&limit={}&provider=tenor&locale=en-US&media_format=gif",
             urlencode(query),
-            limit.clamp(1, 50)
+            // discord refuses to be asked for fewer than twenty
+            limit.clamp(20, 50)
         );
         let body: Value = self
             .request(Method::Get, Route::GifSearch, &path, None, None, None)
@@ -508,10 +509,10 @@ impl Rest {
         guild: GuildId,
     ) -> Result<Vec<crate::model::Sticker>, Error> {
         let path = format!("/guilds/{guild}/stickers");
-        let list: Vec<crate::model::Sticker> = self
+        let list: crate::model::Each<crate::model::Sticker> = self
             .request(Method::Get, Route::GuildStickers, &path, Some(guild.0), None, None)
             .await?;
-        Ok(list)
+        Ok(list.0)
     }
 
     /// every sticker pack discord ships, flattened, each sticker knowing its pack
@@ -564,7 +565,10 @@ impl Rest {
 
     /// what is worth showing before anything is typed
     pub async fn gif_trending(&self, limit: u8) -> Result<Vec<crate::Gif>, Error> {
-        let path = format!("/tenor/trending?limit={}&locale=en-US", limit.clamp(1, 50));
+        let path = format!(
+            "/gifs/trending-gifs?limit={}&provider=tenor&locale=en-US&media_format=gif",
+            limit.clamp(20, 50)
+        );
         let body: Value = self
             .request(Method::Get, Route::GifTrending, &path, None, None, None)
             .await?;
@@ -600,8 +604,9 @@ impl Rest {
     /// one guild's channels
     pub async fn guild_channels(&self, guild: GuildId) -> Result<Vec<crate::model::Channel>, Error> {
         let path = format!("/guilds/{guild}/channels");
-        self.request(Method::Get, Route::GuildChannels, &path, Some(guild.0), None, None)
-            .await
+        let page: crate::model::Each<_> = self.request(Method::Get, Route::GuildChannels, &path, Some(guild.0), None, None)
+            .await?;
+        Ok(page.0)
     }
 
     /// the query for a page of messages: a limit, and one direction at most
@@ -624,22 +629,6 @@ impl Rest {
         format!("around={around}&limit={}", limit.clamp(1, 100))
     }
 
-    /// the threads of a guild that are still active
-    ///
-    /// discord answers with the threads and the members who have joined them, so the
-    /// page is decoded for its threads and the member list is left alone: a thread is
-    /// opened by reading it, which asks for its messages and not for its members
-    pub async fn guild_active_threads(
-        &self,
-        guild: GuildId,
-    ) -> Result<Vec<crate::model::Channel>, Error> {
-        let path = format!("/guilds/{guild}/threads/active");
-        let page: ActiveThreads = self
-            .request(Method::Get, Route::GuildActiveThreads, &path, Some(guild.0), None, None)
-            .await?;
-        Ok(page.threads)
-    }
-
     /// a page of messages, newest first, before the given id when one is passed
     ///
     /// `after` pages the other way, which is how a thread's first message is asked
@@ -653,8 +642,9 @@ impl Rest {
         limit: u8,
     ) -> Result<Vec<crate::model::Message>, Error> {
         let path = format!("/channels/{channel}/messages?{}", Rest::message_page(before, after, limit));
-        self.request(Method::Get, Route::ChannelMessages, &path, Some(channel.0), None, None)
-            .await
+        let page: crate::model::Each<_> = self.request(Method::Get, Route::ChannelMessages, &path, Some(channel.0), None, None)
+            .await?;
+        Ok(page.0)
     }
 
     /// a page of messages with one message in the middle of it
@@ -672,8 +662,9 @@ impl Rest {
             "/channels/{channel}/messages?{}",
             Rest::around_page(around, limit)
         );
-        self.request(Method::Get, Route::ChannelMessages, &path, Some(channel.0), None, None)
-            .await
+        let page: crate::model::Each<_> = self.request(Method::Get, Route::ChannelMessages, &path, Some(channel.0), None, None)
+            .await?;
+        Ok(page.0)
     }
 
     /// send a message, optionally as a reply
@@ -1112,7 +1103,7 @@ impl Rest {
 
     /// every direct message and group dm this account has open
     pub async fn direct_messages(&self) -> Result<Vec<crate::model::Channel>, Error> {
-        self.request(
+        let page: crate::model::Each<_> = self.request(
             Method::Get,
             Route::UserChannels,
             "/users/@me/channels",
@@ -1120,7 +1111,8 @@ impl Rest {
             None,
             None,
         )
-        .await
+        .await?;
+        Ok(page.0)
     }
 
     pub async fn send_message(
@@ -1220,8 +1212,9 @@ impl Rest {
     /// the pinned messages in a channel
     pub async fn pins(&self, channel: ChannelId) -> Result<Vec<crate::model::Message>, Error> {
         let path = format!("/channels/{channel}/pins");
-        self.request(Method::Get, Route::Pins, &path, Some(channel.0), None, None)
-            .await
+        let page: crate::model::Each<_> = self.request(Method::Get, Route::Pins, &path, Some(channel.0), None, None)
+            .await?;
+        Ok(page.0)
     }
 
     /// pin a message in a channel, or unpin it

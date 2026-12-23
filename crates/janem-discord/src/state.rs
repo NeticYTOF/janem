@@ -8,7 +8,7 @@
 //! event has brought it yet, and the interface draws a loading state instead of
 //! inventing a value.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, RwLock};
 
 use serde::Deserialize;
@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use crate::error::Error;
 use crate::ids::{ChannelId, GuildId, MessageId, UserId};
-use crate::model::{Channel, Guild, Member, Message, ReadState, Relationship, User};
+use crate::model::{PermissionOverwrite, Channel, Guild, Member, Message, ReadState, Relationship, User};
 
 /// how many messages one channel keeps in memory before the oldest are dropped
 pub const MESSAGES_PER_CHANNEL: usize = 200;
@@ -102,6 +102,8 @@ pub struct Cache {
     me: Option<User>,
     guilds: Vec<Guild>,
     channels: HashMap<ChannelId, Channel>,
+    /// the channels this account may not look into, which discord names all the same
+    hidden: HashSet<ChannelId>,
     messages: HashMap<ChannelId, VecDeque<Message>>,
     users: HashMap<UserId, User>,
     members: HashMap<GuildId, HashMap<UserId, Member>>,
@@ -204,7 +206,7 @@ impl Cache {
         let mut list: Vec<&Channel> = self
             .channels
             .values()
-            .filter(|c| c.guild_id == Some(guild))
+            .filter(|c| c.guild_id == Some(guild) && !self.hidden.contains(&c.id))
             .collect();
         list.sort_by_key(|c| (c.position.unwrap_or(0), c.id.0));
         list
@@ -354,6 +356,9 @@ impl Cache {
         let mut out: HashMap<GuildId, (u32, u32)> = HashMap::new();
         for channel in self.channels.values() {
             let Some(guild) = channel.guild_id.filter(|id| wanted(*id)) else { continue };
+            if self.hidden.contains(&channel.id) {
+                continue;
+            }
             let count = out.entry(guild).or_default();
             count.0 += u32::from(self.is_unread(channel.id));
             count.1 += self.read_state.get(&channel.id).map_or(0, |state| state.mention_count);
@@ -411,6 +416,10 @@ impl Cache {
             "GUILD_DELETE" => {
                 if let Some(id) = body.get("id").and_then(|v| v.as_str()) {
                     let id = GuildId::parse(id)?;
+                    // discord having trouble with a server is not the same as leaving it
+                    if body.get("unavailable").and_then(Value::as_bool) == Some(true) {
+                        return Ok(());
+                    }
                     self.guilds.retain(|g| g.id != id);
                     // everything that was only about this server goes with it
                     let (messages, typing, read) =
@@ -424,6 +433,8 @@ impl Cache {
                         }
                         stays
                     });
+                    let channels = &self.channels;
+                    self.hidden.retain(|channel| channels.contains_key(channel));
                     self.members.remove(&id);
                     self.crowds.remove(&id);
                     self.presences.retain(|(guild, _), _| *guild != id);
@@ -454,6 +465,8 @@ impl Cache {
             // the same members arrive this way whether the gateway chunked them or
             // the rest api paged them, so both go through one door
             "GUILD_MEMBERS_CHUNK" => self.apply_members(body)?,
+            "GUILD_MEMBER_LIST_UPDATE" => self.apply_member_list(body)?,
+            "THREAD_LIST_SYNC" => self.apply_thread_list(body)?,
             "MESSAGE_ACK" => self.apply_ack(body)?,
             _ => {}
         }
@@ -482,12 +495,18 @@ impl Cache {
 
         if let Some(guilds) = body.get("guilds").and_then(|v| v.as_array()) {
             for raw in guilds {
-                let guild: Guild = Guild::deserialize(raw)
-                    .map_err(|e| Error::Protocol(format!("ready.guild: {e}")))?;
-                self.ingest_guild(guild);
+                // one that is down has only its id, and is sent again when it is back
+                if raw.get("unavailable").and_then(Value::as_bool) == Some(true) {
+                    continue;
+                }
+                // one server that cannot be read is not a reason to lose the others
+                if let Err(err) = self.apply_guild(raw) {
+                    crate::diary::note(|| format!("left out a server: {err}"));
+                }
             }
         }
-        if let Some(states) = body.get("read_state").and_then(|v| v.as_array()) {
+        let states = body.get("read_state").map(|states| states.get("entries").unwrap_or(states));
+        if let Some(states) = states.and_then(|v| v.as_array()) {
             for raw in states {
                 if let Ok(state) = ReadState::deserialize(raw) {
                     self.read_state.insert(state.id, state);
@@ -498,9 +517,11 @@ impl Cache {
     }
 
     fn ingest_guild(&mut self, guild: Guild) {
+        let id = guild.id;
         self.stir(guild.id);
-        for channel in &guild.channels {
-            self.channels.insert(channel.id, channel.clone());
+        for channel in guild.channels.iter().chain(&guild.threads) {
+            // inside its server a channel does not say which server that is
+            self.channels.insert(channel.id, Channel { guild_id: Some(guild.id), ..channel.clone() });
         }
         if let Some(members) = &guild.members {
             let entry = self.members.entry(guild.id).or_default();
@@ -547,18 +568,153 @@ impl Cache {
                 existing.roles = guild.roles;
                 existing.emojis = guild.emojis;
                 existing.member_count = guild.member_count;
+                existing.owner_id = guild.owner_id;
             }
             None => self.guilds.push(Guild {
                 channels: Vec::new(),
+                threads: Vec::new(),
                 members: None,
                 presences: None,
                 ..guild
             }),
         }
+        self.look(id, None);
+    }
+
+    /// work out again which channels of a server this account may look into: all of them, or one
+    fn look(&mut self, guild: GuildId, only: Option<ChannelId>) {
+        const VIEW: u64 = 1 << 10;
+        const ADMINISTRATOR: u64 = 1 << 3;
+        let Some(server) = self.guilds.iter().find(|g| g.id == guild) else { return };
+        let me = self.me.as_ref().map(|me| me.id);
+        let mine = me.and_then(|me| self.members.get(&guild)?.get(&me)).map(|member| &member.roles);
+        let bits = |text: &str| text.parse::<u64>().unwrap_or(0);
+        // the role everybody has carries the server's own id
+        let has = |role: u64| {
+            role == guild.0 || mine.is_some_and(|mine| mine.iter().any(|id| id.0 == role))
+        };
+        let base = server
+            .roles
+            .iter()
+            .filter(|role| has(role.id.0))
+            .fold(0, |all, role| all | bits(&role.permissions));
+        // without knowing the account's roles there is nothing to go by, and a channel that
+        // turns out to be closed is better than one that is missing
+        let all = mine.is_none()
+            || server.roles.is_empty()
+            || (server.owner_id.is_some() && server.owner_id == me)
+            || base & ADMINISTRATOR != 0;
+        let sees = |channel: &Channel| {
+            // a thread is seen by whoever sees the channel it is in
+            let thread = matches!(channel.kind, 10..=12);
+            let place = channel.parent_id.filter(|_| thread).and_then(|id| self.channels.get(&id));
+            let mut can = base;
+            let rules = &place.unwrap_or(channel).permission_overwrites;
+            let mut lay = |wanted: &dyn Fn(&PermissionOverwrite) -> bool| {
+                let (mut deny, mut allow) = (0, 0);
+                for rule in rules.iter().filter(|rule| wanted(rule)) {
+                    deny |= bits(&rule.deny);
+                    allow |= bits(&rule.allow);
+                }
+                can = can & !deny | allow;
+            };
+            lay(&|rule| rule.id == guild.0);
+            lay(&|rule| rule.kind == 0 && rule.id != guild.0 && has(rule.id));
+            lay(&|rule| rule.kind == 1 && me.is_some_and(|me| me.0 == rule.id));
+            can & VIEW != 0
+        };
+        let looked: Vec<(ChannelId, bool)> = match only {
+            Some(id) => self.channels.get(&id).map(|channel| (id, all || sees(channel))).into_iter().collect(),
+            None => self
+                .channels
+                .values()
+                .filter(|channel| channel.guild_id == Some(guild))
+                .map(|channel| (channel.id, all || sees(channel)))
+                .collect(),
+        };
+        for (id, sees) in looked {
+            if sees {
+                self.hidden.remove(&id);
+            } else {
+                self.hidden.insert(id);
+            }
+        }
+    }
+
+    /// the threads of a server that are going on, the newest first
+    pub fn threads(&self, guild: GuildId) -> Vec<Channel> {
+        let over = |thread: &Channel| {
+            let about = thread.thread_metadata.as_ref();
+            about.and_then(|about| about.get("archived")).and_then(Value::as_bool) == Some(true)
+        };
+        let mut list: Vec<Channel> = self
+            .channels(guild)
+            .into_iter()
+            .filter(|channel| matches!(channel.kind, 10..=12) && !over(channel))
+            .cloned()
+            .collect();
+        list.sort_by_key(|thread| std::cmp::Reverse(thread.last_message_id.map_or(thread.id.0, |id| id.0)));
+        list
+    }
+
+    /// where to ask for a server's people from: the channel of it that was read last, or the
+    /// first one there is to read
+    pub fn seat(&self, guild: GuildId) -> Option<ChannelId> {
+        let here = |id: &&ChannelId| self.channels.get(id).is_some_and(|c| c.guild_id == Some(guild) && c.is_textual());
+        self.opened.iter().rev().find(here).copied().or_else(|| {
+            self.channels(guild).into_iter().find(|channel| channel.is_textual()).map(|channel| channel.id)
+        })
+    }
+
+    /// how many of a server's people are known
+    pub fn known_people(&self, guild: GuildId) -> usize {
+        self.members.get(&guild).map_or(0, HashMap::len)
+    }
+
+    /// the list beside a conversation, as discord sends it: people and headings by position
+    fn apply_member_list(&mut self, body: &Value) -> Result<(), Error> {
+        let guild = GuildId::parse(body.get("guild_id").and_then(Value::as_str).unwrap_or_default())?;
+        let ops = body.get("ops").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+        for op in ops {
+            let many = op.get("items").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+            for raw in many.iter().chain(op.get("item")).filter_map(|item| item.get("member")) {
+                let Ok(member) = Member::deserialize(raw) else { continue };
+                let Some(user) = &member.user else { continue };
+                let id = user.id;
+                self.remember_user(user);
+                if let Some(status) = raw.pointer("/presence/status").and_then(Value::as_str) {
+                    self.presences.insert((guild, id), status_word(status));
+                }
+                self.members.entry(guild).or_default().insert(id, member);
+            }
+        }
+        self.stir(guild);
+        Ok(())
+    }
+
+    /// the threads of the channels being looked at
+    fn apply_thread_list(&mut self, body: &Value) -> Result<(), Error> {
+        let guild = GuildId::parse(body.get("guild_id").and_then(Value::as_str).unwrap_or_default())?;
+        for raw in body.get("threads").and_then(Value::as_array).into_iter().flatten() {
+            if let Ok(thread) = Channel::deserialize(raw) {
+                let id = thread.id;
+                self.channels.insert(id, Channel { guild_id: Some(guild), ..thread });
+                self.look(guild, Some(id));
+            }
+        }
+        Ok(())
     }
 
     fn apply_guild(&mut self, body: &Value) -> Result<(), Error> {
-        let guild = Guild::deserialize(body)
+        // some accounts are sent a server with what it is called kept in a box of its own
+        let boxed = body.get("properties").and_then(Value::as_object).map(|inside| {
+            let mut flat = body.clone();
+            if let Some(flat) = flat.as_object_mut() {
+                flat.extend(inside.clone());
+            }
+            flat
+        });
+        let guild = Guild::deserialize(boxed.as_ref().unwrap_or(body))
             .map_err(|e| Error::Protocol(format!("guild: {e}")))?;
         self.ingest_guild(guild);
         Ok(())
@@ -567,7 +723,11 @@ impl Cache {
     fn apply_channel(&mut self, body: &Value) -> Result<(), Error> {
         let channel = Channel::deserialize(body)
             .map_err(|e| Error::Protocol(format!("channel: {e}")))?;
-        self.channels.insert(channel.id, channel);
+        let (id, guild) = (channel.id, channel.guild_id);
+        self.channels.insert(id, channel);
+        if let Some(guild) = guild {
+            self.look(guild, Some(id));
+        }
         Ok(())
     }
 
@@ -715,7 +875,10 @@ impl Cache {
     }
 
     fn apply_presence(&mut self, body: &Value) -> Result<(), Error> {
-        let user_id = UserId::parse(body.get("user").and_then(|v| v.as_str()).unwrap_or_default())?;
+        let user_id = body
+            .get("user")
+            .and_then(crate::model::user_in)
+            .ok_or_else(|| Error::Protocol("a status with nobody in it".into()))?;
         let guild_id = body
             .get("guild_id")
             .and_then(|v| v.as_str())
@@ -750,6 +913,9 @@ impl Cache {
         }
         self.members.entry(guild_id).or_default().insert(user_id, member);
         self.stir(guild_id);
+        if self.me.as_ref().is_some_and(|me| me.id == user_id) {
+            self.look(guild_id, None);
+        }
         Ok(())
     }
 
@@ -1119,6 +1285,84 @@ mod tests {
         assert_eq!(cache.me().unwrap().username, "aarav");
         assert_eq!(cache.guilds().len(), 1);
         assert_eq!(cache.channels(GuildId(100)).len(), 1);
+    }
+
+    /// a server the way discord sends one: ids as strings, and channels that do not say where
+    fn server(id: &str, channels: Value, roles: Value) -> Value {
+        json!({
+            "id": id, "name": "somewhere", "owner_id": "77", "channels": channels, "roles": roles,
+            "members": [{ "user": { "id": "1", "username": "me" }, "roles": ["31"] }],
+            "presences": [{ "user": { "id": "9" }, "status": "idle", "activities": [] }],
+            "emojis": [{ "id": 5.5 }], "threads": [], "member_count": null
+        })
+    }
+
+    fn ready(guilds: Value) -> Cache {
+        let mut cache = Cache::new();
+        cache
+            .apply("READY", &json!({ "user": { "id": "1", "username": "me" }, "guilds": guilds,
+                "read_state": { "entries": [{ "id": "11", "last_message_id": 0, "mention_count": 2 }] } }))
+            .unwrap();
+        cache
+    }
+
+    #[test]
+    fn every_server_loads_the_way_discord_really_sends_them() {
+        let rules = json!([{ "id": "31", "type": 0, "allow": "1024", "deny": "0" }]);
+        let cache = ready(json!([
+            { "id": "5", "unavailable": true },
+            { "id": "6", "name": null, "channels": "nonsense" },
+            server("10", json!([{ "id": "11", "type": 0, "name": "general", "permission_overwrites": rules }]), json!([])),
+            { "id": "20", "properties": { "name": "boxed" }, "channels": [{ "id": "21", "type": 0 }] },
+        ]));
+        let names: Vec<&str> = cache.guilds().iter().map(|guild| guild.name.as_str()).collect();
+        assert_eq!(names, ["somewhere", "boxed"]);
+        assert_eq!((cache.channels(GuildId(10)).len(), cache.channels(GuildId(20)).len()), (1, 1));
+        assert_eq!(cache.presences.get(&(GuildId(10), UserId(9))), Some(&"idle"));
+        assert_eq!(cache.guild_summary(GuildId(10)).mentions, 2);
+    }
+
+    #[test]
+    fn a_channel_this_account_may_not_look_into_is_not_listed() {
+        let roles = |everyone: &str, mine: &str| {
+            json!([{ "id": "10", "name": "@everyone", "permissions": everyone },
+                   { "id": "31", "name": "mine", "permissions": mine }])
+        };
+        let shut = |more: Value| {
+            let mut rules = vec![json!({ "id": "10", "type": 0, "allow": "0", "deny": "1024" })];
+            rules.extend(more.as_array().unwrap().iter().cloned());
+            rules
+        };
+        let channels = json!([
+            { "id": "11", "type": 0, "position": 1 },
+            { "id": "12", "type": 0, "position": 2, "permission_overwrites": shut(json!([])) },
+            { "id": "13", "type": 0, "position": 3, "permission_overwrites": shut(json!([{ "id": "31", "type": 0, "allow": "1024", "deny": "0" }])) },
+            { "id": "14", "type": 0, "position": 4, "permission_overwrites": shut(json!([{ "id": "1", "type": 1, "allow": "1024", "deny": "0" }])) },
+            { "id": "15", "type": 11, "position": 5, "parent_id": "12" },
+        ]);
+        let seen = |cache: &Cache| cache.channels(GuildId(10)).iter().map(|c| c.id.0).collect::<Vec<_>>();
+        let mut cache = ready(json!([server("10", channels.clone(), roles("1024", "0"))]));
+        assert_eq!(seen(&cache), [11, 13, 14]);
+        // losing the role closes what it opened, and an administrator sees everything
+        cache.apply("GUILD_MEMBER_UPDATE", &json!({ "guild_id": "10", "user": { "id": "1", "username": "me" }, "roles": [] })).unwrap();
+        assert_eq!(seen(&cache), [11, 14]);
+        assert_eq!(seen(&ready(json!([server("10", channels, roles("1024", "8"))]))), [11, 12, 13, 14, 15]);
+    }
+
+    #[test]
+    fn the_list_beside_a_conversation_fills_in_the_people() {
+        let mut cache = ready(json!([server("10", json!([{ "id": "11", "type": 0 }]), json!([]))]));
+        let person = |id: &str| json!({ "member": { "user": { "id": id, "username": id }, "roles": [],
+            "presence": { "status": "dnd", "user": { "id": id } } } });
+        cache
+            .apply("GUILD_MEMBER_LIST_UPDATE", &json!({ "guild_id": "10", "ops": [
+                { "op": "SYNC", "range": [0, 99], "items": [{ "group": { "id": "online", "count": 2 } }, person("40"), person("41")] },
+                { "op": "INSERT", "index": 3, "item": person("42") },
+                { "op": "DELETE", "index": 1 } ] }))
+            .unwrap();
+        assert_eq!(cache.known_people(GuildId(10)), 4);
+        assert_eq!(cache.presences.get(&(GuildId(10), UserId(42))), Some(&"dnd"));
+        assert_eq!(cache.seat(GuildId(10)), Some(ChannelId(11)));
     }
 
     #[test]

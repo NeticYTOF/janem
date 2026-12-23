@@ -32,6 +32,10 @@ pub mod op {
     pub const RECONNECT: u8 = 7;
     /// the session is invalid, identify again
     pub const INVALID_SESSION: u8 = 9;
+    /// the people whose names start with something
+    pub const FIND_PEOPLE: u8 = 8;
+    /// what a channel being looked at shows beside it
+    pub const LOOK_AT: u8 = 14;
     /// the first frame, carries heartbeat_interval
     pub const HELLO: u8 = 10;
     /// our heartbeat was acknowledged
@@ -183,6 +187,37 @@ pub fn resume(token: &str, session_id: &str, sequence: u64) -> Value {
     json!({
         "op": op::RESUME,
         "d": { "token": token, "session_id": session_id, "seq": sequence }
+    })
+}
+
+/// ask for what a person looking at a channel sees: who is in the list beside it, a hundred
+/// at a time, and the threads and the typing in it
+///
+/// a big server says nothing about its people until it is asked this way, and the request that
+/// lists them all is only for bots
+pub fn look_at(guild: &str, channel: &str, known: usize) -> Value {
+    let from = known / 100 * 100;
+    let mut ranges = vec![json!([0, 99])];
+    if from > 0 {
+        ranges.push(json!([from, from + 99]));
+    }
+    json!({
+        "op": op::LOOK_AT,
+        "d": {
+            "guild_id": guild,
+            "typing": true,
+            "activities": true,
+            "threads": true,
+            "channels": { channel: ranges }
+        }
+    })
+}
+
+/// ask for the people of a server whose names start with something
+pub fn find_people(guild: &str, query: &str, limit: u16) -> Value {
+    json!({
+        "op": op::FIND_PEOPLE,
+        "d": { "guild_id": guild, "query": query, "limit": limit.clamp(1, 100), "presences": true }
     })
 }
 

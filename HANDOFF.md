@@ -41,6 +41,11 @@
 >   `start_backend` must enter its runtime before `Client::spawn`: without that janem panicked
 >   the moment any real session opened. A test in `main.rs` holds it.
 >   `JANEM_PACE=<file>` writes one line a second of frame times and counts, with no names or content.
+> - **Real data** (first live session): lists are read with `model::each`, which leaves out the one
+>   thing it cannot read; before, one odd field lost every server. Channels inside a server do not
+>   say which server they are in. `Cache::look` hides what the account may not see. People come from
+>   gateway op 14 (`gateway::look_at`) and op 8, threads from READY and THREAD_LIST_SYNC: the REST
+>   lists for both are for bots. `JANEM_LOG=<file>` writes what failed, with no content, names or ids.
 > - **Big accounts** (after `22278d4`). Measure with
 >   `cargo run --release --example weigh -p janem-tui [-- huge]`; the mock is far too small to show any of it.
 >   - `store.rs` reads a channel's file from its end (`tail`), leaves out what it already has

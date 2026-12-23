@@ -12,6 +12,7 @@ pub mod auth;
 pub mod login_driver;
 pub mod client;
 pub mod config;
+mod diary;
 pub mod error;
 pub mod gateway;
 pub mod gifs;

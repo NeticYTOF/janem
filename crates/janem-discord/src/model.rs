@@ -6,13 +6,68 @@
 //! fields are `None`, and a malformed required field is a protocol error, not a
 //! panic.
 
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::ids::{AttachmentId, ChannelId, EmojiId, GuildId, MessageId, RoleId, UserId};
 
 /// the untouched json a struct was built from
 pub type Raw = Option<Value>;
+
+/// a list where one thing janem cannot read costs that one thing and not the rest, because
+/// discord adds shapes to everything and a server is worth more than one odd emoji in it
+pub(crate) fn each<'de, D, T>(d: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    each_of_some(d).map(Option::unwrap_or_default)
+}
+
+/// the same, for a list that may not be there
+fn each_of_some<'de, D, T>(d: D) -> Result<Option<Vec<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    let list = Option::<Vec<Value>>::deserialize(d)?;
+    Ok(list.map(|list| list.into_iter().filter_map(one).collect()))
+}
+
+/// one thing out of a list, or nothing and a line in the diary
+fn one<T: DeserializeOwned>(value: Value) -> Option<T> {
+    serde_json::from_value(value)
+        .inspect_err(|err| {
+            crate::diary::note(|| format!("left out one {}: {err}", std::any::type_name::<T>()))
+        })
+        .ok()
+}
+
+/// a list on its own, as a page of messages is
+#[derive(Debug, Deserialize)]
+#[serde(transparent, bound = "T: DeserializeOwned")]
+pub(crate) struct Each<T>(#[serde(deserialize_with = "each")] pub Vec<T>);
+
+/// discord writes null where it means nothing, and that is not a reason to drop the rest
+fn or_default<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Option::<T>::deserialize(d).map(Option::unwrap_or_default)
+}
+
+/// a person, or only their id
+fn whose<'de, D: Deserializer<'de>>(d: D) -> Result<UserId, D::Error> {
+    let value = Value::deserialize(d)?;
+    user_in(&value).ok_or_else(|| serde::de::Error::custom("nobody"))
+}
+
+/// the id in a person, or in what is only their id
+pub(crate) fn user_in(value: &Value) -> Option<UserId> {
+    value.get("id").unwrap_or(value).as_str().and_then(|id| UserId::parse(id).ok())
+}
 
 /// a user, as it appears on a message author or a member
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -37,9 +92,9 @@ pub struct User {
 /// came from, and how many there are altogether
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct SearchResults {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub total_results: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each")]
     pub messages: Vec<Vec<Message>>,
 }
 
@@ -64,7 +119,7 @@ pub struct Profile {
     pub banner: Option<String>,
     #[serde(default)]
     pub accent_color: Option<i64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each")]
     pub mutual_guilds: Vec<MutualGuild>,
 }
 
@@ -146,7 +201,7 @@ pub struct Member {
     pub user: Option<User>,
     #[serde(default)]
     pub nick: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each")]
     pub roles: Vec<RoleId>,
     #[serde(default)]
     pub joined_at: Option<String>,
@@ -165,17 +220,17 @@ pub struct Member {
 pub struct Role {
     pub id: RoleId,
     pub name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub color: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub hoist: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub position: i32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub permissions: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub managed: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub mentionable: bool,
     #[serde(default)]
     pub raw: Raw,
@@ -238,9 +293,9 @@ pub struct Reaction {
 pub struct Attachment {
     pub id: AttachmentId,
     pub filename: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub size: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub url: String,
     #[serde(default)]
     pub proxy_url: Option<String>,
@@ -261,17 +316,17 @@ pub struct Attachment {
 /// discord expects
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AppCommand {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub description: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub application_id: String,
-    #[serde(rename = "type", default)]
+    #[serde(rename = "type", default, deserialize_with = "or_default")]
     pub kind: u8,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each")]
     pub options: Vec<CommandOption>,
 }
 
@@ -292,7 +347,7 @@ pub struct GuildFolder {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<u32>,
     /// the servers in it, in the order they are drawn
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each")]
     pub guild_ids: Vec<String>,
 }
 
@@ -322,7 +377,7 @@ impl GuildFolder {
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 pub struct UserSettings {
     /// the rail's folders, in order, when the account has any
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each_of_some")]
     pub guild_folders: Option<Vec<GuildFolder>>,
 }
 
@@ -347,7 +402,7 @@ impl AppCommand {
 /// the same word: a colour offered as "blue" can be the number 3 underneath
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CommandChoice {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub name: String,
     /// what the command wants back, which may be a string, a number or a yes or no
     #[serde(default)]
@@ -357,18 +412,18 @@ pub struct CommandChoice {
 /// one option of a slash command
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CommandOption {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub description: String,
-    #[serde(rename = "type", default)]
+    #[serde(rename = "type", default, deserialize_with = "or_default")]
     pub kind: u8,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub required: bool,
     /// the values it will take, when it only takes some
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each")]
     pub choices: Vec<CommandChoice>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each")]
     pub options: Vec<CommandOption>,
 }
 
@@ -378,11 +433,11 @@ pub struct CommandOption {
 /// without another fetch is the name
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct StickerItem {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub name: String,
-    #[serde(rename = "format_type", default)]
+    #[serde(rename = "format_type", default, deserialize_with = "or_default")]
     pub format_type: u8,
 }
 
@@ -392,13 +447,13 @@ pub struct StickerItem {
 /// and a picture without another fetch
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Sticker {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub name: String,
     #[serde(default)]
     pub description: Option<String>,
-    #[serde(rename = "format_type", default)]
+    #[serde(rename = "format_type", default, deserialize_with = "or_default")]
     pub format_type: u8,
     /// the pack it belongs to, filled in when the list is flattened
     #[serde(skip)]
@@ -429,9 +484,9 @@ impl Sticker {
 /// a poll on a message
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Poll {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub question: PollQuestion,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each")]
     pub answers: Vec<PollAnswer>,
     #[serde(default)]
     pub results: Option<PollResults>,
@@ -440,43 +495,43 @@ pub struct Poll {
 /// what a poll asks
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PollQuestion {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub text: String,
 }
 
 /// one answer someone can pick
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PollAnswer {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub answer_id: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub poll_media: PollMedia,
 }
 
 /// the text an answer shows
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PollMedia {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub text: String,
 }
 
 /// what the votes add up to
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PollResults {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each")]
     pub answer_counts: Vec<PollCount>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub is_finalized: bool,
 }
 
 /// how many votes one answer has
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PollCount {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub id: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub count: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub me_voted: bool,
 }
 
@@ -485,7 +540,7 @@ pub struct PollCount {
 pub struct EmbedField {
     pub name: String,
     pub value: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub inline: bool,
 }
 
@@ -502,7 +557,7 @@ pub struct Embed {
     pub kind: Option<String>,
     #[serde(default)]
     pub color: Option<u32>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each")]
     pub fields: Vec<EmbedField>,
     #[serde(default)]
     pub author: Option<Value>,
@@ -519,12 +574,13 @@ pub struct Embed {
 /// a permission overwrite on a channel
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PermissionOverwrite {
+    #[serde(deserialize_with = "crate::ids::number")]
     pub id: u64,
     #[serde(rename = "type")]
     pub kind: u8,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub allow: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub deny: String,
 }
 
@@ -544,7 +600,7 @@ pub struct Channel {
     pub position: Option<i32>,
     #[serde(default)]
     pub parent_id: Option<ChannelId>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each")]
     pub permission_overwrites: Vec<PermissionOverwrite>,
     #[serde(default)]
     pub nsfw: Option<bool>,
@@ -552,15 +608,15 @@ pub struct Channel {
     pub last_message_id: Option<MessageId>,
     #[serde(default)]
     pub rate_limit_per_user: Option<u32>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each_of_some")]
     pub recipients: Option<Vec<User>>,
     #[serde(default)]
     pub thread_metadata: Option<Value>,
     /// the tags this forum offers, empty on anything that is not a forum
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each")]
     pub available_tags: Vec<ForumTag>,
     /// the tags a post carries, as ids into its forum's list
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each")]
     pub applied_tags: Vec<String>,
     /// zero for newest activity first, one for creation order
     #[serde(default)]
@@ -662,9 +718,9 @@ pub struct Message {
     pub author: User,
     #[serde(default)]
     pub member: Option<Member>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub content: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub timestamp: String,
     #[serde(default)]
     pub edited_timestamp: Option<String>,
@@ -672,23 +728,23 @@ pub struct Message {
     pub tts: Option<bool>,
     #[serde(default)]
     pub mention_everyone: Option<bool>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each")]
     pub mentions: Vec<User>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each")]
     pub mention_roles: Vec<RoleId>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each")]
     pub attachments: Vec<Attachment>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each")]
     pub embeds: Vec<Embed>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each")]
     pub sticker_items: Vec<StickerItem>,
     #[serde(default)]
     pub poll: Option<Poll>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each_of_some")]
     pub reactions: Option<Vec<Reaction>>,
     #[serde(default)]
     pub pinned: Option<bool>,
-    #[serde(rename = "type", default)]
+    #[serde(rename = "type", default, deserialize_with = "or_default")]
     pub kind: u8,
     #[serde(default)]
     pub referenced_message: Option<Box<Message>>,
@@ -722,10 +778,12 @@ impl Message {
 /// a presence update for one member
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Presence {
+    /// discord sends a whole person here, or only their id, depending on where it came from
+    #[serde(alias = "user", deserialize_with = "whose")]
     pub user_id: UserId,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub status: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each")]
     pub activities: Vec<Value>,
     #[serde(default)]
     pub client_status: Option<Value>,
@@ -737,7 +795,7 @@ pub struct ReadState {
     pub id: ChannelId,
     #[serde(default)]
     pub last_message_id: Option<MessageId>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub mention_count: u32,
 }
 
@@ -750,22 +808,25 @@ pub struct Guild {
     pub icon: Option<String>,
     #[serde(default)]
     pub owner_id: Option<UserId>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each")]
     pub channels: Vec<Channel>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each")]
     pub roles: Vec<Role>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each")]
     pub emojis: Vec<Emoji>,
+    /// the threads going on that this account is in
+    #[serde(default, deserialize_with = "each")]
+    pub threads: Vec<Channel>,
     #[serde(default)]
     pub member_count: Option<u32>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each_of_some")]
     pub members: Option<Vec<Member>>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each_of_some")]
     pub presences: Option<Vec<Presence>>,
     /// who is sitting in voice, as a guild create sends it
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each")]
     pub voice_states: Vec<GuildVoiceState>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each")]
     pub features: Vec<String>,
     #[serde(default)]
     pub raw: Raw,
@@ -779,16 +840,16 @@ pub struct GuildVoiceState {
     #[serde(default)]
     pub channel_id: Option<ChannelId>,
     /// muted on their end
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub self_mute: bool,
     /// deafened on their end
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub self_deaf: bool,
     /// sharing their screen
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub self_stream: bool,
     /// with their camera on
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub self_video: bool,
 }
 

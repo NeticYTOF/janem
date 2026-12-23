@@ -42,7 +42,8 @@ impl Gif {
 /// broken gif should not cost someone the picker. an item with no usable url is not
 /// a gif, so it is dropped.
 pub fn parse_results(body: &Value) -> Vec<Gif> {
-    let Some(results) = body.get("results").and_then(Value::as_array) else {
+    // discord's own answer is the list itself
+    let Some(results) = body.get("results").unwrap_or(body).as_array() else {
         return Vec::new();
     };
     results.iter().filter_map(parse_one).collect()
@@ -63,6 +64,8 @@ fn parse_one(item: &Value) -> Option<Gif> {
                 .and_then(|gif| gif.get("url"))
                 .and_then(Value::as_str)
         })
+        // `url` is a page about the gif there, and `src` is the gif
+        .or_else(|| item.get("src").and_then(Value::as_str))
         .or_else(|| item.get("url").and_then(Value::as_str))?
         .to_owned();
 
@@ -70,6 +73,7 @@ fn parse_one(item: &Value) -> Option<Gif> {
         .and_then(|formats| formats.get("tinygif"))
         .and_then(|gif| gif.get("url"))
         .and_then(Value::as_str)
+        .or_else(|| item.get("preview").and_then(Value::as_str))
         .unwrap_or(&url)
         .to_owned();
 
@@ -92,7 +96,11 @@ fn parse_one(item: &Value) -> Option<Gif> {
             .unwrap_or(0) as u32
     };
 
-    Some(Gif { id, title, url, preview, width: side(0), height: side(1) })
+    let size = |key: &str, index: usize| match item.get(key).and_then(Value::as_u64) {
+        Some(size) => size as u32,
+        None => side(index),
+    };
+    Some(Gif { id, title, url, preview, width: size("width", 0), height: size("height", 1) })
 }
 
 #[cfg(test)]
@@ -145,6 +153,18 @@ mod tests {
     fn an_item_with_no_url_is_dropped_rather_than_breaking_the_search() {
         let gifs = parse_results(&body());
         assert!(gifs.iter().all(|gif| !gif.title.contains("no url")), "{gifs:?}");
+    }
+
+    #[test]
+    fn a_list_the_way_discord_answers_reads_too() {
+        let gifs = parse_results(&json!([{
+            "id": "a-cat", "title": "a cat", "url": "https://klipy.com/gifs/a-cat",
+            "src": "https://static.klipy.com/a.gif", "gif_src": "https://static.klipy.com/a.webp",
+            "width": 220, "height": 229, "preview": "https://static.klipy.com/a-small.gif"
+        }]));
+        assert_eq!(gifs[0].url, "https://static.klipy.com/a.gif");
+        assert_eq!(gifs[0].preview, "https://static.klipy.com/a-small.gif");
+        assert_eq!(gifs[0].dims(), "220x229");
     }
 
     #[test]

@@ -3,6 +3,25 @@
 
 use std::fmt;
 
+/// a snowflake, which discord writes as a string nearly everywhere and as a number in a few
+/// places, a zero for "nothing yet" among them
+pub(crate) fn number<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    struct Either;
+    impl serde::de::Visitor<'_> for Either {
+        type Value = u64;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("an id")
+        }
+        fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<u64, E> {
+            Ok(value)
+        }
+        fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<u64, E> {
+            value.parse().map_err(|err| E::custom(format!("bad id: {err}")))
+        }
+    }
+    d.deserialize_any(Either)
+}
+
 /// declare one id newtype: parse, format, serde as a string
 macro_rules! id_type {
     ($name:ident, $what:literal) => {
@@ -50,10 +69,7 @@ macro_rules! id_type {
 
         impl<'de> serde::Deserialize<'de> for $name {
             fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-                let raw = String::deserialize(d)?;
-                raw.parse::<u64>()
-                    .map(Self)
-                    .map_err(|e| serde::de::Error::custom(format!("bad {}: {e}", stringify!($name))))
+                number(d).map(Self)
             }
         }
     };

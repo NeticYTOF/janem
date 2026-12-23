@@ -838,6 +838,9 @@ impl Client {
     }
 }
 
+/// the commands of one place, by its id
+type Offered = Arc<std::sync::Mutex<Option<(u64, Arc<Vec<crate::model::AppCommand>>)>>>;
+
 async fn run_loop(
     rest: Arc<Rest>,
     cache: CacheView,
@@ -851,10 +854,9 @@ async fn run_loop(
     voice_devices: crate::config::VoiceConfig,
 ) {
     let mut connected_once = false;
-    // the slash commands each channel has offered, so a typed /name can be turned
-    // into the interaction discord wants without asking for the list again
-    let mut offered: std::collections::HashMap<ChannelId, Vec<crate::model::AppCommand>> =
-        std::collections::HashMap::new();
+    // the slash commands of the server being read, or of the conversation outside one, so a
+    // typed /name can be turned into the interaction discord wants without asking again
+    let offered: Offered = Arc::default();
     // the two halves of a voice ticket arrive as separate dispatches, and the socket
     // opens once both are here
     let mut ticket = crate::voice::VoiceTicket::default();
@@ -1129,18 +1131,21 @@ async fn run_loop(
                         // ready payload, so they are asked for once the socket is up and
                         // a failure here is logged rather than killing the session
                         if ready {
-                            match rest.user_settings().await {
-                                Ok(settings) => {
-                                    if let Some(folders) = settings.guild_folders {
-                                        let _ = events
-                                            .send(ClientEvent::UserSettings { folders })
-                                            .await;
+                            let (rest, events) = (Arc::clone(&rest), events.clone());
+                            tokio::spawn(async move {
+                                match rest.user_settings().await {
+                                    Ok(settings) => {
+                                        if let Some(folders) = settings.guild_folders {
+                                            let _ = events
+                                                .send(ClientEvent::UserSettings { folders })
+                                                .await;
+                                        }
+                                    }
+                                    Err(error) => {
+                                        tracing::warn!(%error, "could not read the rail folders");
                                     }
                                 }
-                                Err(error) => {
-                                    tracing::warn!(%error, "could not read the rail folders");
-                                }
-                            }
+                            });
                         }
                     }
                 }
@@ -1153,22 +1158,34 @@ async fn run_loop(
                 // the command list and the commands themselves are answered here,
                 // because this loop is what remembers which channel has which
                 if let Command::FetchCommands { nonce, channel_id } = &command {
-                    let nonce = nonce.clone();
+                    let _ = nonce;
                     let channel_id = *channel_id;
-                    match rest.channel_commands(channel_id).await {
-                        Ok(list) => {
-                            // the interface asks again whenever the channel changes, so one list is
-                            // all there ever is a use for
-                            offered.clear();
-                            offered.insert(channel_id, list.clone());
-                            let _ = events
-                                .send(ClientEvent::Commands { channel_id, commands: list })
-                                .await;
-                        }
-                        Err(error) => {
-                            let _ = events.send(ClientEvent::CommandFailed { nonce, error }).await;
-                        }
-                    }
+                    let guild = cache.read(|cache| cache.channel(channel_id).and_then(|c| c.guild_id));
+                    let place = guild.map_or(channel_id.0, |guild| guild.0);
+                    let (rest, events) = (Arc::clone(&rest), events.clone());
+                    let offered = Arc::clone(&offered);
+                    // a big server's list is slow to come, and nothing waits for it
+                    tokio::spawn(async move {
+                        let known = {
+                            let held = offered.lock().expect("commands lock poisoned");
+                            held.as_ref().filter(|(at, _)| *at == place).map(|(_, list)| Arc::clone(list))
+                        };
+                        let list = match known {
+                            Some(list) => list,
+                            // nobody asked for this, so nobody is told that it did not come
+                            None => match rest.commands(guild, channel_id).await {
+                                Ok(list) => {
+                                    let list = Arc::new(list);
+                                    let held = Some((place, Arc::clone(&list)));
+                                    *offered.lock().expect("commands lock poisoned") = held;
+                                    list
+                                }
+                                Err(_) => return,
+                            },
+                        };
+                        let commands = list.as_ref().clone();
+                        let _ = events.send(ClientEvent::Commands { channel_id, commands }).await;
+                    });
                     continue;
                 }
                 // the two that only change what he hears, never what anyone else hears
@@ -1342,9 +1359,13 @@ async fn run_loop(
                     let nonce = nonce.clone();
                     let channel_id = *channel_id;
                     let guild_id = *guild_id;
+                    let place = guild_id.map_or(channel_id.0, |guild| guild.0);
                     let found = offered
-                        .get(&channel_id)
-                        .and_then(|list| list.iter().find(|command| command.name == *name))
+                        .lock()
+                        .expect("commands lock poisoned")
+                        .as_ref()
+                        .filter(|(at, _)| *at == place)
+                        .and_then(|(_, list)| list.iter().find(|command| command.name == *name))
                         .cloned();
                     match found {
                         Some(found) => match rest.run_command(channel_id, guild_id, &found, args).await {
@@ -1365,6 +1386,28 @@ async fn run_loop(
                         }
                     }
                     continue;
+                }
+                // a server's people come over the gateway too, a hundred at a time
+                if let Command::FetchMembers { guild_id, query, limit, .. } = &command {
+                    let guild = guild_id.to_string();
+                    let ask = match query {
+                        Some(query) => Some(gateway::find_people(&guild, query, *limit)),
+                        None => cache.read(|cache| {
+                            let seat = cache.seat(*guild_id)?.to_string();
+                            Some(gateway::look_at(&guild, &seat, cache.known_people(*guild_id)))
+                        }),
+                    };
+                    if let Some(ask) = ask {
+                        let _ = outbound.send(ask);
+                    }
+                    continue;
+                }
+                // opening a channel is looking at it
+                if let Command::FetchHistory { channel_id, before: None, after: None, .. } = &command
+                    && let Some(guild) =
+                        cache.read(|cache| cache.channel(*channel_id).and_then(|c| c.guild_id))
+                {
+                    let _ = outbound.send(gateway::look_at(&guild.to_string(), &channel_id.to_string(), 0));
                 }
                 // a status is a gateway frame, not a rest call, so it never reaches
                 // the command handler
@@ -1393,6 +1436,7 @@ fn apply_dispatch(cache: &CacheView, name: &str, body: &Value) -> Option<ClientE
         let writer = cache.writer();
         let mut guard = writer.write().expect("cache lock poisoned");
         if let Err(err) = guard.apply(name, body) {
+            crate::diary::note(|| format!("{name} could not be read: {err}"));
             tracing::warn!(%err, event = name, "could not apply dispatch");
         }
     }
@@ -1423,6 +1467,18 @@ fn apply_dispatch(cache: &CacheView, name: &str, body: &Value) -> Option<ClientE
         "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "CHANNEL_DELETE" => {
             let guild = body.get("guild_id")?.as_str()?;
             Some(ClientEvent::ChannelsUpdated(GuildId::parse(guild).ok()?))
+        }
+        // the people somebody asked for. one of them moving is not news on its own
+        "GUILD_MEMBERS_CHUNK" | "GUILD_MEMBER_LIST_UPDATE" => {
+            let guild_id = GuildId::parse(body.get("guild_id")?.as_str()?).ok()?;
+            let ops = body.get("ops").and_then(Value::as_array);
+            if ops.is_some_and(|ops| ops.iter().all(|op| op.get("op").and_then(Value::as_str) != Some("SYNC"))) {
+                return None;
+            }
+            Some(ClientEvent::MembersFetched { guild_id, count: cache.known_people(guild_id) })
+        }
+        "THREAD_LIST_SYNC" => {
+            Some(ClientEvent::ThreadsChanged(GuildId::parse(body.get("guild_id")?.as_str()?).ok()?))
         }
         // a thread made or archived: the cache has it either way, and the list of active
         // threads is asked for again by whoever is reading the server
@@ -1457,7 +1513,7 @@ fn apply_dispatch(cache: &CacheView, name: &str, body: &Value) -> Option<ClientE
             Some(ClientEvent::TypingStarted { channel_id, user_id, name })
         }
         "PRESENCE_UPDATE" => {
-            let user_id = UserId::parse(body.get("user")?.as_str()?).ok()?;
+            let user_id = crate::model::user_in(body.get("user")?)?;
             let guild_id = body
                 .get("guild_id")
                 .and_then(|v| v.as_str())
@@ -1841,25 +1897,10 @@ async fn handle_command(
             }
         }
         Command::FetchThreads { nonce, guild_id } => {
-            match rest.guild_active_threads(guild_id).await {
-                Ok(threads) => {
-                    // a thread is a channel with a parent, so the cache learns it the way
-                    // it learns any channel, and opening one then reads it like anything
-                    // else
-                    {
-                        let writer = cache.writer();
-                        let mut guard = writer.write().expect("cache lock poisoned");
-                        for thread in &threads {
-                            let body = serde_json::to_value(thread).unwrap_or(Value::Null);
-                            let _ = guard.apply("CHANNEL_CREATE", &body);
-                        }
-                    }
-                    let _ = events
-                        .send(ClientEvent::Threads { nonce, guild_id, threads })
-                        .await;
-                }
-                Err(error) => fail(nonce, error).await,
-            }
+            // discord only lists a server's threads for bots. the ones this account is in come
+            // with the server, and the rest as their channels are looked at
+            let threads = cache.read(|cache| cache.threads(guild_id));
+            let _ = events.send(ClientEvent::Threads { nonce, guild_id, threads }).await;
         }
         Command::JumpToMessage { channel_id, message_id, limit } => {
             cache.writer().write().expect("cache lock poisoned").open(channel_id);
@@ -1887,36 +1928,8 @@ async fn handle_command(
                 Err(error) => fail(String::new(), error).await,
             }
         }
-        Command::FetchMembers { guild_id, query, after, limit } => {
-            let result = match &query {
-                Some(q) => rest.search_members(guild_id, q, limit).await,
-                None => rest.guild_members(guild_id, after, limit).await,
-            };
-            match result {
-                Ok(members) => {
-                    let count = members.len();
-                    {
-                        let writer = cache.writer();
-                        let mut guard = writer.write().expect("cache lock poisoned");
-                        let body = serde_json::json!({
-                            "guild_id": guild_id.to_string(),
-                            "members": members
-                                .iter()
-                                .map(|member| serde_json::to_value(member).unwrap_or(Value::Null))
-                                .collect::<Vec<_>>(),
-                        });
-                        let _ = guard.apply("GUILD_MEMBERS_CHUNK", &body);
-                    }
-                    let _ = events
-                        .send(ClientEvent::MembersFetched { guild_id, count })
-                        .await;
-                    let _ = events
-                        .send(ClientEvent::CommandOk { nonce: String::new(), message: None })
-                        .await;
-                }
-                Err(error) => fail(String::new(), error).await,
-            }
-        }
+        // asked for over the gateway, before it gets here
+        Command::FetchMembers { .. } => {}
         Command::AckMessage { channel_id, message_id } => {
             match rest.ack(channel_id, message_id).await {
                 Ok(()) => {

@@ -126,6 +126,8 @@ pub fn snapshot(
             Some(guild_id) => cache
                 .channels(guild_id)
                 .into_iter()
+                // a thread has a list of its own
+                .filter(|channel| !matches!(channel.kind, 10..=12))
                 .map(|channel| channel_row(cache, channel))
                 .collect(),
             None => dms.iter().map(|channel| channel_row(cache, channel)).collect(),

@@ -66,8 +66,8 @@ impl Token {
             Self::BorderFocus => Color::Rgb(0x6f, 0x87, 0xcc),
             Self::Text => Color::Rgb(0xe4, 0xe2, 0xdd),
             Self::TextStrong => Color::Rgb(0xfb, 0xf5, 0xe6),
-            Self::Muted => Color::Rgb(0xc4, 0xce, 0xe8),
-            Self::Faint => Color::Rgb(0xb8, 0xc2, 0xdc),
+            Self::Muted => Color::Rgb(0xd8, 0xe2, 0xf0),
+            Self::Faint => Color::Rgb(0xcc, 0xe5, 0xf0),
             Self::Accent => Color::Rgb(0xff, 0xc5, 0x4f),
             Self::AccentDim => Color::Rgb(0xb9, 0x8a, 0x3a),
             Self::Ok => Color::Rgb(0x85, 0xe1, 0xa4),
@@ -359,12 +359,20 @@ mod tests {
             let color = word.default_color();
             let (black, grey) = (contrast(color, crate::paint::BLACK), contrast(color, crate::paint::GREY));
             let least = match word {
-                Token::Text | Token::TextStrong => 3.0,
-                Token::Faint => 2.2,
+                Token::Text | Token::TextStrong | Token::Muted | Token::Faint => 3.0,
                 _ => 2.49,
             };
             assert!(black >= 7.0, "{} on black is {black:.2}", word.name());
             assert!(grey >= least, "{} on grey is {grey:.2}", word.name());
+        }
+        // the quiet words are never brighter than what somebody said. on a light grey terminal
+        // nothing that reads on a black one gets far - white is 1.82 there - so what they are
+        // held to is that they read as well as the conversation does
+        let light = Color::Rgb(0xc0, 0xc0, 0xc0);
+        let body = Token::Text.default_color();
+        for quiet in [Token::Muted, Token::Faint].map(Token::default_color) {
+            assert!(contrast(quiet, crate::paint::BLACK) <= contrast(body, crate::paint::BLACK));
+            assert!(contrast(quiet, light) >= contrast(body, light) - 0.02);
         }
         // ink is read on the three light things: the row the keys are on, the paper that
         // is typed on, and everybody's nameplate

@@ -64,17 +64,28 @@ pub fn contrast(a: Color, b: Color) -> f32 {
 /// a role colour is picked on discord's own background by a person who has never seen
 /// this one, and navy on pine is a name nobody can read
 pub fn legible(color: Color, on: Color, text: Color) -> Color {
+    until(color, on, text, 2.5, 8)
+}
+
+/// the same for a quiet word: a heading, or the name of somebody who is out. there is less
+/// to it than to a name in the conversation, so it is held to what the quiet tokens are, and
+/// goes there in small steps so it is moved no further and keeps what it can of its hue
+pub fn quiet(color: Color, on: Color, text: Color) -> Color {
+    until(color, on, text, 3.0, 40)
+}
+
+fn until(color: Color, on: Color, text: Color, grey: f32, steps: u8) -> Color {
     // the terminal's own background could be anything, so black and grey stand in for it
     let reads = |color: Color| match rgb(on) {
         Some(_) => contrast(color, on) >= 4.5,
-        None => contrast(color, BLACK) >= 4.5 && contrast(color, GREY) >= 2.5,
+        None => contrast(color, BLACK) >= 4.5 && contrast(color, GREY) >= grey,
     };
     let mut out = color;
-    for step in 1..=8 {
+    for step in 1..=steps {
         if reads(out) {
             break;
         }
-        out = mix(color, text, step as f32 / 8.0);
+        out = mix(color, text, f32::from(step) / f32::from(steps));
     }
     out
 }

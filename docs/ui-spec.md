@@ -138,8 +138,8 @@ default so a partial theme is valid.
 | `border_focus` | `#6f87cc` | scroll thumbs |
 | `text` | `#e4e2dd` | message bodies, list items |
 | `text_strong` | `#fbf5e6` | titles, and the paper that is typed on |
-| `muted` | `#c4cee8` | secondary text |
-| `faint` | `#b8c2dc` | timestamps, placeholders, headings |
+| `muted` | `#d8e2f0` | secondary text |
+| `faint` | `#cce5f0` | timestamps, placeholders, headings |
 | `accent` | `#ffc54f` | you: the row the keys are on, mentions |
 | `accent_dim` | `#b98a3a` | the picked forum tile while the keys are elsewhere |
 | `ok` | `#85e1a4` | online, connected |
@@ -153,8 +153,12 @@ default so a partial theme is valid.
 A role colour too close to the tone behind it is moved towards `text_strong` until it
 reaches a contrast of 4.5, and one that already reads is left as it was chosen. A test
 holds the text tokens to 4.5 on the panels, and off them, where there is only the
-terminal, to 7 on black and on `#808080` to 3 for text, 2.5 for the rest and 2.2 for
-`faint`. White is 3.95 on that grey. A theme file can give `surface` and `canvas` a colour.
+terminal, to 7 on black and on `#808080` to 3 for text, `muted` and `faint` and 2.5 for the
+rest. White is 3.95 on that grey, so 3 leaves the quiet words about as light as the loud
+ones, and what makes them quiet is that they are cool where the conversation is warm. A role
+heading and the name of somebody who is out are held to 3 as well. On `#c0c0c0` white is
+1.82 and no colour that reads on black reaches 3; the quiet words are 1.4 there, which is
+what the conversation is. A theme file can give `surface` and `canvas` a colour.
 
 ### text
 

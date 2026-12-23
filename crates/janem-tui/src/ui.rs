@@ -339,6 +339,65 @@ mod tests {
         }
     }
 
+    /// the quiet words, found on the frame rather than in the table of tokens, because what
+    /// is drawn with a token can be mixed with something else on the way
+    #[test]
+    fn every_quiet_word_on_the_bare_terminal_reads_on_a_grey_one() {
+        use crate::paint::{BLACK, GREY, contrast};
+        let mut app = main_app();
+        app.snapshot.messages[0].mentions_me = false;
+        // a role somebody picked on a dark page, which is the hardest heading there is
+        app.snapshot.members[0].role_color = Some((0x20, 0x30, 0x90));
+        let loud = [Token::Accent, Token::Ok, Token::Warn, Token::Danger, Token::Info, Token::Code]
+            .map(|token| app.theme.color(token));
+        for (width, height) in LADDER {
+            let buffer = cells(&app, width, height);
+            let at = app.regions.get();
+            let reads = |x: u16, y: u16| {
+                let cell = &buffer[(x, y)];
+                let (black, grey) = (contrast(cell.fg, BLACK), contrast(cell.fg, GREY));
+                assert!(
+                    black >= 7.0 && grey >= 3.0,
+                    "{width}x{height} ({x}, {y}) {:?} in {:?} is {black:.2} and {grey:.2}",
+                    cell.symbol(),
+                    cell.fg
+                );
+            };
+            let word = |x: u16, y: u16| {
+                let cell = &buffer[(x, y)];
+                cell.bg == Color::Reset && cell.symbol().chars().all(char::is_alphanumeric)
+            };
+            // everything but the loud colours, and the names of the people who are here
+            let names: Vec<Color> = app
+                .snapshot
+                .members
+                .iter()
+                .filter(|member| member.status != "offline")
+                .map(|member| person(&app, &member.name, member.id.parse().ok()))
+                .collect();
+            let mut quiet = 0;
+            for y in 0..height {
+                for x in (0..width).filter(|x| word(*x, y)) {
+                    let color = buffer[(x, y)].fg;
+                    if !loud.contains(&color) && !names.contains(&color) {
+                        reads(x, y);
+                        quiet += 1;
+                    }
+                }
+            }
+            assert!(quiet > 100, "{width}x{height} had {quiet} quiet letters");
+            // and the member list's headings whatever colour they are, which a name can share
+            let people = app.member_rows.borrow().clone();
+            for (top, _) in people.iter().flatten() {
+                let above = top.saturating_sub(1);
+                if at.members.width > 0 && !people.contains(&Some((above, above))) {
+                    let row = at.members.x + 2..at.members.right();
+                    row.filter(|x| word(*x, above)).for_each(|x| reads(x, above));
+                }
+            }
+        }
+    }
+
     #[test]
     fn paper_is_only_there_while_letters_are_letters_and_always_in_one_place() {
         let mut app = main_app();

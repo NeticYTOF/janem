@@ -733,7 +733,7 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect) {
                 (true, Some((r, g, b))) => {
                     let color = Color::Rgb(r, g, b);
                     Style::default()
-                        .fg(paint::legible(color, plane, theme.color(Token::TextStrong)))
+                        .fg(paint::quiet(color, plane, theme.color(Token::TextStrong)))
                         .add_modifier(Modifier::BOLD)
                 }
                 _ => theme.bold(Token::Faint),
@@ -760,7 +760,12 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect) {
         let (dot, token) = presence(theme, &member.status);
         let color = person(app, &member.name, member.id.parse().ok());
         // somebody who is out keeps their colour, with the light off
-        let color = if here { color } else { paint::mix(color, theme.color(Token::Faint), 0.7) };
+        let color = if here {
+            color
+        } else {
+            let faint = theme.color(Token::Faint);
+            paint::quiet(paint::mix(color, faint, 0.7), plane, faint)
+        };
         let right = if member.bot {
             vec![Span::styled(theme.icons.bot, theme.style(Token::Faint))]
         } else {

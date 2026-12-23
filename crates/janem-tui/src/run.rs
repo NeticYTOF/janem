@@ -3682,8 +3682,24 @@ fn pick_inbox(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
             Action::SelectChannel(channel)
         }
         None => {
-            app.notice = Some("that is in another server, open it from the rail first".to_owned());
-            Action::None
+            // the channel is in another server, so the server is switched and the jump
+            // waits for that server's channel list: the snapshot only ever holds the
+            // channels of the server being read
+            let guild = item.key.clone().unwrap_or_default();
+            match app.snapshot.guilds.iter().position(|row| row.id == guild) {
+                Some(index) => {
+                    app.guild_index = index;
+                    app.thread_open = None;
+                    app.pending_channel = Some(channel.clone());
+                    app.jump_to = Some((channel, message));
+                    Action::None
+                }
+                None => {
+                    app.notice =
+                        Some("that is in another server, open it from the rail first".to_owned());
+                    Action::None
+                }
+            }
         }
     }
 }
@@ -6093,6 +6109,39 @@ mod tests {
             }
             other => panic!("a move saves the list, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_notification_in_another_server_switches_to_that_server_first() {
+        let mut app = main_app();
+        let elsewhere = crate::app::OverlayItem {
+            label: "agneya in #elsewhere: look here".to_owned(),
+            key: Some(app.snapshot.guilds[1].id.clone()),
+            description: Some("999:m9".to_owned()),
+        };
+        assert_eq!(pick_inbox(&mut app, Some(&elsewhere)), Action::None);
+        // the server is switched now, and the channel waits for its own list: the
+        // snapshot only ever holds the channels of the server being read
+        assert_eq!(app.snapshot.guilds[app.guild_index].id, elsewhere.key.clone().unwrap());
+        assert_eq!(app.pending_channel.as_deref(), Some("999"));
+        assert_eq!(app.jump_to, Some(("999".to_owned(), "m9".to_owned())));
+
+        // once that server's channels are here, the channel is taken up and the jump
+        // lands on the message
+        app.snapshot.channels = vec![crate::app::ChannelRow {
+            id: "999".to_owned(),
+            name: "elsewhere".to_owned(),
+            ..app.snapshot.channels[0].clone()
+        }];
+        app.snapshot.messages = vec![crate::app::MessageRow {
+            id: "m9".to_owned(),
+            ..app.snapshot.messages[0].clone()
+        }];
+        app.settle_jump();
+        assert_eq!(app.pending_channel, None);
+        assert_eq!(app.channel_index, 0);
+        assert_eq!(app.jump_to, None);
+        assert_eq!(app.message_index, 0);
     }
 
     #[test]

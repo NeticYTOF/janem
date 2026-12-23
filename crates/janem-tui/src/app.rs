@@ -1708,6 +1708,9 @@ pub struct App {
     /// a message an inbox row pointed at, kept until the channel's page arrives, as
     /// (channel id, message id)
     pub jump_to: Option<(String, String)>,
+    /// the channel a jump across servers is heading for, by id: it is not in the
+    /// snapshot until its own server's channels arrive, so it is picked up then
+    pub pending_channel: Option<String>,
     /// the forum whose posts the channel list is showing, as (id, name)
     pub forum: Option<(String, String)>,
     /// the post under the cursor inside that forum
@@ -1919,6 +1922,7 @@ impl App {
             regions: std::cell::Cell::new(Regions::default()),
             commands_for: None,
             jump_to: None,
+            pending_channel: None,
             forum: None,
             post_index: 0,
     forum_tag_list: Vec::new(),
@@ -3428,6 +3432,14 @@ impl App {
     /// means it is older than what was loaded, and saying so is better than landing at
     /// the bottom with no explanation
     pub fn settle_jump(&mut self) {
+        // a jump from another server names a channel the snapshot does not hold yet, so
+        // the channel is taken up here, once its server's list has arrived
+        if let Some(channel) = self.pending_channel.clone()
+            && let Some(at) = self.snapshot.channels.iter().position(|row| row.id == channel)
+        {
+            self.channel_index = at;
+            self.pending_channel = None;
+        }
         let Some((channel, message)) = self.jump_to.clone() else {
             return;
         };

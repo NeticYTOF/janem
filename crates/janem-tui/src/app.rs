@@ -811,6 +811,12 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
             // this is the text that goes in the box, so it is shown as it will appear
             description: Some(member.name.clone()),
         },
+        OverlayItem {
+            label: "copy user id".to_owned(),
+            key: Some("enter".to_owned()),
+            // the id itself is not shown: it is long, and it is going to the clipboard
+            description: Some("for a report or a link".to_owned()),
+        },
     ];
 
     if let Some(joined) = &member.joined {

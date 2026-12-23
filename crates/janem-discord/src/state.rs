@@ -36,6 +36,8 @@ pub mod permission {
     pub const ADMINISTRATOR: u64 = 1 << 3;
     /// see a channel
     pub const VIEW: u64 = 1 << 10;
+    /// put a reaction on a message that does not have it yet
+    pub const REACT: u64 = 1 << 6;
     /// write in a channel
     pub const SEND: u64 = 1 << 11;
     /// delete what others wrote
@@ -46,6 +48,8 @@ pub mod permission {
     pub const HISTORY: u64 = 1 << 16;
     /// call everyone, and any role at all
     pub const MENTION_EVERYONE: u64 = 1 << 17;
+    /// use the emoji of another server
+    pub const FAR_EMOJI: u64 = 1 << 18;
     /// go into a voice channel
     pub const CONNECT: u64 = 1 << 20;
     /// be heard in one
@@ -58,6 +62,8 @@ pub mod permission {
     pub const MOVE: u64 = 1 << 24;
     /// run the commands of an app
     pub const USE_COMMANDS: u64 = 1 << 31;
+    /// start a thread
+    pub const START_THREADS: u64 = 1 << 35;
     /// lock, delete and pin threads
     pub const MANAGE_THREADS: u64 = 1 << 34;
     /// write in a thread
@@ -192,6 +198,8 @@ pub struct Cache {
     followed: HashSet<ChannelId>,
     /// what kind of nitro this account has, as discord numbers them
     premium: u64,
+    /// goes up whenever the emoji of some server may have changed
+    emoji_turn: u64,
     /// whether its email and its phone are verified, when discord said
     verified: (Option<bool>, Option<bool>),
     /// how big a file each server takes from anybody
@@ -502,6 +510,27 @@ impl Cache {
     /// say when a mute of a set length runs out, so the end it was given is looked at here
     fn is_muted(&self, id: u64) -> bool {
         self.muted.get(&id).is_some_and(|until| until.is_none_or(|until| until > chrono::Utc::now()))
+    }
+
+    /// the emoji of a server that this account can use. one that moves is for nitro, and so is
+    /// every one of them anywhere else
+    pub fn usable_emojis(&self, guild: GuildId) -> impl Iterator<Item = &crate::model::Emoji> {
+        let nitro = self.has_nitro();
+        let own = self.own(guild).map(|own| own.roles.as_slice()).unwrap_or_default();
+        let list = self.guild(guild).map(|guild| guild.emojis.as_slice()).unwrap_or_default();
+        list.iter().filter(move |emoji| {
+            let open = emoji.roles.is_empty() || emoji.roles.iter().any(|role| own.contains(role));
+            open && emoji.available != Some(false) && (nitro || emoji.animated != Some(true))
+        })
+    }
+
+    pub fn has_nitro(&self) -> bool {
+        self.premium > 0
+    }
+
+    /// a number that is another one whenever the emoji of some server may have changed
+    pub fn emoji_turn(&self) -> u64 {
+        self.emoji_turn
     }
 
     /// how one of the servers, channels or threads held here stands
@@ -969,6 +998,7 @@ impl Cache {
                 if !guild.roles.is_empty() {
                     existing.roles = guild.roles;
                     existing.emojis = guild.emojis;
+                    self.emoji_turn += 1;
                     existing.features = guild.features;
                     existing.default_message_notifications = guild.default_message_notifications;
                     existing.verification_level = guild.verification_level;
@@ -977,13 +1007,16 @@ impl Cache {
                 existing.member_count = guild.member_count.or(existing.member_count);
                 existing.owner_id = guild.owner_id;
             }
-            None => self.guilds.push(Guild {
+            None => {
+                self.emoji_turn += 1;
+                self.guilds.push(Guild {
                 channels: Vec::new(),
                 threads: Vec::new(),
                 members: None,
                 presences: None,
                 ..guild
-            }),
+                });
+            }
         }
         self.look(id, None);
     }
@@ -1700,6 +1733,7 @@ impl Cache {
         };
         if let Some(guild) = self.server_mut(body) {
             guild.emojis = emojis;
+            self.emoji_turn += 1;
         }
     }
 
@@ -1770,6 +1804,7 @@ impl Cache {
     /// a server this account is not in any more, and everything that was only about it
     fn leave(&mut self, id: GuildId) {
         self.guilds.retain(|g| g.id != id);
+        self.emoji_turn += 1;
         let (messages, typing, read) = (&mut self.messages, &mut self.typing, &mut self.read_state);
         self.channels.retain(|channel, c| {
             let stays = c.guild_id != Some(id);
@@ -3405,6 +3440,27 @@ mod tests {
         assert!(cache.is_full(ChannelId(30)));
         cache.apply("CHANNEL_UPDATE", &json!({ "id": "30", "guild_id": "10", "type": 2, "name": "lounge", "user_limit": 0 })).unwrap();
         assert!(!cache.is_full(ChannelId(30)));
+    }
+
+    #[test]
+    fn only_the_emoji_an_account_can_use_are_offered() {
+        let emoji = |id: u64, more: Value| {
+            let mut one = json!({ "id": id.to_string(), "name": format!("e{id}") });
+            one.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            one
+        };
+        let mut guild = server("10", json!([]), json!([{ "id": "10", "name": "@everyone", "permissions": "1024" }]));
+        guild["emojis"] = json!([emoji(1, json!({})), emoji(2, json!({ "animated": true })), emoji(3, json!({ "available": false })),
+            emoji(4, json!({ "roles": ["99"] })), emoji(5, json!({ "roles": ["31"] }))]);
+        let mut cache = ready(json!([guild]));
+        let names = |cache: &Cache| cache.usable_emojis(GuildId(10)).filter_map(|emoji| emoji.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&cache), ["e1", "e5"]);
+        cache.apply("USER_UPDATE", &json!({ "id": "1", "username": "me", "premium_type": 2 })).unwrap();
+        assert_eq!(names(&cache), ["e1", "e2", "e5"]);
+        let turn = cache.emoji_turn();
+        cache.apply("GUILD_EMOJIS_UPDATE", &json!({ "guild_id": "10", "emojis": [emoji(6, json!({}))] })).unwrap();
+        assert_eq!(names(&cache), ["e6"]);
+        assert_ne!(cache.emoji_turn(), turn);
     }
 
     #[test]

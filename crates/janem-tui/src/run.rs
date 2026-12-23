@@ -29,6 +29,8 @@ pub struct Live {
     pub latency_ms: Option<u128>,
     /// set when something arrived and the snapshot needs rebuilding
     dirty: bool,
+    /// which emoji the ones of every server were listed from
+    emoji_turn: Option<(u64, bool)>,
     /// set when something happened that is not in the conversation being read: somebody came
     /// online, or another channel is talking. a busy server says so hundreds of times a
     /// second and nobody can see it that fast, so those are gathered up
@@ -98,6 +100,7 @@ impl Live {
             posts_known: std::collections::HashSet::new(),
             threads_asked_at: None,
             pins_dirty: false,
+            emoji_turn: None,
             pins_asked_at: None,
         }
     }
@@ -795,6 +798,11 @@ impl Live {
             let forum = app.forum.as_ref().and_then(|(id, _)| id.parse().ok()).map(janem_discord::ChannelId);
             (locked, forum.and_then(known).is_some_and(janem_discord::Channel::needs_tag))
         });
+        let turn = self.cache.read(|cache| (cache.emoji_turn(), cache.has_nitro()));
+        if self.emoji_turn != Some(turn) {
+            self.emoji_turn = Some(turn);
+            app.far_emojis = self.cache.read(crate::adapter::far_emojis);
+        }
         app.full = channel.is_some_and(|channel| self.cache.read(|cache| cache.is_full(channel)));
         app.barred = guild.and_then(|guild| self.cache.read(|cache| cache.barred(guild, app.clock())));
         if let Some(at) = on.and_then(|id| app.snapshot.guilds.iter().position(|row| row.id == id)) {
@@ -2704,6 +2712,11 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
                 app.notice = Some("there is no message under the cursor".to_owned());
                 return Action::None;
             }
+            let bare = app.selected_message().is_some_and(|message| message.reacted.is_empty());
+            if bare && !app.may(janem_discord::permission::REACT) {
+                app.notice = Some("you cannot react here".to_owned());
+                return Action::None;
+            }
             app.open_overlay(OverlayKind::Reactions);
             Action::None
         }
@@ -4006,6 +4019,9 @@ fn suggest_names(app: &mut App, start: usize) {
                     format!("{} ", emoji.mention()),
                 ));
             }
+            // and those of the others last, where they can be used
+            let far = app.emojis_elsewhere().filter(|(_, emoji)| emoji.name.to_lowercase().starts_with(&needle));
+            items.extend(far.take(8).map(|(server, emoji)| (format!(":{}:  {server}", emoji.name), format!("{} ", emoji.mention()))));
         }
         _ => {}
     }
@@ -4527,6 +4543,15 @@ fn create_thread(app: &mut App) -> Action {
         app.notice = Some("pick a channel first, j and k walk the channel list".to_owned());
         return Action::None;
     };
+    // a conversation outside a server has none, and one is not started inside another
+    if app.thread_open.is_some() || app.selected_guild().is_some_and(|row| row.id == "dm") {
+        app.notice = Some("a thread is started in a channel of a server".to_owned());
+        return Action::None;
+    }
+    if !app.may(janem_discord::permission::START_THREADS) {
+        app.notice = Some("you cannot start a thread here".to_owned());
+        return Action::None;
+    }
     let words: String = message.body.split_whitespace().take(8).collect::<Vec<_>>().join(" ");
     let name = if words.is_empty() {
         format!("thread on {}", message.author)
@@ -6048,7 +6073,8 @@ fn pick_reaction(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
         Some(emoji) => emoji.to_owned(),
     };
     Action::React {
-        channel: app.selected_channel().map(|channel| channel.id.clone()).unwrap_or_default(),
+        // in a thread that is the thread, and not the channel it is in
+        channel: app.reading_channel().unwrap_or_default(),
         message: message.id.clone(),
         emoji,
     }
@@ -10320,6 +10346,37 @@ mod tests {
     }
 
     #[test]
+    fn a_reaction_goes_where_the_message_is_and_only_what_works_is_offered() {
+        use janem_discord::permission;
+        let mut app = main_app();
+        let rows = |app: &mut App| {
+            app.open_overlay(OverlayKind::Reactions);
+            let overlay = app.overlay.take().expect("a list");
+            overlay.items.iter().map(|item| item.label.clone()).collect::<Vec<_>>()
+        };
+        let far = crate::app::EmojiRow { id: "7".into(), name: "blob".into(), animated: false };
+        app.far_emojis = vec![("77".into(), "blobs".into(), far)];
+        assert!(rows(&mut app).iter().any(|row| row == ":blob:  blobs"));
+        app.granted = Some(permission::REACT);
+        assert!(!rows(&mut app).iter().any(|row| row.contains("blob")), "not where they are not taken");
+
+        // without the right to react the ones that are there can still be joined
+        app.granted = Some(permission::VIEW);
+        app.focus = Pane::Messages;
+        handle_key(&mut app, key(KeyCode::Char('r')));
+        assert!(app.overlay.is_none() && app.notice.as_deref() == Some("you cannot react here"), "{:?}", app.notice);
+        let at = app.message_index;
+        app.snapshot.messages[at].reacted = vec![(":cat:".into(), "cat:5".into())];
+        assert_eq!(rows(&mut app), [":cat:  on this message"]);
+
+        app.thread_open = Some(("22".to_owned(), "fans".to_owned()));
+        handle_key(&mut app, key(KeyCode::Char('r')));
+        let message = app.snapshot.messages[at].id.clone();
+        let did = handle_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(did, Action::React { channel: "22".into(), message, emoji: "cat:5".into() });
+    }
+
+    #[test]
     fn a_call_is_not_left_for_a_channel_that_lets_nobody_in() {
         use janem_discord::permission;
         let mut app = main_app();
@@ -13397,6 +13454,10 @@ mod tests {
             .position(|row| !row.is_category)
             .expect("the mock has a channel");
         app.message_index = 0;
+        // there are none between two people
+        app.guild_index = app.snapshot.guilds.iter().position(|row| row.id == "dm").expect("the dms");
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('M'))), Action::None);
+        app.guild_index = app.snapshot.guilds.iter().position(|row| row.id != "dm").expect("a server");
         match handle_key(&mut app, key(KeyCode::Char('M'))) {
             Action::CreateThread { name, message, .. } => {
                 assert_eq!(message, "m1");

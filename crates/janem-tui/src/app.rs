@@ -268,6 +268,8 @@ pub struct MessageRow {
     pub failed: bool,
     /// reaction summary, like `catjam 3`
     pub reactions: Vec<String>,
+    /// the same ones as they are shown in a list and as they are sent
+    pub reacted: Vec<(String, String)>,
     /// every file the message carries, each as a name and a size, in the order they
     /// were sent
     pub attachments: Vec<String>,
@@ -2168,6 +2170,9 @@ pub struct App {
     pub barred: Option<janem_discord::Barred>,
     /// how the server, its channels and the thread being read stand, by their ids
     pub standings: std::collections::HashMap<u64, janem_discord::Standing>,
+    /// the emoji of every server, for an account that can use them anywhere: the id and the name
+    /// of the server, and the emoji
+    pub far_emojis: Vec<(String, String, EmojiRow)>,
     /// the voice channel under the cursor holds nobody else
     pub full: bool,
     /// the thread being read is locked
@@ -2431,6 +2436,7 @@ impl App {
             granted: None,
             barred: None,
             standings: std::collections::HashMap::new(),
+            far_emojis: Vec::new(),
             full: false,
             locked: false,
             needs_tag: false,
@@ -3056,6 +3062,14 @@ impl App {
         }
         let write = if answering { permission::SEND_IN_THREADS } else { permission::SEND };
         (!self.may(write)).then(|| "you can read here but not write".to_owned())
+    }
+
+    /// the emoji of the other servers that can be used where the box is, each with its server
+    pub fn emojis_elsewhere(&self) -> impl Iterator<Item = (&str, &EmojiRow)> {
+        let here = self.selected_guild().map(|row| row.id.as_str());
+        let any = self.may(janem_discord::permission::FAR_EMOJI);
+        let far = self.far_emojis.iter().filter(move |(id, ..)| any && Some(id.as_str()) != here);
+        far.map(|(_, server, emoji)| (server.as_str(), emoji))
     }
 
     /// why the voice channel under the cursor cannot be joined, when that is known. discord
@@ -4237,8 +4251,16 @@ impl App {
             }
             OverlayKind::Reactions => {
                 let mut overlay = overlay_for(kind, &self.snapshot, &self.keymap);
-                // the pinned ones come first, in the order they were pinned. an emoji of
-                // another server is not here to be offered
+                let row = |label: String, sent: String| OverlayItem { label, key: None, description: Some(sent) };
+                overlay.items.extend(self.emojis_elsewhere().map(|(server, emoji)| row(format!(":{}:  {server}", emoji.name), emoji.reaction())));
+                // one that is on the message already can be joined by anybody, wherever it is from
+                let there = self.selected_message().map(|message| message.reacted.as_slice()).unwrap_or_default();
+                overlay.items.retain(|item| {
+                    let sent = item.description.as_deref();
+                    self.may(janem_discord::permission::REACT) && !there.iter().any(|(_, code)| Some(code.as_str()) == sent)
+                });
+                overlay.items.splice(0..0, there.iter().map(|(shown, code)| row(format!("{shown}  on this message"), code.clone())));
+                // the pinned ones come first, in the order they were pinned
                 let place = |item: &OverlayItem| {
                     let sent = item.description.as_deref();
                     self.pinned_emoji
@@ -4996,6 +5018,7 @@ pub fn mock_snapshot() -> Snapshot {
             pending: false,
             failed: false,
             reactions: vec!["ok 2".into()],
+            reacted: Vec::new(),
             extras: Vec::new(),
             attachments: Vec::new(),
             medias: Vec::new(),
@@ -5024,6 +5047,7 @@ pub fn mock_snapshot() -> Snapshot {
             pending: false,
             failed: false,
             reactions: vec![],
+            reacted: Vec::new(),
             extras: Vec::new(),
             attachments: Vec::new(),
             medias: Vec::new(),
@@ -5052,6 +5076,7 @@ pub fn mock_snapshot() -> Snapshot {
             pending: false,
             failed: false,
             reactions: vec!["catjam 1".into(), "prayge 4".into()],
+            reacted: Vec::new(),
             // an embed and a poll, so the frame shows what they look like
             extras: vec![
                 "▎ a card from a bot".into(),
@@ -5087,6 +5112,7 @@ pub fn mock_snapshot() -> Snapshot {
             pending: true,
             failed: false,
             reactions: vec![],
+            reacted: Vec::new(),
             extras: Vec::new(),
             attachments: Vec::new(),
             medias: Vec::new(),

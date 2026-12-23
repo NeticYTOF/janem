@@ -70,6 +70,24 @@ pub fn inbox(cache: &janem_discord::Cache, dms: &[Channel], limit: usize) -> Vec
     rows
 }
 
+fn emoji_row(emoji: &janem_discord::Emoji) -> Option<EmojiRow> {
+    let name = emoji.name.clone().filter(|name| !name.is_empty())?;
+    Some(EmojiRow { id: emoji.id?.to_string(), name, animated: emoji.animated.unwrap_or(false) })
+}
+
+/// the emoji of every server, each with the id and the name of its own, for an account that can
+/// use them anywhere
+pub fn far_emojis(cache: &janem_discord::Cache) -> Vec<(String, String, EmojiRow)> {
+    if !cache.has_nitro() {
+        return Vec::new();
+    }
+    let of = |guild: &janem_discord::Guild| {
+        let (id, name) = (guild.id.to_string(), guild.name.clone());
+        cache.usable_emojis(guild.id).filter_map(emoji_row).map(move |row| (id.clone(), name.clone(), row))
+    };
+    cache.guilds().iter().flat_map(of).collect()
+}
+
 /// what to bring up about a message that was just said and calls nobody by name, when everything
 /// is told there
 pub fn heard(cache: &janem_discord::Cache, message: &janem_discord::Message) -> Option<(String, crate::notify::Note)> {
@@ -165,26 +183,8 @@ pub fn snapshot(
 
         // the emoji of the server being read, so a picker can offer what people here
         // actually use rather than only the unicode table
-        let emojis: Vec<EmojiRow> = match guild {
-            Some(guild_id) => cache
-                .guild(guild_id)
-                .map(|guild| {
-                    guild
-                        .emojis
-                        .iter()
-                        .filter_map(|emoji| {
-                            Some(EmojiRow {
-                                id: emoji.id.map(|id| id.to_string())?,
-                                name: emoji.name.clone().unwrap_or_default(),
-                                animated: emoji.animated.unwrap_or(false),
-                            })
-                        })
-                        .filter(|emoji| !emoji.name.is_empty())
-                        .collect()
-                })
-                .unwrap_or_default(),
-            None => Vec::new(),
-        };
+        let emojis: Vec<EmojiRow> =
+            guild.map(|guild| cache.usable_emojis(guild).filter_map(emoji_row).collect()).unwrap_or_default();
 
         let inbox = inbox(cache, dms, 40);
 
@@ -507,6 +507,16 @@ fn message_row(message: &Message, me: Option<UserId>) -> MessageRow {
         mentions_me: me.is_some_and(|id| message.mentions_user(id)),
         pending: false,
         failed: false,
+        reacted: message
+            .reactions
+            .iter()
+            .flatten()
+            .map(|reaction| {
+                let name = reaction.emoji.name.clone().unwrap_or_default();
+                let shown = if reaction.emoji.id.is_some() { format!(":{name}:") } else { name };
+                (shown, reaction.emoji.reaction_text())
+            })
+            .collect(),
         reactions: message
             .reactions
             .as_ref()

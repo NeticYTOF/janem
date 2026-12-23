@@ -273,6 +273,12 @@ pub struct Emoji {
     pub name: Option<String>,
     #[serde(default)]
     pub animated: Option<bool>,
+    /// it cannot be used at the moment, because the server lost the boosts it needs
+    #[serde(default)]
+    pub available: Option<bool>,
+    /// the only roles that can use it, when there are any
+    #[serde(default, deserialize_with = "each")]
+    pub roles: Vec<RoleId>,
     #[serde(default)]
     pub raw: Raw,
 }

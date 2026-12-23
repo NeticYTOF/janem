@@ -68,7 +68,8 @@ what janem does differently.
 
 ## next
 
-1. editing the account's avatar.
+1. the guild side of the profile card: guild pronouns beside the nickname that is there now,
+   and a preview of the picture before it goes.
 
 ## deliberately out of scope for now
 

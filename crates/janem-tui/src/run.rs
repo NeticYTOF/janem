@@ -2988,6 +2988,10 @@ fn pick_prompt(app: &mut App, text: &str) -> Action {
             }
         };
     }
+    // a prompt opened to change your own pronouns answers that, and an empty line clears them
+    if std::mem::take(&mut app.editing_pronouns) {
+        return Action::EditPronouns { pronouns: text.trim().chars().take(40).collect() };
+    }
     // a prompt opened to change your own name answers that, and nothing else
     if std::mem::take(&mut app.renaming_self) {
         let name = text.trim();
@@ -4497,6 +4501,11 @@ fn pick_profile(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
             .unwrap_or_default();
         app.close_overlay();
         app.rename_self_prompt(&current);
+        return Action::None;
+    }
+    if item.label == "change your pronouns" {
+        app.close_overlay();
+        app.pronouns_prompt();
         return Action::None;
     }
     if item.label == "change your picture" {
@@ -7730,6 +7739,46 @@ mod tests {
             Action::EditAvatar { data_uri: "data:image/png;base64,AQIDBA==".to_owned() }
         );
         assert!(!app.editing_avatar);
+    }
+
+    #[test]
+    fn your_own_card_can_change_the_pronouns_on_it() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me = me;
+        app.member_index = 0;
+        app.open_overlay(OverlayKind::Profile);
+        let labels: Vec<String> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|item| item.label.clone()).collect())
+            .unwrap_or_default();
+        assert!(labels.contains(&"change your pronouns".to_owned()), "{labels:?}");
+        let at = labels.iter().position(|label| label == "change your pronouns").unwrap_or(0);
+        if let Some(overlay) = app.overlay.as_mut() {
+            overlay.selected = at;
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.editing_pronouns, "the prompt is open for the pronouns");
+        for ch in "he/him".chars() {
+            let _ = handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::EditPronouns { pronouns: "he/him".to_owned() }
+        );
+        assert!(!app.editing_pronouns);
+        // and an empty answer clears them, which is what discord does with a blank one
+        app.pronouns_prompt();
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::EditPronouns { pronouns: String::new() }
+        );
     }
 
     #[test]

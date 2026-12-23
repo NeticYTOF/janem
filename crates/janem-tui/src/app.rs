@@ -889,6 +889,11 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
             key: Some("enter".to_owned()),
             description: Some("the path to a png, jpeg, gif or webp".to_owned()),
         });
+        items.push(OverlayItem {
+            label: "change your pronouns".to_owned(),
+            key: Some("enter".to_owned()),
+            description: Some("empty clears them".to_owned()),
+        });
     }
     if member.bot {
         items.push(OverlayItem {
@@ -1859,6 +1864,8 @@ pub struct App {
     pub editing_bio: bool,
     /// the prompt that sets the picture on this account's profile is open
     pub editing_avatar: bool,
+    /// the prompt that changes the pronouns on this account's profile is open
+    pub editing_pronouns: bool,
     /// has the direct message list been asked for yet
     pub dm_requested: bool,
     /// the servers whose threads have been asked for, so a channel row can say when a
@@ -2162,6 +2169,7 @@ impl App {
     renaming_self: false,
     editing_bio: false,
     editing_avatar: false,
+    editing_pronouns: false,
             dm_requested: false,
         threads_asked: std::collections::HashSet::new(),
             autocomplete: None,
@@ -2351,6 +2359,17 @@ impl App {
         use base64::Engine;
         let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
         Ok(format!("data:{kind};base64,{encoded}"))
+    }
+
+    /// the prompt that changes the pronouns on this account's profile
+    pub fn pronouns_prompt(&mut self) {
+        self.editing_pronouns = true;
+        self.open_overlay(OverlayKind::Prompt);
+        if let Some(overlay) = &mut self.overlay {
+            overlay.title = Some("your pronouns".to_owned());
+            // empty, and an empty answer clears them: discord takes a blank answer
+            overlay.query = String::new();
+        }
     }
 
     /// the prompt that sets the picture on this account's profile

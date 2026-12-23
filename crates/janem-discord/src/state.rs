@@ -510,6 +510,12 @@ impl Cache {
                     self.messages.remove(&id);
                 }
             }
+            // somebody added to a group dm, or taken out of one. a group is named
+            // after the people in it, so its own list is kept current instead of
+            // waiting for the whole list to be asked for again
+            "CHANNEL_RECIPIENT_ADD" | "CHANNEL_RECIPIENT_REMOVE" => {
+                self.apply_recipient(body, name == "CHANNEL_RECIPIENT_ADD")
+            }
             "MESSAGE_CREATE" => self.apply_message_create(body)?,
             "MESSAGE_UPDATE" => self.apply_message_update(body)?,
             "MESSAGE_DELETE" => self.apply_message_delete(body)?,
@@ -861,6 +867,36 @@ impl Cache {
             self.look(guild, Some(id));
         }
         Ok(())
+    }
+
+    /// one person joins or leaves a group dm. the dispatch names the channel and
+    /// the person, and nothing else about the channel changes
+    fn apply_recipient(&mut self, body: &Value, added: bool) {
+        let Some(id) = body.get("channel_id").and_then(|v| v.as_str()) else {
+            return;
+        };
+        let Ok(id) = ChannelId::parse(id) else {
+            return;
+        };
+        let Some(user) = body.get("user") else {
+            return;
+        };
+        let Ok(user) = User::deserialize(user) else {
+            return;
+        };
+        let who = user.id;
+        self.remember_user(&user);
+        let Some(channel) = self.channels.get_mut(&id) else {
+            return;
+        };
+        let people = channel.recipients.get_or_insert_with(Vec::new);
+        if added {
+            if !people.iter().any(|person| person.id == who) {
+                people.push(user);
+            }
+        } else {
+            people.retain(|person| person.id != who);
+        }
     }
 
     fn apply_message_create(&mut self, body: &Value) -> Result<(), Error> {
@@ -1466,6 +1502,73 @@ mod tests {
             cache.me().map(|me| me.display_name().to_owned()),
             Some("not aarav".to_owned())
         );
+    }
+
+    #[test]
+    fn a_group_dm_gains_and_loses_the_people_it_is_told_about() {
+        let mut cache = Cache::new();
+        cache
+            .apply(
+                "CHANNEL_CREATE",
+                &json!({
+                    "id": "300",
+                    "type": 3,
+                    "recipients": [
+                        { "id": "1", "username": "aarav" },
+                        { "id": "2", "username": "agneya" },
+                    ],
+                }),
+            )
+            .expect("a group");
+
+        let names = |cache: &Cache| -> Vec<String> {
+            cache
+                .channel(ChannelId(300))
+                .and_then(|channel| channel.recipients.as_ref())
+                .map(|people| people.iter().map(|person| person.username.clone()).collect())
+                .unwrap_or_default()
+        };
+        assert_eq!(names(&cache), ["aarav", "agneya"]);
+
+        // somebody joins
+        cache
+            .apply(
+                "CHANNEL_RECIPIENT_ADD",
+                &json!({ "channel_id": "300", "user": { "id": "3", "username": "jo" } }),
+            )
+            .expect("a join");
+        assert_eq!(names(&cache), ["aarav", "agneya", "jo"]);
+        assert!(
+            cache.user(UserId(3)).is_some(),
+            "the person who joined is known by name afterwards"
+        );
+
+        // the same join said twice is still one person
+        cache
+            .apply(
+                "CHANNEL_RECIPIENT_ADD",
+                &json!({ "channel_id": "300", "user": { "id": "3", "username": "jo" } }),
+            )
+            .expect("a join");
+        assert_eq!(names(&cache), ["aarav", "agneya", "jo"]);
+
+        // and somebody leaves
+        cache
+            .apply(
+                "CHANNEL_RECIPIENT_REMOVE",
+                &json!({ "channel_id": "300", "user": { "id": "2", "username": "agneya" } }),
+            )
+            .expect("a leave");
+        assert_eq!(names(&cache), ["aarav", "jo"]);
+
+        // a channel that is not cached is not invented by a join
+        cache
+            .apply(
+                "CHANNEL_RECIPIENT_ADD",
+                &json!({ "channel_id": "999", "user": { "id": "4", "username": "sam" } }),
+            )
+            .expect("a join");
+        assert!(cache.channel(ChannelId(999)).is_none());
     }
 
     #[test]

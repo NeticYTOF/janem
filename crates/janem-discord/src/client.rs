@@ -1173,6 +1173,25 @@ async fn run_loop(
                         {
                             return;
                         }
+                        // a group dm's people changed. the rail was built from the
+                        // list the server sent rather than from what is cached, so
+                        // that list is asked for again instead of being guessed at
+                        if matches!(
+                            name.as_str(),
+                            "CHANNEL_RECIPIENT_ADD" | "CHANNEL_RECIPIENT_REMOVE"
+                        ) {
+                            let rest = Arc::clone(&rest);
+                            let events = events.clone();
+                            tokio::spawn(async move {
+                                if let Ok(channels) = rest.direct_messages().await {
+                                    let _ = events
+                                        .send(ClientEvent::DirectMessages {
+                                            channels: channels.into_iter().map(Box::new).collect(),
+                                        })
+                                        .await;
+                                }
+                            });
+                        }
                         // the rail's folders live in the account's settings, not in the
                         // ready payload, so they are asked for once the socket is up and
                         // a failure here is logged rather than killing the session

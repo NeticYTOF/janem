@@ -35,6 +35,8 @@ pub type DaveSlot = std::sync::Arc<tokio::sync::Mutex<dave::Dave>>;
 pub type DaveSlot = ();
 #[cfg(feature = "dave")]
 pub mod dave;
+#[cfg(test)]
+mod pretend;
 #[cfg(feature = "audio")]
 pub mod receive;
 #[cfg(feature = "audio")]
@@ -102,7 +104,7 @@ impl VoiceTicket {
     /// the url to open, with the version discord wants
     pub fn url(&self) -> String {
         let endpoint = self.endpoint.trim_end_matches('/');
-        format!("wss://{endpoint}/?v=4")
+        format!("wss://{endpoint}/?v=8")
     }
 }
 
@@ -156,6 +158,12 @@ pub mod op {
     pub const VIDEO: u8 = 12;
 }
 
+/// the newest call encryption this build speaks, and none in a build without it
+#[cfg(feature = "dave")]
+pub const DAVE_VERSION: u16 = dave::VERSION;
+#[cfg(not(feature = "dave"))]
+pub const DAVE_VERSION: u16 = 0;
+
 /// the identify payload for the voice socket
 pub fn identify(server_id: &str, user_id: &str, session_id: &str, token: &str) -> Value {
     json!({
@@ -168,27 +176,45 @@ pub fn identify(server_id: &str, user_id: &str, session_id: &str, token: &str) -
             "video": false,
             // the highest dave version this client speaks, so the server knows what it
             // can be handed in a call
-            "max_dave_protocol_version": 1,
+            "max_dave_protocol_version": DAVE_VERSION,
         }
     })
 }
 
 /// the protocol selection, once ip discovery has told us where we are
 ///
-/// xsalsa20-poly1305 is the mode every client supports. the newer
-/// aead-xchacha20-poly1305 needs the same key exchange, so starting here keeps the
-/// first working path simple.
+/// the mode is the one discord says every client has to support
 pub fn select_protocol(address: &str, port: u16) -> Value {
     json!({
         "op": op::SELECT_PROTOCOL,
         "d": {
             "protocol": "udp",
-            "data": { "address": address, "port": port, "mode": "xsalsa20_poly1305" },
+            "data": { "address": address, "port": port, "mode": packet::MODE },
         }
     })
 }
 
-/// one heartbeat on the voice socket
+/// one heartbeat on a call's socket, with the last numbered frame that was heard. nothing
+/// was heard yet when that is below zero
+pub fn heartbeat_heard(nonce: u64, heard: i64) -> Value {
+    json!({ "op": op::HEARTBEAT, "d": { "t": nonce, "seq_ack": heard } })
+}
+
+/// why the voice server closed a call, in words where there are any
+pub fn why_closed(code: u16) -> String {
+    match code {
+        4006 | 4009 => "the voice session is over, join again".to_owned(),
+        4014 => "you were taken out of the call".to_owned(),
+        4017 if DAVE_VERSION == 0 => {
+            "calls are encrypted and this build cannot be in one, build it with the audio feature".to_owned()
+        }
+        4017 => "the voice server wants an encryption this version does not have".to_owned(),
+        4022 => "the call is over".to_owned(),
+        code => format!("the voice server closed the call ({code})"),
+    }
+}
+
+/// one heartbeat on a share's socket, which speaks an older version
 pub fn heartbeat(nonce: u64) -> Value {
     json!({ "op": op::HEARTBEAT, "d": nonce })
 }
@@ -343,7 +369,7 @@ pub async fn connect(
 ) -> Result<VoiceConnection, crate::error::Error> {
     match tokio::time::timeout(
         HANDSHAKE_TIMEOUT,
-        handshake(ticket, user_id, signals, callers),
+        handshake(ticket.url(), ticket, user_id, signals, callers),
     )
     .await
     {
@@ -361,6 +387,7 @@ pub async fn connect(
 /// what comes back is everything audio would need, and nothing here plays or captures
 /// sound
 async fn handshake(
+    url: String,
     ticket: &VoiceTicket,
     user_id: &str,
     signals: tokio::sync::mpsc::Sender<VoiceState>,
@@ -370,25 +397,17 @@ async fn handshake(
     use tokio_tungstenite::tungstenite::Message;
 
     let _ = signals.send(VoiceState::Connecting).await;
-    let (ws, _) = tokio_tungstenite::connect_async(ticket.url())
+    let (ws, _) = tokio_tungstenite::connect_async(url)
         .await
         .map_err(|e| crate::error::Error::Network(format!("voice connect: {e}")))?;
     let (mut write, mut read) = ws.split();
 
+    // what comes in between is about who is in the call and how it is encrypted, and is
+    // looked at once there is something to look at it with
+    let mut early = Vec::new();
+
     // hello first, so the interval is known before anything else is sent
-    let interval = loop {
-        let frame = read
-            .next()
-            .await
-            .ok_or_else(|| crate::error::Error::Protocol("voice closed before hello".into()))?
-            .map_err(|e| crate::error::Error::Network(e.to_string()))?;
-        let Message::Text(text) = frame else { continue };
-        let body: Value = serde_json::from_str(text.as_str())
-            .map_err(|e| crate::error::Error::Protocol(format!("voice frame: {e}")))?;
-        if let Some(interval) = hello_interval(&body) {
-            break interval;
-        }
-    };
+    let interval = wait_for(&mut read, &mut early, "hello", hello_interval).await?;
 
     let _ = signals.send(VoiceState::Handshaking).await;
     write
@@ -406,21 +425,9 @@ async fn handshake(
         .map_err(|e| crate::error::Error::Network(e.to_string()))?;
 
     // ready carries the ssrc and the udp port to ask
-    let ready = loop {
-        let frame = read
-            .next()
-            .await
-            .ok_or_else(|| crate::error::Error::Protocol("voice closed before ready".into()))?
-            .map_err(|e| crate::error::Error::Network(e.to_string()))?;
-        let Message::Text(text) = frame else { continue };
-        let body: Value = serde_json::from_str(text.as_str())
-            .map_err(|e| crate::error::Error::Protocol(format!("voice frame: {e}")))?;
-        if body.get("op").and_then(Value::as_u64) == Some(op::READY as u64)
-            && let Some(ready) = ready_from(&body)
-        {
-            break ready;
-        }
-    };
+    let is = |body: &Value, step: u8| body.get("op").and_then(Value::as_u64) == Some(step as u64);
+    let ready = |body: &Value| ready_from(body).filter(|_| is(body, op::READY));
+    let ready = wait_for(&mut read, &mut early, "ready", ready).await?;
 
     // the udp question: what address does the server see us on
     let socket = tokio::net::UdpSocket::bind("0.0.0.0:0")
@@ -447,21 +454,8 @@ async fn handshake(
         .map_err(|e| crate::error::Error::Network(e.to_string()))?;
 
     // and the key
-    let session = loop {
-        let frame = read
-            .next()
-            .await
-            .ok_or_else(|| crate::error::Error::Protocol("voice closed before the key".into()))?
-            .map_err(|e| crate::error::Error::Network(e.to_string()))?;
-        let Message::Text(text) = frame else { continue };
-        let body: Value = serde_json::from_str(text.as_str())
-            .map_err(|e| crate::error::Error::Protocol(format!("voice frame: {e}")))?;
-        if body.get("op").and_then(Value::as_u64) == Some(op::SESSION_DESCRIPTION as u64)
-            && let Some(session) = session_from(&body)
-        {
-            break session;
-        }
-    };
+    let session = |body: &Value| session_from(body).filter(|_| is(body, op::SESSION_DESCRIPTION));
+    let session = wait_for(&mut read, &mut early, "the key", session).await?;
 
     // refuse a mode we cannot seal here, before the call looks connected and then
     // turns out to be silent
@@ -508,7 +502,7 @@ async fn handshake(
     let keys = dave.clone();
     tokio::spawn(async move {
         if let Some(reason) =
-            control_loop(write, read, interval, control_rx, keys, who_is_here).await
+            control_loop(write, read, early, interval, control_rx, keys, who_is_here).await
         {
             let _ = closing.send(VoiceState::Closed(reason)).await;
         }
@@ -529,6 +523,41 @@ async fn handshake(
         dave,
         callers,
     })
+}
+
+/// read until the frame that is waited for, and keep the ones that come before it
+async fn wait_for<R, T>(
+    read: &mut R,
+    early: &mut Vec<tokio_tungstenite::tungstenite::Message>,
+    what: &str,
+    wanted: impl Fn(&Value) -> Option<T>,
+) -> Result<T, crate::error::Error>
+where
+    R: futures_util::Stream<
+            Item = Result<tokio_tungstenite::tungstenite::Message, tokio_tungstenite::tungstenite::Error>,
+        > + Unpin,
+{
+    use futures_util::StreamExt;
+    use tokio_tungstenite::tungstenite::Message;
+
+    loop {
+        let frame = read
+            .next()
+            .await
+            .ok_or_else(|| crate::error::Error::Protocol(format!("voice closed before {what}")))?
+            .map_err(|e| crate::error::Error::Network(e.to_string()))?;
+        if let Message::Close(Some(why)) = &frame {
+            return Err(crate::error::Error::Protocol(why_closed(why.code.into())));
+        }
+        if let Message::Text(text) = &frame {
+            let body: Value = serde_json::from_str(text.as_str())
+                .map_err(|e| crate::error::Error::Protocol(format!("voice frame: {e}")))?;
+            if let Some(found) = wanted(&body) {
+                return Ok(found);
+            }
+        }
+        early.push(frame);
+    }
 }
 
 /// a call that is ready to carry sound: the socket the server answered on, the
@@ -609,7 +638,8 @@ impl VoiceConnection {
         #[cfg(not(feature = "dave"))]
         let frame = frame.to_vec();
 
-        let bytes = packet::seal(&self.key, sequence, timestamp, self.ssrc, &frame)?;
+        let count = self.sequencer.count();
+        let bytes = packet::seal(&self.key, count, sequence, timestamp, self.ssrc, &frame)?;
         self.socket
             .send_to(&bytes, &self.target)
             .await
@@ -656,6 +686,7 @@ mod socket_tests {
 async fn control_loop<W, R>(
     mut write: W,
     mut read: R,
+    early: Vec<tokio_tungstenite::tungstenite::Message>,
     interval_ms: u64,
     mut control: tokio::sync::mpsc::UnboundedReceiver<Value>,
     dave: Option<DaveSlot>,
@@ -676,6 +707,26 @@ where
     // arrived, so the first real beat waits its turn
     beat.tick().await;
     let mut nonce = 0u64;
+    let mut heard = -1i64;
+    let quiet = || Some("the voice socket went quiet".to_owned());
+
+    // nobody can be let into the group before they have said who they are
+    #[cfg(feature = "dave")]
+    if let Some(group) = &dave {
+        let package = group.lock().await.key_package();
+        if let Ok(package) = package
+            && write.send(Message::Binary(dave::key_package_message(&package).into())).await.is_err()
+        {
+            return quiet();
+        }
+    }
+    for frame in early {
+        for reply in handle_frame(&frame, &mut heard, &dave, &callers).await {
+            if write.send(reply).await.is_err() {
+                return quiet();
+            }
+        }
+    }
     loop {
         tokio::select! {
             wanted = control.recv() => {
@@ -683,45 +734,70 @@ where
                 // something to report as a failure
                 let Some(message) = wanted else { return None };
                 if write.send(Message::Text(message.to_string().into())).await.is_err() {
-                    return Some("the voice socket went quiet".to_owned());
+                    return quiet();
                 }
             }
             _ = beat.tick() => {
                 nonce += 1;
-                if write.send(Message::Text(heartbeat(nonce).to_string().into())).await.is_err() {
-                    return Some("the voice socket went quiet".to_owned());
+                if write.send(Message::Text(heartbeat_heard(nonce, heard).to_string().into())).await.is_err() {
+                    return quiet();
                 }
             }
             frame = read.next() => {
                 match frame {
-                    Some(Ok(Message::Text(text))) => {
-                        // every frame that matters is answered in one place: who is in
-                        // the call, and every encryption step the server asks for
-                        if let Some(reply) = handle_frame(text.as_str(), &dave, &callers).await
-                            && write.send(Message::Text(reply.to_string().into())).await.is_err()
-                        {
-                            return Some("the voice socket went quiet".to_owned());
-                        }
-                    }
-                    Some(Ok(Message::Close(_))) | None => {
+                    Some(Ok(Message::Close(Some(why)))) => return Some(why_closed(why.code.into())),
+                    Some(Ok(Message::Close(None))) | None => {
                         return Some("the voice socket closed".to_owned());
                     }
                     Some(Err(_)) => return Some("the voice socket failed".to_owned()),
-                    _ => {}
+                    // every frame that matters is answered in one place: who is in the
+                    // call, and every encryption step the server asks for
+                    Some(Ok(frame)) => {
+                        for reply in handle_frame(&frame, &mut heard, &dave, &callers).await {
+                            if write.send(reply).await.is_err() {
+                                return quiet();
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-
-/// one encryption step, answered with the message the server expects back, or nothing
-/// when the step needs no reply. a build without dave never gets here.
-
 /// everything a voice frame can mean to this client: who is in the call, and the
-/// encryption steps. returns the message to send back when the frame expects one.
-async fn handle_frame(text: &str, dave: &Option<DaveSlot>, callers: &CallersHandle) -> Option<Value> {
-    let body: Value = serde_json::from_str(text).ok()?;
+/// encryption steps. gives back what the server expects in return, and keeps count of the
+/// last numbered frame, which the heartbeat tells the server
+async fn handle_frame(
+    frame: &tokio_tungstenite::tungstenite::Message,
+    heard: &mut i64,
+    dave: &Option<DaveSlot>,
+    callers: &CallersHandle,
+) -> Vec<tokio_tungstenite::tungstenite::Message> {
+    use tokio_tungstenite::tungstenite::Message;
+
+    let body: Value = match frame {
+        Message::Text(text) => match serde_json::from_str(text.as_str()) {
+            Ok(body) => body,
+            Err(_) => return Vec::new(),
+        },
+        Message::Binary(bytes) => {
+            if let Some(number) = bytes.first_chunk::<2>() {
+                *heard = i64::from(u16::from_be_bytes(*number));
+            }
+            #[cfg(feature = "dave")]
+            if let Some(group) = dave
+                && let Some((_, Some(step))) = dave::parse_binary(bytes)
+            {
+                return dave_step(group, step).await;
+            }
+            return Vec::new();
+        }
+        _ => return Vec::new(),
+    };
+    if let Some(number) = body.get("seq").and_then(Value::as_i64) {
+        *heard = number;
+    }
 
     // who is who, which every call needs whether or not it is encrypted
     if let Some(who) = who_is_who(&body)
@@ -734,79 +810,105 @@ async fn handle_frame(text: &str, dave: &Option<DaveSlot>, callers: &CallersHand
     }
 
     #[cfg(feature = "dave")]
-    if let Some(group) = dave {
-        return dave_step(group, &body).await;
+    if let Some(group) = dave
+        && let Some(step) = dave::parse_op(&body)
+    {
+        return dave_step(group, step).await;
     }
     #[cfg(not(feature = "dave"))]
     let _ = dave;
 
-    None
+    Vec::new()
 }
 
+/// one encryption step, answered with what the server expects back
 #[cfg(feature = "dave")]
-async fn dave_step(group: &DaveSlot, body: &Value) -> Option<Value> {
-    use crate::voice::dave::{self, Op};
+async fn dave_step(
+    group: &DaveSlot,
+    step: dave::Op,
+) -> Vec<tokio_tungstenite::tungstenite::Message> {
+    use crate::voice::dave::{self, Dave, Op};
+    use tokio_tungstenite::tungstenite::Message;
 
-    let step = dave::parse_op(body)?;
+    fn package(dave: &mut Dave) -> Vec<Message> {
+        let package = dave.key_package().map(|package| Message::Binary(dave::key_package_message(&package).into()));
+        package.into_iter().collect()
+    }
+    // the group moved on, and the new keys are used when everybody says they are ready. a
+    // transition without a number is the first one, which nobody waits for
+    fn moved(dave: &mut Dave, transition_id: u16, version: u16) -> Vec<Message> {
+        if let Err(error) = dave.prepare_transition(transition_id, version) {
+            tracing::warn!("{error}");
+        }
+        let ready = Message::Text(dave::ready_message(transition_id).to_string().into());
+        if transition_id == 0 { Vec::new() } else { vec![ready] }
+    }
+    // what cannot be read is said so, and this side begins again and is let in again
+    fn lost(dave: &mut Dave, transition_id: u16, error: crate::error::Error) -> Vec<Message> {
+        tracing::warn!("{error}");
+        let mut out = vec![Message::Text(dave::invalid_message(transition_id).to_string().into())];
+        if dave.reinit(dave.version()).is_ok() {
+            out.extend(package(dave));
+        }
+        out
+    }
+
     let mut dave = group.lock().await;
+    let dave = &mut *dave;
     match step {
-        // the server's package, then our key package: the order matters, because a key
-        // package is signed against the server's key
-        Op::ExternalSender(package) => {
-            dave.external_sender(&package).ok()?;
-            let package = dave.key_package().ok()?;
-            Some(dave::key_package_message(&package))
+        // who may put people in the group and take them out, which is the server
+        Op::ExternalSender(sender) => {
+            if let Err(error) = dave.external_sender(&sender) {
+                tracing::warn!("{error}");
+            }
+            Vec::new()
         }
         Op::Proposals { operation, proposals } => match dave.proposals(operation, &proposals) {
             Ok(Some((commit, welcome))) => {
-                Some(dave::commit_welcome_message(&commit, welcome.as_deref()))
+                vec![Message::Binary(dave::commit_welcome_message(&commit, welcome.as_deref()).into())]
             }
-            _ => None,
+            Ok(None) => Vec::new(),
+            Err(error) => {
+                tracing::warn!("{error}");
+                Vec::new()
+            }
         },
-        Op::Commit { transition_id, commit } => Some(if dave.commit(&commit).unwrap_or(false) {
-            dave::ready_message(transition_id)
-        } else {
-            dave::invalid_message(transition_id)
-        }),
-        Op::Welcome { transition_id, welcome } => {
-            Some(if dave.welcome(&welcome).is_ok() {
-                dave::ready_message(transition_id)
-            } else {
-                dave::invalid_message(transition_id)
-            })
-        }
-        // a new epoch means the old group is gone and a new key package has to go out
-        Op::PrepareEpoch { epoch, .. } => {
-            if epoch == 1 {
-                dave.reinit().ok()?;
-            }
-            None
+        Op::Commit { transition_id, commit } => match dave.commit(&commit) {
+            Ok(true) => moved(dave, transition_id, dave.version()),
+            // about a group this side is not in yet
+            Ok(false) => Vec::new(),
+            Err(error) => lost(dave, transition_id, error),
+        },
+        Op::Welcome { transition_id, welcome } => match dave.welcome(&welcome) {
+            Ok(()) => moved(dave, transition_id, dave.version()),
+            Err(error) => lost(dave, transition_id, error),
+        },
+        // the first epoch is a group that is made anew, and everybody has to be let in again
+        Op::PrepareEpoch { epoch, protocol_version } => {
+            if epoch == 1 && dave.reinit(protocol_version).is_ok() { package(dave) } else { Vec::new() }
         }
         Op::PrepareTransition { transition_id, protocol_version } => {
-            if protocol_version == 0 {
-                // a downgrade to plain sound: nothing to prepare, just say we are ready
-                Some(dave::ready_message(transition_id))
-            } else {
-                dave.prepare_transition(transition_id, protocol_version).ok()?;
-                Some(dave::ready_message(transition_id))
-            }
+            moved(dave, transition_id, protocol_version)
         }
-        // the server saying the new keys are live. the sender and the receiver read the
-        // group themselves, so there is nothing to answer here
-        Op::ExecuteTransition { .. } => None,
+        Op::ExecuteTransition { transition_id } => {
+            if let Err(error) = dave.execute_transition(transition_id) {
+                tracing::warn!("{error}");
+            }
+            Vec::new()
+        }
         // who is who: the server names the person and the stream they speak on, which is
         // what the receiving side needs before it can open a frame
         Op::Speaking { ssrc, user_id } => {
             dave.add_clients(&[crate::voice::dave::Client { user_id, ssrc }]);
-            None
+            Vec::new()
         }
         Op::Clients { user_ids } => {
             dave.expect_users(&user_ids);
-            None
+            Vec::new()
         }
         Op::ClientLeft { user_id } => {
             dave.remove_client(user_id);
-            None
+            Vec::new()
         }
     }
 }
@@ -1042,7 +1144,7 @@ mod tests {
             tokio_tungstenite::tungstenite::Message::Close(None),
         )]);
         let write = futures_util::sink::drain::<tokio_tungstenite::tungstenite::Message>();
-        let reason = control_loop(write, read, 1000, control, None, callers).await;
+        let reason = control_loop(write, read, Vec::new(), 1000, control, None, callers).await;
         assert_eq!(reason.as_deref(), Some("the voice socket closed"));
     }
 
@@ -1059,7 +1161,7 @@ mod tests {
             tokio_tungstenite::tungstenite::Error,
         >>();
         let write = futures_util::sink::drain::<tokio_tungstenite::tungstenite::Message>();
-        assert_eq!(control_loop(write, read, 1000, control, None, callers).await, None);
+        assert_eq!(control_loop(write, read, Vec::new(), 1000, control, None, callers).await, None);
     }
 
     #[test]
@@ -1280,7 +1382,7 @@ mod tests {
         assert_eq!(payload["d"]["protocol"], "udp");
         assert_eq!(payload["d"]["data"]["address"], "203.0.113.5");
         assert_eq!(payload["d"]["data"]["port"], 50000);
-        assert_eq!(payload["d"]["data"]["mode"], "xsalsa20_poly1305");
+        assert_eq!(payload["d"]["data"]["mode"], "aead_xchacha20_poly1305_rtpsize");
     }
 
     #[test]
@@ -1318,11 +1420,11 @@ mod tests {
             channel_id: "2".into(),
         };
         assert!(ticket.complete());
-        assert_eq!(ticket.url(), "wss://voice.example/?v=4");
+        assert_eq!(ticket.url(), "wss://voice.example/?v=8");
 
         // an endpoint that came with a scheme or a slash is cleaned, not trusted
         ticket.endpoint = "voice.example/".into();
-        assert_eq!(ticket.url(), "wss://voice.example/?v=4");
+        assert_eq!(ticket.url(), "wss://voice.example/?v=8");
 
         ticket.session_id.clear();
         assert!(!ticket.complete());

@@ -7,9 +7,8 @@
 //! server never sees. this module holds one session and answers the questions the
 //! socket asks: who is who, what do i send, what did they send, and can i speak.
 //!
-//! it is behind the `dave` feature. a build without it still joins calls and still
-//! carries sound where the server does not insist, and says plainly that it cannot
-//! join an encrypted one.
+//! it is behind the `dave` feature. discord takes nobody into a call without it any more,
+//! so a build that has none is turned away and says why.
 
 use std::collections::HashMap;
 use std::num::NonZeroU16;
@@ -35,6 +34,9 @@ pub struct Dave {
     protocol_version: u16,
 }
 
+/// the newest version of the protocol this speaks
+pub const VERSION: u16 = davey::DAVE_PROTOCOL_VERSION;
+
 impl Dave {
     /// start a session for one voice connection
     pub fn new(protocol_version: u16, user_id: u64, channel_id: u64) -> Result<Self, Error> {
@@ -54,16 +56,16 @@ impl Dave {
     }
 
     /// throw the group away and start again, which is what the server asks for when it
-    /// announces a new epoch. the keys stay until the next transition.
-    pub fn reinit(&mut self) -> Result<(), Error> {
+    /// announces a new epoch. the keys stay until the next transition, and who is on which
+    /// stream has not changed.
+    pub fn reinit(&mut self, protocol_version: u16) -> Result<(), Error> {
+        self.protocol_version = protocol_version;
         let version = NonZeroU16::new(self.protocol_version).ok_or_else(|| {
             Error::Protocol("voice: dave version zero is not a version".into())
         })?;
         self.session
             .reinit(version, self.user_id, self.channel_id, None)
-            .map_err(|e| Error::Protocol(format!("voice: dave would not start over: {e}")))?;
-        self.users.clear();
-        Ok(())
+            .map_err(|e| Error::Protocol(format!("voice: dave would not start over: {e}")))
     }
 
     /// the server's external sender package. it has to arrive before a key package is
@@ -97,7 +99,9 @@ impl Dave {
                 )))
             }
         };
-        match self.session.process_proposals(operation, proposals, None) {
+        // nobody is let into the group that the server has not said is in the call
+        let expected = self.everybody();
+        match self.session.process_proposals(operation, proposals, Some(&expected)) {
             Ok(Some(commit)) => Ok(Some((commit.commit, commit.welcome))),
             Ok(None) => Ok(None),
             Err(e) => Err(Error::Protocol(format!("voice: dave refused proposals: {e}"))),
@@ -107,8 +111,9 @@ impl Dave {
     /// take the welcome that adds us to the group. the new keys are not used until
     /// the server names a transition, which is `prepare_transition` below.
     pub fn welcome(&mut self, welcome: &[u8]) -> Result<(), Error> {
+        let expected = self.everybody();
         self.session
-            .process_welcome(welcome, None)
+            .process_welcome(welcome, Some(&expected))
             .map_err(|e| Error::Protocol(format!("voice: dave refused the welcome: {e}")))
     }
 
@@ -118,6 +123,23 @@ impl Dave {
         self.session
             .prepare_transition(transition_id, protocol_version)
             .map_err(|e| Error::Protocol(format!("voice: dave could not change keys: {e}")))
+    }
+
+    /// the server saying everybody is ready, which is when the new keys start being used
+    pub fn execute_transition(&mut self, transition_id: u16) -> Result<bool, Error> {
+        self.session
+            .execute_transition(transition_id)
+            .map_err(|e| Error::Protocol(format!("voice: dave could not change keys: {e}")))
+    }
+
+    /// the version the group is on
+    pub fn version(&self) -> u16 {
+        self.protocol_version
+    }
+
+    /// everybody who may be in the group, this account with them
+    fn everybody(&self) -> Vec<u64> {
+        self.expected.iter().copied().chain([self.user_id]).collect()
     }
 
     /// take a commit someone else made
@@ -135,10 +157,10 @@ impl Dave {
         }
     }
 
-    /// everyone the server says is in the call, which is what makes an add proposal
-    /// expected rather than a surprise
+    /// people the server says are in the call, which is what makes an add proposal expected
+    /// rather than a surprise. it names who was there first and then each one who comes
     pub fn expect_users(&mut self, user_ids: &[u64]) {
-        self.expected = user_ids.iter().copied().collect();
+        self.expected.extend(user_ids);
     }
 
     /// whether the server has said this person is in the call
@@ -148,6 +170,7 @@ impl Dave {
 
     pub fn remove_client(&mut self, user_id: u64) {
         self.users.retain(|_, known| *known != user_id);
+        self.expected.remove(&user_id);
     }
 
     /// who is speaking on this stream, when the server has said
@@ -162,7 +185,7 @@ impl Dave {
 
     /// whether sound can be encrypted yet
     pub fn ready(&self) -> bool {
-        self.session.is_ready()
+        self.session.can_encrypt()
     }
 
     /// a few words for the interface, because a call that cannot carry sound should
@@ -188,7 +211,8 @@ impl Dave {
             .map_err(|e| Error::Protocol(format!("voice: dave would not seal a frame: {e}")))
     }
 
-    /// open one opus frame that came from someone else
+    /// open one opus frame that came from someone else. they can be heard before this side
+    /// has a key of its own to talk with
     pub fn decrypt_opus(&mut self, user_id: u64, frame: &[u8]) -> Result<Vec<u8>, Error> {
         self.session
             .decrypt(user_id, MediaType::AUDIO, frame)
@@ -241,10 +265,26 @@ pub mod op {
     pub const INVALID_COMMIT_WELCOME: u64 = 31;
 }
 
-fn bytes(data: &serde_json::Value, field: &str) -> Option<Vec<u8>> {
-    use base64::Engine;
-    let text = data.get(field)?.as_str()?;
-    base64::engine::general_purpose::STANDARD.decode(text).ok()
+/// the steps of the exchange itself, which are not json: the number of the frame, which step
+/// it is, and what the group makes of the rest
+pub fn parse_binary(frame: &[u8]) -> Option<(u16, Option<Op>)> {
+    let (head, rest) = frame.split_at_checked(3)?;
+    let transition = || {
+        let (id, rest) = rest.split_at_checked(2)?;
+        Some((u16::from_be_bytes([id[0], id[1]]), rest.to_vec()))
+    };
+    let step = match u64::from(head[2]) {
+        op::EXTERNAL_SENDER => Some(Op::ExternalSender(rest.to_vec())),
+        op::PROPOSALS => rest
+            .split_first()
+            .map(|(operation, proposals)| Op::Proposals { operation: *operation, proposals: proposals.to_vec() }),
+        op::ANNOUNCE_COMMIT => {
+            transition().map(|(transition_id, commit)| Op::Commit { transition_id, commit })
+        }
+        op::WELCOME => transition().map(|(transition_id, welcome)| Op::Welcome { transition_id, welcome }),
+        _ => None,
+    };
+    Some((u16::from_be_bytes([head[0], head[1]]), step))
 }
 
 fn number(data: &serde_json::Value, field: &str) -> Option<u64> {
@@ -260,25 +300,12 @@ fn snowflake(data: &serde_json::Value, field: &str) -> Option<u64> {
     }
 }
 
-/// read one frame from the voice socket into an encryption step, or nothing when the
+/// read one json frame from the voice socket into an encryption step, or nothing when the
 /// frame is not about encryption at all
 pub fn parse_op(body: &serde_json::Value) -> Option<Op> {
     let opcode = body.get("op").and_then(serde_json::Value::as_u64)?;
     let data = body.get("d")?;
     match opcode {
-        op::EXTERNAL_SENDER => Some(Op::ExternalSender(bytes(data, "external_sender")?)),
-        op::PROPOSALS => Some(Op::Proposals {
-            operation: number(data, "op_type")? as u8,
-            proposals: bytes(data, "proposals")?,
-        }),
-        op::ANNOUNCE_COMMIT => Some(Op::Commit {
-            transition_id: number(data, "transition_id")? as u16,
-            commit: bytes(data, "commit")?,
-        }),
-        op::WELCOME => Some(Op::Welcome {
-            transition_id: number(data, "transition_id")? as u16,
-            welcome: bytes(data, "welcome")?,
-        }),
         op::PREPARE_EPOCH => Some(Op::PrepareEpoch {
             epoch: number(data, "epoch")?,
             protocol_version: number(data, "protocol_version")? as u16,
@@ -309,23 +336,14 @@ pub fn parse_op(body: &serde_json::Value) -> Option<Op> {
     }
 }
 
-/// the messages a client sends back, in the shape the voice socket wants them
-pub fn key_package_message(package: &[u8]) -> serde_json::Value {
-    use base64::Engine;
-    serde_json::json!({
-        "op": op::KEY_PACKAGE,
-        "d": { "key_package": base64::engine::general_purpose::STANDARD.encode(package) },
-    })
+/// the key package as the voice socket wants it: which step this is, and then its bytes
+pub fn key_package_message(package: &[u8]) -> Vec<u8> {
+    [&[op::KEY_PACKAGE as u8], package].concat()
 }
 
-pub fn commit_welcome_message(commit: &[u8], welcome: Option<&[u8]>) -> serde_json::Value {
-    use base64::Engine;
-    let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
-    let mut data = serde_json::json!({ "commit": encode(commit) });
-    if let Some(welcome) = welcome {
-        data["welcome"] = serde_json::Value::String(encode(welcome));
-    }
-    serde_json::json!({ "op": op::COMMIT_WELCOME, "d": data })
+/// a commit, and behind it the welcome for whoever it lets in
+pub fn commit_welcome_message(commit: &[u8], welcome: Option<&[u8]>) -> Vec<u8> {
+    [&[op::COMMIT_WELCOME as u8], commit, welcome.unwrap_or_default()].concat()
 }
 
 pub fn ready_message(transition_id: u16) -> serde_json::Value {
@@ -377,19 +395,21 @@ mod tests {
 
 
     #[test]
-    fn an_external_sender_frame_is_read_off_the_wire() {
-        use base64::Engine;
-        let encoded = base64::engine::general_purpose::STANDARD.encode(b"the server key");
-        let body = serde_json::json!({ "op": 25, "d": { "external_sender": encoded } });
-        assert_eq!(parse_op(&body), Some(Op::ExternalSender(b"the server key".to_vec())));
-    }
-
-    #[test]
-    fn a_commit_frame_carries_its_transition_and_its_bytes() {
-        use base64::Engine;
-        let encoded = base64::engine::general_purpose::STANDARD.encode(b"commit");
-        let body = serde_json::json!({ "op": 29, "d": { "transition_id": 3, "commit": encoded } });
-        assert_eq!(parse_op(&body), Some(Op::Commit { transition_id: 3, commit: b"commit".to_vec() }));
+    fn the_exchange_is_read_off_the_wire_as_bytes() {
+        let sender = [&[0, 4, 25][..], b"the server key"].concat();
+        assert_eq!(parse_binary(&sender), Some((4, Some(Op::ExternalSender(b"the server key".to_vec())))));
+        let commit = [&[1, 0, 29, 0, 3][..], b"commit"].concat();
+        let read = Op::Commit { transition_id: 3, commit: b"commit".to_vec() };
+        assert_eq!(parse_binary(&commit), Some((256, Some(read))));
+        let welcome = [&[0, 6, 30, 1, 1][..], b"hello"].concat();
+        let read = Op::Welcome { transition_id: 257, welcome: b"hello".to_vec() };
+        assert_eq!(parse_binary(&welcome), Some((6, Some(read))));
+        let read = Op::Proposals { operation: 1, proposals: vec![9, 9] };
+        assert_eq!(parse_binary(&[0, 7, 27, 1, 9, 9]), Some((7, Some(read))));
+        // something new still counts as heard, and half a frame is nothing at all
+        assert_eq!(parse_binary(&[0, 8, 99, 1]), Some((8, None)));
+        assert_eq!(parse_binary(&[0, 9, 30, 1]), Some((9, None)));
+        assert_eq!(parse_binary(&[0, 9]), None);
     }
 
     #[test]
@@ -399,15 +419,10 @@ mod tests {
     }
 
     #[test]
-    fn a_key_package_message_names_its_opcode_and_encodes_its_bytes() {
-        use base64::Engine;
-        let message = key_package_message(b"package");
-        assert_eq!(message["op"], 26);
-        let encoded = message["d"]["key_package"].as_str().expect("a string");
-        assert_eq!(
-            base64::engine::general_purpose::STANDARD.decode(encoded).unwrap(),
-            b"package".to_vec()
-        );
+    fn what_is_sent_back_is_the_step_and_then_its_bytes() {
+        assert_eq!(key_package_message(b"package"), b"\x1apackage");
+        assert_eq!(commit_welcome_message(b"commit", Some(b"welcome")), b"\x1ccommitwelcome");
+        assert_eq!(commit_welcome_message(b"commit", None), b"\x1ccommit");
     }
 
     #[test]
@@ -449,6 +464,10 @@ mod tests {
         dave.expect_users(&[7, 8]);
         assert!(dave.is_expected(7));
         assert!(!dave.is_expected(9));
+        // somebody else comes, and one of them goes
+        dave.expect_users(&[9]);
+        dave.remove_client(7);
+        assert!(dave.is_expected(8) && dave.is_expected(9) && !dave.is_expected(7));
     }
 
     #[test]

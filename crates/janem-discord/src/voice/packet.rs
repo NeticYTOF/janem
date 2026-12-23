@@ -1,15 +1,15 @@
-//! the wire shape of a voice call: the twelve byte header discord puts in front of
-//! every frame, the twenty four byte nonce that is built out of it, and the sealing
-//! and opening of one opus frame with the key the session description carried.
+//! the wire shape of a voice call: the header discord puts in front of every frame, the
+//! counter that goes behind it, and the sealing and opening of one opus frame with the
+//! key the session description carried.
 //!
-//! discord hands out xsalsa20-poly1305 to every client that does not ask for the
-//! newer modes, so that is the one implemented here. the newer aead modes use the
-//! same header with a different tag length; they are refused in words rather than
-//! guessed at, so a call never turns into silence with no explanation.
+//! the mode is the one discord says every client has to speak. the header is sent in the
+//! clear and is sealed against being changed, and the number each packet is sealed under
+//! is its last four bytes. any other mode is refused in words rather than guessed at, so
+//! a call never turns into silence with no explanation.
 
 use aead::generic_array::GenericArray;
-use crypto_secretbox::aead::{Aead, KeyInit};
-use crypto_secretbox::XSalsa20Poly1305;
+use chacha20poly1305::XChaCha20Poly1305;
+use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 
 use crate::error::Error;
 
@@ -21,11 +21,14 @@ pub const HEADER_LEN: usize = 12;
 /// how much of a sealed packet is the authentication tag rather than sound
 pub const TAG_LEN: usize = 16;
 
+/// the number a packet was sealed under, which is sent behind it
+pub const NONCE_LEN: usize = 4;
+
 /// one packet carries twenty milliseconds of sound, and a millisecond is 48 samples
 pub const FRAME_SAMPLES: u32 = 960;
 
-/// the mode every client supports and the only one this speaks
-pub const MODE: &str = "xsalsa20_poly1305";
+/// the mode every client has to support and the only one this speaks
+pub const MODE: &str = "aead_xchacha20_poly1305_rtpsize";
 
 /// refuse a mode we cannot actually seal, with words that say which one it was
 pub fn check_mode(mode: &str) -> Result<(), Error> {
@@ -49,34 +52,45 @@ pub fn header(sequence: u16, timestamp: u32, ssrc: u32) -> [u8; HEADER_LEN] {
     out
 }
 
-/// the nonce is the header itself and then twelve zero bytes. both ends build it
-/// the same way from the packet they are holding, so it never has to be sent.
-pub fn nonce(header: &[u8; HEADER_LEN]) -> [u8; 24] {
+/// the nonce is the packet's own number and then twenty zero bytes
+fn nonce(count: [u8; NONCE_LEN]) -> [u8; 24] {
     let mut out = [0u8; 24];
-    out[..HEADER_LEN].copy_from_slice(header);
+    out[..NONCE_LEN].copy_from_slice(&count);
     out
 }
 
-fn cipher(key: &[u8]) -> Result<XSalsa20Poly1305, Error> {
+fn cipher(key: &[u8]) -> Result<XChaCha20Poly1305, Error> {
     if key.len() != 32 {
         return Err(Error::Protocol(format!(
             "voice: the secret key was {} bytes and it has to be 32",
             key.len()
         )));
     }
-    Ok(XSalsa20Poly1305::new(GenericArray::from_slice(key)))
+    Ok(XChaCha20Poly1305::new(GenericArray::from_slice(key)))
 }
 
-/// seal one opus frame into a packet: header, then the sealed body with its tag
-pub fn seal(key: &[u8], sequence: u16, timestamp: u32, ssrc: u32, frame: &[u8]) -> Result<Vec<u8>, Error> {
+/// seal one opus frame into a packet: header, then the sealed body with its tag, then the
+/// number it was sealed under, which must not be used twice with one key
+pub fn seal(
+    key: &[u8],
+    count: u32,
+    sequence: u16,
+    timestamp: u32,
+    ssrc: u32,
+    frame: &[u8],
+) -> Result<Vec<u8>, Error> {
     let cipher = cipher(key)?;
     let header = header(sequence, timestamp, ssrc);
     let body = cipher
-        .encrypt(GenericArray::from_slice(&nonce(&header)), frame)
+        .encrypt(
+            GenericArray::from_slice(&nonce(count.to_be_bytes())),
+            Payload { msg: frame, aad: &header },
+        )
         .map_err(|_| Error::Protocol("voice: sealing a frame failed".into()))?;
-    let mut packet = Vec::with_capacity(HEADER_LEN + body.len());
+    let mut packet = Vec::with_capacity(HEADER_LEN + body.len() + NONCE_LEN);
     packet.extend_from_slice(&header);
     packet.extend_from_slice(&body);
+    packet.extend_from_slice(&count.to_be_bytes());
     Ok(packet)
 }
 
@@ -91,20 +105,39 @@ pub fn ssrc_of(packet: &[u8]) -> Option<u32> {
 
 /// open a packet back into the frame it carries, and the numbers that came with it
 pub fn open(key: &[u8], packet: &[u8]) -> Result<(u16, u32, Vec<u8>), Error> {
-    if packet.len() < HEADER_LEN + TAG_LEN {
-        return Err(Error::Protocol(format!(
-            "voice: a packet of {} bytes is too short to hold a frame",
-            packet.len()
-        )));
+    let short = || Error::Protocol(format!("voice: a packet of {} bytes is too short to hold a frame", packet.len()));
+    if packet.len() < HEADER_LEN + TAG_LEN + NONCE_LEN {
+        return Err(short());
     }
     let cipher = cipher(key)?;
-    let mut header = [0u8; HEADER_LEN];
-    header.copy_from_slice(&packet[..HEADER_LEN]);
+    // what is sent in the clear is the header, whoever else was mixed into the sound, and
+    // the four bytes that say how long the extension is. the extension itself is sealed
+    let extended = packet[0] & 0x10 != 0;
+    let clear = HEADER_LEN + 4 * usize::from(packet[0] & 0x0F) + if extended { 4 } else { 0 };
+    let sealed = clear..packet.len() - NONCE_LEN;
+    if sealed.start + TAG_LEN > sealed.end {
+        return Err(short());
+    }
+    let header = &packet[..clear];
+    let mut count = [0u8; NONCE_LEN];
+    count.copy_from_slice(&packet[sealed.end..]);
     let sequence = u16::from_be_bytes([header[2], header[3]]);
     let timestamp = u32::from_be_bytes([header[4], header[5], header[6], header[7]]);
-    let frame = cipher
-        .decrypt(GenericArray::from_slice(&nonce(&header)), &packet[HEADER_LEN..])
+    let mut frame = cipher
+        .decrypt(GenericArray::from_slice(&nonce(count)), Payload { msg: &packet[sealed], aad: header })
         .map_err(|_| Error::Protocol("voice: a packet would not open, so the key is wrong or it was tampered with".into()))?;
+    // the padding at the end says how long it is, and the extension is counted in words
+    if packet[0] & 0x20 != 0 {
+        let padding = usize::from(frame.last().copied().unwrap_or(0));
+        frame.truncate(frame.len().saturating_sub(padding));
+    }
+    if extended {
+        let words = usize::from(u16::from_be_bytes([header[clear - 2], header[clear - 1]]));
+        if words * 4 > frame.len() {
+            return Err(short());
+        }
+        frame.drain(..words * 4);
+    }
     Ok((sequence, timestamp, frame))
 }
 
@@ -114,6 +147,7 @@ pub fn open(key: &[u8], packet: &[u8]) -> Result<(u16, u32, Vec<u8>), Error> {
 pub struct Sequencer {
     sequence: u16,
     timestamp: u32,
+    sealed: u32,
 }
 
 impl Sequencer {
@@ -128,6 +162,12 @@ impl Sequencer {
         self.sequence = self.sequence.wrapping_add(1);
         self.timestamp = self.timestamp.wrapping_add(samples);
         now
+    }
+
+    /// the number to seal the next packet under
+    pub fn count(&mut self) -> u32 {
+        self.sealed = self.sealed.wrapping_add(1);
+        self.sealed
     }
 }
 
@@ -152,24 +192,53 @@ mod tests {
 
     #[test]
     fn a_packet_says_which_stream_it_came_from() {
-        let packet = seal(&key(), 1, 0, 4242, b"sound").unwrap();
+        let packet = seal(&key(), 1, 1, 0, 4242, b"sound").unwrap();
         assert_eq!(ssrc_of(&packet), Some(4242));
         assert_eq!(ssrc_of(&[0u8; 4]), None);
     }
 
     #[test]
-    fn the_nonce_is_the_header_and_twelve_zeros() {
-        let h = header(1, 2, 3);
-        let n = nonce(&h);
-        assert_eq!(&n[..12], &h[..]);
-        assert_eq!(&n[12..], &[0u8; 12]);
+    fn a_packet_is_sealed_the_way_discord_says() {
+        // put together here from the cipher alone, the way another client would
+        let head = header(5, 960, 77);
+        let mut number = [0u8; 24];
+        number[..4].copy_from_slice(&[0, 0, 1, 2]);
+        let body = cipher(&key())
+            .unwrap()
+            .encrypt(GenericArray::from_slice(&number), Payload { msg: b"sound", aad: &head })
+            .unwrap();
+        let theirs = [&head[..], &body, &[0, 0, 1, 2]].concat();
+        assert_eq!(seal(&key(), 258, 5, 960, 77, b"sound").unwrap(), theirs);
+    }
+
+    #[test]
+    fn an_extension_and_padding_are_not_part_of_the_sound() {
+        // one other speaker, an extension of two words, and three bytes of padding
+        let mut head = header(5, 960, 77).to_vec();
+        head[0] = 0x80 | 0x20 | 0x10 | 1;
+        head.extend_from_slice(&[0, 0, 0, 9]);
+        head.extend_from_slice(&[0xBE, 0xDE, 0, 2]);
+        let inside = [&[1u8; 8][..], b"sound", &[0, 0, 3]].concat();
+        let body = cipher(&key())
+            .unwrap()
+            .encrypt(GenericArray::from_slice(&nonce([0, 0, 0, 7])), Payload { msg: &inside, aad: &head })
+            .unwrap();
+        let packet = [&head[..], &body, &[0, 0, 0, 7]].concat();
+        assert_eq!(open(&key(), &packet).unwrap(), (5, 960, b"sound".to_vec()));
+        // one that says its extension is longer than it is
+        head[19] = 200;
+        let body = cipher(&key())
+            .unwrap()
+            .encrypt(GenericArray::from_slice(&nonce([0, 0, 0, 8])), Payload { msg: &inside, aad: &head })
+            .unwrap();
+        assert!(open(&key(), &[&head[..], &body, &[0, 0, 0, 8]].concat()).is_err());
     }
 
     #[test]
     fn a_sealed_frame_opens_back_to_the_same_sound_and_the_same_numbers() {
         let frame: Vec<u8> = (0..80u8).map(|i| i.wrapping_mul(7)).collect();
-        let packet = seal(&key(), 9, 960, 77, &frame).unwrap();
-        assert_eq!(packet.len(), 12 + frame.len() + TAG_LEN);
+        let packet = seal(&key(), 1, 9, 960, 77, &frame).unwrap();
+        assert_eq!(packet.len(), 12 + frame.len() + TAG_LEN + NONCE_LEN);
         let (sequence, timestamp, opened) = open(&key(), &packet).unwrap();
         assert_eq!(sequence, 9);
         assert_eq!(timestamp, 960);
@@ -178,7 +247,7 @@ mod tests {
 
     #[test]
     fn a_packet_sealed_with_another_key_will_not_open() {
-        let packet = seal(&key(), 1, 0, 1, b"hello").unwrap();
+        let packet = seal(&key(), 1, 1, 0, 1, b"hello").unwrap();
         let mut other = key();
         other[0] ^= 0xFF;
         assert!(open(&other, &packet).is_err());
@@ -186,10 +255,12 @@ mod tests {
 
     #[test]
     fn a_changed_byte_breaks_the_packet() {
-        let mut packet = seal(&key(), 1, 0, 1, b"hello").unwrap();
-        let last = packet.len() - 1;
-        packet[last] ^= 0x01;
-        assert!(open(&key(), &packet).is_err());
+        // in the header, in the sound and in the number behind it
+        for at in [2, 14, 32] {
+            let mut packet = seal(&key(), 1, 1, 0, 1, b"hello").unwrap();
+            packet[at] ^= 0x01;
+            assert!(open(&key(), &packet).is_err(), "byte {at}");
+        }
     }
 
     #[test]
@@ -200,15 +271,15 @@ mod tests {
 
     #[test]
     fn a_key_of_the_wrong_length_is_refused_in_words() {
-        let err = seal(&[1, 2, 3], 1, 0, 1, b"x").unwrap_err().to_string();
+        let err = seal(&[1, 2, 3], 1, 1, 0, 1, b"x").unwrap_err().to_string();
         assert!(err.contains("32"), "{err}");
     }
 
     #[test]
     fn another_mode_is_refused_by_name() {
         assert!(check_mode(MODE).is_ok());
-        let err = check_mode("aead_xchacha20_poly1305_rtpsize").unwrap_err().to_string();
-        assert!(err.contains("aead_xchacha20_poly1305_rtpsize"), "{err}");
+        let err = check_mode("xsalsa20_poly1305").unwrap_err().to_string();
+        assert!(err.contains("the xsalsa20_poly1305 mode"), "{err}");
     }
 
     #[test]

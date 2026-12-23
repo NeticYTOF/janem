@@ -1648,7 +1648,10 @@ fn apply_dispatch(cache: &CacheView, name: &str, body: &Value) -> Option<ClientE
             Some(ClientEvent::GuildRemoved(id))
         }
         "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "CHANNEL_DELETE" => {
-            let guild = body.get("guild_id")?.as_str()?;
+            // one that is in no server is a conversation with somebody
+            let Some(guild) = body.get("guild_id").and_then(Value::as_str) else {
+                return Some(ClientEvent::Moved);
+            };
             Some(ClientEvent::ChannelsUpdated(GuildId::parse(guild).ok()?))
         }
         // the people somebody asked for. one of them moving is not news on its own

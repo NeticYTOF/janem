@@ -318,6 +318,11 @@ impl Cache {
         self.channels.values().filter(|channel| channel.guild_id.is_some())
     }
 
+    /// every conversation that is not in a server: with one person, or with a few
+    pub fn conversations(&self) -> impl Iterator<Item = &Channel> {
+        self.channels.values().filter(|channel| channel.guild_id.is_none() && matches!(channel.kind, 1 | 3))
+    }
+
     /// one message, if it is cached
     pub fn message(&self, channel: ChannelId, id: MessageId) -> Option<&Message> {
         self.messages.get(&channel)?.iter().rev().find(|m| m.id == id)

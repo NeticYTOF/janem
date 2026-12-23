@@ -160,6 +160,11 @@ fn paint(buf: &mut Buffer, app: &App, area: Rect) {
             popup::dim(buf, app, area);
         }
     }
+    // a popup that opens again starts at the top of itself
+    let open = app.overlay.as_ref().map(|overlay| format!("popup:{:?}", overlay.kind));
+    app.list_offsets
+        .borrow_mut()
+        .retain(|name, _| !name.starts_with("popup:") || Some(name) == open.as_ref());
     if let Some(overlay) = &app.overlay {
         // the picture viewer is the one box that is not a list, so it draws itself
         if overlay.kind == crate::app::OverlayKind::Viewer {
@@ -360,13 +365,139 @@ mod tests {
         }
     }
 
+    /// the first row of the conversation that has anything on it
+    fn first_said(app: &App, width: u16, height: u16) -> String {
+        let text = pane(app, width, height, |regions| regions.messages);
+        let head = if height >= 28 { 3 } else { 1 };
+        text.lines().skip(head).find(|row| !row.trim().is_empty()).unwrap_or_default().to_owned()
+    }
+
     #[test]
-    fn a_message_cut_by_the_top_of_the_window_still_says_whose_it_is() {
+    fn the_conversation_opens_on_a_whole_message_and_not_on_the_tail_of_one() {
+        // this used to lock the opposite: a message cut by the top of the window kept its
+        // plate and lost its first words, which read as somebody saying "it:"
         let app = main_app();
+        let top = first_said(&app, 80, 24);
+        assert!(top.contains("agneya") && top.contains("yeah it is"), "{top}");
+
+        // at every size, whatever the first row is, it is the start of something
+        for height in 20..=44 {
+            for width in [60u16, 70, 80, 90, 100, 120, 140] {
+                for index in 0..4 {
+                    let mut app = main_app();
+                    app.message_index = index;
+                    let top = first_said(&app, width, height);
+                    let starts = ["agneya", "aarav", "yesterday", "today"];
+                    assert!(
+                        starts.iter().any(|start| top.contains(start)),
+                        "{width}x{height} on message {index} opens on {top:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_message_too_tall_for_the_window_shows_its_start_and_its_end() {
+        for tall in [2usize, 3] {
+            let mut app = main_app();
+            app.snapshot.messages[tall].body =
+                (0..40).map(|line| format!("line {line} of it")).collect::<Vec<_>>().join("\n\n");
+            app.snapshot.messages[tall].pending = false;
+            for (width, height) in [(80u16, 24u16), (100, 30)] {
+                let frame = crate::dump_frame(&app, width, height);
+                let top = first_said(&app, width, height);
+                assert!(top.contains("line 0 of it"), "{frame}");
+                assert!(frame.contains("more lines"), "{frame}");
+                assert!(!frame.contains("line 20 of it"), "{frame}");
+            }
+            let frame = crate::dump_frame(&app, 80, 24);
+            // the newest message is whole, or as much of it as can be
+            assert!(
+                frame.contains(if tall == 3 { "line 39 of it" } else { "sending the new build" }),
+                "{frame}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_window_stays_still_while_the_cursor_walks_inside_it() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        let template = app.snapshot.messages[1].clone();
+        app.snapshot.messages = (0..40)
+            .map(|at| {
+                let mut row = template.clone();
+                row.id = format!("m{at}");
+                row.body = format!("number {at}.");
+                row.at = Some(at * 1000);
+                row
+            })
+            .collect();
+        app.message_index = 39;
+        let _ = crate::dump_frame(&app, 100, 30);
+        let shown = |app: &App| {
+            let frame = crate::dump_frame(app, 100, 30);
+            (0..40).filter(|at| frame.contains(&format!("number {at}."))).collect::<Vec<_>>()
+        };
+        let at_rest = shown(&app);
+        app.message_index = 38;
+        assert_eq!(shown(&app), at_rest, "one step moved the whole window");
+        app.message_index = at_rest[0] as usize - 1;
+        let moved = shown(&app);
+        assert!(moved.contains(&(at_rest[0] - 1)), "{moved:?}");
+        app.message_index += 1;
+        assert_eq!(shown(&app), moved);
+    }
+
+    #[test]
+    fn one_channel_is_selected_and_a_heading_never_looks_like_it() {
+        for (width, height) in [(80u16, 24u16), (100, 30), (140, 40)] {
+            for focus in [Pane::Channels, Pane::Messages] {
+                let mut app = main_app();
+                app.focus = focus;
+                let accent = app.theme.color(Token::Accent);
+                let plane = app.theme.color(Token::Surface);
+                let look = |app: &App| {
+                    let buffer = cells(app, width, height);
+                    let list = app.regions.get().channels;
+                    (list.top()..list.bottom())
+                        .map(|y| {
+                            let row: String =
+                                (list.left()..list.right()).map(|x| buffer[(x, y)].symbol()).collect();
+                            (row, buffer[(list.x, y)].clone(), buffer[(list.x + 4, y)].clone())
+                        })
+                        .collect::<Vec<_>>()
+                };
+                // whatever is on it, one row is lit or has the edge, and it is the channel
+                let rows = look(&app);
+                let marked: Vec<&String> = rows
+                    .iter()
+                    .filter(|(_, edge, cell)| edge.fg == accent || cell.bg != plane)
+                    .map(|(row, _, _)| row)
+                    .collect();
+                assert_eq!(marked.len(), 1, "{width}x{height} {focus:?}: {marked:?}");
+                assert!(marked[0].contains("# general"), "{marked:?}");
+                // and a heading the keys are on is lit, but is never the filled row
+                app.toggle_fold();
+                app.focus = Pane::Channels;
+                let rows = look(&app);
+                let (_, edge, cell) =
+                    rows.iter().find(|(row, _, _)| row.contains("TEXT CHANNELS")).expect("the heading");
+                assert_eq!(edge.fg, accent);
+                assert_ne!(cell.bg, accent);
+            }
+        }
+    }
+
+    #[test]
+    fn a_popup_says_the_whole_of_a_row_that_is_cut() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Settings);
+        let at = app.overlay.as_ref().unwrap().items.iter().position(|item| item.label == "motion");
+        app.overlay.as_mut().unwrap().selected = at.expect("the motion row");
         let frame = crate::dump_frame(&app, 80, 24);
-        let top = frame.lines().nth(1).unwrap_or_default();
-        assert!(!frame.contains("yeah it is"), "the message starts above the window:\n{frame}");
-        assert!(top.contains("agneya"), "{frame}");
+        assert!(frame.contains("on - lists glide and popups open"), "{frame}");
     }
 
     #[test]
@@ -736,7 +867,8 @@ mod tests {
         // "hc" is not a server anybody recognises, and the count keeps its place
         app.focus = Pane::Channels;
         app.snapshot.guilds[0].unread = 2;
-        assert_eq!(row_with(&rail(&app), "dms"), "dms 2");
+        // after the edge that says it is the one that is open
+        assert_eq!(row_with(&rail(&app), "dms").trim_start_matches(['\u{258c}', ' ']), "dms 2");
         assert!(
             row_with(&rail(&app), "hack").starts_with("hack"),
             "a server name is fitted, not cut to two letters"

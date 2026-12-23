@@ -15,26 +15,12 @@ use ratatui::text::Span;
 use super::write::Paper;
 use super::{Column, cell_width, fit, person, plate, side, wrap};
 use crate::app::{App, Overlay, OverlayItem, OverlayKind};
+use crate::keymap::Binding;
 use crate::paint::{self, Row};
 use crate::theme::{Theme, Token};
 
 /// how dark the room gets
 const DARK: f32 = 0.62;
-
-/// whether there is a line to type in
-fn typed(kind: OverlayKind) -> bool {
-    matches!(
-        kind,
-        OverlayKind::Palette
-            | OverlayKind::Switcher
-            | OverlayKind::Keymap
-            | OverlayKind::Prompt
-            | OverlayKind::Search
-            | OverlayKind::Files
-            | OverlayKind::Threads
-            | OverlayKind::Gifs
-    )
-}
 
 /// whether the popup is about the message under the cursor
 fn about_a_message(kind: OverlayKind) -> bool {
@@ -148,7 +134,8 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     let items = overlay.filtered();
     let (wide, drawer) = shape(app, kind, area);
     let room = wide.saturating_sub(4) as usize;
-    let (rows, selected) = rows(app, overlay, &items, room.saturating_sub(1));
+    let Listed { rows, owners, selected, cut, whole } =
+        rows(app, overlay, &items, room.saturating_sub(1));
 
     // an empty list says why, and a prompt has nothing but a line to type in
     let empty = if rows.is_empty() && kind != OverlayKind::Prompt {
@@ -171,17 +158,23 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     // with room kept for a long list to say where in itself it is
     let counted = if rows.len() > 12 { 12 } else { 0 };
     let stacked = cell_width(&title) + hint_wide + 3 + counted > room;
-    let field = typed(kind);
+    let field = overlay.typing();
     // the top edge, the title, the keys, a row of air; then the list; then either the
     // line to type in with its edges or one row to end on
     let head = 3 + u16::from(stacked);
     let foot = if field { 3 } else { 1 };
+    // when something in the list does not fit its row, the row the cursor is on is said
+    // whole under the list. the room for it is there for every row or for none, so the box
+    // does not change size as the cursor walks
+    let said = if cut { 3 } else { 0 };
     let most = app.regions.get().messages.height.saturating_sub(1).min((area.height * 4 / 5).max(22));
     // a drawer that is typed in keeps the height of the whole list while it is filtered:
     // the rows change under the eye and the box they are in does not
     let kept = if field && kind != OverlayKind::Prompt { overlay.items.len() } else { 0 };
     let wanted = rows.len().max(empty.len()).max(kept) as u16;
-    let tall = wanted.saturating_add(head + foot).min(most);
+    // the picker of a reaction is about a message, so it leaves most of the screen to it
+    let wanted = if kind == OverlayKind::Reactions { wanted.min(10) } else { wanted };
+    let tall = wanted.saturating_add(head + foot + said).min(most);
     let Place { card, drawer } = place(app, kind, wide, tall, drawer);
 
     // the card is drawn whole on a sheet of its own, then as much of it as has opened is
@@ -194,7 +187,7 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     }
     let (left, right) = (3, wide - 2);
 
-    let list = Rect { x: 1, y: head, width: wide - 2, height: tall.saturating_sub(head + foot) };
+    let list = Rect { x: 1, y: head, width: wide - 2, height: tall.saturating_sub(head + foot + said) };
     let keys_at = if stacked { left } else { right - hint_wide as u16 };
     let mut spans = Vec::new();
     for (index, part) in hint.split("   ").enumerate() {
@@ -225,8 +218,33 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
             paint::write(&mut page, left, y, right, &words);
         }
     }
+    app.popup_area.set(card);
+    app.popup_rows.borrow_mut().clear();
     if !rows.is_empty() {
-        paint::list(&mut page, app, "popup", list, &rows, Some(selected), true, tone);
+        let name = format!("popup:{kind:?}");
+        let offset = paint::list(&mut page, app, &name, list, &rows, Some(selected), true, tone);
+        *app.popup_rows.borrow_mut() = owners
+            .iter()
+            .enumerate()
+            .skip(offset)
+            .take(list.height as usize)
+            .filter_map(|(row, owner)| {
+                owner.map(|index| (card.y + list.y + (row - offset) as u16, index))
+            })
+            .collect();
+    }
+    if cut {
+        let lines = wrap(&whole, room);
+        for (at, line) in lines.iter().take(2).enumerate() {
+            // two rows is what there is, so a third line's worth ends in dots
+            let line = if at == 1 && lines.len() > 2 {
+                fit(&format!("{line} {}", lines[2]), room)
+            } else {
+                line.clone()
+            };
+            let words = [Span::styled(line, theme.style(Token::Muted))];
+            paint::write(&mut page, left, list.bottom() + 1 + at as u16, right, &words);
+        }
     }
     if field {
         typing_line(&mut page, theme, overlay, Rect { x: 1, y: tall - 3, width: wide - 2, height: 3 });
@@ -265,14 +283,19 @@ fn typing_line(page: &mut Buffer, theme: &Theme, overlay: &Overlay, area: Rect) 
         // offering to filter what came back
         OverlayKind::Search => "type to search this channel",
         OverlayKind::Gifs => "type to find a gif",
+        OverlayKind::Reactions => "type to find an emoji",
         _ => "type to filter",
     };
     let (y, end) = (area.y + 1, area.right() - 1);
     // what is typed last is what is being typed, so a long line shows its end
-    let skip = overlay.query.chars().count().saturating_sub(area.width as usize - 5);
-    let query: String = overlay.query.chars().skip(skip).collect();
+    let mut query = overlay.query.as_str();
+    while cell_width(query) > area.width as usize - 5 {
+        let mut rest = query.chars();
+        rest.next();
+        query = rest.as_str();
+    }
     let words = Style::default().fg(paper.words);
-    let at = paint::write(page, area.x + 2, y, end, &[Span::styled(query, words)]);
+    let at = paint::write(page, area.x + 2, y, end, &[Span::styled(query.to_owned(), words)]);
     page[(at, y)].set_bg(paper.cursor);
     if overlay.query.is_empty() {
         let quiet = Style::default().fg(paper.quiet).add_modifier(Modifier::ITALIC);
@@ -299,14 +322,35 @@ pub(super) fn draw_picture(buf: &mut Buffer, app: &App, overlay: &Overlay, area:
             cell.set_bg(tone);
         }
     }
+    app.popup_area.set(card);
+    let files = app.viewer_files();
+    let file = files.get(app.viewer_at);
     let title = overlay.title.clone().unwrap_or_else(|| "picture".to_owned());
-    paint::write(
-        buf,
-        card.x + 2,
-        card.y,
-        card.right().saturating_sub(2),
-        &[Span::styled(title, theme.bold(Token::TextStrong))],
-    );
+    // which of the files this is, and how close it is being looked at, when either is a
+    // question
+    let mut place = Vec::new();
+    if files.len() > 1 {
+        place.push(format!("{} of {}", app.viewer_at + 1, files.len()));
+    }
+    if app.viewer_zoom > 0 {
+        place.push(format!("{}x", 1 << app.viewer_zoom.min(2)));
+    }
+    let place = place.join("  ");
+    let end = card.right().saturating_sub(2);
+    let title_room = ((end - card.x - 2) as usize).saturating_sub(cell_width(&place) + 2);
+    let heading = [
+        Span::styled(fit(&title, title_room), theme.bold(Token::TextStrong)),
+        Span::styled(format!("  {place}"), theme.style(Token::Faint)),
+    ];
+    paint::write(buf, card.x + 2, card.y, end, &heading);
+    // the pane a notice is usually said in is under the picture, so it is said here
+    if let Some(said) = &app.notice {
+        let line = [Span::styled(
+            fit(said, (end - card.x - 2) as usize),
+            theme.style(Token::Accent),
+        )];
+        paint::write(buf, card.x + 2, card.y + 1, end, &line);
+    }
     let inner = Rect {
         x: card.x + 2,
         y: card.y + 2,
@@ -316,43 +360,75 @@ pub(super) fn draw_picture(buf: &mut Buffer, app: &App, overlay: &Overlay, area:
     if inner.width < 4 || inner.height < 2 {
         return;
     }
-    match app.viewing.as_deref() {
-        Some(path) => match crate::media::half_blocks_or_why(
-            std::path::Path::new(path),
-            inner.width * (1 << app.viewer_zoom.min(2)),
-            inner.height * (1 << app.viewer_zoom.min(2)),
-        ) {
-            Ok(rendered) => {
-                // zoomed, the picture was asked for in more cells than the pane has and
-                // only its middle is drawn: the same picture, seen closer
-                let rendered = rendered.centre(inner.width, inner.height);
-                // centred, so a picture that is not the shape of the pane sits in the
-                // middle of it rather than in a corner
-                let left = inner.x + inner.width.saturating_sub(rendered.width) / 2;
-                let top = inner.y + inner.height.saturating_sub(rendered.height) / 2;
-                for (at, line) in rendered.lines().iter().enumerate() {
-                    let y = top + at as u16;
-                    if y >= inner.bottom() {
-                        break;
+    let path = match file {
+        Some(file) => file.path.as_deref(),
+        None => app.viewing.as_deref(),
+    };
+    let key = |binding| app.keymap.first_label(binding);
+    let mut why = None;
+    match path {
+        Some(path) => {
+            let mut cache = app.media.borrow_mut();
+            let close = 1 << app.viewer_zoom.min(2);
+            match cache.get(path, inner.width * close, inner.height * close) {
+                Some(rendered) => {
+                    // zoomed, the picture was asked for in more cells than the pane has and
+                    // only its middle is drawn: the same picture, seen closer
+                    let rendered = rendered.centre(inner.width, inner.height);
+                    // centred, so a picture that is not the shape of the pane sits in the
+                    // middle of it rather than in a corner
+                    let left = inner.x + inner.width.saturating_sub(rendered.width) / 2;
+                    let top = inner.y + inner.height.saturating_sub(rendered.height) / 2;
+                    for (at, line) in rendered.lines().iter().enumerate() {
+                        paint::write(buf, left, top + at as u16, inner.right(), &line.spans);
                     }
-                    paint::write(buf, left, y, inner.right(), &line.spans);
+                }
+                // a picture that did not draw says why: still downloading, gone, or a
+                // format this build cannot read are three different fixes
+                None => {
+                    why = Some(cache.why(path).unwrap_or("not drawn yet").to_owned());
+                    // and the file is looked for again on the next frame
+                    cache.forget(path);
                 }
             }
-            // a picture that did not draw says why: still downloading, gone, or a format
-            // this build cannot read are three different fixes
-            Err(why) => {
-                paint::write(
-                    buf,
-                    inner.x,
-                    inner.y,
-                    inner.right(),
-                    &[Span::styled(why, theme.style(Token::Muted))],
-                );
-            }
-        },
+        }
+        None if file.is_some() => {
+            let picture = app
+                .viewer_message
+                .as_ref()
+                .and_then(|id| app.snapshot.messages.iter().find(|row| &row.id == id))
+                .is_some_and(|row| row.attachment_is_image);
+            why = Some(if picture {
+                "still downloading".to_owned()
+            } else {
+                format!("janem does not play this one: {} opens it outside", key(Binding::ViewerPlay))
+            });
+        }
         None => {}
     }
-    let hint = format!("{} closes", app.keymap.keys_label(crate::keymap::Binding::Dismiss));
+    if let Some(why) = why {
+        for (at, line) in wrap(&why, inner.width as usize).into_iter().enumerate() {
+            let x = inner.x + inner.width.saturating_sub(cell_width(&line) as u16) / 2;
+            let y = inner.y + inner.height / 2 + at as u16;
+            paint::write(buf, x, y, inner.right(), &[Span::styled(line, theme.style(Token::Muted))]);
+        }
+    }
+    let mut hints = vec![
+        format!("{} link", key(Binding::ViewerCopyUrl)),
+        format!("{} save", key(Binding::ViewerSave)),
+        format!("{} open", key(Binding::ViewerPlay)),
+        format!("{}/{} zoom", key(Binding::ZoomIn), key(Binding::ZoomOut)),
+        format!("{} fit", key(Binding::ZoomToggle)),
+    ];
+    if files.len() > 1 {
+        hints.insert(0, format!("{}/{} next", key(Binding::MoveDown), key(Binding::MoveUp)));
+    }
+    hints.push(format!("{} closes", key(Binding::Dismiss)));
+    // whole keys give way from the middle, and the way out is the last to go
+    while hints.len() > 1 && cell_width(&hints.join("  ")) + 4 > card.width as usize {
+        hints.remove(hints.len() - 2);
+    }
+    let hint = hints.join("  ");
     let from = card.right().saturating_sub(cell_width(&hint) as u16 + 2);
     paint::write(buf, from, card.bottom() - 1, card.right(), &paint::keys(theme, &hint));
 }
@@ -372,13 +448,26 @@ fn hidden(kind: OverlayKind) -> bool {
     )
 }
 
-/// the rows of a popup, and which of them the cursor is on once headings are counted
+/// the rows of a popup
+struct Listed {
+    rows: Vec<Row<'static>>,
+    /// which entry each row is, for the mouse. a heading is none
+    owners: Vec<Option<usize>>,
+    /// the row the cursor is on, once headings are counted
+    selected: usize,
+    /// whether anything in the whole list was too long for its row
+    cut: bool,
+    /// everything the row under the cursor has to say
+    whole: String,
+}
+
+/// lay the entries of a popup out as rows
 fn rows(
     app: &App,
     overlay: &Overlay,
     items: &[&OverlayItem],
     room: usize,
-) -> (Vec<Row<'static>>, usize) {
+) -> Listed {
     let theme = &app.theme;
     let kind = overlay.kind;
     // the descriptions start in one column, so they can be read down as well as across.
@@ -393,7 +482,10 @@ fn rows(
     let column = if described && !place { widest.min(room * 6 / 10) } else { room };
 
     let mut out: Vec<Row> = Vec::new();
+    let mut owners = Vec::new();
     let mut selected = 0;
+    let mut cut = false;
+    let mut whole_words = String::new();
     let mut group = String::new();
     for (index, item) in items.iter().enumerate() {
         let here = index == overlay.selected.min(items.len() - 1);
@@ -419,6 +511,7 @@ fn rows(
         }
         if here {
             selected = out.len();
+            whole_words = if described && !place { description.clone() } else { item.label.clone() };
         }
 
         let mut right: Vec<Span<'static>> = Vec::new();
@@ -469,11 +562,14 @@ fn rows(
             left.push(Span::raw(" ".repeat((column + 2).saturating_sub(used).max(2))));
             let used = paint::width_of(&left);
             let token = if kind == OverlayKind::Keymap { Token::Text } else { Token::Muted };
+            cut |= cell_width(&description) > room.saturating_sub(used + gap);
             left.push(Span::styled(
                 fit(&description, room.saturating_sub(used + gap)),
                 theme.style(token),
             ));
         }
+        owners.resize(out.len(), None);
+        owners.push(Some(index));
         out.push(Row {
             left,
             right,
@@ -483,7 +579,7 @@ fn rows(
             ..Row::default()
         });
     }
-    (out, selected)
+    Listed { rows: out, owners, selected, cut, whole: whole_words }
 }
 
 /// whether picking a row takes something away for good
@@ -567,7 +663,7 @@ fn label(
     }
     // the part of the name that was typed, lit up
     let needle = overlay.query.to_lowercase();
-    if !needle.is_empty() && typed(overlay.kind) && words.is_ascii() {
+    if !needle.is_empty() && overlay.kind.typed() && words.is_ascii() {
         if let Some(at) = words.to_lowercase().find(&needle) {
             let (before, rest) = words.split_at(at);
             let (hit, after) = rest.split_at(needle.len());

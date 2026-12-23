@@ -23,6 +23,58 @@ pub struct Memory {
     newest_pending: bool,
     /// a message and how far its first line was from the top of the window
     anchor: Option<(String, f32)>,
+    /// the message the window opens on, while it is not simply at the bottom
+    top: Option<String>,
+    /// how many rows the window had, and how many each message took in it
+    height: usize,
+    lengths: Vec<usize>,
+}
+
+impl Memory {
+    /// where half a page from the message at `at` is: the message to be on, and how many
+    /// lines into it the window should start when that message is taller than the window
+    ///
+    /// `into` is how far into the message the window already is. a message that is taller
+    /// than the window is walked through before the cursor leaves it, because the cursor
+    /// moves by messages and the end of a long one could not be read any other way
+    pub fn half_page(&self, at: usize, into: Option<usize>, down: bool) -> (usize, Option<usize>) {
+        let step = (self.height / 2).max(1);
+        let long = |at: usize| {
+            let rows = self.lengths.get(at).copied().unwrap_or(1);
+            // one row of the window goes to the line that counts what is below
+            (self.height > 0 && rows > self.height).then(|| rows + 1 - self.height)
+        };
+        let last = self.lengths.len().saturating_sub(1);
+        if let Some(most) = long(at) {
+            // the newest message rests on its end, any other one on its start
+            let from = into.unwrap_or(if at == last { most } else { 0 }).min(most);
+            if down && from < most {
+                return (at, Some((from + step).min(most)));
+            }
+            if !down && from > 0 {
+                return (at, Some(from.saturating_sub(step)));
+            }
+        }
+        let (mut to, mut walked) = (at, 0);
+        while walked < step {
+            let next = if down { to + 1 } else { to.wrapping_sub(1) };
+            if next > last {
+                break;
+            }
+            walked += self.lengths.get(if down { to } else { next }).copied().unwrap_or(1) + 1;
+            to = next;
+            if long(to).is_some() {
+                break;
+            }
+        }
+        let into = long(to).filter(|_| to != at).map(|most| if down { 0 } else { most });
+        (to, into)
+    }
+
+    /// open the window on this message the next time it is drawn
+    pub fn open_on(&mut self, id: &str) {
+        self.top = Some(id.to_owned());
+    }
 }
 
 /// the channel's name, what it is for, and what else it holds
@@ -160,6 +212,8 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
     let mut pieces: Vec<Piece> = Vec::new();
     // where each message starts and ends in line space
     let mut spans: Vec<(usize, usize)> = Vec::with_capacity(app.snapshot.messages.len());
+    // and where the window can open on it: its first line, or the rule that comes before it
+    let mut opens: Vec<usize> = Vec::with_capacity(app.snapshot.messages.len());
     let mark_at = app.first_unread();
     let mut day_shown: Option<String> = None;
     let mut colors = Vec::with_capacity(app.snapshot.messages.len());
@@ -173,6 +227,7 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
     };
     for (index, message) in app.snapshot.messages.iter().enumerate() {
         let mut together = grouped(index, app);
+        let before = pieces.len();
         if let Some(day) = message.at.map(|at| crate::app::day_label(at, app.now)) {
             if !day.is_empty() && day_shown.as_deref() != Some(day.as_str()) {
                 if index > 0 {
@@ -195,6 +250,9 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
         let color = person(app, &message.author, Some(u64::from(message.author_hue)));
         colors.push(color);
         let start = pieces.len();
+        opens.push(
+            (before..start).find(|at| !matches!(pieces[*at], Piece::Air)).unwrap_or(start),
+        );
         for line in lines_of(app, message, color, column, together) {
             pieces.push(Piece::Said(index, line));
         }
@@ -202,35 +260,34 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
     }
 
     // who is typing gets a line of its own under the last thing said, not one that reads
-    // as part of it
-    if inner.height >= 16 {
+    // as part of it, as long as that line does not cost the pane a message
+    let full = inner.height as usize;
+    let lines = pieces.len();
+    if inner.height >= 16
+        && !app.snapshot.typing.is_empty()
+        && floor(&opens, lines + 1, full) == floor(&opens, lines, full)
+    {
         pieces.push(Piece::Air);
     }
 
-    // when the cursor is up in the history the bottom row says how much is below it and
-    // which key goes there, so a channel that has grown under the window is not silent
+    let window = window(app, &mut pieces, &mut spans, &mut opens, full);
+    // when there is more under the window the bottom row says how much, and which key goes
+    // there, so a channel that has grown under the window is not silent
     let below = app.below();
-    let counted = below > 0 && inner.height > 1;
-    let height = inner.height as usize - usize::from(counted);
+    let counted = window.more && below > 0 && full > 1;
+    let height = full - usize::from(counted);
     let total = pieces.len();
-    // the window follows the cursor: at the bottom on the newest message, and walking up
-    // brings the window up to the message under it with a little of what came before
     let bottom = total.saturating_sub(height);
-    let mut target = bottom;
-    if let Some((start, end)) = spans.get(app.message_index).copied() {
-        if start < target {
-            target = start.saturating_sub(2);
-        } else if end >= target + height {
-            target = (end + 1).saturating_sub(height);
-        }
-        target = target.min(bottom);
-    }
-    let skip = settle(app, &spans, target, bottom, height);
+    let skip = settle(app, &spans, window.target, bottom, height);
+    // at rest nothing is drawn of a message whose start is off the top. on the way there
+    // it is, because a line that vanishes half way up a scroll reads as a flicker
+    let from = if skip == window.target { window.from } else { skip };
 
+    let shown = |start: usize, end: usize| end >= skip.max(from) && start < skip + height;
     *app.visible_messages.borrow_mut() = spans
         .iter()
         .enumerate()
-        .filter(|(_, (start, end))| *end >= skip && *start < skip + height)
+        .filter(|(_, (start, end))| shown(*start, *end))
         .map(|(index, _)| index)
         .collect();
     // a conversation shorter than the pane sits at the bottom of it, by the box
@@ -239,7 +296,7 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
     *app.message_rows.borrow_mut() = spans
         .iter()
         .map(|(start, end)| {
-            if *end < skip || *start >= skip + height {
+            if !shown(*start, *end) {
                 // off the window, so no row on the screen can be it
                 return (u16::MAX, 0);
             }
@@ -250,6 +307,9 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
 
     let editing = app.edit_target.as_deref();
     for (row, piece) in pieces.iter().skip(skip).take(height).enumerate() {
+        if skip + row < from {
+            continue;
+        }
         let y = (top + row) as u16;
         let line = Rect { y, height: 1, ..inner };
         match piece {
@@ -350,6 +410,130 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
     paint::veil(buf, area, plane, (1.0 - page) * 0.5);
 }
 
+/// the first message the window can open on and still reach the end of the conversation
+fn floor(opens: &[usize], total: usize, height: usize) -> usize {
+    opens.iter().position(|open| total - open <= height).unwrap_or(opens.len().saturating_sub(1))
+}
+
+/// where the window should be
+struct Window {
+    /// the line at the top of it
+    target: usize,
+    /// the first line that is drawn. it is past `target` when the message there does not
+    /// fit, and then the rows above are left empty
+    from: usize,
+    /// whether the conversation goes on under it
+    more: bool,
+}
+
+/// decide where the window should be
+///
+/// it opens on a whole message, with the plate on it, and never on the tail of one. it
+/// stays where it is while the cursor walks about inside it and moves only as far as it
+/// takes to keep the cursor's message in view, so a key press moves one thing and not two
+fn window(
+    app: &App,
+    pieces: &mut Vec<Piece>,
+    spans: &mut [(usize, usize)],
+    opens: &mut [usize],
+    height: usize,
+) -> Window {
+    let messages = &app.snapshot.messages;
+    let mut memory = app.talk.borrow_mut();
+    memory.height = height;
+    memory.lengths = spans.iter().map(|(start, end)| end + 1 - start).collect();
+    let last = spans.len() - 1;
+    let picked = app.message_index.min(last);
+    let total = pieces.len();
+    if total <= height {
+        memory.top = None;
+        return Window { target: 0, from: 0, more: false };
+    }
+
+    // half pages walk through a message that is taller than the window
+    let into = app
+        .reading_into
+        .as_ref()
+        .filter(|(id, _)| *id == messages[picked].id && memory.lengths[picked] > height)
+        .map(|(_, lines)| spans[picked].0 + lines);
+    if let Some(target) = into {
+        memory.top = None;
+        let target = target.min(total - height);
+        return Window { target, from: target, more: target + height < total };
+    }
+
+    let floor = floor(opens, total, height);
+    let was = if memory.channel == showing(app) {
+        memory.top.as_ref().and_then(|id| messages.iter().position(|row| row.id == *id))
+    } else {
+        None
+    };
+    // away from the bottom one row goes to the line that counts what is below
+    let room = height - 1;
+    let fits = |top: usize| spans[picked].1 + 1 - opens[top] <= room;
+    let top = match was {
+        _ if picked == last => floor,
+        None if picked >= floor => floor,
+        Some(was) if was <= picked => (was..picked).find(|top| fits(*top)).unwrap_or(picked),
+        // coming up to a message brings the one before it along when that is short, so
+        // there is something to see on both sides
+        _ => {
+            let before = picked.saturating_sub(1);
+            if fits(before) && opens[picked] - opens[before] <= room / 4 { before } else { picked }
+        }
+    };
+    if top < floor {
+        memory.top = Some(messages[top].id.clone());
+        return Window { target: opens[top], from: opens[top], more: true };
+    }
+
+    // at the bottom, where the newest message is whole. the one the top of the window
+    // falls in is drawn only if all of it can be, or as its start and its end with the
+    // middle folded away when leaving it out would leave a hole
+    memory.top = None;
+    let target = total - height;
+    let long = spans[last].1 + 1 - spans[last].0 > height;
+    if floor == 0 && !long {
+        return Window { target, from: target, more: false };
+    }
+    let cut = if long || floor == 0 { last } else { floor - 1 };
+    let (start, end) = spans[cut];
+    if total - start <= height {
+        return Window { target, from: start, more: false };
+    }
+    let gone = total - start + 1 - height;
+    let kept = (end + 1 - start).saturating_sub(gone);
+    if cut != last && kept < 3 {
+        return Window { target, from: opens[floor], more: false };
+    }
+    let head = kept.saturating_sub(1).clamp(1, 2);
+    let key = if cut == picked { Binding::HalfPageUp } else { Binding::MoveUp };
+    let key = app.keymap.first_label(key);
+    let theme = &app.theme;
+    let fold = Said::of(vec![
+        Span::styled(format!("\u{22ef} {gone} more lines, "), theme.style(Token::Faint)),
+        Span::styled(key, theme.style(Token::Text)),
+        Span::styled(" reads them", theme.style(Token::Faint)),
+    ]);
+    pieces.splice(start + head..start + head + gone, [Piece::Said(cut, fold)]);
+    spans[cut].1 -= gone - 1;
+    for later in cut + 1..=last {
+        spans[later].0 -= gone - 1;
+        spans[later].1 -= gone - 1;
+        opens[later] -= gone - 1;
+    }
+    let target = pieces.len() - height;
+    Window { target, from: target, more: false }
+}
+
+/// the conversation on screen, by id
+fn showing(app: &App) -> String {
+    match &app.thread_open {
+        Some((id, _)) => id.clone(),
+        None => app.reading_channel().unwrap_or_default(),
+    }
+}
+
 /// where the window sits this frame, on its way to where it should be
 ///
 /// the position is remembered against a message rather than as a number of lines, so a
@@ -358,10 +542,7 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
 fn settle(app: &App, spans: &[(usize, usize)], target: usize, bottom: usize, height: usize) -> usize {
     let messages = &app.snapshot.messages;
     let mut memory = app.talk.borrow_mut();
-    let channel = match &app.thread_open {
-        Some((id, _)) => id.clone(),
-        None => app.reading_channel().unwrap_or_default(),
-    };
+    let channel = showing(app);
     let newest = messages.last();
     let newest_id = newest.map(|row| row.id.clone()).unwrap_or_default();
     let mut at = target as f32;
@@ -772,6 +953,12 @@ fn pictures(app: &App, message: &MessageRow, measure: usize, out: &mut Vec<Said>
             let name = fit(&name(path), measure / 2);
             let said = format!("{why}, {} opens it", app.keymap.keys_label(Binding::OpenSelected));
             let room = measure.saturating_sub(cell_width(&name) + 4);
+            // one word on a line of its own is a line the conversation could have had
+            let said = if cell_width(&said) > room && cell_width(&said) <= room + 3 {
+                said.trim_end_matches(" it").to_owned()
+            } else {
+                said
+            };
             let mut lines = wrap(&said, room.max(12)).into_iter();
             out.push(Said::of(vec![
                 Span::styled("\u{25a8} ", theme.style(Token::Info)),

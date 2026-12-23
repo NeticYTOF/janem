@@ -12,6 +12,7 @@ use crossterm::event::{
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 
+use crate::keymap::Binding;
 use crate::app::{App, LoginState, OverlayKind, Pane, Screen};
 
 /// a running backend the interface reads from
@@ -528,6 +529,10 @@ impl Live {
         // same path and the same cache
         let channel = match &app.thread_open {
             Some((id, _)) => id.parse::<u64>().ok().map(janem_discord::ChannelId),
+            // a folded category under the cursor leaves the channel that was open on screen
+            None if app.selected_channel().is_some_and(|row| row.is_category) => {
+                app.loaded_channel.as_ref().and_then(|id| id.parse::<u64>().ok()).map(janem_discord::ChannelId)
+            }
             None => app
                 .snapshot
                 .channels
@@ -573,6 +578,7 @@ impl Live {
         let following = app.at_bottom();
         let was_last = app.snapshot.messages.last().map(|row| row.id.clone());
         app.snapshot = next;
+        app.skip_hidden(1);
         // a list built from the snapshot is only as fresh as the snapshot, so one that is
         // open on screen is rebuilt with it: a mention that arrives while the inbox is
         // open, a thread that starts while the thread list is open, or a channel that
@@ -912,21 +918,6 @@ fn voice_volume(app: &mut crate::app::App, up: bool) -> Action {
 }
 
 pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
-    // a picture can be looked at closer without leaving the viewer. the keys only mean
-    // this while the viewer is up, so they cannot take a job from anything else
-    if app.overlay.as_ref().map(|overlay| overlay.kind) == Some(OverlayKind::Viewer) {
-        match key.code {
-            KeyCode::Char('+') | KeyCode::Char('=') => {
-                app.viewer_zoom = (app.viewer_zoom + 1).min(2);
-                return Action::None;
-            }
-            KeyCode::Char('-') => {
-                app.viewer_zoom = app.viewer_zoom.saturating_sub(1);
-                return Action::None;
-            }
-            _ => {}
-        }
-    }
     // a release is only ever the end of holding to talk, and only where the terminal
     // reports one at all
     if key.kind == KeyEventKind::Release {
@@ -1063,8 +1054,39 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
     }
 
     // an open overlay takes the keyboard first
-    if let Some(kind) = app.overlay.as_ref().map(|overlay| overlay.kind) {
-        let wanted = app.keymap.lookup(&key);
+    if let Some((kind, typing)) =
+        app.overlay.as_ref().map(|overlay| (overlay.kind, overlay.typing()))
+    {
+        if kind == OverlayKind::Viewer {
+            return viewer_key(app, &key);
+        }
+        // where there is a line to type in a letter is always a letter, whatever it does
+        // out in the panes: a filter that cannot be given a j is not a filter
+        let letter = match key.code {
+            KeyCode::Char(ch) if !ctrl && !key.modifiers.contains(KeyModifiers::ALT) => Some(ch),
+            _ => None,
+        };
+        let wanted = if typing && letter.is_some() {
+            None
+        } else if kind == OverlayKind::Reactions {
+            app.keymap.lookup_in_emoji_picker(&key).or_else(|| app.keymap.lookup(&key))
+        } else {
+            app.keymap.lookup(&key)
+        };
+        let page = (app.popup_rows.borrow().len() / 2).max(1) as isize;
+        let step = match (wanted, key.code) {
+            (Some(Binding::MoveUp), _) | (_, KeyCode::Up) => Some(-1),
+            (Some(Binding::MoveDown), _) | (_, KeyCode::Down) => Some(1),
+            (Some(Binding::HalfPageUp), _) => Some(-page),
+            (Some(Binding::HalfPageDown), _) => Some(page),
+            _ => None,
+        };
+        if let Some(step) = step {
+            if let Some(overlay) = &mut app.overlay {
+                overlay.move_selection(step);
+            }
+            return Action::None;
+        }
         match key.code {
             // the inbox answers "what is waiting" for everywhere or for one server, and
             // the thread list answers it for the server or for one channel: tab asks the
@@ -1078,97 +1100,56 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 return Action::None;
             }
             // closing and picking are in the file as well, so a list is picked and left
-            // with the keys it says rather than with keys only the code knows. a typed
-            // line keeps enter as enter, because there the line is the answer
-            _ if wanted == Some(crate::keymap::Binding::Dismiss) => {
+            // with the keys it says rather than with keys only the code knows. on a line that
+            // is typed in, a letter the file gave to closing is a letter, so esc closes
+            // there whatever the file says: a popup must never trap anybody
+            _ if wanted == Some(Binding::Dismiss) || (typing && key.code == KeyCode::Esc) => {
                 app.close_overlay();
                 app.cancel_edit();
                 return Action::None;
             }
-            // the people list is the one overlay where the pick adds a person instead of
-            // closing, because picking several is the whole point of it
-            _ if wanted == Some(crate::keymap::Binding::Open) && kind == OverlayKind::People => {
-                return pick_people(app);
-            }
-            _ if wanted == Some(crate::keymap::Binding::Open)
-                || (key.code == KeyCode::Enter
-                    && matches!(kind, OverlayKind::Prompt | OverlayKind::Gifs)) =>
-            {
-                let picked = app.overlay.as_ref().and_then(|overlay| {
-                    overlay.filtered().get(overlay.selected).map(|item| (*item).clone())
-                });
-                // the typed line is taken before the overlay closes, since closing
-                // it takes the text with it
-                let typed = app
-                    .overlay
-                    .as_ref()
-                    .map(|overlay| overlay.query.clone())
-                    .unwrap_or_default();
-                app.close_overlay();
-                return match kind {
-                    OverlayKind::Actions => pick_message_action(app, picked.as_ref()),
-                    OverlayKind::Switcher => pick_switcher(app, picked.as_ref()),
-                    OverlayKind::Threads => pick_thread(app, picked.as_ref()),
-                    OverlayKind::Palette => pick_palette(app, picked.as_ref()),
-                    OverlayKind::Confirm => pick_confirm(app, picked.as_ref()),
-                    OverlayKind::Pins => pick_pin(app, picked.as_ref()),
-                    OverlayKind::Links => pick_link(app, picked.as_ref()),
-                    OverlayKind::Inbox => pick_inbox(app, picked.as_ref()),
-                    OverlayKind::Profile => pick_profile(app, picked.as_ref()),
-                    OverlayKind::Search => pick_search(app, picked.as_ref()),
-                    OverlayKind::Reactions => pick_reaction(app, picked.as_ref()),
-                    OverlayKind::Settings => pick_settings(app, picked.as_ref()),
-                    OverlayKind::Files => pick_files(app, picked.as_ref()),
-                    OverlayKind::ThreadEdit => pick_thread_edit(app, picked.as_ref()),
-                    OverlayKind::Downloads => pick_download(app, picked.as_ref()),
-                    OverlayKind::Folders => pick_folder(app, picked.as_ref()),
-                    OverlayKind::MoveToFolder => pick_move_folder(app, picked.as_ref()),
-                    OverlayKind::Choice => pick_choice(app, picked.as_ref()),
-                    OverlayKind::Accounts => pick_account(app, picked.as_ref()),
-                    OverlayKind::Theme => pick_theme(app, picked.as_ref()),
-                    OverlayKind::Colours => pick_colour(app, picked.as_ref()),
-                    OverlayKind::Prompt => pick_prompt(app, &typed),
-                    OverlayKind::Gifs => gif_enter(app, picked.as_ref(), &typed),
-                    OverlayKind::Stickers => pick_sticker(app, picked.as_ref()),
-                    _ => Action::None,
-                };
-            }
-            // the move keys come from the file here too, so remapping j does not
-            // leave someone stuck walking a list with a key they replaced
-            // a typed line is text, not a list, so every letter types here. the gif
-            // picker is the same: its line is a search, and the arrows walk the gifs
-            _ if !matches!(kind, OverlayKind::Prompt | OverlayKind::Gifs)
-                && app.keymap.lookup(&key) == Some(crate::keymap::Binding::MoveUp) =>
-            {
-                if let Some(overlay) = &mut app.overlay {
-                    overlay.move_selection(-1);
-                }
+            _ if wanted == Some(Binding::PinEmoji) => {
+                pin_emoji(app);
                 return Action::None;
             }
-            _ if !matches!(kind, OverlayKind::Prompt | OverlayKind::Gifs)
-                && app.keymap.lookup(&key) == Some(crate::keymap::Binding::MoveDown) =>
-            {
-                if let Some(overlay) = &mut app.overlay {
-                    overlay.move_selection(1);
-                }
-                return Action::None;
+            _ if wanted == Some(Binding::Open) || (typing && key.code == KeyCode::Enter) => {
+                return pick_overlay(app, kind);
             }
-            KeyCode::Backspace => {
+            KeyCode::Backspace if kind.filters() => {
                 if let Some(overlay) = &mut app.overlay {
                     overlay.query.pop();
                     overlay.selected = 0;
                 }
                 return search_action(app);
             }
-            KeyCode::Char(ch) if !ctrl => {
-                if let Some(overlay) = &mut app.overlay {
-                    overlay.query.push(ch);
-                    overlay.selected = 0;
-                }
-                return search_action(app);
-            }
-            _ => return Action::None,
+            _ => {}
         }
+        let Some(letter) = letter else {
+            return Action::None;
+        };
+        if kind.filters() {
+            if let Some(overlay) = &mut app.overlay {
+                overlay.query.push(letter);
+                overlay.selected = 0;
+            }
+            return search_action(app);
+        }
+        // a menu shows a key beside its rows, and the key runs the row
+        if matches!(kind, OverlayKind::Actions | OverlayKind::Confirm) {
+            let row = app.overlay.as_ref().and_then(|overlay| {
+                overlay.items.iter().position(|item| {
+                    item.key
+                        .as_deref()
+                        .and_then(crate::keymap::Key::parse)
+                        .is_some_and(|shown| shown.matches(&key))
+                })
+            });
+            if let (Some(row), Some(overlay)) = (row, &mut app.overlay) {
+                overlay.selected = row;
+                return pick_overlay(app, kind);
+            }
+        }
+        return Action::None;
     }
 
     if app.editing {
@@ -1226,6 +1207,12 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 accept_autocomplete(app);
                 Action::None
             }
+            _ if wanted == Some(Binding::OpenInEditor) => {
+                app.autocomplete = None;
+                app.editor_wanted = true;
+                Action::None
+            }
+            _ if wanted == Some(Binding::PasteClipboard) => paste_clipboard(app),
             _ if wanted == Some(crate::keymap::Binding::Newline) => {
                 app.composer_insert("\n");
                 suggest(app);
@@ -1390,6 +1377,17 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 app.composer_move_line(1);
                 Action::None
             }
+            // reading back while writing is most of what a long answer is, so the page
+            // keys move the conversation and leave the draft and its cursor alone. only
+            // keys that are not letters do it in here
+            KeyCode::PageUp | KeyCode::PageDown
+                if matches!(
+                    app.keymap.lookup(&key),
+                    Some(Binding::HalfPageUp | Binding::HalfPageDown)
+                ) =>
+            {
+                half_page(app, app.keymap.lookup(&key) == Some(Binding::HalfPageDown))
+            }
             // the cursor moves inside the box, so a typo three words back is three
             // presses away instead of a retype
             KeyCode::Left => {
@@ -1436,18 +1434,250 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
         .keymap
         .lookup(&key)
         .or_else(|| app.keymap.lookup_in_composer(&key))
+        .or_else(|| app.keymap.lookup_in_emoji_picker(&key))
+        .or_else(|| app.keymap.lookup_in_viewer(&key))
     {
         return dispatch(app, binding);
     }
     Action::None
 }
 
+/// pick the row under the cursor of the popup that is open
+fn pick_overlay(app: &mut App, kind: OverlayKind) -> Action {
+    // the people list is the one overlay where the pick adds a person instead of
+    // closing, because picking several is the whole point of it
+    if kind == OverlayKind::People {
+        return pick_people(app);
+    }
+    let picked = app
+        .overlay
+        .as_ref()
+        .and_then(|overlay| overlay.filtered().get(overlay.selected).map(|item| (*item).clone()));
+    // the typed line is taken before the overlay closes, since closing it takes the text
+    // with it
+    let typed = app.overlay.as_ref().map(|overlay| overlay.query.clone()).unwrap_or_default();
+    app.close_overlay();
+    match kind {
+        OverlayKind::Actions => pick_message_action(app, picked.as_ref()),
+        OverlayKind::Switcher => pick_switcher(app, picked.as_ref()),
+        OverlayKind::Threads => pick_thread(app, picked.as_ref()),
+        OverlayKind::Palette => pick_palette(app, picked.as_ref()),
+        OverlayKind::Confirm => pick_confirm(app, picked.as_ref()),
+        OverlayKind::Pins => pick_pin(app, picked.as_ref()),
+        OverlayKind::Links => pick_link(app, picked.as_ref()),
+        OverlayKind::Inbox => pick_inbox(app, picked.as_ref()),
+        OverlayKind::Profile => pick_profile(app, picked.as_ref()),
+        OverlayKind::Search => pick_search(app, picked.as_ref()),
+        OverlayKind::Reactions => pick_reaction(app, picked.as_ref()),
+        OverlayKind::Settings => pick_settings(app, picked.as_ref()),
+        OverlayKind::Files => pick_files(app, picked.as_ref()),
+        OverlayKind::ThreadEdit => pick_thread_edit(app, picked.as_ref()),
+        OverlayKind::Downloads => pick_download(app, picked.as_ref()),
+        OverlayKind::Folders => pick_folder(app, picked.as_ref()),
+        OverlayKind::MoveToFolder => pick_move_folder(app, picked.as_ref()),
+        OverlayKind::Choice => pick_choice(app, picked.as_ref()),
+        OverlayKind::Accounts => pick_account(app, picked.as_ref()),
+        OverlayKind::Theme => pick_theme(app, picked.as_ref()),
+        OverlayKind::Colours => pick_colour(app, picked.as_ref()),
+        OverlayKind::Prompt => pick_prompt(app, &typed),
+        OverlayKind::Gifs => gif_enter(app, picked.as_ref(), &typed),
+        OverlayKind::Stickers => pick_sticker(app, picked.as_ref()),
+        _ => Action::None,
+    }
+}
+
+/// the keys of the picture viewer, which has a file up and no list
+fn viewer_key(app: &mut App, key: &KeyEvent) -> Action {
+    let files = app.viewer_files();
+    let file = files.get(app.viewer_at).cloned();
+    match app.keymap.lookup_in_viewer(key) {
+        Some(Binding::MoveDown | Binding::PaneNext) => show_file(app, app.viewer_at + 1),
+        Some(Binding::MoveUp | Binding::PanePrev) => {
+            show_file(app, app.viewer_at.wrapping_sub(1))
+        }
+        Some(Binding::ZoomIn) => app.viewer_zoom = (app.viewer_zoom + 1).min(2),
+        Some(Binding::ZoomOut) => app.viewer_zoom = app.viewer_zoom.saturating_sub(1),
+        Some(Binding::ZoomToggle) => app.viewer_zoom = u8::from(app.viewer_zoom == 0),
+        Some(Binding::ViewerCopyUrl) => match file.and_then(|file| file.url) {
+            Some(url) => return copy_and_say(app, Some(url), "the link to this file"),
+            None => app.notice = Some("this file is not on discord yet, so it has no link".to_owned()),
+        },
+        Some(Binding::ViewerSave) => match file {
+            Some(file) => return save_viewed_into(app, file, &App::save_folder()),
+            None => app.notice = Some("there is no file up to save".to_owned()),
+        },
+        Some(Binding::ViewerPlay | Binding::OpenSelected) => {
+            // what is on this machine opens from it, and the rest from where discord has it
+            let local = |path: &String| std::path::Path::new(path).exists();
+            let target = file.and_then(|file| file.path.filter(local).or(file.url));
+            match target {
+                Some(url) => return Action::OpenUrl { url },
+                None => app.notice = Some("there is nothing to play here yet".to_owned()),
+            }
+        }
+        Some(Binding::Dismiss) => app.close_overlay(),
+        _ => {}
+    }
+    Action::None
+}
+
+/// put another of the files being looked at up, when there is one there
+fn show_file(app: &mut App, at: usize) {
+    let files = app.viewer_files();
+    let Some(file) = files.get(at) else {
+        app.notice = Some(match files.len() {
+            0 | 1 => "this is the only file here".to_owned(),
+            _ if at == files.len() => "that is the last file".to_owned(),
+            _ => "that is the first file".to_owned(),
+        });
+        return;
+    };
+    app.viewer_at = at;
+    app.viewing = file.path.clone();
+    // a new picture opens fitted, whatever the last one was looked at
+    app.viewer_zoom = 0;
+    let mut overlay = crate::app::Overlay::of(OverlayKind::Viewer, Vec::new());
+    overlay.title = Some(file.name.clone());
+    app.overlay = Some(overlay);
+}
+
+/// save the file in the viewer, from this machine when it is here and from discord when
+/// it is not
+fn save_viewed_into(app: &mut App, file: crate::app::ViewFile, folder: &std::path::Path) -> Action {
+    use crate::app::{DownloadRow, DownloadState};
+    if let Some(path) = file.path.filter(|path| std::path::Path::new(path).exists()) {
+        let (state, said) = save_downloaded_into(&path, &file.name, folder);
+        app.downloads.push(DownloadRow { name: file.name, state });
+        app.notice = Some(said);
+        return Action::None;
+    }
+    let (Some(url), Some(id)) = (file.url, app.viewer_message.clone()) else {
+        app.notice = Some("that file is not on this machine any more".to_owned());
+        return Action::None;
+    };
+    app.notice = Some(format!("fetching {}", file.name));
+    app.downloads.push(DownloadRow { name: file.name.clone(), state: DownloadState::Fetching });
+    app.saving = Some((id.clone(), file.name.clone()));
+    Action::FetchAttachment { message_id: id, url, filename: file.name }
+}
+
+/// pin the emoji under the cursor to the top of the picker, or let it go
+fn pin_emoji(app: &mut App) {
+    let Some(overlay) = &app.overlay else {
+        return;
+    };
+    let query = overlay.query.clone();
+    let Some(emoji) =
+        overlay.filtered().get(overlay.selected).and_then(|item| item.description.clone())
+    else {
+        return;
+    };
+    app.toggle_pinned_emoji(&emoji);
+    // the list is built again in its new order, and the cursor stays on the same emoji
+    app.open_overlay(OverlayKind::Reactions);
+    if let Some(overlay) = &mut app.overlay {
+        overlay.query = query;
+        overlay.selected = overlay
+            .filtered()
+            .iter()
+            .position(|item| item.description.as_ref() == Some(&emoji))
+            .unwrap_or(0);
+    }
+}
+
+/// whether a move left the cursor on the row it was on, with nothing there still to open
+///
+/// the channel under it is already on screen, so asking discord for it again would be a
+/// key that looks dead and spends a request
+fn at_the_end(app: &App, was: usize) -> bool {
+    focused_index(app) == was
+        && match selected_channel_action(app) {
+            Action::SelectChannel(channel) => app.loaded_channel.as_deref() == Some(&channel),
+            Action::None => true,
+            _ => false,
+        }
+}
+
+/// half a page up or down the pane the keys are on
+fn half_page(app: &mut App, down: bool) -> Action {
+    let was = (focused_index(app), app.reading_into.clone());
+    if app.focus != Pane::Messages {
+        app.move_selection(if down { 10 } else { -10 });
+        if at_the_end(app, was.0) {
+            app.notice =
+                Some(format!("that is the {} of the list", if down { "bottom" } else { "top" }));
+            return Action::None;
+        }
+        return selected_channel_action(app);
+    }
+    let Some(id) = app.selected_message().map(|row| row.id.clone()) else {
+        app.notice = Some("nothing here yet".to_owned());
+        return Action::None;
+    };
+    let into = app.reading_into.take().filter(|(known, _)| *known == id).map(|(_, lines)| lines);
+    let (to, into) = app.talk.borrow().half_page(app.message_index, into, down);
+    app.message_index = to.min(app.snapshot.messages.len() - 1);
+    let landed = app.snapshot.messages[app.message_index].id.clone();
+    app.reading_into = into.map(|lines| (landed.clone(), lines));
+    app.talk.borrow_mut().open_on(&landed);
+    if (app.message_index, app.reading_into.clone()) != was {
+        return Action::None;
+    }
+    if down {
+        app.notice = Some("that is the newest message here".to_owned());
+        return Action::None;
+    }
+    match load_older(app) {
+        Action::None => {
+            app.notice = Some("that is the top of the loaded history".to_owned());
+            Action::None
+        }
+        older => older,
+    }
+}
+
+/// put text from outside where typing is going
+fn paste(app: &mut App, text: &str) -> Action {
+    let text = crate::outside::clean(text);
+    if text.is_empty() || matches!(app.screen, Screen::Login(_)) {
+        return Action::None;
+    }
+    if let Some(overlay) = &mut app.overlay {
+        // a filter is one line, and the first line is the one that was meant
+        if overlay.kind.filters() {
+            overlay.query.push_str(text.lines().next().unwrap_or_default());
+            overlay.selected = 0;
+            return search_action(app);
+        }
+        return Action::None;
+    }
+    app.editing = true;
+    app.focus = Pane::Messages;
+    app.composer_insert(&text);
+    suggest(app);
+    Action::None
+}
+
+/// put what is on the clipboard in the box
+fn paste_clipboard(app: &mut App) -> Action {
+    match crate::outside::clipboard() {
+        Ok(text) if text.trim().is_empty() => {
+            app.notice = Some("there are no words on the clipboard".to_owned());
+            Action::None
+        }
+        Ok(text) => paste(app, &text),
+        Err(why) => {
+            app.notice = Some(why);
+            Action::None
+        }
+    }
+}
+
 /// do what a binding asks for, on whatever screen is up
 ///
 /// every shared key arrives here, so the file, the key list and the palette all
 /// describe what actually happens
-fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
-    use crate::keymap::Binding;
+fn dispatch(app: &mut App, binding: Binding) -> Action {
     match binding {
         // the composer's own keys are read while typing and never reach here. the line
         // break key is the one worth doing something with out here: the only place a
@@ -1460,6 +1690,36 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
         | Binding::Complete
         | Binding::SuggestNext
         | Binding::SuggestPrev => Action::None,
+        // and these belong to a popup that reads them itself, so out here they say which
+        Binding::PinEmoji => {
+            app.notice = Some(format!(
+                "that pins an emoji: {} opens the picker",
+                app.keymap.first_label(Binding::React)
+            ));
+            Action::None
+        }
+        Binding::ViewerCopyUrl
+        | Binding::ViewerSave
+        | Binding::ViewerPlay
+        | Binding::ZoomIn
+        | Binding::ZoomOut
+        | Binding::ZoomToggle => {
+            app.notice = Some(format!(
+                "that is a key for a picture: {} opens the one on this message",
+                app.keymap.first_label(Binding::ViewAttachment)
+            ));
+            Action::None
+        }
+        Binding::HalfPageDown => half_page(app, true),
+        Binding::HalfPageUp => half_page(app, false),
+        // a draft can be written in the editor from anywhere, and it comes back to the box
+        Binding::OpenInEditor => {
+            app.focus = Pane::Messages;
+            app.editing = true;
+            app.editor_wanted = true;
+            Action::None
+        }
+        Binding::PasteClipboard => paste_clipboard(app),
         // the line above the first unread message says how much is new; this is the key
         // that goes there, and the same answer means the two can never disagree
         Binding::JumpUnread => {
@@ -1488,6 +1748,7 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
         // same way for the end of a line
         Binding::Newest => {
             app.focus = Pane::Messages;
+            app.reading_into = None;
             let newest = app.snapshot.messages.len().saturating_sub(1);
             if app.snapshot.messages.is_empty() {
                 app.notice = Some("nothing here yet".to_owned());
@@ -1569,14 +1830,14 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
         Binding::MoveDown => {
             let was = focused_index(app);
             app.move_selection(1);
-            let action = selected_channel_action(app);
-            if action == Action::None && focused_index(app) == was {
+            if at_the_end(app, was) {
                 app.notice = Some(match app.focus {
                     Pane::Messages => "that is the newest message here".to_owned(),
                     _ => "that is the bottom of the list".to_owned(),
                 });
+                return Action::None;
             }
-            action
+            selected_channel_action(app)
         }
         Binding::MoveUp => {
             let older = load_older(app);
@@ -1584,16 +1845,16 @@ fn dispatch(app: &mut App, binding: crate::keymap::Binding) -> Action {
             app.move_selection(-1);
             match older {
                 Action::None => {
-                    let action = selected_channel_action(app);
                     // a key that could not move says where the end is, rather than
                     // looking like it was never pressed
-                    if action == Action::None && focused_index(app) == was {
+                    if at_the_end(app, was) {
                         app.notice = Some(match app.focus {
                             Pane::Messages => "that is the top of the loaded history".to_owned(),
                             _ => "that is the top of the list".to_owned(),
                         });
+                        return Action::None;
                     }
-                    action
+                    selected_channel_action(app)
                 }
                 action => action,
             }
@@ -2182,6 +2443,9 @@ fn pick_prompt(app: &mut App, text: &str) -> Action {
 pub fn handle_mouse(app: &mut App, mouse: MouseEvent) -> Action {
     let under = app.pane_at(mouse.column, mouse.row);
     let regions = app.regions.get();
+    if app.overlay.is_some() {
+        return popup_mouse(app, mouse);
+    }
     match mouse.kind {
         // a drag that started on the channel list's right edge widens or narrows it,
         // and the width stays where it was let go
@@ -2362,12 +2626,13 @@ pub fn handle_mouse(app: &mut App, mouse: MouseEvent) -> Action {
                     app.restore_remembered_channel();
                 }
                 Pane::Channels => {
-                    app.channel_index = found;
-                    // a category row is a fold, not a channel to open
+                    // a category row is a fold, not a channel to open, so the cursor only
+                    // moves when the row it was on is folded away
                     if app.snapshot.channels.get(found).is_some_and(|row| row.is_category) {
-                        app.toggle_fold();
+                        app.toggle_fold_at(found);
                         return Action::None;
                     }
+                    app.channel_index = found;
                 }
                 Pane::Members => app.member_index = found,
                 Pane::Messages => {}
@@ -2736,12 +3001,7 @@ fn wanted_attachment(app: &mut App) -> Action {
         let message_id = message.id.clone();
         // the name to save it under comes from the url itself, because the line drawn on
         // screen carries a size now and a size is not a file name
-        let filename = url
-            .rsplit('/')
-            .next()
-            .filter(|name| !name.is_empty())
-            .unwrap_or("attachment")
-            .to_owned();
+        let filename = crate::app::name_in_url(&url);
         let url = url.clone();
         app.requested_media.insert(format!("{message_id}:{at}"));
         return Action::FetchAttachment { message_id, url, filename };
@@ -3106,39 +3366,21 @@ fn pick_folder(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Actio
 pub fn view_attachment(app: &mut App) -> Action {
     // a file held in the composer is the one about to be sent, so that is what to look
     // at first: seeing it before it goes is the point of holding it
-    if let Some(path) = app.pending_files.first().cloned() {
-        return open_picture(app, &path);
+    app.viewer_message = None;
+    if app.pending_files.is_empty() {
+        let Some(message) = app.selected_message() else {
+            app.notice = Some("there is no message under the cursor".to_owned());
+            return Action::None;
+        };
+        // the message row carries the paths its pictures were cached at, so the viewer
+        // draws the same file the pane drew. one still coming down says so in the viewer
+        if message.medias.is_empty() && message.attachment_urls.is_empty() {
+            app.notice = Some("that message has no picture on it".to_owned());
+            return Action::None;
+        }
+        app.viewer_message = Some(message.id.clone());
     }
-    let Some(message) = app.selected_message() else {
-        app.notice = Some("there is no message under the cursor".to_owned());
-        return Action::None;
-    };
-    // the message row already carries the paths its pictures were cached at, so the
-    // viewer draws the same file the pane drew rather than asking for it again
-    let fetched = message.medias.first().cloned();
-    let Some(path) = fetched else {
-        app.notice = Some(if message.medias.is_empty() {
-            "that message has no picture on it".to_owned()
-        } else {
-            "that picture is still coming down".to_owned()
-        });
-        return Action::None;
-    };
-    open_picture(app, &path)
-}
-
-/// open the viewer on one file, titled with its name
-fn open_picture(app: &mut App, path: &str) -> Action {
-    let name = std::path::Path::new(path)
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "picture".to_owned());
-    app.viewing = Some(path.to_owned());
-    // a new picture opens fitted, whatever the last one was looked at
-    app.viewer_zoom = 0;
-    let mut overlay = crate::app::Overlay::of(OverlayKind::Viewer, Vec::new());
-    overlay.title = Some(name);
-    app.overlay = Some(overlay);
+    show_file(app, 0);
     Action::None
 }
 
@@ -3264,7 +3506,7 @@ fn delete_selected(app: &mut App) -> Action {
     // the confirmation runs the delete only when the row that says yes is picked
     app.confirming = Some((channel, message));
     app.open_overlay(OverlayKind::Confirm);
-    app.notice = Some("delete that message? enter says yes, esc keeps it".to_owned());
+    app.notice = Some("delete that message? y says yes, esc keeps it".to_owned());
     Action::None
 }
 
@@ -3381,8 +3623,15 @@ fn pick_people(app: &mut App) -> Action {
         app.close_overlay();
         return Action::CreateGroupDm { users };
     }
-    // the rows are the member list in order, so the row is the person
-    let Some(member) = app.snapshot.members.get(index) else {
+    // the rows are the member list in order, so the row is the person. a filter leaves
+    // some of them out, so the row is found in the whole list first
+    let Some(place) = overlay.filtered().get(index).and_then(|picked| {
+        overlay.items.iter().position(|item| std::ptr::eq(item, *picked))
+    }) else {
+        return Action::None;
+    };
+    let query = overlay.query.clone();
+    let Some(member) = app.snapshot.members.get(place) else {
         return Action::None;
     };
     let id = member.id.clone();
@@ -3396,6 +3645,7 @@ fn pick_people(app: &mut App) -> Action {
     // was so a second person is one press down
     app.open_overlay(OverlayKind::People);
     if let Some(overlay) = &mut app.overlay {
+        overlay.query = query;
         overlay.selected = index.min(overlay.items.len().saturating_sub(1));
     }
     Action::None
@@ -3588,12 +3838,7 @@ fn save_file(app: &mut App) -> Action {
         return Action::None;
     };
     // the name comes from the url itself, which is where discord puts the file name
-    let name = url
-        .rsplit('/')
-        .next()
-        .filter(|name| !name.is_empty())
-        .unwrap_or("attachment")
-        .to_owned();
+    let name = crate::app::name_in_url(&url);
     let id = message.id.clone();
     app.notice = Some(format!("fetching {name}"));
     app.downloads.push(crate::app::DownloadRow {
@@ -3609,13 +3854,25 @@ fn save_downloaded(path: &str, name: &str) -> (crate::app::DownloadState, String
     save_downloaded_into(path, name, &App::save_folder())
 }
 
+/// where to save a file so that it does not replace one that is already there
+fn free_name(folder: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let (stem, dot) = match name.rfind('.') {
+        Some(at) if at > 0 => name.split_at(at),
+        _ => (name, ""),
+    };
+    std::iter::once(folder.join(name))
+        .chain((1..1000).map(|copy| folder.join(format!("{stem} ({copy}){dot}"))))
+        .find(|at| !at.exists())
+        .unwrap_or_else(|| folder.join(name))
+}
+
 /// the same, into a folder named here, so a test does not write to a real downloads
 fn save_downloaded_into(
     path: &str,
     name: &str,
     folder: &std::path::Path,
 ) -> (crate::app::DownloadState, String) {
-    let at = folder.join(name);
+    let at = free_name(folder, name);
     match std::fs::copy(path, &at) {
         Ok(_) => (
             crate::app::DownloadState::Saved(at.display().to_string()),
@@ -3654,7 +3911,7 @@ fn save_picture_into(app: &mut App, folder: &std::path::Path) -> Action {
             missed += 1;
             continue;
         };
-        if std::fs::copy(path, folder.join(name)).is_ok() {
+        if std::fs::copy(path, free_name(folder, &name.to_string_lossy())).is_ok() {
             saved += 1;
         } else {
             missed += 1;
@@ -3808,29 +4065,16 @@ fn pick_switcher(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
 
 /// what enter does in the command palette: runs the action the row names
 fn pick_palette(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
-    use crate::keymap::Binding;
     let Some(item) = picked else {
         return Action::None;
     };
-    let binding = match item.label.as_str() {
-        "go to a channel" => Binding::Switcher,
-        "search this channel" => Binding::Search,
-        "send a message" => Binding::Compose,
-        "reply to a message" => Binding::MessageReply,
-        "edit your message" => Binding::MessageEdit,
-        "delete your message" => Binding::MessageDelete,
-        "react" => Binding::React,
-        "open the thread" => Binding::ThreadOpen,
-        "start a thread" => Binding::ThreadNew,
-        "mark channel read" => Binding::Acknowledge,
-        "notifications" => Binding::Inbox,
-        "settings" => Binding::Settings,
-        "show keys" => Binding::Help,
-        "quit" => Binding::Quit,
-        _ => return Action::None,
+    let Some((_, binding, _)) =
+        crate::app::PALETTE.iter().find(|(label, _, _)| *label == item.label)
+    else {
+        return Action::None;
     };
     // the row runs the same code its key runs, so the two can never disagree
-    dispatch(app, binding)
+    dispatch(app, *binding)
 }
 
 /// what enter does in the delete confirmation
@@ -3887,44 +4131,115 @@ fn selected_channel_action(app: &App) -> Action {
     }
 }
 
+/// the mouse while a popup is up: the wheel walks the list, a click picks a row, and a
+/// click outside closes it. nothing under the popup hears any of it
+fn popup_mouse(app: &mut App, mouse: MouseEvent) -> Action {
+    let Some(kind) = app.overlay.as_ref().map(|overlay| overlay.kind) else {
+        return Action::None;
+    };
+    let viewer = kind == OverlayKind::Viewer;
+    match mouse.kind {
+        MouseEventKind::ScrollUp if viewer => app.viewer_zoom = (app.viewer_zoom + 1).min(2),
+        MouseEventKind::ScrollDown if viewer => {
+            app.viewer_zoom = app.viewer_zoom.saturating_sub(1);
+        }
+        MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+            let step = if mouse.kind == MouseEventKind::ScrollUp { -1 } else { 1 };
+            if let Some(overlay) = &mut app.overlay {
+                overlay.move_selection(step);
+            }
+        }
+        MouseEventKind::Down(MouseButton::Left) if !viewer => {
+            let inside = app.popup_area.get().contains((mouse.column, mouse.row).into());
+            if !inside {
+                app.leader = false;
+                app.leader_typed.clear();
+                app.close_overlay();
+                return Action::None;
+            }
+            let row = app.popup_rows.borrow().iter().find(|(y, _)| *y == mouse.row).copied();
+            if let (Some((_, index)), Some(overlay)) = (row, &mut app.overlay) {
+                overlay.selected = index;
+                // the leader window runs its rows itself, through the key that picks them
+                if kind == OverlayKind::Leader {
+                    return handle_key(app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+                }
+                return pick_overlay(app, kind);
+            }
+        }
+        _ => {}
+    }
+    Action::None
+}
+
 /// restore the terminal however the loop ends
 struct Restore;
 
+/// take the terminal over
+fn take_terminal() -> std::io::Result<()> {
+    crossterm::terminal::enable_raw_mode()?;
+    crossterm::execute!(
+        std::io::stdout(),
+        crossterm::terminal::EnterAlternateScreen,
+        crossterm::cursor::Hide,
+        crossterm::event::EnableMouseCapture,
+        crossterm::event::EnableFocusChange
+    )?;
+    // releases are what holding to talk needs. a terminal that does not know the
+    // sequence ignores it, and the key falls back to a toggle
+    let _ = crossterm::execute!(
+        std::io::stdout(),
+        crossterm::event::PushKeyboardEnhancementFlags(
+            crossterm::event::KeyboardEnhancementFlags::REPORT_EVENT_TYPES
+        )
+    );
+    // a paste that arrives as one thing cannot send a message at each of its line breaks.
+    // a console that cannot do it says so, and pastes as typing the way it always did
+    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableBracketedPaste);
+    Ok(())
+}
+
+/// give the terminal back the way it was
+fn give_terminal_back() {
+    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableBracketedPaste);
+    let _ = crossterm::execute!(
+        std::io::stdout(),
+        crossterm::event::PopKeyboardEnhancementFlags
+    );
+    let _ = crossterm::execute!(
+        std::io::stdout(),
+        crossterm::cursor::Show,
+        crossterm::event::DisableMouseCapture,
+        crossterm::event::DisableFocusChange,
+        crossterm::terminal::LeaveAlternateScreen
+    );
+    let _ = crossterm::terminal::disable_raw_mode();
+}
+
 impl Restore {
     fn enter() -> std::io::Result<Self> {
-        crossterm::terminal::enable_raw_mode()?;
-        crossterm::execute!(
-            std::io::stdout(),
-            crossterm::terminal::EnterAlternateScreen,
-            crossterm::cursor::Hide,
-            crossterm::event::EnableMouseCapture,
-            crossterm::event::EnableFocusChange
-        )?;
-        // releases are what holding to talk needs. a terminal that does not know the
-        // sequence ignores it, and the key falls back to a toggle
-        let _ = crossterm::execute!(
-            std::io::stdout(),
-            crossterm::event::PushKeyboardEnhancementFlags(
-                crossterm::event::KeyboardEnhancementFlags::REPORT_EVENT_TYPES
-            )
-        );
+        take_terminal()?;
         Ok(Self)
     }
 }
 
 impl Drop for Restore {
     fn drop(&mut self) {
-        let _ = crossterm::execute!(
-            std::io::stdout(),
-            crossterm::cursor::Show,
-            crossterm::event::DisableMouseCapture,
-            crossterm::event::DisableFocusChange,
-            crossterm::event::PopKeyboardEnhancementFlags,
-            crossterm::terminal::LeaveAlternateScreen
-        );
-        let _ = crossterm::terminal::disable_raw_mode();
+        give_terminal_back();
         // the window is not janem's any more, so it stops claiming to be
         crate::notify::set_title("");
+    }
+}
+
+/// what came back from the editor, in the box
+fn take_edited(app: &mut App, edited: Result<String, String>) {
+    match edited {
+        Ok(text) => {
+            app.composer = text;
+            app.composer_at = None;
+            app.notice = None;
+        }
+        Err(why) => app.notice = Some(why),
     }
 }
 
@@ -3944,6 +4259,7 @@ pub fn run(
     let mut terminal = Terminal::new(backend)?;
     terminal.clear()?;
     app.motion.set(app.settings.motion);
+    app.load_pinned_emoji();
 
     let mut shown_title = String::new();
     loop {
@@ -4029,6 +4345,7 @@ pub fn run(
         let action = match event::read()? {
             Event::Key(key) => handle_key(app, key),
             Event::Mouse(mouse) => handle_mouse(app, mouse),
+            Event::Paste(text) => paste(app, &text),
             // focus is what makes a mention news: reading the channel already means
             // it is on screen, and a popup for something already visible is noise
             Event::FocusGained => {
@@ -4041,7 +4358,22 @@ pub fn run(
             }
             _ => continue,
         };
+        // the editor has the terminal to itself until it is closed, and the draft comes back
+        // as whatever was saved
+        if std::mem::take(&mut app.editor_wanted) {
+            give_terminal_back();
+            let edited = crate::outside::edit(&app.composer, &crate::outside::editor());
+            take_terminal()?;
+            terminal.clear()?;
+            take_edited(app, edited);
+        }
         match action {
+            Action::OpenUrl { url } => {
+                if let Err(why) = crate::outside::open(&url) {
+                    app.notice = Some(why);
+                }
+                continue;
+            }
             Action::Quit => return Ok(Outcome::Quit),
             Action::Login | Action::AddAccount => return Ok(Outcome::Login),
             Action::SwitchAccount { account } => return Ok(Outcome::Switch { account }),
@@ -6383,7 +6715,7 @@ mod tests {
         let mut app = main_app();
         let _ = crate::dump_frame(&app, 140, 40);
         let regions = app.regions.get();
-        app.channel_index = 0;
+        app.channel_index = 1;
         app.focus = Pane::Guilds;
 
         // the wheel over the channel list moves the channel selection, not the rail
@@ -6392,12 +6724,12 @@ mod tests {
             wheel(MouseEventKind::ScrollDown, regions.channels.x + 2, regions.channels.y + 2),
         );
         assert_eq!(app.focus, Pane::Channels);
-        assert_eq!(app.channel_index, 1);
+        assert_eq!(app.channel_index, 2);
         handle_mouse(
             &mut app,
             wheel(MouseEventKind::ScrollUp, regions.channels.x + 2, regions.channels.y + 2),
         );
-        assert_eq!(app.channel_index, 0);
+        assert_eq!(app.channel_index, 1);
     }
 
     #[test]
@@ -7363,7 +7695,7 @@ mod tests {
     #[test]
     fn landing_a_jump_puts_the_cursor_in_the_conversation() {
         let mut app = main_app();
-        let channel = app.snapshot.channels[0].id.clone();
+        let channel = app.snapshot.channels[1].id.clone();
         app.focus = Pane::Channels;
         app.jump_to = Some((channel, app.snapshot.messages[1].id.clone()));
         app.settle_jump();
@@ -8411,14 +8743,309 @@ mod tests {
     }
 
     #[test]
-    fn j_and_k_walk_the_focused_pane() {
+    fn j_and_k_walk_the_channels_and_step_over_the_headings() {
+        let mut app = main_app();
+        app.loaded_channel = Some("c1".to_owned());
+        app.focus = Pane::Channels;
+        let on = |app: &App| app.selected_channel().map(|row| row.name.clone()).unwrap_or_default();
+        // it starts on a channel, and the heading over it is not one
+        assert_eq!(on(&app), "general");
+        handle_key(&mut app, key(KeyCode::Char('k')));
+        assert_eq!(on(&app), "general");
+        assert!(app.notice.as_deref().unwrap_or_default().contains("top of the list"));
+        for name in ["help", "showcase", "off-topic", "lounge"] {
+            handle_key(&mut app, key(KeyCode::Char('j')));
+            assert_eq!(on(&app), name);
+        }
+        handle_key(&mut app, key(KeyCode::Char('k')));
+        assert_eq!(on(&app), "off-topic");
+
+        // a folded category is a row of its own, so it is landed on, and opening it puts
+        // the cursor back among the channels
+        app.toggle_fold();
+        assert_eq!(on(&app), "TEXT CHANNELS");
+        handle_key(&mut app, key(KeyCode::Char('j')));
+        assert_eq!(on(&app), "lounge");
+        handle_key(&mut app, key(KeyCode::Char('k')));
+        assert_eq!(on(&app), "TEXT CHANNELS");
+        app.toggle_fold();
+        assert_eq!(on(&app), "general");
+    }
+
+    #[test]
+    fn a_folded_category_leaves_the_channel_that_was_open_open() {
         let mut app = main_app();
         app.focus = Pane::Channels;
-        app.channel_index = 0;
+        app.loaded_channel = Some("c2".to_owned());
+        app.channel_index = 2;
+        app.toggle_fold();
+        assert!(app.selected_channel().is_some_and(|row| row.is_category));
+        assert_eq!(app.reading_channel().as_deref(), Some("c2"));
+        // a message goes there as well, since a category cannot be spoken in
+        assert_eq!(app.composer_channel().as_deref(), Some("c2"));
+        app.toggle_fold();
+        assert_eq!(app.channel_index, 2);
+    }
+
+    #[test]
+    fn a_line_to_type_in_takes_every_letter_and_the_arrows_walk_the_list() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Palette);
+        for ch in "jk o".chars() {
+            assert_eq!(handle_key(&mut app, key(KeyCode::Char(ch))), Action::None);
+        }
+        assert_eq!(app.overlay.as_ref().unwrap().query, "jk o");
+        app.open_overlay(OverlayKind::Gifs);
+        handle_key(&mut app, key(KeyCode::Down));
+        assert_eq!(app.overlay.as_ref().unwrap().selected, 1);
+        // a list with no such line is walked with the letters until something is typed
+        app.open_overlay(OverlayKind::Settings);
         handle_key(&mut app, key(KeyCode::Char('j')));
-        assert_eq!(app.channel_index, 1);
-        handle_key(&mut app, key(KeyCode::Char('k')));
-        assert_eq!(app.channel_index, 0);
+        assert_eq!(app.overlay.as_ref().unwrap().selected, 1);
+        assert!(app.overlay.as_ref().unwrap().query.is_empty());
+        handle_key(&mut app, key(KeyCode::Char('t')));
+        let frame = crate::dump_frame(&app, 80, 24);
+        assert!(frame.contains(" t"), "what is typed is on screen:\n{frame}");
+        assert!(app.overlay.as_ref().unwrap().typing());
+    }
+
+    #[test]
+    fn every_row_of_the_command_list_runs_something() {
+        for (label, _, _) in crate::app::PALETTE {
+            // reading the clipboard is asking the real machine, which a test does not do
+            if label.starts_with("paste") {
+                continue;
+            }
+            let mut app = main_app();
+            app.focus = Pane::Messages;
+            app.open_overlay(OverlayKind::Palette);
+            let row = app.overlay.as_ref().unwrap().items.iter().position(|item| item.label == *label);
+            app.overlay.as_mut().unwrap().selected = row.expect("the row is in the list");
+            app.overlay.as_mut().unwrap().query.clear();
+            let before = format!("{app:?}").replace("Palette", "");
+            let action = handle_key(&mut app, key(KeyCode::Enter));
+            app.overlay = app.overlay.take().filter(|overlay| overlay.kind != OverlayKind::Palette);
+            let spoke = app.notice.is_some() || app.overlay.is_some() || app.editing;
+            assert!(
+                action != Action::None || spoke || format!("{app:?}") != before,
+                "{label} did nothing"
+            );
+        }
+    }
+
+    #[test]
+    fn the_letters_a_menu_shows_run_their_rows() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.open_overlay(OverlayKind::Actions);
+        handle_key(&mut app, key(KeyCode::Char('R')));
+        assert!(app.reply_to.is_some() && app.overlay.is_none());
+
+        // deleting asks, n keeps it and y is the only letter that does not
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.open_overlay(OverlayKind::Actions);
+        handle_key(&mut app, key(KeyCode::Char('d')));
+        assert_eq!(app.overlay.as_ref().map(|o| o.kind), Some(OverlayKind::Confirm));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('n'))), Action::None);
+        assert!(app.overlay.is_none());
+        handle_key(&mut app, key(KeyCode::Char('d')));
+        assert!(matches!(handle_key(&mut app, key(KeyCode::Char('y'))), Action::Delete { .. }));
+    }
+
+    #[test]
+    fn a_person_picked_from_a_filtered_list_is_the_person_on_the_row() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::People);
+        for ch in "sleepy".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(app.group_picks, vec!["5".to_owned()]);
+    }
+
+    #[test]
+    fn a_pinned_emoji_goes_to_the_top_and_stays_there() {
+        let folder = std::env::temp_dir().join(format!("janem-pins-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let config = folder.join("config.toml");
+        let mut app = main_app();
+        app.config_path = Some(config.clone());
+        app.open_overlay(OverlayKind::Reactions);
+        for ch in "rocket".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        let pin = KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL);
+        handle_key(&mut app, pin);
+        let first = |app: &App| app.overlay.as_ref().unwrap().items[0].label.clone();
+        assert!(first(&app).ends_with("rocket"), "{}", first(&app));
+        assert_eq!(app.overlay.as_ref().unwrap().query, "rocket", "the filter is kept");
+
+        // it is there again after a restart
+        let mut again = main_app();
+        again.config_path = Some(config);
+        again.load_pinned_emoji();
+        again.open_overlay(OverlayKind::Reactions);
+        assert!(first(&again).ends_with("rocket"));
+        assert!(matches!(
+            handle_key(&mut again, key(KeyCode::Enter)),
+            Action::React { emoji, .. } if emoji == "\u{1f680}"
+        ));
+
+        // and the same key lets it go
+        handle_key(&mut app, pin);
+        assert!(app.pinned_emoji.is_empty());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn the_viewer_walks_saves_copies_and_plays_what_came_with_a_message() {
+        let folder = std::env::temp_dir().join(format!("janem-viewer-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("out")).unwrap();
+        let here = folder.join("a.png");
+        std::fs::write(&here, b"not really a picture").unwrap();
+        let here = here.display().to_string();
+        let second = "https://cdn.discordapp.com/x/b.mp4?ex=1&is=2".to_owned();
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.message_index = 2;
+        app.snapshot.messages[2].medias = vec![here.clone()];
+        app.snapshot.messages[2].attachment_urls =
+            vec!["https://cdn.discordapp.com/x/a.png?ex=1&is=2".to_owned(), second.clone()];
+
+        handle_key(&mut app, key(KeyCode::Char('V')));
+        let frame = crate::dump_frame(&app, 80, 24);
+        assert!(frame.contains("a.png") && frame.contains("1 of 2"), "{frame}");
+        for said in ["y link", "s save", "p open", "+/- zoom", "esc closes"] {
+            assert!(frame.contains(said), "the viewer does not name {said}:\n{frame}");
+        }
+        // what is here is opened from here, and saved under its own name, twice if asked
+        // twice rather than over the first
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('p'))), Action::OpenUrl { url: here });
+        for _ in 0..2 {
+            let file = app.viewer_files()[0].clone();
+            assert_eq!(save_viewed_into(&mut app, file, &folder.join("out")), Action::None);
+        }
+        assert!(folder.join("out/a.png").exists() && folder.join("out/a (1).png").exists());
+
+        // the next one is not on this machine, so it is played and fetched from discord
+        handle_key(&mut app, key(KeyCode::Char('j')));
+        assert_eq!(app.viewer_at, 1);
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Char('p'))),
+            Action::OpenUrl { url: second.clone() }
+        );
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Char('s'))),
+            Action::FetchAttachment { message_id: "m3".into(), url: second, filename: "b.mp4".into() }
+        );
+        handle_key(&mut app, key(KeyCode::Char('j')));
+        assert!(app.notice.as_deref().unwrap_or_default().contains("last file"));
+
+        // closer, closer, no further, and back to all of it with one key
+        for wanted in [1, 2, 2] {
+            handle_key(&mut app, key(KeyCode::Char('+')));
+            assert_eq!(app.viewer_zoom, wanted);
+        }
+        handle_key(&mut app, key(KeyCode::Char('z')));
+        assert_eq!(app.viewer_zoom, 0);
+        // letting go of a key is not pressing it again
+        let mut up = key(KeyCode::Char('+'));
+        up.kind = KeyEventKind::Release;
+        handle_key(&mut app, up);
+        assert_eq!(app.viewer_zoom, 0);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn half_a_page_moves_the_window_and_gets_to_the_end_of_a_long_message() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        let (down, up) = (
+            KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL),
+            KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL),
+        );
+        app.snapshot.messages[1].body =
+            (0..60).map(|line| format!("line {line}")).collect::<Vec<_>>().join("\n\n");
+        let _ = crate::dump_frame(&app, 100, 30);
+        // up from the newest, through the long one, to the top of what is loaded
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..40 {
+            handle_key(&mut app, up);
+            let frame = crate::dump_frame(&app, 100, 30);
+            seen.extend((0..60).filter(|line| {
+                frame.lines().any(|row| row.trim_end().split_whitespace().last() == Some(&line.to_string()))
+            }));
+            assert!(frame.lines().any(|row| row.contains("agneya") || row.contains("aarav")));
+        }
+        assert_eq!(app.message_index, 0);
+        assert!(seen.len() >= 59, "only {} of the lines were ever on screen", seen.len());
+        // and all the way back down
+        for _ in 0..40 {
+            handle_key(&mut app, down);
+            let _ = crate::dump_frame(&app, 100, 30);
+        }
+        assert_eq!(app.message_index, app.snapshot.messages.len() - 1);
+    }
+
+    #[test]
+    fn the_page_keys_read_back_while_a_draft_is_being_written() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.editing = true;
+        app.composer = "wait, let me check".to_owned();
+        let _ = crate::dump_frame(&app, 80, 24);
+        let was = app.message_index;
+        handle_key(&mut app, key(KeyCode::PageUp));
+        assert!(app.message_index < was);
+        assert!(app.editing && app.composer == "wait, let me check");
+    }
+
+    #[test]
+    fn a_paste_goes_where_the_typing_is_and_never_sends_itself() {
+        let mut app = main_app();
+        assert_eq!(paste(&mut app, "one\r\ntwo"), Action::None);
+        assert!(app.editing);
+        assert_eq!(app.composer, "one\ntwo");
+        app.open_overlay(OverlayKind::Palette);
+        paste(&mut app, "quit\nnow");
+        assert_eq!(app.overlay.as_ref().unwrap().query, "quit");
+    }
+
+    #[test]
+    fn the_editor_is_asked_for_from_the_box_and_a_failure_keeps_the_draft() {
+        let mut app = main_app();
+        app.editing = true;
+        app.composer = "half a thought".to_owned();
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL));
+        assert!(app.editor_wanted && app.editing);
+        take_edited(&mut app, Err("it would not start".to_owned()));
+        assert_eq!(app.composer, "half a thought");
+        take_edited(&mut app, Ok("a whole one".to_owned()));
+        assert_eq!(app.composer, "a whole one");
+    }
+
+    #[test]
+    fn the_mouse_over_a_popup_works_the_popup_and_nothing_under_it() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.open_overlay(OverlayKind::Switcher);
+        let _ = crate::dump_frame(&app, 80, 24);
+        let area = app.popup_area.get();
+        let before = (app.focus, app.message_index, app.channel_index);
+        handle_mouse(&mut app, wheel(MouseEventKind::ScrollDown, area.x + 4, area.y + 4));
+        assert_eq!(app.overlay.as_ref().unwrap().selected, 1);
+        assert_eq!((app.focus, app.message_index, app.channel_index), before);
+        let row = app.popup_rows.borrow().iter().find(|(_, index)| *index == 2).unwrap().0;
+        let click = MouseEventKind::Down(MouseButton::Left);
+        assert_eq!(
+            handle_mouse(&mut app, wheel(click, area.x + 4, row)),
+            Action::SelectChannel("c2".to_owned())
+        );
+        app.open_overlay(OverlayKind::Switcher);
+        handle_mouse(&mut app, wheel(click, 1, 1));
+        assert!(app.overlay.is_none(), "a click outside closes it");
+        assert_eq!(app.focus, Pane::Messages);
     }
 
     #[test]
@@ -8702,8 +9329,7 @@ mod tests {
             .position(|member| member.name == "aarav")
             .expect("the mock has aarav");
         app.open_overlay(OverlayKind::Profile);
-        // the first row is the member, the second is "dm"
-        handle_key(&mut app, key(KeyCode::Char('j')));
+        // the first row is the member, and the cursor starts on the first thing to do
         match handle_key(&mut app, key(KeyCode::Enter)) {
             Action::OpenDirectMessage { user } => assert_eq!(user, "2"),
             other => panic!("expected a dm, got {other:?}"),
@@ -9010,7 +9636,7 @@ mod tests {
     #[test]
     fn a_message_typed_in_a_thread_answers_in_the_thread() {
         let mut app = main_app();
-        let channel = app.snapshot.channels[0].id.clone();
+        let channel = app.snapshot.channels[1].id.clone();
         assert_eq!(app.composer_channel(), Some(channel.clone()));
         // a thread open over that channel is where the composer is talking
         app.thread_open = Some(("900000000000000001".into(), "the fan".into()));

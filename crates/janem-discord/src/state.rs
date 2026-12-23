@@ -132,8 +132,9 @@ pub struct Cache {
     channels: HashMap<ChannelId, Channel>,
     /// the channels this account may not look into, which discord names all the same
     hidden: HashSet<ChannelId>,
-    /// the servers, categories and channels this account does not want to hear from, by id
-    muted: HashSet<u64>,
+    /// the servers, categories and channels this account does not want to hear from, by id,
+    /// each with when that ends, or nothing for until it is undone
+    muted: HashMap<u64, Option<chrono::DateTime<chrono::Utc>>>,
     /// when this account joined each server, as the first id there could be from then
     joined: HashMap<GuildId, u64>,
     messages: HashMap<ChannelId, VecDeque<Message>>,
@@ -382,10 +383,16 @@ impl Cache {
             .unwrap_or_default()
     }
 
+    /// whether a server, a category or a channel is muted at this moment. discord does not
+    /// say when a mute of a set length runs out, so the end it was given is looked at here
+    fn is_muted(&self, id: u64) -> bool {
+        self.muted.get(&id).is_some_and(|until| until.is_none_or(|until| until > chrono::Utc::now()))
+    }
+
     /// does this channel have anything newer than its read marker
     pub fn is_unread(&self, channel: ChannelId) -> bool {
         let Some(row) = self.channels.get(&channel) else { return false };
-        let quiet = |id: Option<u64>| id.is_some_and(|id| self.muted.contains(&id));
+        let quiet = |id: Option<u64>| id.is_some_and(|id| self.is_muted(id));
         if quiet(Some(channel.0)) || quiet(row.parent_id.map(|id| id.0)) || quiet(row.guild_id.map(|id| id.0)) {
             return false;
         }
@@ -831,7 +838,9 @@ impl Cache {
         for (id, raw) in one.chain(rest.map(|raw| (id(raw, "channel_id"), raw))) {
             let Some(id) = id else { continue };
             if raw.get("muted").and_then(Value::as_bool) == Some(true) {
-                self.muted.insert(id);
+                let until = raw.pointer("/mute_config/end_time").and_then(Value::as_str);
+                let until = until.and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok());
+                self.muted.insert(id, until.map(|at| at.to_utc()));
             } else {
                 self.muted.remove(&id);
             }
@@ -1863,6 +1872,25 @@ mod tests {
         assert_eq!(unread(&cache), [true, false, false]);
         cache.apply("USER_GUILD_SETTINGS_UPDATE", &quiet(true, false)).unwrap();
         assert_eq!(unread(&cache), [false, false, false]);
+    }
+
+    #[test]
+    fn a_mute_for_an_hour_ends_after_the_hour() {
+        let mut home = server("10", json!([
+            { "id": "11", "type": 0, "last_message_id": "1300000000000000000" },
+        ]), json!([]));
+        home["members"][0]["joined_at"] = json!("2023-01-01T00:00:00+00:00");
+        let mut cache = ready(json!([home]));
+        let mut muted_until = |end: Value| {
+            let body = json!({ "guild_id": "10", "muted": true,
+                "mute_config": { "selected_time_window": 3600, "end_time": end } });
+            cache.apply("USER_GUILD_SETTINGS_UPDATE", &body).unwrap();
+            !cache.is_unread(ChannelId(11))
+        };
+        // discord never says a mute has run out: it leaves the flag on and the end in the past
+        assert!(!muted_until(json!("2024-01-01T00:00:00+00:00")), "that hour was over long ago");
+        assert!(muted_until(json!("2124-01-01T00:00:00+00:00")), "this one has not ended");
+        assert!(muted_until(Value::Null), "and this one lasts until it is undone");
     }
 
     #[test]

@@ -1348,6 +1348,7 @@ mod tests {
         assert_eq!(payload["d"]["video"], false);
     }
 
+    #[cfg(feature = "dave")]
     #[tokio::test]
     async fn a_frame_sent_over_the_socket_opens_back_to_the_same_sound() {
         // a stand in for the voice server: a socket that only listens

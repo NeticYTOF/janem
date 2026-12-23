@@ -7,9 +7,11 @@
 //! is its last four bytes. any other mode is refused in words rather than guessed at, so
 //! a call never turns into silence with no explanation.
 
-use aead::generic_array::GenericArray;
-use chacha20poly1305::XChaCha20Poly1305;
-use chacha20poly1305::aead::{Aead, KeyInit, Payload};
+#[cfg(feature = "dave")]
+use chacha20poly1305::{
+    XChaCha20Poly1305,
+    aead::{Aead, KeyInit, Payload, generic_array::GenericArray},
+};
 
 use crate::error::Error;
 
@@ -53,12 +55,14 @@ pub fn header(sequence: u16, timestamp: u32, ssrc: u32) -> [u8; HEADER_LEN] {
 }
 
 /// the nonce is the packet's own number and then twenty zero bytes
+#[cfg(feature = "dave")]
 fn nonce(count: [u8; NONCE_LEN]) -> [u8; 24] {
     let mut out = [0u8; 24];
     out[..NONCE_LEN].copy_from_slice(&count);
     out
 }
 
+#[cfg(feature = "dave")]
 fn cipher(key: &[u8]) -> Result<XChaCha20Poly1305, Error> {
     if key.len() != 32 {
         return Err(Error::Protocol(format!(
@@ -68,6 +72,30 @@ fn cipher(key: &[u8]) -> Result<XChaCha20Poly1305, Error> {
     }
     Ok(XChaCha20Poly1305::new(GenericArray::from_slice(key)))
 }
+
+/// the sealed form of what goes in a packet, with its tag
+#[cfg(feature = "dave")]
+fn encrypt(key: &[u8], count: [u8; NONCE_LEN], header: &[u8], inside: &[u8]) -> Result<Vec<u8>, Error> {
+    cipher(key)?
+        .encrypt(GenericArray::from_slice(&nonce(count)), Payload { msg: inside, aad: header })
+        .map_err(|_| Error::Protocol("voice: sealing a frame failed".into()))
+}
+
+#[cfg(feature = "dave")]
+fn decrypt(key: &[u8], count: [u8; NONCE_LEN], header: &[u8], sealed: &[u8]) -> Result<Vec<u8>, Error> {
+    cipher(key)?
+        .decrypt(GenericArray::from_slice(&nonce(count)), Payload { msg: sealed, aad: header })
+        .map_err(|_| Error::Protocol("voice: a packet would not open, so the key is wrong or it was tampered with".into()))
+}
+
+/// a build without the encryption says so, and never sends anything in the clear
+#[cfg(not(feature = "dave"))]
+fn encrypt(_: &[u8], _: [u8; NONCE_LEN], _: &[u8], _: &[u8]) -> Result<Vec<u8>, Error> {
+    Err(Error::Protocol("voice: this build cannot encrypt a call, it needs the audio feature".into()))
+}
+
+#[cfg(not(feature = "dave"))]
+use encrypt as decrypt;
 
 /// seal one opus frame into a packet: header, then the sealed body with its tag, then the
 /// number it was sealed under, which must not be used twice with one key
@@ -84,12 +112,7 @@ pub fn seal(
 
 /// seal anything behind a header that is sent in the clear
 pub fn seal_behind(key: &[u8], count: u32, header: &[u8], inside: &[u8]) -> Result<Vec<u8>, Error> {
-    let body = cipher(key)?
-        .encrypt(
-            GenericArray::from_slice(&nonce(count.to_be_bytes())),
-            Payload { msg: inside, aad: header },
-        )
-        .map_err(|_| Error::Protocol("voice: sealing a frame failed".into()))?;
+    let body = encrypt(key, count.to_be_bytes(), header, inside)?;
     let mut packet = Vec::with_capacity(header.len() + body.len() + NONCE_LEN);
     packet.extend_from_slice(header);
     packet.extend_from_slice(&body);
@@ -112,7 +135,6 @@ pub fn open(key: &[u8], packet: &[u8]) -> Result<(u16, u32, Vec<u8>), Error> {
     if packet.len() < HEADER_LEN + TAG_LEN + NONCE_LEN {
         return Err(short());
     }
-    let cipher = cipher(key)?;
     // what is sent in the clear is the header, whoever else was mixed into the sound, and
     // the four bytes that say how long the extension is. the extension itself is sealed
     let extended = packet[0] & 0x10 != 0;
@@ -126,9 +148,7 @@ pub fn open(key: &[u8], packet: &[u8]) -> Result<(u16, u32, Vec<u8>), Error> {
     count.copy_from_slice(&packet[sealed.end..]);
     let sequence = u16::from_be_bytes([header[2], header[3]]);
     let timestamp = u32::from_be_bytes([header[4], header[5], header[6], header[7]]);
-    let mut frame = cipher
-        .decrypt(GenericArray::from_slice(&nonce(count)), Payload { msg: &packet[sealed], aad: header })
-        .map_err(|_| Error::Protocol("voice: a packet would not open, so the key is wrong or it was tampered with".into()))?;
+    let mut frame = decrypt(key, count, header, &packet[sealed])?;
     // the padding at the end says how long it is, and the extension is counted in words
     if packet[0] & 0x20 != 0 {
         let padding = usize::from(frame.last().copied().unwrap_or(0));
@@ -182,6 +202,15 @@ mod tests {
         (0..32u8).collect()
     }
 
+    #[cfg(not(feature = "dave"))]
+    #[test]
+    fn a_build_without_the_encryption_sends_nothing_in_the_clear() {
+        let said = [seal(&key(), 1, 1, 0, 1, b"hello").err(), open(&key(), &[0x80; 60]).err()];
+        for said in said {
+            assert!(said.expect("refused").to_string().contains("cannot encrypt a call"));
+        }
+    }
+
     #[test]
     fn the_header_is_twelve_bytes_with_the_numbers_where_discord_looks_for_them() {
         let h = header(258, 0x0001_0203, 0xDEAD_BEEF);
@@ -195,11 +224,11 @@ mod tests {
 
     #[test]
     fn a_packet_says_which_stream_it_came_from() {
-        let packet = seal(&key(), 1, 1, 0, 4242, b"sound").unwrap();
-        assert_eq!(ssrc_of(&packet), Some(4242));
+        assert_eq!(ssrc_of(&header(1, 0, 4242)), Some(4242));
         assert_eq!(ssrc_of(&[0u8; 4]), None);
     }
 
+    #[cfg(feature = "dave")]
     #[test]
     fn a_packet_is_sealed_the_way_discord_says() {
         // put together here from the cipher alone, the way another client would
@@ -214,6 +243,7 @@ mod tests {
         assert_eq!(seal(&key(), 258, 5, 960, 77, b"sound").unwrap(), theirs);
     }
 
+    #[cfg(feature = "dave")]
     #[test]
     fn an_extension_and_padding_are_not_part_of_the_sound() {
         // one other speaker, an extension of two words, and three bytes of padding
@@ -237,6 +267,7 @@ mod tests {
         assert!(open(&key(), &[&head[..], &body, &[0, 0, 0, 8]].concat()).is_err());
     }
 
+    #[cfg(feature = "dave")]
     #[test]
     fn a_sealed_frame_opens_back_to_the_same_sound_and_the_same_numbers() {
         let frame: Vec<u8> = (0..80u8).map(|i| i.wrapping_mul(7)).collect();
@@ -248,6 +279,7 @@ mod tests {
         assert_eq!(opened, frame);
     }
 
+    #[cfg(feature = "dave")]
     #[test]
     fn a_packet_sealed_with_another_key_will_not_open() {
         let packet = seal(&key(), 1, 1, 0, 1, b"hello").unwrap();
@@ -256,6 +288,7 @@ mod tests {
         assert!(open(&other, &packet).is_err());
     }
 
+    #[cfg(feature = "dave")]
     #[test]
     fn a_changed_byte_breaks_the_packet() {
         // in the header, in the sound and in the number behind it
@@ -272,6 +305,7 @@ mod tests {
         assert!(err.contains("too short"), "{err}");
     }
 
+    #[cfg(feature = "dave")]
     #[test]
     fn a_key_of_the_wrong_length_is_refused_in_words() {
         let err = seal(&[1, 2, 3], 1, 1, 0, 1, b"x").unwrap_err().to_string();

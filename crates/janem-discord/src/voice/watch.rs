@@ -228,10 +228,10 @@ impl Player {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "video")]
     fn key() -> Vec<u8> {
         (0..32u8).collect()
     }
-
 
     #[cfg(feature = "video")]
     #[test]
@@ -343,7 +343,7 @@ mod tests {
 
     #[test]
     fn an_audio_packet_is_not_read_as_video() {
-        let audio = super::super::packet::seal(&key(), 1, 1, 0, 7, &[1, 2, 3]).expect("sealed");
+        let audio = [&super::super::packet::header(1, 0, 7)[..], &[0; 24]].concat();
         assert!(parse(&audio).is_none(), "payload type 120 is sound");
     }
 

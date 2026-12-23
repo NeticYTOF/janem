@@ -11,18 +11,18 @@ default = ["keychain"]
 keychain = ["dep:keyring"]
 # the microphone, the codec and the sender. off by default so a build without
 # native code still works and still says what is missing
-audio = ["dep:cpal", "dep:audiopus"]
+audio = ["dep:cpal", "dep:audiopus", "dave"]
 # screen share: the h264 encoder discord accepts, built from source
-video = ["dep:openh264", "dep:xcap"]
-# discord's end to end encryption for calls. pure rust, no native code.
-# the three behind it are what it is made of, and are named for the test that plays the server
-dave = ["dep:davey", "dep:openmls", "dep:openmls_basic_credential", "dep:openmls_rust_crypto"]
+video = ["dep:openh264", "dep:xcap", "dave"]
+# everything a call is encrypted with: the sealing of each packet and discord's end to end
+# encryption inside it. pure rust, no native code, and sound and pictures bring it along.
+# the three behind davey are what it is made of, and are named for the test that plays the server
+dave = ["dep:chacha20poly1305", "dep:davey", "dep:openmls", "dep:openmls_basic_credential", "dep:openmls_rust_crypto"]
 # the camera as a picture source: a webcam frame goes out the same way a screen
 # grab does. off by default like the rest of the video path
 camera = ["dep:nokhwa", "video"]
 
 [dependencies]
-aead = "0.5"
 audiopus = { version = "0.2", optional = true, default-features = false, features = ["coder"] }
 base64.workspace = true
 cpal = { version = "0.15", optional = true }
@@ -34,7 +34,7 @@ openmls_rust_crypto = { version = "0.5", optional = true }
 openh264 = { version = "0.9", optional = true }
 xcap = { version = "0.10", optional = true }
 chrono.workspace = true
-chacha20poly1305 = "0.10"
+chacha20poly1305 = { version = "0.10", optional = true }
 dirs.workspace = true
 flate2.workspace = true
 futures-util.workspace = true

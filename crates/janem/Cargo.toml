@@ -9,9 +9,9 @@ license.workspace = true
 [features]
 # the microphone and the opus codec, for a build that can actually speak, and the
 # encryption discord wants of everybody who does
-audio = ["janem-discord/audio", "janem-discord/dave"]
+audio = ["janem-discord/audio"]
 # the screen, shared into a call
-video = ["janem-discord/video", "janem-discord/dave"]
+video = ["janem-discord/video"]
 # the camera as a picture source, on top of the video path a screen share needs
 camera = ["janem-discord/camera", "video"]
 

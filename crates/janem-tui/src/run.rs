@@ -9703,6 +9703,30 @@ mod tests {
     }
 
     #[test]
+    fn a_reply_that_is_refused_is_still_a_reply_and_does_not_leave_its_channel() {
+        let mut app = main_app();
+        app.channel_index = app.snapshot.channels.iter().position(|row| !row.is_category).unwrap();
+        wanted_channel(&mut app);
+        let channel = app.composer_channel().unwrap();
+        let to = Some(("42".to_owned(), "wren".to_owned()));
+        app.reply_to = to.clone();
+        assert_eq!(app.answering("n1"), Some(janem_discord::MessageId(42)));
+        assert!(app.reply_to.is_none());
+        app.sending_text.push(("n1".to_owned(), channel, "yes".to_owned()));
+        app.text_refused("n1");
+        assert_eq!((app.reply_to.clone(), app.composer.as_str()), (to.clone(), "yes"));
+        // one that landed is over
+        app.answering("n2");
+        app.text_accepted("n2");
+        assert!(app.sending_replies.is_empty());
+        // and going somewhere else lets go of what was being answered
+        app.reply_to = to;
+        app.thread_open = Some(("77".to_owned(), "a thread".to_owned()));
+        wanted_channel(&mut app);
+        assert!(app.reply_to.is_none());
+    }
+
+    #[test]
     fn of_two_threads_with_one_name_the_one_picked_is_opened() {
         for kind in [OverlayKind::Threads, OverlayKind::Switcher] {
             let mut app = main_app();

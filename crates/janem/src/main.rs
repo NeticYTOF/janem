@@ -506,11 +506,7 @@ fn run_tui(
                 match channel {
                     Some(channel_id) => {
                         let nonce = nonce();
-                        let reply_to = app
-                            .reply_to
-                            .take()
-                            .and_then(|(id, _)| id.parse::<u64>().ok())
-                            .map(janem_discord::MessageId);
+                        let reply_to = app.answering(&nonce);
                         // the words are remembered against the nonce until discord
                         // answers, so a refusal can put them back in the box
                         let sent = nonce.clone();
@@ -863,14 +859,10 @@ fn run_tui(
                 let Some(channel_id) = channel else {
                     return Some("pick a channel first".to_owned());
                 };
-                let reply_to = app
-                    .reply_to
-                    .take()
-                    .and_then(|(id, _)| id.parse::<u64>().ok())
-                    .map(janem_discord::MessageId);
                 // the files are remembered against the nonce until discord answers, so
                 // a refusal can put them back where they were
                 let sent = nonce();
+                let reply_to = app.answering(&sent);
                 app.sending_files.push((
                     sent.clone(),
                     channel_id.0.to_string(),

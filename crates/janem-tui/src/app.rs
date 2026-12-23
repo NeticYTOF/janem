@@ -2099,6 +2099,8 @@ pub struct App {
     /// the words a send is carrying, with its nonce and channel, for the same reason:
     /// a refusal that eats what was typed is worse than the refusal
     pub sending_text: Vec<(String, String, String)>,
+    /// what the messages on their way answer, by the number of the send
+    pub sending_replies: std::collections::HashMap<String, (String, String)>,
     /// an edit a send is carrying: its nonce, the channel, the message it changes and
     /// the words, so a refusal puts the words and the message back in the box
     pub sending_edit: Vec<(String, String, String, String)>,
@@ -2300,6 +2302,7 @@ impl App {
     chord: None,
     sending_files: Vec::new(),
     sending_text: Vec::new(),
+    sending_replies: std::collections::HashMap::new(),
     sending_edit: Vec::new(),
     files_at: std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")),
     visible_messages: std::cell::RefCell::new(Vec::new()),
@@ -3305,6 +3308,10 @@ impl App {
         // nothing was said there after all, so there is nothing for a slow mode to count from
         self.last_sent.remove(&channel);
         let here = self.composer_channel().as_ref() == Some(&channel);
+        let answers = self.sending_replies.remove(nonce);
+        if here && self.reply_to.is_none() {
+            self.reply_to = answers;
+        }
         // what was written with them comes back the same way as words sent on their own
         if here && self.composer.trim().is_empty() {
             self.composer = said;
@@ -3337,7 +3344,9 @@ impl App {
         let (_, channel, text) = self.sending_text.remove(at);
         self.last_sent.remove(&channel);
         let here = self.composer_channel().as_ref() == Some(&channel);
+        let answers = self.sending_replies.remove(nonce);
         if here && self.composer.trim().is_empty() {
+            self.reply_to = answers.or(self.reply_to.take());
             self.composer = text;
             self.composer_at = None;
             self.focus = Pane::Messages;
@@ -3379,6 +3388,15 @@ impl App {
     /// the send landed, so its words are not waiting to be tried again
     pub fn text_accepted(&mut self, nonce: &str) {
         self.sending_text.retain(|(sent, ..)| sent != nonce);
+        self.sending_replies.remove(nonce);
+    }
+
+    /// what the message going out now answers, remembered in case it is refused
+    pub fn answering(&mut self, nonce: &str) -> Option<janem_discord::MessageId> {
+        let reply = self.reply_to.take()?;
+        let id = reply.0.parse().ok().map(janem_discord::MessageId);
+        self.sending_replies.insert(nonce.to_owned(), reply);
+        id
     }
 
     /// the send landed, so its files are no longer waiting to be tried again
@@ -3450,6 +3468,8 @@ impl App {
     /// post they are about, and are dropped when the channel changes, as they were
     /// before this
     pub fn stash_draft(&mut self) {
+        // what was being answered is in the channel that is left, and only there
+        self.reply_to = None;
         // files picked for one channel do not follow the cursor to the next one: the
         // notice says they were dropped rather than letting them go somewhere they
         // were never meant for

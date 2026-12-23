@@ -1,10 +1,9 @@
 //! Drawing. Everything here reads from [`App`] and writes to the frame; nothing in it
 //! talks to the network, holds a lock or formats anything the backend already did.
 //!
-//! The idea the whole screen hangs on is glazed tile on a page of ink. Four colours have
-//! one job each. Cobalt is the client: the index down the left, the header, every popup.
-//! A person is a tile: a plate in their own colour, hung in a gutter beside one straight
-//! column of words, the way a script is set. Saffron is you: the row your keys are on is
+//! The idea the whole screen hangs on is glazed tile on whatever the terminal has behind
+//! it: only a panel is ever filled. Three colours have one job each. A person is a tile, a
+//! plate in their own colour with what they said under it. Cobalt is a popup. Saffron is you: the row your keys are on is
 //! filled with it, and nothing else is. And paper, the only light thing on the screen, is
 //! where letters go, so whether `j` is a letter or a key is never something to remember.
 

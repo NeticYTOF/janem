@@ -545,6 +545,9 @@ impl Cache {
             "GUILD_MEMBERS_CHUNK" => self.apply_members(body)?,
             "GUILD_MEMBER_LIST_UPDATE" => self.apply_member_list(body)?,
             "USER_GUILD_SETTINGS_UPDATE" => self.apply_quiet(body),
+            // the same settings under the name discord uses when it sends only the
+            // notification half of them, so a mute made on a phone still lands here
+            "NOTIFICATION_SETTINGS_UPDATE" => self.apply_quiet(body),
             "THREAD_LIST_SYNC" => self.apply_thread_list(body)?,
             "MESSAGE_ACK" => self.apply_ack(body)?,
             _ => {}
@@ -1891,6 +1894,34 @@ mod tests {
             Some(Some(MessageId(1300000000000000000)))
         );
         assert_eq!(unread(&cache), [false, false], "the read state and the mute landed");
+    }
+
+    #[test]
+    fn a_server_muted_from_another_client_goes_quiet_here() {
+        let mut home = server("10", json!([
+            { "id": "11", "type": 0, "last_message_id": "1300000000000000000" },
+        ]), json!([]));
+        home["members"][0]["joined_at"] = json!("2023-01-01T00:00:00+00:00");
+        let mut cache = ready(json!([home]));
+        assert!(cache.is_unread(ChannelId(11)));
+
+        // the phone mutes the server, and this is the dispatch that says so
+        cache
+            .apply(
+                "NOTIFICATION_SETTINGS_UPDATE",
+                &json!({ "guild_id": "10", "muted": true, "message_notifications": 2 }),
+            )
+            .expect("the settings");
+        assert!(!cache.is_unread(ChannelId(11)), "the mute landed");
+
+        // and unmuting is the same dispatch with the flag the other way
+        cache
+            .apply(
+                "NOTIFICATION_SETTINGS_UPDATE",
+                &json!({ "guild_id": "10", "muted": false, "message_notifications": 0 }),
+            )
+            .expect("the settings");
+        assert!(cache.is_unread(ChannelId(11)), "the unmute landed too");
     }
 
     #[test]

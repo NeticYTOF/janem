@@ -144,6 +144,17 @@ pub(crate) fn search_more(body: &Value, page: u32) -> Option<u64> {
     (next < total && next <= FURTHEST).then_some(total)
 }
 
+/// the id of the first message of a day, so a search can be narrowed to what came
+/// before it or after it. a discord id carries its timestamp in the top bits,
+/// counted in milliseconds from discord's own epoch
+fn id_from_day(day: &str) -> Option<u64> {
+    const DISCORD_EPOCH: i64 = 1_420_070_400_000;
+    let date = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()?;
+    let midnight = date.and_hms_opt(0, 0, 0)?;
+    let since = midnight.and_utc().timestamp_millis() - DISCORD_EPOCH;
+    (since >= 0).then(|| (since as u64) << 22)
+}
+
 /// `from:name` and `has:image` narrow a search, and everything else is looked for
 pub(crate) fn search_query(typed: &str, person: impl Fn(&str) -> Option<UserId>) -> String {
     let mut content = Vec::new();
@@ -160,6 +171,10 @@ pub(crate) fn search_query(typed: &str, person: impl Fn(&str) -> Option<UserId>)
             narrow.push_str(&format!("&has={what}"));
         } else if word == "pinned:true" {
             narrow.push_str("&pinned=true");
+        } else if let Some(when) = word.strip_prefix("before:").and_then(id_from_day) {
+            narrow.push_str(&format!("&max_id={when}"));
+        } else if let Some(when) = word.strip_prefix("after:").and_then(id_from_day) {
+            narrow.push_str(&format!("&min_id={when}"));
         } else {
             content.push(word);
         }
@@ -180,6 +195,25 @@ mod tests {
         assert_eq!(search_query("has:link", person), "has=link");
         // somebody unknown is just a word
         assert!(search_query("from:nobody", person).starts_with("content="));
+    }
+
+    #[test]
+    fn a_search_can_be_narrowed_to_a_day() {
+        let person = |_: &str| None::<UserId>;
+        let day = super::id_from_day("2026-01-01").expect("a real day");
+        // before: keeps what came before that day began, after: what came since
+        assert_eq!(
+            search_query("before:2026-01-01 the backup", person),
+            format!("content=the+backup&max_id={day}")
+        );
+        assert_eq!(
+            search_query("after:2026-01-01 the backup", person),
+            format!("content=the+backup&min_id={day}")
+        );
+        // later days are larger ids, which is what makes the window work
+        assert!(super::id_from_day("2026-06-01").unwrap() > day);
+        // a date that is not a date stays a word
+        assert_eq!(search_query("before:soon", person), "content=before%3Asoon");
     }
 
     #[test]

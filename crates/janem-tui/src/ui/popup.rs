@@ -552,7 +552,10 @@ fn rows(
             && kind != OverlayKind::Accounts
             // the folder lists carry the place or the id they stand for as the key, which
             // is plumbing and not something to read on screen
-            && !matches!(kind, OverlayKind::Folders | OverlayKind::MoveToFolder | OverlayKind::Switcher)
+            && !matches!(
+                kind,
+                OverlayKind::Folders | OverlayKind::MoveToFolder | OverlayKind::Switcher | OverlayKind::Threads
+            )
             && !(kind == OverlayKind::Profile && index == 0)
             && (key != "enter" || here)
         {

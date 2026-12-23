@@ -2772,7 +2772,7 @@ impl App {
         };
         let thread_row = |thread: &ThreadRow| OverlayItem {
             label: format!("{} {}", self.theme.icons.thread, thread.name),
-            key: None,
+            key: Some(format!("thread:{}", thread.id)),
             description: Some(match (thread.unread, thread.parent.is_empty()) {
                 (true, false) => format!("unread in #{}", thread.parent),
                 (false, false) => format!("in #{}", thread.parent),
@@ -3821,7 +3821,10 @@ impl App {
             OverlayKind::Threads => {
                 // every thread the server calls active, in one list: a thread is worth
                 // reaching without first finding the channel it hangs off
-                let mut rows: Vec<&ThreadRow> = self.snapshot.threads.iter().collect();
+                let within = |thread: &&ThreadRow| {
+                    self.threads_channel.as_ref().is_none_or(|parent| *parent == thread.parent_id)
+                };
+                let mut rows: Vec<&ThreadRow> = self.snapshot.threads.iter().filter(within).collect();
                 // unread first, then the one that moved last. those are the two reasons
                 // to open this list - something is waiting, or something is alive - and
                 // the order says which question it is answering
@@ -3834,9 +3837,8 @@ impl App {
                     .into_iter()
                     .map(|thread| OverlayItem {
                         label: format!("{} {}", self.theme.icons.thread, thread.name),
-                        // the parent is the handle the narrowing filters on, and is
-                        // taken off the rows before they are drawn
-                        key: Some(thread.parent_id.clone()),
+                        // two threads can have the same name, so the row knows which it is
+                        key: Some(format!("thread:{}", thread.id)),
                         description: Some(match (thread.unread, thread.parent.is_empty()) {
                             (true, false) => format!("unread in #{}", thread.parent),
                             (false, false) => format!("in #{}", thread.parent),
@@ -3856,16 +3858,6 @@ impl App {
                         .find(|channel| channel.id == id)
                         .map(|channel| channel.name.clone())
                 });
-                if let Some(id) = self.threads_channel.clone() {
-                    overlay
-                        .items
-                        .retain(|item| item.key.as_deref() == Some(id.as_str()));
-                }
-                // the parent is already the sentence under every row, and a column of
-                // channel ids is not a thing to show anyone
-                for item in &mut overlay.items {
-                    item.key = None;
-                }
                 overlay.title = Some(match (narrowed, self.snapshot.guilds.get(self.guild_index)) {
                     (Some(name), _) => format!("threads in #{name}, tab for the server"),
                     (None, Some(guild)) if guild.id != "dm" => {

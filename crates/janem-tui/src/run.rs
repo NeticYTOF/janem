@@ -5191,10 +5191,9 @@ fn message_link(app: &App) -> Option<String> {
 /// a thread is a row of its own in more than one list, so the lookup lives in one place
 /// rather than in each list's pick. the label is matched whole, with the thread glyph or
 /// without it, so a thread called "general" cannot be found by a row for "general chat"
-fn open_thread_row(app: &mut App, label: &str) -> Option<Action> {
-    let thread = app.snapshot.threads.iter().find(|row| {
-        label == row.name || label == format!("{} {}", app.theme.icons.thread, row.name)
-    })?;
+fn open_thread_row(app: &mut App, item: &crate::app::OverlayItem) -> Option<Action> {
+    let wanted = item.key.as_deref()?.strip_prefix("thread:")?;
+    let thread = app.snapshot.threads.iter().find(|row| row.id == wanted)?;
     let (id, name, parent_id) = (
         thread.id.clone(),
         thread.name.clone(),
@@ -5219,7 +5218,7 @@ fn pick_thread(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Actio
     let Some(item) = picked else {
         return Action::None;
     };
-    match open_thread_row(app, &item.label) {
+    match open_thread_row(app, item) {
         Some(action) => action,
         None => {
             // the list was built from the threads that were known when it opened, and a
@@ -5238,6 +5237,10 @@ fn pick_switcher(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
     let Some(item) = picked else {
         return Action::None;
     };
+    // a thread is a row of its own, and going to one is opening its channel
+    if let Some(action) = open_thread_row(app, item) {
+        return action;
+    }
     if let Some((guild, channel)) = item.key.as_deref().and_then(|key| key.split_once(':')) {
         return go_to(app, guild, channel);
     }
@@ -5264,10 +5267,6 @@ fn pick_switcher(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
                         ))
         })
         .map(|row| row.id.clone());
-    // a thread is a row of its own, and going to one is opening its channel
-    if let Some(action) = open_thread_row(app, &item.label) {
-        return action;
-    }
     // a dm lives on the dm list, so going to one is two moves: the rail to the dm list
     // and the channel list to that person. that list is built in the same order as the
     // dms it is made of, so the row's own position is the channel's
@@ -9623,6 +9622,37 @@ mod tests {
         sender.try_send(answer(77)).unwrap();
         live.pump(&mut app);
         assert_eq!(app.overlay.as_ref().map(|overlay| overlay.items.len()), Some(0));
+    }
+
+    #[test]
+    fn of_two_threads_with_one_name_the_one_picked_is_opened() {
+        for kind in [OverlayKind::Threads, OverlayKind::Switcher] {
+            let mut app = main_app();
+            let parent = app.snapshot.channels.iter().find(|row| !row.is_category).unwrap().id.clone();
+            app.snapshot.threads = ["31", "32"]
+                .map(|id| crate::app::ThreadRow {
+                    id: id.to_owned(),
+                    name: "help".to_owned(),
+                    parent: "general".to_owned(),
+                    parent_id: parent.clone(),
+                    unread: false,
+                    last: id.to_owned(),
+                })
+                .into();
+            for id in ["31", "32"] {
+                app.open_overlay(kind);
+                let overlay = app.overlay.as_mut().unwrap();
+                let key_of = format!("thread:{id}");
+                let rows = overlay.filtered();
+                overlay.selected = rows.iter().position(|item| item.key.as_ref() == Some(&key_of)).unwrap();
+                let opened = handle_key(&mut app, key(KeyCode::Enter));
+                assert!(matches!(opened, Action::OpenThread { id: got, .. } if got == id));
+                app.thread_open = None;
+            }
+            // and the id is for the program to read, not for people
+            app.open_overlay(kind);
+            assert!(!crate::dump_frame(&app, 120, 40).contains("thread:3"));
+        }
     }
 
     #[test]

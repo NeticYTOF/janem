@@ -4375,6 +4375,13 @@ fn download_failed(app: &mut App, url: &str, reason: &str) {
     }
 }
 
+/// a file that could not even be asked for, which nothing will answer: there is no connection
+fn not_asked(app: &mut App, url: Option<&str>, reason: &str) {
+    if let Some(url) = url {
+        download_failed(app, url, reason);
+    }
+}
+
 /// ask where the server under the cursor should go
 fn move_to_folder(app: &mut App) -> Action {
     if app.snapshot.guilds.get(app.guild_index).is_none() {
@@ -6330,7 +6337,12 @@ pub fn run(
                 app.notice = Some(notice);
             }
         }
+        let fetched = match &action {
+            Action::FetchAttachment { url, .. } => Some(url.clone()),
+            _ => None,
+        };
         if let Some(notice) = on_action(app, action) {
+            not_asked(app, fetched.as_deref(), &notice);
             app.notice = Some(notice);
         }
         if let Some(watch) = &mut watch {
@@ -13003,6 +13015,19 @@ mod tests {
         sender.try_send(ClientEvent::Voice { state: janem_discord::VoiceState::Idle }).expect("room");
         live.pump(&mut app);
         assert_eq!(app.voice, None);
+    }
+
+    #[test]
+    fn a_file_asked_for_without_a_connection_is_not_waited_for() {
+        let mut app = main_app();
+        app.message_index = 0;
+        app.snapshot.messages[0].attachment_urls = vec!["https://cdn/cron.log".to_owned()];
+        let Action::FetchAttachment { url, .. } = save_file(&mut app) else { panic!("it is asked for") };
+        assert_eq!(app.downloads.last().map(|row| row.state.clone()), Some(crate::app::DownloadState::Fetching));
+        not_asked(&mut app, Some(&url), "not connected yet");
+        assert!(app.saving.is_empty());
+        let state = app.downloads.last().map(|row| row.state.clone());
+        assert_eq!(state, Some(crate::app::DownloadState::Failed("not connected yet".to_owned())));
     }
 
     #[test]

@@ -4104,7 +4104,7 @@ fn open_selected(app: &mut App) -> Action {
         return Action::None;
     }
     match links.into_iter().next() {
-        Some(url) => Action::OpenUrl { url },
+        Some(url) => open_link(app, url),
         None => {
             app.notice = Some("nothing on that message to open".to_owned());
             Action::None
@@ -4914,13 +4914,52 @@ fn pins_are_here(app: &App, channel_id: &str) -> bool {
     app.reading_channel().as_deref() == Some(channel_id)
 }
 
+/// where a link to a place in discord goes: the server, the channel and the message in it
+fn place_in(url: &str) -> Option<(&str, &str, Option<&str>)> {
+    let rest = url.split_once("://")?.1;
+    let (host, path) = rest.split_once('/')?;
+    let known = ["discord.com", "ptb.discord.com", "canary.discord.com", "discordapp.com"];
+    if !known.contains(&host) {
+        return None;
+    }
+    let path = path.split(['?', '#']).next()?;
+    let mut parts = path.strip_prefix("channels/")?.split('/').filter(|part| !part.is_empty());
+    let (guild, channel, message) = (parts.next()?, parts.next()?, parts.next());
+    let number = |id: &str| id.bytes().all(|byte| byte.is_ascii_digit());
+    let fits = (guild == "@me" || number(guild)) && number(channel) && message.is_none_or(number);
+    fits.then_some((if guild == "@me" { "dm" } else { guild }, channel, message))
+}
+
+/// open a link: a place in discord that can be gone to from here is gone to, and the browser
+/// has the rest
+fn open_link(app: &mut App, url: String) -> Action {
+    let Some((guild, channel, message)) = place_in(&url) else {
+        return Action::OpenUrl { url };
+    };
+    if app.snapshot.guilds.iter().all(|row| row.id != guild) {
+        return Action::OpenUrl { url };
+    }
+    let Some(message) = message else {
+        // only the ones in the lists can be gone to by themselves
+        let listed = app.places.iter().any(|place| place.guild == guild && place.channel == channel)
+            || app.snapshot.channels.iter().any(|row| row.id == channel);
+        return if listed { go_to(app, guild, channel) } else { Action::OpenUrl { url } };
+    };
+    let item = crate::app::OverlayItem {
+        label: String::new(),
+        key: Some(guild.to_owned()),
+        description: Some(format!("{channel}:{message}")),
+    };
+    pick_inbox(app, Some(&item))
+}
+
 /// open the link picked out of a message's list
 ///
 /// the row carries the url itself, so the pick is the url and there is nothing
 /// to look up afterwards
-fn pick_link(_app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
+fn pick_link(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
     match picked {
-        Some(item) => Action::OpenUrl { url: item.label.clone() },
+        Some(item) => open_link(app, item.label.clone()),
         None => Action::None,
     }
 }
@@ -5187,7 +5226,7 @@ fn message_link(app: &App) -> Option<String> {
         .guilds
         .get(app.guild_index)
         .map(|guild| guild.id.clone())
-        .filter(|id| !id.is_empty())
+        .filter(|id| !id.is_empty() && id != "dm")
         .unwrap_or_else(|| "@me".to_owned());
     Some(format!("https://discord.com/channels/{guild}/{channel}/{}", message.id))
 }
@@ -9724,6 +9763,36 @@ mod tests {
         app.thread_open = Some(("77".to_owned(), "a thread".to_owned()));
         wanted_channel(&mut app);
         assert!(app.reply_to.is_none());
+    }
+
+    #[test]
+    fn a_link_to_a_message_is_gone_to_here_and_any_other_is_for_the_browser() {
+        let mut app = main_app();
+        app.guild_index = 1;
+        let guild = app.snapshot.guilds[1].id.clone();
+        app.snapshot.channels[1].id = "700".to_owned();
+        let link = format!("https://ptb.discord.com/channels/{guild}/700/800?x=1");
+        assert_eq!(open_link(&mut app, link), Action::SelectChannel("700".to_owned()));
+        assert_eq!(app.jump_to, Some(("700".to_owned(), "800".to_owned())));
+        // a server this account is not in, a page that is not a place, and somebody else's site
+        for url in [
+            "https://discord.com/channels/999999/700/800".to_owned(),
+            "https://discord.com/channels/@me".to_owned(),
+            "https://discord.com/developers/docs".to_owned(),
+            format!("https://discord.com.example.org/channels/{guild}/700/800"),
+        ] {
+            assert_eq!(open_link(&mut app, url.clone()), Action::OpenUrl { url });
+        }
+        assert_eq!(place_in("https://discord.com/channels/@me/5/6"), Some(("dm", "5", Some("6"))));
+    }
+
+    #[test]
+    fn a_link_copied_in_a_conversation_is_one_discord_knows() {
+        let mut app = main_app();
+        app.guild_index = app.snapshot.guilds.iter().position(|row| row.id == "dm").unwrap();
+        app.channel_index = app.snapshot.channels.iter().position(|row| !row.is_category).unwrap();
+        app.message_index = 0;
+        assert!(message_link(&app).unwrap().starts_with("https://discord.com/channels/@me/"));
     }
 
     #[test]

@@ -3383,7 +3383,9 @@ impl App {
             .map(|(sent, _, _)| sent == nonce)
             .unwrap_or(false)
         {
-            self.sending_files = None;
+            for path in self.sending_files.take().into_iter().flat_map(|(_, _, files)| files) {
+                crate::outside::drop_pasted(&path);
+            }
         }
     }
 

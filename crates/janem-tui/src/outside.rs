@@ -44,6 +44,77 @@ pub fn clipboard() -> Result<String, String> {
     Err("the clipboard could not be read".to_owned())
 }
 
+/// what a picture taken off the clipboard is called, until it is sent
+const PASTED: &str = "janem-pasted-";
+
+/// the files on the clipboard: the ones that were copied, or a picture that was, written out
+/// so that it can be sent like any other file
+pub fn clipboard_files() -> Vec<String> {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_millis())
+        .unwrap_or(0);
+    let picture = std::env::temp_dir().join(format!("{PASTED}{stamp}.png"));
+    let quiet = |command: &mut Command| {
+        let asked = command.stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+        asked.status.success().then_some(asked.stdout)
+    };
+    if cfg!(windows) {
+        // the place to write to goes in beside the script, never inside it
+        let script = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; \
+            Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \
+            $c=[Windows.Forms.Clipboard]; \
+            if ($c::ContainsFileDropList()) { $c::GetFileDropList() } \
+            elseif ($c::ContainsImage()) { \
+            $c::GetImage().Save($env:JANEM_PICTURE, [Drawing.Imaging.ImageFormat]::Png); $env:JANEM_PICTURE }";
+        let mut command = Command::new("powershell");
+        command.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", script]).env("JANEM_PICTURE", &picture);
+        let said = quiet(&mut command).unwrap_or_default();
+        return files_in(&String::from_utf8_lossy(&said));
+    }
+    let bytes = if cfg!(target_os = "macos") {
+        let mut command = Command::new("osascript");
+        command.args([
+            "-e", "on run argv",
+            "-e", "set shot to the clipboard as «class PNGf»",
+            "-e", "set out to open for access POSIX file (item 1 of argv) with write permission",
+            "-e", "write shot to out",
+            "-e", "close access out",
+            "-e", "end run",
+        ]);
+        quiet(command.arg(&picture)).and_then(|_| std::fs::read(&picture).ok())
+    } else {
+        quiet(Command::new("wl-paste").args(["--type", "image/png"]))
+            .or_else(|| quiet(Command::new("xclip").args(["-selection", "clipboard", "-t", "image/png", "-o"])))
+    };
+    // some of them answer with words when there is no picture
+    let real = bytes.is_some_and(|bytes| bytes.starts_with(b"\x89PNG") && std::fs::write(&picture, bytes).is_ok());
+    if real { vec![picture.to_string_lossy().into_owned()] } else { Vec::new() }
+}
+
+/// the files some words name, when that is all they do: a file dropped on a terminal arrives
+/// as its path, with quotes round it if it needs them. one line that is anything else makes
+/// the whole of it words
+pub fn files_in(text: &str) -> Vec<String> {
+    let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    let paths = lines.map(|line| {
+        let quoted = ['"', '\''].iter().find_map(|mark| line.strip_prefix(*mark)?.strip_suffix(*mark));
+        let path = Path::new(quoted.unwrap_or(line));
+        // only a whole path, or a word that happens to be the name of a file here would go
+        (path.is_absolute() && path.is_file()).then(|| path.to_string_lossy().into_owned())
+    });
+    paths.collect::<Option<Vec<String>>>().unwrap_or_default()
+}
+
+/// a picture that was only written out to be sent is not kept once it has been
+pub fn drop_pasted(path: &str) {
+    let path = Path::new(path);
+    let ours = path.file_name().is_some_and(|name| name.to_string_lossy().starts_with(PASTED));
+    if ours && path.parent() == Some(std::env::temp_dir().as_path()) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 /// words from outside, as the composer takes them: plain newlines, and no control
 /// characters, which a terminal would act on rather than show
 pub fn clean(text: &str) -> String {
@@ -179,6 +250,22 @@ mod tests {
     #[test]
     fn words_from_outside_lose_what_a_terminal_would_act_on() {
         assert_eq!(clean("one\r\ntwo\rthree\u{1b}[31m\tx"), "one\ntwo\nthree[31m    x");
+    }
+
+    #[test]
+    fn words_that_only_name_files_are_the_files() {
+        let one = std::env::temp_dir().join(format!("janem drop {}.txt", std::process::id()));
+        std::fs::write(&one, "x").unwrap();
+        let path = one.to_string_lossy().into_owned();
+        assert_eq!(files_in(&path), [path.clone()]);
+        assert_eq!(files_in(&format!("\"{path}\"\r\n'{path}'\n")), [path.clone(), path.clone()]);
+        assert!(files_in(&format!("look at {path}")).is_empty(), "that is a sentence");
+        assert!(files_in(&format!("{path}\nand this")).is_empty(), "and so is this");
+        assert!(files_in("Cargo.toml").is_empty(), "a word that is also a file here is a word");
+        assert!(files_in("").is_empty());
+        drop_pasted(&path);
+        assert!(one.exists(), "only what was written out for a paste is taken away");
+        std::fs::remove_file(&one).unwrap();
     }
 
     #[test]

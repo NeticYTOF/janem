@@ -139,7 +139,7 @@ post with no way to take it off.
 | `half_page_down` | `ctrl+d`, `pagedown` | half a page down the conversation, stopping inside a message too tall for the window. in a list or a popup it moves the cursor |
 | `half_page_up` | `ctrl+u`, `pageup` | half a page up the same way, pulling older messages at the top. the page keys also work while a draft is being written |
 | `open_in_editor` | `ctrl+e` | write the message in `$VISUAL` or `$EDITOR`. saving and closing puts it in the box and does not send it |
-| `paste_clipboard` | `ctrl+v` | put the clipboard's text in the box, or on the line of the popup that is open. it never sends |
+| `paste_clipboard` | `ctrl+v` | put the clipboard's text in the box, or on the line of the popup that is open. a copied file or picture goes on the message instead, and so does a file dropped on the terminal. it never sends |
 | `pin_emoji` | `ctrl+f` | in the emoji picker, keep the emoji under the cursor at the top, or let it go. pins are kept in the config's ui table as `pinned_emoji` |
 | `viewer_copy_url` | `y` | in the picture viewer, copy the link to the file |
 | `viewer_save` | `s` | in the viewer, save the file. a name already taken gets a number |

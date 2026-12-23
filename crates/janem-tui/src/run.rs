@@ -2085,10 +2085,38 @@ fn half_page(app: &mut App, down: bool) -> Action {
     }
 }
 
+/// whether a file from outside has a message to go on: not into a box that is up, a post, or
+/// a message that has been sent already
+fn takes_files(app: &App) -> bool {
+    matches!(app.screen, Screen::Main) && app.overlay.is_none() && app.posting.is_none() && app.edit_target.is_none()
+}
+
+/// put files from outside under the box
+fn paste_files(app: &mut App, files: Vec<String>) -> Action {
+    app.editing = true;
+    app.focus = Pane::Messages;
+    let many = files.len();
+    // one that is there already stays there, where picking it again would take it off
+    let fresh: Vec<String> = files.into_iter().filter(|path| !app.pending_files.contains(path)).collect();
+    let held = fresh.into_iter().filter(|path| app.hold_file(path.clone())).count();
+    if held == many {
+        let what = if many == 1 { "the file is".to_owned() } else { format!("{many} files are") };
+        app.notice = Some(format!("{what} on the message, enter sends"));
+    }
+    Action::None
+}
+
 /// put text from outside where typing is going
 fn paste(app: &mut App, text: &str) -> Action {
     if let Screen::Login(sign_in) = &mut app.screen {
         return login_event(sign_in, LoginEvent::Paste(text.into()));
+    }
+    // a file dropped on the terminal is pasted as its path
+    if takes_files(app) {
+        let files = crate::outside::files_in(text);
+        if !files.is_empty() {
+            return paste_files(app, files);
+        }
     }
     let text = crate::outside::clean(text);
     if text.is_empty() {
@@ -2114,7 +2142,15 @@ fn paste(app: &mut App, text: &str) -> Action {
 fn paste_clipboard(app: &mut App) -> Action {
     match crate::outside::clipboard() {
         Ok(text) if text.trim().is_empty() => {
-            app.notice = Some("there are no words on the clipboard".to_owned());
+            if !takes_files(app) {
+                app.notice = Some("there are no words on the clipboard".to_owned());
+                return Action::None;
+            }
+            let files = crate::outside::clipboard_files();
+            if !files.is_empty() {
+                return paste_files(app, files);
+            }
+            app.notice = Some("there is nothing on the clipboard to paste".to_owned());
             Action::None
         }
         Ok(text) => paste(app, &text),
@@ -11319,6 +11355,28 @@ mod tests {
         assert!(app.composer.is_empty() && !app.editing);
         let overlay = app.overlay.as_ref().unwrap();
         assert!(!overlay.query.is_empty() || app.notice.is_some());
+    }
+
+    #[test]
+    fn a_file_dropped_on_the_terminal_goes_on_the_message() {
+        let mut app = main_app();
+        let file = std::env::temp_dir().join(format!("janem-drop-{}.png", std::process::id()));
+        std::fs::write(&file, "x").unwrap();
+        let path = file.to_string_lossy().into_owned();
+        assert_eq!(paste(&mut app, &format!("\"{path}\"")), Action::None);
+        assert_eq!(app.pending_files, [path.clone()]);
+        assert!(app.composer.is_empty(), "the path is not said as well");
+        assert!(app.editing, "so that enter sends it");
+        // the same one again stays on, where picking it again would take it off
+        paste(&mut app, &path);
+        assert_eq!(app.pending_files, [path.clone()]);
+        // a message that is being changed cannot be given a file, so there it is words
+        app.pending_files.clear();
+        app.edit_target = Some("1".to_owned());
+        paste(&mut app, &path);
+        assert!(app.pending_files.is_empty());
+        assert_eq!(app.composer, path);
+        std::fs::remove_file(&file).unwrap();
     }
 
     #[test]

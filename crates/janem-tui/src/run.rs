@@ -277,10 +277,8 @@ impl Live {
                     self.threads = threads;
                     self.dirty = true;
                 }
-                janem_discord::ClientEvent::DirectMessages { channels } => {
-                    self.dms = channels.into_iter().map(|channel| *channel).collect();
-                    self.dirty = true;
-                }
+                // they are in the cache by now, which is where the list is made from
+                janem_discord::ClientEvent::DirectMessages { .. } => self.dirty = true,
                 janem_discord::ClientEvent::VoiceSpeaking { user_ids } => {
                 for row in &mut app.voice_members {
                     row.speaking = user_ids.iter().any(|id| *id == row.user_id);
@@ -614,8 +612,10 @@ impl Live {
         let (guild, channel) = selected(app);
         let moved = self.built.is_none_or(|(was, _)| was != guild);
         self.built = Some((guild, channel));
-        // the conversations with somebody are in the order they were last spoken in
+        // the conversations with somebody are in the order they were last spoken in. they are
+        // looked up each time, because anybody can start one at any moment
         self.cache.read(|cache| {
+            self.dms = cache.conversations().cloned().collect();
             self.dms.sort_by_key(|dm| {
                 let known = cache.channel(dm.id).and_then(|known| known.last_message_id);
                 std::cmp::Reverse(known.max(dm.last_message_id).map_or(dm.id.0, |id| id.0))
@@ -11435,6 +11435,40 @@ mod tests {
         assert!(app.composer.is_empty() && !app.editing);
         let overlay = app.overlay.as_ref().unwrap();
         assert!(!overlay.query.is_empty() || app.notice.is_some());
+    }
+
+    #[test]
+    fn somebody_who_writes_for_the_first_time_is_in_the_list_and_heard() {
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (sender, events) = tokio::sync::mpsc::channel(8);
+        let mut live = Live::new(cache.clone(), events);
+        let mut app = App::new(Theme::default());
+        let tell = |name: &str, body: serde_json::Value| {
+            cache.writer().write().unwrap().apply(name, &body).unwrap();
+            sender.try_send(janem_discord::ClientEvent::Moved).unwrap();
+        };
+        let me = serde_json::json!({ "id": "1", "username": "me" });
+        tell("READY", serde_json::json!({ "user": me, "guilds": [] }));
+        live.pump(&mut app);
+        assert!(app.snapshot.dms.is_empty());
+        app.take_notes();
+
+        let wren = serde_json::json!({ "id": "9", "username": "wren" });
+        tell("CHANNEL_CREATE", serde_json::json!({ "id": "70", "type": 1, "recipients": [wren] }));
+        tell("MESSAGE_CREATE", serde_json::json!({ "id": "71", "channel_id": "70", "author": wren,
+            "content": "is this you?", "timestamp": "2026-01-01T00:00:00+00:00" }));
+        live.rebuilt = None;
+        live.pump(&mut app);
+        assert_eq!(app.snapshot.dms.iter().map(|dm| dm.name.as_str()).collect::<Vec<_>>(), ["wren"]);
+        assert_eq!(app.snapshot.inbox.len(), 1);
+        // what is on screen in front of somebody is not news, so they are looking elsewhere
+        app.focused = false;
+        assert_eq!(app.take_notes().len(), 1, "and it is news");
+
+        tell("CHANNEL_DELETE", serde_json::json!({ "id": "70", "type": 1 }));
+        live.rebuilt = None;
+        live.pump(&mut app);
+        assert!(app.snapshot.dms.is_empty(), "one that is closed is gone");
     }
 
     #[test]

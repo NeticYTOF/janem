@@ -63,6 +63,8 @@ pub struct Live {
 }
 
 impl Live {
+    /// how often to look whether whoever was typing still is
+    const TYPING: std::time::Duration = std::time::Duration::from_secs(1);
     /// how long what is not being read can wait to be shown
     const GATHER: std::time::Duration = std::time::Duration::from_millis(300);
     /// how long the people of a big server can
@@ -582,7 +584,8 @@ impl Live {
                 {
                     self.stale = true;
                 }
-                janem_discord::ClientEvent::PresenceUpdated { .. } => self.stale = true,
+                janem_discord::ClientEvent::PresenceUpdated { .. }
+                | janem_discord::ClientEvent::Moved => self.stale = true,
                 _ => self.dirty = true,
             }
         }
@@ -591,6 +594,10 @@ impl Live {
         // it already, rather than when discord next says something
         self.dirty |= self.built.is_some_and(|built| built != selected(app));
         let due = self.rebuilt.is_none_or(|at| at.elapsed() >= Self::GATHER);
+        // discord says when somebody starts typing and never when they stop, so in a quiet
+        // conversation nothing else would come to take the line down
+        let waited = self.rebuilt.is_none_or(|at| at.elapsed() >= Self::TYPING);
+        self.stale |= waited && !app.snapshot.typing.is_empty();
         if self.dirty || (self.stale && due) {
             self.refresh(app);
             self.dirty = false;
@@ -9193,6 +9200,37 @@ mod tests {
         live.rebuilt = None;
         live.pump(&mut app);
         assert_eq!(app.snapshot.members[0].status, "online");
+    }
+
+    #[test]
+    fn who_was_typing_is_taken_down_with_nothing_else_going_on() {
+        use serde_json::json;
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (sender, events) = tokio::sync::mpsc::channel(4);
+        let mut live = Live::new(cache.clone(), events);
+        let mut app = main_app();
+        let apply = |name: &str, body: serde_json::Value| {
+            cache.writer().write().expect("the cache").apply(name, &body).expect("a dispatch");
+        };
+        apply("READY", json!({ "user": { "id": "1", "username": "me" }, "guilds": [{ "id": "5", "name": "home",
+            "channels": [{ "id": "6", "type": 0, "name": "general" }] }] }));
+        sender.try_send(janem_discord::ClientEvent::Moved).expect("room");
+        live.pump(&mut app);
+        app.guild_index = 1;
+        app.channel_index = 0;
+        apply("TYPING_START", json!({ "channel_id": "6", "user_id": "9" }));
+        live.rebuilt = None;
+        live.dirty = true;
+        live.pump(&mut app);
+        assert_eq!(app.snapshot.typing.len(), 1, "somebody is typing");
+        // the time runs out, which is not something anybody sends
+        cache.writer().write().expect("the cache").apply("MESSAGE_CREATE", &json!({ "id": "1", "channel_id": "6",
+            "author": { "id": "9", "username": "x" }, "timestamp": "2026-12-20T17:00:00+00:00" })).expect("a message");
+        live.pump(&mut app);
+        assert_eq!(app.snapshot.typing.len(), 1, "not looked at again at once");
+        live.rebuilt = Some(std::time::Instant::now() - Live::TYPING);
+        live.pump(&mut app);
+        assert!(app.snapshot.typing.is_empty(), "{:?}", app.snapshot.typing);
     }
 
     #[test]

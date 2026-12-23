@@ -540,6 +540,7 @@ impl Cache {
             }
             "MESSAGE_CREATE" => {
                 self.count_arrival(body);
+                self.done_typing(body);
                 self.keep_message(body)?
             }
             "MESSAGE_UPDATE" => self.apply_message_update(body)?,
@@ -1033,7 +1034,29 @@ impl Cache {
         let id = MessageId::parse(body.get("id").and_then(|v| v.as_str()).unwrap_or_default())?;
         let list = self.messages.entry(channel_id).or_default();
         if let Some(slot) = list.iter_mut().find(|m| m.id == id) {
-            if let Some(content) = body.get("content").and_then(|v| v.as_str()) {
+            // an edit is the whole message as it is now, so all of it is taken: a bot that
+            // said it was thinking comes back with files, a card or other people in it. what
+            // discord leaves out of an edit is kept from before
+            let whole = body.get("author").is_some() && body.get("timestamp").is_some();
+            if whole && let Ok(mut now) = Message::deserialize(body) {
+                slim(&mut now);
+                let was = std::mem::replace(slot, now);
+                if slot.content.is_empty() && slot.edited_timestamp.is_none() {
+                    slot.content = was.content;
+                }
+                slot.reactions = slot.reactions.take().or(was.reactions);
+                slot.referenced_message = slot.referenced_message.take().or(was.referenced_message);
+                slot.thread = slot.thread.take().or(was.thread);
+                slot.poll = slot.poll.take().or(was.poll);
+                slot.pinned = slot.pinned.or(was.pinned);
+                return Ok(());
+            }
+            // the words of a forward or a card are not in its content, so an empty one there
+            // is only news when somebody edited it
+            let edited = body.get("edited_timestamp").is_some_and(|at| !at.is_null());
+            if let Some(content) = body.get("content").and_then(|v| v.as_str())
+                && (edited || !content.is_empty())
+            {
                 slot.content = content.to_owned();
             }
             if let Some(edited) = body.get("edited_timestamp").and_then(|v| v.as_str()) {
@@ -1220,6 +1243,15 @@ impl Cache {
         Ok(())
     }
 
+    /// somebody who has just said something is not still typing it
+    fn done_typing(&mut self, body: &Value) {
+        let who = body.get("author").and_then(|author| id_in(author, "id"));
+        let list = id_in(body, "channel_id").and_then(|id| self.typing.get_mut(&ChannelId(id)));
+        if let (Some(who), Some(list)) = (who, list) {
+            list.retain(|entry| entry.user.0 != who);
+        }
+    }
+
     fn apply_typing(&mut self, body: &Value) -> Result<(), Error> {
         let channel_id = ChannelId::parse(
             body.get("channel_id").and_then(|v| v.as_str()).unwrap_or_default(),
@@ -1228,6 +1260,12 @@ impl Cache {
             UserId::parse(body.get("user_id").and_then(|v| v.as_str()).unwrap_or_default())?;
         if self.me.as_ref().map(|u| u.id) == Some(user_id) {
             return Ok(());
+        }
+        // in a server it comes with who they are there, and in a big one nobody else has said
+        if let Some(member) = body.get("member").and_then(|raw| Member::deserialize(raw).ok())
+            && let Some(user) = &member.user
+        {
+            self.remember_user(user);
         }
         let name = self
             .users
@@ -2141,6 +2179,52 @@ mod tests {
             .apply("MESSAGE_DELETE", &json!({ "id": "11", "channel_id": "200" }))
             .unwrap();
         assert!(cache.messages(ChannelId(200), 10).is_empty());
+    }
+
+    #[test]
+    fn typing_stops_with_the_message_and_names_a_stranger() {
+        let mut cache = Cache::new();
+        let start = |who: u64, more: Value| {
+            let mut body = json!({ "channel_id": "7", "guild_id": "10", "user_id": who.to_string() });
+            body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            body
+        };
+        let member = json!({ "member": { "user": { "id": "9", "username": "aarav" }, "roles": [] } });
+        cache.apply("TYPING_START", &start(9, member)).unwrap();
+        cache.apply("TYPING_START", &start(8, json!({}))).unwrap();
+        let names = |cache: &Cache| cache.typing(ChannelId(7)).into_iter().map(|entry| entry.name).collect::<Vec<_>>();
+        assert_eq!(names(&cache), ["aarav", "someone"]);
+        cache.apply("MESSAGE_CREATE", &message_json(1, 7, "here")).unwrap();
+        assert_eq!(names(&cache), ["someone"], "what they were typing is here");
+    }
+
+    #[test]
+    fn an_edit_brings_everything_that_changed_and_blanks_nothing() {
+        let mut cache = Cache::new();
+        let say = |cache: &mut Cache, name: &str, id: u64, content: &str, more: Value| {
+            let mut body = message_json(id, 7, content);
+            body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            cache.apply(name, &body).unwrap();
+            cache.message(ChannelId(7), MessageId(id)).unwrap().clone()
+        };
+        // a bot thinks first, and what it was asked for comes as an edit
+        say(&mut cache, "MESSAGE_CREATE", 1, "", json!({ "reactions": [{ "count": 1, "me": true, "emoji": { "name": "x" } }] }));
+        let file = json!([{ "id": "3", "filename": "chart.png", "size": 9, "url": "https://example.com/chart.png", "proxy_url": "" }]);
+        let now = say(&mut cache, "MESSAGE_UPDATE", 1, "here it is", json!({ "attachments": file }));
+        assert_eq!(now.content, "here it is");
+        assert_eq!(now.attachments.len(), 1, "the file came with the edit");
+        assert_eq!(now.reactions.map(|all| all.len()), Some(1), "and what the edit does not say is kept");
+        // a card made of parts says its new words
+        let card = |said: &str| json!({ "components": [{ "type": 10, "content": said }] });
+        assert_eq!(say(&mut cache, "MESSAGE_CREATE", 2, "", card("loading")).content, "loading");
+        assert_eq!(say(&mut cache, "MESSAGE_UPDATE", 2, "", card("done")).content, "done");
+        // a forward has no words of its own, and a link in it unfolding does not take them away
+        let snap = json!({ "message_snapshots": [{ "message": { "content": "passed on" } }] });
+        let first = say(&mut cache, "MESSAGE_CREATE", 3, "", snap).content;
+        assert!(first.contains("passed on"));
+        assert_eq!(say(&mut cache, "MESSAGE_UPDATE", 3, "", json!({})).content, first);
+        cache.apply("MESSAGE_UPDATE", &json!({ "id": "3", "channel_id": "7", "content": "", "embeds": [] })).unwrap();
+        assert_eq!(cache.message(ChannelId(7), MessageId(3)).unwrap().content, first);
     }
 
     #[test]

@@ -497,6 +497,9 @@ pub enum ClientEvent {
     GuildRemoved(GuildId),
     /// a guild's channels changed
     ChannelsUpdated(GuildId),
+    /// something small in the cache moved: somebody joined a call or a server, or a mute or a
+    /// friend changed. it is worth drawing, and not worth hurrying for
+    Moved,
     /// a message arrived
     MessageCreated {
         /// where
@@ -1695,6 +1698,11 @@ fn apply_dispatch(cache: &CacheView, name: &str, body: &Value) -> Option<ClientE
                 mention_count: state.map(|s| s.mention_count).unwrap_or(0),
             })
         }
+        // these are only in the cache, and nothing else says that the screen is behind it
+        "VOICE_STATE_UPDATE" | "GUILD_MEMBER_ADD" | "GUILD_MEMBER_UPDATE" | "GUILD_MEMBER_REMOVE"
+        | "USER_UPDATE" | "USER_GUILD_SETTINGS_UPDATE" | "NOTIFICATION_SETTINGS_UPDATE"
+        | "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" | "RELATIONSHIP_REMOVE"
+        | "CHANNEL_RECIPIENT_ADD" | "CHANNEL_RECIPIENT_REMOVE" => Some(ClientEvent::Moved),
         _ => None,
     })
 }
@@ -2542,6 +2550,15 @@ mod tests {
             let heard = tokio::time::timeout(std::time::Duration::from_secs(2), bench.events.recv()).await;
             assert!(matches!(heard, Ok(Some(ClientEvent::MessageCreated { .. }))), "{what} held it up: {heard:?}");
         }
+    }
+
+    #[test]
+    fn what_only_the_cache_hears_still_reaches_the_screen() {
+        let cache = CacheView::new(Cache::new());
+        let joined = json!({ "guild_id": "10", "user_id": "9", "channel_id": "11" });
+        assert!(matches!(apply_dispatch(&cache, "VOICE_STATE_UPDATE", &joined), Some(ClientEvent::Moved)));
+        let quiet = json!({ "guild_id": "10", "muted": true });
+        assert!(matches!(apply_dispatch(&cache, "USER_GUILD_SETTINGS_UPDATE", &quiet), Some(ClientEvent::Moved)));
     }
 
     #[test]

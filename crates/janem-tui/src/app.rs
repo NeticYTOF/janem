@@ -3810,12 +3810,6 @@ impl App {
                     Some(name) => format!("inbox in {name}, tab for everywhere"),
                     None => "inbox everywhere, tab for one server".to_owned(),
                 });
-                // the server is already in every row, and the key was only ever the
-                // handle the narrowing used: a column of server ids is not a thing to
-                // show anyone
-                for item in &mut overlay.items {
-                    item.key = None;
-                }
                 overlay
             }
             OverlayKind::Threads => {
@@ -4023,6 +4017,17 @@ impl App {
         }
     }
 
+    /// open a thread that only its id is known of, with the cursor on the channel it is in
+    pub fn open_thread_by_id(&mut self, id: &str) {
+        let known = self.snapshot.threads.iter().find(|row| row.id == id);
+        let name = known.map_or_else(|| "a thread".to_owned(), |row| row.name.clone());
+        let parent = known.map(|row| row.parent_id.clone());
+        if let Some(at) = self.snapshot.channels.iter().position(|row| Some(&row.id) == parent.as_ref()) {
+            self.channel_index = at;
+        }
+        self.thread_open = Some((id.to_owned(), name));
+    }
+
     /// land on the message an inbox row pointed at, once the channel it is in is open
     ///
     /// the page for a channel arrives after the switch, so a jump is kept until then
@@ -4038,6 +4043,13 @@ impl App {
         {
             self.channel_index = at;
             self.pending_channel = None;
+        } else if let Some((channel, _)) = self.jump_to.clone()
+            && self.pending_channel.as_ref() == Some(&channel)
+            && !self.snapshot.channels.is_empty()
+        {
+            // the server is here and has no such channel in its list, so it is a thread
+            self.pending_channel = None;
+            self.open_thread_by_id(&channel);
         }
         let Some((channel, message)) = self.jump_to.clone() else {
             return;
@@ -5356,8 +5368,8 @@ fn inbox_items(snapshot: &Snapshot, show_server: bool) -> Vec<OverlayItem> {
             };
             OverlayItem {
                 label: fit_words(&prefix, &row.preview, ROW_ROOM),
-                // the key is the server, which is what the scope narrows on. a pick goes
-                // by the description, so nothing else reads it
+                // the key is the server, which is what the scope narrows on and where a pick
+                // goes. the box does not draw it
                 key: Some(row.guild.clone()),
                 description: Some(format!("{}:{}", row.channel, row.message_id)),
             }

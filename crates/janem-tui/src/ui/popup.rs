@@ -554,7 +554,11 @@ fn rows(
             // is plumbing and not something to read on screen
             && !matches!(
                 kind,
-                OverlayKind::Folders | OverlayKind::MoveToFolder | OverlayKind::Switcher | OverlayKind::Threads
+                OverlayKind::Folders
+                    | OverlayKind::MoveToFolder
+                    | OverlayKind::Switcher
+                    | OverlayKind::Threads
+                    | OverlayKind::Inbox
             )
             && !(kind == OverlayKind::Profile && index == 0)
             && (key != "enter" || here)

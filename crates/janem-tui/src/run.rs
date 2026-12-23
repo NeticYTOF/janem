@@ -4871,6 +4871,12 @@ fn pick_inbox(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
             // waits for that server's channel list: the snapshot only ever holds the
             // channels of the server being read
             let guild = item.key.clone().unwrap_or_default();
+            if app.selected_guild().is_some_and(|row| row.id == guild) && !app.snapshot.channels.is_empty() {
+                // this server is the open one, and what is not in its list is a thread
+                app.open_thread_by_id(&channel);
+                app.jump_to = Some((channel.clone(), message));
+                return Action::SelectChannel(channel);
+            }
             match app.snapshot.guilds.iter().position(|row| row.id == guild) {
                 Some(index) => {
                     app.guild_index = index;
@@ -9625,6 +9631,59 @@ mod tests {
     }
 
     #[test]
+    fn a_mention_is_gone_to_wherever_it_is() {
+        use serde_json::json;
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (sender, events) = tokio::sync::mpsc::channel(4);
+        let mut live = Live::new(cache.clone(), events);
+        let mut app = App::new(Theme::default());
+        app.enter_main();
+        let me = json!({ "id": "1", "username": "me" });
+        let guild = |id: &str, channel: &str| json!({ "id": id, "name": "a place",
+            "channels": [{ "id": channel, "type": 0, "name": "talk" }] });
+        let mut second = guild("20", "21");
+        second["threads"] = json!([{ "id": "22", "guild_id": "20", "parent_id": "21", "type": 11, "name": "side" }]);
+        let hear = |name: &str, body: serde_json::Value| {
+            cache.writer().write().unwrap().apply(name, &body).unwrap();
+        };
+        hear("READY", json!({ "user": me, "guilds": [guild("10", "11"), second] }));
+        for (id, channel, guild) in [("51", "21", "20"), ("52", "22", "20")] {
+            hear("MESSAGE_CREATE", json!({ "id": id, "channel_id": channel, "guild_id": guild,
+                "author": { "id": "9", "username": "wren" }, "mentions": [me], "content": "look",
+                "timestamp": "2026-01-01T00:00:00+00:00" }));
+        }
+        let turn = |live: &mut Live, app: &mut App| {
+            for _ in 0..3 {
+                sender.try_send(janem_discord::ClientEvent::Moved).unwrap();
+                live.rebuilt = None;
+                live.pump(app);
+            }
+        };
+        turn(&mut live, &mut app);
+        let first = app.snapshot.guilds.iter().position(|row| row.id == "10").unwrap();
+        for (message, wanted) in [("51", "21"), ("52", "22"), ("52", "22")] {
+            // the last time it is the server that is open already
+            if app.thread_open.is_none() {
+                app.guild_index = first;
+            }
+            app.thread_open = None;
+            turn(&mut live, &mut app);
+            app.open_overlay(OverlayKind::Inbox);
+            assert!(!crate::dump_frame(&app, 120, 40).contains("20 "), "the server's id is not shown");
+            let overlay = app.overlay.as_mut().unwrap();
+            let here = |item: &&crate::app::OverlayItem| {
+                item.description.as_ref().is_some_and(|at| at.ends_with(message))
+            };
+            overlay.selected = overlay.filtered().iter().position(here).unwrap();
+            handle_key(&mut app, key(KeyCode::Enter));
+            turn(&mut live, &mut app);
+            assert_eq!(app.reading_channel().as_deref(), Some(wanted), "{:?}", app.notice);
+            assert_eq!(app.snapshot.messages[app.message_index].id, message);
+        }
+        assert_eq!(app.selected_channel().unwrap().id, "21", "and leaving the thread lands beside it");
+    }
+
+    #[test]
     fn of_two_threads_with_one_name_the_one_picked_is_opened() {
         for kind in [OverlayKind::Threads, OverlayKind::Switcher] {
             let mut app = main_app();
@@ -12417,8 +12476,8 @@ mod tests {
             "{:?}",
             overlay.items[0].label
         );
-        // and no id is shown down the right hand side
-        assert!(overlay.items.iter().all(|item| item.key.is_none()));
+        // that server is known to the row, and the box does not draw it
+        assert!(overlay.items.iter().all(|item| item.key.is_some()), "each knows which server it is in");
     }
 
     #[test]

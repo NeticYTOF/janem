@@ -200,9 +200,8 @@ pub async fn run(
     // a watched share is decoded on this same socket: video packets carry a different
     // payload type, so they are picked out before the sound path ever sees them
     #[cfg(feature = "video")]
-    let mut assembler = super::watch::Assembler::new();
-    #[cfg(feature = "video")]
-    let mut watcher = super::watch::Player::new().ok();
+    let mut watching: std::collections::HashMap<u32, (super::watch::Assembler, super::watch::Player)> =
+        std::collections::HashMap::new();
     #[cfg(feature = "video")]
     let mut last_picture = std::time::Instant::now() - std::time::Duration::from_secs(1);
     loop {
@@ -217,10 +216,26 @@ pub async fn run(
         }
         #[cfg(feature = "video")]
         if let Some(incoming) = super::watch::parse(&buffer[..length]) {
-            if let (Some(watcher), Ok(payload)) = (watcher.as_mut(), super::watch::open(&key, &incoming))
-                && let Some(frame) = assembler.push(&payload, incoming.last)
-                && let Ok(Some(picture)) = watcher.picture(&frame)
+            // each has pieces and a decoder of its own, or two pictures become one
+            if !watching.contains_key(&incoming.ssrc)
+                && let Ok(player) = super::watch::Player::new()
             {
+                watching.insert(incoming.ssrc, (super::watch::Assembler::new(), player));
+            }
+            let Some((assembler, watcher)) = watching.get_mut(&incoming.ssrc) else { continue };
+            let Ok(payload) = super::watch::open(&key, &buffer[..length]) else { continue };
+            let Some(frame) = assembler.push(&payload, incoming.timestamp, incoming.last) else { continue };
+            #[cfg(feature = "dave")]
+            let frame = match &dave {
+                Some(group) => {
+                    let who = callers.lock().ok().and_then(|callers| callers.user_for(incoming.ssrc));
+                    let Some(who) = who else { continue };
+                    let Ok(frame) = group.lock().await.decrypt_picture(who, &frame) else { continue };
+                    frame
+                }
+                None => frame,
+            };
+            if let Ok(Some(picture)) = watcher.picture(&frame) {
                 // four pictures a second is more than the interface can show and far
                 // less than a share sends
                 if last_picture.elapsed() >= std::time::Duration::from_millis(250) {

@@ -214,11 +214,6 @@ pub fn why_closed(code: u16) -> String {
     }
 }
 
-/// one heartbeat on a share's socket, which speaks an older version
-pub fn heartbeat(nonce: u64) -> Value {
-    json!({ "op": op::HEARTBEAT, "d": nonce })
-}
-
 /// say whether we are talking, for the ring around the avatar
 pub fn speaking(ssrc: u32, talking: bool) -> Value {
     json!({ "op": op::SPEAKING, "d": { "speaking": if talking { 1 } else { 0 }, "delay": 0, "ssrc": ssrc } })
@@ -473,21 +468,7 @@ async fn handshake(
     // above all, goes through this channel instead of a second connection
     // encryption, when the server asked for it. a build without the dave feature keeps
     // the call and says it cannot carry encrypted sound instead of pretending.
-    #[cfg(feature = "dave")]
-    let dave = if session.dave_version > 0 {
-        let user: u64 = user_id.parse().unwrap_or(0);
-        match crate::voice::dave::Dave::new(session.dave_version, user, ticket.key_group()) {
-            Ok(dave_session) => Some(std::sync::Arc::new(tokio::sync::Mutex::new(dave_session))),
-            Err(error) => {
-                let _ = signals.send(VoiceState::Closed(error.message().to_owned())).await;
-                None
-            }
-        }
-    } else {
-        None
-    };
-    #[cfg(not(feature = "dave"))]
-    let dave: Option<DaveSlot> = None;
+    let dave = keys_for(&session, user_id, Some(ticket.key_group()))?;
 
     // who is who is kept for every call, encrypted or not. the handle comes from the
     // caller so the interface can reach the same map while the call is up.
@@ -523,6 +504,24 @@ async fn handshake(
         dave,
         callers,
     })
+}
+
+/// the group a call or a share is encrypted with, when the server wanted one
+#[cfg(feature = "dave")]
+fn keys_for(session: &Session, user_id: &str, group: Option<u64>) -> Result<Option<DaveSlot>, crate::error::Error> {
+    if session.dave_version == 0 {
+        return Ok(None);
+    }
+    let (Ok(user), Some(group)) = (user_id.parse(), group) else {
+        return Err(crate::error::Error::Protocol("voice: there is nothing to name the keys after".into()));
+    };
+    let dave = dave::Dave::new(session.dave_version, user, group)?;
+    Ok(Some(std::sync::Arc::new(tokio::sync::Mutex::new(dave))))
+}
+
+#[cfg(not(feature = "dave"))]
+fn keys_for(_: &Session, _: &str, _: Option<u64>) -> Result<Option<DaveSlot>, crate::error::Error> {
+    Ok(None)
 }
 
 /// read until the frame that is waited for, and keep the ones that come before it
@@ -1029,6 +1028,11 @@ pub fn who_is_who(body: &Value) -> Option<Who> {
             ssrc: data.get("ssrc")?.as_u64()? as u32,
             user_id: snowflake(data, "user_id")?,
         }),
+        // somebody's picture, which is on a stream of its own. none is one that was put away
+        12 => Some(Who::Heard {
+            ssrc: data.get("video_ssrc")?.as_u64().filter(|ssrc| *ssrc != 0)? as u32,
+            user_id: snowflake(data, "user_id")?,
+        }),
         13 => Some(Who::Left { user_id: snowflake(data, "user_id")? }),
         _ => None,
     }
@@ -1084,14 +1088,24 @@ pub fn member_from_state(body: &Value) -> Option<VoiceMember> {
 }
 
 
-/// the stream key discord uses to name a share: server, channel and the person sharing
+/// the stream key discord uses to name a share: server, channel and the person sharing. a
+/// call between people is in no server, which is an empty one here
 pub fn stream_key(guild_id: &str, channel_id: &str, user_id: &str) -> String {
+    if guild_id.is_empty() {
+        return format!("call:{channel_id}:{user_id}");
+    }
     format!("guild:{guild_id}:{channel_id}:{user_id}")
 }
 
 /// ask to start sharing. the gateway answers with a server and a token, and the share
 /// runs on a second voice connection of its own.
 pub fn stream_create(guild_id: &str, channel_id: &str) -> Value {
+    if guild_id.is_empty() {
+        return json!({
+            "op": 18,
+            "d": { "type": "call", "channel_id": channel_id, "preferred_region": null }
+        });
+    }
     json!({
         "op": 18,
         "d": {
@@ -1124,7 +1138,7 @@ pub fn voice_state_video(guild_id: &str, channel_id: &str, video: bool) -> Value
     json!({
         "op": 4,
         "d": {
-            "guild_id": guild_id,
+            "guild_id": Some(guild_id).filter(|guild| !guild.is_empty()),
             "channel_id": channel_id,
             "self_mute": false,
             "self_deaf": false,
@@ -1191,6 +1205,10 @@ mod tests {
     #[test]
     fn a_stream_is_named_by_server_channel_and_person() {
         assert_eq!(stream_key("11", "22", "33"), "guild:11:22:33");
+        // and between people
+        assert_eq!(stream_key("", "22", "33"), "call:22:33");
+        assert_eq!(stream_create("", "22")["d"]["type"], "call");
+        assert!(voice_state_video("", "22", true)["d"]["guild_id"].is_null());
         let paused = stream_set_paused("11", "22", "33", false);
         assert_eq!(paused["op"], 22);
         assert_eq!(paused["d"]["stream_key"], "guild:11:22:33");

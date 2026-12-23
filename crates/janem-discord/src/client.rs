@@ -456,6 +456,11 @@ pub enum ClientEvent {
         /// who
         user_ids: Vec<String>,
     },
+    /// a share or a camera ended by itself or could not begin. the call goes on
+    ShareEnded {
+        /// why, in words
+        reason: String,
+    },
     /// a call between people began, changed or ended
     Call {
         /// the conversation it is in
@@ -783,7 +788,7 @@ async fn share_screen(
     /// the bitrate ceiling told to the server, in kbps
     const KBPS: u32 = 1000;
 
-    let share =
+    let mut share =
         crate::voice::stream::connect(&ticket, &user_id, WIDTH, HEIGHT, FPS, KBPS).await?;
     let sender = share.share(FPS);
     let mut encoder = crate::voice::capture::Encoder::new()?;
@@ -808,7 +813,10 @@ async fn share_screen(
         let frame = crate::voice::capture::grab(0, WIDTH)?;
         encoder.encode(&frame)
     };
-    crate::voice::share::run(sender, source, FPS, stop_rx).await
+    tokio::select! {
+        over = crate::voice::share::run(sender, source, FPS, stop_rx) => over,
+        why = share.ended() => Err(why),
+    }
 }
 
 /// the backend, before it is split into a handle and an event stream
@@ -1039,6 +1047,7 @@ async fn run_loop(
                                 match session {
                                     // the call goes on in another client, which is where it is now
                                     Some(session) if voice_open && session != ticket.session_id => {
+                                        stop_share(&mut share_wanted, &mut share_ticket, &mut share_task);
                                         ticket = crate::voice::VoiceTicket::default();
                                         hang_up(&mut voice_open, &mut voice_task, &mut callers_now);
                                         let why = "the call was taken up somewhere else".to_owned();
@@ -1048,6 +1057,7 @@ async fn run_loop(
                                     Some(session) => {
                                         // moved to another channel, which is another call
                                         if voice_open && channel != ticket.channel_id {
+                                            stop_share(&mut share_wanted, &mut share_ticket, &mut share_task);
                                             hang_up(&mut voice_open, &mut voice_task, &mut callers_now);
                                         }
                                         ticket.session_id = session;
@@ -1056,6 +1066,7 @@ async fn run_loop(
                                     }
                                     None if join_deadline.is_some() => {}
                                     None => {
+                                        stop_share(&mut share_wanted, &mut share_ticket, &mut share_task);
                                         ticket = crate::voice::VoiceTicket::default();
                                         hang_up(&mut voice_open, &mut voice_task, &mut callers_now);
                                         let state = crate::voice::VoiceState::Idle;
@@ -1084,11 +1095,12 @@ async fn run_loop(
                         // a share names itself with the stream key, so both answers are
                         // taken only when the key ends with our own id
                         if name == "STREAM_CREATE"
-                            && let Some((key, server)) = crate::voice::stream::from_create(&body)
+                            && let Some((key, server, channel)) = crate::voice::stream::from_create(&body)
                             && me.as_deref().map(|me| key.ends_with(&format!(":{me}"))).unwrap_or(false)
                         {
                             share_ticket.key = key;
                             share_ticket.server_id = server;
+                            share_ticket.channel_id = channel;
                             share_ticket.session_id = ticket.session_id.clone();
                         }
                         if name == "STREAM_SERVER_UPDATE"
@@ -1111,13 +1123,8 @@ async fn run_loop(
                             let camera = camera_wanted;
                             share_task = Some(tokio::spawn(async move {
                                 if let Err(error) = share_screen(share, user_id, camera).await {
-                                    let _ = report
-                                        .send(ClientEvent::Voice {
-                                            state: crate::voice::VoiceState::Closed(
-                                                error.message().to_owned(),
-                                            ),
-                                        })
-                                        .await;
+                                    let reason = error.message().to_owned();
+                                    let _ = report.send(ClientEvent::ShareEnded { reason }).await;
                                 }
                             }));
                         }
@@ -1376,14 +1383,7 @@ async fn run_loop(
                         crate::voice::VoiceState::Requesting
                     } else {
                         // and a share goes with the call, rather than on filming the screen
-                        #[cfg(feature = "video")]
-                        {
-                            share_wanted = false;
-                        }
-                        share_ticket = crate::voice::stream::StreamTicket::default();
-                        if let Some(task) = share_task.take() {
-                            task.abort();
-                        }
+                        stop_share(&mut share_wanted, &mut share_ticket, &mut share_task);
                         crate::voice::VoiceState::Idle
                     };
                     let _ = events.send(ClientEvent::Voice { state }).await;
@@ -1398,18 +1398,14 @@ async fn run_loop(
                     {
                         let guild = ticket.guild_id.clone();
                         let channel = ticket.channel_id.clone();
-                        if guild.is_empty() || channel.is_empty() {
-                            let _ = events
-                                .send(ClientEvent::Voice {
-                                    state: crate::voice::VoiceState::Closed(
-                                        "screen share needs a call: join a voice channel first"
-                                            .to_owned(),
-                                    ),
-                                })
-                                .await;
+                        if channel.is_empty() {
+                            let reason = "sharing needs a call: join a voice channel first".to_owned();
+                            let _ = events.send(ClientEvent::ShareEnded { reason }).await;
                             continue;
                         }
                         if *on {
+                            // one that ended by itself is not in the way of the next
+                            share_task.take_if(|task| task.is_finished());
                             if share_task.is_some() {
                                 continue;
                             }
@@ -1436,14 +1432,8 @@ async fn run_loop(
                     #[cfg(not(feature = "video"))]
                     {
                         let _ = (on, &me_now);
-                        let _ = events
-                            .send(ClientEvent::Voice {
-                                state: crate::voice::VoiceState::Closed(
-                                    "this build cannot share a screen: it was built without the video feature"
-                                        .to_owned(),
-                                ),
-                            })
-                            .await;
+                        let reason = "this build cannot share a screen: it was built without the video feature".to_owned();
+                        let _ = events.send(ClientEvent::ShareEnded { reason }).await;
                     }
                     continue;
                 }
@@ -1620,6 +1610,19 @@ fn refresh_direct_messages(rest: Arc<Rest>, events: mpsc::Sender<ClientEvent>) {
                 .await;
         }
     });
+}
+
+/// stop filming. whoever is not in the call any more is not showing it anything either
+fn stop_share(
+    wanted: &mut bool,
+    ticket: &mut crate::voice::stream::StreamTicket,
+    task: &mut Option<tokio::task::JoinHandle<()>>,
+) {
+    *wanted = false;
+    *ticket = Default::default();
+    if let Some(task) = task.take() {
+        task.abort();
+    }
 }
 
 /// a task that is over when whoever started it is
@@ -2757,6 +2760,15 @@ mod tests {
             bench.signals.send(signal).await.unwrap();
         }
         assert!(came(3).await, "back after being taken out");
+    }
+
+    #[tokio::test]
+    async fn a_share_that_cannot_begin_does_not_end_the_call() {
+        let mut bench = bench("http://127.0.0.1:9");
+        bench.commands.send(Command::ShareScreen { on: true }).await.unwrap();
+        let wait = std::time::Duration::from_secs(2);
+        let heard = tokio::time::timeout(wait, bench.events.recv()).await;
+        assert!(matches!(heard, Ok(Some(ClientEvent::ShareEnded { .. }))), "{heard:?}");
     }
 
     #[tokio::test]

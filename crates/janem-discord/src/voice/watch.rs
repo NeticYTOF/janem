@@ -5,7 +5,7 @@
 //!
 //! the wire shape is the one `video` writes and `share` sends, so this side is the
 //! inverse of both. a packet carries a header, sometimes the playout delay extension,
-//! and a body sealed with the lite counter nonce. the body holds one h264 fragment, and
+//! and a sealed body. the body holds one h264 fragment, and
 //! the fragments of one frame have to be put back together before a decoder will take
 //! them.
 
@@ -24,8 +24,6 @@ pub struct Incoming {
     pub ssrc: u32,
     /// true on the last packet of a frame
     pub last: bool,
-    /// the sealed body, counter at the end
-    pub body: Vec<u8>,
 }
 
 /// read a datagram. anything that is not a video packet is refused rather than guessed
@@ -47,36 +45,18 @@ pub fn parse(packet: &[u8]) -> Option<Incoming> {
     let timestamp = u32::from_be_bytes([packet[4], packet[5], packet[6], packet[7]]);
     let ssrc = u32::from_be_bytes([packet[8], packet[9], packet[10], packet[11]]);
 
-    // the extension is a four byte header and then whole thirty two bit words
-    let mut offset = 12;
-    if first & 0x10 != 0 {
-        if packet.len() < offset + 4 {
-            return None;
-        }
-        let words = u16::from_be_bytes([packet[offset + 2], packet[offset + 3]]) as usize;
-        offset += 4 + words * 4;
-        if packet.len() < offset {
-            return None;
-        }
-    }
-
-    Some(Incoming {
-        sequence,
-        timestamp,
-        ssrc,
-        last,
-        body: packet[offset..].to_vec(),
-    })
+    Some(Incoming { sequence, timestamp, ssrc, last })
 }
 
 /// open a packet with the share's key
-pub fn open(key: &[u8], incoming: &Incoming) -> Result<Vec<u8>, Error> {
-    video::open_lite(key, &incoming.body)
+pub fn open(key: &[u8], packet: &[u8]) -> Result<Vec<u8>, Error> {
+    super::packet::open(key, packet).map(|(_, _, payload)| payload)
 }
 
 /// put the fragments of one frame back together.
 ///
-/// a frame arrives as one nal unit, or as fu-a fragments of one. the assembler keeps
+/// a frame arrives as several nal units, each whole, a few to a packet, or as fu-a
+/// fragments of one. the assembler keeps
 /// what it has until the marker bit says the frame is complete, then hands back the
 /// whole access unit in annex b, which is what a decoder takes.
 #[derive(Debug, Default)]
@@ -85,6 +65,8 @@ pub struct Assembler {
     unit: Vec<u8>,
     /// whether the unit being built has had its first fragment
     started: bool,
+    /// which frame it is
+    timestamp: u32,
 }
 
 impl Assembler {
@@ -94,9 +76,15 @@ impl Assembler {
     }
 
     /// take one payload, and hand back the whole frame when it is finished
-    pub fn push(&mut self, payload: &[u8], last: bool) -> Option<Vec<u8>> {
+    pub fn push(&mut self, payload: &[u8], timestamp: u32, last: bool) -> Option<Vec<u8>> {
         if payload.is_empty() {
             return None;
+        }
+        // the end of the frame before this one was lost, and what there is of it goes too
+        if timestamp != self.timestamp {
+            self.unit.clear();
+            self.started = false;
+            self.timestamp = timestamp;
         }
         let kind = payload[0] & 0x1F;
         if kind == 28 {
@@ -111,7 +99,6 @@ impl Assembler {
             let start = fu & 0x80 != 0;
             let end = fu & 0x40 != 0;
             if start {
-                self.unit.clear();
                 self.unit.extend_from_slice(&[0, 0, 0, 1]);
                 self.unit.push((head & 0xE0) | real);
                 self.started = true;
@@ -124,8 +111,18 @@ impl Assembler {
             if end {
                 self.started = false;
             }
+        } else if kind == 24 {
+            // several small units in one packet, each behind its length
+            let mut rest = &payload[1..];
+            while let Some((length, after)) = rest.split_first_chunk::<2>()
+                && let Some((unit, after)) = after.split_at_checked(usize::from(u16::from_be_bytes(*length)))
+            {
+                self.unit.extend_from_slice(&[0, 0, 0, 1]);
+                self.unit.extend_from_slice(unit);
+                rest = after;
+            }
         } else {
-            // a whole nal unit, which starts a frame of its own
+            // a whole nal unit
             self.unit.extend_from_slice(&[0, 0, 0, 1]);
             self.unit.extend_from_slice(payload);
         }
@@ -281,12 +278,12 @@ mod tests {
     #[test]
     fn a_whole_unit_arrives_as_itself() {
         let unit = vec![0x65, 1, 2, 3, 4];
-        let packets = super::super::share::packets_for(&unit, &key(), 1, 90000, 7, 0).expect("packets");
+        let packets = super::super::share::packets_for(&unit, &key(), 1, 90000, 7, 0, true).expect("packets");
         let incoming = parse(&packets[0]).expect("a video packet");
         assert!(incoming.last);
-        let payload = open(&key(), &incoming).expect("opens");
+        let payload = open(&key(), &packets[0]).expect("opens");
         let mut assembler = Assembler::new();
-        let frame = assembler.push(&payload, incoming.last).expect("a frame");
+        let frame = assembler.push(&payload, incoming.timestamp, incoming.last).expect("a frame");
         assert_eq!(frame, vec![0, 0, 0, 1, 0x65, 1, 2, 3, 4]);
     }
 
@@ -296,15 +293,15 @@ mod tests {
         let mut unit = vec![0x65];
         unit.extend((0..3000u32).map(|n| (n % 251) as u8));
         let packets =
-            super::super::share::packets_for(&unit, &key(), 100, 90000, 7, 10).expect("packets");
+            super::super::share::packets_for(&unit, &key(), 100, 90000, 7, 10, true).expect("packets");
         assert!(packets.len() > 1, "the unit is split");
 
         let mut assembler = Assembler::new();
         let mut frame = None;
         for packet in &packets {
             let incoming = parse(packet).expect("a video packet");
-            let payload = open(&key(), &incoming).expect("opens");
-            if let Some(done) = assembler.push(&payload, incoming.last) {
+            let payload = open(&key(), packet).expect("opens");
+            if let Some(done) = assembler.push(&payload, incoming.timestamp, incoming.last) {
                 frame = Some(done);
             }
         }
@@ -314,20 +311,33 @@ mod tests {
     }
 
     #[test]
+    fn what_a_decoder_needs_first_stays_in_front_of_the_picture() {
+        let mut assembler = Assembler::new();
+        // half of an earlier picture, the end of which never came
+        assert!(assembler.push(&[0x7C, 0x85, 1], 1, false).is_none());
+        // the two small units in one packet, and then the picture in two pieces
+        assert!(assembler.push(&[24, 0, 2, 0x67, 1, 0, 1, 0x68], 2, false).is_none());
+        assert!(assembler.push(&[0x7C, 0x85, 2], 2, false).is_none());
+        let frame = assembler.push(&[0x7C, 0x45, 3], 2, true).expect("a frame");
+        assert_eq!(frame, [0, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x68, 0, 0, 0, 1, 0x65, 2, 3]);
+        // a length that goes past the end is not followed
+        assert!(assembler.push(&[24, 9, 9, 1], 3, true).is_none());
+    }
+
+    #[test]
     fn a_fragment_without_its_start_is_dropped() {
         let mut assembler = Assembler::new();
         let payload = vec![0x7C, 0x05, 9, 9, 9];
-        assert!(assembler.push(&payload, false).is_none());
+        assert!(assembler.push(&payload, 1, false).is_none());
     }
 
     #[cfg(feature = "video")]
     #[test]
     fn the_playout_delay_extension_is_skipped() {
         let unit = vec![0x65, 7, 7, 7];
-        let packets = super::super::share::packets_for(&unit, &key(), 1, 90000, 7, 0).expect("packets");
+        let packets = super::super::share::packets_for(&unit, &key(), 1, 90000, 7, 0, true).expect("packets");
         assert_eq!(packets[0][12], 0xBE);
-        let incoming = parse(&packets[0]).expect("a video packet");
-        let payload = open(&key(), &incoming).expect("opens");
+        let payload = open(&key(), &packets[0]).expect("opens");
         assert_eq!(payload, unit);
     }
 

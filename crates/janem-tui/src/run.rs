@@ -363,6 +363,11 @@ impl Live {
                         format!("voice: connected, {} in the call", app.voice_members.len());
                 }
             }
+            janem_discord::ClientEvent::ShareEnded { reason } => {
+                app.sharing = false;
+                app.camera = false;
+                app.notice = Some(reason);
+            }
             janem_discord::ClientEvent::Call { channel_id, ringing } => {
                 let id = channel_id.to_string();
                 if !ringing {
@@ -13028,6 +13033,21 @@ mod tests {
         assert!(app.saving.is_empty());
         let state = app.downloads.last().map(|row| row.state.clone());
         assert_eq!(state, Some(crate::app::DownloadState::Failed("not connected yet".to_owned())));
+    }
+
+    #[test]
+    fn a_share_that_ends_is_not_the_call_ending() {
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (sender, events) = tokio::sync::mpsc::channel(8);
+        let mut live = Live::new(cache, events);
+        let mut app = main_app();
+        (app.voice, app.sharing) = (Some("c6".to_owned()), true);
+        let ended = janem_discord::ClientEvent::ShareEnded { reason: "no screen".to_owned() };
+        sender.try_send(ended).expect("room");
+        live.pump(&mut app);
+        assert_eq!(app.voice.as_deref(), Some("c6"));
+        assert!(!app.sharing);
+        assert_eq!(app.notice.as_deref(), Some("no screen"));
     }
 
     #[test]

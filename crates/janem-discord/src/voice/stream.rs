@@ -23,6 +23,8 @@ pub struct StreamTicket {
     pub key: String,
     /// the media server the share belongs to, from the create answer
     pub server_id: String,
+    /// the channel the media server calls it, when it says one
+    pub channel_id: String,
     /// the host the share socket opens against
     pub endpoint: String,
     /// the token for the share socket
@@ -40,32 +42,24 @@ impl StreamTicket {
             && !self.server_id.is_empty()
     }
 
-    /// the share socket speaks a later version of the voice protocol than the audio one
+    /// the share socket speaks the same version as the call's
     pub fn url(&self) -> String {
-        format!("wss://{}/?v=7", self.endpoint.trim_end_matches('/'))
+        format!("wss://{}/?v=8", self.endpoint.trim_end_matches('/'))
+    }
+
+    /// what the people watching share their keys under, which is the number before the media
+    /// server's own
+    pub fn key_group(&self) -> Option<u64> {
+        self.server_id.parse::<u64>().ok()?.checked_sub(1)
     }
 }
 
-/// the mode a share socket has to choose. the picture is sealed with the counter nonce,
-/// so any other mode would send packets nobody could open.
-pub const MODE_LITE: &str = "xsalsa20_poly1305_lite";
-
-/// refuse a share socket that did not pick the counter nonce
-pub fn check_mode(mode: &str) -> Result<(), crate::error::Error> {
-    if mode == MODE_LITE {
-        Ok(())
-    } else {
-        Err(crate::error::Error::Protocol(format!(
-            "share: discord asked for the {mode} mode and a picture is only sealed with {MODE_LITE}"
-        )))
-    }
-}
-
-/// the create answer: the stream key and the media server to identify to
-pub fn from_create(body: &Value) -> Option<(String, String)> {
+/// the create answer: the stream key, the media server to identify to, and its channel
+pub fn from_create(body: &Value) -> Option<(String, String, String)> {
     let key = body.get("stream_key")?.as_str()?.to_owned();
     let server = body.get("rtc_server_id")?.as_str()?.to_owned();
-    Some((key, server))
+    let channel = body.get("rtc_channel_id").and_then(Value::as_str).unwrap_or_default().to_owned();
+    Some((key, server, channel))
 }
 
 /// the server answer: where to connect and with what token
@@ -79,7 +73,7 @@ pub fn from_server_update(body: &Value) -> Option<(String, String, String)> {
 /// identify on the share socket. `server_id` is the media server from the create
 /// answer, not the guild, and the stream list is what makes the server expect a picture.
 pub fn identify(ticket: &StreamTicket, user_id: &str) -> Value {
-    json!({
+    let mut said = json!({
         "op": super::op::IDENTIFY,
         "d": {
             "server_id": ticket.server_id,
@@ -88,12 +82,16 @@ pub fn identify(ticket: &StreamTicket, user_id: &str) -> Value {
             "token": ticket.token,
             "video": true,
             "streams": [ { "type": "screen", "rid": "100", "quality": 100 } ],
+            "max_dave_protocol_version": super::DAVE_VERSION,
         }
-    })
+    });
+    if !ticket.channel_id.is_empty() {
+        said["d"]["channel_id"] = ticket.channel_id.clone().into();
+    }
+    said
 }
 
-/// choose the wire format: opus for sound and h264 for the picture, sealed with the
-/// same counter nonce the video packets use.
+/// choose the wire format: opus for sound and h264 for the picture
 pub fn select_protocol(address: &str, port: u16) -> Value {
     json!({
         "op": super::op::SELECT_PROTOCOL,
@@ -107,17 +105,25 @@ pub fn select_protocol(address: &str, port: u16) -> Value {
                     "encode": true, "decode": true
                 }
             ],
-            "data": { "address": address, "port": port, "mode": "xsalsa20_poly1305_lite" }
+            "data": { "address": address, "port": port, "mode": super::packet::MODE }
         }
     })
+}
+
+/// the ssrcs of the picture and of what is sent again of it, which ready names, or else
+/// they are the ones above the sound
+fn picture_from(body: &Value, ssrc: u32) -> (u32, u32) {
+    let stream = body.pointer("/d/streams/0");
+    let named = |field: &str| stream.and_then(|stream| stream.get(field)).and_then(Value::as_u64);
+    let video = named("ssrc").map_or(ssrc + VIDEO_OFFSET, |ssrc| ssrc as u32);
+    (video, named("rtx_ssrc").map_or(video + RTX_OFFSET - VIDEO_OFFSET, |ssrc| ssrc as u32))
 }
 
 /// tell the server which ssrc is the picture, and what the picture is worth sending.
 /// turning the share off is the same message with zeroed ssrcs, which is how a client
 /// stops without dropping the socket.
-pub fn video_status(ssrc: u32, on: bool, width: u32, height: u32, fps: u32, kbps: u32) -> Value {
-    let video = if on { ssrc + VIDEO_OFFSET } else { 0 };
-    let rtx = if on { ssrc + RTX_OFFSET } else { 0 };
+pub fn video_status(ssrc: u32, picture: Option<(u32, u32)>, width: u32, height: u32, fps: u32, kbps: u32) -> Value {
+    let (video, rtx) = picture.unwrap_or_default();
     json!({
         "op": super::op::VIDEO,
         "d": {
@@ -128,7 +134,7 @@ pub fn video_status(ssrc: u32, on: bool, width: u32, height: u32, fps: u32, kbps
                 "type": "video",
                 "rid": "100",
                 "ssrc": video,
-                "active": true,
+                "active": picture.is_some(),
                 "quality": 100,
                 "rtx_ssrc": rtx,
                 "max_bitrate": kbps * 1000,
@@ -155,6 +161,10 @@ pub struct StreamConnection {
     pub heartbeat: std::time::Duration,
     /// everything else the socket has to be told, sent to the task that owns it
     control: tokio::sync::mpsc::UnboundedSender<Value>,
+    /// the group the picture is encrypted with, when the server wanted one
+    pub dave: Option<super::DaveSlot>,
+    /// why the socket ended, once it has
+    ended: tokio::sync::oneshot::Receiver<String>,
 }
 
 impl StreamConnection {
@@ -176,13 +186,19 @@ impl StreamConnection {
     /// a sender for this share, on a frame clock of its own
     #[cfg(feature = "video")]
     pub fn share(&self, fps: u32) -> super::share::Share {
-        super::share::Share::new(self.socket.clone(), self.target.clone(), self.key.clone(), self.video_ssrc, fps)
+        super::share::Share::new(self.socket.clone(), self.target.clone(), self.key.clone(), self.video_ssrc, fps, self.dave.clone())
+    }
+
+    /// wait until the share ends by itself, and say why. the picture goes nowhere after that
+    pub async fn ended(&mut self) -> crate::error::Error {
+        let why = (&mut self.ended).await.unwrap_or_else(|_| "the socket closed".to_owned());
+        crate::error::Error::Protocol(format!("share: {why}"))
     }
 
     /// take the picture off the server without dropping the socket, so a share can be
     /// paused and started again without a new handshake
     pub fn picture_off(&self) -> Result<(), crate::error::Error> {
-        self.control.send(video_status(self.ssrc, false, 0, 0, 0, 0)).map_err(|_| {
+        self.control.send(video_status(self.ssrc, None, 0, 0, 0, 0)).map_err(|_| {
             crate::error::Error::Protocol("share: the stream has already ended".into())
         })
     }
@@ -221,20 +237,8 @@ pub async fn connect_at(
         .map_err(|e| crate::error::Error::Network(format!("share connect: {e}")))?;
     let (mut write, mut read) = ws.split();
 
-    // hello first, so the interval is known before anything else goes out
-    let interval = loop {
-        let frame = read
-            .next()
-            .await
-            .ok_or_else(|| crate::error::Error::Protocol("share closed before hello".into()))?
-            .map_err(|e| crate::error::Error::Network(e.to_string()))?;
-        let Message::Text(text) = frame else { continue };
-        let body: Value = serde_json::from_str(text.as_str())
-            .map_err(|e| crate::error::Error::Protocol(format!("share frame: {e}")))?;
-        if let Some(interval) = super::hello_interval(&body) {
-            break interval;
-        }
-    };
+    let mut early = Vec::new();
+    let interval = super::wait_for(&mut read, &mut early, "hello", super::hello_interval).await?;
 
     write
         .send(Message::Text(identify(ticket, user_id).to_string().into()))
@@ -242,21 +246,13 @@ pub async fn connect_at(
         .map_err(|e| crate::error::Error::Network(e.to_string()))?;
 
     // ready carries the ssrc and the udp port to ask
-    let ready = loop {
-        let frame = read
-            .next()
-            .await
-            .ok_or_else(|| crate::error::Error::Protocol("share closed before ready".into()))?
-            .map_err(|e| crate::error::Error::Network(e.to_string()))?;
-        let Message::Text(text) = frame else { continue };
-        let body: Value = serde_json::from_str(text.as_str())
-            .map_err(|e| crate::error::Error::Protocol(format!("share frame: {e}")))?;
-        if body.get("op").and_then(Value::as_u64) == Some(super::op::READY as u64)
-            && let Some(ready) = super::ready_from(&body)
-        {
-            break ready;
-        }
+    let is = |body: &Value, step: u8| body.get("op").and_then(Value::as_u64) == Some(step as u64);
+    let ready = |body: &Value| {
+        let ready = super::ready_from(body).filter(|_| is(body, super::op::READY))?;
+        let picture = picture_from(body, ready.ssrc);
+        Some((ready, picture))
     };
+    let (ready, picture) = super::wait_for(&mut read, &mut early, "ready", ready).await?;
 
     // the udp question, exactly as the audio side asks it
     let socket = tokio::net::UdpSocket::bind("0.0.0.0:0")
@@ -283,33 +279,31 @@ pub async fn connect_at(
         .map_err(|e| crate::error::Error::Network(e.to_string()))?;
 
     // and the key
-    let session = loop {
-        let frame = read
-            .next()
-            .await
-            .ok_or_else(|| crate::error::Error::Protocol("share closed before the key".into()))?
-            .map_err(|e| crate::error::Error::Network(e.to_string()))?;
-        let Message::Text(text) = frame else { continue };
-        let body: Value = serde_json::from_str(text.as_str())
-            .map_err(|e| crate::error::Error::Protocol(format!("share frame: {e}")))?;
-        if body.get("op").and_then(Value::as_u64) == Some(super::op::SESSION_DESCRIPTION as u64)
-            && let Some(session) = super::session_from(&body)
-        {
-            break session;
-        }
-    };
+    let session = |body: &Value| super::session_from(body).filter(|_| is(body, super::op::SESSION_DESCRIPTION));
+    let session = super::wait_for(&mut read, &mut early, "the key", session).await?;
 
     // a mode this build cannot seal is refused here, before the share looks live
-    check_mode(&session.mode)?;
-
-    let video_ssrc = ready.ssrc + VIDEO_OFFSET;
+    super::packet::check_mode(&session.mode)?;
+    let dave = super::keys_for(&session, user_id, ticket.key_group())?;
 
     let (control, control_rx) = tokio::sync::mpsc::unbounded_channel();
     // the status has to reach the server before the first packet does
-    control
-        .send(video_status(ready.ssrc, true, width, height, fps, kbps))
-        .map_err(|_| crate::error::Error::Protocol("share: the socket task did not start".into()))?;
-    tokio::spawn(control_loop(write, read, interval, control_rx));
+    for said in [
+        video_status(ready.ssrc, Some(picture), width, height, fps, kbps),
+        json!({ "op": super::op::SPEAKING, "d": { "speaking": 2, "delay": 0, "ssrc": ready.ssrc } }),
+    ] {
+        control
+            .send(said)
+            .map_err(|_| crate::error::Error::Protocol("share: the socket task did not start".into()))?;
+    }
+    let (over, ended) = tokio::sync::oneshot::channel();
+    let keys = dave.clone();
+    tokio::spawn(async move {
+        let who = super::CallersHandle::default();
+        if let Some(why) = super::control_loop(write, read, early, interval, control_rx, keys, who).await {
+            let _ = over.send(why);
+        }
+    });
 
     Ok(StreamConnection {
         key: session.key.clone(),
@@ -317,52 +311,12 @@ pub async fn connect_at(
         socket: std::sync::Arc::new(socket),
         target,
         ssrc: ready.ssrc,
-        video_ssrc,
+        video_ssrc: picture.0,
         heartbeat: std::time::Duration::from_millis(interval),
         control,
+        dave,
+        ended,
     })
-}
-
-/// heartbeats on the interval the hello gave, and anything else the share has to say
-async fn control_loop<W, R>(
-    mut write: W,
-    mut read: R,
-    interval_ms: u64,
-    mut control: tokio::sync::mpsc::UnboundedReceiver<Value>,
-) where
-    W: futures_util::Sink<tokio_tungstenite::tungstenite::Message> + Unpin,
-    R: futures_util::Stream<Item = Result<tokio_tungstenite::tungstenite::Message, tokio_tungstenite::tungstenite::Error>>
-        + Unpin,
-{
-    use futures_util::{SinkExt, StreamExt};
-    use tokio_tungstenite::tungstenite::Message;
-
-    let mut clock = tokio::time::interval(std::time::Duration::from_millis(interval_ms.max(1)));
-    clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let mut nonce = 1u64;
-    loop {
-        tokio::select! {
-            _ = clock.tick() => {
-                nonce = nonce.wrapping_add(1);
-                let beat = super::heartbeat(nonce);
-                if write.send(Message::Text(beat.to_string().into())).await.is_err() {
-                    return;
-                }
-            }
-            message = control.recv() => {
-                let Some(message) = message else { return };
-                if write.send(Message::Text(message.to_string().into())).await.is_err() {
-                    return;
-                }
-            }
-            frame = read.next() => {
-                match frame {
-                    Some(Ok(_)) => {}
-                    _ => return,
-                }
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -373,6 +327,7 @@ mod tests {
         StreamTicket {
             key: "guild:11:22:33".into(),
             server_id: "srv".into(),
+            channel_id: String::new(),
             endpoint: "turn.example.net:443".into(),
             token: "tok".into(),
             session_id: "sess".into(),
@@ -395,15 +350,12 @@ mod tests {
     }
 
     #[test]
-    fn a_share_socket_that_picks_another_mode_is_refused() {
-        assert!(check_mode("xsalsa20_poly1305_lite").is_ok());
-        let refused = check_mode("xsalsa20_poly1305").expect_err("plain mode cannot carry a picture");
-        assert!(refused.to_string().contains("xsalsa20_poly1305_lite"));
-    }
-
-    #[test]
-    fn the_share_socket_speaks_version_seven() {
-        assert_eq!(ticket().url(), "wss://turn.example.net:443/?v=7");
+    fn the_share_socket_speaks_the_newest_version_and_has_keys_of_its_own() {
+        let mut ticket = ticket();
+        assert_eq!(ticket.url(), "wss://turn.example.net:443/?v=8");
+        assert_eq!(ticket.key_group(), None);
+        ticket.server_id = "1201".into();
+        assert_eq!(ticket.key_group(), Some(1200));
     }
 
     #[test]
@@ -412,11 +364,13 @@ mod tests {
             "stream_key": "guild:11:22:33",
             "rtc_server_id": "srv",
             "rtc_connection_id": "conn",
+            "rtc_channel_id": "chan",
             "viewer_ids": [],
             "paused": false,
             "region": "us-west",
         });
-        let (key, server) = from_create(&create).expect("a create answer");
+        let (key, server, channel) = from_create(&create).expect("a create answer");
+        assert_eq!(channel, "chan");
         assert_eq!(key, "guild:11:22:33");
         assert_eq!(server, "srv");
 
@@ -457,14 +411,17 @@ mod tests {
         assert_eq!(codecs[1]["payload_type"], 101);
         assert_eq!(codecs[1]["rtx_payload_type"], 102);
         assert_eq!(codecs[1]["encode"], true);
-        assert_eq!(body["d"]["data"]["mode"], "xsalsa20_poly1305_lite");
+        assert_eq!(body["d"]["data"]["mode"], "aead_xchacha20_poly1305_rtpsize");
         assert_eq!(body["d"]["data"]["address"], "1.2.3.4");
         assert_eq!(body["d"]["data"]["port"], 50000);
     }
 
     #[test]
     fn the_picture_gets_the_ssrc_above_the_audio_one() {
-        let body = video_status(100, true, 640, 360, 30, 1000);
+        let picture = picture_from(&json!({ "op": 2, "d": { "ssrc": 100 } }), 100);
+        let named = json!({ "d": { "streams": [{ "ssrc": 7, "rtx_ssrc": 9 }] } });
+        assert_eq!(picture_from(&named, 100), (7, 9), "the server knows better");
+        let body = video_status(100, Some(picture), 640, 360, 30, 1000);
         assert_eq!(body["op"], 12);
         assert_eq!(body["d"]["audio_ssrc"], 100);
         assert_eq!(body["d"]["video_ssrc"], 101);
@@ -480,7 +437,7 @@ mod tests {
 
     #[test]
     fn turning_the_picture_off_zeroes_both_ssrcs() {
-        let body = video_status(100, false, 640, 360, 30, 1000);
+        let body = video_status(100, None, 640, 360, 30, 1000);
         assert_eq!(body["d"]["video_ssrc"], 0);
         assert_eq!(body["d"]["rtx_ssrc"], 0);
         assert_eq!(body["d"]["streams"][0]["ssrc"], 0);
@@ -540,7 +497,7 @@ mod tests {
                 .send(Message::Text(
                     json!({ "op": 2, "d": {
                         "ssrc": 100, "ip": "127.0.0.1", "port": udp_port,
-                        "modes": ["xsalsa20_poly1305_lite"]
+                        "modes": ["aead_xchacha20_poly1305_rtpsize"]
                     } })
                     .to_string()
                     .into(),
@@ -564,12 +521,12 @@ mod tests {
             let select = next_json(&mut read).await;
             assert_eq!(select["op"], 1);
             assert_eq!(select["d"]["codecs"][1]["name"], "H264");
-            assert_eq!(select["d"]["data"]["mode"], "xsalsa20_poly1305_lite");
+            assert_eq!(select["d"]["data"]["mode"], "aead_xchacha20_poly1305_rtpsize");
 
             write
                 .send(Message::Text(
                     json!({ "op": 4, "d": {
-                        "mode": "xsalsa20_poly1305_lite",
+                        "mode": "aead_xchacha20_poly1305_rtpsize",
                         "secret_key": vec![7u8; 32],
                         "dave_protocol_version": 0
                     } })
@@ -585,11 +542,12 @@ mod tests {
         let ticket = StreamTicket {
             key: "guild:11:22:33".into(),
             server_id: "srv".into(),
+            channel_id: String::new(),
             endpoint: format!("127.0.0.1:{port}"),
             token: "tok".into(),
             session_id: "sess".into(),
         };
-        let url = format!("ws://127.0.0.1:{port}/?v=7");
+        let url = format!("ws://127.0.0.1:{port}/?v=8");
         let share = connect_at(url, &ticket, "33", 640, 360, 30, 1000)
             .await
             .expect("the handshake completes");

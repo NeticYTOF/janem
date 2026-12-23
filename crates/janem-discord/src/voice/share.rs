@@ -1,8 +1,8 @@
 //! putting a share on the wire: one encoded frame becomes the packets that carry it.
 //!
 //! the encoder hands back annex b, which is a stream of nal units with start codes; the
-//! socket wants datagrams of at most a thousand two hundred bytes, each sealed with the
-//! lite nonce, and the last packet of a frame marked so the other end knows the picture
+//! socket wants datagrams of at most a thousand two hundred bytes, each sealed on its
+//! own, and the last packet of a frame marked so the other end knows the picture
 //! is whole. this module is the part between those two facts.
 
 use std::sync::Arc;
@@ -11,9 +11,10 @@ use tokio::net::UdpSocket;
 
 use crate::error::Error;
 
-use super::video;
+use super::{DaveSlot, packet, video};
 
-/// one unit of a share becomes the packets that carry it
+/// one unit of a share becomes the packets that carry it. `ends` says that it is the last
+/// one of its picture, which is made of several
 pub fn packets_for(
     unit: &[u8],
     key: &[u8],
@@ -21,6 +22,7 @@ pub fn packets_for(
     timestamp: u32,
     ssrc: u32,
     counter: u32,
+    ends: bool,
 ) -> Result<Vec<Vec<u8>>, Error> {
     // the header, the extension and the counter at the end all come out of the mtu
     let room = video::MTU.saturating_sub(12 + 8 + 16 + 4);
@@ -29,19 +31,17 @@ pub fn packets_for(
 
     let mut out = Vec::with_capacity(total);
     for (index, fragment) in fragments.into_iter().enumerate() {
-        let last = index + 1 == total;
+        let last = ends && index + 1 == total;
         let header = video::header(sequence.wrapping_add(index as u16), timestamp, ssrc, last, true);
-        let body = video::seal_lite(key, counter.wrapping_add(index as u32), &fragment)?;
-        let mut packet = Vec::with_capacity(12 + 8 + body.len());
-        packet.extend_from_slice(&header);
-        packet.extend_from_slice(&video::extension());
-        packet.extend_from_slice(&body);
-        out.push(packet);
+        let clear = [&header[..], &video::EXTENSION_HEAD].concat();
+        let inside = [&video::EXTENSION[..], &fragment].concat();
+        out.push(packet::seal_behind(key, counter.wrapping_add(index as u32), &clear, &inside)?);
     }
     Ok(out)
 }
 
-/// split an annex b stream into the nal units inside it
+/// split an annex b stream into the nal units inside it, every byte of them: one that is
+/// encrypted can end in anything
 pub fn split_annex_b(bytes: &[u8]) -> Vec<Vec<u8>> {
     let mut units = Vec::new();
     // a stream that begins with a start code simply has nothing before it, and a
@@ -53,12 +53,8 @@ pub fn split_annex_b(bytes: &[u8]) -> Vec<Vec<u8>> {
         let four = index + 4 <= bytes.len() && bytes[index..index + 4] == [0, 0, 0, 1];
         if three || four {
             if let Some(begin) = start {
-                let mut end = index;
-                while end > begin && bytes[end - 1] == 0 {
-                    end -= 1;
-                }
-                if end > begin {
-                    units.push(bytes[begin..end].to_vec());
+                if index > begin {
+                    units.push(bytes[begin..index].to_vec());
                 }
             }
             index += if four { 4 } else { 3 };
@@ -67,14 +63,10 @@ pub fn split_annex_b(bytes: &[u8]) -> Vec<Vec<u8>> {
         }
         index += 1;
     }
-    if let Some(begin) = start {
-        let mut end = bytes.len();
-        while end > begin && bytes[end - 1] == 0 {
-            end -= 1;
-        }
-        if end > begin {
-            units.push(bytes[begin..end].to_vec());
-        }
+    if let Some(begin) = start
+        && bytes.len() > begin
+    {
+        units.push(bytes[begin..].to_vec());
     }
     units
 }
@@ -89,12 +81,13 @@ pub struct Share {
     timestamp: u32,
     counter: u32,
     step: u32,
+    dave: Option<DaveSlot>,
     pub frames: u64,
     pub packets: u64,
 }
 
 impl Share {
-    pub fn new(socket: Arc<UdpSocket>, target: String, key: Vec<u8>, ssrc: u32, fps: u32) -> Self {
+    pub fn new(socket: Arc<UdpSocket>, target: String, key: Vec<u8>, ssrc: u32, fps: u32, dave: Option<DaveSlot>) -> Self {
         Self {
             socket,
             target,
@@ -104,19 +97,42 @@ impl Share {
             timestamp: 0,
             counter: 0,
             step: video::CLOCK / fps.max(1),
+            dave,
             frames: 0,
             packets: 0,
         }
     }
 
-    /// send one encoded frame: split it into nal units, cut each into datagrams, seal
-    /// every one, and put them on the socket in order
+    /// whether a picture could be sent. an encrypted share waits for its keys, and the
+    /// first picture after that has to be a whole one, so none is made before
+    pub async fn ready(&self) -> bool {
+        #[cfg(feature = "dave")]
+        if let Some(group) = &self.dave {
+            return group.lock().await.ready();
+        }
+        true
+    }
+
+    /// send one encoded frame: encrypt it for whoever is watching, split it into nal units,
+    /// cut each into datagrams, seal every one, and put them on the socket in order
     pub async fn send_frame(&mut self, encoded: &[u8]) -> Result<usize, Error> {
-        let units = split_annex_b(encoded);
+        if !self.ready().await {
+            return Ok(0);
+        }
+        #[cfg(feature = "dave")]
+        let sealed = match &self.dave {
+            Some(group) => Some(group.lock().await.encrypt_picture(encoded)?),
+            None => None,
+        };
+        #[cfg(not(feature = "dave"))]
+        let sealed: Option<Vec<u8>> = None;
+        let units = split_annex_b(sealed.as_deref().unwrap_or(encoded));
         let mut sent = 0;
-        for unit in &units {
-            let packets =
-                packets_for(unit, &self.key, self.sequence, self.timestamp, self.ssrc, self.counter)?;
+        for (at, unit) in units.iter().enumerate() {
+            let ends = at + 1 == units.len();
+            let packets = packets_for(
+                unit, &self.key, self.sequence, self.timestamp, self.ssrc, self.counter, ends,
+            )?;
             for packet in &packets {
                 self.socket
                     .send_to(packet, &self.target)
@@ -153,6 +169,9 @@ where
     loop {
         tokio::select! {
             _ = clock.tick() => {
+                if !share.ready().await {
+                    continue;
+                }
                 let encoded = source()?;
                 if encoded.is_empty() {
                     continue;
@@ -206,7 +225,7 @@ mod tests {
         let server = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let target = server.local_addr().unwrap().to_string();
         let client = Arc::new(tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap());
-        let mut share = Share::new(client, target, key(), 4321, 30);
+        let mut share = Share::new(client, target, key(), 4321, 30, None);
 
         // one small unit and one big enough to need fragments
         let mut stream = Vec::new();
@@ -217,7 +236,7 @@ mod tests {
         let sent = share.send_frame(&stream).await.expect("a frame goes out");
         assert!(sent >= 4, "the big unit is fragmented, so several packets: {sent}");
 
-        let mut seen = Vec::new();
+        let (mut seen, mut marks) = (Vec::new(), Vec::new());
         let mut buffer = vec![0u8; 2048];
         for _ in 0..sent {
             let (length, _) = tokio::time::timeout(
@@ -229,9 +248,13 @@ mod tests {
             .unwrap();
             let packet = &buffer[..length];
             assert_eq!(packet[0] & 0x10, 0x10, "the extension bit is set");
-            let body = &packet[12 + 8..];
-            seen.push(video::open_lite(&key(), body).expect("a packet opens"));
+            marks.push(packet[1] & 0x80 != 0);
+            seen.push(super::packet::open(&key(), packet).expect("a packet opens").2);
         }
+
+        // only the very last one ends the picture, not the last of each piece of it
+        assert_eq!(marks.iter().filter(|mark| **mark).count(), 1);
+        assert_eq!(marks.last(), Some(&true));
 
         // the small unit arrives whole, and the big one arrives as fragments that name
         // their type and carry start and end bits
@@ -253,7 +276,7 @@ mod tests {
         let server = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let target = server.local_addr().unwrap().to_string();
         let client = Arc::new(tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap());
-        let mut share = Share::new(client, target, key(), 7, 30);
+        let mut share = Share::new(client, target, key(), 7, 30, None);
         let sent = share.send_frame(&encoded).await.expect("packets go out");
         println!(
             "{}x{} frame, {} bytes encoded, {} packets sent",
@@ -271,7 +294,7 @@ mod tests {
         let server = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let target = server.local_addr().unwrap().to_string();
         let client = Arc::new(tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap());
-        let share = Share::new(client, target, key(), 3, 30);
+        let share = Share::new(client, target, key(), 3, 30, None);
 
         let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
         let mut made = 0;
@@ -295,7 +318,7 @@ mod tests {
         let server = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let target = server.local_addr().unwrap().to_string();
         let client = Arc::new(tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap());
-        let mut share = Share::new(client, target, key(), 1, 30);
+        let mut share = Share::new(client, target, key(), 1, 30, None);
         share.send_frame(&[0, 0, 0, 1, 0x65, 1]).await.unwrap();
         share.send_frame(&[0, 0, 0, 1, 0x65, 2]).await.unwrap();
         assert_eq!(share.frames, 2);

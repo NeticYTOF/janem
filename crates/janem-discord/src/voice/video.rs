@@ -1,18 +1,6 @@
 //! the wire shape of a screen share: the video rtp header, the extension discord puts
-//! on every frame, the lite nonce that video and rtcp are sealed with, and the
-//! fragmentation of one h264 frame into packets that fit a datagram.
-//!
-//! this is read from a working client, `@xijulian/discord-video-stream` 3.2.4, because
-//! discord does not document any of it. the parts that matter and are easy to get
-//! wrong: video does not use the audio nonce, it uses a counter that travels with the
-//! packet; the mode is `xsalsa20_poly1305_lite`; and h264 frames are split with fu-a
-//! rather than being sent whole.
-
-use aead::generic_array::GenericArray;
-use crypto_secretbox::aead::{Aead, KeyInit};
-use crypto_secretbox::XSalsa20Poly1305;
-
-use crate::error::Error;
+//! on every packet, and the fragmentation of one h264 frame into packets that fit a
+//! datagram. they are sealed the same way sound is.
 
 /// h264 is payload type 101 in discord's video
 pub const H264_PAYLOAD_TYPE: u8 = 101;
@@ -41,69 +29,12 @@ pub fn header(
     out
 }
 
-/// the one extension discord sends on video: a playout delay of zero, which says
-/// nothing and is expected all the same
-pub fn extension() -> [u8; 8] {
-    let mut out = [0u8; 8];
-    out[0] = 0xBE;
-    out[1] = 0xDE;
-    out[2..4].copy_from_slice(&1u16.to_be_bytes());
-    out[4] = 5 << 4; // id 5, playout delay
-    out[5] = 1; // length minus one: two bytes
-    out[6] = 0;
-    out[7] = 0;
-    out
-}
+/// what says how long the extension is, which is sent in the clear with the header
+pub const EXTENSION_HEAD: [u8; 4] = [0xBE, 0xDE, 0, 1];
 
-/// the nonce for video and rtcp: a counter in the first four bytes and zeros after it.
-/// this is the lite mode, and it is not the audio nonce, which is built from the header.
-pub fn lite_nonce(counter: u32) -> [u8; 24] {
-    let mut out = [0u8; 24];
-    out[..4].copy_from_slice(&counter.to_be_bytes());
-    out
-}
-
-fn cipher(key: &[u8]) -> Result<XSalsa20Poly1305, Error> {
-    if key.len() != 32 {
-        return Err(Error::Protocol(format!(
-            "video: the secret key was {} bytes and it has to be 32",
-            key.len()
-        )));
-    }
-    Ok(XSalsa20Poly1305::new(GenericArray::from_slice(key)))
-}
-
-/// seal a payload with the lite nonce, and return the sealed body followed by the four
-/// bytes of counter the other end needs to open it
-pub fn seal_lite(key: &[u8], counter: u32, payload: &[u8]) -> Result<Vec<u8>, Error> {
-    let cipher = cipher(key)?;
-    let body = cipher
-        .encrypt(GenericArray::from_slice(&lite_nonce(counter)), payload)
-        .map_err(|_| Error::Protocol("video: sealing a packet failed".into()))?;
-    let mut out = body;
-    out.extend_from_slice(&counter.to_be_bytes());
-    Ok(out)
-}
-
-/// open a sealed body that carries its own counter at the end
-pub fn open_lite(key: &[u8], body: &[u8]) -> Result<Vec<u8>, Error> {
-    if body.len() < 4 + 16 {
-        return Err(Error::Protocol(format!(
-            "video: a body of {} bytes is too short to hold a packet",
-            body.len()
-        )));
-    }
-    let (sealed, counter) = body.split_at(body.len() - 4);
-    let counter = u32::from_be_bytes([counter[0], counter[1], counter[2], counter[3]]);
-    let cipher = cipher(key)?;
-    cipher
-        .decrypt(GenericArray::from_slice(&lite_nonce(counter)), sealed)
-        .map_err(|_| {
-            Error::Protocol(
-                "video: a packet would not open, so the key is wrong or it was tampered with".into(),
-            )
-        })
-}
+/// the one extension discord sends on video: a playout delay of zero, which says nothing
+/// and is expected all the same. it is sealed with the picture. number 5, three bytes long
+pub const EXTENSION: [u8; 4] = [5 << 4 | 2, 0, 0, 0];
 
 /// split one h264 access unit into the payloads of the packets that carry it. a unit
 /// that fits goes as it is; a bigger one is split into fu-a fragments, which is the
@@ -144,10 +75,6 @@ pub fn fragment_h264(unit: &[u8], room: usize) -> Vec<Vec<u8>> {
 mod tests {
     use super::*;
 
-    fn key() -> Vec<u8> {
-        (0..32u8).collect()
-    }
-
     #[test]
     fn the_video_header_carries_the_marker_bit_on_the_last_packet() {
         let first = header(1, 90000, 7, false, true);
@@ -157,38 +84,6 @@ mod tests {
         assert_eq!(last[1], 101 | 0x80);
         assert_eq!(&last[2..4], &[0, 2]);
         assert_eq!(&last[8..12], &[0, 0, 0, 7]);
-    }
-
-    #[test]
-    fn the_extension_is_the_playout_delay_discord_expects() {
-        let ext = extension();
-        assert_eq!(&ext[0..2], &[0xBE, 0xDE]);
-        assert_eq!(&ext[2..4], &[0, 1]);
-        assert_eq!(ext[4], 5 << 4);
-        assert_eq!(ext[5], 1);
-    }
-
-    #[test]
-    fn the_lite_nonce_is_a_counter_then_zeros() {
-        let nonce = lite_nonce(258);
-        assert_eq!(&nonce[..4], &[0, 0, 1, 2]);
-        assert_eq!(&nonce[4..], &[0u8; 20]);
-    }
-
-    #[test]
-    fn a_packet_sealed_with_the_lite_nonce_opens_back_with_its_own_counter() {
-        let payload: Vec<u8> = (0..200u8).map(|i| i.wrapping_mul(3)).collect();
-        let body = seal_lite(&key(), 42, &payload).unwrap();
-        assert_eq!(&body[body.len() - 4..], &42u32.to_be_bytes());
-        assert_eq!(open_lite(&key(), &body).unwrap(), payload);
-    }
-
-    #[test]
-    fn a_packet_sealed_with_another_key_will_not_open() {
-        let body = seal_lite(&key(), 1, b"frame").unwrap();
-        let mut other = key();
-        other[0] ^= 0xFF;
-        assert!(open_lite(&other, &body).is_err());
     }
 
     #[test]

@@ -19,12 +19,13 @@ impl Seat {
         self.ws.send(Message::Text(body.to_string().into())).await.unwrap();
     }
 
-    /// the next thing the client says that is not a heartbeat
+    /// the next thing the client says that is not a heartbeat, or what a share says about
+    /// itself once it is up
     async fn hear(&mut self) -> Message {
         loop {
             let wait = std::time::Duration::from_secs(5);
             let said = tokio::time::timeout(wait, self.ws.next()).await.expect("nothing was said").unwrap().unwrap();
-            if !matches!(&said, Message::Text(text) if text.contains("\"op\":3,") || text.contains("\"seq_ack\"")) {
+            if !matches!(&said, Message::Text(text) if ["\"op\":12", "\"op\":5", "\"seq_ack\""].iter().any(|beside| text.contains(beside))) {
                 return said;
             }
         }
@@ -50,13 +51,25 @@ fn ticket() -> VoiceTicket {
 
 /// start a client, and give back its call when it is up and the server's end of it
 async fn come(user: u64) -> (tokio::task::JoinHandle<Result<VoiceConnection, crate::error::Error>>, Seat, Value) {
-    let door = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("ws://{}", door.local_addr().unwrap());
+    let (door, url) = door().await;
     let call = tokio::spawn(async move {
         let (signals, _said) = tokio::sync::mpsc::channel(8);
         let callers: CallersHandle = Default::default();
         handshake(url, &ticket(), &user.to_string(), signals, callers).await
     });
+    let (seat, hello) = greet(door).await;
+    assert_eq!(hello["d"]["server_id"], "10");
+    (call, seat, hello)
+}
+
+async fn door() -> (tokio::net::TcpListener, String) {
+    let door = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}", door.local_addr().unwrap());
+    (door, url)
+}
+
+/// say hello to whoever comes in, and hear who they are
+async fn greet(door: tokio::net::TcpListener) -> (Seat, Value) {
     let ws = tokio_tungstenite::accept_async(door.accept().await.unwrap().0).await.unwrap();
     #[cfg(feature = "dave")]
     let udp = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
@@ -67,8 +80,8 @@ async fn come(user: u64) -> (tokio::task::JoinHandle<Result<VoiceConnection, cra
     };
     seat.say(json!({ "op": 8, "d": { "v": 8, "heartbeat_interval": 60 } })).await;
     let hello = seat.hear_json().await;
-    assert_eq!((hello["op"].clone(), hello["d"]["server_id"].clone()), (json!(0), json!("10")));
-    (call, seat, hello)
+    assert_eq!(hello["op"], 0);
+    (seat, hello)
 }
 
 #[cfg(not(feature = "dave"))]
@@ -122,14 +135,9 @@ mod encrypted {
         }
     }
 
-    #[tokio::test]
-    async fn two_people_are_let_into_a_call_and_one_hears_the_other() {
-        let (one, mut a, hello) = come(1).await;
-        assert_eq!(hello["d"]["max_dave_protocol_version"], 1);
-        let (two, mut b, _) = come(2).await;
-        a.seat(100).await;
-        b.seat(200).await;
-        let (mut one, two) = (one.await.unwrap().unwrap(), two.await.unwrap().unwrap());
+    /// the server lets the second into a group with the first, and both have keys they do not
+    /// use yet
+    async fn exchange(a: &mut Seat, b: &mut Seat, group: u64) {
         // each says who they are as soon as the call is encrypted, without being asked
         let _ = a.hear_bytes(26).await;
         let package = b.hear_bytes(26).await;
@@ -142,11 +150,11 @@ mod encrypted {
         a.send(2, 25, &sender).await;
         b.send(2, 25, &sender).await;
 
-        // it asks the first to let the second in. the group goes by the channel, not the server
+        // it asks the first to let the second in. the group goes by its own number
         let crypto = OpenMlsRustCrypto::default();
         let package = KeyPackageIn::tls_deserialize_exact_bytes(&package).unwrap();
         let package = package.validate(crypto.crypto(), ProtocolVersion::Mls10).unwrap();
-        let group = GroupId::from_slice(&11u64.to_be_bytes());
+        let group = GroupId::from_slice(&group.to_be_bytes());
         let add = ExternalProposal::new_add::<OpenMlsRustCrypto>(
             package, group, GroupEpoch::from(0), &signer, SenderExtensionIndex::new(0),
         );
@@ -159,22 +167,19 @@ mod encrypted {
         let commit = &both[..both.len() - welcome.len()];
         a.send(4, 29, &[&[0, 7], commit].concat()).await;
         b.send(3, 30, &[&[0, 7], welcome].concat()).await;
-        for seat in [&mut a, &mut b] {
+        for seat in [&mut *a, &mut *b] {
             let ready = seat.hear_json().await;
             assert_eq!(ready, json!({ "op": 23, "d": { "transition_id": 7 } }));
         }
+    }
 
-        // nothing is said until everybody is ready, and it is never said in the clear
-        let mut packet = [0u8; 512];
-        one.send_frame(b"too early").await.unwrap();
-        assert!(a.udp.try_recv_from(&mut packet).is_err(), "sound went out without a key");
-        for seat in [&mut a, &mut b] {
+    /// it says that everybody is ready, and waits until both have heard
+    async fn begin(a: &mut Seat, b: &mut Seat) {
+        for seat in [&mut *a, &mut *b] {
             seat.say(json!({ "op": 22, "seq": 9, "d": { "transition_id": 7 } })).await;
         }
-        b.say(json!({ "op": 5, "d": { "speaking": 1, "ssrc": 100, "user_id": "1" } })).await;
-
         // the heartbeat says how far the client has heard, which is when it has the keys
-        for seat in [&mut a, &mut b] {
+        for seat in [a, b] {
             let caught_up = async {
                 loop {
                     if let Some(Ok(Message::Text(text))) = seat.ws.next().await
@@ -188,6 +193,26 @@ mod encrypted {
             };
             tokio::time::timeout(std::time::Duration::from_secs(5), caught_up).await.expect("a heartbeat");
         }
+    }
+
+    #[tokio::test]
+    async fn two_people_are_let_into_a_call_and_one_hears_the_other() {
+        let (one, mut a, hello) = come(1).await;
+        assert_eq!(hello["d"]["max_dave_protocol_version"], 1);
+        let (two, mut b, _) = come(2).await;
+        a.seat(100).await;
+        b.seat(200).await;
+        let (mut one, two) = (one.await.unwrap().unwrap(), two.await.unwrap().unwrap());
+        // the group goes by the channel, not the server
+        exchange(&mut a, &mut b, 11).await;
+
+        // nothing is said until everybody is ready, and it is never said in the clear
+        let mut packet = [0u8; 512];
+        one.send_frame(b"too early").await.unwrap();
+        assert!(a.udp.try_recv_from(&mut packet).is_err(), "sound went out without a key");
+        b.say(json!({ "op": 5, "d": { "speaking": 1, "ssrc": 100, "user_id": "1" } })).await;
+
+        begin(&mut a, &mut b).await;
 
         one.send_frame(b"an opus frame").await.unwrap();
         let (length, _) = a.udp.recv_from(&mut packet).await.unwrap();
@@ -197,5 +222,69 @@ mod encrypted {
         let mut keys = keys.lock().await;
         assert_eq!(keys.user_for(100), Some(1));
         assert_eq!(keys.decrypt_opus(1, &sealed).unwrap(), b"an opus frame");
+    }
+
+    #[cfg(feature = "video")]
+    #[tokio::test]
+    async fn a_screen_that_is_shared_is_seen_by_who_is_let_in() {
+        use crate::voice::{capture, stream, watch};
+        let mut shares = Vec::new();
+        let mut seats = Vec::new();
+        for (user, ssrc) in [("1", 100), ("2", 200)] {
+            let (door, url) = door().await;
+            shares.push(tokio::spawn(async move {
+                let ticket = stream::StreamTicket {
+                    server_id: "1201".into(),
+                    channel_id: "1200".into(),
+                    ..Default::default()
+                };
+                stream::connect_at(url, &ticket, user, 64, 48, 12, 1000).await
+            }));
+            let (mut seat, hello) = greet(door).await;
+            assert_eq!(hello["d"]["max_dave_protocol_version"], 1);
+            assert_eq!(hello["d"]["channel_id"], "1200");
+            seat.seat(ssrc).await;
+            seats.push(seat);
+        }
+        let mut up = Vec::new();
+        for share in shares {
+            up.push(share.await.unwrap().unwrap());
+        }
+        let [a, b] = &mut seats[..] else { panic!("two of them") };
+        // the group is one below the server
+        exchange(a, b, 1200).await;
+
+        // light on the right and dark on the left, so that it can be told from any other
+        let pixels: Vec<u8> = (0..64 * 48u32).flat_map(|at| [[(at % 64 * 4) as u8; 3].as_slice(), &[255]].concat()).collect();
+        let frame = capture::frame_from_rgba(&pixels, 64, 48, 64).unwrap();
+        let picture = capture::Encoder::new().unwrap().encode(&frame).unwrap();
+        let mut share = up[0].share(12);
+        assert_eq!(share.send_frame(&picture).await.unwrap(), 0, "it went out without a key");
+        begin(a, b).await;
+        let sent = share.send_frame(&picture).await.unwrap();
+        assert!(sent >= 3, "what the decoder needs, and the picture: {sent}");
+
+        let mut whole = None;
+        let mut assembler = watch::Assembler::new();
+        for at in 1..=sent {
+            let mut packet = [0u8; 2048];
+            let (length, _) = a.udp.recv_from(&mut packet).await.unwrap();
+            let incoming = watch::parse(&packet[..length]).unwrap();
+            assert_eq!((incoming.ssrc, incoming.last), (101, at == sent));
+            let payload = watch::open(&up[1].key_bytes(), &packet[..length]).unwrap();
+            whole = assembler.push(&payload, incoming.timestamp, incoming.last);
+        }
+        let whole = whole.expect("the picture is whole");
+        assert_ne!(whole, picture, "the server can see it");
+        let keys = up[1].dave.clone().expect("a group");
+        let opened = keys.lock().await.decrypt_picture(1, &whole).unwrap();
+        let seen = watch::Player::new().unwrap().picture(&opened).unwrap().expect("a picture");
+        assert_eq!((seen.width, seen.height), (64, 48));
+        assert!(seen.pixel(60, 24).0 > seen.pixel(3, 24).0 + 100);
+
+        // the server ending it is heard, rather than filming on for nobody
+        a.ws.close(None).await.unwrap();
+        let over = tokio::time::timeout(std::time::Duration::from_secs(2), up[0].ended()).await;
+        assert!(over.expect("it ended").to_string().contains("share"));
     }
 }

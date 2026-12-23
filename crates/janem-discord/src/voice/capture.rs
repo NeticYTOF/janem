@@ -133,7 +133,7 @@ impl Encoder {
     /// viewer who joins late does not stare at grey
     pub fn encode(&mut self, frame: &Frame) -> Result<Vec<u8>, Error> {
         self.frames += 1;
-        if self.frames == 1 || self.frames % 60 == 0 {
+        if self.frames == 1 || self.frames % 24 == 0 {
             self.inner.force_intra_frame();
         }
         // the encoder wants one buffer with the brightness plane first and the two

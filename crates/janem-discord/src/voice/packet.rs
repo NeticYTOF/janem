@@ -79,16 +79,19 @@ pub fn seal(
     ssrc: u32,
     frame: &[u8],
 ) -> Result<Vec<u8>, Error> {
-    let cipher = cipher(key)?;
-    let header = header(sequence, timestamp, ssrc);
-    let body = cipher
+    seal_behind(key, count, &header(sequence, timestamp, ssrc), frame)
+}
+
+/// seal anything behind a header that is sent in the clear
+pub fn seal_behind(key: &[u8], count: u32, header: &[u8], inside: &[u8]) -> Result<Vec<u8>, Error> {
+    let body = cipher(key)?
         .encrypt(
             GenericArray::from_slice(&nonce(count.to_be_bytes())),
-            Payload { msg: frame, aad: &header },
+            Payload { msg: inside, aad: header },
         )
         .map_err(|_| Error::Protocol("voice: sealing a frame failed".into()))?;
-    let mut packet = Vec::with_capacity(HEADER_LEN + body.len() + NONCE_LEN);
-    packet.extend_from_slice(&header);
+    let mut packet = Vec::with_capacity(header.len() + body.len() + NONCE_LEN);
+    packet.extend_from_slice(header);
     packet.extend_from_slice(&body);
     packet.extend_from_slice(&count.to_be_bytes());
     Ok(packet)

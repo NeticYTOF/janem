@@ -211,6 +211,21 @@ impl Dave {
             .map_err(|e| Error::Protocol(format!("voice: dave would not seal a frame: {e}")))
     }
 
+    /// seal one h264 picture with the group key
+    pub fn encrypt_picture(&mut self, frame: &[u8]) -> Result<Vec<u8>, Error> {
+        self.session
+            .encrypt(MediaType::VIDEO, Codec::H264, frame)
+            .map(|sealed| sealed.into_owned())
+            .map_err(|e| Error::Protocol(format!("share: dave would not seal a picture: {e}")))
+    }
+
+    /// open one picture that came from someone else
+    pub fn decrypt_picture(&mut self, user_id: u64, frame: &[u8]) -> Result<Vec<u8>, Error> {
+        self.session
+            .decrypt(user_id, MediaType::VIDEO, frame)
+            .map_err(|e| Error::Protocol(format!("share: dave would not open a picture: {e}")))
+    }
+
     /// open one opus frame that came from someone else. they can be heard before this side
     /// has a key of its own to talk with
     pub fn decrypt_opus(&mut self, user_id: u64, frame: &[u8]) -> Result<Vec<u8>, Error> {

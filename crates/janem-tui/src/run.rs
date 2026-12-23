@@ -2643,7 +2643,7 @@ fn pick_settings(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
         }
         "status" => app.choose(crate::app::Choice::Status),
         "custom status" => app.edit_activity(),
-        "messages kept per channel" => app.choose(crate::app::Choice::Cache),
+        "messages kept" => app.choose(crate::app::Choice::Cache),
         "sign out" => {
             if app.confirm_signout {
                 app.confirm_signout = false;
@@ -8018,7 +8018,7 @@ mod tests {
             .unwrap()
             .items
             .iter()
-            .position(|row| row.label == "messages kept per channel")
+            .position(|row| row.label == "messages kept")
             .expect("the row is there");
         app.overlay.as_mut().unwrap().selected = index;
         handle_key(&mut app, key(KeyCode::Enter));

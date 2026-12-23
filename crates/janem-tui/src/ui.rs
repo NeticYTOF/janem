@@ -66,12 +66,22 @@ fn plate(app: &App, name: &str, color: Color, room: usize) -> Span<'static> {
     Span::styled(fit(name, room), Style::default().fg(ink).bg(color).add_modifier(Modifier::BOLD))
 }
 
+/// the tile beside what somebody says: their first letter on their colour
+fn tile(app: &App, name: &str, color: Color) -> Span<'static> {
+    let first = name.chars().find(|ch| ch.is_alphanumeric()).unwrap_or('\u{2022}');
+    let letter: String = first.to_uppercase().collect();
+    let letter = if cell_width(&letter) == 1 { format!(" {letter} ") } else { fit(&format!("{letter} "), 3) };
+    Span::styled(letter, plate(app, "", color, 0).style)
+}
+
 /// where the words of the conversation start and how long a line of them is. the
 /// composer, the drawer and the cards about a message all line up with it
 #[derive(Debug, Clone, Copy)]
 struct Column {
     /// how far into the pane the words start: the two cells the marks beside them take
     text: u16,
+    /// how much further in the words of a message start, with whose they are beside them
+    hang: u16,
     /// how long a line of words is
     measure: u16,
 }
@@ -80,7 +90,7 @@ impl Column {
     fn of(width: u16) -> Self {
         // a line runs to the edge of the pane, and the grid says how wide that can get
         let text = 2;
-        Self { text, measure: width.saturating_sub(text + 2).max(10) }
+        Self { text, hang: if width >= 56 { 4 } else { 0 }, measure: width.saturating_sub(text + 2).max(10) }
     }
 }
 
@@ -140,7 +150,7 @@ fn paint(buf: &mut Buffer, app: &App, area: Rect) {
         // that is being looked at
         if overlay.kind != crate::app::OverlayKind::Looks {
             let open = app.motion.enter("hush", 200.0);
-            paint::veil(buf, area, theme.paper(), 0.3 * open);
+            paint::veil(buf, area, theme.paper(), 0.5 * open);
         }
         // the picture viewer is the one box that is not a list, so it draws itself
         if overlay.kind == crate::app::OverlayKind::Viewer {
@@ -438,7 +448,7 @@ mod tests {
     #[test]
     fn one_row_is_filled_and_it_is_the_one_the_keys_are_on() {
         let mut app = main_app();
-        let accent = app.theme.color(Token::Accent);
+        let accent = app.theme.lit();
         for (width, height) in [(80u16, 24u16), (100, 30), (140, 40)] {
             for pane in [Pane::Guilds, Pane::Channels, Pane::Members] {
                 app.focus = pane;
@@ -463,14 +473,21 @@ mod tests {
                 app.focus = focus;
                 let buffer = cells(&app, width, height);
                 let at = app.regions.get();
-                let accent = app.theme.color(Token::Accent);
+                let info = app.theme.color(Token::Info);
+                let grounds = [
+                    app.theme.lit(),
+                    app.theme.near(),
+                    // a reaction, and a card or code
+                    app.theme.wash(info, info, 0.18),
+                    app.theme.wash(info, app.theme.color(Token::Faint), 0.09),
+                ];
                 for y in 0..height {
                     for x in 0..width {
                         let cell = &buffer[(x, y)];
                         let talk = (at.messages.x..at.messages.right()).contains(&x);
                         let name = talk && cell.fg == app.theme.paper();
                         assert!(
-                            cell.bg == Color::Reset || cell.bg == accent || name,
+                            cell.bg == Color::Reset || grounds.contains(&cell.bg) || name,
                             "{width}x{height} {focus:?}: ({x}, {y}) is filled with {:?}",
                             cell.bg
                         );
@@ -513,6 +530,41 @@ mod tests {
                             cell.symbol()
                         );
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_word_on_a_wash_reads_in_every_look() {
+        use crate::paint::contrast;
+        for look in crate::Look::ALL {
+            for (focus, popup) in [
+                (Pane::Channels, None),
+                (Pane::Messages, None),
+                (Pane::Members, None),
+                (Pane::Messages, Some(OverlayKind::Settings)),
+                (Pane::Messages, Some(OverlayKind::Actions)),
+            ] {
+                let mut app = main_app();
+                app.theme.wear(look);
+                app.focus = focus;
+                app.message_index = 2;
+                if let Some(kind) = popup {
+                    app.open_overlay(kind);
+                }
+                let buffer = cells(&app, 120, 40);
+                let card = app.popup_area.get();
+                for (at, cell) in buffer.content.iter().enumerate() {
+                    let (x, y) = buffer.pos_of(at);
+                    let letter = cell.symbol().chars().all(char::is_alphanumeric);
+                    // the page behind a popup is quiet on purpose
+                    let behind = popup.is_some() && !card.contains((x, y).into());
+                    if cell.bg == Color::Reset || !letter || behind {
+                        continue;
+                    }
+                    let ratio = contrast(cell.fg, cell.bg);
+                    assert!(ratio >= 3.5, "{} {focus:?} ({x}, {y}) {:?} is {ratio:.2}", look.name(), cell.symbol());
                 }
             }
         }
@@ -710,9 +762,11 @@ mod tests {
         let at = app.overlay.as_ref().unwrap().items.iter().position(|item| item.label == "motion");
         app.overlay.as_mut().unwrap().selected = at.expect("the motion row");
         let frame = crate::dump_frame(&app, 80, 24);
-        assert!(frame.contains("on - lists glide and popups open"), "{frame}");
+        assert!(frame.contains("lists glide and popups open"), "{frame}");
+        assert!(frame.contains("\u{2501}\u{25cf} on"), "the switch is thrown: {frame}");
         // and a row that fits is not said twice
-        app.overlay.as_mut().unwrap().selected = 0;
+        let version = app.overlay.as_ref().unwrap().items.iter().position(|item| item.label == "version");
+        app.overlay.as_mut().unwrap().selected = version.expect("the version row");
         let frame = crate::dump_frame(&app, 80, 24);
         assert_eq!(frame.matches("0.1.0").count(), 1, "{frame}");
     }
@@ -813,13 +867,13 @@ mod tests {
             let row = |y: u16| -> String {
                 (at.messages.x..at.messages.right()).map(|x| buffer[(x, y)].symbol()).collect()
             };
-            // the plates start where the words do, and each has its clock right beside it
+            // the tiles start where the box's words do, then the name, and its clock beside it
             let clocks: Vec<String> =
                 (0..height).map(&row).filter(|row| row.contains("9:4")).collect();
             assert!(!clocks.is_empty(), "{width}x{height}");
             for row in clocks {
                 let said: String = row.chars().skip(2).collect();
-                let beside = ["agneya 9:4", "aarav 9:4"].iter().any(|head| said.starts_with(head));
+                let beside = [" A  agneya  9:4", " A  aarav  9:4", "agneya 9:4", "aarav 9:4"].iter().any(|head| said.starts_with(head));
                 assert!(beside, "{width}x{height}: {row:?}");
             }
             // the box is as wide as the pane, edge to edge
@@ -1367,7 +1421,7 @@ mod tests {
         app.snapshot.messages[1].at = Some(1_000 + 420);
         app.snapshot.messages[1].reply_to = Some(("m8".into(), "aarav".into()));
         let frame = crate::dump_frame(&app, 100, 30);
-        assert_eq!(frame.matches("aarav 9:4").count(), 1, "{frame}");
+        assert_eq!(frame.matches("aarav  9:4").count(), 1, "{frame}");
         app.snapshot.messages[1].reply_to = None;
 
         // the same two, any longer apart, are two messages again
@@ -2124,7 +2178,7 @@ mod tests {
         let frame = crate::dump_frame(&app, 100, 30);
         let row = frame
             .lines()
-            .find(|line| line.contains("  a-name"))
+            .find(|line| line.contains(" a-name"))
             .unwrap_or_default()
             .to_owned();
         // the name gives way with a cut, and the badge that says why the channel matters

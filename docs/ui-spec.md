@@ -60,16 +60,19 @@ Three things hold in every theme:
 
 - no theme fills the window. the paper is asked of the terminal as its own background
   (OSC 10, 11 and 12) and given back on the way out, so a see-through terminal stays
-  see-through. the only filled cells are the row the keys are on, nameplates and the cursor.
+  see-through. the only filled cells are the row the keys are on, the message the cursor is on,
+  tiles, reactions, cards, code and the cursor, and each but the tiles is a wash of a colour
+  over the paper, never more of it than leaves the words readable.
 - a person is a tile: their role colour when they have one, else one of eight picked by id.
-- the accent is you: the row the keys are on, mentions, the card round the picked message
+- the accent is you: the row the keys are on, mentions, the wash behind the picked message
   and the rim of the box while you are writing in it (which also says `writing`). the list
   the keys are in wears the theme's mark beside its title.
 
-A message is a plate with its clock one cell beside it, its words on the rows under that,
-and one row of air before somebody else speaks. What the same person says within seven
+A message is a tile with a person's first letter on their colour, their name and the clock
+beside it, its words hanging under the name, and one row of air before somebody else speaks. What the same person says within seven
 minutes goes straight under, a reply included, with no plate, no clock and no air; its
-clock shows at the end of its first line while the cursor is on it. Plates and words start
+clock shows at the end of its first line while the cursor is on it. In a pane under 56 cells there is no room to hang the words, so the name itself is the
+tile and the words start under it. Tiles start
 two cells into the pane, and the two cells hold the marks beside a message. A day line has
 air before it and none after. Every title, channel, person and divider is one row, and the
 only air in a list is the row between two groups of people. These are concord's numbers

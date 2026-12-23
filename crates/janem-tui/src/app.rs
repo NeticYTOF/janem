@@ -735,7 +735,7 @@ fn settings_items(app: &App) -> Vec<OverlayItem> {
         });
     }
     items.push(OverlayItem {
-        label: "messages kept per channel".to_owned(),
+        label: "messages kept".to_owned(),
         key: Some("enter".to_owned()),
         description: Some(app.settings.messages_per_channel.to_string()),
     });
@@ -783,7 +783,35 @@ fn settings_items(app: &App) -> Vec<OverlayItem> {
         key: Some("enter".to_owned()),
         description: Some("after editing the file".to_owned()),
     });
+    items.sort_by_key(|item| settings_group(&item.label).0);
     items
+}
+
+/// which part of the settings a line is in: where that comes, and what it is called. what can
+/// be changed comes first and what is only true comes last
+pub(crate) fn settings_group(label: &str) -> (u8, &'static str) {
+    match label {
+        "account" | "status" | "custom status" | "sign out" => (0, "you"),
+        "theme" | "scenery" | "motion" | "single colours" => (1, "look"),
+        "pictures" | "24 hour time" | "send typing" | "messages kept" => (2, "messages"),
+        "notifications" | "noise filter" => (3, "sound and alerts"),
+        "keys" | "keymap problems" | "keymap problem" | "reload keys" => (4, "keys"),
+        _ => (5, "about"),
+    }
+}
+
+/// which heading a command goes under, and where that heading comes
+fn command_group(group: &str) -> (u8, &'static str) {
+    match group {
+        "switch" | "search" | "inbox" => (0, "go"),
+        "compose" | "any" => (1, "write"),
+        "message" | "picture" => (2, "message"),
+        "channel" => (3, "channel"),
+        "thread" | "forum" => (4, "threads"),
+        "servers" => (5, "servers"),
+        "voice" => (6, "call"),
+        _ => (7, "janem"),
+    }
 }
 
 /// the card for whoever is selected in the member list
@@ -1535,7 +1563,7 @@ fn action_items(app: &App) -> Vec<OverlayItem> {
         item("copy link".to_owned(), Some("L"), None),
         item("edit".to_owned(), Some(&key(Binding::MessageEdit)), Some("yours only")),
         item("delete".to_owned(), Some(&key(Binding::MessageDelete)), whose),
-        item("pin".to_owned(), Some(&key(Binding::Pins)), Some("needs perms")),
+        item("pin".to_owned(), Some(&key(Binding::Pins)), None),
         item("copy message id".to_owned(), Some("I"), None),
         item("translate".to_owned(), Some("T"), None),
     ];
@@ -2563,9 +2591,9 @@ impl App {
                         self.settings.messages_per_channel = count;
                         let saved = self.save_setting("", "messages_per_channel", &count.to_string());
                         self.notice = Some(if saved {
-                            format!("messages kept per channel: {count}, from the next start")
+                            format!("messages kept: {count}, from the next start")
                         } else {
-                            format!("messages kept per channel: {count}, for this run only")
+                            format!("messages kept: {count}, for this run only")
                         });
                     }
                     _ => self.notice = Some(format!("{value} is not a number of messages")),
@@ -5155,10 +5183,11 @@ pub(crate) fn overlay_for(
         // every key here comes from the keymap, so a remapped key shows the key
         // that actually fires it instead of the one it shipped with
         OverlayKind::Palette => {
-PALETTE
-                .iter()
+            let mut rows: Vec<_> = PALETTE.iter().collect();
+            rows.sort_by_key(|(_, _, group)| command_group(group).0);
+            rows.into_iter()
                 .map(|(label, binding, group)| {
-                    item(label, Some(&keymap.keys_label(*binding)), Some(group))
+                    item(label, Some(&keymap.keys_label(*binding)), Some(command_group(group).1))
                 })
                 .collect()
         }

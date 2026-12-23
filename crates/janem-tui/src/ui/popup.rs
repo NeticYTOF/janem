@@ -208,6 +208,13 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     if !rows.is_empty() {
         let name = format!("popup:{kind:?}");
         let offset = paint::list(&mut page, app, &name, list, &rows, Some(selected), true, tone);
+        // how far down the list is goes on the frame itself, not on a second line beside it
+        for y in list.top()..list.bottom() {
+            if page[(list.right() - 1, y)].symbol() == paint::THUMB {
+                page[(list.right() - 1, y)].set_symbol(" ");
+                page[(list.right(), y)].set_symbol(paint::THUMB).set_fg(theme.color(Token::Accent));
+            }
+        }
         *app.popup_rows.borrow_mut() = owners
             .iter()
             .enumerate()
@@ -455,6 +462,9 @@ fn rows(
     // the descriptions start in one column, so they can be read down as well as across.
     // the column comes from the whole list, not from what the filter left of it, so it
     // does not shuffle while somebody types
+    // the commands are under headings until something is typed, and then the best match is
+    // what matters and each says what it is about
+    let grouped = kind == OverlayKind::Palette && overlay.query.is_empty();
     let described = !hidden(kind)
         && overlay.items.iter().any(|item| item.description.as_ref().is_some_and(|d| !d.is_empty()));
     let swatch = match kind {
@@ -479,24 +489,32 @@ fn rows(
     for (index, item) in items.iter().enumerate() {
         let here = index == overlay.selected.min(items.len() - 1);
         let mut description = item.description.clone().unwrap_or_default();
-        // the key list is grouped the way the file is, under a heading each
-        if kind == OverlayKind::Keymap {
-            let (name, rest) = match description.split_once(": ") {
-                Some((name, rest)) if !name.contains(' ') => (name.to_owned(), rest.to_owned()),
-                _ => ("always".to_owned(), description.clone()),
-            };
-            if name != group {
-                if !out.is_empty() {
-                    out.push(Row { inert: true, ..Row::default() });
-                }
-                out.push(Row {
-                    left: vec![Span::styled(name.clone(), theme.bold(Token::Info))],
-                    inert: true,
-                    ..Row::default()
-                });
-                group = name;
+        // a long list that is about several things says which, under a heading each
+        let heading = match kind {
+            OverlayKind::Keymap => {
+                let (name, rest) = match description.split_once(": ") {
+                    Some((name, rest)) if !name.contains(' ') => (name.to_owned(), rest.to_owned()),
+                    _ => ("always".to_owned(), description.clone()),
+                };
+                description = rest;
+                Some(name)
             }
-            description = rest;
+            OverlayKind::Settings => Some(crate::app::settings_group(&item.label).1.to_owned()),
+            _ if grouped => Some(std::mem::take(&mut description)),
+            _ => None,
+        };
+        if let Some(name) = heading
+            && name != group
+        {
+            if !out.is_empty() {
+                out.push(Row { inert: true, ..Row::default() });
+            }
+            out.push(Row {
+                left: vec![Span::styled(name.clone(), theme.bold(Token::Info))],
+                inert: true,
+                ..Row::default()
+            });
+            group = name;
         }
         if here {
             selected = out.len();
@@ -551,6 +569,14 @@ fn rows(
         if described && !place && !description.is_empty() {
             let used = paint::width_of(&left);
             left.push(Span::raw(" ".repeat((column + 2).saturating_sub(used).max(2))));
+            // something that is on or off is a switch, and the words after it say what that means
+            if kind == OverlayKind::Settings {
+                let on = description.strip_prefix("on - ");
+                if let Some(rest) = on.or_else(|| description.strip_prefix("off - ")) {
+                    left.extend(switch(theme, on.is_some()));
+                    description = rest.to_owned();
+                }
+            }
             let used = paint::width_of(&left);
             let token = if kind == OverlayKind::Keymap { Token::Text } else { Token::Muted };
             long = cell_width(&description) > room.saturating_sub(used + gap);
@@ -587,6 +613,18 @@ fn rows(
         });
     }
     Listed { rows: out, owners, selected, cut, whole: whole_words }
+}
+
+/// a switch, thrown one way or the other. it says which as well, since a shape alone is a riddle
+fn switch(theme: &Theme, on: bool) -> [Span<'static>; 2] {
+    let nerd = theme.icons != crate::icons::Icons::unicode();
+    let (shape, word, token) = match (on, nerd) {
+        (true, true) => ("\u{2501}\u{25cf}", " on   ", Token::Accent),
+        (false, true) => ("\u{25cb}\u{2501}", " off  ", Token::Faint),
+        (true, false) => ("[x]", " on   ", Token::Accent),
+        (false, false) => ("[ ]", " off  ", Token::Faint),
+    };
+    [Span::styled(shape, theme.bold(token)), Span::styled(word, theme.style(if on { Token::Text } else { Token::Faint }))]
 }
 
 /// whether picking a row takes something away for good

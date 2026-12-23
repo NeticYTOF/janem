@@ -7,7 +7,7 @@
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 
 use crate::app::App;
@@ -266,30 +266,34 @@ pub fn raised(theme: &Theme, plane: Color) -> Color {
     mix(plane, theme.color(Token::TextStrong), 0.15)
 }
 
-/// turn a run of cells to ink on one colour, whatever colours the words had
+/// light a row: a wash of a colour behind it, and words that read on the wash
 ///
-/// a swatch is a picture of a colour rather than a word, and a nameplate has a ground of
-/// its own rather than the row's, so those two keep what they came with
-fn ink(buf: &mut Buffer, theme: &Theme, area: Rect, ground: Color, color: Color) {
+/// a colour that means something - somebody's role, a count, a swatch - is kept wherever it
+/// can still be read, and a nameplate has a ground of its own and keeps that
+fn light(buf: &mut Buffer, theme: &Theme, area: Rect, ground: Color, color: Color) {
     let area = area.intersection(buf.area);
+    let strong = theme.color(Token::TextStrong);
+    let wash = theme.wash(color, strong, 0.3);
     for y in area.top()..area.bottom() {
         for x in area.left()..area.right() {
             let cell = &mut buf[(x, y)];
             if cell.bg != ground {
                 continue;
             }
-            cell.set_bg(color);
-            if cell.symbol() != "\u{2588}" {
-                cell.set_fg(theme.color(Token::Bg));
+            cell.set_bg(wash);
+            if cell.symbol() != "\u{2588}" && contrast(cell.fg, wash) < 4.5 {
+                cell.set_fg(strong);
             }
         }
     }
+    buf.set_style(area, Style::default().add_modifier(Modifier::BOLD));
+    buf[(area.x, area.y)].set_symbol(theme.icons.selection.trim_end()).set_fg(color);
 }
 
 /// draw a list, and say how far it was scrolled
 ///
-/// the row the keys are on is filled with the accent and written in ink, and it is the
-/// only thing on screen that is, so there is never a question of where a key will land.
+/// the row the keys are on is washed with the accent and has a bar of it at its edge, and it
+/// is the only row on screen that has both, so there is never a question of where a key will land.
 /// it fills on the frame the key arrives; the row it left cools down behind it
 #[allow(clippy::too_many_arguments)]
 pub fn list(
@@ -367,7 +371,7 @@ pub fn long_list(
             mark(buf, theme, line);
         }
         if here && focused && !row.heading {
-            ink(buf, theme, line, ground, row.fill.unwrap_or(theme.color(Token::Accent)));
+            light(buf, theme, line, ground, row.fill.unwrap_or(theme.color(Token::Accent)));
         }
     }
     thumb(buf, theme, area, offset, total);

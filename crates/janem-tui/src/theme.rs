@@ -204,6 +204,29 @@ impl Theme {
         crate::paint::mix(hex(ring[one]), hex(ring[(one + 1) % ring.len()]), at.fract())
     }
 
+    /// the paper with some of a colour in it, as much as `most` and no more than leaves
+    /// `words` readable on it
+    pub fn wash(&self, color: Color, words: Color, most: f32) -> Color {
+        let mut share = most;
+        loop {
+            let ground = crate::paint::mix(self.paper(), color, share);
+            if share < 0.05 || crate::paint::contrast(words, ground) >= 4.5 {
+                return ground;
+            }
+            share -= 0.03;
+        }
+    }
+
+    /// what is behind the row the keys are on
+    pub fn lit(&self) -> Color {
+        self.wash(self.color(Token::Accent), self.color(Token::TextStrong), 0.3)
+    }
+
+    /// what is behind the message the cursor is on, which has a lot of words to read
+    pub fn near(&self) -> Color {
+        self.wash(self.color(Token::Accent), self.color(Token::Faint), 0.1)
+    }
+
     /// the colour somebody gets when their server has not given them one
     pub fn hue(&self, at: u64) -> Color {
         let hues = if self.look.recipe().light { &INKS } else { &GLAZES };

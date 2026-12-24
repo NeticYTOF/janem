@@ -2233,9 +2233,30 @@ fn apply_dispatch(cache: &CacheView, name: &str, body: &Value) -> Option<ClientE
     })
 }
 
+/// a page of those who put one emoji on a message, and a last line that asks for the next one
+async fn reacted(
+    rest: &Rest,
+    channel: ChannelId,
+    message: MessageId,
+    emoji: String,
+    after: Option<UserId>,
+) -> Result<Vec<crate::Row>, Error> {
+    let wire = crate::rest::encode_query(&emoji);
+    let from = after.map(|id| format!("&after={id}")).unwrap_or_default();
+    let path = format!("/channels/{channel}/messages/{message}/reactions/{wire}?limit=100{from}");
+    let people: Value = rest.read(&path).await?;
+    let mut rows = crate::ask::reactor_rows(&emoji, &people);
+    let last = people.as_array().filter(|people| people.len() >= 100).and_then(|people| crate::model::user_in(people.last()?));
+    if let Some(last) = last {
+        let said = format!("{}  more of them", emoji.split(':').next().unwrap_or(&emoji));
+        rows.push(crate::Row { more: Some(crate::Ask::MoreReactors(channel, message, emoji, last)), ..crate::Row::said(said) });
+    }
+    Ok(rows)
+}
+
 /// ask one question and lay the answer out as rows
 async fn answer(rest: &Rest, cache: &CacheView, ask: crate::Ask) -> Result<Vec<crate::Row>, Error> {
-    use crate::ask::{message_row, person_rows, reactor_rows, search_query, search_rows, thread_row};
+    use crate::ask::{message_row, person_rows, search_query, search_rows, thread_row};
     use crate::{Ask, Row};
     let mut rows = match ask {
         Ask::Translate(channel, message) => {
@@ -2253,12 +2274,11 @@ async fn answer(rest: &Rest, cache: &CacheView, ask: crate::Ask) -> Result<Vec<c
             });
             let mut rows = Vec::new();
             for emoji in emoji {
-                let wire = crate::rest::encode_query(&emoji);
-                let path = format!("/channels/{channel}/messages/{message}/reactions/{wire}?limit=100");
-                rows.extend(reactor_rows(&emoji, &rest.read(&path).await?));
+                rows.extend(reacted(rest, channel, message, emoji, None).await?);
             }
             rows
         }
+        Ask::MoreReactors(channel, message, emoji, after) => reacted(rest, channel, message, emoji, Some(after)).await?,
         Ask::Person(user, guild) => {
             let server = guild.map_or_else(String::new, |guild| format!("&guild_id={guild}"));
             let profile = rest.read(&format!("/users/{user}/profile?with_mutual_guilds=true{server}")).await?;
@@ -3983,6 +4003,32 @@ mod tests {
             sent["op"] == 14 && sent["d"]["channels"].get("11").is_some()
         });
         assert!(looked, "discord was never asked to say what goes on in it");
+    }
+
+    #[tokio::test]
+    async fn whoever_reacted_is_listed_past_the_first_hundred() {
+        let people = |ids: std::ops::Range<u64>| {
+            let people = ids.map(|id| json!({ "id": id.to_string(), "username": format!("p{id}") }));
+            &*json!(people.collect::<Vec<_>>()).to_string().leak()
+        };
+        let (base, _asked) = answering(Box::leak(Box::new([
+            ("GET /channels/7/messages/5/reactions/cat%3A8?limit=100&after=299", people(300..303)),
+            ("GET /channels/7/messages/5/reactions/cat%3A8?limit=100", people(200..300)),
+            ("GET /channels/7/messages/5/reactions/", people(1..3)),
+        ])))
+        .await;
+        let rest = Rest::with_base("t".to_owned(), &base).unwrap();
+        let cache = CacheView::new(Cache::new());
+        let said = json!({ "id": "5", "channel_id": "7", "content": "hey", "author": { "id": "9", "username": "kim" },
+            "reactions": [{ "count": 103, "me": false, "emoji": { "id": "8", "name": "cat" } },
+                { "count": 2, "me": false, "emoji": { "id": null, "name": "x" } }] });
+        cache.writer().write().unwrap().keep_message(&said).unwrap();
+        let rows = answer(&rest, &cache, crate::Ask::Reactors(ChannelId(7), MessageId(5))).await.unwrap();
+        assert_eq!(rows.len(), 100 + 1 + 2);
+        assert_eq!((rows[100].text.as_str(), rows[102].text.as_str()), ("cat  more of them", "x  p2"));
+        let rows = answer(&rest, &cache, rows[100].more.clone().expect("the rest can be asked for")).await.unwrap();
+        assert_eq!((rows.len(), rows[2].text.as_str()), (3, "cat  p302"));
+        assert!(rows.iter().all(|row| row.more.is_none()));
     }
 
     #[tokio::test]

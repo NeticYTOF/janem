@@ -12,6 +12,8 @@ pub enum Ask {
     Translate(ChannelId, MessageId),
     /// who put each reaction on a message
     Reactors(ChannelId, MessageId),
+    /// those who put one of them there, from after somebody, where one page was not all
+    MoreReactors(ChannelId, MessageId, String, UserId),
     /// somebody's profile, and the note you keep on them
     Person(UserId, Option<GuildId>),
     /// the messages that mentioned you lately, or those from before one of them

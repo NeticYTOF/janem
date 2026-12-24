@@ -100,6 +100,12 @@ pub struct Standing {
     pub locked: bool,
     pub closed: bool,
     pub pinned: bool,
+    /// this account started it
+    pub mine: bool,
+    /// how many minutes of quiet it closes by itself after
+    pub quiet: Option<u64>,
+    /// how many seconds there have to be between two messages of one person
+    pub pace: u32,
 }
 
 /// how long a typing line is worth showing
@@ -550,6 +556,11 @@ impl Cache {
             locked: row.is_some_and(Channel::is_locked),
             closed: row.is_some_and(is_over),
             pinned: row.is_some_and(|row| row.flags & (1 << 1) != 0),
+            mine: row.is_some_and(|row| self.is_me(row.owner_id.map(|id| id.0))),
+            quiet: row
+                .and_then(|row| row.thread_metadata.as_ref()?.get("auto_archive_duration"))
+                .and_then(Value::as_u64),
+            pace: row.and_then(|row| row.rate_limit_per_user).unwrap_or(0),
         })
     }
 
@@ -3094,6 +3105,22 @@ mod tests {
             { "type": 10, "content": "a title" }, { "type": 9, "components": [{ "type": 10, "content": "and more" }] }] }] }));
         assert_eq!(card.content, "a title\nand more");
         assert_eq!(tell(3, json!({ "type": 7 })).content, "*joined the server*");
+    }
+
+    #[test]
+    fn a_thread_says_whose_it_is_and_when_it_closes() {
+        let mut cache = ready(json!([server("10", json!([{ "id": "11", "type": 0 }]), json!([]))]));
+        let me = cache.me.as_ref().unwrap().id.to_string();
+        let mut thread = json!({ "id": "22", "guild_id": "10", "type": 11, "name": "t", "parent_id": "11", "owner_id": me,
+            "rate_limit_per_user": 60, "thread_metadata": { "archived": false, "locked": false, "auto_archive_duration": 4320 } });
+        cache.apply("THREAD_CREATE", &thread).unwrap();
+        let stands = |cache: &Cache| cache.standing(22).map(|now| (now.mine, now.quiet, now.pace)).unwrap();
+        assert_eq!(stands(&cache), (true, Some(4320), 60));
+        thread["owner_id"] = json!("404");
+        thread["thread_metadata"]["auto_archive_duration"] = json!(60);
+        thread["rate_limit_per_user"] = json!(0);
+        cache.apply("THREAD_UPDATE", &thread).unwrap();
+        assert_eq!(stands(&cache), (false, Some(60), 0));
     }
 
     #[test]

@@ -24,6 +24,10 @@ pub enum Chore {
     Archive(ChannelId, bool),
     /// stop everyone but moderators writing in a thread, or let them again
     Lock(ChannelId, bool),
+    /// close a thread by itself after so many minutes of quiet: 60, 1440, 4320 or 10080
+    Quiet(ChannelId, u64),
+    /// how many seconds somebody waits between two messages in a thread, 0 for none
+    Pace(ChannelId, u32),
     /// keep a post at the top of its forum, or let it go
     PinPost(ChannelId, bool),
     /// delete a thread and what was said in it
@@ -78,6 +82,12 @@ pub(crate) fn request(chore: Chore, until: Option<String>) -> Option<(&'static s
         }
         Chore::Archive(channel, on) => ("PATCH", format!("/channels/{channel}"), Some(json!({ "archived": on }))),
         Chore::Lock(channel, on) => ("PATCH", format!("/channels/{channel}"), Some(json!({ "locked": on }))),
+        Chore::Quiet(channel, minutes) => {
+            ("PATCH", format!("/channels/{channel}"), Some(json!({ "auto_archive_duration": minutes })))
+        }
+        Chore::Pace(channel, seconds) => {
+            ("PATCH", format!("/channels/{channel}"), Some(json!({ "rate_limit_per_user": seconds })))
+        }
         Chore::ThreadNews(channel, flags) => {
             ("PATCH", format!("/channels/{channel}/thread-members/@me/settings"), Some(json!({ "flags": flags })))
         }
@@ -116,6 +126,15 @@ mod tests {
         assert_eq!(call(Chore::Accept(UserId(9))), ("PUT", path.clone(), Some(json!({}))));
         assert_eq!(call(Chore::Unrelate(UserId(9))), ("DELETE", path.clone(), None));
         assert_eq!(call(Chore::Ignore(UserId(9), false)), ("DELETE", format!("{path}/ignore"), None));
+    }
+
+    #[test]
+    fn a_thread_closes_by_itself_and_goes_as_slowly_as_it_was_told_to() {
+        let call = |chore| request(chore, None).expect("a call");
+        let path = "/channels/9".to_owned();
+        let (quiet, pace) = (Chore::Quiet(ChannelId(9), 4320), Chore::Pace(ChannelId(9), 60));
+        assert_eq!(call(quiet), ("PATCH", path.clone(), Some(json!({ "auto_archive_duration": 4320 }))));
+        assert_eq!(call(pace), ("PATCH", path, Some(json!({ "rate_limit_per_user": 60 }))));
     }
 
     #[test]

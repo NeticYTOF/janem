@@ -5893,6 +5893,14 @@ fn as_it_stands(app: &App, words: String, action: Action) -> Option<(String, Act
         Chore::Archive(id, on) => (at(id.0), at(id.0).is_some_and(|now| now.closed == on)),
         Chore::Lock(id, on) => (at(id.0), at(id.0).is_some_and(|now| now.locked == on)),
         Chore::PinPost(id, on) => (at(id.0), at(id.0).is_some_and(|now| now.pinned == on)),
+        Chore::Quiet(id, minutes) => {
+            let now = at(id.0).is_some_and(|now| now.quiet == Some(minutes));
+            return Some((if now { format!("{words} (now)") } else { words }, action));
+        }
+        Chore::Pace(id, seconds) => {
+            let now = at(id.0).is_some_and(|now| now.pace == seconds);
+            return Some((if now { format!("{words} (now)") } else { words }, action));
+        }
         Chore::ServerNews(id, level) => {
             let now = at(id.0).is_some_and(|now| now.level.map(u32::from) == Some(u32::from(level)));
             return Some((if now { format!("{words} (now)") } else { words }, action));
@@ -5941,9 +5949,29 @@ fn chores(app: &App) -> Vec<(String, Action)> {
             ("pin in the forum", Chore::PinPost(thread, true)),
             ("unpin from the forum", Chore::PinPost(thread, false)),
             ("delete the thread", Chore::DeleteThread(thread)),
+            ("close after an hour of quiet", Chore::Quiet(thread, 60)),
+            ("close after a day of quiet", Chore::Quiet(thread, 1440)),
+            ("close after three days of quiet", Chore::Quiet(thread, 4320)),
+            ("close after a week of quiet", Chore::Quiet(thread, 10080)),
+            ("no wait between messages", Chore::Pace(thread, 0)),
+            ("10 seconds between messages", Chore::Pace(thread, 10)),
+            ("a minute between messages", Chore::Pace(thread, 60)),
+            ("5 minutes between messages", Chore::Pace(thread, 300)),
+            ("an hour between messages", Chore::Pace(thread, 3600)),
         ] {
-            let moderating = matches!(chore, Chore::Lock(..) | Chore::PinPost(..) | Chore::DeleteThread(_));
-            if !moderating || app.may(janem_discord::permission::MANAGE_THREADS) {
+            let stands = app.standings.get(&thread.0).copied();
+            let (closed, locked) = stands.map_or((false, false), |now| (now.closed, now.locked));
+            let moderator = app.may(janem_discord::permission::MANAGE_THREADS);
+            // whoever started it may close it, and anybody may open one that is not locked
+            let allowed = match chore {
+                Chore::Lock(..) | Chore::PinPost(..) | Chore::DeleteThread(_) | Chore::Pace(..) => moderator,
+                Chore::Archive(_, true) | Chore::Quiet(..) => moderator || stands.is_none_or(|now| now.mine),
+                Chore::Archive(_, false) => moderator || !locked,
+                _ => true,
+            };
+            // discord changes nothing about a closed one until it is opened again
+            let shut = closed && matches!(chore, Chore::Lock(..) | Chore::PinPost(..) | Chore::Pace(..) | Chore::Quiet(..));
+            if allowed && !shut {
                 out.push((words.to_owned(), Action::Chore(chore)));
             }
         }
@@ -10561,6 +10589,33 @@ mod tests {
         }
         for words in ["follow this thread", "reopen the thread", "lock", "unpin from the forum"] {
             assert!(!has(&now, words), "{words}: {now:?}");
+        }
+        app.standings.insert(22, Standing { quiet: Some(1440), pace: 60, ..Standing::default() });
+        let now = rows(&mut app);
+        for words in ["close after a day of quiet (now)", "close after a week of quiet", "a minute between messages (now)"] {
+            assert!(has(&now, words), "{words}: {now:?}");
+        }
+        // a closed one has to be opened before anything else about it changes
+        app.standings.insert(22, Standing { closed: true, locked: true, ..Standing::default() });
+        let now = rows(&mut app);
+        assert!(has(&now, "reopen the thread") && has(&now, "delete the thread"), "{now:?}");
+        for words in ["unlock", "pin in the forum", "close after a week of quiet", "a minute between messages"] {
+            assert!(!has(&now, words), "{words}: {now:?}");
+        }
+        // somebody who looks after nothing here closes their own and no other
+        app.granted = Some(janem_discord::permission::VIEW | janem_discord::permission::SEND);
+        let closed = |mine, closed, locked| Standing { mine, closed, locked, ..Standing::default() };
+        for (stands, words, offered) in [
+            (closed(false, false, false), "close the thread", false),
+            (closed(true, false, false), "close the thread", true),
+            (closed(true, false, false), "close after a day of quiet", true),
+            (closed(true, false, false), "a minute between messages", false),
+            (closed(false, true, false), "reopen the thread", true),
+            (closed(true, true, true), "reopen the thread", false),
+        ] {
+            app.standings.insert(22, stands);
+            let now = rows(&mut app);
+            assert_eq!(has(&now, words), offered, "{words}, {stands:?}: {now:?}");
         }
     }
 

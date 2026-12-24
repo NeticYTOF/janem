@@ -673,6 +673,9 @@ pub struct Channel {
     pub last_pin_timestamp: Option<i64>,
     #[serde(default)]
     pub rate_limit_per_user: Option<u32>,
+    /// who started it, for a thread
+    #[serde(default)]
+    pub owner_id: Option<UserId>,
     /// how many people a voice channel holds, or 0 for as many as come
     #[serde(default, deserialize_with = "or_default")]
     pub user_limit: u32,

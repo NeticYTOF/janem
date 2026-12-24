@@ -331,9 +331,10 @@ fn preview(buf: &mut Buffer, app: &App, area: Rect) {
     };
     let theme = &app.theme;
     paint::frame(buf, theme, card, theme.color(Token::BorderFocus));
+    let still = app.watching.is_some() && app.watch_paused;
     let title = [
-        Span::styled("\u{25cf} ", theme.style(Token::Danger)),
-        Span::styled(format!("preview: {}", share.name), theme.bold(Token::TextStrong)),
+        Span::styled("\u{25cf} ", theme.style(if still { Token::Muted } else { Token::Danger })),
+        Span::styled(format!("preview: {}{}", share.name, if still { ", paused" } else { "" }), theme.bold(Token::TextStrong)),
     ];
     paint::write(buf, card.x + 1, card.y + 1, card.right(), &title);
     // a picture is light on dark whatever the paper is, or a light look would show a negative

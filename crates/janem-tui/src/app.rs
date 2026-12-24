@@ -2284,6 +2284,8 @@ pub struct App {
     pub preview: Option<Preview>,
     /// whose share is being watched, by id and name, from when it is asked for
     pub watching: Option<(String, String)>,
+    /// whoever shows that share has stopped for a moment
+    pub watch_paused: bool,
     /// the newest message each channel had when it was last left, so coming back shows
     /// where the new ones start
     pub read_marks: std::collections::HashMap<String, String>,
@@ -2536,6 +2538,7 @@ impl App {
     camera: false,
     preview: None,
     watching: None,
+    watch_paused: false,
     read_marks: std::collections::HashMap::new(),
     read_marks_path: None,
     reconnecting_since: None,

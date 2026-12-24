@@ -312,6 +312,13 @@ impl Live {
                     row.speaking = user_ids.iter().any(|id| *id == row.user_id);
                 }
             }
+            janem_discord::ClientEvent::WatchPaused { paused } => {
+                app.watch_paused = paused;
+                if let Some((_, name)) = &app.watching {
+                    app.notice = Some(if paused { format!("{name} paused the share") } else { format!("{name}'s share goes on") });
+                }
+                self.dirty = true;
+            }
             janem_discord::ClientEvent::WatchEnded { reason } => {
                 app.watching = None;
                 (app.preview, app.preview_big) = (None, false);
@@ -6016,7 +6023,7 @@ fn pick_stream(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Actio
         return Action::None;
     };
     let on = app.watching.as_ref().is_none_or(|(now, _)| *now != id);
-    (app.preview, app.preview_big) = (None, false);
+    (app.preview, app.preview_big, app.watch_paused) = (None, false, false);
     app.watching = on.then(|| (id.clone(), item.label.clone()));
     app.notice = Some(if on { format!("asking for {}'s share, S makes it big", item.label) } else { "not watching any more".to_owned() });
     Action::WatchShare { user: id.parse().ok().filter(|_| on).map(janem_discord::UserId) }
@@ -12767,6 +12774,15 @@ mod tests {
         live.pump(&mut app);
         let shown = app.preview.clone().expect("a picture");
         assert_eq!((shown.name.as_str(), shown.blocks[0][0]), ("zoetrope", 70));
+        // one that stands still says so, or it looks like it broke
+        for (paused, title) in [(true, "preview: zoetrope, paused"), (false, "preview: zoetrope ")] {
+            sender.try_send(ClientEvent::WatchPaused { paused }).unwrap();
+            live.pump(&mut app);
+            app.overlay = None;
+            let frame = crate::dump_frame(&app, 120, 40);
+            assert!(frame.contains(title), "{frame}");
+        }
+        assert_eq!(app.notice.as_deref(), Some("zoetrope's share goes on"));
         assert_eq!(picks(&mut app), Action::WatchShare { user: None }, "enter on it again stops");
         assert!(app.preview.is_none() && app.watching.is_none());
 

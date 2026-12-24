@@ -516,6 +516,11 @@ pub enum ClientEvent {
         /// it is the share that was asked for, and not a camera in the call
         watched: bool,
     },
+    /// a share being watched stands still for now, or goes on again
+    WatchPaused {
+        /// true while it stands still
+        paused: bool,
+    },
     /// a share being watched is over, or could not be watched. the call goes on
     WatchEnded {
         /// why, in words, when there is something to say
@@ -1279,7 +1284,12 @@ async fn run_loop(
                                 share_ticket.session_id = ticket.session_id.clone();
                             }
                         }
-                        if watched.hears(&name, &body, &ticket.session_id) {
+                        let stood = watched.paused;
+                        let ended = watched.hears(&name, &body, &ticket.session_id);
+                        if watched.paused != stood {
+                            let _ = events.send(ClientEvent::WatchPaused { paused: watched.paused }).await;
+                        }
+                        if ended {
                             watched = Watched::default();
                             let reason = Some(crate::voice::stream::why_over(&body).to_owned());
                             let _ = events.send(ClientEvent::WatchEnded { reason }).await;
@@ -2041,6 +2051,8 @@ struct Watched {
     /// what discord calls it, and nothing when none is wanted
     key: String,
     ticket: crate::voice::stream::StreamTicket,
+    /// whoever shows it has stopped for a moment, and no pictures come
+    paused: bool,
     #[cfg(all(feature = "audio", feature = "video"))]
     task: Option<Ends<()>>,
 }
@@ -2051,6 +2063,9 @@ impl Watched {
         use crate::voice::stream;
         if self.key.is_empty() || body["stream_key"].as_str() != Some(&self.key) {
             return false;
+        }
+        if let ("STREAM_CREATE" | "STREAM_UPDATE", Some(paused)) = (name, body["paused"].as_bool()) {
+            self.paused = paused;
         }
         match name {
             "STREAM_CREATE" => {
@@ -3879,6 +3894,19 @@ mod tests {
             }
         }
         assert_eq!(asked(&mut bench, 20).await, "guild:10:11:2");
+        // whoever shows it can stop for a moment, and only a change of that is news
+        for (who, paused) in [("3", true), ("2", false), ("2", true), ("2", true), ("2", false)] {
+            let body = json!({ "stream_key": format!("guild:10:11:{who}"), "paused": paused, "viewer_ids": ["1"] });
+            bench.signals.send(hear("STREAM_UPDATE", body)).await.unwrap();
+        }
+        for expected in [true, false] {
+            let paused = loop {
+                if let Some(ClientEvent::WatchPaused { paused }) = bench.events.recv().await {
+                    break paused;
+                }
+            };
+            assert_eq!(paused, expected);
+        }
         // it ends for whoever watches when it ends for whoever shows it
         for who in ["3", "2"] {
             let body = json!({ "stream_key": format!("guild:10:11:{who}"), "reason": "stream_ended" });

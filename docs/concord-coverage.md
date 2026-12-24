@@ -33,12 +33,12 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 
 | id | verdict | where, or what is missing |
 | --- | --- | --- |
-| SHELL-001 | partial | `tui/ui.rs` main draws the four panes, each under its own title. missing: one header line over all of them, that is the status line at the foot |
+| SHELL-001 | implemented | `tui/ui/head.rs` draws the one line over the four panes (name, version, a newer version, the deafened mark); `tui/ui.rs` main lays out header, panes, status |
 | SHELL-001a | implemented | `tui/ui/grid.rs` Grid::of keeps forty columns for the conversation and takes from the lists first |
-| SHELL-002 | partial | widths are kept by `tui/app.rs` remember_channel_width and remember_member_width. missing: hiding and showing a pane by hand, only the width of the window does it |
-| SHELL-003 | partial | `tui/app.rs` focus_next by tab, h and l, and the arrows. missing: the number keys, which vote in polls |
-| SHELL-004 | partial | `tui/run.rs` resize_pane on `<` and `>`, and dragging an edge. missing: a width for the servers, and the alt keys |
-| SHELL-005 | partial | `tui/ui/status.rs` says the name, the connection, the call and the keys. missing: the version, a deafened mark and a new-version notice |
+| SHELL-002 | implemented | widths are kept by `tui/app.rs` remember_channel_width, remember_member_width and remember_rail_width; `H` hides and shows a list (`App::toggle_pane`, `Grid::without`), kept in `ui.hidden` |
+| SHELL-003 | implemented | `tui/app.rs` focus_next by tab, h and l, and the arrows; `1`-`4` focus the four panes (`tui/run.rs`), and a poll under the cursor takes the digit first |
+| SHELL-004 | implemented | `tui/run.rs` resize_pane on `<` and `>` and alt+h / alt+l, dragging any of the three edges, and the `servers wide` settings row |
+| SHELL-005 | implemented | `tui/ui/status.rs` says the name, the connection, the call and the keys; the version, the new-version notice and the deafened mark are on the header line (`tui/ui/head.rs`) |
 | SHELL-005a | implemented | `tui/ui/status.rs` draw fits the connection's reason to the room it has |
 | SHELL-006 | absent | janem stays open and says it is offline instead: `tui/ui/status.rs`, `tui/ui/side.rs` presence_note |
 | SHELL-007a | implemented | `tui/run.rs` dispatch asks first, with y and n as keys |
@@ -46,8 +46,8 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | SHELL-007c | partial | `tui/run.rs` dispatch opens a server, a channel or a person. missing: on a message it opens the menu rather than its thread or file |
 | SHELL-007d | implemented | `tui/run.rs` load_older and at_a_gap, from single steps and half pages |
 | SHELL-007e | partial | search on `/` and a channel filter on ctrl+f. missing: a search over the people and a filter over the servers |
-| SHELL-007f | partial | `tui/keymap.rs` Keymap::leader_step reaches the settings, the inbox and the switcher. missing: showing and hiding panes, your own profile and a redraw |
-| SHELL-007g | partial | v joins and leaves, s shares, ctrl+t opens the microphone. missing: deafening yourself |
+| SHELL-007f | partial | `tui/keymap.rs` Keymap::leader_step reaches the settings, the inbox and the switcher. hiding and showing a pane is `H` on its own pane, not a leader letter. missing: your own profile and a redraw |
+| SHELL-007g | implemented | v joins and leaves, s shares, ctrl+t opens the microphone, alt+m deafens and undeafens (`Command::SetDeaf`, kept in `ui.self_deaf`) |
 | SHELL-007h | absent | the settings are one list, `tui/app.rs` OverlayKind::Settings |
 | SHELL-007i | absent | ctrl+n is the settings and ctrl+p the switcher, `tui/keymap.rs` |
 | SHELL-007j | partial | the message actions and marking a server read have keys of their own. missing: the rest of the server, channel and thread actions, which are only in their list |

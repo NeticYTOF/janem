@@ -274,8 +274,7 @@ impl Session {
 
     /// forget everything, for a fresh identify
     pub fn clear(&mut self) {
-        self.id = None;
-        self.sequence = None;
+        *self = Self::default();
     }
 }
 
@@ -308,7 +307,16 @@ pub async fn run(
 ) {
     let mut session = Session::default();
     let mut attempt: u32 = 0;
-    let mut signals = signals;
+    // whoever reads these can be away for a while, as when a draft is open in an editor. the
+    // socket is not to wait for them: discord hangs up on a connection that goes quiet
+    let (mut waiting, mut line) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Some(signal) = line.recv().await {
+            if signals.send(signal).await.is_err() {
+                return;
+            }
+        }
+    });
 
     loop {
         if *shutdown.borrow() {
@@ -325,7 +333,7 @@ pub async fn run(
             &target,
             &mut presence,
             &mut session,
-            &mut signals,
+            &mut waiting,
             &mut shutdown,
             &mut outbound,
         )
@@ -333,25 +341,21 @@ pub async fn run(
         {
             Ok(Outcome::Shutdown) => return,
             Ok(Outcome::Fatal(reason)) => {
-                let _ = signals.send(GatewaySignal::AuthFailed { reason }).await;
+                let _ = waiting.send(GatewaySignal::AuthFailed { reason });
                 return;
             }
             Ok(Outcome::Reconnect { reason, resumable }) => {
-                let _ = signals
-                    .send(GatewaySignal::Disconnected { reason, resumable })
-                    .await;
+                let _ = waiting.send(GatewaySignal::Disconnected { reason, resumable });
                 if !resumable {
                     session.clear();
                 }
                 attempt = tries(attempt, began.elapsed());
             }
             Err(err) => {
-                let _ = signals
-                    .send(GatewaySignal::Disconnected {
-                        reason: err.to_string(),
-                        resumable: session.resumable(),
-                    })
-                    .await;
+                let _ = waiting.send(GatewaySignal::Disconnected {
+                    reason: err.to_string(),
+                    resumable: session.resumable(),
+                });
                 // the address to come back to may be what is wrong, and the first one takes a
                 // session back as well
                 session.resume_url = None;
@@ -380,7 +384,7 @@ async fn connect_once(
     url: &str,
     presence: &mut Value,
     session: &mut Session,
-    signals: &mut mpsc::Sender<GatewaySignal>,
+    signals: &mut mpsc::UnboundedSender<GatewaySignal>,
     shutdown: &mut tokio::sync::watch::Receiver<bool>,
     outbound: &mut mpsc::UnboundedReceiver<Value>,
 ) -> Result<Outcome, Error> {
@@ -406,9 +410,7 @@ async fn connect_once(
     };
 
     let interval = Duration::from_millis(hello.heartbeat_interval);
-    let _ = signals
-        .send(GatewaySignal::Connected { heartbeat_interval: interval })
-        .await;
+    let _ = signals.send(GatewaySignal::Connected { heartbeat_interval: interval });
 
     let first = if session.resumable() {
         resume(
@@ -519,9 +521,7 @@ async fn connect_once(
                 match frame.op {
                     op::HEARTBEAT_ACK => {
                         awaiting_ack = false;
-                        let _ = signals
-                            .send(GatewaySignal::Latency(last_heartbeat.elapsed()))
-                            .await;
+                        let _ = signals.send(GatewaySignal::Latency(last_heartbeat.elapsed()));
                     }
                     op::HEARTBEAT => {
                         write
@@ -560,24 +560,18 @@ async fn connect_once(
                                 .and_then(|v| v.as_str())
                                 .map(str::to_owned);
                             if let Some(id) = session.id.clone() {
-                                let _ = signals
-                                    .send(GatewaySignal::Identified { session_id: id })
-                                    .await;
+                                let _ = signals.send(GatewaySignal::Identified { session_id: id });
                             }
                         } else if name == "RESUMED"
                             && let Some(id) = session.id.clone()
                         {
-                            let _ = signals
-                                .send(GatewaySignal::Resumed { session_id: id })
-                                .await;
+                            let _ = signals.send(GatewaySignal::Resumed { session_id: id });
                         }
-                        let _ = signals
-                            .send(GatewaySignal::Dispatch {
-                                name,
-                                body: frame.d,
-                                sequence: session.sequence.unwrap_or(0),
-                            })
-                            .await;
+                        let _ = signals.send(GatewaySignal::Dispatch {
+                            name,
+                            body: frame.d,
+                            sequence: session.sequence.unwrap_or(0),
+                        });
                     }
                     other => {
                         tracing::debug!(op = other, "ignoring gateway opcode");
@@ -675,6 +669,75 @@ mod tests {
         assert_eq!(way_back("wss://gateway-us-east1-b.discord.gg/", first), wanted);
         assert_eq!(way_back(wanted, first), wanted);
         assert_eq!(way_back("ws://127.0.0.1:1", "ws://127.0.0.1:1"), "ws://127.0.0.1:1");
+    }
+
+    /// the first frames of a connection, answered as far as the hello
+    async fn greeted(
+        listener: &tokio::net::TcpListener,
+        interval: u64,
+    ) -> tokio_tungstenite::WebSocketStream<tokio::net::TcpStream> {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+        let hello = json!({ "op": 10, "d": { "heartbeat_interval": interval } });
+        ws.send(WsMessage::Text(hello.to_string().into())).await.unwrap();
+        ws
+    }
+
+    #[tokio::test]
+    async fn a_session_that_is_over_is_not_begun_again_where_it_was_to_be_picked_up() {
+        let first = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let back = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", first.local_addr().unwrap());
+        let (signals, mut heard) = mpsc::channel(64);
+        let (_stop, stopped) = tokio::sync::watch::channel(false);
+        let (_say, said) = mpsc::unbounded_channel();
+        tokio::spawn(async move { while heard.recv().await.is_some() {} });
+        tokio::spawn(run("t".to_owned(), url, presence_update("online", None), signals, stopped, said));
+        let mut ws = greeted(&first, 60000).await;
+        let back_at = format!("ws://{}", back.local_addr().unwrap());
+        for frame in [
+            json!({ "op": 0, "t": "READY", "s": 1, "d": { "session_id": "s", "resume_gateway_url": back_at } }),
+            json!({ "op": 9, "d": false }),
+        ] {
+            ws.send(WsMessage::Text(frame.to_string().into())).await.unwrap();
+        }
+        tokio::select! {
+            _ = greeted(&first, 60000) => {}
+            _ = greeted(&back, 60000) => panic!("a new session was asked of the address for old ones"),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_connection_is_kept_alive_while_nobody_is_reading_what_comes() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        // the interface is behind an editor, and takes nothing until that is closed
+        let (signals, mut heard) = mpsc::channel(2);
+        let (_stop, stopped) = tokio::sync::watch::channel(false);
+        let (_say, said) = mpsc::unbounded_channel();
+        tokio::spawn(run("t".to_owned(), url, presence_update("online", None), signals, stopped, said));
+        let mut ws = greeted(&listener, 50).await;
+        for at in 1..20 {
+            let frame = json!({ "op": 0, "t": "TYPING_START", "s": at, "d": {} });
+            ws.send(WsMessage::Text(frame.to_string().into())).await.unwrap();
+        }
+        let mut beats = 0;
+        while beats < 5 {
+            let frame = tokio::time::timeout(Duration::from_secs(2), ws.next()).await;
+            let Ok(Some(Ok(WsMessage::Text(text)))) = frame else { panic!("silent after {beats}: {frame:?}") };
+            if serde_json::from_str::<Value>(text.as_str()).unwrap()["op"] == 1 {
+                beats += 1;
+                ws.send(WsMessage::Text(json!({ "op": 11 }).to_string().into())).await.unwrap();
+            }
+        }
+        // and all of it is there once somebody reads again, in the order it came
+        let mut next = 1;
+        while next < 20 {
+            if let Some(GatewaySignal::Dispatch { sequence, .. }) = heard.recv().await {
+                assert_eq!(sequence, next);
+                next += 1;
+            }
+        }
     }
 
     #[test]

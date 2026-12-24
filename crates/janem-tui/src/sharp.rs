@@ -628,7 +628,8 @@ fn part(plate: &Plate, placed: &Placed, cell: (u32, u32)) -> [usize; 4] {
 fn makers() -> (Sender<Job>, Receiver<(Key, Option<Plate>)>) {
     let (jobs, asked) = channel::<Job>();
     let (done, made) = channel();
-    std::thread::spawn(move || {
+    let named = std::thread::Builder::new().name(crate::media::THREAD.to_owned());
+    let _ = named.spawn(move || {
         for (key, dots, few) in asked {
             // a file somebody else made can be anything at all, and one that cannot be read is
             // one picture less and not the end of the rest
@@ -643,7 +644,7 @@ fn makers() -> (Sender<Job>, Receiver<(Key, Option<Plate>)>) {
 
 fn make(key: &Key, (wide, tall): (u32, u32), few: bool) -> Option<Plate> {
     use image::imageops::FilterType::Lanczos3;
-    let picture = image::ImageReader::open(&key.path).ok()?.with_guessed_format().ok()?.decode().ok()?;
+    let picture = crate::media::read(std::path::Path::new(&key.path)).ok()?;
     let mut page = image::RgbaImage::new(wide, tall);
     if key.round || key.size == EMOJI {
         // a face is a circle in the middle of its cells, and an emoji is all of itself

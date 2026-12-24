@@ -8,8 +8,8 @@
 //! - if the file cannot be read or decoded, the caller draws a placeholder line
 //!   instead. A broken image never breaks the frame.
 //!
-//! Nothing here blocks: decoding happens once per file and the result is cached as
-//! rows ready to draw.
+//! Nothing here blocks a frame: a file is read once for each size, on a thread of its own
+//! while the interface runs, and the result is kept as rows ready to draw.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -236,6 +236,16 @@ pub fn half_blocks_or_why(
     width: u16,
     height: u16,
 ) -> Result<Rendered, String> {
+    Ok(half_blocks_of(&read(path)?, width, height))
+}
+
+/// the most a picture may take once it is unpacked. a small file can say it is any size
+const UNPACKED: u64 = 256 * 1024 * 1024;
+
+/// a picture as it is meant to be looked at: a phone writes down which way up it was held
+/// rather than turning the picture round
+pub fn read(path: &std::path::Path) -> Result<image::DynamicImage, String> {
+    use image::ImageDecoder;
     let file = image::ImageReader::open(path).map_err(|error| match error.kind() {
         std::io::ErrorKind::NotFound => "still downloading".to_owned(),
         std::io::ErrorKind::PermissionDenied => "the file cannot be read".to_owned(),
@@ -243,10 +253,16 @@ pub fn half_blocks_or_why(
     })?;
     // what a file is called is not always what it is
     let file = file.with_guessed_format().map_err(|error| format!("the file cannot be read: {error}"))?;
-    let image = file
-        .decode()
-        .map_err(|error| format!("not a picture this build can read ({error})"))?;
-    Ok(half_blocks_of(&image, width, height))
+    let unreadable = |error| format!("not a picture this build can read ({error})");
+    let mut file = file.into_decoder().map_err(unreadable)?;
+    if file.total_bytes() > UNPACKED {
+        let (wide, tall) = file.dimensions();
+        return Err(format!("too big to draw here, {wide} by {tall}"));
+    }
+    let way_up = file.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut image = image::DynamicImage::from_decoder(file).map_err(unreadable)?;
+    image.apply_orientation(way_up);
+    Ok(image)
 }
 
 /// the pure part: any image into half blocks
@@ -307,6 +323,42 @@ impl Kept {
     }
 }
 
+/// a picture to read, at a size
+type Wanted = (String, (u16, u16));
+
+/// the thread pictures are read on, what it was asked for, and where they come out
+#[derive(Debug)]
+struct Reader {
+    jobs: std::sync::mpsc::Sender<Wanted>,
+    made: std::sync::mpsc::Receiver<(Wanted, Result<Rendered, String>)>,
+    asked: std::collections::HashSet<Wanted>,
+}
+
+/// what the threads that read pictures are called, so that one that falls over a broken file
+/// does not write about it over the interface
+pub const THREAD: &str = "pictures";
+
+impl Reader {
+    fn begin() -> Option<Self> {
+        let (jobs, asked) = std::sync::mpsc::channel::<Wanted>();
+        let (done, made) = std::sync::mpsc::channel();
+        let work = move || {
+            for wanted in asked {
+                let (path, (width, height)) = &wanted;
+                // a file somebody else made can be anything at all
+                let read = || half_blocks_or_why(std::path::Path::new(path), *width, *height);
+                let broken = || Err("the file is broken".to_owned());
+                let drawn = std::panic::catch_unwind(read).unwrap_or_else(|_| broken());
+                if done.send((wanted, drawn)).is_err() {
+                    return;
+                }
+            }
+        };
+        std::thread::Builder::new().name(THREAD.to_owned()).spawn(work).ok()?;
+        Some(Self { jobs, made, asked: Default::default() })
+    }
+}
+
 /// decoded images, kept between frames so scrolling does not re-decode
 #[derive(Debug, Default)]
 pub struct ImageCache {
@@ -314,6 +366,8 @@ pub struct ImageCache {
     /// why a picture is not on screen, by path, so the line that says so can say why
     reasons: HashMap<String, String>,
     count: u64,
+    /// where pictures are read while the interface runs. without it they are read on the spot
+    reader: Option<Reader>,
     /// goes up when something is forgotten, so what was drawn from it is drawn again
     pub version: u64,
 }
@@ -338,7 +392,33 @@ impl ImageCache {
             kept.used = self.count;
             return kept.drawn.clone();
         }
-        let drawn = match half_blocks_or_why(std::path::Path::new(path), width, height) {
+        if let Some(reader) = &mut self.reader {
+            let wanted = (path.to_owned(), size);
+            if reader.asked.insert(wanted.clone()) {
+                let _ = reader.jobs.send(wanted);
+            }
+            // until it is here, the same picture at another size is better than none of it
+            let fits = |kept: &&mut Kept| {
+                kept.drawn.as_ref().is_some_and(|drawn| drawn.width <= width && drawn.height <= height)
+            };
+            let near = self.entries.get_mut(path).into_iter().flatten().filter(fits).max_by_key(|kept| kept.cells());
+            return match near {
+                Some(kept) => {
+                    kept.used = self.count;
+                    kept.drawn.clone()
+                }
+                None => {
+                    self.reasons.entry(path.to_owned()).or_insert_with(|| "being read".to_owned());
+                    None
+                }
+            };
+        }
+        let drawn = half_blocks_or_why(std::path::Path::new(path), width, height);
+        self.keep(path, size, drawn)
+    }
+
+    fn keep(&mut self, path: &str, size: (u16, u16), drawn: Result<Rendered, String>) -> Option<Rc<Rendered>> {
+        let drawn = match drawn {
             Ok(rendered) => {
                 self.reasons.remove(path);
                 Some(Rc::new(rendered))
@@ -349,9 +429,34 @@ impl ImageCache {
             }
         };
         let kept = Kept { size, drawn: drawn.clone(), used: self.count };
-        self.entries.entry(path.to_owned()).or_default().push(kept);
+        let list = self.entries.entry(path.to_owned()).or_default();
+        list.retain(|kept| kept.size != size);
+        list.push(kept);
         self.make_room();
         drawn
+    }
+
+    /// read pictures away from the frames from now on
+    pub fn read_aside(&mut self) {
+        self.reader = Reader::begin();
+    }
+
+    /// take in the pictures that were read since the last frame
+    pub fn collect(&mut self) {
+        let Some(reader) = &mut self.reader else { return };
+        let made: Vec<_> = reader.made.try_iter().collect();
+        for (wanted, _) in &made {
+            reader.asked.remove(wanted);
+        }
+        self.version += u64::from(!made.is_empty());
+        for ((path, size), drawn) in made {
+            self.keep(&path, size, drawn);
+        }
+    }
+
+    /// whether a picture is on its way, and needs another frame soon
+    pub fn waiting(&self) -> bool {
+        self.reader.as_ref().is_some_and(|reader| !reader.asked.is_empty())
     }
 
     /// let go of whatever was looked at longest ago, until the rest fits
@@ -422,6 +527,71 @@ mod tests {
             *pixel = if x < 2 { Rgb([255, 0, 0]) } else { Rgb([0, 0, 255]) };
         }
         image::DynamicImage::ImageRgb8(image)
+    }
+
+    #[test]
+    fn a_picture_is_read_away_from_the_frame_that_asks_for_it() {
+        let file = std::env::temp_dir().join(format!("janem-aside-{}.png", std::process::id()));
+        stripe().save(&file).unwrap();
+        let path = file.to_string_lossy().into_owned();
+        let mut cache = ImageCache::new();
+        cache.read_aside();
+        let wait = |cache: &mut ImageCache| {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while cache.waiting() && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                cache.collect();
+            }
+        };
+        assert!(cache.get(&path, 4, 2).is_none(), "a frame waited for it");
+        assert_eq!(cache.why(&path), Some("being read"));
+        let version = cache.version;
+        wait(&mut cache);
+        assert!(cache.version > version, "what was laid out without it has to be laid out again");
+        let small = cache.get(&path, 4, 2).expect("it was read");
+        // at another size it is still there while that is made
+        assert!(Rc::ptr_eq(&small, &cache.get(&path, 40, 20).expect("it went away")));
+        assert!(cache.get(&path, 2, 1).is_none(), "and not where it would not fit");
+        wait(&mut cache);
+        assert_eq!(cache.get(&path, 40, 20).unwrap().width, 40);
+        // one that is not a picture is asked for once, and says so
+        std::fs::write(&file, b"no").unwrap();
+        cache.forget(&path);
+        cache.get(&path, 4, 2);
+        wait(&mut cache);
+        assert!(cache.get(&path, 4, 2).is_none() && !cache.waiting());
+        assert!(cache.why(&path).unwrap().contains("not a picture"));
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn a_photo_is_the_right_way_up_and_one_that_unpacks_to_too_much_is_left() {
+        let file = std::env::temp_dir().join(format!("janem-way-up-{}", std::process::id()));
+        let mut jpeg = Vec::new();
+        let photo = RgbImage::new(40, 10);
+        photo.write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg).unwrap();
+        // what a phone puts after the first two bytes when it was held on its side
+        let turned = b"\xff\xe1\x00\x22Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
+        jpeg.splice(2..2, turned.iter().copied());
+        std::fs::write(&file, &jpeg).unwrap();
+        let photo = read(&file).unwrap();
+        assert_eq!((photo.width(), photo.height()), (10, 40));
+
+        let mut png = Vec::new();
+        RgbImage::new(1, 1).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        // the same few bytes, saying it is fifty thousand dots each way
+        png[16..24].copy_from_slice(&[0, 0, 0xc3, 0x50, 0, 0, 0xc3, 0x50]);
+        let mut sum = !0u32;
+        for byte in &png[12..29] {
+            sum ^= u32::from(*byte);
+            for _ in 0..8 {
+                sum = if sum & 1 == 1 { sum >> 1 ^ 0xedb8_8320 } else { sum >> 1 };
+            }
+        }
+        png[29..33].copy_from_slice(&(!sum).to_be_bytes());
+        std::fs::write(&file, &png).unwrap();
+        assert_eq!(read(&file).unwrap_err(), "too big to draw here, 50000 by 50000");
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]

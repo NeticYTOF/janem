@@ -6621,6 +6621,16 @@ pub fn run(
     terminal.clear()?;
     app.motion.set(app.settings.motion);
     app.load_pinned_emoji();
+    app.media.borrow_mut().read_aside();
+    static HUSH: std::sync::Once = std::sync::Once::new();
+    HUSH.call_once(|| {
+        let loud = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |about| {
+            if std::thread::current().name() != Some(crate::media::THREAD) {
+                loud(about);
+            }
+        }));
+    });
 
     // a terminal that will not change its own background gets the paper painted on
     app.theme.fill |= crate::backdrop::deaf_here();
@@ -6752,6 +6762,7 @@ pub fn run(
         // frame rather than each being given a frame of its own to wait for
         let hurried = pace.early() && event::poll(std::time::Duration::ZERO)?;
         if !hurried {
+            app.media.borrow_mut().collect();
             pace.start();
             crossterm::queue!(std::io::stdout(), crossterm::terminal::BeginSynchronizedUpdate)?;
             dissolve.during(app, |app| {
@@ -6784,7 +6795,8 @@ pub fn run(
         let asking = app.name_search.as_ref().is_some_and(|search| !search.done && !search.shut)
             || app.choice_search.as_ref().is_some_and(|search| !search.asked && !search.shut);
         let rest = if asking { rest.min(SETTLED / 3) } else { rest };
-        let rest = if app.sharp.borrow().waiting() { rest.min(std::time::Duration::from_millis(30)) } else { rest };
+        let coming = app.sharp.borrow().waiting() || app.media.borrow().waiting();
+        let rest = if coming { rest.min(std::time::Duration::from_millis(30)) } else { rest };
         let scenery = app.scenery && app.focused && app.motion.on();
         let moving = rest < Pace::SLOW || scenery || dissolve.moving();
         if !hurried && !(if moving { pace.key_or_frame()? } else { event::poll(rest)? }) {

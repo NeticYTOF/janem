@@ -428,13 +428,22 @@ fn blocks(text: &str) -> Vec<Block> {
 
 /// the lines of a message that are not code. `quoted` is set by `>>>`, which quotes the rest
 fn plain_blocks(text: &str, quoted: &mut bool, out: &mut Vec<Block>) {
+    // lines of the same kind are read together, since what is marked can go on over their ends
+    let mut same: Vec<&str> = Vec::new();
+    let special = |line: &str| {
+        let line = line.trim_start();
+        line == ">" || ["> ", ">>> ", "- ", "* ", "# ", "## ", "### ", "-# "].iter().any(|start| line.starts_with(start))
+    };
     for line in text.lines() {
+        if *quoted || !special(line) {
+            same.push(line);
+            continue;
+        }
+        together(&mut same, false, out);
         let trimmed = line.trim_start();
-        if *quoted {
-            out.push(Block::Quote(inline(line)));
-        } else if let Some(rest) = trimmed.strip_prefix(">>> ") {
+        if let Some(rest) = trimmed.strip_prefix(">>> ") {
             *quoted = true;
-            out.push(Block::Quote(inline(rest)));
+            same.push(rest);
         } else if let Some(rest) = trimmed.strip_prefix("> ").or_else(|| trimmed.strip_prefix('>').filter(|rest| rest.is_empty())) {
             out.push(Block::Quote(inline(rest)));
         } else if let Some(rest) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
@@ -449,10 +458,34 @@ fn plain_blocks(text: &str, quoted: &mut bool, out: &mut Vec<Block>) {
             let mut runs = inline(rest);
             runs.iter_mut().for_each(|run| run.flags.small = true);
             out.push(Block::Text(runs));
-        } else {
-            out.push(Block::Text(inline(line)));
         }
     }
+    together(&mut same, *quoted, out);
+}
+
+/// read some lines as one, and put them down as the lines they were
+fn together(lines: &mut Vec<&str>, quoted: bool, out: &mut Vec<Block>) {
+    if lines.is_empty() {
+        return;
+    }
+    let mut rows: Vec<Vec<Run>> = vec![Vec::new()];
+    for run in inline(&lines.join("\n")) {
+        for (at, part) in run.text.split('\n').enumerate() {
+            if at > 0 {
+                rows.push(Vec::new());
+            }
+            if !part.is_empty() {
+                rows.last_mut().expect("there is a row").push(Run { text: part.to_owned(), flags: run.flags });
+            }
+        }
+    }
+    lines.clear();
+    out.extend(rows.into_iter().map(|mut row| {
+        if row.is_empty() {
+            row.push(Run { text: String::new(), flags: Flags::default() });
+        }
+        if quoted { Block::Quote(row) } else { Block::Text(row) }
+    }));
 }
 
 /// parse a message into lines that fit `width`, styled for `theme`
@@ -685,6 +718,26 @@ mod tests {
         assert_eq!(drawn(">>> one\ntwo"), "▏one\n▏two");
         assert_eq!(drawn("-# small"), "small");
         assert_eq!(plain("#general is ```not code``` here"), "#general is not code here");
+    }
+
+    #[test]
+    fn a_mark_goes_on_over_the_end_of_a_line() {
+        let drawn = |text: &str| -> Vec<String> {
+            let line = |line: Line| {
+                let run = |span: &Span| {
+                    let bold = span.style.add_modifier.contains(Modifier::BOLD);
+                    if bold { format!("{{{}}}", span.content.trim()) } else { span.content.trim().to_owned() }
+                };
+                line.spans.iter().map(run).collect::<Vec<_>>().join(" ").replace("  ", " ").trim().to_owned()
+            };
+            lines(text, &theme(), 40).into_iter().map(line).collect()
+        };
+        assert_eq!(drawn("**one\ntwo** three"), ["{one}", "{two} three"]);
+        assert_eq!(drawn(">>> **one\n\ntwo**"), ["▏ {one}", "▏", "▏ {two}"]);
+        // a line of another kind is not in it
+        assert_eq!(drawn("**one\n- two**"), ["**one", "• two**"]);
+        assert_eq!(drawn("one\n\ntwo"), ["one", "", "two"]);
+        assert_eq!(plain("**one\ntwo**"), "one two");
     }
 
     #[test]

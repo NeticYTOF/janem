@@ -1069,7 +1069,7 @@ fn run_tui(
                 else {
                     return Some("not connected yet".to_owned());
                 };
-                match runtime_handle.block_on(sender.send(Command::Talking { on })) {
+                match runtime_handle.block_on(sender.send(Command::Talking { on, held: app.hold_to_talk })) {
                     Ok(()) => None,
                     Err(err) => Some(format!("could not change the microphone: {}", err.message())),
                 }

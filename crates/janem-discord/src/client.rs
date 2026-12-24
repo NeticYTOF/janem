@@ -346,6 +346,8 @@ pub enum Command {
     Talking {
         /// true to send sound, false to send silence
         on: bool,
+        /// whether it is open only for as long as a key is held
+        held: bool,
     },
     /// take the room out of the microphone before it is encoded, or stop
     NoiseSuppression {
@@ -947,6 +949,7 @@ impl Client {
             outbound_tx,
             presence,
             config.voice.clone(),
+            Arc::new(std::sync::atomic::AtomicBool::new(true)),
         ));
 
         Ok(Self {
@@ -994,6 +997,7 @@ async fn run_loop(
     outbound: mpsc::UnboundedSender<Value>,
     mut presence: Value,
     voice_devices: crate::config::VoiceConfig,
+    mic_open: Arc<std::sync::atomic::AtomicBool>,
 ) {
     let mut connected_once = false;
     // a second READY is a session that could not be picked up where it was left
@@ -1040,7 +1044,9 @@ async fn run_loop(
     // the call is up
     let mut callers_now: Option<crate::voice::CallersHandle> = None;
     // the microphone's gate, shared with the sender: shut means silence goes out
-    let mic_open = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    // from outside, and it stays as it was put from one call to the next, as the screen says it does
+    // shut with a key that is not held, which the others in the call are told
+    let mut muted = false;
     // the room filter, shared with the sender the same way: a setting changed mid call
     // takes effect on the next block
     let noise_on = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -1218,7 +1224,7 @@ async fn run_loop(
                             && body["stream_key"].as_str().is_some_and(|key| key.ends_with(&format!(":{me}")))
                         {
                             stop_share(&mut share_wanted, &mut share_ticket, &mut share_task);
-                            let _ = outbound.send(crate::voice::voice_state_video(&ticket.guild_id, &ticket.channel_id, false));
+                            let _ = outbound.send(crate::voice::voice_state(&ticket.guild_id, &ticket.channel_id, muted, false));
                             let reason = crate::voice::stream::why_over(&body).to_owned();
                             let _ = events.send(ClientEvent::ShareEnded { reason }).await;
                         }
@@ -1248,9 +1254,6 @@ async fn run_loop(
                             // everything it touches
                             let microphone = voice_devices.input.clone();
                             let speaker = voice_devices.output.clone();
-                            // a join starts with the microphone open, which is what a
-                            // fresh call means
-                            mic_open.store(true, std::sync::atomic::Ordering::Relaxed);
                             let gate = mic_open.clone();
                             let noise = noise_on.clone();
                             // the sound side needs the same event channel, because who is
@@ -1492,8 +1495,14 @@ async fn run_loop(
                     }
                     continue;
                 }
-                if let Command::Talking { on } = &command {
+                if let Command::Talking { on, held } = &command {
                     mic_open.store(*on, std::sync::atomic::Ordering::Relaxed);
+                    // letting go of a key between two sentences is not being muted
+                    let now = !*on && !*held;
+                    if std::mem::replace(&mut muted, now) != now && !ticket.channel_id.is_empty() {
+                        let said = crate::voice::voice_state(&ticket.guild_id, &ticket.channel_id, muted, share_wanted);
+                        let _ = outbound.send(said);
+                    }
                     continue;
                 }
                 if let Command::NoiseSuppression { on } = &command {
@@ -1511,7 +1520,7 @@ async fn run_loop(
                     let payload = crate::voice::join(
                         guild.as_deref(),
                         channel_id.map(|channel| channel.to_string()).as_deref(),
-                        *self_mute,
+                        *self_mute || muted,
                         *self_deaf,
                     );
                     let _ = outbound.send(payload);
@@ -1580,7 +1589,7 @@ async fn run_loop(
                             share_ticket = crate::voice::stream::StreamTicket::default();
                             share_wanted = true;
                             camera_wanted = matches!(&command, Command::Camera { .. });
-                            let _ = outbound.send(crate::voice::voice_state_video(&guild, &channel, true));
+                            let _ = outbound.send(crate::voice::voice_state(&guild, &channel, muted, true));
                             let _ = outbound.send(crate::voice::stream_create(&guild, &channel));
                         } else {
                             share_wanted = false;
@@ -1591,7 +1600,7 @@ async fn run_loop(
                             let _ = outbound.send(crate::voice::stream_delete(
                                 &guild, &channel, &user_id,
                             ));
-                            let _ = outbound.send(crate::voice::voice_state_video(&guild, &channel, false));
+                            let _ = outbound.send(crate::voice::voice_state(&guild, &channel, muted, false));
                             share_ticket = crate::voice::stream::StreamTicket::default();
                         }
                     }
@@ -2879,6 +2888,7 @@ mod tests {
         events: mpsc::Receiver<ClientEvent>,
         cache: CacheView,
         outbound: mpsc::UnboundedReceiver<Value>,
+        mic_open: Arc<std::sync::atomic::AtomicBool>,
         _shutdown: watch::Sender<bool>,
     }
 
@@ -2894,6 +2904,7 @@ mod tests {
         let (outbound, out_rx) = mpsc::unbounded_channel();
         let rest = Arc::new(Rest::with_base("not a token".to_owned(), base).expect("a client"));
         let cache = CacheView::new(Cache::new());
+        let mic_open = Arc::new(std::sync::atomic::AtomicBool::new(true));
         tokio::spawn(run_loop(
             rest,
             cache.clone(),
@@ -2905,8 +2916,9 @@ mod tests {
             outbound,
             Value::Null,
             crate::config::VoiceConfig::default(),
+            Arc::clone(&mic_open),
         ));
-        Bench { commands, signals, events, cache, outbound: out_rx, _shutdown: shutdown }
+        Bench { mic_open, commands, signals, events, cache, outbound: out_rx, _shutdown: shutdown }
     }
 
     /// answer every request with what is under its first line, and give back what was sent
@@ -3266,6 +3278,73 @@ mod tests {
             bench.signals.send(signal).await.unwrap();
         }
         assert!(came(3).await, "back after being taken out");
+    }
+
+    #[tokio::test]
+    async fn a_microphone_that_was_shut_stays_shut_from_one_call_to_the_next() {
+        let mut bench = bench("http://127.0.0.1:9");
+        let hear = |name: &str, body: Value| GatewaySignal::Dispatch { name: name.to_owned(), body, sequence: 1 };
+        bench.signals.send(hear("READY", json!({ "user": { "id": "1", "username": "me" }, "guilds": [] }))).await.unwrap();
+        let mut rooms = Vec::new();
+        for _ in 0..3 {
+            rooms.push(tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap());
+        }
+        let at = |room: usize| rooms[room].local_addr().unwrap().to_string();
+        let wait = std::time::Duration::from_secs(2);
+        let settle = || tokio::time::sleep(std::time::Duration::from_millis(50));
+        let shut = |bench: &Bench| !bench.mic_open.load(std::sync::atomic::Ordering::Relaxed);
+        let sat = |channel: Option<&str>| {
+            hear("VOICE_STATE_UPDATE", json!({ "guild_id": "10", "channel_id": channel, "user_id": "1", "session_id": "s" }))
+        };
+        let server = |room: usize| {
+            hear("VOICE_SERVER_UPDATE", json!({ "guild_id": "10", "token": format!("t{room}"), "endpoint": at(room) }))
+        };
+        let join = |channel: Option<u64>| Command::JoinVoice {
+            guild_id: Some(GuildId(10)), channel_id: channel.map(ChannelId), self_mute: false, self_deaf: false, ring: false,
+        };
+        // what discord is told about the microphone, each time it is told anything about the call
+        async fn told(bench: &mut Bench) -> Value {
+            loop {
+                let said = tokio::time::timeout(std::time::Duration::from_secs(2), bench.outbound.recv()).await;
+                let said = said.expect("discord was not told").unwrap();
+                if said["op"] == 4 {
+                    return said["d"]["self_mute"].clone();
+                }
+            }
+        }
+        let mut events = std::mem::replace(&mut bench.events, mpsc::channel(1).1);
+        tokio::spawn(async move { while events.recv().await.is_some() {} });
+
+        bench.commands.send(join(Some(11))).await.unwrap();
+        settle().await;
+        assert_eq!(told(&mut bench).await, false);
+        bench.signals.send(sat(Some("11"))).await.unwrap();
+        bench.signals.send(server(0)).await.unwrap();
+        assert!(tokio::time::timeout(wait, rooms[0].accept()).await.is_ok());
+        // a key that is held is let go of all the time, and nobody is told
+        bench.commands.send(Command::Talking { on: false, held: true }).await.unwrap();
+        bench.commands.send(Command::Talking { on: true, held: true }).await.unwrap();
+        bench.commands.send(Command::Talking { on: false, held: false }).await.unwrap();
+        assert_eq!(told(&mut bench).await, true);
+        assert!(shut(&bench));
+        // discord moves the call to another machine
+        bench.signals.send(server(1)).await.unwrap();
+        assert!(tokio::time::timeout(wait, rooms[1].accept()).await.is_ok());
+        assert!(shut(&bench), "it was opened when the call moved");
+        // and another call is joined after leaving this one
+        bench.commands.send(join(None)).await.unwrap();
+        bench.signals.send(sat(None)).await.unwrap();
+        settle().await;
+        assert_eq!(told(&mut bench).await, true);
+        bench.commands.send(join(Some(12))).await.unwrap();
+        assert_eq!(told(&mut bench).await, true);
+        bench.signals.send(sat(Some("12"))).await.unwrap();
+        bench.signals.send(server(2)).await.unwrap();
+        assert!(tokio::time::timeout(wait, rooms[2].accept()).await.is_ok());
+        assert!(shut(&bench), "it was opened by the next call");
+        bench.commands.send(Command::Talking { on: true, held: false }).await.unwrap();
+        assert_eq!(told(&mut bench).await, false);
+        assert!(!shut(&bench));
     }
 
     #[tokio::test]

@@ -1142,14 +1142,15 @@ pub fn stream_watch(key: &str) -> Value {
     json!({ "op": 20, "d": { "stream_key": key } })
 }
 
-/// the voice state that tells discord this client is sending video in a channel
-pub fn voice_state_video(guild_id: &str, channel_id: &str, video: bool) -> Value {
+/// how this client is in the call it is in: whether its microphone is shut, and whether it is
+/// sending video
+pub fn voice_state(guild_id: &str, channel_id: &str, muted: bool, video: bool) -> Value {
     json!({
         "op": 4,
         "d": {
             "guild_id": Some(guild_id).filter(|guild| !guild.is_empty()),
             "channel_id": channel_id,
-            "self_mute": false,
+            "self_mute": muted,
             "self_deaf": false,
             "self_video": video,
         }
@@ -1217,7 +1218,7 @@ mod tests {
         // and between people
         assert_eq!(stream_key("", "22", "33"), "call:22:33");
         assert_eq!(stream_create("", "22")["d"]["type"], "call");
-        assert!(voice_state_video("", "22", true)["d"]["guild_id"].is_null());
+        assert!(voice_state("", "22", false, true)["d"]["guild_id"].is_null());
         let paused = stream_set_paused("11", "22", "33", false);
         assert_eq!(paused["op"], 22);
         assert_eq!(paused["d"]["stream_key"], "guild:11:22:33");
@@ -1229,7 +1230,7 @@ mod tests {
 
     #[test]
     fn the_voice_state_that_starts_video_says_so() {
-        let message = voice_state_video("11", "22", true);
+        let message = voice_state("11", "22", false, true);
         assert_eq!(message["d"]["self_deaf"], false, "showing a screen is not stopping listening");
         assert_eq!(message["op"], 4);
         assert_eq!(message["d"]["self_video"], true);

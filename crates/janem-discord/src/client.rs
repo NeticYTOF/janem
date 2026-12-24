@@ -1034,6 +1034,7 @@ async fn run_loop(
     // the slash commands of the server being read, or of the conversation outside one, so a
     // typed /name can be turned into the interaction discord wants without asking again
     let offered: Offered = Arc::default();
+    let reading: Reading = Arc::default();
     // the last thing on its way to each place, for the next one there to wait for
     let mut saying: std::collections::HashMap<(ChannelId, &str), tokio::task::JoinHandle<()>> = Default::default();
     // the commands that were run and not heard of again, by the number each was sent with, so
@@ -1807,6 +1808,19 @@ async fn run_loop(
                     let _ = outbound.send(crate::playing::with(presence.clone(), playing.as_ref()));
                     continue;
                 }
+                // a busy channel that is being read has a new end many times a second. one request
+                // is on its way for it at a time, and the next is for wherever the end is by then
+                if let Command::AckMessage { channel_id, message_id } = command {
+                    let mut ends = reading.lock().expect("marks lock poisoned");
+                    if let Some(end) = ends.get_mut(&channel_id) {
+                        *end = message_id;
+                        continue;
+                    }
+                    ends.insert(channel_id, message_id);
+                    let (rest, cache, events) = (Arc::clone(&rest), cache.clone(), events.clone());
+                    tokio::spawn(mark_read(rest, cache, events, Arc::clone(&reading), channel_id));
+                    continue;
+                }
                 // what is said in one place goes one after the other, or two quick lines would be
                 // a race that the second can win. so does what is done to the messages there: a
                 // reaction put on and taken off again is to end up off
@@ -1841,6 +1855,38 @@ async fn run_loop(
             }
 
             else => return,
+        }
+    }
+}
+
+/// how far each channel is read that discord is being told about
+type Reading = Arc<std::sync::Mutex<std::collections::HashMap<ChannelId, MessageId>>>;
+
+/// tell discord how far a channel is read, and again a little later for as long as it was read
+/// further in the meantime
+async fn mark_read(
+    rest: Arc<Rest>,
+    cache: CacheView,
+    events: mpsc::Sender<ClientEvent>,
+    reading: Reading,
+    channel_id: ChannelId,
+) {
+    let end = || reading.lock().expect("marks lock poisoned").get(&channel_id).copied();
+    while let Some(message_id) = end() {
+        match rest.ack(channel_id, message_id).await {
+            Ok(()) => {
+                let body = serde_json::json!({ "channel_id": channel_id.to_string(), "message_id": message_id.to_string() });
+                let _ = cache.writer().write().expect("cache lock poisoned").apply("MESSAGE_ACK", &body);
+                let read = ClientEvent::ReadStateUpdated { channel_id, last_message_id: Some(message_id), mention_count: 0 };
+                let _ = events.send(read).await;
+            }
+            // nobody asked for this by hand, and the next message is another try
+            Err(error) => crate::diary::note(|| format!("a channel was not marked read: {}", error.message())),
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        let mut ends = reading.lock().expect("marks lock poisoned");
+        if ends.get(&channel_id) == Some(&message_id) {
+            ends.remove(&channel_id);
         }
     }
 }
@@ -2821,22 +2867,6 @@ async fn handle_command(
         }
         // asked for over the gateway, before it gets here
         Command::FetchMembers { .. } => {}
-        Command::AckMessage { channel_id, message_id } => {
-            match rest.ack(channel_id, message_id).await {
-                Ok(()) => {
-                    let body = serde_json::json!({ "channel_id": channel_id.to_string(), "message_id": message_id.to_string() });
-                    let _ = cache.writer().write().expect("cache lock poisoned").apply("MESSAGE_ACK", &body);
-                    let _ = events
-                        .send(ClientEvent::ReadStateUpdated {
-                            channel_id,
-                            last_message_id: Some(message_id),
-                            mention_count: 0,
-                        })
-                        .await;
-                }
-                Err(error) => fail(String::new(), error).await,
-            }
-        }
         Command::Chore { nonce, chore: crate::Chore::Read(channel) } => {
             let newest = cache.read(|cache| cache.channel(channel).and_then(|c| c.last_message_id));
             let Some(newest) = newest else { return };
@@ -3028,7 +3058,7 @@ async fn handle_command(
                 Err(error) => fail(nonce, error).await,
             }
         }
-        Command::SetPresence { .. } | Command::Playing(_) => {}
+        Command::SetPresence { .. } | Command::Playing(_) | Command::AckMessage { .. } => {}
         Command::Shutdown => {}
     }
 }
@@ -4062,6 +4092,37 @@ mod tests {
         first.write_all(b"HTTP/1.1 403 no\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}").await.unwrap();
         let (_second, said) = tokio::time::timeout(soon, hear()).await.expect("the second was never sent");
         assert!(said.contains("\"two\""), "{said}");
+    }
+
+    #[tokio::test]
+    async fn a_channel_that_goes_fast_is_not_marked_read_once_for_every_message() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut bench = bench(&format!("http://{}", listener.local_addr().unwrap()));
+        let read = |id: u64| Command::AckMessage { channel_id: ChannelId(7), message_id: MessageId(id) };
+        for id in 1..=10 {
+            bench.commands.send(read(id)).await.unwrap();
+        }
+        let mut heard = Vec::new();
+        let wait = std::time::Duration::from_secs(3);
+        while let Ok(Ok((mut socket, _))) = tokio::time::timeout(wait, listener.accept()).await {
+            let mut said = Vec::new();
+            while !said.windows(4).any(|end| end == b"\r\n\r\n") {
+                assert_ne!(socket.read_buf(&mut said).await.unwrap(), 0);
+            }
+            let said = String::from_utf8_lossy(&said).into_owned();
+            heard.push(said.split_whitespace().nth(1).unwrap().rsplit('/').nth(1).unwrap().to_owned());
+            // the last one is refused, which is nothing anybody has to be told
+            let answer = if said.contains("/10/ack") { "500 no" } else { "200 ok" };
+            socket.write_all(format!("HTTP/1.1 {answer}\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{{}}").as_bytes()).await.unwrap();
+        }
+        assert!(heard.len() <= 2 && heard.last().is_some_and(|id| id == "10"), "{heard:?}");
+        while let Ok(event) = bench.events.try_recv() {
+            assert!(!matches!(event, ClientEvent::CommandFailed { .. }), "{event:?}");
+        }
+        // and one after that goes out again
+        bench.commands.send(read(11)).await.unwrap();
+        assert!(tokio::time::timeout(wait, listener.accept()).await.is_ok());
     }
 
     #[tokio::test]

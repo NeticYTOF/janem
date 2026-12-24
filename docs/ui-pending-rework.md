@@ -15,7 +15,9 @@ back, so it folds and fades the way everything else does. `--dump-frame 80x24 --
 viewer --after 40 --closing` draws it half folded.
 
 Still rough: while the box grows, the newest line of the conversation can sit under it for a
-frame or two.
+frame or two. Looked for on 2026-12-24 and not found: `--state long --composer "..." --after 40`
+and `--after 90` both draw the typing line clear above the box, so either the motion pass in
+5093600 closed it or it only shows on a live grow rather than a dumped one.
 
 ## The panes, their widths, and being deafened (branch `work/agent-ui`, 2026-12-24)
 

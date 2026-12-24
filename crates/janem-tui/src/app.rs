@@ -884,6 +884,16 @@ fn settings_items(app: &App) -> Vec<OverlayItem> {
             "off - the microphone sends what it hears".to_owned()
         }),
     });
+    // the servers have a width the keys can change; this is the row that says so and
+    // cycles it, so the key and the file are not the only ways
+    items.push(OverlayItem {
+        label: "servers wide".to_owned(),
+        key: Some("enter".to_owned()),
+        description: Some(format!(
+            "{} columns now, enter cycles them",
+            crate::ui::grid::rail_cells(app.rail_width.get(), app.regions.get().window)
+        )),
+    });
     items.push(OverlayItem {
         label: "motion".to_owned(),
         key: Some("enter".to_owned()),
@@ -962,7 +972,7 @@ fn settings_items(app: &App) -> Vec<OverlayItem> {
 pub(crate) fn settings_group(label: &str) -> (u8, &'static str) {
     match label {
         "account" | "status" | "custom status" | "sign out" => (0, "you"),
-        "theme" | "scenery" | "motion" | "single colours" => (1, "look"),
+        "theme" | "scenery" | "motion" | "single colours" | "servers wide" => (1, "look"),
         "pictures" | "24 hour time" | "send typing" | "messages kept" => (2, "messages"),
         "notifications" | "noise filter" => (3, "sound and alerts"),
         "keys" | "keymap problems" | "keymap problem" | "reload keys" => (4, "keys"),
@@ -2851,6 +2861,10 @@ impl App {
             // the keys fall to the conversation: they were in the list that just went
             self.focus = Pane::Messages;
         }
+        // remembered in the file, so the lists that were put away stay away
+        if !self.save_setting("ui", "hidden", &self.hidden.get().to_string()) {
+            self.notice = Some("this list is hidden for this run only".to_owned());
+        }
         let key = self.keymap.keys_label(crate::keymap::Binding::PaneHide);
         if hidden {
             format!("{name} hidden, {key} brings them back")
@@ -3333,6 +3347,10 @@ impl App {
             "24 hour time" => ("clock24", &mut self.settings.clock24),
             "pictures" => ("pictures", &mut self.settings.pictures),
             "send typing" => ("typing", &mut self.settings.typing),
+            "servers wide" => {
+                self.notice = Some(self.cycle_rail_width());
+                return;
+            }
             _ => return,
         };
         *value = !*value;
@@ -3341,6 +3359,23 @@ impl App {
         if !self.save_setting("ui", name, if on { "on" } else { "off" }) {
             self.notice = Some(format!("{row} is changed for this run only"));
         }
+    }
+
+    /// the servers' width is a row as well as a key: it cycles, and it is written down
+    pub fn cycle_rail_width(&mut self) -> String {
+        let next = match self.rail_width.get() {
+            ..=20 => 24,
+            21..=27 => 30,
+            28..=34 => 36,
+            _ => 18,
+        };
+        self.rail_width.set(next);
+        let window = self.regions.get().window;
+        let wide = crate::ui::grid::rail_cells(next, window);
+        if !self.save_setting("ui", "rail_width", &next.to_string()) {
+            return format!("the servers: {wide} columns, for this run only");
+        }
+        format!("the servers: {wide} columns")
     }
 
     /// turn the room filter on or off, remember it, and say what it is now
@@ -5947,6 +5982,19 @@ mod tests {
         assert_eq!(app.below(), 0);
         app.snapshot.messages.clear();
         assert_eq!(app.below(), 0, "an empty channel has nothing below anything");
+    }
+
+    #[test]
+    fn the_servers_width_is_a_row_that_cycles_and_comes_back_round() {
+        let mut app = App::new(crate::Theme::default());
+        let first = app.rail_width.get();
+        let said = app.cycle_rail_width();
+        assert_ne!(app.rail_width.get(), first, "the row widens them");
+        assert!(said.contains("columns"), "{said}");
+        for _ in 0..3 {
+            app.cycle_rail_width();
+        }
+        assert_eq!(app.rail_width.get(), first, "four steps come back round");
     }
 
     #[test]

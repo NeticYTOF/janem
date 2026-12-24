@@ -107,11 +107,6 @@ pub(crate) fn rail_cells(set: u16, window: u16) -> u16 {
     if window == 0 { set } else { cells(set, RAIL_SET, rail_share(window)).max(8) }
 }
 
-pub(crate) fn rail_setting(cells: u16, window: u16) -> u16 {
-    let set = if window == 0 { cells } else { setting(cells, RAIL_SET, rail_share(window)) };
-    set.clamp(8, 40)
-}
-
 impl Grid {
     /// the columns of a window this wide, with the lists as they were set
     ///

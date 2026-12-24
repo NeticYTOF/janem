@@ -111,6 +111,10 @@ struct Cli {
     #[arg(long, global = true)]
     latest: Option<String>,
 
+    /// draw the dumped frame as a deafened account, for checking the mark
+    #[arg(long, global = true)]
+    deafened: bool,
+
     #[command(subcommand)]
     command: Option<Cmd>,
 }
@@ -175,6 +179,9 @@ fn main() -> anyhow::Result<()> {
             app.screen = Screen::Login(login_fixture(&cli.login_state)?);
         } else {
             main_fixture(&mut app, &cli.state)?;
+        }
+        if cli.deafened {
+            app.self_deaf.set(true);
         }
         if let Some(version) = &cli.latest {
             app.latest = std::sync::Arc::new(std::sync::Mutex::new(Some(version.clone())));
@@ -521,6 +528,8 @@ fn run_tui(
     app.member_width.set(ui_number(&config, "member_width", 24).clamp(14, 40));
     app.rail_width.set(ui_number(&config, "rail_width", 18).clamp(8, 40));
     app.self_deaf.set(ui_flag(&config, "self_deaf", false));
+    // the lists put away last time stay away, and never the conversation
+    app.hidden.set((ui_number(&config, "hidden", 0) & 0b111) as u8);
 
     janem_tui::adapter::use_24_hours(app.settings.clock24);
     app.scenery = ui_flag(&config, "scenery", true);

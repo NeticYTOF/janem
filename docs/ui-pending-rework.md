@@ -36,8 +36,14 @@ and `--after 90` both draw the typing line clear above the box, so either the mo
   is muted as well, because Discord refuses the other way round. The line over the panes says
   `\u{2716} deafened` at its far end, next to a version that is out.
 
-Still rough: a hidden pane is not remembered across a start (only its width is), and the
-settings screen has no row for the servers width yet - the key and the file have it.
+The servers' width is also a settings row, `servers wide`, which cycles 18, 24, 30 and 36 and
+says the columns it came to, and the lists hidden with `H` are written to `ui.hidden`, so they
+stay away next start (the conversation is masked out of that number, never stored as hidden).
+`--deafened` draws a dumped frame as a deafened account, which is how the mark is checked
+without a call.
+
+Still rough: the servers' edge cannot be dragged - the key and the settings row are the two
+ways - and a pane hidden at one window width is hidden at every width.
 
 ## The line over the panes, and what a cut row costs (branch `work/agent-ui`, 2026-12-24)
 

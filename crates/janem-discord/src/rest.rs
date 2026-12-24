@@ -78,6 +78,8 @@ pub enum Route {
     Pins,
     /// pinning one message, or taking the pin off it
     PinChange,
+    /// saying the pins were looked at
+    PinsAck,
     /// a forum's posts
     ForumPosts,
     /// a new post in a forum
@@ -144,8 +146,9 @@ impl Route {
             Self::ReactionRemove => "DELETE /channels/{channel}/messages/{message}/reactions",
             Self::Typing => "POST /channels/{channel}/typing",
             Self::ReadAck => "POST /channels/{channel}/messages/{message}/ack",
-            Self::Pins => "GET /channels/{channel}/pins",
-            Self::PinChange => "PUT /channels/{channel}/pins/{message}",
+            Self::Pins => "GET /channels/{channel}/messages/pins",
+            Self::PinsAck => "POST /channels/{channel}/pins/ack",
+            Self::PinChange => "PUT /channels/{channel}/messages/pins/{message}",
             Self::ForumPosts => "GET /channels/{channel}/threads/archived/public",
             Self::ForumPost => "POST /channels/{channel}/threads",
             Self::PollVote => "PUT /channels/{channel}/polls/{message}/answers/@me",
@@ -1398,10 +1401,31 @@ impl Rest {
 
     /// the pinned messages in a channel
     pub async fn pins(&self, channel: ChannelId) -> Result<Vec<crate::model::Message>, Error> {
-        let path = format!("/channels/{channel}/pins");
-        let page: crate::model::Each<_> = self.request(Method::Get, Route::Pins, &path, Some(channel.0), None, None)
-            .await?;
-        Ok(page.0)
+        // a page is fifty, and a channel holds two hundred and fifty
+        const PAGES: usize = 5;
+        let mut found = Vec::new();
+        let mut before = String::new();
+        for _ in 0..PAGES {
+            let path = format!("/channels/{channel}/messages/pins?limit=50{before}");
+            let page: Value = self.request(Method::Get, Route::Pins, &path, Some(channel.0), None, None).await?;
+            let items = page.get("items").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+            found.extend(items.iter().filter_map(|item| serde::Deserialize::deserialize(item.get("message")?).ok()));
+            let last = items.last().and_then(|item| item.get("pinned_at")?.as_str());
+            match last {
+                Some(at) if page.get("has_more").and_then(Value::as_bool) == Some(true) => {
+                    before = format!("&before={}", encode_query(at));
+                }
+                _ => break,
+            }
+        }
+        Ok(found)
+    }
+
+    /// say that the pins of a channel were looked at
+    pub async fn ack_pins(&self, channel: ChannelId) -> Result<(), Error> {
+        let path = format!("/channels/{channel}/pins/ack");
+        let _: Value = self.request(Method::Post, Route::PinsAck, &path, Some(channel.0), None, None).await?;
+        Ok(())
     }
 
     /// pin a message in a channel, or unpin it
@@ -1411,7 +1435,7 @@ impl Rest {
         message: MessageId,
         pinned: bool,
     ) -> Result<(), Error> {
-        let path = format!("/channels/{channel}/pins/{message}");
+        let path = format!("/channels/{channel}/messages/pins/{message}");
         let method = if pinned { Method::Put } else { Method::Delete };
         // pinning writes, and reading the pin list is its own bucket
         let _: Value = self

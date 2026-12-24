@@ -135,6 +135,10 @@ pub(super) fn header(buf: &mut Buffer, app: &App, area: Rect) {
             (n, w) => format!("{glyph} {n} threads, {w} unread"),
         }
     };
+    if app.snapshot.new_pins && grid.is_none() {
+        let key = app.keymap.keys_label(crate::keymap::Binding::Pins);
+        spans.push(Span::styled(format!("  new pins, {key}"), theme.style(Token::Info)));
+    }
     let from = area.x + 2;
     let right = cell_width(&threads);
     let used = paint::width_of(&spans);

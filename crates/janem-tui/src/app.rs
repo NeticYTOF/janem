@@ -516,6 +516,8 @@ pub struct Snapshot {
     pub channel_name: String,
     /// the channel's topic, when it has one
     pub channel_topic: Option<String>,
+    /// something was pinned here since the pins were last looked at
+    pub new_pins: bool,
     /// heartbeat round trip, when we have one
     pub latency_ms: Option<u128>,
     /// this server's own emoji, the ones people actually use
@@ -5366,6 +5368,7 @@ pub fn mock_snapshot() -> Snapshot {
         members,
         typing: vec!["agneya is typing".into()],
         channel_name: "general".into(),
+        new_pins: false,
         channel_topic: Some("ship things, talk about shipping them".into()),
         latency_ms: Some(38),
     }

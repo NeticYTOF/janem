@@ -382,6 +382,7 @@ pub fn snapshot(
             typing,
             channel_name,
             channel_topic,
+            new_pins: channel.is_some_and(|id| cache.has_new_pins(id)),
             latency_ms,
             emojis,
             roles: guild

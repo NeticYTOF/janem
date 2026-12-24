@@ -1933,7 +1933,7 @@ fn apply_dispatch(cache: &CacheView, name: &str, body: &Value) -> Option<ClientE
         }
         // people come and go in the threads of a busy server all day, and only this account
         // doing it changes what there is to read
-        "THREAD_MEMBER_UPDATE" => Some(ClientEvent::Moved),
+        "THREAD_MEMBER_UPDATE" | "CHANNEL_PINS_ACK" => Some(ClientEvent::Moved),
         "THREAD_MEMBERS_UPDATE" => {
             let came = body.get("added_members").and_then(Value::as_array).into_iter().flatten();
             let went = body.get("removed_member_ids").and_then(Value::as_array).into_iter().flatten();
@@ -2369,6 +2369,13 @@ async fn handle_command(
                         })
                         .await;
                     let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                    // they are on screen now. discord says so to this session as well, which is
+                    // what takes the mark away
+                    if cache.read(|cache| cache.has_new_pins(channel_id))
+                        && let Err(err) = rest.ack_pins(channel_id).await
+                    {
+                        crate::diary::note(|| format!("the pins could not be marked seen: {err}"));
+                    }
                 }
                 Err(error) => fail(nonce, error).await,
             }
@@ -3105,6 +3112,34 @@ mod tests {
         };
         assert_eq!(sent["d"]["guild_id"], "10");
         assert!(sent["d"]["channel_id"].is_null());
+    }
+
+    #[tokio::test]
+    async fn every_page_of_the_pins_is_read_and_then_they_are_seen() {
+        let (base, mut asked) = answering(&[
+            ("GET /channels/70/messages/pins?limit=50&before=", r#"{ "items": [{ "pinned_at": "2026-03-01T00:00:00+00:00",
+                "message": { "id": "2", "channel_id": "70", "content": "old", "author": { "id": "8", "username": "wren" },
+                "timestamp": "2026-01-01T00:00:00+00:00" } }], "has_more": false }"#),
+            ("GET /channels/70/messages/pins", r#"{ "items": [{ "pinned_at": "2026-03-02T00:00:00+00:00",
+                "message": { "id": "3", "channel_id": "70", "content": "new", "author": { "id": "8", "username": "wren" },
+                "timestamp": "2026-01-01T00:00:00+00:00" } }], "has_more": true }"#),
+        ])
+        .await;
+        let mut bench = bench(&base);
+        let tell = |name: &str, body: Value| bench.cache.writer().write().unwrap().apply(name, &body).unwrap();
+        tell("CHANNEL_CREATE", json!({ "id": "70", "type": 1 }));
+        tell("CHANNEL_PINS_UPDATE", json!({ "channel_id": "70", "last_pin_timestamp": "2026-03-02T00:00:00+00:00" }));
+        bench.commands.send(Command::FetchPins { nonce: "n".to_owned(), channel_id: ChannelId(70) }).await.unwrap();
+        let pins = loop {
+            if let Some(ClientEvent::Pins { messages, .. }) = bench.events.recv().await {
+                break messages;
+            }
+        };
+        assert_eq!(pins.iter().map(|pin| pin.content.as_str()).collect::<Vec<_>>(), ["new", "old"]);
+        assert!(asked.recv().await.unwrap().starts_with("GET /channels/70/messages/pins?limit=50 "));
+        let second = asked.recv().await.unwrap();
+        assert!(second.contains("before=2026-03-02T00%3A00%3A00%2B00%3A00 "), "{second}");
+        assert!(asked.recv().await.unwrap().starts_with("POST /channels/70/pins/ack "));
     }
 
     #[test]

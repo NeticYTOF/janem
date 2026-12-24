@@ -440,7 +440,8 @@ mod tests {
         cache.forget(&path);
         assert!(cache.why(&path).is_none(), "the reason survived the retry");
         let good = file.to_string_lossy().to_string();
-        assert!(cache.get(&good, 4, 2).is_some(), "a real picture did not draw");
+        let drew = cache.get(&good, 4, 2).is_some();
+        assert!(drew, "a real picture did not draw: {:?}", cache.why(&good));
         assert!(cache.why(&good).is_none(), "a drawn picture kept a reason");
         let _ = std::fs::remove_file(&file);
     }

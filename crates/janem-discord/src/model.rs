@@ -58,6 +58,16 @@ where
     Option::<T>::deserialize(d).map(Option::unwrap_or_default)
 }
 
+/// a time as discord writes it, in milliseconds. what is not one is no time at all
+fn moment<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
+    Ok(moment_in(&Value::deserialize(d)?))
+}
+
+pub(crate) fn moment_in(value: &Value) -> Option<i64> {
+    let written = || chrono::DateTime::parse_from_rfc3339(value.as_str()?).ok();
+    value.as_i64().or_else(|| Some(written()?.timestamp_millis()))
+}
+
 /// a set of permissions, which discord's older versions write as a number and this one as its digits
 fn bits<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     Ok(match Value::deserialize(d)? {
@@ -658,6 +668,9 @@ pub struct Channel {
     pub nsfw: Option<bool>,
     #[serde(default)]
     pub last_message_id: Option<MessageId>,
+    /// when something was last pinned here
+    #[serde(default, deserialize_with = "moment")]
+    pub last_pin_timestamp: Option<i64>,
     #[serde(default)]
     pub rate_limit_per_user: Option<u32>,
     /// how many people a voice channel holds, or 0 for as many as come
@@ -938,6 +951,9 @@ pub struct ReadState {
     pub last_message_id: Option<MessageId>,
     #[serde(default, deserialize_with = "or_default")]
     pub mention_count: u32,
+    /// the newest pin that was looked at
+    #[serde(default, deserialize_with = "moment")]
+    pub last_pin_timestamp: Option<i64>,
 }
 
 /// a guild, as ready and guild create send it

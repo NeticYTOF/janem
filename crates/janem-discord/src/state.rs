@@ -837,6 +837,7 @@ impl Cache {
             "NOTIFICATION_SETTINGS_UPDATE" => self.apply_quiet(body),
             "THREAD_LIST_SYNC" => self.apply_thread_list(body)?,
             "MESSAGE_ACK" => self.apply_ack(body)?,
+            "CHANNEL_PINS_UPDATE" | "CHANNEL_PINS_ACK" => self.apply_pins(name, body),
             _ => {}
         }
         Ok(())
@@ -1414,8 +1415,11 @@ impl Cache {
     }
 
     fn apply_channel(&mut self, body: &Value) -> Result<(), Error> {
-        let channel = Channel::deserialize(body)
+        let mut channel = Channel::deserialize(body)
             .map_err(|e| Error::Protocol(format!("channel: {e}")))?;
+        // one that changed does not always say this again
+        let known = self.channels.get(&channel.id).and_then(|known| known.last_pin_timestamp);
+        channel.last_pin_timestamp = channel.last_pin_timestamp.or(known);
         let (id, guild) = (channel.id, channel.guild_id);
         self.channels.insert(id, channel);
         if let Some(guild) = guild {
@@ -1498,6 +1502,7 @@ impl Cache {
             id: message.channel_id,
             last_message_id: None,
             mention_count: 0,
+            last_pin_timestamp: None,
         });
         if mine {
             // answering somewhere, here or on a phone, is having read what is above it
@@ -2132,6 +2137,32 @@ impl Cache {
         Ok(())
     }
 
+    /// something was pinned or let go, or this account looked at the pins somewhere
+    fn apply_pins(&mut self, name: &str, body: &Value) {
+        let Some(id) = id_in(body, "channel_id").map(ChannelId) else { return };
+        let at = |key: &str| body.get(key).and_then(crate::model::moment_in);
+        let nothing = ReadState { id, last_message_id: None, mention_count: 0, last_pin_timestamp: None };
+        if name == "CHANNEL_PINS_ACK" {
+            self.read_state.entry(id).or_insert(nothing).last_pin_timestamp = at("timestamp");
+            return;
+        }
+        let Some(channel) = self.channels.get_mut(&id) else { return };
+        let before = std::mem::replace(&mut channel.last_pin_timestamp, at("last_pin_timestamp"));
+        // where the pins were never looked at, this is the first there is to say something about
+        if channel.last_pin_timestamp > before {
+            self.read_state.entry(id).or_insert(nothing).last_pin_timestamp.get_or_insert(before.unwrap_or(0));
+        }
+    }
+
+    /// whether something was pinned since this account last looked at the pins there
+    pub fn has_new_pins(&self, id: ChannelId) -> bool {
+        let Some(channel) = self.channels.get(&id) else { return false };
+        let seen = self.read_state.get(&id).and_then(|state| state.last_pin_timestamp);
+        // what was pinned before the account came is not new to it
+        let came = || channel.guild_id.and_then(|guild| self.joined.get(&guild)).map(|id| (id >> 22) as i64 + 1_420_070_400_000);
+        channel.last_pin_timestamp.zip(seen.or_else(came)).is_some_and(|(newest, seen)| newest > seen)
+    }
+
     fn apply_ack(&mut self, body: &Value) -> Result<(), Error> {
         if !about_a_channel(body, "ack_type") {
             return Ok(());
@@ -2148,6 +2179,7 @@ impl Cache {
             id: channel_id,
             last_message_id: None,
             mention_count: 0,
+            last_pin_timestamp: None,
         });
         // marking a channel unread from another client goes back on purpose and says so. any
         // other marker behind this one is an old answer that took its time
@@ -2861,6 +2893,36 @@ mod tests {
         // and looking at the events of the server does not read the channel either
         cache.apply("MESSAGE_ACK", &json!({ "channel_id": "100", "message_id": "950", "ack_type": 1 })).unwrap();
         assert_eq!(held(&cache), read);
+    }
+
+    #[test]
+    fn a_pin_is_new_until_the_pins_are_looked_at() {
+        let mut cache = Cache::new();
+        let here = ChannelId(12);
+        let day = |day: u32| format!("2026-03-{day:02}T00:00:00+00:00");
+        let mut home = json!({ "id": "10", "name": "home", "channels": [{ "id": "12", "type": 0, "last_pin_timestamp": day(2) }],
+            "members": [{ "user": { "id": "1", "username": "me" }, "joined_at": day(5), "roles": [] }] });
+        cache.apply("READY", &json!({ "user": { "id": "1", "username": "me" }, "guilds": [] })).unwrap();
+        cache.apply("GUILD_CREATE", &home).unwrap();
+        assert!(!cache.has_new_pins(here), "it was there before the account was");
+        home["channels"][0]["last_pin_timestamp"] = json!(day(6));
+        cache.apply("GUILD_CREATE", &home).unwrap();
+        assert!(cache.has_new_pins(here));
+        cache.apply("CHANNEL_PINS_ACK", &json!({ "channel_id": "12", "timestamp": day(6) })).unwrap();
+        assert!(!cache.has_new_pins(here));
+        cache.apply("CHANNEL_PINS_UPDATE", &json!({ "channel_id": "12", "last_pin_timestamp": day(7) })).unwrap();
+        // a channel that is renamed has the same pins
+        cache.apply("CHANNEL_UPDATE", &json!({ "id": "12", "type": 0, "guild_id": "10", "name": "new" })).unwrap();
+        assert!(cache.has_new_pins(here));
+
+        // a conversation has no day this account came to it
+        cache.apply("CHANNEL_CREATE", &json!({ "id": "70", "type": 1, "last_pin_timestamp": day(1) })).unwrap();
+        assert!(!cache.has_new_pins(ChannelId(70)));
+        cache.apply("CHANNEL_PINS_UPDATE", &json!({ "channel_id": "70", "last_pin_timestamp": day(8) })).unwrap();
+        assert!(cache.has_new_pins(ChannelId(70)));
+        // the last of them let go leaves nothing to look at
+        cache.apply("CHANNEL_PINS_UPDATE", &json!({ "channel_id": "70", "last_pin_timestamp": null })).unwrap();
+        assert!(!cache.has_new_pins(ChannelId(70)));
     }
 
     #[test]

@@ -849,21 +849,98 @@ pub struct Message {
     /// what was forwarded, when this is a forward: it has no words of its own
     #[serde(default, deserialize_with = "each", skip_serializing_if = "Vec::is_empty")]
     pub message_snapshots: Vec<Value>,
+    /// what sent it, when that was a webhook or an answer to a command and not somebody
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub webhook_id: Option<String>,
     /// a card a bot built out of parts, with its words inside them
     #[serde(default, deserialize_with = "each", skip_serializing_if = "Vec::is_empty")]
     pub components: Vec<Value>,
     /// among others, whether it was sent without telling anybody
     #[serde(default, deserialize_with = "or_default")]
     pub flags: u64,
+    /// what happened has been put in words, so a copy kept on disk is not put in them twice
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) told: bool,
     #[serde(default)]
     pub raw: Raw,
 }
 
+/// the mark discord puts on a message that is somebody else's, passed on
+const FORWARD: u64 = 1 << 14;
+
 impl Message {
+    /// whether these are words somebody wrote here, which are the only ones that can be changed
+    #[must_use]
+    pub fn is_written(&self) -> bool {
+        matches!(self.kind, 0 | 19) && self.flags & FORWARD == 0
+    }
+
+    /// whether nobody sent it: there is no account behind a webhook. what answers a command
+    /// comes the same way, and has one
+    #[must_use]
+    pub fn is_from_nobody(&self) -> bool {
+        self.webhook_id.is_some() && !matches!(self.kind, 20 | 23)
+    }
+
+    /// what discord says about something that happened, in words, when that is what this is and
+    /// more is known than that it happened. the content is then what it was about, and drawn as
+    /// it is it reads as something somebody said
+    fn happened(&self) -> Option<String> {
+        let about = safe(self.content.trim());
+        let whom = self.mentions.first().map(|user| (user.id, safe(user.display_name())));
+        let field = |name: &str| {
+            let mut fields = self.embeds.iter().flat_map(|embed| &embed.fields);
+            fields.find(|field| field.name == name).map(|field| safe(&field.value))
+        };
+        Some(match self.kind {
+            1 => format!("*added {}*", whom?.1),
+            2 if whom.as_ref()?.0 == self.author.id => "*left*".to_owned(),
+            2 => format!("*took {} out*", whom?.1),
+            4 if !about.is_empty() => format!("*changed the name to {about}*"),
+            8 if about.parse::<u32>().is_ok_and(|times| times > 1) => format!("*boosted the server {about} times*"),
+            8..=11 => "*boosted the server*".to_owned(),
+            12 if !about.is_empty() => format!("*followed {about} here*"),
+            18 if !about.is_empty() => format!("*started a thread: {about}*"),
+            24 => {
+                let rule = field("rule_name").map(|rule| format!(": {rule}")).unwrap_or_default();
+                let said = self.embeds.iter().find_map(|embed| embed.description.as_deref()).unwrap_or_default();
+                let said: String = said.lines().map(|line| format!("\n> {line}")).collect();
+                format!("*automod stopped a message{rule}*{said}")
+            }
+            27 if !about.is_empty() => format!("*started a stage: {about}*"),
+            28 => "*ended the stage*".to_owned(),
+            31 if !about.is_empty() => format!("*the stage is about {about} now*"),
+            46 => {
+                let question = field("poll_question_text").map(|asked| format!(": {asked}")).unwrap_or_default();
+                let all: u64 = field("total_votes")?.parse().ok()?;
+                let votes = if all == 1 { "1 vote".to_owned() } else { format!("{all} votes") };
+                let words = [field("victor_answer_emoji_name"), field("victor_answer_text")];
+                let words: Vec<String> = words.into_iter().flatten().filter(|part| !part.is_empty()).collect();
+                let end = match field("victor_answer_votes") {
+                    _ if all == 0 => "nobody voted".to_owned(),
+                    Some(won) if !words.is_empty() => format!("**{}** won with {won} of {votes}", words.join(" ")),
+                    _ => format!("it was a tie, with {votes}"),
+                };
+                format!("*the poll has ended{question}*\n{end}")
+            }
+            _ => return None,
+        })
+    }
+
     /// put what is said somewhere other than the content where it is looked for, so that no
     /// message that says something is ever drawn as nothing
     pub(crate) fn open_up(&mut self) {
+        if !self.told
+            && let Some(said) = self.happened()
+        {
+            self.content = said;
+            self.told = true;
+            if matches!(self.kind, 24 | 46) {
+                self.embeds.clear();
+            }
+        }
         for forwarded in std::mem::take(&mut self.message_snapshots) {
+            self.flags |= FORWARD;
             let Some(inside) = forwarded.get("message") else { continue };
             let said = inside.get("content").and_then(Value::as_str).unwrap_or_default();
             let quoted: Vec<String> = said.lines().map(|line| format!("> {line}")).collect();
@@ -922,6 +999,19 @@ impl Message {
     pub fn mentions_user(&self, user: UserId) -> bool {
         self.mentions.iter().any(|u| u.id == user)
     }
+}
+
+/// a name or a title with nothing in it that would be read as a mark
+fn safe(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '*' | '_' | '~' | '`' | '|' | '\\' => out.extend(['\\', ch]),
+            _ if ch.is_control() => out.push(' '),
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 /// the words in the parts of a card, from the top down

@@ -506,6 +506,13 @@ fn fold_away(row: &mut MessageRow, why: &str) {
 
 fn message_row(message: &Message, me: Option<UserId>) -> MessageRow {
     let hue = (message.author.id.0 % 8) as u8;
+    let extras = extras(message);
+    let mut body = with_times(&message.content);
+    // discord makes new kinds of message faster than anybody can follow, and one of those is
+    // said to be there rather than drawn as somebody saying nothing
+    if body.is_empty() && extras.is_empty() && message.attachments.is_empty() && message.embeds.is_empty() && message.poll.is_none() {
+        body = "*something janem cannot show*".to_owned();
+    }
     MessageRow {
         face: message.author.avatar.as_ref().map(|face| format!("{}/{face}", message.author.id)),
         names: message
@@ -525,7 +532,7 @@ fn message_row(message: &Message, me: Option<UserId>) -> MessageRow {
         id: message.id.to_string(),
         author: message.author.display_name().to_owned(),
         // what a webhook sends has an id that is nobody's
-        author_id: message.raw.as_ref().is_none_or(|raw| raw.get("webhook_id").is_none_or(|id| id.is_null())).then(|| message.author.id.to_string()).unwrap_or_default(),
+        author_id: if message.is_from_nobody() { String::new() } else { message.author.id.to_string() },
         initials: message.author.initials(),
         author_hue: hue,
         mine: me == Some(message.author.id),
@@ -537,7 +544,8 @@ fn message_row(message: &Message, me: Option<UserId>) -> MessageRow {
             .referenced_message
             .as_ref()
             .map(|answered| (answered.id.to_string(), answered.author.display_name().to_owned())),
-        body: with_times(&message.content),
+        body,
+        can_edit: message.is_written(),
         written: message.content.contains("<t:").then(|| message.content.clone()),
         edited: message.is_edited(),
         pinned: message.pinned == Some(true),
@@ -570,7 +578,7 @@ fn message_row(message: &Message, me: Option<UserId>) -> MessageRow {
                     .collect()
             })
             .unwrap_or_default(),
-        extras: extras(message),
+        extras,
         // every file, each with its size, because a file's size is the thing a person
         // wants before deciding whether to download it
         attachments: message
@@ -599,7 +607,6 @@ fn message_row(message: &Message, me: Option<UserId>) -> MessageRow {
         thread_id: message
             .thread
             .as_ref()
-            .or_else(|| message.raw.as_ref().and_then(|raw| raw.get("thread")))
             .and_then(|thread| thread.get("id"))
             .and_then(|id| id.as_str())
             .map(|id| id.to_owned()),
@@ -862,17 +869,24 @@ fn with_times(content: &str) -> String {
         let said = from.find('>').and_then(|end| {
             let mut parts = from[3..end].split(':');
             let when = Local.timestamp_opt(parts.next()?.parse().ok()?, 0).single()?;
-            let format = match parts.next() {
-                Some("t") if HOURS24.load(std::sync::atomic::Ordering::Relaxed) => "%H:%M",
-                Some("t") => "%-I:%M %p",
-                Some("T") => "%-I:%M:%S %p",
-                Some("d") => "%-d/%-m/%Y",
-                Some("D") => "%-d %B %Y",
-                Some("F") => "%A %-d %B %Y %-I:%M %p",
+            let (day, seconds) = match parts.next() {
+                Some("t") => ("", false),
+                Some("T") => ("", true),
+                Some("d") => return Some((when.format("%-d/%-m/%Y").to_string(), end)),
+                Some("D") => return Some((when.format("%-d %B %Y").to_string(), end)),
+                Some("s") => ("%-d/%-m/%Y ", false),
+                Some("S") => ("%-d/%-m/%Y ", true),
+                Some("F") => ("%A %-d %B %Y ", false),
                 Some("R") => return Some((ago(when.timestamp() - Local::now().timestamp()), end)),
-                _ => "%-d %B %Y %-I:%M %p",
+                _ => ("%-d %B %Y ", false),
             };
-            Some((when.format(format).to_string(), end))
+            let time = match (HOURS24.load(std::sync::atomic::Ordering::Relaxed), seconds) {
+                (true, false) => "%H:%M",
+                (true, true) => "%H:%M:%S",
+                (false, false) => "%-I:%M %p",
+                (false, true) => "%-I:%M:%S %p",
+            };
+            Some((when.format(&format!("{day}{time}")).to_string(), end))
         });
         match said {
             Some((words, end)) => {
@@ -939,6 +953,38 @@ mod extras_tests {
         assert_eq!(with_times("<t:soon> and <t:"), "<t:soon> and <t:");
         assert_eq!(ago(120), "in 2 minutes");
         assert_eq!(ago(-3600), "1 hour ago");
+    }
+
+    #[test]
+    fn a_moment_is_said_on_the_clock_that_was_asked_for() {
+        let at = |form: &str| with_times(&format!("<t:1700000000{form}>"));
+        for form in ["", ":t", ":T", ":f", ":F", ":s", ":S"] {
+            assert!(at(form).ends_with('M'), "{form}: {}", at(form));
+        }
+        use_24_hours(true);
+        let said = ["", ":t", ":T", ":f", ":F", ":s", ":S"].map(at);
+        use_24_hours(false);
+        for said in said {
+            assert!(!said.ends_with('M'), "{said}");
+        }
+    }
+
+    #[test]
+    fn what_cannot_be_changed_or_shown_is_known_for_it() {
+        let row = |more: serde_json::Value| {
+            let mut body = json!({ "id": "1", "channel_id": "2", "author": { "id": "3", "username": "me" }, "content": "" });
+            body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            message_row(&parse(body), Some(UserId(3)))
+        };
+        assert!(row(json!({ "content": "hey" })).can_edit);
+        assert!(row(json!({ "content": "hey", "type": 19 })).can_edit);
+        assert!(!row(json!({ "content": "*joined the server*", "type": 7 })).can_edit);
+        assert!(!row(json!({ "content": "*forwarded*", "flags": 1 << 14 })).can_edit);
+        assert_eq!(row(json!({ "activity": { "type": 1 } })).body, "*something janem cannot show*");
+        assert_eq!(row(json!({ "poll": { "question": { "text": "?" }, "answers": [] } })).body, "");
+        // a webhook is nobody, and there is nobody to write to
+        assert!(row(json!({ "webhook_id": "8" })).author_id.is_empty());
+        assert_eq!(row(json!({ "content": "hey" })).author_id, "3");
     }
 
     #[test]

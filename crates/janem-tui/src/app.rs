@@ -262,6 +262,9 @@ pub struct MessageRow {
     pub body: String,
     /// the body as it was written, when that is not how it reads: a time is a code in it
     pub written: Option<String>,
+    /// is it words somebody wrote here: what discord says itself, and what was passed on, cannot
+    /// be changed even by whoever it is put down to
+    pub can_edit: bool,
     /// was it edited
     pub edited: bool,
     /// is it pinned in its channel
@@ -3633,7 +3636,7 @@ impl App {
             .messages
             .iter()
             .rev()
-            .find(|row| row.mine)
+            .find(|row| row.mine && row.can_edit)
             .map(|row| (row.id.clone(), row.written.clone().unwrap_or_else(|| row.body.clone())))
     }
 
@@ -5144,6 +5147,7 @@ pub fn mock_snapshot() -> Snapshot {
     let messages = vec![
         MessageRow {
             author_id: String::new(),
+            can_edit: true,
             face: None,
             names: Vec::new(),
             reaction_ids: Vec::new(),
@@ -5174,6 +5178,7 @@ pub fn mock_snapshot() -> Snapshot {
         },
         MessageRow {
             author_id: String::new(),
+            can_edit: true,
             face: None,
             names: Vec::new(),
             reaction_ids: Vec::new(),
@@ -5204,6 +5209,7 @@ pub fn mock_snapshot() -> Snapshot {
         },
         MessageRow {
             author_id: String::new(),
+            can_edit: true,
             face: None,
             names: Vec::new(),
             reaction_ids: Vec::new(),
@@ -5241,6 +5247,7 @@ pub fn mock_snapshot() -> Snapshot {
         },
         MessageRow {
             author_id: String::new(),
+            can_edit: true,
             face: None,
             names: Vec::new(),
             reaction_ids: Vec::new(),

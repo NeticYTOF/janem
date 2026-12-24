@@ -3217,10 +3217,58 @@ mod tests {
             "attachments": [{ "id": "5", "filename": "a.png" }] } }] }));
         assert_eq!(forward.content, "*forwarded*\n> one\n> two");
         assert_eq!(forward.attachments.len(), 1);
+        assert!(!forward.is_written(), "nobody can change what somebody else said");
         let card = tell(2, json!({ "components": [{ "type": 17, "components": [
             { "type": 10, "content": "a title" }, { "type": 9, "components": [{ "type": 10, "content": "and more" }] }] }] }));
         assert_eq!(card.content, "a title\nand more");
         assert_eq!(tell(3, json!({ "type": 7 })).content, "*joined the server*");
+    }
+
+    #[test]
+    fn what_discord_says_itself_is_not_put_in_somebodys_mouth() {
+        let mut cache = Cache::new();
+        let mut at = 0;
+        let mut tell = |more: Value| {
+            at += 1;
+            let mut body = message_json(at, 7, "");
+            body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            cache.apply("MESSAGE_CREATE", &body).unwrap();
+            let mut message = cache.message(ChannelId(7), MessageId(at)).unwrap().clone();
+            let once = message.content.clone();
+            // what is kept on disk is read again
+            message.open_up();
+            assert_eq!(message.content, once, "read twice it is not what it was");
+            (once, message.embeds.len())
+        };
+        let wren = json!([{ "id": "41", "username": "wren_s" }]);
+        let own = json!([message_json(1, 7, "")["author"]]);
+        for (body, said) in [
+            (json!({ "type": 4, "content": "film *night*" }), r"*changed the name to film \*night\**"),
+            (json!({ "type": 18, "content": "lunch" }), "*started a thread: lunch*"),
+            (json!({ "type": 8, "content": "3" }), "*boosted the server 3 times*"),
+            (json!({ "type": 8, "content": "" }), "*boosted the server*"),
+            (json!({ "type": 12, "content": "news" }), "*followed news here*"),
+            (json!({ "type": 27, "content": "q and a" }), "*started a stage: q and a*"),
+            (json!({ "type": 1, "mentions": wren }), r"*added wren\_s*"),
+            (json!({ "type": 2, "mentions": wren }), r"*took wren\_s out*"),
+            (json!({ "type": 2, "mentions": own }), "*left*"),
+            (json!({ "type": 0, "content": "lunch" }), "lunch"),
+        ] {
+            assert_eq!(tell(body).0, said);
+        }
+        let poll = |fields: Value| {
+            let fields: Vec<Value> = fields.as_object().unwrap().iter().map(|(name, value)| json!({ "name": name, "value": value })).collect();
+            json!({ "type": 46, "embeds": [{ "type": "poll_result", "fields": fields }] })
+        };
+        let won = poll(json!({ "poll_question_text": "lunch?", "victor_answer_id": "1", "victor_answer_text": "soup", "victor_answer_votes": "5", "total_votes": "7" }));
+        assert_eq!(tell(won), ("*the poll has ended: lunch?*\n**soup** won with 5 of 7 votes".to_owned(), 0));
+        let tied = poll(json!({ "poll_question_text": "lunch?", "total_votes": "4" }));
+        assert_eq!(tell(tied), ("*the poll has ended: lunch?*\nit was a tie, with 4 votes".to_owned(), 0));
+        let none = poll(json!({ "poll_question_text": "lunch?", "total_votes": "0" }));
+        assert_eq!(tell(none), ("*the poll has ended: lunch?*\nnobody voted".to_owned(), 0));
+        let stopped = json!({ "type": 24, "embeds": [{ "type": "auto_moderation_message", "description": "bad words",
+            "fields": [{ "name": "rule_name", "value": "no swearing" }, { "name": "decision_id", "value": "1f" }] }] });
+        assert_eq!(tell(stopped), ("*automod stopped a message: no swearing*\n> bad words".to_owned(), 0));
     }
 
     #[test]

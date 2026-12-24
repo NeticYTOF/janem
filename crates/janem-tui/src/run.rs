@@ -5191,6 +5191,10 @@ fn edit_selected(app: &mut App) -> Action {
         app.notice = Some("you can only edit your own messages".into());
         return Action::None;
     }
+    if !message.can_edit {
+        app.notice = Some("that one cannot be edited".into());
+        return Action::None;
+    }
     let body = message.written.as_ref().unwrap_or(&message.body);
     let (id, body) = (message.id.clone(), body.clone());
     app.start_edit(id, body);

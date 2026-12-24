@@ -29,6 +29,8 @@ pub struct Flags {
     pub code: bool,
     /// a url, which is underlined and coloured as a link
     pub link: bool,
+    /// `-# said quietly`, and where a link with a name of its own goes
+    pub small: bool,
 }
 
 impl Flags {
@@ -37,6 +39,8 @@ impl Flags {
             theme.style(Token::Code)
         } else if self.link {
             theme.style(Token::Info)
+        } else if self.small {
+            theme.style(Token::Faint)
         } else {
             theme.style(Token::Text)
         };
@@ -83,93 +87,178 @@ enum Block {
     Heading(Vec<Run>, u8),
 }
 
-/// split one line into runs, following the inline markers
+/// split one line into runs, following the inline markers the way discord does
 pub fn inline(text: &str) -> Vec<Run> {
     let chars: Vec<char> = text.chars().collect();
-    let mut runs: Vec<Run> = Vec::new();
-    let mut current = String::new();
-    let mut flags = Flags::default();
-    let mut index = 0;
-
-    fn flush(runs: &mut Vec<Run>, current: &mut String, flags: Flags) {
-        if !current.is_empty() {
-            runs.push(Run { text: std::mem::take(current), flags });
-        }
-    }
-
-    while index < chars.len() {
-        // two characters decide it. collecting the rest of the line for every character
-        // of it made a long message cost its length squared, on every frame
-        let rest: String = chars[index..].iter().take(2).collect();
-
-        // (the marker, how long it is, which flag it flips, is that flag on)
-        let marker: Option<(&str, usize, fn(&mut Flags), bool)> = if rest.starts_with("**") {
-            Some(("**", 2, |f: &mut Flags| f.bold = !f.bold, flags.bold))
-        } else if rest.starts_with("__") {
-            Some(("__", 2, |f: &mut Flags| f.underline = !f.underline, flags.underline))
-        } else if rest.starts_with("~~") {
-            Some(("~~", 2, |f: &mut Flags| f.strike = !f.strike, flags.strike))
-        } else if rest.starts_with('`') {
-            Some(("`", 1, |f: &mut Flags| f.code = !f.code, flags.code))
-        } else if rest.starts_with('*') {
-            Some(("*", 1, |f: &mut Flags| f.italic = !f.italic, flags.italic))
-        } else if rest.starts_with('_') {
-            Some(("_", 1, |f: &mut Flags| f.italic = !f.italic, flags.italic))
-        } else {
-            None
-        };
-
-        match marker {
-            Some((token, length, toggle, already_on)) => {
-                // a marker closes what it opened; it only opens when something later
-                // closes it, so "2 * 3" keeps its asterisk
-                let closes = already_on;
-                let opens = !already_on && chars[index + length..].iter().collect::<String>().contains(token);
-                if closes || opens {
-                    flush(&mut runs, &mut current, flags);
-                    toggle(&mut flags);
-                    index += length;
-                } else {
-                    current.push(chars[index]);
-                    index += 1;
-                }
-            }
-            None => {
-                current.push(chars[index]);
-                index += 1;
-            }
-        }
-    }
-    flush(&mut runs, &mut current, flags);
+    let mut runs = Vec::new();
+    walk(&chars, Flags::default(), &mut runs);
     if runs.is_empty() {
-        runs.push(Run { text: String::new(), flags });
+        runs.push(Run { text: String::new(), flags: Flags::default() });
     }
-    split_links(runs)
+    runs
 }
 
-/// pull urls out of the runs so they can be drawn as links
-fn split_links(runs: Vec<Run>) -> Vec<Run> {
-    let mut out = Vec::new();
-    for run in runs {
-        if run.flags.code || run.flags.link {
-            out.push(run);
+/// the runs of some text that is already inside of `flags`. what a marker holds is walked on
+/// its own, and holds no more of the same marker, so this goes only as deep as there are markers
+fn walk(chars: &[char], flags: Flags, runs: &mut Vec<Run>) {
+    let mut at = 0;
+    while at < chars.len() {
+        let rest = &chars[at..];
+        // a mark with a backslash before it is only that mark
+        if rest[0] == '\\' && rest.get(1).is_some_and(char::is_ascii_punctuation) {
+            say(runs, rest[1].to_string(), flags);
+            at += 2;
             continue;
         }
-        let mut rest = run.text.as_str();
-        while let Some(start) = find_url(rest) {
-            if start > 0 {
-                out.push(Run { text: rest[..start].to_owned(), flags: run.flags });
+        if rest[0] == '`' {
+            let ticks = rest.iter().take_while(|ch| **ch == '`').count();
+            if let Some(length) = code_length(&rest[ticks..], ticks).filter(|_| ticks < 3) {
+                let mut code = &rest[ticks..ticks + length];
+                // the spaces that keep a backtick away from the ends of it are not in it
+                if ticks > 1 && length > 2 && code[0] == ' ' && code[length - 1] == ' ' {
+                    code = &code[1..length - 1];
+                }
+                say(runs, code.iter().collect(), Flags { code: true, ..flags });
+                at += ticks * 2 + length;
+            } else {
+                say(runs, "`".repeat(ticks), flags);
+                at += ticks;
             }
-            let tail = &rest[start..];
-            let end = url_end(tail);
-            out.push(Run { text: tail[..end].to_owned(), flags: Flags { link: true, ..run.flags } });
-            rest = &tail[end..];
+            continue;
         }
-        if !rest.is_empty() {
-            out.push(Run { text: rest.to_owned(), flags: run.flags });
+        if let Some((words, place, length)) = link_at(rest) {
+            say(runs, words, Flags { link: true, ..flags });
+            if let Some(place) = place {
+                say(runs, format!(" ({place})"), Flags { small: true, ..flags });
+            }
+            at += length;
+            continue;
         }
+        let marks: [(&str, bool, Flags); 5] = [
+            ("**", flags.bold, Flags { bold: true, ..flags }),
+            ("__", flags.underline, Flags { underline: true, ..flags }),
+            ("~~", flags.strike, Flags { strike: true, ..flags }),
+            ("*", flags.italic, Flags { italic: true, ..flags }),
+            ("_", flags.italic, Flags { italic: true, ..flags }),
+        ];
+        let opened = marks.into_iter().find_map(|(mark, already, inside)| {
+            let length = if already { None } else { closed(chars, at, mark) }?;
+            Some((mark.len(), length, inside))
+        });
+        if let Some((mark, length, inside)) = opened {
+            walk(&rest[mark..mark + length], inside, runs);
+            at += mark * 2 + length;
+            continue;
+        }
+        say(runs, rest[0].to_string(), flags);
+        at += 1;
     }
-    out
+}
+
+/// put some words after the runs there are, in the last of them when they are drawn the same
+fn say(runs: &mut Vec<Run>, text: String, flags: Flags) {
+    match runs.last_mut() {
+        _ if text.is_empty() => {}
+        Some(last) if last.flags == flags && !flags.code && !flags.link => last.text += &text,
+        _ => runs.push(Run { text, flags }),
+    }
+}
+
+/// how much there is before as many backticks again, and no more than that
+fn code_length(rest: &[char], ticks: usize) -> Option<usize> {
+    let mut at = 0;
+    while at < rest.len() {
+        let here = rest[at..].iter().take_while(|ch| **ch == '`').count();
+        if here == ticks && at > 0 {
+            return Some(at);
+        }
+        at += here.max(1);
+    }
+    None
+}
+
+/// how much a marker at `at` holds, when it is one: something later has to close it, and an
+/// asterisk with a space after it or an underscore inside a word is only itself
+fn closed(chars: &[char], at: usize, mark: &str) -> Option<usize> {
+    let mark: Vec<char> = mark.chars().collect();
+    let (size, sign) = (mark.len(), mark[0]);
+    if !chars[at..].starts_with(&mark) {
+        return None;
+    }
+    let word = |ch: Option<&char>| ch.is_some_and(|ch| ch.is_alphanumeric() || *ch == '_');
+    let start = at + size;
+    let tight = sign == '~' || mark == ['*'];
+    if tight && chars.get(start).is_none_or(|ch| ch.is_whitespace()) {
+        return None;
+    }
+    if size == 1 && chars.get(start) == Some(&sign) {
+        return None;
+    }
+    if mark == ['_'] && at > 0 && word(chars.get(at - 1)) {
+        return None;
+    }
+    let mut end = start;
+    while end < chars.len() {
+        if chars[end] == '\\' {
+            end += 2;
+            continue;
+        }
+        if chars[end..].starts_with(&mark) {
+            let after = chars.get(end + size);
+            // two of them are a marker of another kind, and not one that closes this
+            if size == 1 && after == Some(&sign) {
+                end += 2;
+                continue;
+            }
+            let fits = match sign {
+                '_' if size == 1 => !word(after),
+                '~' => true,
+                _ => after != Some(&sign),
+            };
+            if end > start && fits && !(tight && chars[end - 1].is_whitespace()) {
+                return Some(end - start);
+            }
+        }
+        end += 1;
+    }
+    None
+}
+
+/// a link that starts here: what it is shown as, where it goes when that is not what it is
+/// shown as, and how much of the line it takes
+fn link_at(rest: &[char]) -> Option<(String, Option<String>, usize)> {
+    let url_at = |from: usize| {
+        let begins = |start: &str| start.chars().enumerate().all(|(at, ch)| rest.get(from + at) == Some(&ch));
+        if !begins("https://") && !begins("http://") {
+            return None;
+        }
+        let word: String = rest[from..].iter().take_while(|ch| !ch.is_whitespace()).collect();
+        let url = word[..url_end(&word)].to_owned();
+        let length = url.chars().count();
+        Some((url, from + length))
+    };
+    match rest[0] {
+        'h' => url_at(0).map(|(url, end)| (url, None, end)),
+        // brackets round it keep the preview away
+        '<' => {
+            let (url, end) = url_at(1)?;
+            (rest.get(end) == Some(&'>')).then_some((url, None, end + 1))
+        }
+        '[' => {
+            let middle = rest.iter().position(|ch| *ch == ']').filter(|middle| *middle > 1)?;
+            let label: String = rest[1..middle].iter().collect();
+            if rest.get(middle + 1) != Some(&'(') || find_url(&label).is_some() {
+                return None;
+            }
+            let shy = rest.get(middle + 2) == Some(&'<');
+            let (url, end) = url_at(middle + 2 + usize::from(shy))?;
+            let end = end + usize::from(shy);
+            // a name can say anything, so where it really goes is said beside it
+            let place = url.split("://").nth(1)?.split(['/', '?', '#']).next()?.to_owned();
+            (rest.get(end) == Some(&')')).then_some((label, Some(place), end + 1))
+        }
+        _ => None,
+    }
 }
 
 /// where the first url in a string starts
@@ -182,20 +271,27 @@ fn find_url(text: &str) -> Option<usize> {
     None
 }
 
-/// how far a url runs, stopping at whitespace and dropping trailing punctuation
+/// how far a url runs, stopping at whitespace and dropping trailing punctuation. a bracket that
+/// was opened in it is part of it, as at the end of half the addresses of an encyclopedia
 fn url_end(text: &str) -> usize {
     let mut end = text
-        .find(|ch: char| ch.is_whitespace())
+        .find(|ch: char| ch.is_whitespace() || matches!(ch, '<' | '>' | '"'))
         .unwrap_or(text.len());
-    while end > 0 {
-        let last = text[..end].chars().next_back().unwrap_or(' ');
-        if matches!(last, '.' | ',' | ')' | ']' | ';' | ':' | '!' | '?') {
-            end -= last.len_utf8();
-        } else {
-            break;
+    end = text[..end].find("](").unwrap_or(end);
+    // what a link with a name goes to ends where its own bracket does
+    let mut open = 0;
+    for (at, ch) in text[..end].char_indices() {
+        match ch {
+            '(' => open += 1,
+            ')' if open == 0 => {
+                end = at;
+                break;
+            }
+            ')' => open -= 1,
+            _ => {}
         }
     }
-    end.max(1)
+    text[..end].trim_end_matches(['.', ',', ']', ';', ':', '!', '?', '*', '~', '|', '`', '\'']).len().max(1)
 }
 
 /// a message as plain words on one line: what a tile needs
@@ -208,27 +304,14 @@ pub fn plain(text: &str) -> String {
     // a link becomes its label first: the label is what the writer meant, and the url
     // in the middle of a sentence is not
     let text = labels_only(text);
-    let mut words: Vec<String> = Vec::new();
-    for line in text.lines() {
-        let trimmed = line.trim();
-        // a fence is punctuation around code, and the code itself is worth keeping
-        if trimmed.starts_with("```") {
-            continue;
+    let words = blocks(&text).into_iter().map(|block| match block {
+        Block::Code(line, _) => line.trim().to_owned(),
+        Block::Text(runs) | Block::Quote(runs) | Block::Bullet(runs) | Block::Heading(runs, _) => {
+            let said: String = runs.into_iter().map(|run| run.text).collect();
+            said.trim().to_owned()
         }
-        let trimmed = trimmed.trim_start_matches('#').trim_start_matches('>').trim();
-        let trimmed = trimmed
-            .strip_prefix("- ")
-            .or_else(|| trimmed.strip_prefix("* "))
-            .unwrap_or(trimmed);
-        if trimmed.is_empty() {
-            continue;
-        }
-        let joined: String = inline(trimmed).into_iter().map(|run| run.text).collect();
-        if !joined.trim().is_empty() {
-            words.push(joined);
-        }
-    }
-    words.join(" ")
+    });
+    words.filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
 /// a message with words where discord writes codes: the names of the people, the roles and the
@@ -263,7 +346,7 @@ fn labels_only(text: &str) -> String {
         out.push_str(&rest[..open]);
         let tail = &rest[open..];
         match (tail.find("]("), tail.find(')')) {
-            (Some(middle), Some(close)) if close > middle + 1 => {
+            (Some(middle), Some(close)) if close > middle + 1 && tail[middle + 2..].trim_start_matches('<').starts_with("http") => {
                 out.push_str(&tail[1..middle]);
                 rest = &tail[close + 1..];
             }
@@ -296,26 +379,50 @@ pub fn links(text: &str) -> Vec<String> {
 /// break a message into blocks, one per line, with fenced code kept whole
 fn blocks(text: &str) -> Vec<Block> {
     let mut out = Vec::new();
-    let mut in_fence = false;
-    // what the fence said it is, so a block of rust is coloured as rust and a block
-    // with no language is left plain
-    let mut language = String::new();
+    let mut quoted = false;
+    let mut rest = text;
+    let mut from = 0;
+    while let Some(at) = rest[from..].find("```").map(|at| at + from) {
+        let inside = &rest[at + 3..];
+        let (code, after) = match inside.split_once("```") {
+            Some((code, _)) if code.trim().is_empty() => {
+                from = at + 3 + code.len() + 3;
+                continue;
+            }
+            Some(parts) => parts,
+            // one that is never closed goes on to the end, where it looks like it was meant to
+            None if rest[..at].is_empty() || rest[..at].ends_with('\n') => (inside, ""),
+            None => break,
+        };
+        plain_blocks(rest[..at].strip_suffix('\n').unwrap_or(&rest[..at]), &mut quoted, &mut out);
+        // what the fence said it is, so a block of rust is coloured as rust and a block
+        // with no language is left plain
+        let named = |name: &str| name.chars().all(|ch| ch.is_ascii_alphanumeric() || "_+-.#".contains(ch));
+        let (language, code) = match code.split_once('\n') {
+            Some((first, code)) if named(first.trim()) => (first.trim().to_lowercase(), code),
+            _ => (String::new(), code),
+        };
+        out.extend(code.trim_end().lines().map(|line| Block::Code(line.to_owned(), language.clone())));
+        rest = after.strip_prefix('\n').unwrap_or_else(|| after.trim_start_matches(' '));
+        from = 0;
+    }
+    plain_blocks(rest, &mut quoted, &mut out);
+    if out.is_empty() {
+        out.push(Block::Text(vec![Run { text: String::new(), flags: Flags::default() }]));
+    }
+    out
+}
+
+/// the lines of a message that are not code. `quoted` is set by `>>>`, which quotes the rest
+fn plain_blocks(text: &str, quoted: &mut bool, out: &mut Vec<Block>) {
     for line in text.lines() {
         let trimmed = line.trim_start();
-        if trimmed.starts_with("```") {
-            in_fence = !in_fence;
-            language = if in_fence {
-                trimmed.trim_start_matches('`').trim().to_lowercase()
-            } else {
-                String::new()
-            };
-            continue;
-        }
-        if in_fence {
-            out.push(Block::Code(line.to_owned(), language.clone()));
-            continue;
-        }
-        if let Some(rest) = trimmed.strip_prefix("> ") {
+        if *quoted {
+            out.push(Block::Quote(inline(line)));
+        } else if let Some(rest) = trimmed.strip_prefix(">>> ") {
+            *quoted = true;
+            out.push(Block::Quote(inline(rest)));
+        } else if let Some(rest) = trimmed.strip_prefix("> ").or_else(|| trimmed.strip_prefix('>').filter(|rest| rest.is_empty())) {
             out.push(Block::Quote(inline(rest)));
         } else if let Some(rest) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
             out.push(Block::Bullet(inline(rest)));
@@ -325,14 +432,14 @@ fn blocks(text: &str) -> Vec<Block> {
             out.push(Block::Heading(inline(rest), 2));
         } else if let Some(rest) = trimmed.strip_prefix("# ") {
             out.push(Block::Heading(inline(rest), 1));
+        } else if let Some(rest) = trimmed.strip_prefix("-# ") {
+            let mut runs = inline(rest);
+            runs.iter_mut().for_each(|run| run.flags.small = true);
+            out.push(Block::Text(runs));
         } else {
             out.push(Block::Text(inline(line)));
         }
     }
-    if out.is_empty() {
-        out.push(Block::Text(vec![Run { text: String::new(), flags: Flags::default() }]));
-    }
-    out
 }
 
 /// parse a message into lines that fit `width`, styled for `theme`
@@ -498,6 +605,82 @@ mod tests {
         assert_eq!(plain(""), "");
         // a link keeps its label, because the label is what was meant
         assert_eq!(plain("see [the docs](https://example.com/docs)"), "see the docs");
+    }
+
+    /// what a line comes to, each run with the marks it is drawn with
+    fn drawn(text: &str) -> String {
+        let run = |run: Run| {
+            let Flags { bold, italic, underline, strike, code, link, small } = run.flags;
+            let marks = [(bold, 'b'), (italic, 'i'), (underline, 'u'), (strike, 's'), (code, 'c'), (link, 'l'), (small, 'q')];
+            let marks: String = marks.into_iter().filter_map(|(on, mark)| on.then_some(mark)).collect();
+            if marks.is_empty() { run.text } else { format!("{{{marks} {}}}", run.text) }
+        };
+        inline(text).into_iter().map(run).collect()
+    }
+
+    #[test]
+    fn a_mark_that_marks_nothing_is_left_where_it_is() {
+        for (text, wanted) in [
+            ("my_var_name and foo_bar", "my_var_name and foo_bar"),
+            (":cat_jam_x: @some_one_else", ":cat_jam_x: @some_one_else"),
+            ("2 * 3 * 4", "2 * 3 * 4"),
+            ("_all of_ it, _now_.", "{i all of} it, {i now}."),
+            ("***both*** *one **two** one*", "{bi both} {i one }{bi two}{i  one}"),
+            ("__under__ ~~gone~~", "{u under} {s gone}"),
+            ("**never closed", "**never closed"),
+            ("****", "****"),
+            // written with a backslash it is only a character, and this is what /shrug sends
+            (r"\*not italic\* c:\dir", r"*not italic* c:\dir"),
+            (r"¯\\\_(ツ)\_/¯", r"¯\_(ツ)_/¯"),
+            // code is what was typed
+            ("`__init__` and `a * b * c`", "{c __init__} and {c a * b * c}"),
+            ("`` a ` b ``", "{c a ` b}"),
+            ("it`s", "it`s"),
+        ] {
+            assert_eq!(drawn(text), wanted, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_link_keeps_every_letter_of_it() {
+        let wiki = "https://en.wikipedia.org/wiki/Rust_(programming_language)";
+        for (text, wanted, goes) in [
+            ("https://x.com/a_b_c?d=__e__ hi", "{l https://x.com/a_b_c?d=__e__} hi", "https://x.com/a_b_c?d=__e__"),
+            ("<https://a.b/c>", "{l https://a.b/c}", "https://a.b/c"),
+            (wiki, "{l https://en.wikipedia.org/wiki/Rust_(programming_language)}", wiki),
+            ("(https://a.b/c)", "({l https://a.b/c})", "https://a.b/c"),
+            ("**https://a.b/c**", "{bl https://a.b/c}", "https://a.b/c"),
+            ("[docs](https://a.b/c_d_e), here", "{l docs}{q  (a.b)}, here", "https://a.b/c_d_e"),
+            // one that says it goes somewhere else is shown as it was written
+            ("[https://good.com](https://bad.com/x)", "[{l https://good.com}]({l https://bad.com/x})", "https://good.com"),
+        ] {
+            assert_eq!(drawn(text), wanted, "{text}");
+            assert_eq!(links(text)[0], goes, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_fence_closes_wherever_it_is_closed() {
+        let drawn = |text: &str| text_of(&lines(text, &theme(), 40));
+        assert_eq!(drawn("```hello there```\nafter"), "▎ hello there\nafter");
+        assert_eq!(drawn("```rs\nlet x = 1;```\nafter"), "▎ let x = 1;\nafter");
+        assert_eq!(drawn("see ```x = 1``` ok"), "see \n▎ x = 1\nok");
+        assert_eq!(drawn("```\none\n\ntwo"), "▎ one\n▎ \n▎ two");
+        assert_eq!(drawn("what is ``` for"), "what is ``` for");
+        assert_eq!(drawn("``` ``` a"), "``` ``` a");
+        assert_eq!(drawn(">>> one\ntwo"), "▏one\n▏two");
+        assert_eq!(drawn("-# small"), "small");
+        assert_eq!(plain("#general is ```not code``` here"), "#general is not code here");
+    }
+
+    #[test]
+    fn a_long_line_of_marks_is_read_in_no_time() {
+        let began = std::time::Instant::now();
+        for mark in ["*", "_", "**a", "_a ", "`", "[", "*a ", "~~ ", "\\", "**__~~*", "*a* "] {
+            let text: String = mark.repeat(4000).chars().take(4000).collect();
+            assert!(!lines(&text, &theme(), 60).is_empty());
+        }
+        assert!(began.elapsed().as_secs() < 5, "{:?}", began.elapsed());
     }
 
     #[test]

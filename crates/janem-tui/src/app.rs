@@ -1096,6 +1096,17 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
                 description: Some("empty clears them".to_owned()),
             });
         }
+        // the card of the account the client is running is where a person looks for
+        // the way out of it, so the row belongs here and not only in the settings
+        items.push(OverlayItem {
+            label: "sign out".to_owned(),
+            key: Some("enter".to_owned()),
+            description: Some(if app.confirm_signout {
+                "press it again and the session goes".to_owned()
+            } else {
+                "asks first".to_owned()
+            }),
+        });
     }
     if member.bot {
         items.push(OverlayItem {

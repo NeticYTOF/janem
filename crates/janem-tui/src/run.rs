@@ -3334,18 +3334,25 @@ fn pick_settings(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
         "status" => app.choose(crate::app::Choice::Status),
         "custom status" => app.edit_activity(),
         "messages kept" => app.choose(crate::app::Choice::Cache),
-        "sign out" => {
-            if app.confirm_signout {
-                app.confirm_signout = false;
-                app.close_overlay();
-                return Action::SignOut;
-            }
-            app.confirm_signout = true;
-            app.open_overlay(OverlayKind::Settings);
-        }
+        "sign out" => return ask_to_sign_out(app, OverlayKind::Settings),
         // every other row is a fact about the running client, not a setting
         _ => {}
     }
+    Action::None
+}
+
+/// the sign-out row asks before it does anything, and asks from wherever it was pressed
+///
+/// the card of your own account and the settings both offer it, so the second press has
+/// to put the same list back up rather than moving the person somewhere else
+fn ask_to_sign_out(app: &mut App, from: OverlayKind) -> Action {
+    if app.confirm_signout {
+        app.confirm_signout = false;
+        app.close_overlay();
+        return Action::SignOut;
+    }
+    app.confirm_signout = true;
+    app.open_overlay(from);
     Action::None
 }
 
@@ -5543,6 +5550,9 @@ fn pick_profile(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
     let Some(item) = picked else {
         return Action::None;
     };
+    if item.label == "sign out" {
+        return ask_to_sign_out(app, OverlayKind::Profile);
+    }
     if item.label == "dm" {
         // the card is about one member, so the id comes from the selection rather
         // than from the row: nothing raw ends up on screen
@@ -15522,6 +15532,37 @@ mod tests {
         let overlay = app.overlay.as_ref().expect("no card");
         assert_eq!(overlay.items[0].label, "aarav");
         assert!(overlay.items.iter().any(|item| item.label == "mention"));
+    }
+
+    #[test]
+    fn your_own_card_offers_to_sign_out_and_asks_first() {
+        let mut app = main_app();
+        app.member_index = app
+            .snapshot
+            .members
+            .iter()
+            .position(|member| member.name == "aarav")
+            .expect("the mock has aarav");
+        // the card of the account the client is running, which is the one that can
+        // offer to leave it
+        app.snapshot.me_id = app.snapshot.members[app.member_index].id.clone();
+        app.open_overlay(OverlayKind::Profile);
+        let item = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().find(|item| item.label == "sign out"))
+            .cloned()
+            .expect("your own card offers sign out");
+
+        assert_eq!(pick_profile(&mut app, Some(&item)), Action::None);
+        assert!(app.confirm_signout, "the first press only asks");
+        // and it stays on the card rather than jumping to the settings
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Profile)
+        );
+        assert_eq!(pick_profile(&mut app, Some(&item)), Action::SignOut);
+        assert!(!app.confirm_signout);
     }
 
     #[test]

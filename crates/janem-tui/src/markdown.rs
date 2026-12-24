@@ -247,6 +247,7 @@ fn link_at(rest: &[char]) -> Option<(String, Option<String>, usize)> {
         '[' => {
             let middle = rest.iter().position(|ch| *ch == ']').filter(|middle| *middle > 1)?;
             let label: String = rest[1..middle].iter().collect();
+            // it can have marks of its own, which are not part of what it says
             if rest.get(middle + 1) != Some(&'(') || find_url(&label).is_some() {
                 return None;
             }
@@ -255,6 +256,7 @@ fn link_at(rest: &[char]) -> Option<(String, Option<String>, usize)> {
             let end = end + usize::from(shy);
             // a name can say anything, so where it really goes is said beside it
             let place = url.split("://").nth(1)?.split(['/', '?', '#']).next()?.to_owned();
+            let label = inline(&label).into_iter().map(|run| run.text).collect();
             (rest.get(end) == Some(&')')).then_some((label, Some(place), end + 1))
         }
         _ => None,
@@ -723,6 +725,13 @@ mod tests {
         assert_eq!(drawn(">>> one\ntwo"), "▏one\n▏two");
         assert_eq!(drawn("-# small"), "small");
         assert_eq!(plain("#general is ```not code``` here"), "#general is not code here");
+    }
+
+    #[test]
+    fn a_link_with_marks_in_its_name_is_shown_without_them() {
+        let said = |text: &str| -> String { lines(text, &theme(), 80).iter().flat_map(|line| &line.spans).map(|span| span.content.as_ref()).collect() };
+        assert_eq!(said("see [**the `docs`**](https://a.example/x)").trim_end(), "see the docs (a.example)");
+        assert_eq!(said(r"[a\*b](https://a.example/x)").trim_end(), "a*b (a.example)");
     }
 
     #[test]

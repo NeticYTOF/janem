@@ -13551,6 +13551,22 @@ mod tests {
     }
 
     #[test]
+    fn a_button_that_is_a_link_is_opened() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.message_index = 2;
+        let row = &mut app.snapshot.messages[2];
+        (row.medias, row.attachment_urls, row.attachments) = Default::default();
+        row.body = "now playing\n-# [pause]  [the \\*song\\*](https://example.com/a)\n-# [pick one \u{25be}]".to_owned();
+        let frame = crate::dump_frame(&app, 100, 30);
+        for said in ["now playing", "[pause]", "the *song*", "[pick one \u{25be}]"] {
+            assert!(frame.contains(said), "no {said:?} in\n{frame}");
+        }
+        assert!(!frame.contains("](") && !frame.contains("-#"), "{frame}");
+        assert_eq!(open_selected(&mut app), Action::OpenUrl { url: "https://example.com/a".to_owned() });
+    }
+
+    #[test]
     fn every_file_on_a_message_is_saved() {
         let mut app = main_app();
         app.message_index = 2;

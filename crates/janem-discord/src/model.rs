@@ -927,6 +927,57 @@ impl Message {
         })
     }
 
+    /// the parts of a card, from the top down: their words, what can be pressed in them, and the
+    /// pictures and files they hold
+    fn open_parts(&mut self, parts: &[Value], out: &mut Vec<String>) {
+        for part in parts {
+            let list = |key: &str| part.get(key).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+            match part.get("type").and_then(Value::as_u64) {
+                Some(1) => {
+                    let row: Vec<String> = list("components").iter().filter_map(control).collect();
+                    if !row.is_empty() {
+                        out.push(format!("-# {}", row.join("  ")));
+                    }
+                    continue;
+                }
+                Some(10) => out.extend(part.get("content").and_then(Value::as_str).map(str::to_owned)),
+                Some(11) => self.hold(part.get("media"), None),
+                Some(12) => list("items").iter().for_each(|item| self.hold(item.get("media"), None)),
+                Some(13) => self.hold(part.get("file"), Some(part)),
+                _ => {}
+            }
+            self.open_parts(list("components"), out);
+            if let Some(beside) = part.get("accessory") {
+                match control(beside) {
+                    Some(button) => out.push(format!("-# {button}")),
+                    None => self.open_parts(std::slice::from_ref(beside), out),
+                }
+            }
+        }
+    }
+
+    /// a picture or a file out of a card, put where those of any other message are. one that
+    /// came with the message as well is there already
+    fn hold(&mut self, media: Option<&Value>, file: Option<&Value>) {
+        let Some(media) = media else { return };
+        let Some(url) = media.get("url").and_then(Value::as_str) else { return };
+        let place = |url: &str| url.split('?').next().unwrap_or_default().to_owned();
+        if self.attachments.iter().any(|known| place(&known.url) == place(url)) {
+            return;
+        }
+        let name = place(url).rsplit('/').next().unwrap_or("file").to_owned();
+        let moves = media.get("content_type").and_then(Value::as_str).is_some_and(|kind| !kind.starts_with("image/"))
+            || [".mp4", ".webm", ".mov"].iter().any(|end| name.to_lowercase().ends_with(end));
+        if file.is_none() && !moves {
+            self.embeds.push(Embed { kind: Some("image".to_owned()), image: Some(media.clone()), ..Embed::default() });
+            return;
+        }
+        let about = |key: &str| file.and_then(|file| file.get(key));
+        let name = about("name").and_then(Value::as_str).unwrap_or(&name);
+        let size = about("size").and_then(Value::as_u64).unwrap_or(0);
+        self.attachments.extend(one::<Attachment>(serde_json::json!({ "id": "0", "filename": name, "size": size, "url": url })));
+    }
+
     /// put what is said somewhere other than the content where it is looked for, so that no
     /// message that says something is ever drawn as nothing
     pub(crate) fn open_up(&mut self) {
@@ -954,11 +1005,9 @@ impl Message {
             self.embeds.extend(each(list("embeds")).unwrap_or_default());
         }
         let parts = std::mem::take(&mut self.components);
-        if self.content.is_empty() {
-            let mut said = Vec::new();
-            words_in(&parts, &mut said);
-            self.content = said.join("\n");
-        }
+        let mut said: Vec<String> = Some(std::mem::take(&mut self.content)).filter(|text| !text.is_empty()).into_iter().collect();
+        self.open_parts(&parts, &mut said);
+        self.content = said.join("\n");
         if self.content.is_empty() {
             self.content = match self.kind {
                 1 => "*added somebody*",
@@ -1014,19 +1063,31 @@ fn safe(text: &str) -> String {
     out
 }
 
-/// the words in the parts of a card, from the top down
-fn words_in(parts: &[Value], out: &mut Vec<String>) {
-    for part in parts {
-        // ten is the kind of part that is text
-        if part.get("type").and_then(Value::as_u64) == Some(10)
-            && let Some(said) = part.get("content").and_then(Value::as_str)
-        {
-            out.push(said.to_owned());
+/// a button or a menu of a bot's. only discord can press one, and one that is a link goes
+/// where it says
+fn control(part: &Value) -> Option<String> {
+    let text = |key: &str| part.get(key).and_then(Value::as_str).filter(|said| !said.is_empty()).map(safe);
+    let menu = match part.get("type").and_then(Value::as_u64)? {
+        2 => {
+            let emoji = part.pointer("/emoji/name").and_then(Value::as_str).map(|name| {
+                // a server's own is a picture, and only its name can be written
+                if part.pointer("/emoji/id").is_some_and(|id| !id.is_null()) { format!(":{name}:") } else { name.to_owned() }
+            });
+            let words: Vec<String> = emoji.into_iter().chain(text("label")).collect();
+            let words = if words.is_empty() { "button".to_owned() } else { words.join(" ") };
+            return Some(match part.get("url").and_then(Value::as_str) {
+                Some(url) => format!("[{}]({url})", words.replace('[', "(").replace(']', ")")),
+                None => format!("[{words}]"),
+            });
         }
-        if let Some(inside) = part.get("components").and_then(Value::as_array) {
-            words_in(inside, out);
-        }
-    }
+        3 => "pick",
+        5 => "pick somebody",
+        6 => "pick a role",
+        7 => "pick somebody or a role",
+        8 => "pick a channel",
+        _ => return None,
+    };
+    Some(format!("[{} \u{25be}]", text("placeholder").unwrap_or_else(|| menu.to_owned())))
 }
 
 /// a presence update for one member

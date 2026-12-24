@@ -3225,6 +3225,43 @@ mod tests {
     }
 
     #[test]
+    fn a_card_says_what_can_be_pressed_and_shows_what_is_in_it() {
+        let mut cache = Cache::new();
+        let mut at = 0;
+        let mut tell = |more: Value| {
+            at += 1;
+            let mut body = message_json(at, 7, "");
+            body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            cache.apply("MESSAGE_CREATE", &body).unwrap();
+            let mut message = cache.message(ChannelId(7), MessageId(at)).unwrap().clone();
+            let once = message.clone();
+            message.open_up();
+            assert_eq!((&message.content, message.embeds.len()), (&once.content, once.embeds.len()), "read twice it is not what it was");
+            once
+        };
+        let said = tell(json!({ "content": "now playing", "components": [
+            { "type": 1, "components": [
+                { "type": 2, "style": 1, "label": "pause", "custom_id": "a" },
+                { "type": 2, "style": 2, "emoji": { "name": "\u{23ed}" }, "custom_id": "b" },
+                { "type": 2, "style": 5, "label": "the *song*", "url": "https://example.com/a" }] },
+            { "type": 1, "components": [{ "type": 3, "custom_id": "c", "placeholder": "pick one" }] },
+            { "type": 1, "components": [{ "type": 5, "custom_id": "d" }] }] }));
+        let lines = ["now playing", "-# [pause]  [\u{23ed}]  [the \\*song\\*](https://example.com/a)", "-# [pick one \u{25be}]", "-# [pick somebody \u{25be}]"];
+        assert_eq!(said.content.lines().collect::<Vec<_>>(), lines);
+
+        let picture = |name: &str| json!({ "url": format!("https://cdn/{name}"), "proxy_url": format!("https://media/{name}"), "width": 800 });
+        let card = tell(json!({ "components": [{ "type": 17, "components": [
+            { "type": 9, "components": [{ "type": 10, "content": "a title" }], "accessory": { "type": 2, "style": 1, "label": "more" } },
+            { "type": 12, "items": [{ "media": picture("a.png"), "description": "a cat" }, { "media": picture("b.mp4") }] },
+            { "type": 13, "file": { "url": "https://cdn/notes.txt?ex=1" }, "name": "notes.txt", "size": 9 }] }] }));
+        assert_eq!(card.content, "a title\n-# [more]");
+        assert_eq!(card.embeds.len(), 1);
+        assert_eq!(card.embeds[0].image.as_ref().unwrap()["proxy_url"], "https://media/a.png");
+        let files: Vec<_> = card.attachments.iter().map(|file| (file.filename.as_str(), file.size)).collect();
+        assert_eq!(files, [("b.mp4", 0), ("notes.txt", 9)]);
+    }
+
+    #[test]
     fn what_discord_says_itself_is_not_put_in_somebodys_mouth() {
         let mut cache = Cache::new();
         let mut at = 0;

@@ -2416,6 +2416,8 @@ pub struct App {
     pub dragging: std::cell::Cell<bool>,
     /// true while the member list's own edge is being dragged
     pub dragging_members: std::cell::Cell<bool>,
+    /// true while the servers' own edge is being dragged
+    pub dragging_rail: std::cell::Cell<bool>,
     /// true when signing out has been asked for once and wants a second press
     pub confirm_signout: bool,
     /// true while a watched share is drawn big
@@ -2629,6 +2631,7 @@ impl App {
     latest: std::sync::Arc::new(std::sync::Mutex::new(None)),
     dragging: std::cell::Cell::new(false),
     dragging_members: std::cell::Cell::new(false),
+    dragging_rail: std::cell::Cell::new(false),
     confirm_signout: false,
     preview_big: false,
             motion: crate::motion::Motion::default(),
@@ -2887,6 +2890,12 @@ impl App {
     ///
     /// a drag sets the width on every event it fires, so the file is written once, when
     /// the hand lets go, rather than a hundred times on the way across the screen
+    /// write the servers' current width down, for a drag that just ended
+    pub fn remember_rail_width(&mut self) -> bool {
+        let width = self.rail_width.get();
+        self.save_setting("ui", "rail_width", &width.to_string())
+    }
+
     pub fn remember_channel_width(&mut self) -> bool {
         let width = self.channel_width.get();
         self.save_setting("ui", "channel_width", &width.to_string())

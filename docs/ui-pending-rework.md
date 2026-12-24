@@ -42,8 +42,11 @@ stay away next start (the conversation is masked out of that number, never store
 `--deafened` draws a dumped frame as a deafened account, which is how the mark is checked
 without a call.
 
-Still rough: the servers' edge cannot be dragged - the key and the settings row are the two
-ways - and a pane hidden at one window width is hidden at every width.
+The servers' edge can be dragged the way the other two can: one column inside its right border
+starts the drag, the distance from the rail's left edge is the width, and letting go writes it
+down (`ui.rail_width`), so all three lists are set the same three ways - key, row, and hand.
+
+Still rough: a pane hidden at one window width is hidden at every width.
 
 ## The line over the panes, and what a cut row costs (branch `work/agent-ui`, 2026-12-24)
 

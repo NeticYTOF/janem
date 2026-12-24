@@ -3606,9 +3606,12 @@ fn mouse_event(app: &mut App, mouse: MouseEvent) -> Action {
         // a drag that started on the channel list's right edge widens or narrows it,
         // and the width stays where it was let go
         MouseEventKind::Drag(MouseButton::Left)
-            if app.dragging.get() || app.dragging_members.get() =>
+            if app.dragging.get() || app.dragging_members.get() || app.dragging_rail.get() =>
         {
-            if app.dragging_members.get() {
+            if app.dragging_rail.get() {
+                let wanted = mouse.column.saturating_sub(regions.rail.x);
+                app.rail_width.set(crate::ui::grid::rail_setting(wanted, regions.window));
+            } else if app.dragging_members.get() {
                 // the member list grows to the left, so its width is what is left
                 // between the cursor and its right edge
                 let wanted = regions.members.right().saturating_sub(mouse.column);
@@ -3620,11 +3623,14 @@ fn mouse_event(app: &mut App, mouse: MouseEvent) -> Action {
             Action::None
         }
         MouseEventKind::Up(MouseButton::Left)
-            if app.dragging.get() || app.dragging_members.get() =>
+            if app.dragging.get() || app.dragging_members.get() || app.dragging_rail.get() =>
         {
             // the width is kept, the same way the keyboard keeps it, so a hand on the
             // mouse is not a second class way of setting it
-            if app.dragging_members.get() {
+            if app.dragging_rail.get() {
+                app.dragging_rail.set(false);
+                app.remember_rail_width();
+            } else if app.dragging_members.get() {
                 app.dragging_members.set(false);
                 app.remember_member_width();
             } else {
@@ -3713,6 +3719,16 @@ fn mouse_event(app: &mut App, mouse: MouseEvent) -> Action {
             Action::None
         }
         MouseEventKind::Down(MouseButton::Left) => {
+            // the servers' edge is the leftmost one, and the same gesture: one column
+            // inside the rail's right border
+            if regions.rail.width > 0
+                && mouse.column + 1 == regions.rail.x + regions.rail.width
+                && mouse.row >= regions.rail.y
+                && mouse.row < regions.rail.y + regions.rail.height
+            {
+                app.dragging_rail.set(true);
+                return Action::None;
+            }
             // the edge itself belongs to no pane, so it is checked first: one column
             // inside the channel list's right border
             if regions.channels.width > 0
@@ -12270,6 +12286,25 @@ mod tests {
         ));
     }
 
+
+    #[test]
+    fn dragging_the_servers_edge_widens_them() {
+        let mut app = main_app();
+        let _ = crate::dump_frame(&app, 140, 40);
+        let regions = app.regions.get();
+        let edge = regions.rail.x + regions.rail.width - 1;
+        let at = |kind, column| MouseEvent { kind, column, row: regions.rail.y + 2, modifiers: KeyModifiers::NONE };
+        // pressing on the edge starts a drag instead of picking a server
+        assert_eq!(handle_mouse(&mut app, at(MouseEventKind::Down(MouseButton::Left), edge)), Action::None);
+        assert!(app.dragging_rail.get(), "the edge is being dragged");
+        // dragging right widens them, and what it came to is what the grid draws
+        handle_mouse(&mut app, at(MouseEventKind::Drag(MouseButton::Left), regions.rail.x + 26));
+        let _ = crate::dump_frame(&app, 140, 40);
+        let want = crate::ui::grid::rail_cells(crate::ui::grid::rail_setting(26, 140), 140);
+        assert_eq!(app.regions.get().rail.width, want, "the servers are as wide as the cursor");
+        handle_mouse(&mut app, at(MouseEventKind::Up(MouseButton::Left), regions.rail.x + 26));
+        assert!(!app.dragging_rail.get());
+    }
 
     #[test]
     fn dragging_the_channel_edge_widens_the_list() {

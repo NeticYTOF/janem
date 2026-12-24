@@ -1904,6 +1904,10 @@ async fn mark_read(
                 let _ = cache.writer().write().expect("cache lock poisoned").apply("MESSAGE_ACK", &body);
                 let read = ClientEvent::ReadStateUpdated { channel_id, last_message_id: Some(message_id), mention_count: 0 };
                 let _ = events.send(read).await;
+                if let Some(last) = cache.read(|cache| cache.overtaken(channel_id)) {
+                    reading.lock().expect("marks lock poisoned").insert(channel_id, last);
+                    continue;
+                }
             }
             // nobody asked for this by hand, and the next message is another try
             Err(error) => crate::diary::note(|| format!("a channel was not marked read: {}", error.message())),
@@ -2906,6 +2910,11 @@ async fn handle_command(
                     let _ = events
                         .send(ClientEvent::HistoryPage { channel_id, messages, more })
                         .await;
+                    if let Some(last) = cache.read(|cache| cache.overtaken(channel_id)) {
+                        let reading = Reading::default();
+                        reading.lock().expect("marks lock poisoned").insert(channel_id, last);
+                        mark_read(rest, cache, events, reading, channel_id).await;
+                    }
                 }
                 Err(error) => fail(String::new(), error).await,
             }
@@ -4180,6 +4189,45 @@ mod tests {
         first.write_all(b"HTTP/1.1 403 no\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}").await.unwrap();
         let (_second, said) = tokio::time::timeout(soon, hear()).await.expect("the second was never sent");
         assert!(said.contains("\"two\""), "{said}");
+    }
+
+    #[tokio::test]
+    async fn a_channel_whose_newest_message_was_deleted_can_be_read() {
+        // discord goes on naming the one that is gone, and nobody can get as far as that
+        for (page, read, first) in [
+            (r#"[{ "id": "4", "channel_id": "7", "content": "hey", "author": { "id": "9", "username": "kim" } }]"#, "4", None),
+            (r#"[{ "id": "4", "channel_id": "7", "content": "hey", "author": { "id": "9", "username": "kim" } }]"#, "3", Some(4)),
+            ("[]", "3", None),
+        ] {
+            let (base, mut asked) = answering(Box::leak(Box::new([("GET /channels/7/messages", page)]))).await;
+            let bench = bench(&base);
+            let hear = |name: &str, body: Value| GatewaySignal::Dispatch { name: name.to_owned(), body, sequence: 1 };
+            let place = json!({ "id": "3", "name": "x", "channels": [{ "id": "7", "type": 0, "name": "a", "last_message_id": "5" }] });
+            let ready = json!({ "user": { "id": "1", "username": "me" }, "guilds": [place],
+                "read_state": [{ "id": "7", "last_message_id": read, "mention_count": 1 }] });
+            bench.signals.send(hear("READY", ready)).await.unwrap();
+            let unread = |bench: &Bench| bench.cache.read(|cache| cache.is_unread(ChannelId(7)));
+            while !unread(&bench) {
+                tokio::task::yield_now().await;
+            }
+            let open = Command::FetchHistory { channel_id: ChannelId(7), before: None, after: None, limit: 50 };
+            bench.commands.send(open).await.unwrap();
+            // the one that is there was not read yet, so it is up to whoever looks at it
+            if let Some(seen) = first {
+                while !asked.recv().await.unwrap().starts_with("GET /channels/7/messages") {}
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                assert!(unread(&bench), "nobody has looked at it yet");
+                bench.commands.send(Command::AckMessage { channel_id: ChannelId(7), message_id: MessageId(seen) }).await.unwrap();
+            }
+            let told = async {
+                while !asked.recv().await.unwrap().starts_with("POST /channels/7/messages/5/ack") {}
+                while unread(&bench) {
+                    tokio::task::yield_now().await;
+                }
+            };
+            let wait = std::time::Duration::from_secs(3);
+            assert!(tokio::time::timeout(wait, told).await.is_ok(), "read up to {read}, and it stays unread");
+        }
     }
 
     #[tokio::test]

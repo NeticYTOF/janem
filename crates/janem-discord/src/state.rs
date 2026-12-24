@@ -204,6 +204,9 @@ pub struct Cache {
     /// where the messages held of a channel stop being one conversation: something was said
     /// right after each of these that has not been read from discord
     gaps: HashMap<ChannelId, HashSet<MessageId>>,
+    /// the channels whose end was asked for since the session began, so that what is held at
+    /// the end of one is the end of it
+    ended: HashSet<ChannelId>,
     /// how much this account wants to be told of in a server, a category, a channel or a thread:
     /// 0 is everything, 1 only mentions and 2 nothing. what is not here goes by what it is in
     levels: HashMap<u64, u8>,
@@ -703,6 +706,15 @@ impl Cache {
         read.or_else(|| self.joined.get(&channel.guild_id?).copied()).unwrap_or(0)
     }
 
+    /// how far a channel is to be marked read when everything still in it has been read. discord
+    /// goes on naming the newest message after it was deleted, and nobody can read as far as that
+    pub(crate) fn overtaken(&self, channel: ChannelId) -> Option<MessageId> {
+        let row = self.channels.get(&channel).filter(|_| self.ended.contains(&channel))?;
+        let read = self.read_to(row);
+        let end = self.messages.get(&channel).and_then(|list| list.back()).map_or(0, |message| message.id.0);
+        row.last_message_id.filter(|last| end <= read && last.0 > read)
+    }
+
     /// what was said to this account in a channel and has not been read yet, newest first, out
     /// of the messages held
     pub fn waiting_for_me(&self, channel: ChannelId) -> impl Iterator<Item = &Message> {
@@ -926,6 +938,7 @@ impl Cache {
         self.channels.remove(&id);
         self.messages.remove(&id);
         self.gaps.remove(&id);
+        self.ended.remove(&id);
         self.typing.remove(&id);
         self.read_state.remove(&id);
         self.followed.remove(&id);
@@ -976,6 +989,7 @@ impl Cache {
         let reading = self.opened.back().copied();
         self.messages.retain(|channel, _| Some(*channel) == reading);
         self.gaps.retain(|channel, _| Some(*channel) == reading);
+        self.ended.clear();
         if let Some(guilds) = body.get("guilds").and_then(|v| v.as_array()) {
             // a server that was left in the meantime is not in the list
             let still: HashSet<u64> = guilds.iter().filter_map(|raw| id_in(raw, "id")).collect();
@@ -2026,6 +2040,9 @@ impl Cache {
     /// nothing would ever fill it. when there turns out to be nothing in it, asking says so. a
     /// short page does not: one message that could not be read makes it short as well
     pub(crate) fn keep_page(&mut self, channel: ChannelId, page: &[Message], at: Page) {
+        if matches!(at, Page::Newest(_)) {
+            self.ended.insert(channel);
+        }
         let ids: HashSet<MessageId> = page.iter().map(|message| message.id).collect();
         let latest = self.channels.get(&channel).and_then(|known| known.last_message_id);
         let list = self.messages.entry(channel).or_default();

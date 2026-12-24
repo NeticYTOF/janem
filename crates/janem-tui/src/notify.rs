@@ -1,9 +1,9 @@
 //! Desktop notifications: the one thing a client inside a terminal cannot draw.
 //!
 //! A terminal has two ways to ask the window manager for a popup and one that always
-//! works. OSC 9 carries one line of text, and windows terminal, iterm2, kitty, wezterm,
+//! works. OSC 9 carries one line of text, and iterm2, kitty, wezterm,
 //! ghostty and foot all understand it. OSC 777 carries a title and a body, which
-//! rxvt-unicode and foot understand. The bell works everywhere and says nothing but
+//! rxvt-unicode, foot and new versions of windows terminal understand. The bell works everywhere and says nothing but
 //! "look here", so it is the fallback rather than the default.
 //!
 //! The sequence is written between frames, never inside one, so a popup can never
@@ -27,6 +27,9 @@ pub enum Method {
     Osc9,
     /// `ESC ] 777 ; notify ; title ; body BEL`
     Osc777,
+    /// windows terminal: OSC 9 is something else there, OSC 777 is new and has to be let in by
+    /// its settings, and the bell is heard by all of them
+    Windows,
     /// the bell: every terminal understands it, and none of them can say who it was
     Bell,
 }
@@ -43,7 +46,7 @@ pub fn method() -> Method {
 /// the same, from values rather than the environment, so it can be tested
 pub fn method_for(term: Option<&str>, program: Option<&str>, windows_terminal: bool) -> Method {
     if windows_terminal {
-        return Method::Osc9;
+        return Method::Windows;
     }
     let program = program.unwrap_or_default().to_ascii_lowercase();
     if matches!(program.as_str(), "iterm.app" | "wezterm" | "vscode" | "ghostty") {
@@ -86,7 +89,8 @@ fn one_line(text: &str) -> String {
 /// inside tmux the sequence has to be wrapped in a passthrough, and every escape in it
 /// doubled, or tmux eats it and nothing appears
 pub fn sequence(note: &Note, method: Method, tmux: bool) -> String {
-    let title = one_line(&note.title);
+    // a name with one of these in it would end the title early, or be read as a command
+    let title = one_line(&note.title).replace(';', ",");
     let body = one_line(&note.body);
     let inner = match method {
         Method::Osc9 => match (title.is_empty(), body.is_empty()) {
@@ -94,14 +98,18 @@ pub fn sequence(note: &Note, method: Method, tmux: bool) -> String {
             (false, true) => format!("\x1b]9;{title}\x07"),
             (false, false) => format!("\x1b]9;{title}: {body}\x07"),
         },
-        Method::Osc777 => format!("\x1b]777;notify;{title};{body}\x07"),
+        Method::Osc777 | Method::Windows => format!("\x1b]777;notify;{title};{body}\x07"),
         Method::Bell => "\x07".to_owned(),
     };
-    if tmux {
+    let mut out = if tmux {
         format!("\x1bPtmux;{}\x1b\\", inner.replace('\x1b', "\x1b\x1b"))
     } else {
         inner
+    };
+    if method == Method::Windows {
+        out.push('\x07');
     }
+    out
 }
 
 /// whether janem is inside tmux, where every sequence needs the passthrough
@@ -187,11 +195,28 @@ mod tests {
     #[test]
     fn the_terminal_decides_how_to_be_asked() {
         assert_eq!(method_for(Some("xterm-256color"), None, false), Method::Bell);
-        assert_eq!(method_for(Some("xterm-256color"), None, true), Method::Osc9);
         assert_eq!(method_for(Some("xterm-256color"), Some("iTerm.app"), false), Method::Osc9);
         assert_eq!(method_for(Some("xterm-kitty"), None, false), Method::Osc9);
         assert_eq!(method_for(Some("rxvt-unicode-256color"), None, false), Method::Osc777);
         assert_eq!(method_for(None, None, false), Method::Bell);
+    }
+
+    #[test]
+    fn windows_terminal_is_asked_in_a_way_it_hears() {
+        let method = method_for(Some("xterm-256color"), None, true);
+        let said = sequence(&note("aarav in #general", "hi"), method, false);
+        assert!(said.contains("\x1b]777;notify;aarav in #general;hi"), "{said:?}");
+        assert!(said.ends_with("\x07\x07"), "older ones only know the bell: {said:?}");
+        assert!(!said.contains("\x1b]9;"), "that is progress and folders there");
+        let inside = sequence(&note("a", "b"), method, true);
+        assert!(inside.ends_with("\x1b\\\x07"), "tmux hears a bell by itself: {inside:?}");
+    }
+
+    #[test]
+    fn a_name_cannot_split_the_popup_or_be_a_command() {
+        let said = sequence(&note("9;C:/ in #a;b", "one; two"), Method::Osc777, false);
+        assert_eq!(said, "\x1b]777;notify;9,C:/ in #a,b;one; two\x07");
+        assert!(sequence(&note("4;3", "x"), Method::Osc9, false).starts_with("\x1b]9;4,3"));
     }
 
     #[test]

@@ -138,7 +138,7 @@ that is his call, but the file says so instead of implying it away.
 | stickers | done for png and animated png stickers (the picture is fetched from discord's sticker route and drawn as half blocks like any image, and the name still shows under it). a lottie sticker has no still picture, so it keeps its name line and says nothing else |
 | polls | done (the question and each numbered answer with its vote count, a note when one of them is your own vote, and a number key votes for that answer; the composer is never swallowed by it) |
 | image fallback: half blocks, then a placeholder line | done - a broken or missing image never breaks the frame. a terminal that takes no pictures, tmux and screen get half blocks, two dots a cell, and the settings line says which it is |
-| desktop notifications | done (a mention or a dm outside the channel being read, or anything at all while the terminal has lost focus, goes out as OSC 9 or OSC 777 with the bell as the fallback, wrapped for tmux; on and off from settings) |
+| desktop notifications | done (a mention or a dm outside the channel being read, or anything at all while the terminal has lost focus, goes out as OSC 9 or OSC 777 with the bell as the fallback, wrapped for tmux; windows terminal gets OSC 777, which it knows from 1.26 on when `compatibility.allowOSC777` is set, and always the bell; on and off from settings) |
 
 ## voice and screen share
 

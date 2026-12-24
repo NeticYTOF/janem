@@ -346,6 +346,7 @@ impl Live {
                 if app.voice.is_some() && !members.is_empty() {
                     app.voice = Some(channel_id.to_string());
                 }
+                let hushed = app.hushed();
                 // the cursor stays on whoever it was on, or the wrong one is muted
                 let on = app.voice_members.get(app.voice_index).map(|row| row.user_id.clone());
                 app.voice_members = members
@@ -357,8 +358,9 @@ impl Live {
                         } else {
                             member.name.clone()
                         },
-                        muted: member.self_mute,
-                        deaf: member.self_deaf,
+                        muted: member.self_mute || member.hush.silent(),
+                        deaf: member.self_deaf || member.hush.deaf,
+                        hush: member.hush,
                         stream: member.self_stream,
                         video: member.self_video,
                         // what he set here stays set, even when the server speaks again
@@ -384,6 +386,10 @@ impl Live {
                     .collect();
                 let at = app.voice_members.iter().position(|row| on.as_ref() == Some(&row.user_id));
                 app.voice_index = at.unwrap_or(app.voice_index).min(app.voice_members.len().saturating_sub(1));
+                // talking to nobody is the worst way to find this out
+                if app.voice.is_some() && !app.voice_members.is_empty() && app.hushed() != hushed {
+                    app.notice = Some(app.hushed().unwrap_or("you can be heard again").to_owned());
+                }
                 // the status line counts who is in the call, because a number is the
                 // fastest way to know whether the call is the one you meant to join
                 if app.voice.as_deref() == Some(channel_id.as_str())
@@ -6100,12 +6106,12 @@ fn chores(app: &App) -> Vec<(String, Action)> {
         let name = &member.name;
         use janem_discord::permission;
         if app.may(permission::MUTE) {
-            out.push((format!("server mute {name}"), Action::Chore(Chore::ServerMute(guild, user, true))));
-            out.push((format!("server unmute {name}"), Action::Chore(Chore::ServerMute(guild, user, false))));
+            let (words, on) = if member.hush.mute { ("unmute", false) } else { ("mute", true) };
+            out.push((format!("server {words} {name}"), Action::Chore(Chore::ServerMute(guild, user, on))));
         }
         if app.may(permission::DEAFEN) {
-            out.push((format!("server deafen {name}"), Action::Chore(Chore::ServerDeafen(guild, user, true))));
-            out.push((format!("server undeafen {name}"), Action::Chore(Chore::ServerDeafen(guild, user, false))));
+            let (words, on) = if member.hush.deaf { ("undeafen", false) } else { ("deafen", true) };
+            out.push((format!("server {words} {name}"), Action::Chore(Chore::ServerDeafen(guild, user, on))));
         }
         if app.may(permission::MOVE) {
             out.push((format!("disconnect {name}"), Action::Chore(Chore::Move(guild, user, None))));
@@ -12810,6 +12816,59 @@ mod tests {
     }
 
     #[test]
+    fn somebody_a_moderator_muted_is_told_so() {
+        use serde_json::json;
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (sender, events) = tokio::sync::mpsc::channel(8);
+        let mut live = Live::new(cache.clone(), events);
+        let mut app = main_app();
+        let ready = json!({ "user": { "id": "1", "username": "me" }, "guilds": [] });
+        cache.writer().write().unwrap().apply("READY", &ready).unwrap();
+        live.pump(&mut app);
+        (app.voice, app.voice_sound, app.mic_open) = (Some("500".to_owned()), true, true);
+        let mut now = |app: &mut App, own: serde_json::Value| {
+            let mut state = json!({ "guild_id": "100", "user_id": "1", "channel_id": "500" });
+            state.as_object_mut().unwrap().extend(own.as_object().unwrap().clone());
+            cache.writer().write().unwrap().apply("VOICE_STATE_UPDATE", &state).unwrap();
+            let channel_id = janem_discord::ChannelId(500);
+            let members = cache.read(|cache| cache.in_call(channel_id));
+            app.notice = None;
+            sender.try_send(janem_discord::ClientEvent::VoiceMembers { channel_id: "500".to_owned(), members }).unwrap();
+            live.pump(app);
+            app.voice_state = "voice: connected, 1 in the call".to_owned();
+            let frame = crate::dump_frame(app, 120, 30);
+            (app.notice.take(), frame.contains("mic open"), frame)
+        };
+        let (said, open, _) = now(&mut app, json!({}));
+        assert!(said.is_none() && open, "{said:?}");
+        let (said, open, frame) = now(&mut app, json!({ "mute": true }));
+        assert_eq!(said.as_deref(), Some("muted by a moderator"));
+        assert!(!open && frame.contains("muted by a moderator"), "{frame}");
+        assert_eq!(now(&mut app, json!({ "mute": true, "self_mute": true })).0, None, "it was said once");
+        assert_eq!(now(&mut app, json!({})).0.as_deref(), Some("you can be heard again"));
+        assert_eq!(now(&mut app, json!({ "suppress": true })).0.as_deref(), Some("you cannot speak here"));
+    }
+
+    #[test]
+    fn a_moderators_mute_is_offered_or_its_undoing_and_not_both() {
+        let mut app = main_app();
+        app.snapshot.guilds[app.guild_index].id = "10".to_owned();
+        app.channel_index = app.snapshot.channels.iter().position(|row| row.is_voice).unwrap();
+        app.snapshot.channels[app.channel_index].id = "500".to_owned();
+        app.voice = Some("500".to_owned());
+        app.focus = Pane::Channels;
+        app.voice_members = vec![crate::app::VoiceRow::new("7".into(), "sam".into(), true, false)];
+        let offered = |app: &App| -> Vec<String> {
+            chores(app).into_iter().map(|(words, _)| words).filter(|words| words.starts_with("server ")).collect()
+        };
+        // their own mute is theirs
+        assert_eq!(offered(&app), ["server mute sam", "server deafen sam"]);
+        app.voice_members[0].hush.mute = true;
+        app.voice_members[0].hush.deaf = true;
+        assert_eq!(offered(&app), ["server unmute sam", "server undeafen sam"]);
+    }
+
+    #[test]
     fn a_post_with_no_body_is_refused_and_the_words_are_kept() {
         let mut app = main_app();
         app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
@@ -12932,6 +12991,7 @@ mod tests {
         app.focus = Pane::Channels;
         app.voice = Some("c6".to_owned());
         app.voice_members = vec![crate::app::VoiceRow {
+            hush: Default::default(),
             user_id: "7".to_owned(),
             name: "rohan".to_owned(),
             muted: false,

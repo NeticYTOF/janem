@@ -1310,7 +1310,10 @@ pub(super) fn call_strip(buf: &mut Buffer, app: &App, area: Rect) {
         Span::styled("m mute  v leave", theme.style(Token::Text)),
     ];
     let mut extras = Vec::new();
-    if app.mic_open {
+    if let Some(why) = app.hushed() {
+        extras.push(("  ", Token::Danger));
+        extras.push((why, Token::Danger));
+    } else if app.mic_open {
         extras.push(("  mic open", Token::Ok));
     }
     if app.sharing {

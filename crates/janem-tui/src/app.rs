@@ -94,6 +94,8 @@ pub struct VoiceRow {
     pub muted: bool,
     /// deafened on their end, which the server said
     pub deaf: bool,
+    /// what a moderator did to them, or the channel does
+    pub hush: janem_discord::model::Hush,
     /// silenced on this machine, which is ours to say
     pub local_muted: bool,
     /// how loud they are here, in percent
@@ -114,6 +116,7 @@ impl VoiceRow {
             name,
             muted,
             deaf,
+            hush: Default::default(),
             local_muted: false,
             gain: 100,
             speaking: false,
@@ -2934,6 +2937,20 @@ impl App {
         self.out_of_call();
         self.voice_state = format!("voice: {reason}");
         self.notice = Some(format!("voice: {reason}"));
+    }
+
+    /// why nobody hears this account in the call it is in, or why it hears nobody, when that
+    /// is not its own doing
+    #[must_use]
+    pub fn hushed(&self) -> Option<&'static str> {
+        let own = self.voice_members.iter().find(|row| row.user_id == self.snapshot.me_id)?.hush;
+        if own.mute {
+            Some("muted by a moderator")
+        } else if own.suppress {
+            Some("you cannot speak here")
+        } else {
+            own.deaf.then_some("deafened by a moderator")
+        }
     }
 
     /// a call that is over, and everything that was only there with it

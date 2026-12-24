@@ -112,6 +112,8 @@ fn call(app: &App, spans: &mut Vec<Span<'static>>) {
     // "mic open" over a call that sends nothing costs somebody a whole conversation
     spans.push(if !app.voice_sound {
         Span::styled("no sound in this build", theme.style(Token::Warn))
+    } else if let Some(why) = app.hushed() {
+        Span::styled(why, theme.bold(Token::Danger))
     } else if app.mic_open {
         Span::styled("mic open", theme.style(Token::Ok))
     } else {

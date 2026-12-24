@@ -139,6 +139,8 @@ pub struct VoiceWhere {
     pub self_stream: bool,
     /// with their camera on
     pub self_video: bool,
+    /// and what the server does to them
+    pub hush: crate::model::Hush,
     /// what they were called when they came in, which is all there is for somebody who is
     /// not in the list of people. empty when it was not said
     pub name: String,
@@ -443,8 +445,8 @@ impl Cache {
             rooms.entry(where_.channel).or_default().push(VoiceInRoom {
                 user: *user,
                 name: self.voice_name(guild, *user, where_),
-                muted: where_.self_mute,
-                deaf: where_.self_deaf,
+                muted: where_.self_mute || where_.hush.silent(),
+                deaf: where_.self_deaf || where_.hush.deaf,
                 stream: where_.self_stream,
                 video: where_.self_video,
             });
@@ -471,6 +473,7 @@ impl Cache {
                 self_deaf: at.self_deaf,
                 self_stream: at.self_stream,
                 self_video: at.self_video,
+                hush: at.hush,
             })
             .collect();
         there.sort_by_cached_key(|member| (member.name.to_lowercase(), member.user_id.clone()));
@@ -1098,6 +1101,7 @@ impl Cache {
                 self_deaf: state.self_deaf,
                 self_stream: state.self_stream,
                 self_video: state.self_video,
+                hush: state.hush,
                 name: String::new(),
             };
             self.voice.insert((guild, state.user_id), at);
@@ -2138,6 +2142,7 @@ impl Cache {
                             .and_then(Value::as_bool)
                             .unwrap_or(false),
                         self_video: body.get("self_video").and_then(Value::as_bool).unwrap_or(false),
+                        hush: said.hush,
                         name: said.name,
                     },
                 );
@@ -2754,7 +2759,7 @@ mod tests {
                     "name": "hack club",
                     "voice_states": [
                         { "user_id": "1", "channel_id": "500", "self_mute": true },
-                        { "user_id": "2", "channel_id": "500" },
+                        { "user_id": "2", "channel_id": "500", "mute": true, "deaf": null },
                         { "user_id": "3", "channel_id": "501" },
                         // a state with no channel is somebody not in voice, and the guild
                         // create sends those too
@@ -2770,6 +2775,14 @@ mod tests {
         assert_eq!(rooms[0].1.len(), 2, "{:?}", rooms[0].1);
         assert!(rooms[0].1.iter().any(|person| person.user == UserId(1) && person.muted));
         assert_eq!(rooms[1].0, ChannelId(501));
+        // a moderator's mute is one as well, and is not theirs to lift
+        assert!(rooms[0].1.iter().any(|person| person.user == UserId(2) && person.muted && !person.deaf));
+        let there = cache.in_call(ChannelId(500));
+        let hushed = there.iter().find(|member| member.user_id == "2").unwrap();
+        assert!(hushed.hush.mute && !hushed.self_mute);
+        let stage = json!({ "guild_id": "100", "user_id": "3", "channel_id": "501", "suppress": true });
+        cache.apply("VOICE_STATE_UPDATE", &stage).expect("the audience of a stage");
+        assert!(cache.in_call(ChannelId(501))[0].hush.silent());
 
         // somebody moves from one channel to the other
         cache

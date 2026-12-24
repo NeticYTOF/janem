@@ -1019,6 +1019,30 @@ pub struct GuildVoiceState {
     /// with their camera on
     #[serde(default, deserialize_with = "or_default")]
     pub self_video: bool,
+    #[serde(flatten)]
+    pub hush: Hush,
+}
+
+/// what the server does to somebody in a call, whatever they do on their end
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hush {
+    /// a moderator muted them for everybody
+    #[serde(default, deserialize_with = "or_default")]
+    pub mute: bool,
+    /// a moderator keeps them from hearing anybody
+    #[serde(default, deserialize_with = "or_default")]
+    pub deaf: bool,
+    /// they may not speak in this channel, or are in the audience of a stage
+    #[serde(default, deserialize_with = "or_default")]
+    pub suppress: bool,
+}
+
+impl Hush {
+    /// whether nobody hears them, however open their microphone is
+    #[must_use]
+    pub fn silent(self) -> bool {
+        self.mute || self.suppress
+    }
 }
 
 /// the account janem is signed in as

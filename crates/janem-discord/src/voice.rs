@@ -1090,6 +1090,8 @@ pub struct VoiceMember {
     pub self_stream: bool,
     /// with their camera on
     pub self_video: bool,
+    /// and what the server does to them
+    pub hush: crate::model::Hush,
 }
 
 /// read a voice state dispatch. a state with no channel is somebody leaving voice, and
@@ -1118,6 +1120,7 @@ pub fn member_from_state(body: &Value) -> Option<VoiceMember> {
         self_deaf: body.get("self_deaf").and_then(Value::as_bool).unwrap_or(false),
         self_stream: body.get("self_stream").and_then(Value::as_bool).unwrap_or(false),
         self_video: body.get("self_video").and_then(Value::as_bool).unwrap_or(false),
+        hush: serde::Deserialize::deserialize(body).unwrap_or_default(),
     })
 }
 

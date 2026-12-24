@@ -727,6 +727,8 @@ pub enum ClientEvent {
         /// what it is doing
         state: crate::voice::VoiceState,
     },
+    /// this account's status was changed in another client
+    OwnStatus(String),
     /// a forum's posts, newest first
     ForumPosts {
         /// which forum
@@ -1458,9 +1460,18 @@ async fn run_loop(
                         // socket keeps announcing what it was last told, so the new
                         // one goes out from here, with whatever is being played kept
                         if let Some(status) = own_status_changed(&name, &body) {
-                            presence = gateway::presence_update(status, None);
+                            let status = gateway::clean_status(status);
+                            presence["d"]["status"] = status.into();
                             let _ = outbound
                                 .send(crate::playing::with(presence.clone(), playing.as_ref()));
+                            let _ = events.send(ClientEvent::OwnStatus(status.to_owned())).await;
+                        }
+                        // servers were put in other folders, or in another order
+                        if name == "USER_SETTINGS_UPDATE"
+                            && let Some(folders) = body.get("guild_folders")
+                            && let Ok(folders) = serde_json::from_value(folders.clone())
+                        {
+                            let _ = events.send(ClientEvent::UserSettings { folders }).await;
                         }
                         // a server's slash commands changed. what is held here is
                         // what a typed /name is turned into, so it is asked for again
@@ -3991,6 +4002,32 @@ mod tests {
         assert!(starts_the_session("READY_SUPPLEMENTAL"));
         assert!(!starts_the_session("MESSAGE_CREATE"));
         assert!(!starts_the_session("GUILD_CREATE"));
+    }
+
+    #[tokio::test]
+    async fn a_status_changed_elsewhere_keeps_the_words_that_go_with_it() {
+        let mut bench = bench("http://127.0.0.1:9");
+        let set = Command::SetPresence { status: "online".into(), activity: Some("shipping janem".into()) };
+        bench.commands.send(set).await.unwrap();
+        let first = bench.outbound.recv().await.unwrap();
+        assert_eq!(first["d"]["status"], "online");
+        let changed = GatewaySignal::Dispatch { name: "USER_SETTINGS_UPDATE".into(), body: json!({ "status": "dnd" }), sequence: 1 };
+        bench.signals.send(changed).await.unwrap();
+        let next = bench.outbound.recv().await.unwrap();
+        assert_eq!(next["d"]["status"], "dnd");
+        assert_eq!(next["d"]["activities"], first["d"]["activities"], "what was written with it is gone");
+        // and the screen hears of it, since not being disturbed is up to it
+        let told = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while !matches!(bench.events.recv().await, Some(ClientEvent::OwnStatus(status)) if status == "dnd") {}
+        });
+        told.await.expect("the screen was not told");
+        // the folders come the same way
+        let body = json!({ "guild_folders": [{ "id": 5, "name": "work", "guild_ids": ["10", "11"], "color": null }] });
+        bench.signals.send(GatewaySignal::Dispatch { name: "USER_SETTINGS_UPDATE".into(), body, sequence: 2 }).await.unwrap();
+        let told = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while !matches!(bench.events.recv().await, Some(ClientEvent::UserSettings { folders }) if folders.len() == 1) {}
+        });
+        told.await.expect("the folders were not taken");
     }
 
     #[test]

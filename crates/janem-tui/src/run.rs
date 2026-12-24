@@ -504,6 +504,8 @@ impl Live {
                     // the first post opens itself, so a forum is never an empty box
                     app.loaded_channel = None;
                 }
+                // it also says whether there are to be notifications
+                janem_discord::ClientEvent::OwnStatus(status) => app.settings.status = status,
                 janem_discord::ClientEvent::OlderPosts { channel_id, posts, older } => {
                     if app.forum.as_ref().is_none_or(|(id, _)| *id != channel_id.to_string()) {
                         continue;

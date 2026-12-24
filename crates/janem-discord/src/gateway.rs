@@ -176,11 +176,12 @@ pub fn clean_status(status: &str) -> &'static str {
 /// what janem appears as, sent on op 3
 ///
 /// `since` is null and `afk` is false because a status here is chosen on purpose,
-/// not because the keyboard went quiet, and an activity is a plain line of text
+/// not because the keyboard went quiet. what somebody writes beside it is an activity of its
+/// own kind, with the words in its state: as a game it would say that they are playing it
 pub fn presence_update(status: &str, activity: Option<&str>) -> Value {
     let status = clean_status(status);
     let activities = match activity {
-        Some(text) if !text.trim().is_empty() => json!([{ "name": text.trim(), "type": 0 }]),
+        Some(text) if !text.trim().is_empty() => json!([{ "name": "Custom Status", "type": 4, "state": text.trim() }]),
         _ => json!([]),
     };
     json!({
@@ -640,8 +641,9 @@ mod tests {
         let payload = presence_update("idle", Some("shipping janem"));
         assert_eq!(payload["op"], 3);
         assert_eq!(payload["d"]["status"], "idle");
-        assert_eq!(payload["d"]["activities"][0]["name"], "shipping janem");
-        assert_eq!(payload["d"]["activities"][0]["type"], 0);
+        // the kind that is somebody's own words, and not a game they are playing
+        let words = json!({ "name": "Custom Status", "type": 4, "state": "shipping janem" });
+        assert_eq!(payload["d"]["activities"], json!([words]));
         assert_eq!(payload["d"]["afk"], false);
         assert!(payload["d"]["since"].is_null());
     }

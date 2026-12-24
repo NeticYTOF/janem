@@ -2135,6 +2135,11 @@ pub struct App {
     pub forum: Option<(String, String)>,
     /// the post under the cursor inside that forum
     pub post_index: usize,
+    /// where its posts go on past the ones that are here, when there are more
+    pub older_posts: Option<String>,
+    /// where the cursor was when they were last asked for, and how many pages in a row had
+    /// nothing in them that is shown
+    pub older_dry: (usize, u8),
     /// the tags that forum offers, as (id, name)
     pub forum_tag_list: Vec<(String, String)>,
     /// the ones among them that only somebody who looks after threads may use
@@ -2437,6 +2442,8 @@ impl App {
             filtering_channels: false,
             forum: None,
             post_index: 0,
+    older_posts: None,
+    older_dry: (0, 0),
     forum_tag_list: Vec::new(),
     forum_tags_kept: Vec::new(),
     post_tags: Vec::new(),
@@ -4445,6 +4452,7 @@ impl App {
         if self.forum.take().is_some() {
             self.snapshot.posts.clear();
             self.all_posts.clear();
+            self.older_posts = None;
             self.post_index = 0;
         }
     }

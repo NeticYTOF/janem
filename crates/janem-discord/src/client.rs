@@ -388,6 +388,8 @@ pub enum Command {
         nonce: String,
         /// which forum
         channel_id: ChannelId,
+        /// where the ones that are there end, for the ones after them
+        before: Option<String>,
     },
     /// start a post in a forum
     CreateForumPost {
@@ -735,6 +737,17 @@ pub enum ClientEvent {
         tags: Vec<crate::model::ForumTag>,
         /// true when the forum reads newest activity first
         by_activity: bool,
+        /// where the ones that are over go on, when there are more of them
+        older: Option<String>,
+    },
+    /// more of a forum's posts, which go under the ones that are there
+    OlderPosts {
+        /// which forum
+        channel_id: ChannelId,
+        /// the posts
+        posts: Vec<Box<crate::model::Channel>>,
+        /// where they go on, when there are more still
+        older: Option<String>,
     },
     /// the slash commands a channel offers
     Commands {
@@ -1752,7 +1765,7 @@ async fn run_loop(
                     continue;
                 }
                 // and so is opening a forum, which is how discord comes to say what goes on in it
-                if let Command::FetchForumPosts { channel_id, .. } = &command
+                if let Command::FetchForumPosts { channel_id, before: None, .. } = &command
                     && let Some(guild) = cache.read(|cache| cache.channel(*channel_id).and_then(|c| c.guild_id))
                 {
                     let _ = outbound.send(gateway::look_at(&guild.to_string(), &channel_id.to_string(), 0));
@@ -2846,9 +2859,21 @@ async fn handle_command(
                 Err(error) => fail(nonce, error).await,
             }
         }
-        Command::FetchForumPosts { nonce, channel_id } => {
-            match rest.forum_posts(channel_id).await {
-                Ok(posts) => {
+        Command::FetchForumPosts { nonce, channel_id, before: Some(before) } => {
+            let (posts, older) = match rest.forum_posts(channel_id, Some(&before)).await {
+                Ok(page) => page,
+                // it is said, and can be asked for again
+                Err(error) => {
+                    fail(nonce, error).await;
+                    (Vec::new(), Some(before))
+                }
+            };
+            let posts = posts.into_iter().map(Box::new).collect();
+            let _ = events.send(ClientEvent::OlderPosts { channel_id, posts, older }).await;
+        }
+        Command::FetchForumPosts { nonce, channel_id, before: None } => {
+            match rest.forum_posts(channel_id, None).await {
+                Ok((posts, older)) => {
                     // the forum itself carries the tags and the sort order. a forum
                     // whose channel will not load still lists its posts, just without
                     // tag names to show
@@ -2859,7 +2884,7 @@ async fn handle_command(
                     let posts = cache.read(|cache| cache.posts(channel_id, posts, by_activity));
                     let posts = posts.into_iter().map(Box::new).collect();
                     let _ = events
-                        .send(ClientEvent::ForumPosts { channel_id, posts, tags, by_activity })
+                        .send(ClientEvent::ForumPosts { channel_id, posts, tags, by_activity, older })
                         .await;
                 }
                 Err(error) => fail(nonce, error).await,
@@ -3847,9 +3872,14 @@ mod tests {
     #[tokio::test]
     async fn a_forum_lists_what_is_going_on_in_it_and_not_only_what_is_over() {
         let (base, _asked) = answering(&[(
-            "GET /channels/11/threads/archived/public",
+            "GET /channels/11/threads/archived/public?limit=50&before=2026-01-02T00%3A00%3A00%2B00%3A00",
+            r#"{ "threads": [{ "id": "40", "type": 11, "name": "older", "parent_id": "11",
+                "thread_metadata": { "archive_timestamp": "2026-01-01T00:00:00+00:00" } }], "has_more": false }"#,
+        ), (
+            "GET /channels/11/threads/archived/public?limit=50 ",
             r#"{ "threads": [{ "id": "50", "type": 11, "name": "old", "parent_id": "11" },
-                { "id": "51", "type": 11, "name": "rules", "parent_id": "11", "flags": 2 }] }"#,
+                { "id": "51", "type": 11, "name": "rules", "parent_id": "11", "flags": 2,
+                "thread_metadata": { "archive_timestamp": "2026-01-02T00:00:00+00:00" } }], "has_more": true }"#,
         )])
         .await;
         let mut bench = bench(&base);
@@ -3862,13 +3892,22 @@ mod tests {
         while bench.cache.read(|cache| cache.channel(ChannelId(62)).is_none()) {
             bench.events.recv().await.unwrap();
         }
-        bench.commands.send(Command::FetchForumPosts { nonce: "f".into(), channel_id: ChannelId(11) }).await.unwrap();
-        let posts = loop {
-            if let Some(ClientEvent::ForumPosts { posts, .. }) = bench.events.recv().await {
-                break posts;
+        bench.commands.send(Command::FetchForumPosts { nonce: "f".into(), channel_id: ChannelId(11), before: None }).await.unwrap();
+        let (posts, before) = loop {
+            if let Some(ClientEvent::ForumPosts { posts, older, .. }) = bench.events.recv().await {
+                break (posts, older);
             }
         };
         assert_eq!(posts.iter().map(|post| post.id.0).collect::<Vec<_>>(), [51, 61, 60, 50]);
+        // there were more than one page of them
+        assert!(before.is_some());
+        bench.commands.send(Command::FetchForumPosts { nonce: "g".into(), channel_id: ChannelId(11), before }).await.unwrap();
+        let (posts, before) = loop {
+            if let Some(ClientEvent::OlderPosts { posts, older, .. }) = bench.events.recv().await {
+                break (posts, older);
+            }
+        };
+        assert_eq!((posts.iter().map(|post| post.id.0).collect::<Vec<_>>(), before), (vec![40], None));
         let looked = std::iter::from_fn(|| bench.outbound.try_recv().ok()).any(|sent| {
             sent["op"] == 14 && sent["d"]["channels"].get("11").is_some()
         });

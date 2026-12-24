@@ -423,9 +423,15 @@ impl Rest {
     /// every post in a forum is a thread, so this is the channel's public thread
     /// list. the page is the newest first, which is the order a forum reads in.
     /// a post created in this session arrives through the gateway instead, so it is
-    /// on screen before discord has archived it.
-    pub async fn forum_posts(&self, channel: ChannelId) -> Result<Vec<crate::model::Channel>, Error> {
-        let path = format!("/channels/{channel}/threads/archived/public?limit=50");
+    /// on screen before discord has archived it. `before` is where the page above this one
+    /// ended, and what comes with the posts is where this one does, when there are more
+    pub async fn forum_posts(
+        &self,
+        channel: ChannelId,
+        before: Option<&str>,
+    ) -> Result<(Vec<crate::model::Channel>, Option<String>), Error> {
+        let from = before.map(|at| format!("&before={}", encode_query(at))).unwrap_or_default();
+        let path = format!("/channels/{channel}/threads/archived/public?limit=50{from}");
         let body: Value = self
             .request(Method::Get, Route::ForumPosts, &path, Some(channel.0), None, None)
             .await?;
@@ -434,10 +440,10 @@ impl Rest {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        Ok(threads
-            .into_iter()
-            .filter_map(|thread| serde_json::from_value(thread).ok())
-            .collect())
+        let more = body.get("has_more").and_then(Value::as_bool) == Some(true);
+        let ends = threads.last().and_then(|last| last.pointer("/thread_metadata/archive_timestamp")?.as_str());
+        let older = ends.filter(|at| more && before != Some(at)).map(str::to_owned);
+        Ok((threads.into_iter().filter_map(|thread| serde_json::from_value(thread).ok()).collect(), older))
     }
 
     /// say which answers of a poll this account picks. it is all of them at once, and none is

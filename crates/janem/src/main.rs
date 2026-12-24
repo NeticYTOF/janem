@@ -1178,7 +1178,7 @@ fn run_tui(
                 }
                 None
             }
-            Action::FetchForumPosts { channel } => {
+            Action::FetchForumPosts { channel, before } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {
                     return Some("not connected yet, so the posts are not here".to_owned());
@@ -1189,6 +1189,7 @@ fn run_tui(
                 let command = Command::FetchForumPosts {
                     nonce: nonce(),
                     channel_id: janem_discord::ChannelId(channel_id),
+                    before,
                 };
                 let _ = runtime_handle.block_on(sender.send(command));
                 None

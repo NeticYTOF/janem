@@ -453,6 +453,7 @@ impl Live {
                     posts,
                     tags,
                     by_activity: _,
+                    older,
                 } => {
                     // somebody who has gone on since is not taken back to it
                     let here = app.selected_channel().is_some_and(|row| row.id == channel_id.to_string());
@@ -489,12 +490,33 @@ impl Live {
                         })
                         .collect();
                     app.all_posts = app.snapshot.posts.clone();
+                    (app.older_posts, app.older_dry) = (older, (0, 0));
                     app.post_filter = None;
                     app.forum = Some((channel_id.to_string(), name));
                     app.post_index = 0;
                     app.post_tags.clear();
                     // the first post opens itself, so a forum is never an empty box
                     app.loaded_channel = None;
+                }
+                janem_discord::ClientEvent::OlderPosts { channel_id, posts, older } => {
+                    if app.forum.as_ref().is_none_or(|(id, _)| *id != channel_id.to_string()) {
+                        continue;
+                    }
+                    let shown = app.snapshot.posts.len();
+                    for post in posts {
+                        let id = post.id.to_string();
+                        if app.all_posts.iter().any(|known| known.id == id) {
+                            continue;
+                        }
+                        let named = |id: &String| {
+                            app.forum_tag_list.iter().find(|(tag, _)| tag == id).map(|(_, name)| name.clone())
+                        };
+                        let tags = post.applied_tags.iter().filter_map(named).collect();
+                        app.all_posts.push(crate::app::PostRow { id, title: post.display_name(), tags });
+                    }
+                    app.sift_posts();
+                    app.older_dry.1 = if app.snapshot.posts.len() > shown { 0 } else { app.older_dry.1 + 1 };
+                    app.older_posts = older;
                 }
                 janem_discord::ClientEvent::Commands { channel_id, commands } => {
                     // only the channel being read keeps its list, so switching
@@ -1211,6 +1233,8 @@ pub enum Action {
     FetchForumPosts {
         /// which forum
         channel: String,
+        /// where the ones that are there end, for the ones after them
+        before: Option<String>,
     },
     /// ask which slash commands this channel offers
     FetchCommands {
@@ -2891,6 +2915,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
             app.post_filter = next.as_ref().map(|(id, _)| id.clone());
             app.sift_posts();
             app.post_index = 0;
+            app.older_dry = (0, 0);
             app.notice = Some(match &next {
                 Some((_, name)) => format!("showing posts tagged {name}"),
                 None => "showing every post".to_owned(),
@@ -4103,6 +4128,22 @@ fn name_typed(app: &App) -> Option<(String, String)> {
     let word = app.composer[..app.composer_cursor_byte()].rsplit(char::is_whitespace).next()?;
     let needle = word.strip_prefix('@').filter(|needle| !needle.is_empty())?;
     Some((guild.id.clone(), needle.to_lowercase()))
+}
+
+/// ask for more of a forum's posts when the end of the ones that are here is near. a tag that
+/// few of them carry is not looked for through years of them, unless the cursor goes on
+fn wanted_posts(app: &mut App) -> Action {
+    if app.post_index + 5 < app.snapshot.posts.len() || app.snapshot.connection != crate::app::Connection::Ready {
+        return Action::None;
+    }
+    if app.older_dry.0 != app.post_index {
+        app.older_dry = (app.post_index, 0);
+    }
+    let Some((channel, _)) = app.forum.clone().filter(|_| app.older_dry.1 < 5) else { return Action::None };
+    match app.older_posts.take() {
+        Some(before) => Action::FetchForumPosts { channel, before: Some(before) },
+        None => Action::None,
+    }
 }
 
 /// ask discord for the people with the name being typed
@@ -6302,7 +6343,7 @@ fn selected_channel_action(app: &App) -> Action {
     }
     match app.selected_channel() {
         Some(channel) if !channel.is_category && channel.is_forum => {
-            Action::FetchForumPosts { channel: channel.id.clone() }
+            Action::FetchForumPosts { channel: channel.id.clone(), before: None }
         }
         Some(channel) if !channel.is_category => Action::SelectChannel(channel.id.clone()),
         _ => Action::None,
@@ -6662,6 +6703,12 @@ pub fn run(
         }
         // somebody whose name is being typed may not be known here yet
         let wanted = wanted_people(app);
+        if wanted != Action::None
+            && let Some(notice) = on_action(app, wanted)
+        {
+            app.notice = Some(notice);
+        }
+        let wanted = wanted_posts(app);
         if wanted != Action::None
             && let Some(notice) = on_action(app, wanted)
         {
@@ -10146,7 +10193,7 @@ mod tests {
         app.channel_index = 2;
         assert_eq!(
             handle_key(&mut app, key(KeyCode::Char('j'))),
-            Action::FetchForumPosts { channel: "c3".to_owned() }
+            Action::FetchForumPosts { channel: "c3".to_owned(), before: None }
         );
     }
 
@@ -13260,7 +13307,7 @@ mod tests {
         let posts = || {
             let posts = cache.read(|cache| cache.threads(janem_discord::GuildId(10)));
             janem_discord::ClientEvent::ForumPosts { channel_id: janem_discord::ChannelId(12),
-                posts: posts.into_iter().map(Box::new).collect(), tags: Vec::new(), by_activity: true }
+                posts: posts.into_iter().map(Box::new).collect(), tags: Vec::new(), by_activity: true, older: None }
         };
         // an answer that comes after somebody has gone on does not take them back
         app.channel_index = at(&app, "11");
@@ -13295,6 +13342,62 @@ mod tests {
         turn(&mut live, &mut app, moved());
         assert!(app.forum.is_none() && app.snapshot.posts.is_empty());
         assert_eq!(app.reading_channel().as_deref(), Some("11"));
+    }
+
+    #[test]
+    fn a_forum_goes_on_past_its_first_page() {
+        use serde_json::json;
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (sender, events) = tokio::sync::mpsc::channel(16);
+        let mut live = Live::new(cache.clone(), events);
+        let mut app = App::new(Theme::default());
+        app.enter_main();
+        let ready = json!({ "user": { "id": "1", "username": "me" }, "guilds": [{ "id": "10", "name": "home",
+            "channels": [{ "id": "12", "type": 15, "name": "help", "position": 0 }] }] });
+        cache.writer().write().unwrap().apply("READY", &ready).unwrap();
+        let on = janem_discord::ClientEvent::Connection(janem_discord::ConnectionState::Ready);
+        sender.try_send(on).unwrap();
+        live.pump(&mut app);
+        app.guild_index = app.snapshot.guilds.iter().position(|row| row.id == "10").unwrap();
+        live.pump(&mut app);
+        app.channel_index = app.snapshot.channels.iter().position(|row| row.id == "12").unwrap();
+        live.pump(&mut app);
+        let row = |id: u64| crate::app::PostRow { id: id.to_string(), title: format!("post {id}"), tags: Vec::new() };
+        app.forum = Some(("12".to_owned(), "help".to_owned()));
+        app.forum_tag_list = vec![("7".to_owned(), "solved".to_owned())];
+        app.all_posts = (1..=20).map(row).collect();
+        app.sift_posts();
+        app.older_posts = Some("then".to_owned());
+        let ask = |at: &str| Action::FetchForumPosts { channel: "12".to_owned(), before: Some(at.to_owned()) };
+        let mut page = |app: &mut App, ids: std::ops::Range<u64>, older: &str| {
+            let post = |id: u64| {
+                let tags = if id == 23 { vec!["7"] } else { Vec::new() };
+                let post = serde_json::json!({ "id": id.to_string(), "type": 11, "name": format!("post {id}"), "applied_tags": tags });
+                Box::new(serde_json::from_value(post).unwrap())
+            };
+            let (channel_id, older) = (janem_discord::ChannelId(12), Some(older.to_owned()));
+            sender.try_send(janem_discord::ClientEvent::OlderPosts { channel_id, posts: ids.map(post).collect(), older }).unwrap();
+            live.pump(app);
+        };
+        assert_eq!(wanted_posts(&mut app), Action::None, "there is plenty left to go through");
+        app.post_index = 17;
+        assert_eq!(wanted_posts(&mut app), ask("then"));
+        assert_eq!(wanted_posts(&mut app), Action::None, "it was asked for already");
+        page(&mut app, 20..40, "before that");
+        assert_eq!((app.all_posts.len(), app.post_index), (39, 17), "under the others, and none of them twice");
+        assert_eq!(app.all_posts[22].tags, ["solved"]);
+
+        // looking for a tag goes a few pages back, and further when the cursor does
+        app.focus = Pane::Channels;
+        handle_key(&mut app, key(KeyCode::Char('F')));
+        assert_eq!(app.snapshot.posts.len(), 1);
+        for _ in 0..5 {
+            assert_eq!(wanted_posts(&mut app), ask("before that"));
+            page(&mut app, 40..41, "before that");
+        }
+        assert_eq!(wanted_posts(&mut app), Action::None);
+        app.leave_forum();
+        assert!(app.older_posts.is_none());
     }
 
     #[test]

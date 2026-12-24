@@ -429,8 +429,37 @@ impl Rest {
         channel: ChannelId,
         before: Option<&str>,
     ) -> Result<(Vec<crate::model::Channel>, Option<String>), Error> {
+        self.closed_threads(channel, "threads/archived/public", "/thread_metadata/archive_timestamp", before).await
+    }
+
+    /// the closed private threads of a channel, which are asked for like the posts of a forum.
+    /// `all` is for whoever may manage threads, and otherwise it is the ones this account was
+    /// in, whose pages go by id and not by when they were closed
+    pub async fn private_threads(
+        &self,
+        channel: ChannelId,
+        all: bool,
+        before: Option<&str>,
+    ) -> Result<(Vec<crate::model::Channel>, Option<String>), Error> {
+        let (list, ends) = if all {
+            ("threads/archived/private", "/thread_metadata/archive_timestamp")
+        } else {
+            ("users/@me/threads/archived/private", "/id")
+        };
+        self.closed_threads(channel, list, ends, before).await
+    }
+
+    /// a page of closed threads, and where it ended when there are more. `ends` is what the
+    /// list is in the order of
+    async fn closed_threads(
+        &self,
+        channel: ChannelId,
+        list: &str,
+        ends: &str,
+        before: Option<&str>,
+    ) -> Result<(Vec<crate::model::Channel>, Option<String>), Error> {
         let from = before.map(|at| format!("&before={}", encode_query(at))).unwrap_or_default();
-        let path = format!("/channels/{channel}/threads/archived/public?limit=50{from}");
+        let path = format!("/channels/{channel}/{list}?limit=50{from}");
         let body: Value = self
             .request(Method::Get, Route::ForumPosts, &path, Some(channel.0), None, None)
             .await?;
@@ -440,7 +469,7 @@ impl Rest {
             .cloned()
             .unwrap_or_default();
         let more = body.get("has_more").and_then(Value::as_bool) == Some(true);
-        let ends = threads.last().and_then(|last| last.pointer("/thread_metadata/archive_timestamp")?.as_str());
+        let ends = threads.last().and_then(|last| last.pointer(ends)?.as_str());
         let older = ends.filter(|at| more && before != Some(at)).map(str::to_owned);
         Ok((threads.into_iter().filter_map(|thread| serde_json::from_value(thread).ok()).collect(), older))
     }

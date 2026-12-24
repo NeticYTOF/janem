@@ -6235,7 +6235,8 @@ fn chores(app: &App) -> Vec<(String, Action)> {
     }
     if !row.is_category {
         out.push(("mark as read".to_owned(), Action::Chore(Chore::Read(channel))));
-        if server.is_some() {
+        // there are none in a voice channel
+        if server.is_some() && !row.is_voice {
             out.push(("closed threads".to_owned(), Action::Ask(janem_discord::Ask::Archived(channel, None))));
         }
     }

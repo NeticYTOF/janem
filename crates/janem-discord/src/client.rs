@@ -2381,13 +2381,23 @@ async fn answer(rest: &Rest, cache: &CacheView, ask: crate::Ask) -> Result<Vec<c
         }
         Ask::Friends => cache.read(|cache| crate::ask::friend_rows(&cache.relationships())),
         Ask::Archived(channel, before) => {
-            let (threads, older) = rest.forum_posts(channel, before.as_deref()).await?;
+            // only a text channel has private ones, and they are a list of their own
+            let private = before.is_none() && cache.read(|cache| cache.channel(channel).is_some_and(|place| place.kind == 0));
+            let all = rest.forum_posts(channel, before.as_deref());
+            let ((threads, older), hidden) = if private {
+                let (all, hidden) = tokio::join!(all, private_threads(rest, cache, channel, None));
+                (all?, hidden.unwrap_or_else(|error| vec![Row::said(format!("the private ones did not load: {}", error.message()))]))
+            } else {
+                (all.await?, Vec::new())
+            };
             let mut rows: Vec<Row> = threads.iter().map(thread_row).collect();
             if older.is_some() {
                 rows.push(Row { more: Some(Ask::Archived(channel, older)), ..Row::said("older threads") });
             }
+            rows.extend(hidden);
             rows
         }
+        Ask::ArchivedPrivate(channel, before) => private_threads(rest, cache, channel, Some(before)).await?,
         Ask::Search { guild, channel, words, page } => {
             let query = search_query(&words, |name| cache.read(|cache| cache.user_named(name)));
             let offset = crate::ask::search_offset(page);
@@ -2410,6 +2420,29 @@ async fn answer(rest: &Rest, cache: &CacheView, ask: crate::Ask) -> Result<Vec<c
     };
     if rows.is_empty() {
         rows.push(Row::said("nothing"));
+    }
+    Ok(rows)
+}
+
+/// the closed private threads of a channel: all of them for whoever looks after the threads in
+/// it, and the ones this account was in for everybody else
+async fn private_threads(
+    rest: &Rest,
+    cache: &CacheView,
+    channel: ChannelId,
+    before: Option<String>,
+) -> Result<Vec<crate::ask::Row>, Error> {
+    use crate::ask::{Row, thread_row};
+    let can = cache.read(|cache| cache.channel(channel).and_then(|place| cache.granted(place.guild_id?, Some(place))));
+    let all = can.is_some_and(|can| can & crate::permission::MANAGE_THREADS != 0);
+    let (threads, older) = rest.private_threads(channel, all, before.as_deref()).await?;
+    let named = |thread| {
+        let row = thread_row(thread);
+        Row { text: format!("{}  private", row.text), ..row }
+    };
+    let mut rows: Vec<Row> = threads.iter().map(named).collect();
+    if let Some(older) = older {
+        rows.push(Row { more: Some(crate::Ask::ArchivedPrivate(channel, older)), ..Row::said("older private threads") });
     }
     Ok(rows)
 }
@@ -4214,6 +4247,49 @@ mod tests {
             let rows = answer(&rest, &cache, more).await.unwrap();
             assert_eq!(rows.iter().map(|row| row.text.as_str()).collect::<Vec<_>>(), [last]);
             assert!(rows[0].more.is_none(), "that was all of them");
+        }
+    }
+
+    #[tokio::test]
+    async fn closed_private_threads_are_listed_with_the_others() {
+        use crate::Ask;
+        let shut = |id: &str, kind: u8, more: bool| {
+            let about = json!({ "archived": true, "archive_timestamp": format!("2026-12-{id}T10:00:00+00:00") });
+            json!({ "has_more": more, "threads": [{ "id": id, "type": kind, "guild_id": "3", "parent_id": "7",
+                "name": format!("t{id}"), "thread_metadata": about }] })
+        };
+        let page = |path: &'static str, body: Value| (path, &*body.to_string().leak());
+        let texts = |rows: &[crate::ask::Row]| rows.iter().map(|row| row.text.clone()).collect::<Vec<_>>();
+        // everybody sees the ones they were in, which go by id, and a moderator sees all of them
+        for (can, mine) in [("66560", true), ("17179935744", false)] {
+            let (base, mut asked) = answering(Box::leak(Box::new([
+                page("GET /channels/7/users/@me/threads/archived/private?limit=50&before=21 ", shut("12", 12, false)),
+                page("GET /channels/7/users/@me/threads/archived/private?limit=50 ", shut("21", 12, true)),
+                page("GET /channels/7/threads/archived/private?limit=50&before=2026-12-23T10%3A00%3A00%2B00%3A00 ", shut("13", 12, false)),
+                page("GET /channels/7/threads/archived/private?limit=50 ", shut("23", 12, true)),
+                page("GET /channels/7/threads/archived/public", shut("20", 11, false)),
+                page("GET /channels/8/threads/archived/public", shut("19", 11, false)),
+            ])))
+            .await;
+            let rest = Rest::with_base("t".to_owned(), &base).unwrap();
+            let cache = CacheView::new(Cache::new());
+            let place = json!({ "id": "3", "name": "x", "owner_id": "2", "roles": [{ "id": "3", "name": "all", "permissions": can }],
+                "members": [{ "user": { "id": "1", "username": "me" }, "roles": [] }],
+                "channels": [{ "id": "7", "type": 0, "name": "a" }, { "id": "8", "type": 15, "name": "b" }] });
+            let ready = json!({ "user": { "id": "1", "username": "me" }, "guilds": [place] });
+            cache.writer().write().unwrap().apply("READY", &ready).unwrap();
+            let rows = answer(&rest, &cache, Ask::Archived(ChannelId(7), None)).await.unwrap();
+            let (first, next) = if mine { ("t21  private", "t12  private") } else { ("t23  private", "t13  private") };
+            assert_eq!(texts(&rows), ["t20", first, "older private threads"]);
+            assert!(rows[1].thread && rows[1].channel.is_some());
+            let rows = answer(&rest, &cache, rows[2].more.clone().unwrap()).await.unwrap();
+            assert_eq!(texts(&rows), [next]);
+            // a forum has none, and is not asked
+            while asked.try_recv().is_ok() {}
+            let rows = answer(&rest, &cache, Ask::Archived(ChannelId(8), None)).await.unwrap();
+            assert_eq!(texts(&rows), ["t19"]);
+            assert!(asked.recv().await.unwrap().contains("/channels/8/threads/archived/public"));
+            assert!(asked.try_recv().is_err());
         }
     }
 

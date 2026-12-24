@@ -22,6 +22,8 @@ pub enum Ask {
     Friends,
     /// the closed threads of a channel, from the newest or from where a page of them ended
     Archived(ChannelId, Option<String>),
+    /// more of the private ones, from where a page of them ended
+    ArchivedPrivate(ChannelId, String),
     /// discord's own search of a server, or of one dm
     Search { guild: Option<GuildId>, channel: ChannelId, words: String, page: u32 },
 }

@@ -238,8 +238,8 @@ fn status_word(status: &str) -> &'static str {
 /// which page of a channel's history it is
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Page {
-    /// the end of it
-    Newest,
+    /// the end of it, and the last message that was held when it was asked for
+    Newest(Option<MessageId>),
     /// what comes right before a message
     Before(MessageId),
     /// what comes right after one
@@ -1996,17 +1996,20 @@ impl Cache {
                     list.retain(|message| message.id >= id);
                     gaps.retain(|gap| *gap >= id);
                 }
-                Page::Newest | Page::Around => {}
+                Page::Newest(_) | Page::Around => {}
             }
             return;
         };
         let held = |id: MessageId| list.iter().any(|message| message.id == id);
         let (low, high) = (held(oldest), held(newest));
-        list.retain(|message| ids.contains(&message.id) || message.id > newest || message.id < oldest);
+        // what was held already and is newer than the end of it is gone as well. what is newer
+        // than that came in while the page was on its way
+        let known = if let Page::Newest(Some(known)) = at { known.max(newest) } else { newest };
+        list.retain(|message| ids.contains(&message.id) || message.id > known || message.id < oldest);
         let (from, to) = match at {
             Page::Before(id) => (oldest, id),
             Page::After(id) => (id, newest),
-            Page::Newest | Page::Around => (oldest, newest),
+            Page::Newest(_) | Page::Around => (oldest, newest),
         };
         gaps.retain(|gap| *gap < from || *gap >= to);
         let under = list.iter().rev().map(|message| message.id).find(|known| *known < oldest);
@@ -3417,11 +3420,11 @@ mod tests {
     #[test]
     fn a_page_that_does_not_reach_what_is_held_says_where_the_gap_is() {
         let (mut cache, here) = (Cache::new(), ChannelId(7));
-        cache.keep_page(here, &page([1, 2, 3, 4]), Page::Newest);
+        cache.keep_page(here, &page([1, 2, 3, 4]), Page::Newest(None));
         assert_eq!(holds(&cache), (vec![1, 2, 3, 4], vec![]));
-        cache.keep_page(here, &page([3, 5, 6]), Page::Newest);
+        cache.keep_page(here, &page([3, 5, 6]), Page::Newest(None));
         assert_eq!(holds(&cache), (vec![1, 2, 3, 5, 6], vec![]), "it reaches back to 3, and 4 has been deleted");
-        cache.keep_page(here, &page([50, 51]), Page::Newest);
+        cache.keep_page(here, &page([50, 51]), Page::Newest(None));
         assert_eq!(holds(&cache), (vec![1, 2, 3, 5, 6, 50, 51], vec![6]));
         // a jump into the middle of it has something missing on both sides
         cache.keep_page(here, &page([20, 21]), Page::Around);
@@ -3554,7 +3557,7 @@ mod tests {
     #[test]
     fn a_gap_with_nothing_left_in_it_closes() {
         let (mut cache, here) = (Cache::new(), ChannelId(7));
-        cache.keep_page(here, &page([9]), Page::Newest);
+        cache.keep_page(here, &page([9]), Page::Newest(None));
         cache.keep_page(here, &page([2, 3]), Page::Around);
         assert_eq!(holds(&cache), (vec![2, 3, 9], vec![3]));
         cache.keep_page(here, &[], Page::After(MessageId(3)));
@@ -3566,7 +3569,7 @@ mod tests {
         let (mut cache, here) = (Cache::new(), ChannelId(7));
         cache.open(here);
         let room = (MESSAGES_PER_CHANNEL * READING) as u64;
-        cache.keep_page(here, &page(1000..1000 + room), Page::Newest);
+        cache.keep_page(here, &page(1000..1000 + room), Page::Newest(None));
         cache.keep_page(here, &page(950..1000), Page::Before(MessageId(1000)));
         let (held, gaps) = holds(&cache);
         assert_eq!((held.len() as u64, held[0], held[held.len() - 1]), (room, 950, 999 + room));

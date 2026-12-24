@@ -2716,6 +2716,8 @@ async fn handle_command(
                 }
             }
 
+            let held = |cache: &Cache| cache.messages(channel_id, 1).last().map(|message| message.id);
+            let known = cache.read(held);
             match rest.channel_messages(channel_id, before, after, limit).await {
                 Ok(mut messages) => {
                     let more = messages.len() as u8 >= limit;
@@ -2726,13 +2728,16 @@ async fn handle_command(
                         let at = match (before, after) {
                             (Some(id), _) => Page::Before(id),
                             (None, Some(id)) => Page::After(id),
-                            (None, None) => Page::Newest,
+                            (None, None) => Page::Newest(known),
                         };
                         guard.keep_page(channel_id, &messages, at);
                         ask_about(guard.strangers(channel_id, &messages));
                     }
                     if let Some(store) = &store {
                         let _ = store.append_page(&messages);
+                        if before.is_none() && after.is_none() {
+                            let _ = store.forget_after(&messages, known);
+                        }
                     }
                     let _ = events
                         .send(ClientEvent::HistoryPage { channel_id, messages, more })
@@ -3183,6 +3188,29 @@ mod tests {
         let kept = store.recent(ChannelId(7), 50).unwrap();
         let _ = std::fs::remove_dir_all(&folder);
         assert_eq!((words(shown), words(kept)), (vec!["one, better".to_owned(), "five".into()], vec!["one, better".to_owned(), "five".into()]));
+    }
+
+    #[tokio::test]
+    async fn the_last_thing_said_is_not_shown_once_it_was_deleted_while_nobody_was_here() {
+        let folder = std::env::temp_dir().join(format!("janem-last-{}", std::process::id()));
+        let store = Store::open(&folder).unwrap();
+        let said = |id: u64| json!({ "id": id.to_string(), "channel_id": "7", "content": id.to_string(),
+            "author": { "id": "9", "username": "zoe" }, "timestamp": "2026-12-20T17:00:00+00:00" });
+        let known: Vec<Message> = (1..=5).map(|id| serde_json::from_value(said(id)).unwrap()).collect();
+        store.append_page(&known).unwrap();
+        // the two newest are not in what discord has
+        let page = json!([said(3), said(2), said(1)]).to_string().leak();
+        let (base, _asked) = answering(Box::leak(Box::new([("GET /channels/7/messages", &*page)]))).await;
+        let mut bench = bench_with(&base, Some(store.clone()));
+        bench.commands.send(Command::FetchHistory { channel_id: ChannelId(7), before: None, after: None, limit: 50 }).await.unwrap();
+        for from in ["the file", "discord"] {
+            let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv()).await;
+            assert!(matches!(came, Ok(Some(ClientEvent::HistoryPage { .. }))), "{from}: {came:?}");
+        }
+        let ids = |list: Vec<Message>| list.into_iter().map(|message| message.id.0).collect::<Vec<_>>();
+        let (shown, kept) = (bench.cache.read(|cache| cache.messages(ChannelId(7), 50)), store.recent(ChannelId(7), 50).unwrap());
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!((ids(shown), ids(kept)), (vec![1, 2, 3], vec![1, 2, 3]));
     }
 
     #[tokio::test]

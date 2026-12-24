@@ -70,6 +70,18 @@ impl Store {
         self.write(&path, messages.iter().filter(|message| !same(message)))
     }
 
+    /// say that what comes after the newest page of a channel was deleted, up to the last
+    /// message that was held when the page was asked for
+    pub fn forget_after(&self, page: &[Message], last: Option<MessageId>) -> Result<(), Error> {
+        let Some(newest) = page.iter().max_by_key(|message| message.id) else { return Ok(()) };
+        if last <= Some(newest.id) {
+            return Ok(());
+        }
+        let after = |message: &Message| message.id > newest.id && Some(message.id) <= last;
+        let held = self.recent(newest.channel_id, 200)?;
+        self.forget(newest.channel_id, &held.iter().filter(|held| after(held)).map(|held| held.id).collect::<Vec<_>>())
+    }
+
     /// write a message that changed again, because the last line about one is what it says
     pub fn change(&self, message: &Message) -> Result<(), Error> {
         self.write(&self.channel_path(message.channel_id), [message])

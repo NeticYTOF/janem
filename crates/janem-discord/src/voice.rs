@@ -724,6 +724,9 @@ where
     beat.tick().await;
     let mut nonce = 0u64;
     let mut heard = -1i64;
+    // the last beat that was answered. a network that was changed for another does not close
+    // anything, and the answers staying away is all there is to tell by
+    let mut answered = None;
     let lost = |why: &str| Some(VoiceState::Lost(why.to_owned()));
     let quiet = || lost("the voice socket went quiet");
 
@@ -755,6 +758,9 @@ where
                 }
             }
             _ = beat.tick() => {
+                if answered.is_some_and(|last| nonce >= last + 2) {
+                    return lost("the voice server stopped answering");
+                }
                 nonce += 1;
                 if write.send(Message::Text(heartbeat_heard(nonce, heard).to_string().into())).await.is_err() {
                     return quiet();
@@ -770,6 +776,9 @@ where
                     // every frame that matters is answered in one place: who is in the
                     // call, and every encryption step the server asks for
                     Some(Ok(frame)) => {
+                        if is_answer(&frame) {
+                            answered = Some(nonce);
+                        }
                         for reply in handle_frame(&frame, &mut heard, &dave, &callers).await {
                             if write.send(reply).await.is_err() {
                                 return quiet();
@@ -780,6 +789,13 @@ where
             }
         }
     }
+}
+
+/// whether this is the server saying that it heard a heartbeat
+fn is_answer(frame: &tokio_tungstenite::tungstenite::Message) -> bool {
+    let tokio_tungstenite::tungstenite::Message::Text(text) = frame else { return false };
+    let body = serde_json::from_str::<Value>(text.as_str()).unwrap_or_default();
+    body["op"].as_u64() == Some(op::HEARTBEAT_ACK.into())
 }
 
 /// everything a voice frame can mean to this client: who is in the call, and the
@@ -1186,6 +1202,24 @@ mod tests {
         let write = futures_util::sink::drain::<tokio_tungstenite::tungstenite::Message>();
         let reason = control_loop(write, read, Vec::new(), 1000, control, None, callers).await;
         assert_eq!(reason, Some(VoiceState::Lost("the voice socket closed".to_owned())));
+    }
+
+    #[tokio::test]
+    async fn a_voice_server_that_stopped_answering_is_a_call_that_was_lost() {
+        use futures_util::{StreamExt, stream};
+        type Said = Result<tokio_tungstenite::tungstenite::Message, tokio_tungstenite::tungstenite::Error>;
+        let (_keep, control) = tokio::sync::mpsc::unbounded_channel();
+        // it answers for a while, and then the network is another one and nobody says so
+        let answers = stream::iter(1..4).then(|nonce| async move {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            Said::Ok(json!({ "op": 6, "d": { "t": nonce } }).to_string().into())
+        });
+        let read = Box::pin(answers.chain(stream::pending::<Said>()));
+        let write = futures_util::sink::drain::<tokio_tungstenite::tungstenite::Message>();
+        let looking = control_loop(write, read, Vec::new(), 50, control, None, Default::default());
+        let over = tokio::time::timeout(std::time::Duration::from_secs(3), looking).await;
+        let over = over.expect("it is still waiting");
+        assert_eq!(over, Some(VoiceState::Lost("the voice server stopped answering".to_owned())));
     }
 
     #[tokio::test]

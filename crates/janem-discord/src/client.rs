@@ -1164,6 +1164,11 @@ async fn run_loop(
                         // id and then a server with a token. both are kept, and the
                         // socket opens once there is enough to open it with.
                         let me = cache.read(|cache| cache.me().map(|user| user.id.to_string()));
+                        // a session that was begun again is in no call, and the old one took
+                        // this account out of the one it was in
+                        if name == "READY" && voice_open {
+                            let _ = call_over.try_send((call_number, "discord started over".to_owned(), true));
+                        }
                         if name == "VOICE_STATE_UPDATE" {
                             let mine = body.get("user_id").and_then(|id| id.as_str()).map(str::to_owned);
                             if mine == me {
@@ -3530,6 +3535,11 @@ mod tests {
         }
         let _third = seated(&rooms[2]).await;
         until(&mut bench, up).await;
+
+        // a session that is new to discord is in no call, whatever the old one was in
+        bench.signals.send(hear("READY", json!({ "user": { "id": "1", "username": "me" }, "guilds": [] }))).await.unwrap();
+        assert_eq!(asked(&mut bench).await["channel_id"], Value::Null);
+        assert_eq!(asked(&mut bench).await["channel_id"], "11");
     }
 
     #[test]

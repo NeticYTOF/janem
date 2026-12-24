@@ -117,8 +117,15 @@ impl Store {
         if lines.is_empty() {
             return Ok(());
         }
-        let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
-        file.write_all(lines.as_bytes())?;
+        let mut file = std::fs::OpenOptions::new().create(true).read(true).append(true).open(path)?;
+        // a line that was cut short is ended first, or this one would be lost along with it
+        let mut last = [b'\n'];
+        if file.seek(SeekFrom::End(0))? > 0 {
+            file.seek(SeekFrom::End(-1))?;
+            file.read_exact(&mut last)?;
+        }
+        let whole = if last[0] == b'\n' { lines.to_owned() } else { format!("\n{lines}") };
+        file.write_all(whole.as_bytes())?;
         let size = file.metadata()?.len();
         drop(file);
         if size > FULL { cut(path) } else { Ok(()) }
@@ -401,6 +408,21 @@ mod tests {
         assert!(std::fs::metadata(&path).unwrap().len() <= KEPT as u64);
         let kept = store.recent(ChannelId(200), 10).unwrap();
         assert_eq!(kept.last().unwrap().content, "message 2");
+    }
+
+    #[test]
+    fn a_line_that_was_cut_short_takes_nothing_with_it() {
+        let store = temp_store("short");
+        store.append(&message(1, 200)).unwrap();
+        // the power went while the second was being written
+        let path = store.channel_path(ChannelId(200));
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes.extend_from_slice(b"{\"id\":\"2\",\"channel_id\":\"200\",\"con");
+        std::fs::write(&path, bytes).unwrap();
+        store.append(&message(3, 200)).unwrap();
+        store.append(&message(4, 200)).unwrap();
+        let ids: Vec<u64> = store.recent(ChannelId(200), 10).unwrap().iter().map(|message| message.id.0).collect();
+        assert_eq!(ids, [1, 3, 4]);
     }
 
     #[test]

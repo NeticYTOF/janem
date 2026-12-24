@@ -323,7 +323,8 @@ impl Rest {
             self.absorb_headers(&route_key, major, response.headers());
 
             let status = response.status();
-            let text = response.text().await.unwrap_or_default();
+            // one that broke off is not an answer with nothing in it
+            let text = response.text().await.map_err(|err| Error::Network(err.to_string()))?;
 
             if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
                 self.refused(&route_key, major, &text, attempt)?;
@@ -925,7 +926,8 @@ impl Rest {
             self.absorb_headers(route_key, Some(channel.0), response.headers());
 
             let status = response.status();
-            let text = response.text().await.unwrap_or_default();
+            // one that broke off is not an answer with nothing in it
+            let text = response.text().await.map_err(|err| Error::Network(err.to_string()))?;
             if status != reqwest::StatusCode::TOO_MANY_REQUESTS {
                 break (status, text);
             }
@@ -1854,6 +1856,22 @@ mod tests {
     }
 
     const SENT: &str = r#"{ "id": "1", "channel_id": "7", "author": { "id": "9", "username": "me" }, "content": "hey" }"#;
+
+    #[tokio::test]
+    async fn an_answer_that_broke_off_is_not_an_empty_one() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let _ = socket.read(&mut [0u8; 8192]).await;
+                let _ = socket.write_all(b"HTTP/1.1 200 ok\r\ncontent-length: 500\r\n\r\n[{ \"id\": \"1\"").await;
+            }
+        });
+        let rest = super::Rest::with_base("not a token".to_owned(), &base).unwrap();
+        let said = rest.read("/users/@me/mentions").await;
+        assert!(matches!(said, Err(crate::Error::Network(_))), "{said:?}");
+    }
 
     #[tokio::test]
     async fn a_message_refused_for_hours_is_handed_back_now() {

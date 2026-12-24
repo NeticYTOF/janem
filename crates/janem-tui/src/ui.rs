@@ -27,6 +27,7 @@ use crate::app::{App, Screen};
 use crate::paint;
 use crate::theme::Token;
 
+pub(crate) use popup::Leaving;
 pub use talk::Memory;
 pub(crate) use text::cell_width;
 pub use text::{fit, wrap};
@@ -151,16 +152,23 @@ fn paint(buf: &mut Buffer, app: &App, area: Rect) {
         // the room goes quiet behind a popup, except behind the looks: there it is the room
         // that is being looked at
         if overlay.kind != crate::app::OverlayKind::Looks {
-            let open = app.motion.enter("hush", 200.0);
+            let open = app.motion.from("hush", 0.0, 1.0, 200.0);
             app.hush.set(0.5 * open);
             paint::veil(buf, area, theme.paper(), 0.5 * open);
         }
+        app.leaving.take();
         // the picture viewer is the one box that is not a list, so it draws itself
         if overlay.kind == crate::app::OverlayKind::Viewer {
             popup::draw_picture(buf, app, overlay, area);
         } else {
             popup::draw(buf, app, overlay, area);
         }
+    } else {
+        // the room comes back as the box goes
+        let left = app.motion.to("hush", 0.0, 140.0);
+        app.hush.set(0.5 * left);
+        paint::veil(buf, area, theme.paper(), 0.5 * left);
+        popup::leave(buf, app, area);
     }
     // a terminal that will not take the paper gets it painted, or the ink could not be read
     if theme.fill {
@@ -281,7 +289,13 @@ fn conversation(buf: &mut Buffer, app: &App, area: Rect) {
         Constraint::Min(3),
         Constraint::Length(1),
         Constraint::Length(strip),
-        Constraint::Length(write::height(app, column)),
+        // the box grows and shrinks a row at a time, and never has less than it needs to be
+        // typed in
+        Constraint::Length({
+            let tall = write::height(app, column);
+            let now = app.motion.to("strip", f32::from(tall), 120.0).ceil() as u16;
+            now.max(write::least(app).min(tall))
+        }),
     ])
     .split(area);
     // the title, the words and the box are one column, as wide as the pane
@@ -419,6 +433,171 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// a screen whose clock is stepped by hand, with everything on it already arrived
+    fn moving() -> crate::app::App {
+        let mut app = main_app();
+        app.scenery = false;
+        app.snapshot.typing.clear();
+        app.snapshot.messages.iter_mut().for_each(|row| row.pending = false);
+        step(&app, 16.0);
+        step(&app, 5000.0);
+        app
+    }
+
+    fn step(app: &crate::app::App, ms: f64) -> Buffer {
+        app.motion.advance(ms);
+        cells(app, 140, 40)
+    }
+
+    fn words(buffer: &Buffer) -> String {
+        let area = buffer.area;
+        (0..area.height)
+            .map(|y| (0..area.width).map(|x| buffer[(x, y)].symbol()).collect::<String>() + "\n")
+            .collect()
+    }
+
+    /// everything that moved has arrived, and what is there is what somebody without motion sees
+    fn settled(app: &crate::app::App) {
+        step(app, 5000.0);
+        let there = step(app, 16.0);
+        app.motion.set(false);
+        assert!(there == cells(app, 140, 40), "it did not settle:\n{}", words(&there));
+    }
+
+    #[test]
+    fn a_popup_goes_back_the_way_it_came_and_leaves_nothing_behind() {
+        let mut app = moving();
+        app.open_overlay(OverlayKind::Settings);
+        step(&app, 16.0);
+        let open = words(&step(&app, 1000.0));
+        assert!(open.contains("settings"), "{open}");
+        app.close_overlay();
+        let first = step(&app, 16.0);
+        // the page behind it only ever gets brighter
+        let pane = app.regions.get().messages;
+        let loud = |frame: &Buffer, y: u16| {
+            let cell = (pane.x + 2..pane.right()).map(|x| &frame[(x, y)]).find(|cell| cell.symbol() != " ");
+            cell.map_or(1.0, |cell| crate::paint::contrast(cell.fg, app.theme.paper()))
+        };
+        let light = (pane.y..pane.y + 6).map(|y| loud(&first, y)).collect::<Vec<_>>();
+        let first = words(&first);
+        assert!(first != open && first.contains("settings"), "it was cut off:\n{first}");
+        let rows = |said: &str| said.lines().filter(|line| line.contains('\u{2502}')).count();
+        let later = step(&app, 40.0);
+        for (y, before) in (pane.y..).zip(&light) {
+            assert!(loud(&later, y) + 0.01 >= *before, "row {y} went dark:\n{}", words(&later));
+        }
+        let later = words(&later);
+        assert!(later != first && rows(&later) > 0, "{later}");
+        let gone = words(&step(&app, 200.0));
+        assert!(!gone.contains("settings"), "{gone}");
+        settled(&app);
+    }
+
+    #[test]
+    fn the_box_grows_a_row_at_a_time_and_can_always_be_typed_in() {
+        let mut app = moving();
+        app.editing = true;
+        step(&app, 16.0);
+        let before = app.regions.get().composer.height;
+        app.composer = "one\ntwo\nthree\nfour\nfive\nthe last line".to_owned();
+        app.set_composer_cursor(app.composer.len());
+        let mut seen = vec![before];
+        for _ in 0..12 {
+            let frame = words(&step(&app, 16.0));
+            assert!(frame.contains("the last line"), "{frame}");
+            seen.push(app.regions.get().composer.height);
+        }
+        assert!(seen.windows(2).all(|two| two[0] <= two[1]), "{seen:?}");
+        assert!(seen.iter().any(|tall| *tall > before && *tall < 8), "{seen:?}");
+        assert_eq!(seen.last(), Some(&8));
+        // and an answer to somebody has its line and a row to type in from the first frame
+        app.composer.clear();
+        app.set_composer_cursor(0);
+        step(&app, 3000.0);
+        app.reply_to = app.snapshot.messages.first().map(|row| (row.id.clone(), row.author.clone()));
+        step(&app, 0.0);
+        assert!(app.regions.get().composer.height >= 4);
+        settled(&app);
+    }
+
+    #[test]
+    fn the_row_the_keys_left_keeps_their_colour_for_a_moment() {
+        let mut app = moving();
+        app.focus = Pane::Channels;
+        step(&app, 1000.0);
+        let y = app.channel_rows.borrow()[app.channel_index].unwrap().0;
+        let x = app.regions.get().channels.x + 3;
+        app.move_selection(1);
+        let now = app.channel_index;
+        let left = step(&app, 16.0);
+        // where they went is lit at once
+        let to = app.channel_rows.borrow()[now].unwrap().0;
+        assert_eq!(left[(x, to)].bg, app.theme.lit());
+        let mid = step(&app, 60.0);
+        let rest = step(&app, 2000.0);
+        assert!(left[(x, y)].bg != rest[(x, y)].bg);
+        assert!(mid[(x, y)].bg != left[(x, y)].bg && mid[(x, y)].bg != rest[(x, y)].bg);
+        settled(&app);
+    }
+
+    #[test]
+    fn a_new_reaction_is_bright_for_a_moment() {
+        let mut app = moving();
+        let at = app.snapshot.messages.iter().rposition(|row| row.reactions.is_empty()).unwrap();
+        let grounds = |buffer: &Buffer| {
+            let text = words(buffer);
+            let y = text.lines().position(|line| line.contains(" zebra 1 ")).expect("no reaction") as u16;
+            let x = (0..140).find(|x| (0..5).all(|n| buffer[(x + n, y)].symbol() == &"zebra"[n as usize..n as usize + 1])).unwrap();
+            buffer[(x, y)].bg
+        };
+        app.snapshot.messages[at].reactions.push("zebra 1".to_owned());
+        app.snapshot.messages[at].reaction_ids.push(None);
+        let first = grounds(&step(&app, 16.0));
+        let later = grounds(&step(&app, 2000.0));
+        assert_ne!(first, later);
+        settled(&app);
+    }
+
+    #[test]
+    fn a_section_that_is_opened_comes_down_out_of_its_heading() {
+        let mut app = moving();
+        app.focus = Pane::Channels;
+        let head = app.snapshot.channels.iter().position(|row| row.is_category).unwrap();
+        app.channel_index = head;
+        app.toggle_fold();
+        step(&app, 1000.0);
+        app.toggle_fold();
+        let first = step(&app, 16.0);
+        let rows: Vec<u16> = (head + 2..head + 5).map(|at| app.channel_rows.borrow()[at].unwrap().0).collect();
+        let x = app.regions.get().channels.x + 2;
+        let mid = step(&app, 40.0);
+        let last = step(&app, 2000.0);
+        assert!(rows.iter().all(|y| first[(x, *y)].fg != last[(x, *y)].fg), "{}", words(&first));
+        // the row the keys are on is there at once, and of the rest the first comes before the last
+        let far = |frame: &Buffer, y: u16| crate::paint::contrast(frame[(x, y)].fg, last[(x, y)].fg);
+        assert!(far(&mid, rows[0]) <= far(&mid, rows[2]), "{rows:?}");
+        settled(&app);
+    }
+
+    #[test]
+    fn a_message_that_goes_out_sends_a_light_along_the_box() {
+        let mut app = moving();
+        app.editing = true;
+        step(&app, 1000.0);
+        let mut mine = app.snapshot.messages.last().unwrap().clone();
+        (mine.id, mine.pending) = ("mine".to_owned(), true);
+        app.snapshot.messages.push(mine);
+        let top = |app: &crate::app::App, frame: &Buffer| {
+            let area = app.regions.get().composer;
+            (area.left()..area.right()).map(|x| frame[(x, area.y)].fg).collect::<Vec<_>>()
+        };
+        let calm = { let frame = step(&app, 0.0); top(&app, &frame) };
+        let lit = { let frame = step(&app, 60.0); top(&app, &frame) };
+        assert_ne!(calm, lit);
+        settled(&app);
     }
 
     #[test]

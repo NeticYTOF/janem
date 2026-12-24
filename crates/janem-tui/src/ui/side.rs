@@ -14,17 +14,20 @@ use crate::theme::{Theme, Token};
 
 /// the first row of a pane: what the pane is a list of. air under it tells it from the list,
 /// so there is no line to box it in
-fn title(buf: &mut Buffer, app: &App, area: Rect, words: &str, keys: bool) {
+fn title(buf: &mut Buffer, app: &App, area: Rect, pane: Pane, words: &str, keys: bool) {
     let theme = &app.theme;
     let room = (area.width as usize).saturating_sub(4);
+    let lit = app.motion.to(&format!("title:{pane:?}"), f32::from(keys), if keys { 90.0 } else { 260.0 });
+    let tone = paint::mix(theme.color(Token::TextStrong), theme.color(Token::Accent), lit);
+    let style = Style::default().fg(tone).add_modifier(Modifier::BOLD);
     if !words.is_empty() {
         // the list the keys are in wears the look's mark, so where you are is never a guess
         let words = if keys {
             let mark = theme.look().recipe().mark;
             let said = fit(words, room.saturating_sub(2));
-            [Span::styled(format!("{mark} {said}"), theme.bold(Token::Accent))]
+            [Span::styled(format!("{mark} {said}"), style)]
         } else {
-            [Span::styled(fit(words, room), theme.bold(Token::TextStrong))]
+            [Span::styled(fit(words, room), style)]
         };
         paint::write(buf, area.x + 2, area.y, area.right(), &words);
     }
@@ -241,13 +244,21 @@ pub(super) fn guilds(buf: &mut Buffer, app: &App, area: Rect) {
     let short = super::grid::initials(area.width);
     let plane = theme.color(Token::Surface);
     paint::fill(buf, area, plane);
-    title(buf, app, area, if short { "" } else { "servers" }, focused);
+    title(buf, app, area, Pane::Guilds, if short { "" } else { "servers" }, focused);
     let inner = body(area);
     let entries = rail(app);
     let mut rows: Vec<Row> = Vec::new();
     let mut owners = Vec::new();
     let mut selected = None;
-    for entry in &entries {
+    // the folder the rows are under, and how far under it
+    let (mut folder, mut under) = (0, 0);
+    for (at, entry) in entries.iter().enumerate() {
+        if entry.under {
+            under += 1;
+        } else {
+            (folder, under) = (entries.get(at + 1).filter(|next| next.under).map_or(at, |next| next.first), 0);
+        }
+        let veiled = if entry.under { app.motion.unfold(&format!("folder:{folder}"), under - 1) } else { 0.0 };
         let guild = &entry.row;
         let here = entry.holds(app.guild_index);
         if here {
@@ -293,7 +304,7 @@ pub(super) fn guilds(buf: &mut Buffer, app: &App, area: Rect) {
             if guild.mentions.max(guild.unread) > 99 {
                 right.clear();
             }
-            rows.push(Row { left, right, key: guild.id.clone(), quiet: here, ..Row::default() });
+            rows.push(Row { left, right, key: guild.id.clone(), quiet: here, veiled, ..Row::default() });
             owners.push(Some(entry.first));
             continue;
         }
@@ -305,7 +316,7 @@ pub(super) fn guilds(buf: &mut Buffer, app: &App, area: Rect) {
             right.clear();
         }
         left.push(Span::styled(fit(name, base.saturating_sub(room_for(&right))), style));
-        rows.push(Row { left, right: off_the_edge(right), key: guild.id.clone(), quiet: here, ..Row::default() });
+        rows.push(Row { left, right: off_the_edge(right), key: guild.id.clone(), quiet: here, veiled, ..Row::default() });
         owners.push(Some(entry.first));
         // people and servers are two different things to look for
         if guild.id == "dm" && super::grid::title(area.height) > 1 {
@@ -410,7 +421,7 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
         Some(guild) => guild.name.as_str(),
         None => "channels",
     };
-    title(buf, app, area, server, focused);
+    title(buf, app, area, Pane::Channels, server, focused);
     let inner = body(area);
     let width = (inner.width as usize).saturating_sub(4);
     let reading = app.reading_channel();
@@ -421,6 +432,10 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
     let mut owners: Vec<Option<usize>> = Vec::new();
     let mut selected = None;
     let dms = app.selected_guild().is_some_and(|guild| guild.id == "dm");
+    // a section that is opened comes down out of its heading, and a server's first one out of
+    // the server's name
+    let mut section = format!("open:{}", app.selected_guild().map_or("", |guild| guild.id.as_str()));
+    let mut under = 0;
     for (index, channel) in app.snapshot.channels.iter().enumerate() {
         // a filter narrows the list to what matches. a category stays when something
         // under it survived, and goes when nothing did: a channel must never end up
@@ -488,9 +503,12 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
                 ..Row::default()
             });
             owners.push(Some(index));
+            (section, under) = (format!("open:{}", channel.id), 0);
             continue;
         }
 
+        let veiled = app.motion.unfold(&section, under);
+        under += 1;
         if here {
             selected = Some(rows.len());
         }
@@ -537,6 +555,7 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
             right: off_the_edge(right),
             key: channel.id.clone(),
             quiet: open,
+            veiled,
             ..Row::default()
         });
         owners.push(Some(index));
@@ -685,7 +704,7 @@ fn posts(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
         Some(tag) => format!("{} {name} \u{b7} {tag}", theme.icons.forum_channel),
         None => format!("{} {name}", theme.icons.forum_channel),
     };
-    title(buf, app, area, &heading, holds(app, Pane::Channels));
+    title(buf, app, area, Pane::Channels, &heading, holds(app, Pane::Channels));
     let inner = body(area);
     let width = (inner.width as usize).saturating_sub(3);
     let focused = holds(app, Pane::Channels);
@@ -782,7 +801,7 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect) {
     let total = (app.snapshot.member_count as usize).max(shown);
     let people = if total == 1 { "1 person".to_owned() } else { format!("{total} people") };
     let mut inner = body(area);
-    title(buf, app, area, &people, focused);
+    title(buf, app, area, Pane::Members, &people, focused);
     if let Some(said) = presence_note(app, area.width as usize) {
         if inner.height > 3 {
             paint::write(

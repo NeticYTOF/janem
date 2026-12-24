@@ -80,6 +80,14 @@ struct Cli {
     #[arg(long, global = true)]
     focus: Option<String>,
 
+    /// draw what is asked for this many milliseconds after it happened, on its way in
+    #[arg(long, global = true, value_name = "MS")]
+    after: Option<f64>,
+
+    /// with --after and --overlay, the popup on its way out rather than in
+    #[arg(long, global = true)]
+    closing: bool,
+
     /// put this text in the composer before drawing, for checking the suggestions
     #[arg(long, global = true)]
     composer: Option<String>,
@@ -168,6 +176,15 @@ fn main() -> anyhow::Result<()> {
                 "members" => Pane::Members,
                 other => anyhow::bail!("there is no pane called {other}"),
             };
+        }
+        // the screen before anything happened to it, long enough ago to have settled
+        let passes = |app: &App, ms: f64| {
+            app.motion.advance(ms);
+            janem_tui::dump_frame(app, width, height);
+        };
+        if cli.after.is_some() {
+            passes(&app, 16.0);
+            passes(&app, 5000.0);
         }
         if let Some(text) = &cli.composer {
             app.composer = text.clone();
@@ -306,6 +323,15 @@ fn main() -> anyhow::Result<()> {
             app.viewer_zoom = cli.viewer_zoom;
         }
         app.channel_filter = cli.channel_filter.as_ref().map(|text| text.to_lowercase());
+        if let Some(ms) = cli.after {
+            passes(&app, 0.0);
+            if cli.closing {
+                passes(&app, 5000.0);
+                app.close_overlay();
+                passes(&app, 0.0);
+            }
+            app.motion.advance(ms);
+        }
         let text = if cli.ansi {
             janem_tui::dump_frame_ansi(&app, width, height)
         } else {

@@ -109,6 +109,49 @@ fn place(app: &App, kind: OverlayKind, wide: u16, tall: u16, drawer: bool) -> Pl
     Place { card, drawer }
 }
 
+/// a popup as it was last drawn, and where
+#[derive(Debug)]
+pub(crate) struct Leaving {
+    page: Buffer,
+    card: Rect,
+    /// how many rows at the end of it are there whatever has opened
+    fixed: u16,
+    upward: bool,
+}
+
+impl Leaving {
+    /// lay as much of the popup on the screen as is open, and say where that is
+    fn lay(&self, buf: &mut Buffer, open: f32) -> Rect {
+        let (card, tall) = (self.card, self.card.height);
+        let shown = ((tall as f32 * (0.35 + 0.65 * open)).round() as u16).clamp((self.fixed + 2).min(tall), tall);
+        for row in 0..shown {
+            // the last rows are there from the first frame - the edge of a card, the line to
+            // type in of a drawer - and the title and the picked row come out from behind them
+            let from = if row + self.fixed >= shown { tall - shown + row } else { row };
+            let y = if self.upward { card.bottom() - shown + row } else { card.y + row };
+            for x in 0..card.width {
+                buf[(card.x + x, y)] = self.page[(x, from)].clone();
+            }
+        }
+        Rect { y: if self.upward { card.bottom() - shown } else { card.y }, height: shown, ..card }
+    }
+}
+
+/// the popup that was here goes back the way it came. nothing waits for it: the keys are
+/// already in the pane under it
+pub(super) fn leave(buf: &mut Buffer, app: &App, area: Rect) {
+    let mut last = app.leaving.borrow_mut();
+    let Some(gone) = last.as_mut() else { return };
+    let left = 1.0 - app.motion.enter("leaving", 130.0);
+    if left <= 0.0 || !app.motion.on() || gone.card.intersection(area) != gone.card {
+        *last = None;
+        return;
+    }
+    // only what is left of it fades. what it has let go of is the room, coming back
+    let rest = gone.lay(buf, left);
+    paint::veil(buf, rest, app.theme.paper(), (1.0 - left) * 0.8);
+}
+
 /// draw the popup that is open
 pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     let theme = &app.theme;
@@ -248,16 +291,11 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     let inner = Rect { x: 1, y: 1, width: wide.saturating_sub(2), height: list.bottom().saturating_sub(1) };
     paint::veil(&mut page, inner, theme.paper(), 1.0 - open);
     let fixed = if drawer { foot } else { 1 };
-    let shown = ((tall as f32 * (0.35 + 0.65 * open)).round() as u16).clamp((fixed + 2).min(tall), tall);
     let upward = drawer || message_rows(app).is_some_and(|rows| about_a_message(kind) && card.bottom() <= rows.y);
-    for row in 0..shown {
-        // the last rows are there from the first frame - the edge of a card, the line to
-        // type in of a drawer - and the title and the picked row come out from behind them
-        let from = if row + fixed >= shown { tall - shown + row } else { row };
-        let y = if upward { card.bottom() - shown + row } else { card.y + row };
-        for x in 0..wide {
-            buf[(card.x + x, y)] = page[(x, from)].clone();
-        }
+    let sheet = Leaving { page, card, fixed, upward };
+    sheet.lay(buf, open);
+    if app.motion.on() {
+        app.leaving.replace(Some(sheet));
     }
 }
 

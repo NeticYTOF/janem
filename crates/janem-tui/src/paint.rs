@@ -232,6 +232,8 @@ pub struct Row<'a> {
     pub quiet: bool,
     /// what fills the row when the keys are on it, for a row that is not like the others
     pub fill: Option<Color>,
+    /// how much of it is still to come, for a row of a list that has just opened
+    pub veiled: f32,
     /// a line of air, a heading or anything else the cursor never lands on
     pub inert: bool,
     /// a heading the cursor can land on. it lights up without being filled, so it is never
@@ -349,7 +351,10 @@ pub fn long_list(
         return 0;
     }
     let offset = offset(app, name, selected, total, area);
-    app.list_offsets.borrow_mut().insert(name.to_owned(), offset);
+    let was = app.list_offsets.borrow_mut().insert(name.to_owned(), offset);
+    if was.is_some_and(|was| was != offset) {
+        app.motion.fire(&format!("thumb:{name}"), 900.0);
+    }
     let lit = raised(theme, plane);
     for (index, row) in rows.iter().enumerate().skip(offset - first).take(height) {
         let index = index + first;
@@ -367,8 +372,28 @@ pub fn long_list(
             );
             cooling.max(full)
         };
+        // the row the keys were on keeps some of their colour for a moment, so where they came
+        // from is seen as well as where they are
+        let keyed = here && focused && !row.heading;
+        let trail = if row.inert {
+            0.0
+        } else {
+            let left = app.motion.to(
+                &format!("keyed:{name}:{}", row.key),
+                f32::from(keyed),
+                if keyed { 0.0 } else { 300.0 },
+            );
+            if keyed { 0.0 } else { left }
+        };
         let ground = mix(plane, lit, glow);
-        if glow > 0.0 {
+        // a row with nothing behind it shows the paper, so that is what the colour goes back to
+        let trail = if trail < 0.04 { 0.0 } else { trail };
+        let ground = if trail > 0.0 {
+            mix(if rgb(ground).is_some() { ground } else { theme.paper() }, theme.wash(theme.color(Token::Accent), theme.color(Token::TextStrong), 0.3), trail * 0.7)
+        } else {
+            ground
+        };
+        if glow > 0.0 || trail > 0.0 {
             tint(buf, line, ground);
         }
         let right = width_of(&row.right) as u16;
@@ -387,9 +412,13 @@ pub fn long_list(
         }
         if here && focused && !row.heading {
             light(buf, theme, line, ground, row.fill.unwrap_or(theme.color(Token::Accent)));
+        } else if !here && row.veiled > 0.0 {
+            // the row the keys are on is there from the first frame
+            veil(buf, line, theme.paper(), row.veiled);
         }
     }
-    thumb(buf, theme, area, offset, total);
+    let moved = 1.0 - app.motion.fired(&format!("thumb:{name}"));
+    thumb(buf, theme, area, offset, total, moved);
     offset
 }
 
@@ -412,15 +441,17 @@ pub fn rule(buf: &mut Buffer, theme: &Theme, x: u16, y: u16, end: u16) {
 pub const THUMB: &str = "\u{2503}";
 
 /// how far down a long list the window is, on the edge of the list
-fn thumb(buf: &mut Buffer, theme: &Theme, area: Rect, offset: usize, total: usize) {
+fn thumb(buf: &mut Buffer, theme: &Theme, area: Rect, offset: usize, total: usize, moved: f32) {
     let height = area.height as usize;
     if total <= height || height < 3 {
         return;
     }
     let tall = (height * height / total).max(1);
     let at = offset * (height - tall) / (total - height);
-    // it says how far down the list is to somebody who looks for it, and nothing to anybody else
+    // it says how far down the list is to somebody who looks for it, and nothing to anybody
+    // else. it is bright while the list is going by, which is when it is looked for
     let color = mix(theme.paper(), theme.color(Token::BorderFocus), 0.5);
+    let color = mix(color, theme.color(Token::Accent), moved);
     for row in at..at + tall {
         buf[(area.right() - 1, area.y + row as u16)]
             .set_symbol(THUMB)

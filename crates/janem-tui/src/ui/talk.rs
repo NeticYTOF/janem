@@ -102,10 +102,11 @@ pub(super) fn header(buf: &mut Buffer, app: &App, area: Rect) {
         _ => (theme.icons.text_channel, app.snapshot.channel_name.clone()),
     };
     let here = app.focus == Pane::Messages;
+    let lit = app.motion.to("title:talk", f32::from(here), if here { 90.0 } else { 260.0 });
     let mut spans = vec![
         Span::styled(
             format!("{icon} "),
-            theme.style(if here { Token::Accent } else { Token::Faint }),
+            Style::default().fg(paint::mix(theme.color(Token::Faint), theme.color(Token::Accent), lit)),
         ),
         Span::styled(name, theme.bold(Token::TextStrong)),
     ];
@@ -315,6 +316,11 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
             let editing = app.edit_target.as_deref() == Some(message.id.as_str());
             let open = app.uncovered.contains(&message.id);
             (stamp, message, color, together, picked, editing, open).hash(&mut state);
+            // a reaction that is new, or one more of, is bright for a moment
+            for reaction in &message.reactions {
+                let known = before_this.contains_key(&message.id);
+                ((fresh(app, message, reaction, known) * 12.0) as u8).hash(&mut state);
+            }
             if let Some(answered) = message.reply_to.as_ref().and_then(|(id, _)| by_id.get(id.as_str())) {
                 (&answered.body, color_of(answered)).hash(&mut state);
             }
@@ -505,6 +511,7 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
             said = format!("{below} more below - {key}");
         }
         let y = inner.bottom() - 1;
+        let shown = app.motion.enter("below", 200.0);
         paint::write(
             buf,
             inner.x + column.text - 2,
@@ -518,6 +525,7 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
                 ),
             ],
         );
+        paint::veil(buf, Rect { y, height: 1, ..inner }, theme.paper(), 1.0 - shown);
     }
 
     // a channel fades up when it is opened, so the change of subject is seen
@@ -674,6 +682,9 @@ fn settle(app: &App, spans: &[(usize, usize)], target: usize, bottom: usize, hei
         }
         // a message sent from here comes back with a new id; that is not an arrival
         let known = messages.iter().rev().skip(1).any(|row| row.id == memory.newest);
+        if memory.newest != newest_id && newest.is_some_and(|row| row.pending) {
+            app.motion.fire("sent", 520.0);
+        }
         if memory.newest != newest_id && known && !memory.newest_pending {
             for row in messages.iter().rev().take_while(|row| row.id != memory.newest).take(8) {
                 app.motion.fire(&format!("landed:{}", row.id), 320.0);
@@ -1202,6 +1213,16 @@ pub(super) fn picture_rows(
         .collect()
 }
 
+/// how new the count on a reaction is, from one down to nothing. on a message that was here
+/// before, one nobody had given yet starts from none
+fn fresh(app: &App, message: &MessageRow, reaction: &str, known: bool) -> f32 {
+    let (name, count) = reaction.rsplit_once(' ').unwrap_or((reaction, ""));
+    let count = count.parse().unwrap_or(1.0f32);
+    let first = if known { 0.0 } else { count };
+    let shown = app.motion.from(&format!("chip:{}:{name}", message.id), first, count, 520.0);
+    ((count - shown).abs()).min(1.0)
+}
+
 /// what people thought of it, as chips that go onto another line rather than off the edge
 fn reactions(app: &App, message: &MessageRow, measure: usize, out: &mut Vec<Said>) {
     let theme = &app.theme;
@@ -1218,9 +1239,11 @@ fn reactions(app: &App, message: &MessageRow, measure: usize, out: &mut Vec<Said
             spans.push(Span::raw(" "));
         }
         let words = theme.color(Token::Info);
-        let chip = Style::default().bg(theme.wash(words, words, 0.18));
+        let new = fresh(app, message, reaction, true);
+        let chip = Style::default().bg(theme.wash(words, words, 0.18 + 0.32 * new));
+        let count_in = paint::mix(words, theme.color(Token::TextStrong), new);
         spans.push(Span::styled(format!(" {name} "), chip.fg(theme.color(Token::Text))));
-        spans.push(Span::styled(format!("{count} "), chip.fg(words).add_modifier(Modifier::BOLD)));
+        spans.push(Span::styled(format!("{count} "), chip.fg(count_in).add_modifier(Modifier::BOLD)));
     }
     if !spans.is_empty() {
         out.push(Said::of(spans));
@@ -1265,6 +1288,8 @@ pub(super) fn typing(buf: &mut Buffer, app: &App, area: Rect, column: Column) {
     let from = paint::write(buf, area.x + column.text, area.y, area.right(), &dots) + 1;
     let from = from.max(area.x + column.text + column.hang);
     paint::write(buf, from, area.y, area.right(), &spans);
+    let shown = app.motion.enter("typing", 220.0);
+    paint::veil(buf, area, theme.paper(), 1.0 - shown);
 }
 
 /// something janem has to say, on a card that slides in under the header and leaves by

@@ -2076,6 +2076,8 @@ pub struct App {
     pub sharp: std::cell::RefCell<crate::sharp::Sharp>,
     /// how far a popup has dimmed what is behind it, this frame
     pub(crate) hush: std::cell::Cell<f32>,
+    /// the popup that was on the last frame, for drawing it on its way out
+    pub(crate) leaving: std::cell::RefCell<Option<crate::ui::Leaving>>,
     /// how the config says to draw pictures: auto, sixel, kitty, iterm2 or blocks
     pub images: String,
     /// messages whose picture has already been asked for, so it is asked once
@@ -2604,6 +2606,7 @@ impl App {
     confirm_signout: false,
     preview_big: false,
             motion: crate::motion::Motion::default(),
+            leaving: Default::default(),
             talk: std::cell::RefCell::default(),
             guild_rows: std::cell::RefCell::default(),
             post_rows: std::cell::RefCell::default(),

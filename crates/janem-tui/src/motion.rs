@@ -142,6 +142,18 @@ impl Motion {
         self.follow(key, 0.0, 1.0, ms)
     }
 
+    /// a value heading for `target` that sets off from `first` when nobody has asked before
+    pub fn from(&self, key: &str, first: f32, target: f32, ms: f32) -> f32 {
+        self.follow(key, first, target, ms)
+    }
+
+    /// how much of a row is still to come when a list opens: the rows come one after the
+    /// other, and the last of them is no later than the ninth
+    pub fn unfold(&self, key: &str, row: usize) -> f32 {
+        let open = self.enter(key, 260.0);
+        1.0 - (open * 1.6 - row.min(8) as f32 * 0.075).clamp(0.0, 1.0)
+    }
+
     fn follow(&self, key: &str, first: f32, target: f32, ms: f32) -> f32 {
         if !self.on.get() {
             return target;

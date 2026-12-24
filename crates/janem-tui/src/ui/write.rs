@@ -24,6 +24,11 @@ pub(super) fn height(app: &App, column: Column) -> u16 {
     (lines.max(1) + banner + 2).clamp(3, 10) as u16
 }
 
+/// the rows the box cannot do without: its edges, one line, and what it says over them
+pub(super) fn least(app: &App) -> u16 {
+    3 + u16::from(banner(app).is_some())
+}
+
 /// what the command being typed wants next
 ///
 /// the words after the name pick the option: a word with no space after it is the one
@@ -221,6 +226,17 @@ pub(super) fn composer(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
         field = Rect { y: field.y + 1, height: field.height - 1, ..field };
     }
     paint::frame(buf, theme, field, edge);
+    // what was in it has gone, and a light goes along the edge it left by
+    let sent = app.motion.fired("sent");
+    if sent < 1.0 && field.width > 4 {
+        let at = field.x as f32 + sent * field.width as f32;
+        let reach = field.width as f32 / 6.0;
+        for x in field.left()..field.right() {
+            let near = (1.0 - (x as f32 - at).abs() / reach).max(0.0);
+            let cell = &mut buf[(x, field.y)];
+            cell.set_fg(paint::mix(cell.fg, theme.color(Token::TextStrong), near * (1.0 - sent * sent)));
+        }
+    }
     // a box that is being typed in says so on its own rim
     if app.editing {
         let said = [Span::styled(format!(" {} writing ", theme.look().recipe().mark), theme.bold(Token::Accent))];

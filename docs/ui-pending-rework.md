@@ -7,6 +7,31 @@ each key does, and what is rough about it. Everything here is committed and on `
 Nothing in this file is a promise that the shape is right. It is a description of what is
 there so a rework does not have to read the diff.
 
+## Motion: what moves, and where it is decided
+
+Every movement is a number asked of `Motion` (`crates/janem-tui/src/motion.rs`) by name on the
+frame it is drawn. None of them holds a key back, all of them start from what is on screen, and
+with motion off in the settings the finished screen is drawn at once.
+
+| what | how long | where |
+| --- | --- | --- |
+| a popup that is closed folds back the way it came while the room brightens | 130 ms | `ui/popup.rs` `Leaving` and `leave`, `ui.rs` `paint` |
+| the box grows and shrinks a row at a time | 120 ms | `ui.rs` `conversation`, `ui/write.rs` `least` |
+| a light runs along the top of the box when a message goes out | 520 ms | `ui/talk.rs` `settle` fires `sent`, `ui/write.rs` `composer` |
+| the row the keys left keeps some of their colour | 300 ms | `paint.rs` `long_list`, the `keyed:` track |
+| the thumb of a long list is bright while the list goes by | 900 ms | `paint.rs` `long_list` and `thumb` |
+| an opened section, folder or server comes down row by row | 260 ms | `motion.rs` `unfold`, `ui/side.rs` |
+| the title of a pane takes on and loses the accent with the keys | 90 and 260 ms | `ui/side.rs` `title`, `ui/talk.rs` `header` |
+| a new reaction, or one more of one, is bright | 520 ms | `ui/talk.rs` `fresh` |
+| who is typing, the count of what is below, and a changed connection fade in | 200 to 320 ms | `ui/talk.rs`, `ui/status.rs` |
+
+`janem --dump-frame 100x24 --overlay settings --after 40` draws the popup 40 ms after it was
+opened, and `--closing` draws it on its way out. `--composer` with `--after` shows the box growing.
+
+Still rough: closing the picture viewer is a cut, a popup that takes the place of another opens
+over it at once, a section that is shut goes at once and only opening one is drawn, and while the
+box grows the newest line can be under it for a frame or two.
+
 ## What landed, and where it is decided
 
 All of it is on your own member card, the card that opens on `full profile` for the

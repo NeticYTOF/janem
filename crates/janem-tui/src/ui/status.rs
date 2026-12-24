@@ -48,6 +48,9 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, area: Rect) {
     }
     let used = paint::width_of(&spans) + 2;
     paint::write(buf, area.x + 1, area.y, area.right(), &spans);
+    // a connection that comes or goes is said in a new line, not in a word that was swapped
+    let told = app.motion.enter(&format!("connection:{token:?}"), 320.0);
+    paint::veil(buf, Rect { width: area.width.min(used as u16), ..area }, theme.paper(), (1.0 - told) * 0.8);
 
     // the keys sit at the far end, where they stay put while the left side changes. a
     // hint that does not fit gives way whole keys at a time, never half a word

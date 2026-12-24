@@ -9,6 +9,7 @@
 
 mod forum;
 pub(crate) mod grid;
+mod head;
 mod login;
 mod popup;
 pub(crate) mod side;
@@ -222,8 +223,16 @@ fn scene(buf: &mut Buffer, app: &App, area: Rect) {
 
 /// the client itself: the servers, the channels, a page of talk, the people, and a line
 fn main(buf: &mut Buffer, app: &App, area: Rect) {
-    let rows = Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).split(area);
-    let main = rows[0];
+    // the line over everything says what this is and which build, and the line under
+    // everything says how the connection is going. the panes are what is between
+    let rows = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(3),
+        Constraint::Length(1),
+    ])
+    .split(area);
+    let (top, main) = (rows[0], rows[1]);
+    head::draw(buf, app, top);
 
     // the lists glide when one comes or goes, and the conversation is whatever is between
     // what is being written is what has to be seen, wherever the keys were before
@@ -271,7 +280,7 @@ fn main(buf: &mut Buffer, app: &App, area: Rect) {
     if columns[3].width >= 12 {
         side::members(buf, app, columns[3]);
     }
-    status::draw(buf, app, rows[1]);
+    status::draw(buf, app, rows[2]);
     // a share goes over the panes but under a popup, and never over the status line
     preview(buf, app, main);
     scene(buf, app, main);

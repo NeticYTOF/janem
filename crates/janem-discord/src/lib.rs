@@ -31,6 +31,7 @@ pub mod search;
 pub mod sign_in;
 pub mod state;
 pub mod store;
+pub mod update;
 pub mod voice;
 
 pub use auth::TokenStore;

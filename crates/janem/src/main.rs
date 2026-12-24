@@ -102,6 +102,10 @@ struct Cli {
     #[arg(long, global = true)]
     forum: Option<String>,
 
+    /// say in the dumped frame that this version is out, for checking the notice
+    #[arg(long, global = true)]
+    latest: Option<String>,
+
     #[command(subcommand)]
     command: Option<Cmd>,
 }
@@ -166,6 +170,9 @@ fn main() -> anyhow::Result<()> {
             app.screen = Screen::Login(login_fixture(&cli.login_state)?);
         } else {
             main_fixture(&mut app, &cli.state)?;
+        }
+        if let Some(version) = &cli.latest {
+            app.latest = std::sync::Arc::new(std::sync::Mutex::new(Some(version.clone())));
         }
         if let Some(name) = &cli.focus {
             use janem_tui::app::Pane;
@@ -425,6 +432,18 @@ fn run_tui(
     mock: bool,
 ) -> anyhow::Result<()> {
     let mut app = App::new(theme);
+    // a newer version is asked about once, in the background: nothing on screen waits on
+    // the network to be drawn, and a client that cannot ask simply says nothing
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        let latest = app.latest.clone();
+        handle.spawn(async move {
+            if let Some(version) = janem_discord::update::latest().await
+                && let Ok(mut slot) = latest.lock()
+            {
+                *slot = Some(version);
+            }
+        });
+    }
     // the keys are a file, so they are read before the first frame is drawn
     app.load_keymap();
     // and the settings screen edits the same config the backend was started from

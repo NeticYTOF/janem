@@ -2390,6 +2390,9 @@ pub struct App {
     /// how wide the member list is, which the keyboard can change the way a drag
     /// changes the channel list
     pub member_width: std::cell::Cell<u16>,
+    /// the newest version of janem there is, once the check for one has come back. empty
+    /// until then, and empty for good when there is no network to ask over
+    pub latest: std::sync::Arc<std::sync::Mutex<Option<String>>>,
     /// true while that edge is being dragged
     pub dragging: std::cell::Cell<bool>,
     /// true while the member list's own edge is being dragged
@@ -2601,6 +2604,7 @@ impl App {
     last_click: std::cell::RefCell::new(None),
     channel_width: std::cell::Cell::new(23),
     member_width: std::cell::Cell::new(24),
+    latest: std::sync::Arc::new(std::sync::Mutex::new(None)),
     dragging: std::cell::Cell::new(false),
     dragging_members: std::cell::Cell::new(false),
     confirm_signout: false,
@@ -2783,6 +2787,12 @@ impl App {
     /// returns the new status when the change is one only the gateway can carry,
     /// so the caller can send it
     /// write the member list's current width down, for a drag that just ended
+    /// the version that is out, when it is newer than the one running
+    pub fn newer_version(&self) -> Option<String> {
+        let latest = self.latest.lock().ok()?.clone()?;
+        janem_discord::update::newer(env!("CARGO_PKG_VERSION"), &latest).then_some(latest)
+    }
+
     pub fn remember_member_width(&mut self) -> bool {
         let width = self.member_width.get();
         self.save_setting("ui", "member_width", &width.to_string())

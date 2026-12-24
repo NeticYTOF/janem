@@ -1272,7 +1272,8 @@ fn mango(c: &mut Canvas, still: &mut Vec<[f32; 4]>, page: (f32, f32), t: f32, zo
     let sea = (h - tall).round();
     let r = if small { 20.0 } else { 33.0 * big };
     let foot = sea + tall * 0.36;
-    let his = big * if small { 0.72 } else { 1.0 };
+    // a cell only has so many dots, so the way to see more of it is for there to be more of it
+    let his = big * if small { 0.86 } else { 1.36 };
 
     let find = |c: &Canvas, wide: f32, rows: (f32, f32), away: Option<f32>| {
         let mut best = (-1.0f32, w * 0.5);
@@ -1385,12 +1386,12 @@ fn mango(c: &mut Canvas, still: &mut Vec<[f32; 4]>, page: (f32, f32), t: f32, zo
     dolphin(c, (fish, foot), his, t);
 }
 
-/// a dolphin standing up out of the water. it is looking at you
+/// a dolphin standing up out of the water, very pleased with how it is going
 fn dolphin(c: &mut Canvas, at: Point, big: f32, t: f32) {
     let bob = (t * 1.7).sin() * 1.4;
     let lean = (t * 1.1).sin() * 0.07;
     let p = |x: f32, up: f32| (at.0 + (x + up * lean + (up / 44.0).powi(2) * lean * 16.0) * big, at.1 - (up + bob) * big);
-    let (back, side, belly, line) = (rgb(0x3d5f8f), rgb(0x6f9cc4), rgb(0xf6dfe0), rgb(0x1b1f45));
+    let (back, side, belly, line) = (rgb(0x4f86c6), rgb(0x86bdea), rgb(0xfff1ec), rgb(0x2b3a72));
     // nothing of it is painted under the water it stands in
     let under = c.under(at.1 + 3.0 * big);
     // the spine from the water to the brow, and how thick it is there
@@ -1415,38 +1416,42 @@ fn dolphin(c: &mut Canvas, at: Point, big: f32, t: f32) {
         c.leaf(p(-9.0, 21.0), p(-22.0 - more * 0.6, 16.2 - more * 0.4), (8.0 + more) * big, 0.2, (color, color), 1.0);
         c.leaf(p(-9.0, 17.0), p(-20.6 - more * 0.6, 15.6 - more * 0.4), (6.0 + more) * big, 0.2, (color, color), 1.0);
     }
-    // the beak, under the brow, with rather too many teeth in it
-    c.stroke(p(6.0, 27.4), p(23.4, 31.0), (9.6 * big, 5.6 * big), line, 1.0);
+    // a round head and a short round beak
+    let head = p(2.0, 27.8);
+    c.stroke(p(7.0, 25.4), p(16.0, 26.2), (10.0 * big, 7.6 * big), line, 1.0);
+    c.disc(head, 11.0 * big, line, 1.0);
     along(c, 0.0, 2.0, 1.0, line);
     along(c, 0.0, 0.0, 1.0, back);
+    c.disc(head, 10.0 * big, back, 1.0);
     along(c, 1.5, 0.0, 0.78, side);
+    c.disc(p(3.0, 27.6), 8.8 * big, side, 1.0);
     for two in SPINE[..6].windows(2) {
         let ((x0, y0, w0), (x1, y1, w1)) = (two[0], two[1]);
         c.stroke(p(x0 + 4.6, y0 - 0.6), p(x1 + 4.6, y1 - 0.6), (w0 * 0.34 * big, w1 * 0.34 * big), belly, 1.0);
     }
-    c.stroke(p(7.0, 29.0), p(23.0, 32.0), (6.0 * big, 3.0 * big), side, 1.0);
-    c.stroke(p(4.6, 25.2), p(22.4, 29.6), (4.4 * big, 2.4 * big), belly, 1.0);
-    c.stroke(p(5.4, 26.8), p(23.0, 30.7), (1.7 * big, 1.5 * big), line, 1.0);
-    for tooth in 0..8 {
-        let x = 8.4 + tooth as f32 * 1.9;
-        c.disc(p(x, 26.8 + (x - 5.4) * 0.222), 0.66 * big, rgb(0xfffbea), 1.0);
+    c.stroke(p(7.0, 26.0), p(15.8, 26.6), (7.6 * big, 5.6 * big), side, 1.0);
+    c.stroke(p(4.4, 22.4), p(15.0, 24.4), (4.6 * big, 3.0 * big), belly, 1.0);
+    // it is smiling, all the way up to the cheek
+    for two in [(18.0, 26.0), (13.0, 24.6), (8.6, 24.0), (5.4, 24.8), (4.0, 26.6)].windows(2) {
+        c.stroke(p(two[0].0, two[0].1), p(two[1].0, two[1].1), (1.3 * big, 1.3 * big), line, 1.0);
     }
+    c.oval(p(1.0, 25.0), 2.4 * big, 1.5 * big, 0.0, rgb(0xff8fa8), 0.9);
     // its arms, held out to keep the balance
     c.leaf(p(-1.0, 16.6), p(12.6, 8.4 + flap), 7.0 * big, 0.4, (line, line), 1.0);
     c.leaf(p(-0.6, 16.3), p(11.4, 9.0 + flap), 4.8 * big, 0.4, (side, back), 1.0);
-    // an eye that is too big, and that blinks once in a while and looks up to see it is still there
+    // a big bright eye, that shuts happily once in a while and looks up when the mango does
     let (_, blink) = round(t, 5.3, 0.3);
     let (_, toss) = round(t, 9.0, 0.45);
     let up = if toss < 0.17 { (toss / 0.17 * PI).sin() } else { 0.0 };
-    let eye = p(5.6, 31.4);
-    c.disc(eye, 3.3 * big, line, 1.0);
-    if blink > 0.96 {
-        c.stroke(p(3.0, 31.2), p(8.2, 31.2), (1.4 * big, 1.4 * big), side, 1.0);
+    let eye = (6.0, 30.4);
+    if blink > 0.95 {
+        for two in [(3.4, 29.8), (4.8, 31.2), (7.2, 31.2), (8.6, 29.8)].windows(2) {
+            c.stroke(p(two[0].0, two[0].1), p(two[1].0, two[1].1), (1.3 * big, 1.3 * big), line, 1.0);
+        }
     } else {
-        c.disc(eye, 2.6 * big, rgb(0xfffdf4), 1.0);
-        let look = ((t * 0.7).sin() * 0.8, 1.6 * up - 0.2);
-        c.disc(p(5.6 + look.0, 31.4 + look.1), 1.3 * big, rgb(0x120a24), 1.0);
-        c.disc(p(5.2 + look.0, 32.0 + look.1), 0.45 * big, WHITE, 1.0);
+        c.oval(p(eye.0, eye.1), 2.7 * big, 3.3 * big, 0.0, rgb(0x1c1838), 1.0);
+        c.disc(p(eye.0 - 0.7, eye.1 + 1.3 + up * 0.5), 1.15 * big, WHITE, 1.0);
+        c.disc(p(eye.0 + 1.0, eye.1 - 1.5 + up * 0.5), 0.6 * big, rgb(0xb9dcff), 1.0);
     }
 
     // the mango. every nine seconds it is thrown up, turns over once and is caught

@@ -13665,6 +13665,32 @@ mod tests {
     }
 
     #[test]
+    fn an_emoji_and_a_username_typed_out_are_what_they_name() {
+        let mut app = main_app();
+        app.snapshot.emojis = vec![
+            crate::app::EmojiRow { id: "7".into(), name: "catjam".into(), animated: true },
+            crate::app::EmojiRow { id: "8".into(), name: "ok".into(), animated: false },
+        ];
+        app.snapshot.members.truncate(2);
+        for (at, (name, username)) in [("Wren", "wren_s"), ("Kim", "kim")].into_iter().enumerate() {
+            let row = &mut app.snapshot.members[at];
+            (row.id, row.name, row.username) = (format!("4{at}"), name.to_owned(), username.to_owned());
+        }
+        for (typed, sent) in [
+            ("nice :fire: :catjam:", "nice \u{1f525} <a:catjam:7>"),
+            ("(:catjam:)", "(<a:catjam:7>)"),
+            // what is one already, code, a time and a word nobody has are left alone
+            ("<:ok:8> <a:catjam:7>", "<:ok:8> <a:catjam:7>"),
+            ("`:fire:` a::fire::b 10:100:20 :nobody:", "`:fire:` a::fire::b 10:100:20 :nobody:"),
+            (r"\:fire:", r"\:fire:"),
+            ("https://a.example/:fire:", "https://a.example/:fire:"),
+            ("hey @wren_s and @Wren, @Kim @kim", "hey <@40> and <@40>, <@41> <@41>"),
+        ] {
+            assert_eq!(app.as_sent(typed), sent);
+        }
+    }
+
+    #[test]
     fn every_file_on_a_message_is_saved() {
         let mut app = main_app();
         app.message_index = 2;

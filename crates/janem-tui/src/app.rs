@@ -3795,7 +3795,7 @@ impl App {
         // the longest a name can turn into: `<@&`, twenty digits and `>`
         const CODE: usize = 24;
         let plain = self.composer.chars().count();
-        let names = self.composer.matches(['@', '#']).count();
+        let names = self.composer.matches(['@', '#', ':']).count();
         if names == 0 || plain + names * CODE <= self.snapshot.limits.message.saturating_sub(200) {
             return plain;
         }
@@ -3805,12 +3805,16 @@ impl App {
     /// words the way discord wants them: a name in the box is only a name, and nobody is told
     /// about it unless it goes out as who it is
     pub fn as_sent(&self, text: &str) -> String {
-        if !text.contains(['@', '#']) {
+        if !text.contains(['@', '#', ':']) {
             return text.to_owned();
         }
         let here = &self.snapshot;
         let any_role = self.holds(janem_discord::permission::MENTION_EVERYONE);
-        let people = here.members.iter().chain(&here.party).map(|row| (format!("@{}", row.name), format!("<@{}>", row.id)));
+        let people = here.members.iter().chain(&here.party).flat_map(|row| {
+            // somebody can be called by the name they sign in with as well
+            let own = (!row.username.is_empty() && row.username != row.name).then_some(&row.username);
+            std::iter::once(&row.name).chain(own).map(|name| (format!("@{name}"), format!("<@{}>", row.id)))
+        });
         let roles = here.roles.iter().filter(|row| row.mentionable || any_role);
         let roles = roles.map(|row| (format!("@{}", row.name), format!("<@&{}>", row.id)));
         let places = here.channels.iter().filter(|row| !row.is_category);
@@ -3820,7 +3824,10 @@ impl App {
         // a name that more than one has is nobody, unless one of them was picked
         let mut codes: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
         for (said, code) in known {
-            codes.entry(said).or_default().push(code);
+            let codes = codes.entry(said).or_default();
+            if !codes.contains(&code) {
+                codes.push(code);
+            }
         }
         let mut names: Vec<(&str, &str)> = Vec::new();
         for (said, codes) in &codes {
@@ -3846,6 +3853,15 @@ impl App {
                 continue;
             }
             let before = out.chars().next_back();
+            if first == ':'
+                && before.is_none_or(|ch| !ch.is_alphanumeric() && !"<:\\/_=".contains(ch))
+                && let Some((name, after)) = rest[1..].split_once(':')
+                && let Some(emoji) = self.emoji_called(name)
+            {
+                out.push_str(&emoji);
+                rest = after;
+                continue;
+            }
             let opens = before.is_none_or(|ch| !ch.is_alphanumeric() && !"</@#&=_".contains(ch));
             let found = names.iter().filter(|_| opens && matches!(first, '@' | '#')).find(|(said, _)| {
                 let ends = |ch: char| !ch.is_alphanumeric() && ch != '_' && !(first == '#' && ch == '-');
@@ -3863,6 +3879,16 @@ impl App {
             }
         }
         out
+    }
+
+    /// an emoji by the name somebody typed out, the way it goes in a message
+    fn emoji_called(&self, name: &str) -> Option<String> {
+        if name.is_empty() || !name.chars().all(|ch| ch.is_alphanumeric() || "_+-".contains(ch)) {
+            return None;
+        }
+        let far = self.emojis_elsewhere().map(|(_, emoji)| emoji);
+        let own = self.snapshot.emojis.iter().chain(far).find(|emoji| emoji.name == name);
+        own.map(EmojiRow::mention).or_else(|| crate::emoji::glyph(name).map(str::to_owned))
     }
 
     /// what the message going out now answers, remembered in case it is refused

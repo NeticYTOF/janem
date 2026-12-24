@@ -92,6 +92,9 @@ struct Cli {
     /// discord for is not asked
     #[arg(long, global = true, value_name = "KEYS")]
     press: Option<String>,
+    /// drag a pane's edge this far before drawing, as in rail+6, channels-4 or members+3
+    #[arg(long, global = true, value_name = "EDGE")]
+    drag: Option<String>,
 
     /// put this text in the composer before drawing, for checking the suggestions
     #[arg(long, global = true)]
@@ -362,6 +365,13 @@ fn main() -> anyhow::Result<()> {
                 passes(&app, 0.0);
             }
             app.motion.advance(ms);
+        }
+        if let Some(said) = cli.drag.as_deref() {
+            // the edges the mouse is resolved against come from a draw, so one frame
+            // goes out first and is thrown away: what is printed is the frame after the
+            // hand has let go
+            let _ = janem_tui::dump_frame(&app, width, height);
+            janem_tui::run::drag(&mut app, said).map_err(|why| anyhow::anyhow!(why))?;
         }
         let text = if cli.ansi {
             janem_tui::dump_frame_ansi(&app, width, height)

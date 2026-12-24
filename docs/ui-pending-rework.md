@@ -46,6 +46,12 @@ The servers' edge can be dragged the way the other two can: one column inside it
 starts the drag, the distance from the rail's left edge is the width, and letting go writes it
 down (`ui.rail_width`), so all three lists are set the same three ways - key, row, and hand.
 
+A drag is checked in a frame the way a key is: `--drag rail+6`, `channels-4` or `members+3` takes
+that list's edge, moves it the columns named and lets go before the frame is printed, through the
+same `run::drag` and `handle_mouse` a real hand goes through. Until that flag existed a drag could
+only be unit-tested, because `--press` stages keys and a drag is not a key. Nothing in the
+interface now needs a mouse to be seen in a frame.
+
 Still rough: a pane hidden at one window width is hidden at every width.
 
 ## The line over the panes, and what a cut row costs (branch `work/agent-ui`, 2026-12-24)

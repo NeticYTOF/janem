@@ -3597,6 +3597,67 @@ pub fn handle_mouse(app: &mut App, mouse: MouseEvent) -> Action {
     action
 }
 
+/// stage a mouse drag on a pane's edge, for a frame that has to show a hand on the
+/// mouse rather than a key press
+///
+/// the regions the mouse is resolved against are written by a draw, so a frame has to
+/// have gone out before this is called. the words are the pane and how far to move it,
+/// as in `rail+6`, `channels-4` or `members+3`, which is a width a person could reach
+/// for without knowing where the edge sits on a given terminal
+pub fn drag(app: &mut App, said: &str) -> Result<(), String> {
+    let cut = said
+        .find(['+', '-'])
+        .ok_or_else(|| format!("{said} does not say how far to move the edge"))?;
+    let (what, far) = (&said[..cut], &said[cut..]);
+    let far: i32 = far
+        .parse()
+        .map_err(|_| format!("{far} is not a number of columns"))?;
+    let regions = app.regions.get();
+    // the edge is one column inside the list's right border, except the member list,
+    // whose edge is its left one because it grows to the left
+    let (column, row) = match what {
+        "rail" if regions.rail.width > 0 => (
+            regions.rail.x + regions.rail.width - 1,
+            regions.rail.y + 2.min(regions.rail.height.saturating_sub(1)),
+        ),
+        "channels" if regions.channels.width > 0 => (
+            regions.channels.x + regions.channels.width - 1,
+            regions.channels.y + 2.min(regions.channels.height.saturating_sub(1)),
+        ),
+        "members" if regions.members.width > 0 => (
+            regions.members.x,
+            regions.members.y + 2.min(regions.members.height.saturating_sub(1)),
+        ),
+        _ => {
+            return Err(format!(
+                "there is nothing called {what} to drag at this size, or no room for it"
+            ));
+        }
+    };
+    let at = |kind| MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    };
+    handle_mouse(app, at(MouseEventKind::Down(MouseButton::Left)));
+    if !(app.dragging.get() || app.dragging_members.get() || app.dragging_rail.get()) {
+        return Err(format!("the edge of {what} was not where it was expected"));
+    }
+    let moved = MouseEvent {
+        kind: MouseEventKind::Drag(MouseButton::Left),
+        column: (i32::from(column) + far).clamp(0, u16::MAX as i32) as u16,
+        row,
+        modifiers: KeyModifiers::NONE,
+    };
+    handle_mouse(app, moved);
+    handle_mouse(app, MouseEvent {
+        kind: MouseEventKind::Up(MouseButton::Left),
+        ..moved
+    });
+    Ok(())
+}
+
 fn mouse_event(app: &mut App, mouse: MouseEvent) -> Action {
     // the panes a click would land on are not on the screen while somebody signs in
     if matches!(app.screen, Screen::Login(_)) {
@@ -7397,6 +7458,25 @@ mod tests {
             .and_then(|item| item.description.clone())
             .unwrap_or_default();
         assert!(says.starts_with("off"), "the row should say off: {says}");
+    }
+
+    #[test]
+    fn a_drag_staged_for_a_frame_moves_the_edge_it_names() {
+        let mut app = main_app();
+        let path = std::env::temp_dir().join(format!("janem-stage-{}.toml", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        app.config_path = Some(path.clone());
+        // the regions are written by the draw pass, which is why the dump draws first
+        let _ = crate::dump_frame(&app, 140, 40);
+        let before = app.rail_width.get();
+        drag(&mut app, "rail+6").expect("the rail has an edge at 140 wide");
+        assert!(app.rail_width.get() > before, "the rail did not grow: {} was {}", app.rail_width.get(), before);
+        // and it is kept, the same way a hand on the mouse keeps it
+        let text = std::fs::read_to_string(&path).expect("the config was written");
+        assert!(text.contains("rail_width"), "{text}");
+        let _ = std::fs::remove_file(&path);
+        // a name that is not a pane is refused rather than silently doing nothing
+        assert!(drag(&mut app, "sideways+2").is_err());
     }
 
     #[test]

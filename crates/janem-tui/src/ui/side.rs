@@ -826,6 +826,10 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect) {
             selected = Some(owners.len());
         }
         owners.push(Some(index));
+        // what they are doing goes on a row of its own under their name
+        if !members[index].doing.is_empty() {
+            owners.push(Some(index));
+        }
     }
     // the server is usually bigger than the page of people the gateway has sent, and a
     // list that looks complete when it is not is the thing this row exists to stop
@@ -852,6 +856,11 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect) {
     let rows: Vec<Row> = (first..owners.len())
         .take(inner.height as usize)
         .map(|row| match (owners[row], owners.get(row + 1).copied().flatten()) {
+            (Some(index), _) if row > 0 && owners[row - 1] == Some(index) => {
+                let line = members[index].doing.lines().next().unwrap_or_default();
+                let words = Span::styled(format!("  {}", fit(line, width.saturating_sub(2))), theme.style(Token::Faint));
+                Row { left: vec![words], inert: true, ..Row::default() }
+            }
             (Some(index), _) => person_row(app, &members[index], width),
             // the row over somebody is their group's heading
             (None, Some(index)) => {
@@ -886,7 +895,16 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect) {
         .collect();
     let list = (&rows[..], first, owners.len());
     let offset = paint::long_list(buf, app, "members", inner, list, selected, focused, plane);
-    *app.member_rows.borrow_mut() = landed(&owners, shown, offset, inner);
+    let mut places = landed(&owners, shown, offset, inner);
+    // somebody who takes two rows is under the mouse on both
+    for (item, pair) in owners.windows(2).enumerate().skip(offset).take((inner.height as usize).saturating_sub(1)) {
+        if let (Some(owner), true) = (pair[0], pair[0] == pair[1])
+            && let Some((top, _)) = &mut places[owner]
+        {
+            *top = inner.y + (item - offset) as u16;
+        }
+    }
+    *app.member_rows.borrow_mut() = places;
     // the edge can be pulled, so there is something there to pull
     edge(buf, app, area, area.x, app.dragging_members.get());
 }

@@ -251,6 +251,7 @@ pub fn snapshot(
                             status: cache.presence(guild_id, user_id).to_owned(),
                             role_color,
                             bot: member.user.as_ref().and_then(|u| u.bot).unwrap_or(false),
+                            doing: cache.doing(user_id).unwrap_or_default().to_owned(),
                         }
                     })
                     .collect()
@@ -294,6 +295,11 @@ pub fn snapshot(
         };
 
         let (channel_name, channel_topic) = match channel.and_then(|id| cache.channel(id)) {
+            // a conversation with one person has no subject, and what they are doing is the nearest
+            Some(Channel { kind: 1, recipients: Some(people), .. }) if people.len() == 1 => {
+                let doing = cache.doing(people[0].id).map(|lines| lines.replace('\n', ", "));
+                (people[0].display_name().to_owned(), doing)
+            }
             Some(channel) => (channel.display_name(), channel.topic.clone()),
             None => (String::new(), None),
         };
@@ -370,6 +376,7 @@ pub fn snapshot(
                     role_color: None,
                     role_position: 0,
                     bot: user.bot.unwrap_or(false),
+                    doing: cache.doing(user.id).unwrap_or_default().to_owned(),
                 })
                 .collect(),
             member_count: guild

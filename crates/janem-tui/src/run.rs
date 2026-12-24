@@ -10559,6 +10559,32 @@ mod tests {
     }
 
     #[test]
+    fn what_somebody_is_doing_is_beside_their_name_and_on_their_card() {
+        let mut app = main_app();
+        app.snapshot.members[0].doing = "playing Rocket League\nwatching a film".to_owned();
+        app.focus = Pane::Members;
+        app.member_index = 0;
+        let frame = crate::dump_frame(&app, 160, 40);
+        let rows: Vec<&str> = frame.lines().collect();
+        let at = rows.iter().position(|line| line.contains("  playing Rock")).unwrap_or_else(|| panic!("{frame}"));
+        assert!(rows[at - 1].contains("● aarav"), "{frame}");
+        // only the first thing has room in the list
+        assert!(!frame.contains("watching"), "{frame}");
+        // both rows are them, and whoever comes next is one further down
+        let landed = app.member_rows.borrow().clone();
+        let (top, bottom) = landed[0].unwrap();
+        assert_eq!((bottom - top, usize::from(bottom)), (1, at));
+        assert!(landed[1..].iter().flatten().all(|(top, bottom)| top == bottom), "{landed:?}");
+        // what they wrote is never taken for one of the card's own rows
+        app.snapshot.members[0].doing = "dm\nplaying Rocket League".to_owned();
+        app.open_overlay(OverlayKind::Profile);
+        let rows = &app.overlay.as_ref().unwrap().items;
+        let now: Vec<_> = rows.iter().filter(|row| row.label == "now").filter_map(|row| row.description.as_deref()).collect();
+        assert_eq!(now, ["dm", "playing Rocket League"]);
+        assert_eq!(rows.iter().filter(|row| row.label == "dm").count(), 1);
+    }
+
+    #[test]
     fn only_what_would_change_something_is_offered() {
         use janem_discord::Standing;
         let mut app = main_app();
@@ -13819,6 +13845,29 @@ mod tests {
         // a short one is not looked into
         app.composer = format!("{name} hi");
         assert_eq!(app.sent_length(), app.composer.chars().count());
+    }
+
+    #[test]
+    fn a_conversation_says_what_the_other_one_is_doing() {
+        use serde_json::json;
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (sender, events) = tokio::sync::mpsc::channel(8);
+        let mut live = Live::new(cache.clone(), events);
+        let mut app = main_app();
+        let tell = |name: &str, body: serde_json::Value| cache.writer().write().unwrap().apply(name, &body).unwrap();
+        tell("CHANNEL_CREATE", json!({ "id": "70", "type": 1, "recipients": [{ "id": "8", "username": "wren_x", "global_name": "wren" }] }));
+        (app.guild_index, app.channel_index) = (0, 0);
+        for _ in 0..3 {
+            live.pump(&mut app);
+        }
+        assert_eq!((app.snapshot.channel_name.as_str(), app.snapshot.channel_topic.as_deref()), ("wren", None));
+        tell("PRESENCE_UPDATE", json!({ "user": { "id": "8" }, "status": "online", "activities": [
+            { "type": 0, "name": "chess" }, { "type": 4, "state": "back soon" }] }));
+        let (user_id, status) = (janem_discord::UserId(8), "online".to_owned());
+        sender.try_send(janem_discord::ClientEvent::PresenceUpdated { guild_id: None, user_id, status }).unwrap();
+        live.rebuilt = None;
+        live.pump(&mut app);
+        assert_eq!(app.snapshot.channel_topic.as_deref(), Some("back soon, playing chess"));
     }
 
     #[test]

@@ -189,6 +189,8 @@ pub struct Cache {
     presences: HashMap<(GuildId, UserId), &'static str>,
     /// the last thing said about whether somebody is around, wherever it was said
     around: HashMap<UserId, &'static str>,
+    /// what somebody says they are doing, and what they are seen doing, a line for each
+    doing: HashMap<UserId, Box<str>>,
     voice: HashMap<(GuildId, UserId), VoiceWhere>,
     /// the calls going on between people, and whether each is ringing this account
     calls: HashMap<ChannelId, bool>,
@@ -492,6 +494,27 @@ impl Cache {
     /// whether somebody is around, server or no server. nothing when discord never said
     pub fn around(&self, user: UserId) -> Option<&'static str> {
         self.around.get(&user).copied()
+    }
+
+    /// what somebody is doing, a line for each thing, the one in their own words first
+    pub fn doing(&self, user: UserId) -> Option<&str> {
+        self.doing.get(&user).map(AsRef::as_ref)
+    }
+
+    /// take what a presence says somebody is doing, and say whether that is news
+    fn does(&mut self, user: UserId, status: &str, activities: Option<&[Value]>) -> bool {
+        // somebody who is out is doing nothing, and one that says nothing about it changes nothing
+        let Some(activities) = (if status == "offline" { Some(&[][..]) } else { activities }) else { return false };
+        let mut lines: Vec<(bool, String)> = activities.iter().filter_map(activity_line).collect();
+        lines.sort_by_key(|(own, _)| !own);
+        if lines.is_empty() {
+            return self.doing.remove(&user).is_some();
+        }
+        let lines: Vec<String> = lines.into_iter().map(|(_, line)| line).collect();
+        let now = lines.join("\n").into_boxed_str();
+        let news = self.doing.get(&user) != Some(&now);
+        self.doing.insert(user, now);
+        news
     }
 
     /// how far a channel has been read
@@ -894,6 +917,7 @@ impl Cache {
         self.take_verified(body.get("user").unwrap_or(&Value::Null));
         self.session = body.get("session_id").and_then(Value::as_str).unwrap_or_default().to_owned();
 
+        self.doing.clear();
         // what was asked of the session before may never have been answered
         self.wondered.clear();
         self.listed.clear();
@@ -1024,6 +1048,7 @@ impl Cache {
                 let status = status_word(&presence.status);
                 self.presences.insert((guild.id, presence.user_id), status);
                 self.around.insert(presence.user_id, status);
+                self.does(presence.user_id, status, Some(&presence.activities));
             }
         }
         // a guild create carries who is already sitting in voice, so a client that
@@ -1173,21 +1198,23 @@ impl Cache {
             self.look(guild, None);
         }
         let merged = body.get("merged_presences");
-        let of = |raw: &Value| {
+        fn of(raw: &Value) -> Option<(UserId, &'static str, Option<&[Value]>)> {
             let id = id_in(raw, "user_id").or_else(|| id_in(raw.get("user")?, "id"))?;
-            Some((UserId(id), status_word(raw.get("status")?.as_str()?)))
-        };
+            Some((UserId(id), status_word(raw.get("status")?.as_str()?), activities_in(raw)))
+        }
         for (guild, people) in guilds.iter().zip(list(merged.and_then(|all| all.get("guilds")))) {
             let Some(guild) = guild.map(GuildId) else { continue };
-            for (user, status) in list(Some(&people)).iter().filter_map(of) {
+            for (user, status, activities) in list(Some(&people)).iter().filter_map(of) {
                 self.presences.insert((guild, user), status);
                 self.around.insert(user, status);
+                self.does(user, status, activities);
             }
         }
         let friends = list(merged.and_then(|all| all.get("friends")));
         // without the lists put together, friends come on their own
-        for (user, status) in friends.iter().chain(&list(body.get("presences"))).filter_map(of) {
+        for (user, status, activities) in friends.iter().chain(&list(body.get("presences"))).filter_map(of) {
             self.around.insert(user, status);
+            self.does(user, status, activities);
         }
     }
 
@@ -1435,6 +1462,7 @@ impl Cache {
                 self.remember_user(user);
                 if let Some(status) = raw.pointer("/presence/status").and_then(Value::as_str) {
                     self.presences.insert((guild, id), status_word(status));
+                    self.does(id, status_word(status), raw.get("presence").and_then(activities_in));
                 }
                 self.members.entry(guild).or_default().insert(id, member);
             }
@@ -2138,8 +2166,9 @@ impl Cache {
             .unwrap_or("offline");
         let status = status_word(status);
         self.around.insert(user_id, status);
+        let news = self.does(user_id, status, activities_in(body));
         if let Some(guild_id) = guild_id {
-            if self.presences.insert((guild_id, user_id), status) != Some(status) {
+            if self.presences.insert((guild_id, user_id), status) != Some(status) || news {
                 self.stir(guild_id);
             }
         }
@@ -2213,6 +2242,7 @@ impl Cache {
                 let status = status_word(value.get("status").and_then(Value::as_str).unwrap_or("offline"));
                 self.presences.insert((guild, user), status);
                 self.around.insert(user, status);
+                self.does(user, status, activities_in(value));
             }
         }
         Ok(())
@@ -2289,6 +2319,45 @@ impl Cache {
 fn is_over(thread: &Channel) -> bool {
     let about = thread.thread_metadata.as_ref();
     about.and_then(|about| about.get("archived")).and_then(Value::as_bool) == Some(true)
+}
+
+/// the activities a presence comes with
+fn activities_in(presence: &Value) -> Option<&[Value]> {
+    presence.get("activities")?.as_array().map(Vec::as_slice)
+}
+
+/// one activity as a line to read, and whether it is in the person's own words
+fn activity_line(raw: &Value) -> Option<(bool, String)> {
+    let said = |key: &str| {
+        let text: String = raw.get(key).and_then(Value::as_str).unwrap_or_default().replace(char::is_control, " ");
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let (name, details, state) = (said("name"), said("details"), said("state"));
+    let kind = raw.get("type").and_then(Value::as_u64).unwrap_or(0);
+    let with = |verb: &str, what: &str| (!what.is_empty()).then(|| format!("{verb} {what}"));
+    let line = match kind {
+        1 => with("streaming", if details.is_empty() { &name } else { &details }),
+        // a song is what is listened to, and the program is only where
+        2 if !details.is_empty() && !state.is_empty() => Some(format!("listening to {details} by {state}")),
+        2 => with("listening to", if details.is_empty() { &name } else { &details }),
+        3 => with("watching", &name),
+        4 => {
+            let emoji = raw.pointer("/emoji/name").and_then(Value::as_str).unwrap_or_default();
+            // a server's own emoji is a picture, and only its name can be written
+            let own = raw.pointer("/emoji/id").is_some_and(|id| !id.is_null());
+            let emoji = match (own, state.is_empty()) {
+                (true, false) => String::new(),
+                (true, true) => format!(":{emoji}:"),
+                _ => emoji.replace(char::is_control, ""),
+            };
+            Some(format!("{emoji} {state}").trim().to_owned()).filter(|line| !line.is_empty())
+        }
+        5 => with("competing in", &name),
+        // where somebody hangs out in a call is said by the call
+        6 => None,
+        _ => with("playing", &name),
+    };
+    line.map(|line| (kind == 4, line))
 }
 
 /// a number discord wrote as a string
@@ -3105,6 +3174,42 @@ mod tests {
             { "type": 10, "content": "a title" }, { "type": 9, "components": [{ "type": 10, "content": "and more" }] }] }] }));
         assert_eq!(card.content, "a title\nand more");
         assert_eq!(tell(3, json!({ "type": 7 })).content, "*joined the server*");
+    }
+
+    #[test]
+    fn what_somebody_is_doing_is_said_in_words() {
+        let mut cache = ready(json!([server("10", json!([{ "id": "11", "type": 0 }]), json!([]))]));
+        let mut tell = |status: &str, activities: Value| {
+            let mut body = json!({ "guild_id": "10", "user": { "id": "40" }, "status": status });
+            if !activities.is_null() {
+                body["activities"] = activities;
+            }
+            let was = cache.crowd(GuildId(10));
+            cache.apply("PRESENCE_UPDATE", &body).unwrap();
+            (cache.doing(UserId(40)).map(str::to_owned), cache.crowd(GuildId(10)) != was)
+        };
+        let game = json!({ "type": 0, "name": "Rocket League", "details": "in a match" });
+        let custom = json!({ "type": 4, "name": "Custom Status", "state": "back\nsoon \u{1b}[31m", "emoji": { "name": "🌙", "id": null } });
+        // their own words come first, on one line, with nothing in them a terminal would act on
+        let both = "🌙 back soon [31m\nplaying Rocket League".to_owned();
+        assert_eq!(tell("online", json!([game, custom])), (Some(both.clone()), true));
+        assert_eq!(tell("online", json!([game, custom])), (Some(both.clone()), false));
+        assert_eq!(tell("idle", Value::Null), (Some(both), true));
+        for (activity, words) in [
+            (json!({ "type": 2, "name": "Spotify", "details": "Red Fan", "state": "The Tunes" }), Some("listening to Red Fan by The Tunes")),
+            (json!({ "type": 2, "name": "Spotify" }), Some("listening to Spotify")),
+            (json!({ "type": 1, "name": "Twitch", "details": "a run" }), Some("streaming a run")),
+            (json!({ "type": 3, "name": "a film" }), Some("watching a film")),
+            (json!({ "type": 5, "name": "a cup" }), Some("competing in a cup")),
+            (json!({ "type": 4, "emoji": { "name": "blob", "id": "5" } }), Some(":blob:")),
+            (json!({ "type": 4, "state": "hey", "emoji": { "name": "blob", "id": "5" } }), Some("hey")),
+            (json!({ "type": 4, "state": null }), None),
+            (json!({ "type": 6, "state": "chilling" }), None),
+        ] {
+            assert_eq!(tell("online", json!([activity])).0.as_deref(), words);
+        }
+        tell("online", json!([game]));
+        assert_eq!(tell("offline", Value::Null), (None, true));
     }
 
     #[test]

@@ -881,7 +881,10 @@ impl Cache {
             // the rest api paged them, so both go through one door
             "GUILD_MEMBERS_CHUNK" => self.apply_members(body)?,
             "GUILD_MEMBER_LIST_UPDATE" => self.apply_member_list(body)?,
-            "USER_GUILD_SETTINGS_UPDATE" => self.apply_quiet(body),
+            "USER_GUILD_SETTINGS_UPDATE" => {
+                self.forget_quiet(body);
+                self.apply_quiet(body)
+            }
             // the same settings under the name discord uses when it sends only the
             // notification half of them, so a mute made on a phone still lands here
             "NOTIFICATION_SETTINGS_UPDATE" => self.apply_quiet(body),
@@ -1427,6 +1430,19 @@ impl Cache {
         self.members.get(&guild).map_or(0, HashMap::len)
     }
 
+    /// the settings of a server come whole, so a channel they do not name has none of its own any
+    /// more. a thread says its own somewhere else
+    fn forget_quiet(&mut self, body: &Value) {
+        let Some(own) = body.get("channel_overrides").and_then(Value::as_array) else { return };
+        let named: HashSet<u64> = own.iter().filter_map(|raw| id_in(raw, "channel_id")).collect();
+        let guild = id_in(body, "guild_id").map(GuildId);
+        let channels = self.channels.values().filter(|row| row.guild_id == guild && !matches!(row.kind, 10..=12));
+        for id in channels.map(|row| row.id.0).filter(|id| !named.contains(id)) {
+            self.muted.remove(&id);
+            self.levels.remove(&id);
+        }
+    }
+
     /// what of one server this account has muted
     fn apply_quiet(&mut self, body: &Value) {
         let id = |value: &Value, key: &str| value.get(key).and_then(Value::as_str).and_then(|id| id.parse::<u64>().ok());
@@ -1546,8 +1562,10 @@ impl Cache {
         let mut channel = Channel::deserialize(body)
             .map_err(|e| Error::Protocol(format!("channel: {e}")))?;
         // one that changed does not always say this again
-        let known = self.channels.get(&channel.id).and_then(|known| known.last_pin_timestamp);
-        channel.last_pin_timestamp = channel.last_pin_timestamp.or(known);
+        if let Some(known) = self.channels.get(&channel.id) {
+            channel.last_pin_timestamp = channel.last_pin_timestamp.or(known.last_pin_timestamp);
+            channel.last_message_id = channel.last_message_id.max(known.last_message_id);
+        }
         let (id, guild) = (channel.id, channel.guild_id);
         self.channels.insert(id, channel);
         if let Some(guild) = guild {
@@ -3259,6 +3277,43 @@ mod tests {
         assert_eq!(card.embeds[0].image.as_ref().unwrap()["proxy_url"], "https://media/a.png");
         let files: Vec<_> = card.attachments.iter().map(|file| (file.filename.as_str(), file.size)).collect();
         assert_eq!(files, [("b.mp4", 0), ("notes.txt", 9)]);
+    }
+
+    #[test]
+    fn a_channel_that_is_changed_is_as_unread_as_it_was() {
+        let mut cache = Cache::new();
+        let channel = json!({ "id": "11", "type": 0, "name": "general", "guild_id": "10", "last_message_id": "5" });
+        let ready = json!({ "user": { "id": "1", "username": "me" }, "guilds": [{ "id": "10", "name": "home", "channels": [channel] }],
+            "read_state": { "entries": [{ "id": "11", "last_message_id": "5", "mention_count": 0 }] } });
+        cache.apply("READY", &ready).unwrap();
+        let mut said = message_json(9, 11, "hey");
+        said["guild_id"] = json!("10");
+        cache.apply("MESSAGE_CREATE", &said).unwrap();
+        assert!(cache.is_unread(ChannelId(11)));
+        for last in [Value::Null, json!("5")] {
+            let mut now = channel.clone();
+            (now["name"], now["last_message_id"]) = (json!("chat"), last);
+            cache.apply("CHANNEL_UPDATE", &now).unwrap();
+            assert!(cache.is_unread(ChannelId(11)), "a new name is not reading it: {now}");
+        }
+    }
+
+    #[test]
+    fn a_channel_with_no_settings_of_its_own_any_more_is_heard_again() {
+        let mut cache = Cache::new();
+        let channel = |id: &str| json!({ "id": id, "type": 0, "name": id, "last_message_id": "5" });
+        let guild = |id: &str, channels: Value| json!({ "id": id, "name": "home", "channels": channels });
+        let ready = json!({ "user": { "id": "1", "username": "me" }, "guilds": [
+            guild("10", json!([channel("11"), channel("12")])), guild("20", json!([channel("21")]))] });
+        cache.apply("READY", &ready).unwrap();
+        let quiet = |id: &str| json!({ "channel_id": id, "muted": true, "message_notifications": 2 });
+        let settings = |guild: &str, own: Value| json!({ "guild_id": guild, "muted": false, "message_notifications": 0, "channel_overrides": own });
+        cache.apply("USER_GUILD_SETTINGS_UPDATE", &settings("20", json!([quiet("21")]))).unwrap();
+        cache.apply("USER_GUILD_SETTINGS_UPDATE", &settings("10", json!([quiet("11"), quiet("12")]))).unwrap();
+        cache.apply("USER_GUILD_SETTINGS_UPDATE", &settings("10", json!([quiet("12")]))).unwrap();
+        let muted = |id: u64| cache.standing(id).unwrap().muted;
+        assert!(!muted(11), "it has nothing of its own any more");
+        assert!(muted(12) && muted(21), "and the others are as they were");
     }
 
     #[test]

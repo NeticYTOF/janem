@@ -1,4 +1,4 @@
-//! The looks: twelve papers, each with its own inks, line, ornament and scenery.
+//! The looks: thirteen papers, each with its own inks, line, ornament and scenery.
 //!
 //! A look is a place rather than a set of colours. What it is made of is all here, one block
 //! to a look, and adding one is adding a block.
@@ -33,6 +33,7 @@ pub enum Scene {
     Curtains,
     Glow,
     Cracks,
+    Mango,
 }
 
 /// the hand a look's lines are drawn in
@@ -72,6 +73,7 @@ pub enum Look {
     Aurora,
     Lagoon,
     Kintsugi,
+    Mango,
 }
 
 /// what a look is made of
@@ -103,7 +105,7 @@ const ON_DARK: [u32; 5] = [0x85e1a4, 0xf6c177, 0xff9d9d, 0x8bd5e8, 0xcfe3b0];
 
 impl Look {
     /// every look, light paper first
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Creme,
         Self::Marble,
         Self::Porcelain,
@@ -116,6 +118,7 @@ impl Look {
         Self::Aurora,
         Self::Lagoon,
         Self::Kintsugi,
+        Self::Mango,
     ];
 
     /// the two the list of themes recommends, one of each kind
@@ -338,6 +341,21 @@ impl Look {
                 lines: [0x463f4a, 0x9a7a3a],
                 signs: ON_DARK,
                 pigments: [0xe8b84a, 0xf6dc94, 0xc9973a, 0xa8782a, 0xe0a848],
+            },
+            Self::Mango => &Recipe {
+                name: "mango",
+                about: "netic going down with the sun, and a dolphin with a mango on its head",
+                light: false,
+                scene: Scene::Mango,
+                stroke: Stroke::Brush,
+                mark: "\u{25d3}",
+                paper: 0x1f0d2b,
+                inks: [0xfbe4dc, 0xfff8f0, 0xd9adb9, 0xc495ac],
+                accent: 0xffb52e,
+                accent_dim: 0xb8702a,
+                lines: [0x5c2a5e, 0xc4517e],
+                signs: ON_DARK,
+                pigments: [0xff5e7a, 0xff8a3c, 0xffc23c, 0xe0489a, 0x46c8c0],
             },
         }
     }

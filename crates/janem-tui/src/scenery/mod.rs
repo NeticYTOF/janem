@@ -40,17 +40,42 @@ fn afloat(buf: &Buffer, x: u16, y: u16) -> bool {
     cell.bg == Color::Reset && !boxed && !cell.modifier.contains(Modifier::REVERSED)
 }
 
-/// as much of a colour as can be behind a word that is no harder to read for it
-fn behind(word: Color, paper: Color, color: Color) -> Color {
+/// how much of a colour can be behind a word that is no harder to read for it, nought to one
+fn bearable(word: Color, paper: Color, color: Color) -> f32 {
     let plain = paint::contrast(word, paper);
     let least = if plain > 5.2 { (plain * 0.62).max(4.6) } else { plain * 0.88 };
-    let mut share = 1.0;
-    loop {
-        let ground = paint::mix(paper, color, share);
-        if share < 0.05 || paint::contrast(word, ground) >= least {
-            return ground;
+    let reads = |share: f32| paint::contrast(word, paint::mix(paper, color, share)) >= least;
+    if reads(1.0) {
+        return 1.0;
+    }
+    let (mut good, mut bad) = (0.0, 1.0);
+    for _ in 0..6 {
+        let half = (good + bad) / 2.0;
+        if reads(half) { good = half } else { bad = half }
+    }
+    good
+}
+
+/// let every cell be not much brighter than the ones beside it, so what is dimmed for a word is
+/// a shade around the whole line and not a box behind each word of it
+fn shade(share: &mut [f32], columns: usize) {
+    const ASIDE: f32 = 0.07;
+    const ABOVE: f32 = 0.14;
+    for at in 0..share.len() {
+        if at % columns > 0 {
+            share[at] = share[at].min(share[at - 1] + ASIDE);
         }
-        share -= 0.08;
+        if at >= columns {
+            share[at] = share[at].min(share[at - columns] + ABOVE);
+        }
+    }
+    for at in (0..share.len()).rev() {
+        if at % columns + 1 < columns {
+            share[at] = share[at].min(share[at + 1] + ASIDE);
+        }
+        if at + columns < share.len() {
+            share[at] = share[at].min(share[at + columns] + ABOVE);
+        }
     }
 }
 
@@ -101,8 +126,12 @@ pub struct World {
     quiet: f32,
     /// what the terminal was last given
     sent: Vec<Option<Cell>>,
+    /// how much of the painting each cell was given last frame, for the sake of the words near it
+    shaded: Vec<f32>,
     /// what a scene worked out once and only has to light from then on
     still: Vec<[f32; 4]>,
+    /// from where to where the conversation is, in dots
+    page: (f32, f32),
 }
 
 /// a cell with nothing on it that is not inside a box, which marks its own cells
@@ -364,6 +393,8 @@ impl World {
             _ => canvas::rgb(if look.recipe().light { 0xffffff } else { 0 }),
         };
         self.settle(&free, &under, scenes::room(look.recipe().scene, zoom(size)), passed);
+        let left = f32::from(page.x.saturating_sub(area.x)) * 2.0;
+        self.page = (left, left + f32::from(page.width) * 2.0);
         let mut canvas = Canvas::new(size, paper, &open);
         scenes::paint(&mut canvas, self, look.recipe().scene, seconds);
 
@@ -378,21 +409,47 @@ impl World {
                 }
             }
         });
+        let color = |[r, g, b]: [u8; 3]| Color::Rgb(r, g, b);
+        let place = |at: usize| (area.x + (at % size.0) as u16, area.y + (at / size.0) as u16);
+        // the one colour a cell comes to, where it cannot be painted because it is written on
+        let flat = |now: &Cell| {
+            let under = now.ground.map_or(theme.paper(), color);
+            paint::mix(under, color(now.ink), now.bits.count_ones() as f32 / 8.0)
+        };
+        let mut share = vec![1.0f32; self.sent.len()];
+        for (at, now) in self.sent.iter().enumerate() {
+            let cell = &buf[place(at)];
+            if let Some(now) = now
+                && cell.symbol() != " "
+                && !line(cell.symbol())
+            {
+                share[at] = bearable(cell.fg, theme.paper(), flat(now));
+            }
+        }
+        shade(&mut share, size.0);
+        // it gets darker at once, since a word has to be read, and lighter only slowly and when it
+        // is worth it, or every wave that went by would make the words blink
+        self.shaded.resize(share.len(), 1.0);
+        let ease = 1.0 - (-passed * 0.8).exp();
+        for (had, share) in self.shaded.iter_mut().zip(&share) {
+            if share < had || passed > 100.0 {
+                *had = *share;
+            } else if share - *had > 0.08 {
+                *had += (share - *had) * ease;
+            }
+        }
         for (at, now) in self.sent.iter().enumerate() {
             let Some(now) = now else { continue };
-            let color = |[r, g, b]: [u8; 3]| Color::Rgb(r, g, b);
-            let cell = &mut buf[(area.x + (at % size.0) as u16, area.y + (at / size.0) as u16)];
-            if line(cell.symbol()) || cell.symbol() != " " {
+            let dim = |color: Color| if self.shaded[at] < 1.0 { paint::mix(theme.paper(), color, self.shaded[at]) } else { color };
+            let cell = &mut buf[place(at)];
+            if cell.symbol() != " " {
                 // a drawn line crosses the painting instead of cutting it in two
-                let share = now.bits.count_ones() as f32 / 8.0;
-                let under = now.ground.map_or(theme.paper(), color);
-                let ground = paint::mix(under, color(now.ink), share);
-                cell.set_bg(if line(cell.symbol()) { ground } else { behind(cell.fg, theme.paper(), ground) });
+                cell.set_bg(dim(flat(now)));
                 continue;
             }
-            cell.set_char(BLOCKS[usize::from(now.bits)]).set_fg(color(now.ink));
+            cell.set_char(BLOCKS[usize::from(now.bits)]).set_fg(dim(color(now.ink)));
             if let Some(ground) = now.ground {
-                cell.set_bg(color(ground));
+                cell.set_bg(dim(color(ground)));
             }
         }
     }
@@ -567,6 +624,60 @@ mod tests {
             let sky = homes(Look::Tide, w, h);
             assert_eq!(sky.len(), 1, "{w}x{h}");
             assert!(sky[0].patch.y + sky[0].patch.h <= f32::from(h) * 4.0 * 0.67, "{w}x{h}: {:?}", sky[0].patch);
+        }
+    }
+
+    #[test]
+    fn the_name_in_the_sunset_goes_where_nobody_has_written_and_so_does_the_dolphin() {
+        let theme = Theme::of(Look::Mango);
+        let area = Rect::new(0, 0, 140, 40);
+        for (words, free) in [(0u16, 70u16..140), (70, 0..70)] {
+            let mut buf = Buffer::empty(area);
+            for y in 0..40 {
+                buf.set_string(words, y, "x".repeat(68), theme.style(Token::Text));
+            }
+            let mut world = World::default();
+            world.draw(&mut buf, &theme, area, area, 1.0, 1.0, None);
+            let [sun, fish, ..] = world.still[0].map(|x| (x / 2.0) as u16);
+            assert!(free.contains(&sun), "the sun is at {sun} and not in {free:?}");
+            assert!(free.contains(&fish) || fish.abs_diff(sun) > 20, "it is at {fish}, over the name at {sun}");
+            // the letters are darker than the sun they stand in, and there are a good many of them
+            let dark = |cell: &ratatui::buffer::Cell| {
+                [cell.fg, cell.bg].iter().any(|color| matches!(color, Color::Rgb(r, g, b) if r.abs_diff(0x43) < 6 && g.abs_diff(0x10) < 6 && b.abs_diff(0x46) < 6))
+            };
+            assert!(buf.content.iter().filter(|cell| dark(cell)).count() > 30);
+        }
+    }
+
+    #[test]
+    fn a_line_of_words_has_one_shade_around_it_and_does_not_blink_as_the_scene_goes_by() {
+        let area = Rect::new(0, 0, 140, 40);
+        let bright = |color: Color| match color {
+            Color::Rgb(r, g, b) => (f32::from(r) + f32::from(g) + f32::from(b)) / 3.0,
+            _ => 0.0,
+        };
+        let theme = Theme::of(Look::Mango);
+        let mut world = World::default();
+        let mut last: Option<Buffer> = None;
+        for frame in 0..90 {
+            let mut buf = Buffer::empty(area);
+            for y in [18, 19, 20, 21, 22, 23] {
+                buf.set_string(30, y, "sending the new build in a sec, and then some of the rest of it too", theme.style(Token::Muted));
+            }
+            let seconds = 3.0 + frame as f32 / 30.0;
+            world.draw(&mut buf, &theme, area, area, seconds, 1.0, Some(seconds));
+            for y in 19..23 {
+                for x in 31..90 {
+                    // a gap between two words is no brighter than they are, give or take the scene
+                    let [a, b] = [x, x + 1].map(|x| bright(buf[(x, y)].bg));
+                    assert!((a - b).abs() < 26.0, "a box at {x},{y}: {a} and {b}");
+                    if let Some(last) = last.as_ref().filter(|_| frame > 45 && buf[(x, y)].symbol().is_ascii()) {
+                        let was = bright(last[(x, y)].bg);
+                        assert!((was - a).abs() < 14.0, "{x},{y} went from {was} to {a}");
+                    }
+                }
+            }
+            last = Some(buf);
         }
     }
 

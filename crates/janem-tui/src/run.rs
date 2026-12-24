@@ -3784,13 +3784,14 @@ pub fn suggest(app: &mut App) {
     {
         let needle = rest.to_lowercase();
         let all = &app.snapshot.commands;
-        let (items, codes): (Vec<_>, Vec<_>) = all
-            .iter()
-            .filter(|command| {
-                command.name.to_lowercase().starts_with(&needle)
-                    || command.description.to_lowercase().contains(&needle)
-            })
-            .take(8)
+        // the one that was typed out comes first, since enter takes it, and those that only
+        // talk about the word come after every one that is called so
+        let found = all.iter().filter_map(|command| {
+            let about = || command.description.to_lowercase().contains(&needle).then_some(4);
+            let how = if command.name.to_lowercase() == needle { Some(0) } else { answers(&command.name, &needle).map(|how| how + 1) };
+            Some((how.or_else(about)?, command))
+        });
+        let (items, codes): (Vec<_>, Vec<_>) = best(found.collect())
             .map(|command| {
                 // whose it is matters when another app has one by the same name
                 let twice = all.iter().filter(|other| other.name == command.name).count() > 1;
@@ -13628,6 +13629,27 @@ mod tests {
         assert_eq!(offered(&mut app, "#gen"), ["generated", "\u{1f4ac}\u{2503}general"]);
         assert_eq!(offered(&mut app, "#topic"), ["off-topic"]);
         assert_eq!(offered(&mut app, "#nothing"), [""; 0]);
+    }
+
+    #[test]
+    fn enter_takes_the_command_that_was_typed_and_not_one_that_talks_about_it() {
+        let mut app = main_app();
+        app.editing = true;
+        let any = app.snapshot.commands[0].clone();
+        let command = |name: &str, about: &str| {
+            let (name, description) = (name.to_owned(), about.to_owned());
+            crate::app::CommandRow { id: name.clone(), name, description, ..any.clone() }
+        };
+        let talk = (0..9).map(|n| command(&format!("help{n}"), "how to ban somebody"));
+        let rest = [command("unban", "let them back in"), command("banner", "a picture"), command("ban", "take somebody out")];
+        app.snapshot.commands = talk.chain(rest).collect::<Vec<_>>().into();
+        for ch in "/ban".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        let names = |app: &App| app.autocomplete.as_ref().unwrap().codes.clone();
+        assert_eq!(names(&app)[..4], ["ban", "banner", "unban", "help0"]);
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(app.composer, "/ban ");
     }
 
     #[test]

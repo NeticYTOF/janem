@@ -637,6 +637,7 @@ impl Live {
                     self.dirty = true;
                 }
                 janem_discord::ClientEvent::AttachmentReady { message_id, url, path } => {
+                    app.failed_media.remove(&url);
                     let id = message_id.to_string();
                     // a file asked for by a save is copied where a person looks rather
                     // than drawn: it is a log or a zip, not a picture
@@ -692,6 +693,7 @@ impl Live {
                         app.notice = Some(format!("could not fetch that file: {reason}"));
                     }
                     download_failed(app, &url, &reason);
+                    app.failed_media.insert(url.clone(), reason);
                     // do not ask for this one again, or a broken one retries forever. the
                     // others on the message may be fine
                     let id = message_id.to_string();
@@ -13408,6 +13410,41 @@ mod tests {
         sender.try_send(janem_discord::ClientEvent::AttachmentFailed { message_id, url, reason: "gone".into() }).unwrap();
         live.pump(&mut app);
         assert!(app.requested_media.contains("7:0") && !app.requested_media.contains("7:1"));
+    }
+
+    #[test]
+    fn the_viewer_says_why_there_is_nothing_to_see() {
+        let (sender, events) = tokio::sync::mpsc::channel(4);
+        let mut live = Live::new(janem_discord::CacheView::new(janem_discord::Cache::new()), events);
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.message_index = 2;
+        let mut row = app.snapshot.messages[2].clone();
+        row.id = "7".to_owned();
+        row.medias.clear();
+        row.attachment_is_image = true;
+        row.attachment_urls = ["a.png", "b.png", "notes.zip"].map(|name| format!("https://cdn.discordapp.com/x/{name}")).to_vec();
+        let message_id = janem_discord::MessageId(7);
+        let url = row.attachment_urls[0].clone();
+        let gone = janem_discord::ClientEvent::AttachmentFailed { message_id, url, reason: "it is not there any more".into() };
+        sender.try_send(gone).unwrap();
+        let before = app.snapshot.clone();
+        live.pump(&mut app);
+        app.snapshot = before;
+        app.snapshot.messages[2] = row;
+        app.message_index = 2;
+        app.settings.pictures = true;
+        handle_key(&mut app, key(KeyCode::Char('V')));
+        let says = |app: &mut App, at: usize, what: &str| {
+            show_file(app, at);
+            let frame = crate::dump_frame(app, 100, 30);
+            assert!(frame.contains(what), "file {at} does not say {what:?}:\n{frame}");
+        };
+        says(&mut app, 1, "still downloading");
+        says(&mut app, 2, "does not play this one");
+        says(&mut app, 0, "it is not there any more");
+        app.settings.pictures = false;
+        says(&mut app, 1, "pictures are off");
     }
 
     #[test]

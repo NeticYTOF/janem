@@ -2188,6 +2188,8 @@ pub struct App {
     /// the files that saves asked for and are on their way, by address and file name, so the
     /// download that answers one is copied where a person looks instead of drawn as a picture
     pub saving: Vec<(String, String)>,
+    /// why a file did not come, by its address
+    pub failed_media: std::collections::HashMap<String, String>,
     /// the files still to be asked for after the first, when several are saved at once: the
     /// message, the address and the name
     pub more_files: Vec<(String, String, String)>,
@@ -2488,6 +2490,7 @@ impl App {
             notice_last: None,
             saving: Vec::new(),
             more_files: Vec::new(),
+            failed_media: std::collections::HashMap::new(),
             downloads: Vec::new(),
             viewing: None,
             viewer_zoom: 0,

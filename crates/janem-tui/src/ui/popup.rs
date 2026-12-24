@@ -382,19 +382,21 @@ pub(super) fn draw_picture(buf: &mut Buffer, app: &App, overlay: &Overlay, area:
                 }
             }
         }
-        None if file.is_some() => {
-            let picture = app
-                .viewer_message
-                .as_ref()
-                .and_then(|id| app.snapshot.messages.iter().find(|row| &row.id == id))
-                .is_some_and(|row| row.attachment_is_image);
-            why = Some(if picture {
-                "still downloading".to_owned()
-            } else {
-                format!("janem does not play this one: {} opens it outside", key(Binding::ViewerPlay))
+        None => {
+            // only pictures are fetched to be shown, and not when they are off
+            why = file.and_then(|file| file.url.as_ref()).map(|url| {
+                let outside = format!("{} opens it outside", key(Binding::ViewerPlay));
+                if !crate::adapter::is_picture(url) {
+                    format!("janem does not play this one: {outside}")
+                } else if !app.settings.pictures {
+                    format!("pictures are off: {outside}")
+                } else if let Some(reason) = app.failed_media.get(url) {
+                    format!("it did not come: {reason}")
+                } else {
+                    "still downloading".to_owned()
+                }
             });
         }
-        None => {}
     }
     if let Some(why) = why {
         for (at, line) in wrap(&why, inner.width as usize).into_iter().enumerate() {

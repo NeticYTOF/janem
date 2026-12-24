@@ -1226,6 +1226,11 @@ pub enum Action {
         /// which channel, or none to leave
         channel: Option<String>,
     },
+    /// deafen or undeafen yourself, which silences the call both ways
+    Deafen {
+        /// true to be deafened
+        on: bool,
+    },
     /// watch somebody's share in the call, or stop
     WatchShare {
         /// whose, or none to stop
@@ -1730,12 +1735,15 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
         && key.modifiers.is_empty()
         && let KeyCode::Char(digit @ '1'..='4') = key.code
     {
-        app.focus = match digit {
+        let pane = match digit {
             '1' => Pane::Guilds,
             '2' => Pane::Channels,
             '3' => Pane::Messages,
             _ => Pane::Members,
         };
+        // a jump into a pane nobody can see would be a jump into the dark
+        app.show(pane);
+        app.focus = pane;
         return Action::None;
     }
 
@@ -3056,6 +3064,16 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         Binding::PaneNarrower => {
             app.resize_pane(false);
             Action::None
+        }
+        Binding::PaneHide => {
+            let said = app.toggle_pane();
+            app.notice = Some(said);
+            Action::None
+        }
+        Binding::VoiceDeafen => {
+            let on = !app.deafened();
+            app.deafened_set(on);
+            Action::Deafen { on }
         }
         // out of a call there is no camera to turn on, and the same letter with shift is the
         // themes, which is what whoever pressed this was after

@@ -27,6 +27,14 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, area: Rect) {
     if let Some(latest) = app.newer_version() {
         right.push(Span::styled(format!("{latest} is out"), theme.style(Token::Info)));
     }
+    // and what you are: a deafened account hears nothing from the call, and this says so
+    // above everything else rather than only in the call it happens to be in
+    if app.deafened() {
+        if !right.is_empty() {
+            right.push(Span::raw("  "));
+        }
+        right.push(Span::styled(format!("{} deafened", theme.icons.deafened), theme.style(Token::Warn)));
+    }
     let wide = paint::width_of(&right) as u16;
     // a line with no room for both would run them together, and the name is the one that
     // stays: a version that is out is worth reading only once the rest of it is

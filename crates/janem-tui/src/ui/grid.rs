@@ -30,6 +30,7 @@ const TALK_MOST: u16 = 260;
 /// what a list's width is set to when nobody has touched it, in the config's own numbers
 pub const CHANNELS_SET: u16 = 23;
 pub const PEOPLE_SET: u16 = 24;
+pub const RAIL_SET: u16 = 18;
 
 /// how wide each column is
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,12 +98,26 @@ pub(crate) fn people_setting(cells: u16, window: u16) -> u16 {
     set.clamp(14, 40)
 }
 
+/// how wide the servers are in this window when nobody has set them
+fn rail_share(window: u16) -> u16 {
+    share(window, 15, RAIL_SET)
+}
+
+pub(crate) fn rail_cells(set: u16, window: u16) -> u16 {
+    if window == 0 { set } else { cells(set, RAIL_SET, rail_share(window)).max(8) }
+}
+
+pub(crate) fn rail_setting(cells: u16, window: u16) -> u16 {
+    let set = if window == 0 { cells } else { setting(cells, RAIL_SET, rail_share(window)) };
+    set.clamp(8, 40)
+}
+
 impl Grid {
     /// the columns of a window this wide, with the lists as they were set
     ///
     /// a list the keys are in is on screen whatever the width, because a cursor nobody can
     /// see is worse than a tight column
-    pub fn of(window: u16, channels: u16, people: u16, focus: Pane) -> Self {
+    pub fn of(window: u16, rail: u16, channels: u16, people: u16, focus: Pane) -> Self {
         if window < TWO_FROM {
             let none = Self { rail: 0, channels: 0, talk: 0, people: 0 };
             return match focus {
@@ -114,7 +129,7 @@ impl Grid {
             };
         }
         let mut rail = match window {
-            NAMES_FROM.. => share(window, 15, 18),
+            NAMES_FROM.. => rail_cells(rail, window).max(18),
             RAIL_FROM.. => INITIALS,
             _ if focus == Pane::Guilds => INITIALS,
             _ => 0,
@@ -151,6 +166,21 @@ impl Grid {
         }
         Self { rail, channels, talk, people }
     }
+
+    /// the same grid with one pane taken out of it, its width going to the conversation
+    ///
+    /// a pane hidden by hand is not a narrower window: the rest of the screen is what it
+    /// would have been, which is why the width goes to the conversation and not to the
+    /// proportions the window would give
+    pub fn without(self, pane: Pane) -> Self {
+        let Grid { rail, channels, talk, people } = self;
+        match pane {
+            Pane::Guilds if rail > 0 => Self { rail: 0, talk: talk + rail, ..self },
+            Pane::Channels if channels > 0 => Self { channels: 0, talk: talk + channels, ..self },
+            Pane::Members if people > 0 => Self { people: 0, talk: talk + people, ..self },
+            _ => Self { rail, channels, talk, people },
+        }
+    }
 }
 
 #[cfg(test)]
@@ -158,7 +188,7 @@ mod tests {
     use super::*;
 
     fn at(window: u16) -> Grid {
-        Grid::of(window, CHANNELS_SET, PEOPLE_SET, Pane::Channels)
+        Grid::of(window, RAIL_SET, CHANNELS_SET, PEOPLE_SET, Pane::Channels)
     }
 
     #[test]
@@ -188,7 +218,7 @@ mod tests {
     fn a_very_narrow_window_shows_what_the_keys_are_in_and_nothing_else() {
         for window in 24..TWO_FROM {
             for focus in [Pane::Guilds, Pane::Channels, Pane::Messages, Pane::Members] {
-                let Grid { rail, channels, talk, people } = Grid::of(window, 40, 40, focus);
+                let Grid { rail, channels, talk, people } = Grid::of(window, RAIL_SET, 40, 40, focus);
                 assert_eq!(rail + channels + talk + people, window);
                 let widest = [channels, talk, people].into_iter().filter(|wide| *wide > 0).count();
                 assert_eq!(widest, 1, "{window} {focus:?}");
@@ -201,7 +231,7 @@ mod tests {
         for window in 60..=600 {
             for focus in [Pane::Guilds, Pane::Channels, Pane::Messages, Pane::Members] {
                 for (channels, people) in [(12, 14), (23, 24), (40, 40)] {
-                    let grid = Grid::of(window, channels, people, focus);
+                    let grid = Grid::of(window, RAIL_SET, channels, people, focus);
                     let Grid { rail, channels, talk, people } = grid;
                     assert_eq!(rail + channels + talk + people, window, "{grid:?}");
                     assert!((32..=TALK_MOST).contains(&talk), "{window} {focus:?}: {grid:?}");

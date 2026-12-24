@@ -356,6 +356,13 @@ pub enum Command {
         /// true to filter
         on: bool,
     },
+    /// deafen or undeafen yourself in the call that is going on
+    SetDeaf {
+        /// correlation id
+        nonce: String,
+        /// true to be deafened
+        on: bool,
+    },
     /// join a voice channel, or leave with no channel
     JoinVoice {
         /// which server
@@ -1622,6 +1629,20 @@ async fn run_loop(
                 }
                 if let Command::NoiseSuppression { on } = &command {
                     noise_on.store(*on, std::sync::atomic::Ordering::Relaxed);
+                    continue;
+                }
+                if let Command::SetDeaf { on, .. } = &command {
+                    // the frame that joins sets the voice state, so the same frame sets it
+                    // again with the speakers shut. outside a call there is nothing to send:
+                    // the interface keeps the flag and the next join takes it along
+                    let (guild, channel) = (ticket.guild_id.clone(), ticket.channel_id.clone());
+                    if !guild.is_empty() && !channel.is_empty() {
+                        // deafened is muted as well: discord refuses the other way round
+                        let payload = crate::voice::join(Some(guild.as_str()), Some(channel.as_str()), true, *on);
+                        let _ = outbound.send(payload);
+                        seat.1 = true;
+                        seat.2 = *on;
+                    }
                     continue;
                 }
                 if let Command::JoinVoice { guild_id, channel_id, self_mute, self_deaf, ring } = &command {
@@ -3088,6 +3109,7 @@ async fn handle_command(
             }
         }
         Command::JoinVoice { .. } => {}
+        Command::SetDeaf { .. } => {}
         Command::ShareScreen { .. } => {}
         Command::Camera { .. } | Command::WatchShare { .. } => {}
         // both are handled above, because they touch the call's map rather than the rest

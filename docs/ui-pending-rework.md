@@ -7,6 +7,26 @@ each key does, and what is rough about it. Everything here is committed and on `
 Nothing in this file is a promise that the shape is right. It is a description of what is
 there so a rework does not have to read the diff.
 
+## The panes, their widths, and being deafened (branch `work/agent-ui`, 2026-12-24)
+
+- **The servers have a width of their own.** `grid::rail_cells` / `grid::rail_setting` and
+  `RAIL_SET` beside the other two lists, `app.rail_width`, saved as `ui.rail_width` and read
+  back at start. `<` and `>` resize whichever list the keys are in, the servers included, and
+  `alt+left` / `alt+right` do the same without moving the keys.
+- **`H` hides the list the keys are in and brings it back.** The conversation is never hidden
+  (the key says so rather than doing nothing), and when the list under the keys goes, the keys
+  fall to the conversation. `Grid::without` gives the hidden pane's width to the conversation
+  rather than to the window's proportions, and `1`-`4` bring a pane back as they jump into it,
+  because keys in a pane nobody can see are keys in the dark.
+- **`alt+m` deafens and undeafens.** The flag lives in `ui.self_deaf`, a join carries it
+  (`Command::JoinVoice` takes `self_mute`/`self_deaf` from it), and inside a call
+  `Command::SetDeaf` sends the same voice-state frame again with the speakers shut - deafened
+  is muted as well, because Discord refuses the other way round. The line over the panes says
+  `\u{2716} deafened` at its far end, next to a version that is out.
+
+Still rough: a hidden pane is not remembered across a start (only its width is), and the
+settings screen has no row for the servers width yet - the key and the file have it.
+
 ## The line over the panes, and what a cut row costs (branch `work/agent-ui`, 2026-12-24)
 
 ### One header row

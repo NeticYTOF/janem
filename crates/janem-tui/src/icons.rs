@@ -46,6 +46,8 @@ pub struct Icons {
     pub pending: &'static str,
     /// the typing indicator
     pub typing: &'static str,
+    /// a deafened account
+    pub deafened: &'static str,
 }
 
 impl Icons {
@@ -73,6 +75,7 @@ impl Icons {
             failed: "!",
             pending: "\u{2026}",
             typing: "\u{2026}",
+            deafened: "\u{2716}",
         }
     }
 
@@ -100,6 +103,7 @@ impl Icons {
             failed: "!",
             pending: "~",
             typing: "...",
+            deafened: "x",
         }
     }
 }

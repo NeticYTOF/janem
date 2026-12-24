@@ -239,7 +239,19 @@ fn main(buf: &mut Buffer, app: &App, area: Rect) {
     // the lists glide when one comes or goes, and the conversation is whatever is between
     // what is being written is what has to be seen, wherever the keys were before
     let focus = if app.editing { crate::app::Pane::Messages } else { app.focus };
-    let grid = grid::Grid::of(main.width, app.channel_width.get(), app.member_width.get(), focus);
+    let mut grid = grid::Grid::of(
+        main.width,
+        app.rail_width.get(),
+        app.channel_width.get(),
+        app.member_width.get(),
+        focus,
+    );
+    // a pane hidden by hand is taken out of the grid, and the conversation takes its room
+    for pane in [crate::app::Pane::Guilds, crate::app::Pane::Channels, crate::app::Pane::Members] {
+        if app.hides(pane) {
+            grid = grid.without(pane);
+        }
+    }
     let glide = |name: &str, wide: u16| app.motion.to(name, f32::from(wide), 180.0).round() as u16;
     let rail = glide("rail", grid.rail);
     let index = glide("channels", grid.channels);

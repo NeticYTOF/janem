@@ -519,6 +519,8 @@ fn run_tui(
     // them again every start
     app.channel_width.set(ui_number(&config, "channel_width", 23).clamp(12, 40));
     app.member_width.set(ui_number(&config, "member_width", 24).clamp(14, 40));
+    app.rail_width.set(ui_number(&config, "rail_width", 18).clamp(8, 40));
+    app.self_deaf.set(ui_flag(&config, "self_deaf", false));
 
     janem_tui::adapter::use_24_hours(app.settings.clock24);
     app.scenery = ui_flag(&config, "scenery", true);
@@ -1234,11 +1236,25 @@ fn run_tui(
                 let command = Command::JoinVoice {
                     guild_id: guild,
                     channel_id,
-                    self_mute: false,
-                    self_deaf: false,
+                    // a deafened client joins with the sound already off
+                    self_mute: app.deafened(),
+                    self_deaf: app.deafened(),
                     ring: false,
                 };
                 let _ = runtime_handle.block_on(sender.send(command));
+                None
+            }
+            Action::Deafen { on } => {
+                // the flag is remembered either way; inside a call the gateway is told as
+                // well, and outside one there is nothing to silence until the next join
+                if app.voice.is_some()
+                    && let (Some(sender), Some(runtime_handle)) =
+                        (sender.as_ref(), runtime_handle.as_ref())
+                {
+                    let command = Command::SetDeaf { nonce: nonce(), on };
+                    let _ = runtime_handle.block_on(sender.send(command));
+                }
+                app.notice = Some(if on { "deafened".to_owned() } else { "undeafened".to_owned() });
                 None
             }
             Action::Call { channel } => {
@@ -1250,8 +1266,8 @@ fn run_tui(
                 let command = Command::JoinVoice {
                     guild_id: None,
                     channel_id: Some(channel),
-                    self_mute: false,
-                    self_deaf: false,
+                    self_mute: app.deafened(),
+                    self_deaf: app.deafened(),
                     ring: true,
                 };
                 let _ = runtime_handle.block_on(sender.send(command));

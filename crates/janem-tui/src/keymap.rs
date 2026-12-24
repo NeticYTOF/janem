@@ -58,6 +58,8 @@ pub enum Binding {
     Voice,
     /// mute or unmute the person picked in the call
     VoiceMute,
+    /// deafen or undeafen yourself, which silences the call both ways
+    VoiceDeafen,
     /// turn the person picked in the call up
     VoiceLouder,
     /// turn the person picked in the call down
@@ -70,6 +72,8 @@ pub enum Binding {
     PaneWider,
     /// make the list the cursor is in narrower
     PaneNarrower,
+    /// hide the list the keys are in, or bring it back
+    PaneHide,
     /// start or stop sharing the screen into the call
     ShareScreen,
     /// start or stop sending the camera into the call
@@ -213,7 +217,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 82] = [
+    pub const ALL: [Binding; 84] = [
         Binding::RemoveLastAttachment,
         Binding::CopyChannelId,
         Binding::MoveDown,
@@ -222,6 +226,7 @@ impl Binding {
         Binding::PanePrev,
         Binding::PaneWider,
         Binding::PaneNarrower,
+        Binding::PaneHide,
         Binding::Open,
         Binding::OpenSelected,
         Binding::React,
@@ -249,6 +254,7 @@ impl Binding {
         Binding::Gifs,
         Binding::Voice,
         Binding::VoiceMute,
+        Binding::VoiceDeafen,
         Binding::VoiceLouder,
         Binding::VoiceQuieter,
         Binding::VoiceNext,
@@ -322,12 +328,14 @@ impl Binding {
             Binding::Gifs => "gifs",
             Binding::Voice => "voice",
         Binding::VoiceMute => "voice-mute",
+        Binding::VoiceDeafen => "voice-deafen",
         Binding::VoiceLouder => "voice-louder",
         Binding::VoiceQuieter => "voice-quieter",
         Binding::VoiceNext => "voice-next",
         Binding::VoicePrev => "voice-prev",
         Binding::PaneWider => "pane-wider",
         Binding::PaneNarrower => "pane-narrower",
+        Binding::PaneHide => "pane-hide",
         Binding::ShareScreen => "share-screen",
         Binding::Camera => "camera",
         Binding::NoiseFilter => "noise",
@@ -410,11 +418,13 @@ impl Binding {
             Binding::Gifs => "find a gif",
             Binding::Voice => "join or leave voice",
         Binding::VoiceMute => "mute or unmute the person picked in the call",
+        Binding::VoiceDeafen => "deafen or undeafen yourself",
         Binding::VoiceLouder => "turn the person picked in the call up",
         Binding::VoiceQuieter => "turn the person picked in the call down",
         Binding::VoiceNext => "pick the next person in the call",
         Binding::VoicePrev => "pick the previous person in the call",
         Binding::PaneWider => "widen the list you are in",
+        Binding::PaneHide => "hide the list the keys are in, or bring it back",
         Binding::PaneNarrower => "narrow the list you are in",
         Binding::ShareScreen => "start or stop sharing your screen into the call",
         Binding::Camera => "start or stop sending your camera into the call",
@@ -842,6 +852,8 @@ impl Keymap {
         set(Binding::Stickers, &[plain(KeyCode::Char('G'))]);
         set(Binding::Voice, &[plain(KeyCode::Char('v'))]);
 set(Binding::VoiceMute, &[plain(KeyCode::Char('m'))]);
+        // alt+m is next to the key that mutes somebody else, and deafening is about you
+        set(Binding::VoiceDeafen, &[Key { code: KeyCode::Char('m'), ctrl: false, alt: true }]);
 set(Binding::VoiceLouder, &[plain(KeyCode::Char('+'))]);
 set(Binding::VoiceQuieter, &[plain(KeyCode::Char('-'))]);
 set(Binding::VoiceNext, &[plain(KeyCode::Char(']'))]);
@@ -849,8 +861,10 @@ set(Binding::VoicePrev, &[plain(KeyCode::Char('['))]);
 set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         // the two angle brackets resize the channel list, the same thing a drag on its
         // edge does, for anyone without a mouse
-        set(Binding::PaneWider, &[plain(KeyCode::Char('>'))]);
-        set(Binding::PaneNarrower, &[plain(KeyCode::Char('<'))]);
+        set(Binding::PaneWider, &[plain(KeyCode::Char('>')), Key { code: KeyCode::Char('l'), ctrl: false, alt: true }]);
+        set(Binding::PaneNarrower, &[plain(KeyCode::Char('<')), Key { code: KeyCode::Char('h'), ctrl: false, alt: true }]);
+        // H for hide: the list the keys are in goes, and the same key brings it back
+        set(Binding::PaneHide, &[plain(KeyCode::Char('H'))]);
         // c for the camera, one letter away from the screen share
         set(Binding::Camera, &[plain(KeyCode::Char('c'))]);
         // f for the filter, on the same side of the keyboard as the other call keys

@@ -2387,6 +2387,15 @@ pub struct App {
     /// how wide the channel list is, which a drag on its edge can change. it is a share
     /// of the window rather than a count of cells: `ui::grid` turns one into the other
     pub channel_width: std::cell::Cell<u16>,
+    /// how wide the servers are, which the keyboard can change the way the channel list's
+    /// own width is changed
+    pub rail_width: std::cell::Cell<u16>,
+    /// which panes are hidden by hand, one bit each: the servers, the channels and the
+    /// people. the conversation is never one of them
+    pub hidden: std::cell::Cell<u8>,
+    /// whether this account is deafened: the call hears nothing from here, and the line
+    /// over the panes says so
+    pub self_deaf: std::cell::Cell<bool>,
     /// how wide the member list is, which the keyboard can change the way a drag
     /// changes the channel list
     pub member_width: std::cell::Cell<u16>,
@@ -2604,6 +2613,9 @@ impl App {
     last_click: std::cell::RefCell::new(None),
     channel_width: std::cell::Cell::new(23),
     member_width: std::cell::Cell::new(24),
+    rail_width: std::cell::Cell::new(18),
+    hidden: std::cell::Cell::new(0),
+    self_deaf: std::cell::Cell::new(false),
     latest: std::sync::Arc::new(std::sync::Mutex::new(None)),
     dragging: std::cell::Cell::new(false),
     dragging_members: std::cell::Cell::new(false),
@@ -2788,6 +2800,65 @@ impl App {
     /// so the caller can send it
     /// write the member list's current width down, for a drag that just ended
     /// the version that is out, when it is newer than the one running
+    /// whether the account is deafened
+    pub fn deafened(&self) -> bool {
+        self.self_deaf.get()
+    }
+
+    /// remember being deafened in the file, so the next start comes up the same way
+    pub fn deafened_set(&mut self, on: bool) {
+        self.self_deaf.set(on);
+        self.save_setting("ui", "self_deaf", if on { "on" } else { "off" });
+    }
+
+    /// whether a pane is hidden by hand
+    pub fn hides(&self, pane: Pane) -> bool {
+        let bit = match pane {
+            Pane::Guilds => 1,
+            Pane::Channels => 2,
+            Pane::Members => 4,
+            Pane::Messages => 0,
+        };
+        self.hidden.get() & bit != 0
+    }
+
+    /// bring a pane back, which a jump into it does: keys in a pane nobody can see are keys
+    /// in the dark
+    pub fn show(&mut self, pane: Pane) {
+        let bit = match pane {
+            Pane::Guilds => 1,
+            Pane::Channels => 2,
+            Pane::Members => 4,
+            Pane::Messages => 0,
+        };
+        self.hidden.set(self.hidden.get() & !bit);
+    }
+
+    /// hide the pane the keys are in, or bring it back. the conversation stays whatever is
+    /// asked: a client with nothing to read is not a client
+    pub fn toggle_pane(&mut self) -> String {
+        let (bit, name) = match self.focus {
+            Pane::Guilds => (1u8, "the servers"),
+            Pane::Channels => (2, "the channels"),
+            Pane::Members => (4, "the people"),
+            Pane::Messages => {
+                return "the conversation stays, there would be nothing to read".to_owned();
+            }
+        };
+        self.hidden.set(self.hidden.get() ^ bit);
+        let hidden = self.hidden.get() & bit != 0;
+        if hidden {
+            // the keys fall to the conversation: they were in the list that just went
+            self.focus = Pane::Messages;
+        }
+        let key = self.keymap.keys_label(crate::keymap::Binding::PaneHide);
+        if hidden {
+            format!("{name} hidden, {key} brings them back")
+        } else {
+            format!("{name} back")
+        }
+    }
+
     pub fn newer_version(&self) -> Option<String> {
         let latest = self.latest.lock().ok()?.clone()?;
         janem_discord::update::newer(env!("CARGO_PKG_VERSION"), &latest).then_some(latest)
@@ -2910,6 +2981,7 @@ impl App {
     pub fn resize_pane(&mut self, wider: bool) {
         let (which, width, low, high) = match self.focus {
             Pane::Members => ("the member list", &self.member_width, 14, 40),
+            Pane::Guilds => ("the servers", &self.rail_width, 8, 40),
             // the message list takes what is left, so its key acts on the list beside
             // it rather than pretending to resize something that has no width of its own
             _ => ("the channel list", &self.channel_width, 12, 40),
@@ -2919,14 +2991,18 @@ impl App {
         let next = next.clamp(low, high);
         width.set(next);
         // remembered in the file, so a width is set once rather than every start
-        let key = if which == "the member list" { "member_width" } else { "channel_width" };
+        let key = match which {
+            "the member list" => "member_width",
+            "the servers" => "rail_width",
+            _ => "channel_width",
+        };
         let saved = self.save_setting("ui", key, &next.to_string());
         // the setting is a share of the window, so what is said is what it came to here
         let window = self.regions.get().window;
-        let wide = if which == "the member list" {
-            crate::ui::grid::people_cells(next, window)
-        } else {
-            crate::ui::grid::channel_cells(next, window)
+        let wide = match which {
+            "the member list" => crate::ui::grid::people_cells(next, window),
+            "the servers" => crate::ui::grid::rail_cells(next, window),
+            _ => crate::ui::grid::channel_cells(next, window),
         };
         self.notice = Some(match (next == now, saved) {
             (true, _) => format!("{which} stays at {wide} columns"),
@@ -3553,6 +3629,9 @@ impl App {
         self.theme_path = was.theme_path;
         self.channel_width = was.channel_width;
         self.member_width = was.member_width;
+        self.rail_width = was.rail_width;
+        self.hidden = was.hidden;
+        self.self_deaf = was.self_deaf;
         self.scenery = was.scenery;
         self.files_at = was.files_at;
         self.read_marks = was.read_marks;
@@ -6118,6 +6197,7 @@ pub(crate) const PALETTE: &[(&str, crate::keymap::Binding, &str)] = {
         ("the channel below", Binding::ChannelNext, "switch"),
         ("widen the list you are in", Binding::PaneWider, "pane"),
         ("narrow the list you are in", Binding::PaneNarrower, "pane"),
+        ("hide the list you are in, or bring it back", Binding::PaneHide, "pane"),
         ("search this channel", Binding::Search, "search"),
         ("send a message", Binding::Compose, "compose"),
         ("write it in your editor", Binding::OpenInEditor, "compose"),
@@ -6165,6 +6245,7 @@ pub(crate) const PALETTE: &[(&str, crate::keymap::Binding, &str)] = {
         ("pick the next person in the call", Binding::VoiceNext, "voice"),
         ("pick the previous person", Binding::VoicePrev, "voice"),
         ("mute or unmute that person", Binding::VoiceMute, "voice"),
+        ("deafen yourself", Binding::VoiceDeafen, "voice"),
         ("turn that person up", Binding::VoiceLouder, "voice"),
         ("turn that person down", Binding::VoiceQuieter, "voice"),
         ("make a share big", Binding::PreviewBig, "voice"),

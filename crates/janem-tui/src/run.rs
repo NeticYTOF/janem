@@ -6649,7 +6649,7 @@ pub fn run(
     let mut watch = Stopwatch::wanted();
     // what is on screen decides what is asked for next, so it is looked at again whenever
     // discord said something or a key did
-    let mut typed: Option<std::time::Instant> = None;
+    let mut typed = None;
     let (mut look, mut heard, mut built) = (true, 0, None);
     let (mut reading, mut since) = (None, std::time::Instant::now());
     loop {
@@ -6877,18 +6877,9 @@ pub fn run(
             Action::SwitchAccount { account } => return Ok(Outcome::Switch { account }),
             _ => {}
         }
-        // discord shows the dots for ten seconds, so once in eight keeps them up
-        if app.editing
-            && app.composer.len() > before
-            && !app.composer.starts_with('/')
-            && app.settings.typing
-            && typed.is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(8))
-            && let Some(channel) = app.composer_channel()
-        {
-            typed = Some(std::time::Instant::now());
-            if let Some(notice) = on_action(app, Action::Typing { channel }) {
-                app.notice = Some(notice);
-            }
+        if let Some(channel) = typing_in(app, before, &mut typed) {
+            // nobody asked for this, so nobody is told when it does not go
+            on_action(app, Action::Typing { channel });
         }
         let fetched = match &action {
             Action::FetchAttachment { url, .. } => Some(url.clone()),
@@ -6904,8 +6895,53 @@ pub fn run(
     }
 }
 
+/// where somebody is to be seen typing, when they are and it is time to say so again. discord
+/// shows the dots for ten seconds, so once in eight keeps them up, and takes them away with the
+/// message, so the next one starts over. `last` is where and when it was said before
+fn typing_in(app: &App, before: usize, last: &mut Option<(String, std::time::Instant)>) -> Option<String> {
+    if app.composer.is_empty() {
+        *last = None;
+    }
+    // putting a message right is not saying something new
+    let saying = app.editing && app.composer.len() > before && !app.composer.starts_with('/') && app.edit_target.is_none();
+    if !saying || !app.settings.typing {
+        return None;
+    }
+    let channel = app.composer_channel()?;
+    let lately = |(there, at): &(String, std::time::Instant)| *there == channel && at.elapsed().as_secs() < 8;
+    if last.as_ref().is_some_and(lately) {
+        return None;
+    }
+    *last = Some((channel.clone(), std::time::Instant::now()));
+    Some(channel)
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn typing_is_seen_in_each_channel_and_again_after_a_message() {
+        let mut app = main_app();
+        app.editing = true;
+        app.settings.typing = true;
+        app.thread_open = Some(("70".into(), "one".into()));
+        let mut last = None;
+        app.composer = "he".into();
+        assert_eq!(typing_in(&app, 1, &mut last).as_deref(), Some("70"));
+        assert_eq!(typing_in(&app, 1, &mut last), None, "it was just said");
+        // somewhere else it was not
+        app.thread_open = Some(("71".into(), "two".into()));
+        assert_eq!(typing_in(&app, 1, &mut last).as_deref(), Some("71"));
+        // the message went, and took the dots with it
+        app.composer.clear();
+        assert_eq!(typing_in(&app, 2, &mut last), None);
+        app.composer = "a".into();
+        assert_eq!(typing_in(&app, 0, &mut last).as_deref(), Some("71"));
+        app.composer = "/shrug".into();
+        assert_eq!(typing_in(&app, 0, &mut None), None);
+        app.start_edit("42".to_owned(), "better".to_owned());
+        assert_eq!(typing_in(&app, 0, &mut None), None, "an old message is being put right");
+    }
 
     #[test]
     fn m_silences_the_person_picked_and_says_so_to_the_backend() {

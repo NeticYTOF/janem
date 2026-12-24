@@ -2918,9 +2918,8 @@ async fn handle_command(
             Err(error) => fail(nonce, error).await,
         },
         Command::Typing { channel_id } => {
-            if let Err(error) = rest.typing(channel_id).await {
-                fail(String::new(), error).await;
-            }
+            // it is gone in ten seconds either way, and nobody asked for it by hand
+            let _ = rest.typing(channel_id).await;
         }
         Command::Search { nonce, channel_id, query, limit } => {
             let parsed = crate::search::Query::parse(&query);

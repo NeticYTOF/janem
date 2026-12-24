@@ -1644,16 +1644,24 @@ fn run_tui(
                 // what discord said rather than leaving the client on a dead session
                 leave(&mut handle, &mut runtime, &mut live);
                 let account = app.settings.account.clone();
-                let _ = TokenStore::Secure.clear_for(account.as_deref());
+                // a session that could not be forgotten is said out loud, because the
+                // next start would try it again and be refused again with the same words
+                let left_behind = TokenStore::Secure
+                    .clear_for(account.as_deref())
+                    .err()
+                    .map(|why| why.message().to_owned());
                 if let Some(id) = account.as_deref() {
                     let _ = TokenStore::Secure.forget_account(id);
                 }
                 let accounts = TokenStore::Secure.accounts().unwrap_or_default();
                 app.change_account();
                 app.set_accounts(account_rows(&accounts), None);
-                app.screen = Screen::Login(SignIn::failed(format!(
-                    "discord refused the session ({reason}), so it was forgotten"
-                )));
+                app.screen = Screen::Login(SignIn::failed(match left_behind {
+                    Some(why) => format!(
+                        "discord refused the session ({reason}), and it could not be forgotten ({why})"
+                    ),
+                    None => format!("discord refused the session ({reason}), so it was forgotten"),
+                }));
             }
             janem_tui::Outcome::SignOut => {
                 // the session was forgotten before this, so the client goes and the

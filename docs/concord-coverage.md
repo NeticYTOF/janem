@@ -26,7 +26,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | AUTH-010 | partial | `discord/auth.rs` TokenStore keeps it in the system's keychain. missing: a plain file mode and the choice between modes |
 | AUTH-011 | absent | `bin/main.rs` load_token reads no environment variable |
 | AUTH-012 | implemented | `bin/main.rs` Action::SignOut forgets the token and the account, `Outcome::SignOut` closes the session and puts the sign-in screen up with no restart asked for, and the row is on your own profile card as well as in the settings, asking twice from whichever list it was pressed in |
-| AUTH-013 | partial | no saved session opens the sign-in screen, and a keychain that will not open or a session discord refuses when the client starts both put that screen up with the reason instead of ending the program (`bin/main.rs`). missing: a session refused while the client is already running still only says so on the status line |
+| AUTH-013 | implemented | no saved session opens the sign-in screen; a keychain that will not open, a session discord refuses when the client starts, and a session refused while it is running all put that screen up with the reason (`bin/main.rs`, `Outcome::Refused`, `Connection::AuthFailed {{ reason }}`), and a session that could not be forgotten says so rather than being tried again next start |
 | AUTH-014 | absent | `discord/password_login.rs` http sends a user agent and nothing else, with no fingerprint or super properties |
 
 ## SHELL

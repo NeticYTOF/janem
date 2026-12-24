@@ -478,7 +478,7 @@ fn run_tui(
                 accounts.push(account);
             }
             app.set_accounts(account_rows(&accounts), current);
-            let started = start_backend(&config, token)?;
+            let started = start_backend(&app, &config, token)?;
             runtime = Some(started.0);
             handle = Some(started.1);
             live = Some(started.2);
@@ -1489,7 +1489,7 @@ fn run_tui(
                     .unwrap_or_else(|| "that account".to_owned());
                 match load_token(Some(&account))? {
                     Some(token) => {
-                        let started = start_backend(&config, token)?;
+                        let started = start_backend(&app, &config, token)?;
                         runtime = Some(started.0);
                         handle = Some(started.1);
                         live = Some(started.2);
@@ -1589,7 +1589,7 @@ fn open_session(
             );
         }
     }
-    let started = start_backend(config, token)?;
+    let started = start_backend(app, config, token)?;
     app.enter_main();
     Ok(started)
 }
@@ -1667,7 +1667,25 @@ fn leave(
 }
 
 /// start the backend and the pieces the interface reads from it
+/// the settings as they are now. the ones the file had when janem was opened are what a second
+/// account would be signed in with otherwise, whatever the screen says by then
+fn as_set(app: &App, config: &Config) -> Config {
+    let mut config = config.clone();
+    config.presence.status = app.settings.status.clone();
+    config.presence.activity = app.settings.activity.clone();
+    config
+}
+
+/// what a client starts out not knowing: that the filter is off, and that the microphone is shut
+fn first_told(app: &App) -> [Command; 2] {
+    [
+        Command::NoiseSuppression { on: app.settings.noise_suppression },
+        Command::Talking { on: app.mic_open, held: app.hold_to_talk },
+    ]
+}
+
 fn start_backend(
+    app: &App,
     config: &Config,
     token: String,
 ) -> anyhow::Result<(
@@ -1683,9 +1701,12 @@ fn start_backend(
         .build()?;
     // the client starts its tasks where it is made, and this thread is not one of the runtime's
     let inside = runtime.enter();
-    let janem_discord::Client { handle, events } = Client::spawn(config.clone(), token)?;
+    let janem_discord::Client { handle, events } = Client::spawn(as_set(app, config), token)?;
     let live = janem_tui::Live::new(handle.cache().clone(), events);
     drop(inside);
+    for command in first_told(app) {
+        runtime.block_on(handle.send(command))?;
+    }
     Ok((runtime, handle, live))
 }
 
@@ -1860,12 +1881,27 @@ mod tests {
             cache_dir: Some(folder.clone()),
             ..Config::default()
         };
-        let (runtime, handle, live) = start_backend(&config, "made up".to_owned()).expect("a client");
+        let app = App::new(Theme::default());
+        let (runtime, handle, live) = start_backend(&app, &config, "made up".to_owned()).expect("a client");
         // and the thread is left as it was, or the first command sent from it would panic
         assert!(tokio::runtime::Handle::try_current().is_err());
         runtime.block_on(async { tokio::task::yield_now().await });
         handle.shutdown();
         drop((live, handle, runtime));
         let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn a_client_starts_with_what_the_screen_says() {
+        let mut app = App::new(Theme::default());
+        app.settings.status = "invisible".to_owned();
+        app.settings.activity = Some("away".to_owned());
+        app.settings.noise_suppression = false;
+        app.mic_open = false;
+        // the file said something else when janem was opened
+        let config = as_set(&app, &Config::default());
+        assert_eq!((config.presence.status.as_str(), config.presence.activity.as_deref()), ("invisible", Some("away")));
+        let told = first_told(&app);
+        assert!(matches!(told, [Command::NoiseSuppression { on: false }, Command::Talking { on: false, held: false }]), "{told:?}");
     }
 }

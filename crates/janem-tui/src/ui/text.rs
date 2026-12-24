@@ -72,6 +72,34 @@ pub(super) fn fit_tail(text: &str, room: usize) -> String {
     format!("{head}\u{2026}{extension}")
 }
 
+/// a path cut short but for its end, which is the part that names the file
+///
+/// a path is read from its end: the folder it is in says where it is, and the name says
+/// what it is. a cut one starts with a mark, so half a folder name is never read as one
+pub(super) fn fit_path(text: &str, room: usize) -> String {
+    if cell_width(text) <= room || room < 4 {
+        return fit(text, room);
+    }
+    let mut kept: Vec<char> = Vec::new();
+    let mut used = 0;
+    for ch in text.chars().rev() {
+        let wide = ch.width().unwrap_or(0);
+        if used + wide > room - 1 {
+            break;
+        }
+        kept.push(ch);
+        used += wide;
+    }
+    let tail: String = kept.into_iter().rev().collect();
+    // a cut through the middle of a folder name says less than nothing, so the tail starts
+    // at the separator before it when there is one
+    let tail = match tail.find(['\\', '/']) {
+        Some(at) => tail[at..].to_owned(),
+        None => tail,
+    };
+    format!("\u{2026}{tail}")
+}
+
 /// wrap a paragraph to a width in cells
 pub fn wrap(text: &str, width: usize) -> Vec<String> {
     let width = width.max(1);

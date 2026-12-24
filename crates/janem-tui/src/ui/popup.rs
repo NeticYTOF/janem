@@ -12,7 +12,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
 
-use super::text::fit_keys;
+use super::text::{fit_keys, fit_path};
 use super::{cell_width, fit, person, plate, side, wrap};
 use crate::app::{App, Overlay, OverlayItem, OverlayKind};
 use crate::keymap::Binding;
@@ -237,8 +237,10 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
         String::new()
     };
     let title_room = ((end - left) as usize).saturating_sub(cell_width(&position) + 2);
+    // the files popup is named by the folder it is in, and a path is read from its end
+    let named = if kind == OverlayKind::Files { fit_path(&title, title_room) } else { fit(&title, title_room) };
     let heading = [
-        Span::styled(fit(&title, title_room), theme.bold(Token::TextStrong)),
+        Span::styled(named, theme.bold(Token::TextStrong)),
         Span::styled(format!("  {position}"), theme.style(Token::Faint)),
     ];
     paint::write(&mut page, left, 1, end, &heading);
@@ -656,16 +658,17 @@ fn rows(
                 theme.style(token),
             ));
         }
-        if short || long {
+        // only the row the keys are on is said whole under the list, so only that row
+        // decides how much room the saying takes: a list keeps no rows open for a row that
+        // is not being read, which is what left a short one with blanks under it
+        if (short || long) && here {
             let words = match (short, long) {
                 (true, true) => format!("{}  {description}", item.label),
                 (true, false) => item.label.clone(),
                 _ => description.clone(),
             };
-            cut = cut.max(wrap(&words, room).len().min(2));
-            if here {
-                whole_words = words;
-            }
+            cut = wrap(&words, room).len().min(2);
+            whole_words = words;
         }
         owners.resize(out.len(), None);
         owners.push(Some(index));

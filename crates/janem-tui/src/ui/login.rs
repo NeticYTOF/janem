@@ -358,8 +358,11 @@ fn lines(buf: &mut Buffer, app: &App, blocks: &[Block], area: Rect) {
 /// a line to type in: ruled under, with a mark in front of the one the letters go to
 fn field(buf: &mut Buffer, theme: &Theme, area: Rect, label: &str, text: &str, here: bool) {
     let style = theme.style(if here { Token::TextStrong } else { Token::Muted });
-    let x = area.x + 16;
-    paint::write(buf, area.x, area.y, x, &[Span::styled(label.to_owned(), style)]);
+    // the label takes sixteen cells where there are sixteen to spare. a narrow screen gives
+    // it less, because a field eleven cells wide shows the end of an address and nothing
+    // else, and the address is the thing being typed
+    let x = area.x + (area.width / 3).clamp(10, 16);
+    paint::write(buf, area.x, area.y, x, &[Span::styled(fit(label, (x - area.x).saturating_sub(2) as usize), style)]);
     let strip = Rect { x, width: area.right() - x, ..area };
     let rule = if here { Token::Accent } else { Token::BorderFocus };
     for at in strip.left()..strip.right() {
@@ -377,7 +380,12 @@ fn field(buf: &mut Buffer, theme: &Theme, area: Rect, label: &str, text: &str, h
         start = at;
     }
     let ink = theme.style(Token::Text).add_modifier(Modifier::UNDERLINED);
-    let words = [Span::styled(text[start..].to_owned(), ink)];
+    // a line that lost its start says so, rather than reading as an address that begins
+    // with the middle of one
+    let words = [Span::styled(
+        if start > 0 { format!("\u{2026}{}", &text[start..]) } else { text[start..].to_owned() },
+        ink,
+    )];
     let at = paint::write(buf, x + 1, area.y, strip.right(), &words);
     if here && at < strip.right() {
         buf[(at, area.y)].set_bg(theme.color(Token::Accent)).set_fg(theme.paper());

@@ -7,6 +7,36 @@ each key does, and what is rough about it. Everything here is committed and on `
 Nothing in this file is a promise that the shape is right. It is a description of what is
 there so a rework does not have to read the diff.
 
+## The line over the panes, and what a cut row costs (branch `work/agent-ui`, 2026-12-24)
+
+### One header row
+
+`ui/head.rs` draws one row over the four panes, the width of the window. Left: `janem` and
+the build's version. Right: a version newer than this one (`0.2.0 is out`), and the room for
+the deafened mark when there is a key for it.
+
+- The version is compared against `[workspace.package] version` in `Cargo.toml` on `main`,
+  read once at start by `janem_discord::update::latest` (6 second patience; nothing is said
+  when it cannot be read). Nothing is tagged or released for this, so the manifest is the
+  only thing that is asked. A version bumped there is what makes a running client say so.
+- `--latest 0.2.0` on a dumped frame draws the notice without a network.
+- `ui::main` lays the window out as header, panes, status. `Regions` are unchanged, so
+  everything that reads them is one row lower than it was.
+
+Still rough: the header says nothing about the account, the server or the call; it is only
+the build and what is newer.
+
+### Cuts that keep the part that matters
+
+- A field on the sign-in screen takes its label column from a third of the width (ten cells
+  at the smallest size, sixteen on a normal one), so 30x10 shows an address rather than the
+  last eleven cells of it, and a value that lost its start begins with a mark.
+- The files popup is named by its folder from the end (`ui/text.rs` `fit_path`), so a long
+  path keeps the folder it is in.
+- A list keeps no rows open for a whole-line that is not being read: only the row under the
+  cursor decides how many rows the saying under the list takes. A short card no longer ends
+  in blanks that belonged to a row nobody was on.
+
 ## Motion: what moves, and where it is decided
 
 Every movement is a number asked of `Motion` (`crates/janem-tui/src/motion.rs`) by name on the

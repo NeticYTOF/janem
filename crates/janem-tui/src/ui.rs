@@ -163,6 +163,12 @@ fn paint(buf: &mut Buffer, app: &App, area: Rect) {
             popup::draw_picture(buf, app, overlay, area);
             let shown = app.motion.enter("viewer", 200.0);
             paint::veil(buf, app.popup_area.get(), theme.paper(), 1.0 - shown);
+            // what is on screen is kept as a page, so closing the picture folds it back the
+            // way a popup goes instead of cutting straight to the room
+            let card = app.popup_area.get();
+            if card.width > 1 && card.height > 1 && app.motion.on() {
+                app.leaving.replace(Some(popup::keep(buf, card, overlay.kind)));
+            }
         } else {
             popup::draw(buf, app, overlay, area);
         }

@@ -144,6 +144,18 @@ impl Leaving {
     }
 }
 
+/// keep a box that is not a list - the picture viewer - as a page of its own, so closing it
+/// folds the way the rest do rather than cutting to the room
+pub(super) fn keep(buf: &Buffer, card: Rect, kind: OverlayKind) -> Leaving {
+    let mut page = Buffer::empty(Rect { x: 0, y: 0, width: card.width, height: card.height });
+    for y in 0..card.height {
+        for x in 0..card.width {
+            page[(x, y)] = buf[(card.x + x, card.y + y)].clone();
+        }
+    }
+    Leaving { page, card, kind, start: 0.0, fixed: 1, upward: false }
+}
+
 /// the popup that was here goes back the way it came. nothing waits for it: the keys are
 /// already in the pane under it
 pub(super) fn leave(buf: &mut Buffer, app: &App, area: Rect) {

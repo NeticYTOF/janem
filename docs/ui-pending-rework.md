@@ -7,6 +7,16 @@ each key does, and what is rough about it. Everything here is committed and on `
 Nothing in this file is a promise that the shape is right. It is a description of what is
 there so a rework does not have to read the diff.
 
+## Closing the picture viewer (branch `work/agent-ui`, 2026-12-24)
+
+The viewer used to cut straight to the room when it closed. What it drew is now kept as a
+page of its own (`ui/popup.rs` `keep`) and handed to the same `Leaving` that folds a popup
+back, so it folds and fades the way everything else does. `--dump-frame 80x24 --overlay
+viewer --after 40 --closing` draws it half folded.
+
+Still rough: while the box grows, the newest line of the conversation can sit under it for a
+frame or two.
+
 ## The panes, their widths, and being deafened (branch `work/agent-ui`, 2026-12-24)
 
 - **The servers have a width of their own.** `grid::rail_cells` / `grid::rail_setting` and

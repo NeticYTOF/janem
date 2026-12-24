@@ -3911,7 +3911,23 @@ pub fn suggest(app: &mut App) {
         && !rest.contains(' ')
     {
         let needle = rest.to_lowercase();
-        let all = &app.snapshot.commands;
+        // janem has some of its own, and one of those that is typed out goes with the next enter
+        let server = app.selected_guild().is_some_and(|row| row.id != "dm");
+        let own = |name: &str| crate::app::OWN_COMMANDS.iter().any(|(own, ..)| *own == name);
+        if own(&needle) {
+            app.autocomplete = None;
+            return;
+        }
+        let mine = crate::app::OWN_COMMANDS.iter().filter(|(name, ..)| app.edit_target.is_none() && (server || *name != "nick"));
+        let mine = mine.map(|(name, about, _)| crate::app::CommandRow {
+            name: (*name).to_owned(),
+            description: (*about).to_owned(),
+            ..Default::default()
+        });
+        // an app that has one by the same name never hears of it, so it is not offered
+        let theirs = app.snapshot.commands.iter().filter(|command| !own(&command.name)).cloned();
+        let all: Vec<_> = theirs.chain(mine).collect();
+        let all = &all;
         // the one that was typed out comes first, since enter takes it, and those that only
         // talk about the word come after every one that is called so
         let found = all.iter().filter_map(|command| {
@@ -3952,6 +3968,9 @@ pub fn suggest(app: &mut App) {
     {
         let name = &rest[..at];
         let args = rest[at..].trim_start();
+        if name == "find" && app.edit_target.is_none() {
+            return suggest_narrowing(app, start);
+        }
         if completing(app).is_some() {
             return suggest_offered(app);
         }
@@ -3994,6 +4013,47 @@ pub fn suggest(app: &mut App) {
         return;
     }
     suggest_names(app, start);
+}
+
+/// what a search can be narrowed to, for the `from:` or `in:` being typed. a name that is there
+/// in full is not offered again, so that enter looks for it
+fn suggest_narrowing(app: &mut App, start: usize) {
+    let token = &app.composer[start..app.composer_cursor_byte()];
+    let (by, typed) = token.split_once(':').unwrap_or_default();
+    let needle = plain(typed.trim_start_matches(['@', '#']));
+    let mut found: Vec<(u8, (String, String))> = Vec::new();
+    match by {
+        "from" | "mentions" => {
+            for member in app.snapshot.members.iter().chain(&app.snapshot.party) {
+                // the name of the account is only one person's, and has no spaces in it
+                let word = if member.username.is_empty() { &member.name } else { &member.username };
+                let how = answers(&member.name, &needle).into_iter().chain(answers(&member.username, &needle)).min();
+                let label = if member.name == *word { member.name.clone() } else { format!("{}  {}", member.name, member.username) };
+                found.extend(how.filter(|how| *how < 2).map(|how| (how, (label, word.clone()))));
+            }
+        }
+        // a conversation has no channels in it
+        "in" if app.selected_guild().is_some_and(|row| row.id != "dm") => {
+            let places = app.snapshot.channels.iter().filter(|place| !place.is_category && !place.name.contains(char::is_whitespace));
+            found.extend(places.filter_map(|place| Some((answers(&place.name, &needle)?, (place.name.clone(), place.name.clone())))));
+        }
+        "has" => {
+            let kinds = janem_discord::SEARCH_HAS.iter().filter(|kind| kind.starts_with(&needle));
+            found.extend(kinds.map(|kind| (0, ((*kind).to_owned(), (*kind).to_owned()))));
+        }
+        _ => {}
+    }
+    let whole = found.iter().any(|(_, (_, name))| plain(name) == needle);
+    let items: Vec<_> = best(found).map(|(label, name)| (label, format!("{by}:{} ", as_one_word(&name)))).collect();
+    app.autocomplete = (!whole && !items.is_empty()).then(|| crate::app::Autocomplete {
+        trigger: '/',
+        query: typed.to_owned(),
+        title: Some(by.to_owned()),
+        start,
+        items,
+        codes: Vec::new(),
+        selected: 0,
+    });
 }
 
 /// a choice as it is typed: one with a space in it goes between quotes
@@ -4228,7 +4288,8 @@ fn name_typed(app: &App) -> Option<(String, String)> {
     }
     let guild = app.selected_guild().filter(|row| row.id != "dm")?;
     let word = app.composer[..app.composer_cursor_byte()].rsplit(char::is_whitespace).next()?;
-    let needle = word.strip_prefix('@').filter(|needle| !needle.is_empty())?;
+    let narrowed = || word.strip_prefix("from:").or_else(|| word.strip_prefix("mentions:")).filter(|_| app.composer.starts_with("/find "));
+    let needle = word.strip_prefix('@').or_else(narrowed).filter(|needle| !needle.is_empty())?;
     Some((guild.id.clone(), needle.to_lowercase()))
 }
 
@@ -10355,6 +10416,48 @@ mod tests {
         handle_key(&mut app, key(KeyCode::Tab));
         assert_eq!(app.composer, "/thread add ");
         assert!(app.autocomplete.is_none(), "the box closes on the pick");
+    }
+
+    #[test]
+    fn what_janem_does_itself_is_in_the_list_of_commands() {
+        let mut app = main_app();
+        app.editing = true;
+        let type_out = |app: &mut App, text: &str| {
+            app.take_composer();
+            app.autocomplete = None;
+            app.editing = true;
+            for ch in text.chars() {
+                handle_key(app, key(KeyCode::Char(ch)));
+            }
+        };
+        let labels = |app: &App| {
+            let list = app.autocomplete.as_ref().map(|list| list.items.iter().map(|(label, _)| label.clone()).collect::<Vec<_>>());
+            list.unwrap_or_default()
+        };
+        type_out(&mut app, "/fi");
+        assert!(labels(&app)[0].starts_with("/find  "), "{:?}", labels(&app));
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(app.composer, "/find ");
+        assert!(crate::dump_frame(&app, 120, 40).contains("/find takes words"), "it says what it can do");
+        // one that is typed out goes with one enter, as it always did
+        type_out(&mut app, "/shrug");
+        assert!(matches!(handle_key(&mut app, key(KeyCode::Enter)), Action::Send(face) if face.contains("ツ")));
+        // and what a search is narrowed by is offered by the names on screen
+        type_out(&mut app, "/find tea from:agn");
+        assert!(labels(&app)[0].starts_with("agneya"), "{:?}", labels(&app));
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert!(app.composer.starts_with("/find tea from:") && app.composer.ends_with(' '), "{}", app.composer);
+        type_out(&mut app, "/find has:im");
+        assert_eq!(labels(&app), ["image"]);
+        type_out(&mut app, "/find tea has:image");
+        assert!(app.autocomplete.is_none(), "there is nothing to finish, so enter looks for it");
+        type_out(&mut app, "/find in:gen");
+        assert!(app.autocomplete.is_none(), "a conversation has no channels in it");
+        app.guild_index = 1;
+        type_out(&mut app, "/find in:gen");
+        assert_eq!(labels(&app)[0], "general");
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(app.composer, "/find in:general ");
     }
 
     #[test]

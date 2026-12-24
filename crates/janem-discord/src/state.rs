@@ -391,6 +391,29 @@ impl Cache {
         self.messages.get(&channel)?.iter().rev().find(|m| m.id == id)
     }
 
+    /// somebody by what they sign in with, what they are called in a server, or the name they
+    /// go by everywhere, and this account by `me`
+    pub fn person_called(&self, guild: Option<GuildId>, name: &str) -> Option<UserId> {
+        let name = name.trim_start_matches('@').to_lowercase();
+        let same = |other: Option<&str>| other.is_some_and(|other| other.to_lowercase() == name);
+        let here = || {
+            let members = self.members.get(&guild?)?.iter();
+            let called = |id: &UserId, member: &Member| same(member.nick.as_deref()) || self.users.get(id).is_some_and(|user| same(Some(user.display_name())));
+            members.filter(|(id, member)| called(id, member)).map(|(id, _)| *id).min()
+        };
+        let anywhere = || self.users.values().filter(|user| same(Some(user.display_name()))).map(|user| user.id).min();
+        let me = || self.me.as_ref().map(|me| me.id).filter(|_| name == "me");
+        self.user_named(&name).or_else(me).or_else(here).or_else(anywhere)
+    }
+
+    /// a channel of a server by its name. a text channel comes before a voice one called the same
+    pub fn channel_called(&self, guild: GuildId, name: &str) -> Option<ChannelId> {
+        let name = name.trim_start_matches('#').to_lowercase();
+        let same = |place: &&Channel| place.kind != 4 && place.name.as_deref().is_some_and(|other| other.to_lowercase() == name);
+        let found = self.all_channels().filter(|place| place.guild_id == Some(guild)).filter(same);
+        found.min_by_key(|place| (place.kind != 0, place.id)).map(|place| place.id)
+    }
+
     /// somebody by the name they sign in with
     pub fn user_named(&self, name: &str) -> Option<UserId> {
         self.users.values().find(|user| user.username.eq_ignore_ascii_case(name)).map(|user| user.id)

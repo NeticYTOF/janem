@@ -2414,7 +2414,12 @@ async fn answer(rest: &Rest, cache: &CacheView, ask: crate::Ask) -> Result<Vec<c
         }
         Ask::ArchivedPrivate(channel, before) => private_threads(rest, cache, channel, Some(before)).await?,
         Ask::Search { guild, channel, words, page } => {
-            let query = search_query(&words, |name| cache.read(|cache| cache.user_named(name)));
+            let person = |name: &str| cache.read(|cache| cache.person_called(guild, name));
+            let place = |name: &str| cache.read(|cache| cache.channel_called(guild?, name));
+            let query = match search_query(&words, person, place) {
+                Ok(query) => query,
+                Err(why) => return Ok(vec![Row::said(why)]),
+            };
             let offset = crate::ask::search_offset(page);
             let path = match guild {
                 Some(guild) => format!("/guilds/{guild}/messages/search?{query}&offset={offset}"),
@@ -4317,6 +4322,40 @@ mod tests {
             let rows = answer(&rest, &cache, Ask::Archived(ChannelId(8), None)).await.unwrap();
             assert_eq!(texts(&rows), ["t19"]);
             assert!(asked.recv().await.unwrap().contains("/channels/8/threads/archived/public"));
+            assert!(asked.try_recv().is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_search_takes_the_names_that_are_on_screen() {
+        let (base, mut asked) = answering(&[("GET /guilds/3/messages/search", r#"{ "messages": [], "total_results": 0 }"#)]).await;
+        let rest = Rest::with_base("t".to_owned(), &base).unwrap();
+        let cache = CacheView::new(Cache::new());
+        let person = |id: &str, name: &str, shown: &str, nick: Value| json!({ "user": { "id": id, "username": name, "global_name": shown }, "nick": nick, "roles": [] });
+        let place = json!({ "id": "3", "name": "x", "channels": [{ "id": "7", "type": 0, "name": "general" }, { "id": "8", "type": 4, "name": "general" }],
+            "members": [person("20", "wren.k", "Wren", Value::Null), person("21", "al_1990", "Al", json!("Big Al"))] });
+        let other = json!({ "id": "4", "name": "y", "channels": [{ "id": "9", "type": 0, "name": "elsewhere" }] });
+        let ready = json!({ "user": { "id": "1", "username": "sam" }, "guilds": [place, other] });
+        cache.writer().write().unwrap().apply("READY", &ready).unwrap();
+        for (words, sent) in [
+            ("from:wren.k tea", "content=tea&author_id=20"),
+            ("from:Wren tea", "content=tea&author_id=20"),
+            ("from:@wren tea", "content=tea&author_id=20"),
+            ("from:\"big al\" tea", "content=tea&author_id=21"),
+            ("mentions:me", "mentions=1"),
+            ("in:general in:#general tea", "content=tea&channel_id=7&channel_id=7"),
+            ("\"from:nobody\"", "content=%22from%3Anobody%22"),
+        ] {
+            let ask = crate::Ask::Search { guild: Some(GuildId(3)), channel: ChannelId(7), words: words.to_owned(), page: 0 };
+            answer(&rest, &cache, ask).await.unwrap();
+            let line = asked.recv().await.unwrap();
+            assert!(line.starts_with(&format!("GET /guilds/3/messages/search?{sent}&offset=0 ")), "{words}: {line}");
+        }
+        // a name that is nobody's is said, and not looked for as if it was a word
+        for (words, why) in [("from:nobody tea", "nobody called nobody"), ("in:elsewhere tea", "no channel called elsewhere"), ("from: tea", "from: wants")] {
+            let ask = crate::Ask::Search { guild: Some(GuildId(3)), channel: ChannelId(7), words: words.to_owned(), page: 0 };
+            let rows = answer(&rest, &cache, ask).await.unwrap();
+            assert!(rows.len() == 1 && rows[0].text.contains(why), "{rows:?}");
             assert!(asked.try_recv().is_err());
         }
     }

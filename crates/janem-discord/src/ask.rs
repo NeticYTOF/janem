@@ -182,38 +182,67 @@ pub(crate) fn search_more(body: &Value, page: u32) -> Option<u64> {
 fn id_from_day(day: &str) -> Option<u64> {
     const DISCORD_EPOCH: i64 = 1_420_070_400_000;
     let date = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()?;
-    let midnight = date.and_hms_opt(0, 0, 0)?;
-    let since = midnight.and_utc().timestamp_millis() - DISCORD_EPOCH;
+    // the day is the one on the clock here
+    let midnight = date.and_hms_opt(0, 0, 0)?.and_local_timezone(chrono::Local).earliest()?;
+    let since = midnight.timestamp_millis() - DISCORD_EPOCH;
     (since >= 0).then(|| (since as u64) << 22)
 }
 
-/// `from:name` and `has:image` narrow a search, and everything else is looked for
-pub(crate) fn search_query(typed: &str, person: impl Fn(&str) -> Option<UserId>) -> String {
+/// the words of a search. a name between quotes after a colon can have spaces in it
+fn search_words(typed: &str) -> Vec<String> {
+    let mut words = vec![String::new()];
+    let mut open = false;
+    for ch in typed.chars() {
+        let word = words.last_mut().expect("there is always one");
+        if ch == '"' && (open || word.ends_with(':')) {
+            open = !open;
+        } else if ch.is_whitespace() && !open {
+            words.push(String::new());
+        } else {
+            word.push(ch);
+        }
+    }
+    words.retain(|word| !word.is_empty());
+    words
+}
+
+/// `from:name`, `in:channel` and `has:image` narrow a search, and everything else is looked
+/// for. a name that is nobody's comes back as words that say so
+pub(crate) fn search_query(
+    typed: &str,
+    person: impl Fn(&str) -> Option<UserId>,
+    place: impl Fn(&str) -> Option<ChannelId>,
+) -> Result<String, String> {
     let mut content = Vec::new();
     let mut narrow = String::new();
-    for word in typed.split_whitespace() {
-        if let Some(who) = word.strip_prefix("from:").and_then(&person) {
-            narrow.push_str(&format!("&author_id={who}"));
-        } else if let Some(who) = word.strip_prefix("mentions:").and_then(&person) {
-            narrow.push_str(&format!("&mentions={who}"));
-        } else if let Some(what) = word
-            .strip_prefix("has:")
-            .filter(|what| ["link", "embed", "file", "video", "image", "sound", "sticker"].contains(what))
-        {
-            narrow.push_str(&format!("&has={what}"));
-        } else if word == "pinned:true" {
-            narrow.push_str("&pinned=true");
-        } else if let Some(when) = word.strip_prefix("before:").and_then(id_from_day) {
-            narrow.push_str(&format!("&max_id={when}"));
-        } else if let Some(when) = word.strip_prefix("after:").and_then(id_from_day) {
-            narrow.push_str(&format!("&min_id={when}"));
-        } else {
-            content.push(word);
+    for word in search_words(typed) {
+        let (by, value) = word.split_once(':').unwrap_or(("", &word));
+        match by {
+            "from" | "mentions" | "in" if value.is_empty() => return Err(format!("{by}: wants a name right after it")),
+            "from" | "mentions" => {
+                let who = person(value).ok_or_else(|| format!("nobody called {value} is known here"))?;
+                let what = if by == "from" { "author_id" } else { "mentions" };
+                narrow.push_str(&format!("&{what}={who}"));
+            }
+            "in" => {
+                let at = place(value).ok_or_else(|| format!("there is no channel called {value} here"))?;
+                narrow.push_str(&format!("&channel_id={at}"));
+            }
+            "has" if SEARCH_HAS.contains(&value) => narrow.push_str(&format!("&has={value}")),
+            "pinned" if ["true", "false"].contains(&value) => narrow.push_str(&format!("&pinned={value}")),
+            "before" | "after" if id_from_day(value).is_some() => {
+                let what = if by == "before" { "max_id" } else { "min_id" };
+                narrow.push_str(&format!("&{what}={}", id_from_day(value).unwrap_or_default()));
+            }
+            _ => content.push(word),
         }
     }
     let content = crate::rest::encode_query(&content.join(" "));
-    if content.is_empty() { narrow.trim_start_matches('&').to_owned() } else { format!("content={content}{narrow}") }
+    Ok(if content.is_empty() { narrow.trim_start_matches('&').to_owned() } else { format!("content={content}{narrow}") })
 }
+
+/// what a message can be looked for by having
+pub const SEARCH_HAS: [&str; 8] = ["link", "embed", "file", "video", "image", "sound", "sticker", "poll"];
 
 #[cfg(test)]
 mod tests {
@@ -247,29 +276,32 @@ mod tests {
     #[test]
     fn a_search_narrows_by_who_and_what_and_looks_for_the_rest() {
         let person = |name: &str| (name == "wren").then_some(UserId(7));
-        assert_eq!(search_query("from:wren has:image the backup", person), "content=the+backup&author_id=7&has=image");
-        assert_eq!(search_query("has:link", person), "has=link");
-        // somebody unknown is just a word
-        assert!(search_query("from:nobody", person).starts_with("content="));
+        let place = |_: &str| None::<ChannelId>;
+        let query = |typed: &str| search_query(typed, person, place);
+        assert_eq!(query("from:wren has:image the backup").unwrap(), "content=the+backup&author_id=7&has=image");
+        assert_eq!(query("has:link").unwrap(), "has=link");
+        // somebody unknown is not a word to look for, and an address is
+        assert!(query("from:nobody").is_err());
+        assert_eq!(query("https://a.b").unwrap(), "content=https%3A%2F%2Fa.b");
     }
 
     #[test]
     fn a_search_can_be_narrowed_to_a_day() {
-        let person = |_: &str| None::<UserId>;
+        let search_query = |typed: &str| search_query(typed, |_| None, |_| None).unwrap();
         let day = super::id_from_day("2026-01-01").expect("a real day");
         // before: keeps what came before that day began, after: what came since
         assert_eq!(
-            search_query("before:2026-01-01 the backup", person),
+            search_query("before:2026-01-01 the backup"),
             format!("content=the+backup&max_id={day}")
         );
         assert_eq!(
-            search_query("after:2026-01-01 the backup", person),
+            search_query("after:2026-01-01 the backup"),
             format!("content=the+backup&min_id={day}")
         );
         // later days are larger ids, which is what makes the window work
         assert!(super::id_from_day("2026-06-01").unwrap() > day);
         // a date that is not a date stays a word
-        assert_eq!(search_query("before:soon", person), "content=before%3Asoon");
+        assert_eq!(search_query("before:soon"), "content=before%3Asoon");
     }
 
     #[test]

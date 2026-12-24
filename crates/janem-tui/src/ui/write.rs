@@ -35,6 +35,11 @@ pub(super) fn command_hint(app: &App) -> Option<String> {
     let at = rest.find(char::is_whitespace)?;
     let name = &rest[..at];
     let args = rest[at..].trim_start();
+    if let Some((_, _, takes)) = crate::app::OWN_COMMANDS.iter().find(|(own, ..)| *own == name) {
+        // what a search can be narrowed by is worth having there while it is written
+        let said = !takes.is_empty() && (args.is_empty() || name == "find") && app.edit_target.is_none();
+        return said.then(|| format!("/{name} takes {takes}"));
+    }
     let command = app.command(name)?;
     let wanted = command.wanted_next(args)?;
     Some(format!("/{} takes {wanted}", command.name))

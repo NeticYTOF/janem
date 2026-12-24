@@ -548,6 +548,21 @@ pub struct CommandRow {
     pub options: Vec<CommandOptionRow>,
 }
 
+/// what janem does itself with a slash: the name, what it is for, and what it takes
+pub const OWN_COMMANDS: &[(&str, &str, &str)] = &[
+    ("find", "look for messages everywhere in here", "words, and from: in: has: mentions: before: after:"),
+    ("attach", "send a file, or pick one from a list", "a path, and what to say with it"),
+    ("nick", "change what you are called in this server", "a name"),
+    ("pronouns", "change the pronouns on your profile", "your pronouns"),
+    ("note", "keep a note on whoever is picked in the people list", "the note, that only you see"),
+    ("me", "say what you are doing", "what you are doing"),
+    ("spoiler", "hide the words until somebody wants to see them", "the words to hide"),
+    ("tts", "have the words read aloud", "the words"),
+    ("shrug", "put a shrug after the words", ""),
+    ("tableflip", "throw a table after the words", ""),
+    ("unflip", "put the table back after the words", ""),
+];
+
 /// what the words after a command name still want
 #[derive(Debug, Clone, Copy)]
 pub enum Wanted<'a> {

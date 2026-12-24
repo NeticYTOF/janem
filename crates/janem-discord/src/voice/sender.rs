@@ -11,6 +11,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use tokio::sync::mpsc::UnboundedReceiver;
+
 use crate::error::Error;
 
 use super::audio::{self, Block, Collector, Encoder};
@@ -27,7 +29,8 @@ const QUEUE_LIMIT: usize = 50;
 /// how long after the last frame we tell the server he stopped talking
 const TAIL: Duration = Duration::from_millis(250);
 
-/// open the microphone and send sound until the call ends or the device goes away
+/// send what the microphone hears until the call ends. without one, or once it has gone away,
+/// silence goes out: the server only sends the others' sound to somebody it hears from
 ///
 /// `open` is the microphone's gate. while it is shut the sound is thrown away instead
 /// of sent, and silence goes out in its place: discord expects a packet every twenty
@@ -35,12 +38,15 @@ const TAIL: Duration = Duration::from_millis(250);
 /// than absent. that is what push to talk needs.
 pub async fn run(
     mut call: VoiceConnection,
-    device: Option<String>,
+    microphone: Option<(audio::Capture, UnboundedReceiver<Vec<i16>>)>,
     open: Arc<AtomicBool>,
     noise_on: Arc<AtomicBool>,
 ) -> Result<(), Error> {
-    let (capture, mut sound) = audio::open(device.as_deref())?;
-    tracing::info!("voice: sending from {}", capture.device_line());
+    // the device is open for as long as this is held
+    let (_capture, mut sound) = microphone.unzip();
+    if let Some(capture) = &_capture {
+        tracing::info!("voice: sending from {}", capture.device_line());
+    }
 
     let mut encoder = Encoder::new()?;
     let mut noise = Noise::new();
@@ -55,12 +61,11 @@ pub async fn run(
 
     loop {
         tokio::select! {
-            chunk = sound.recv() => {
+            chunk = async { sound.as_mut()?.recv().await }, if sound.is_some() => {
                 let Some(chunk) = chunk else {
-                    // the device stopped. say he is quiet and end cleanly rather than
-                    // leave the ring around his name lit forever
-                    let _ = call.speaking(false);
-                    return Ok(());
+                    // the device stopped, and the rest of the call goes on without it
+                    sound = None;
+                    continue;
                 };
                 for block in collector.push(&chunk) {
                     if queue.len() >= QUEUE_LIMIT {
@@ -70,7 +75,7 @@ pub async fn run(
                 }
             }
             _ = ticker.tick() => {
-                if !open.load(Ordering::Relaxed) {
+                if sound.is_none() || !open.load(Ordering::Relaxed) {
                     // a shut microphone drops what it caught rather than sending it
                     // late, and the ring around the name goes out
                     queue.clear();

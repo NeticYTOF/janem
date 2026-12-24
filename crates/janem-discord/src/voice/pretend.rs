@@ -224,6 +224,69 @@ mod encrypted {
         assert_eq!(keys.decrypt_opus(1, &sealed).unwrap(), b"an opus frame");
     }
 
+    #[cfg(feature = "audio")]
+    #[tokio::test]
+    async fn somebody_without_a_microphone_stays_in_the_call() {
+        let (one, mut a, _) = come(1).await;
+        let (two, mut b, _) = come(2).await;
+        a.seat(100).await;
+        b.seat(200).await;
+        let (one, two) = (one.await.unwrap().unwrap(), two.await.unwrap().unwrap());
+        exchange(&mut a, &mut b, 11).await;
+        begin(&mut a, &mut b).await;
+        let on = || std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let sending = tokio::spawn(crate::voice::sender::run(one, None, on(), on()));
+        // the server hears from them, or it would send them nothing
+        for _ in 0..3 {
+            let mut packet = [0u8; 512];
+            let wait = std::time::Duration::from_secs(2);
+            let heard = tokio::time::timeout(wait, a.udp.recv_from(&mut packet)).await.expect("nothing was sent");
+            assert!(packet::open(&two.key, &packet[..heard.unwrap().0]).is_ok());
+        }
+        assert!(!sending.is_finished());
+        sending.abort();
+    }
+
+    #[cfg(feature = "audio")]
+    #[tokio::test]
+    async fn somebody_without_a_speaker_still_sees_who_is_talking() {
+        let (one, mut a, _) = come(1).await;
+        let (two, mut b, _) = come(2).await;
+        a.seat(100).await;
+        b.seat(200).await;
+        let (mut one, two) = (one.await.unwrap().unwrap(), two.await.unwrap().unwrap());
+        exchange(&mut a, &mut b, 11).await;
+        b.say(json!({ "op": 5, "d": { "speaking": 1, "ssrc": 100, "user_id": "1" } })).await;
+        begin(&mut a, &mut b).await;
+        let (events, mut told) = tokio::sync::mpsc::channel(8);
+        let port = two.socket_handle().local_addr().unwrap().port();
+        let listening = tokio::spawn(crate::voice::receive::run(
+            two.socket_handle(), two.key_bytes(), None, two.dave.clone(), two.callers.clone(), events,
+        ));
+        let mut encoder = crate::voice::audio::Encoder::new().unwrap();
+        let mut tone = [0i16; crate::voice::audio::FRAME_VALUES];
+        for (at, value) in tone.iter_mut().enumerate() {
+            *value = (((at / 2) as f32 * 0.05).sin() * 8000.0) as i16;
+        }
+        let talk = async {
+            loop {
+                one.send_frame(&encoder.encode(&tone).unwrap()).await.unwrap();
+                let mut packet = [0u8; 2048];
+                let (length, _) = a.udp.recv_from(&mut packet).await.unwrap();
+                b.udp.send_to(&packet[..length], ("127.0.0.1", port)).await.unwrap();
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        };
+        let seen = tokio::select! {
+            () = talk => unreachable!(),
+            seen = tokio::time::timeout(std::time::Duration::from_secs(5), told.recv()) => seen,
+        };
+        assert!(matches!(seen.expect("nobody was talking"),
+            Some(crate::client::ClientEvent::VoiceSpeaking { user_ids }) if user_ids == ["1"]));
+        assert!(!listening.is_finished());
+        listening.abort();
+    }
+
     #[cfg(feature = "video")]
     #[tokio::test]
     async fn a_screen_that_is_shared_is_seen_by_who_is_let_in() {

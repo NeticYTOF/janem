@@ -178,7 +178,8 @@ impl Jitter {
 pub async fn run(
     socket: Arc<UdpSocket>,
     key: Vec<u8>,
-    output: Output,
+    // without one the pictures and who is talking still come
+    output: Option<Output>,
     dave: Option<super::DaveSlot>,
     callers: super::CallersHandle,
     events: tokio::sync::mpsc::Sender<crate::client::ClientEvent>,
@@ -303,7 +304,9 @@ pub async fn run(
                 {
                     callers.shape(user, &mut shaped);
                 }
-                output.push(&shaped);
+                if let Some(output) = &output {
+                    output.push(&shaped);
+                }
                 played += 1;
                 if let Some(user) = waiting.user {
                     heard.insert(user, std::time::Instant::now());

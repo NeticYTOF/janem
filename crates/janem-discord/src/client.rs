@@ -878,8 +878,16 @@ async fn join_call(
 ) -> Result<(), crate::error::Error> {
     #[cfg(feature = "audio")]
     {
-        let output = crate::voice::audio::open_output(speaker.as_deref())?;
-        tracing::info!("voice: playing to {}", output.device_line());
+        let output = crate::voice::audio::open_output(speaker.as_deref());
+        let input = crate::voice::audio::open(microphone.as_deref());
+        // one that is missing takes its own half of the call and not the other
+        let (output, input, missing) = halves(output, input)?;
+        if let Some(output) = &output {
+            tracing::info!("voice: playing to {}", output.device_line());
+        }
+        if let Some(missing) = missing {
+            let _ = events.send(ClientEvent::Error(missing)).await;
+        }
         // the same socket carries sound both ways, so the listener gets a handle to
         // it rather than a second socket the server does not know about
         // leaving drops this where it stands, and the listener has to go with it, or the
@@ -892,7 +900,7 @@ async fn join_call(
             call.callers.clone(),
             events.clone(),
         )));
-        crate::voice::sender::run(call, microphone, gate, noise).await
+        crate::voice::sender::run(call, input, gate, noise).await
     }
     #[cfg(not(feature = "audio"))]
     {
@@ -1912,7 +1920,10 @@ async fn watch_share(
     events: mpsc::Sender<ClientEvent>,
 ) -> Result<(), Error> {
     let mut share = crate::voice::stream::watch(&ticket, &user_id).await?;
-    let output = crate::voice::audio::open_output(speaker.as_deref())?;
+    // a share is there to be seen, with or without its sound
+    let output = crate::voice::audio::open_output(speaker.as_deref())
+        .inspect_err(|error| tracing::warn!("share: no sound: {}", error.message()))
+        .ok();
     let (pictures, mut seen) = mpsc::channel(8);
     let listen = crate::voice::receive::run(
         share.socket_handle(), share.key_bytes(), output, share.dave.clone(), share.callers.clone(), pictures,
@@ -1930,6 +1941,19 @@ async fn watch_share(
         why = share.ended() => Err(why),
         () = show => Ok(()),
     }
+}
+
+/// the speaker and the microphone, and what to say when one of them is not there. without
+/// either there is no call to be had
+#[cfg(any(feature = "audio", test))]
+fn halves<O, I>(output: Result<O, Error>, input: Result<I, Error>) -> Result<(Option<O>, Option<I>, Option<Error>), Error> {
+    let why = |half: &str, error: Error| Some(Error::Internal(format!("{half}: {}", error.message())));
+    Ok(match (output, input) {
+        (Ok(output), Ok(input)) => (Some(output), Some(input), None),
+        (Ok(output), Err(error)) => (Some(output), None, why("you can listen but not speak", error)),
+        (Err(error), Ok(input)) => (None, Some(input), why("you can speak but not hear", error)),
+        (Err(_), Err(error)) => return Err(error),
+    })
 }
 
 /// a task that is over when whoever started it is
@@ -3345,6 +3369,20 @@ mod tests {
         bench.commands.send(Command::Talking { on: true, held: false }).await.unwrap();
         assert_eq!(told(&mut bench).await, false);
         assert!(!shut(&bench));
+    }
+
+    #[test]
+    fn a_missing_device_costs_its_own_half_of_the_call() {
+        let gone = |what: &str| Error::Protocol(format!("no {what}"));
+        let (output, input, said) = super::halves(Ok(1), Err::<u8, _>(gone("microphone"))).unwrap();
+        assert_eq!((output, input), (Some(1), None));
+        let said = said.unwrap().message();
+        assert!(said.starts_with("you can listen but not speak") && said.contains("no microphone"), "{said}");
+        let (output, input, said) = super::halves(Err::<u8, _>(gone("speaker")), Ok(2)).unwrap();
+        assert_eq!((output, input), (None, Some(2)));
+        assert!(said.unwrap().message().starts_with("you can speak but not hear"));
+        assert!(matches!(super::halves(Ok(1), Ok(2)), Ok((Some(1), Some(2), None))));
+        assert!(super::halves::<u8, u8>(Err(gone("speaker")), Err(gone("microphone"))).is_err());
     }
 
     #[tokio::test]

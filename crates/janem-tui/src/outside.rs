@@ -180,6 +180,19 @@ fn split(editor: &str) -> (String, Vec<String>) {
     (program.to_owned(), rest.split_whitespace().map(str::to_owned).collect())
 }
 
+/// what an editor saved, in whichever way it writes words down. a letter that cannot be read is
+/// one letter, and not a reason to lose the rest
+fn words(bytes: &[u8]) -> String {
+    let text = match bytes.strip_prefix(b"\xff\xfe") {
+        Some(wide) => {
+            let units: Vec<u16> = wide.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
+            String::from_utf16_lossy(&units)
+        }
+        None => String::from_utf8_lossy(bytes).into_owned(),
+    };
+    text.trim_start_matches('\u{feff}').to_owned()
+}
+
 /// open `draft` in `editor`, wait for it to be closed, and give back what was saved
 pub fn edit(draft: &str, editor: &str) -> Result<String, String> {
     let stamp = std::time::SystemTime::now()
@@ -203,8 +216,8 @@ pub fn edit(draft: &str, editor: &str) -> Result<String, String> {
         ran = run(&format!("{program}.cmd"));
     }
     let out = match ran {
-        Ok(status) if status.success() => std::fs::read_to_string(&path)
-            .map(|text| clean(&text).trim_end_matches('\n').to_owned())
+        Ok(status) if status.success() => std::fs::read(&path)
+            .map(|bytes| clean(&words(&bytes)).trim_end_matches('\n').to_owned())
             .map_err(|err| format!("could not read the draft back: {err}")),
         Ok(_) => Err(format!("{program} gave up, so the draft is as it was")),
         Err(_) => Err(format!("{program} would not start: set EDITOR to the one you use")),
@@ -304,6 +317,24 @@ mod tests {
         assert_eq!(edit("two\nlines", quiet), Ok("two\nlines".to_owned()));
         let said = edit("kept", "no-such-editor-anywhere").unwrap_err();
         assert!(said.contains("set EDITOR"), "{said}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_draft_is_not_lost_to_how_an_editor_saved_it() {
+        let folder = std::env::temp_dir().join(format!("janem-editor-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (saved, editor) = (folder.join("saved"), folder.join("editor.cmd"));
+        std::fs::write(&editor, format!("@copy /y \"{}\" %1 >nul", saved.display())).unwrap();
+        let wide: Vec<u8> = "\u{feff}/shrug é".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let came: Vec<_> = [&b"\xef\xbb\xbf/shrug \xc3\xa9\r\n"[..], &wide, b"caf\xe9 today"]
+            .map(|bytes| {
+                std::fs::write(&saved, bytes).unwrap();
+                edit("before", editor.to_str().unwrap())
+            })
+            .into();
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!(came, [Ok("/shrug é".to_owned()), Ok("/shrug é".to_owned()), Ok("caf\u{fffd} today".to_owned())]);
     }
 
     #[test]

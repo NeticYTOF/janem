@@ -111,6 +111,18 @@ impl Canvas {
         Self { w: w as f32, h: h as f32, paper, dots: vec![paper; w * h], within: (0, 0, w as i32, h as i32), veil }
     }
 
+    /// how clear of words a stretch of it is, nought to one
+    pub fn clear(&self, from: Point, to: Point) -> f32 {
+        let (mut sum, mut count) = (0.0, 0.0f32);
+        for y in (from.1.max(0.0) as usize..to.1.clamp(0.0, self.h) as usize).step_by(4) {
+            for x in (from.0.max(0.0) as usize..to.0.clamp(0.0, self.w) as usize).step_by(4) {
+                sum += self.veil[y * self.w as usize + x];
+                count += 1.0;
+            }
+        }
+        sum / count.max(1.0)
+    }
+
     /// lay a colour over one dot
     pub fn dot(&mut self, x: i32, y: i32, color: Rgb, much: f32) {
         let (x0, y0, x1, y1) = self.within;
@@ -170,6 +182,17 @@ impl Canvas {
             }
         });
         out
+    }
+
+    /// paint nothing further down than this until `whole` is given back what this says
+    pub fn under(&mut self, y: f32) -> (i32, i32, i32, i32) {
+        let all = self.within;
+        self.within.3 = all.3.min(y.round() as i32);
+        all
+    }
+
+    pub fn whole(&mut self, all: (i32, i32, i32, i32)) {
+        self.within = all;
     }
 
     /// paint several things as one, and lay that down as thinly as asked, so that what is

@@ -103,6 +103,8 @@ pub struct World {
     sent: Vec<Option<Cell>>,
     /// what a scene worked out once and only has to light from then on
     still: Vec<[f32; 4]>,
+    /// from where to where the conversation is, in dots
+    page: (f32, f32),
 }
 
 /// a cell with nothing on it that is not inside a box, which marks its own cells
@@ -364,6 +366,8 @@ impl World {
             _ => canvas::rgb(if look.recipe().light { 0xffffff } else { 0 }),
         };
         self.settle(&free, &under, scenes::room(look.recipe().scene, zoom(size)), passed);
+        let left = f32::from(page.x.saturating_sub(area.x)) * 2.0;
+        self.page = (left, left + f32::from(page.width) * 2.0);
         let mut canvas = Canvas::new(size, paper, &open);
         scenes::paint(&mut canvas, self, look.recipe().scene, seconds);
 
@@ -567,6 +571,28 @@ mod tests {
             let sky = homes(Look::Tide, w, h);
             assert_eq!(sky.len(), 1, "{w}x{h}");
             assert!(sky[0].patch.y + sky[0].patch.h <= f32::from(h) * 4.0 * 0.67, "{w}x{h}: {:?}", sky[0].patch);
+        }
+    }
+
+    #[test]
+    fn the_name_in_the_sunset_goes_where_nobody_has_written_and_so_does_the_dolphin() {
+        let theme = Theme::of(Look::Mango);
+        let area = Rect::new(0, 0, 140, 40);
+        for (words, free) in [(0u16, 70u16..140), (70, 0..70)] {
+            let mut buf = Buffer::empty(area);
+            for y in 0..40 {
+                buf.set_string(words, y, "x".repeat(68), theme.style(Token::Text));
+            }
+            let mut world = World::default();
+            world.draw(&mut buf, &theme, area, area, 1.0, 1.0, None);
+            let [sun, fish, ..] = world.still[0].map(|x| (x / 2.0) as u16);
+            assert!(free.contains(&sun), "the sun is at {sun} and not in {free:?}");
+            assert!(free.contains(&fish) || fish.abs_diff(sun) > 20, "it is at {fish}, over the name at {sun}");
+            // the letters are darker than the sun they stand in, and there are a good many of them
+            let dark = |cell: &ratatui::buffer::Cell| {
+                [cell.fg, cell.bg].iter().any(|color| matches!(color, Color::Rgb(r, g, b) if r.abs_diff(0x43) < 6 && g.abs_diff(0x10) < 6 && b.abs_diff(0x46) < 6))
+            };
+            assert!(buf.content.iter().filter(|cell| dark(cell)).count() > 30);
         }
     }
 

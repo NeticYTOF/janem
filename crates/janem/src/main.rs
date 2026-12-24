@@ -36,7 +36,7 @@ struct Cli {
     open_folder: bool,
 
     /// the look to draw with: creme, marble, porcelain, sakura, matcha, dusk, koi, tide,
-    /// rain, aurora, lagoon or kintsugi
+    /// rain, aurora, lagoon, kintsugi or mango
     #[arg(long, global = true)]
     look: Option<String>,
 

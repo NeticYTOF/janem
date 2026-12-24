@@ -21,7 +21,7 @@ pub(super) fn room(scene: Scene, zoom: f32) -> Room {
         Scene::Pond => ((14, 6), (46, 12), 7),
         Scene::Ocean => ((12, 5), (26, 10), 1),
         Scene::Glow => ((9, 7), (22, 16), 6),
-        Scene::Veins | Scene::Seigaiha | Scene::Rainfall | Scene::Curtains | Scene::Cracks => ((1, 1), (1, 1), 0),
+        Scene::Veins | Scene::Seigaiha | Scene::Rainfall | Scene::Curtains | Scene::Cracks | Scene::Mango => ((1, 1), (1, 1), 0),
     };
     // the sky of the two that have a sky
     let down = match scene {
@@ -84,6 +84,7 @@ pub(super) fn paint(c: &mut Canvas, world: &mut World, scene: Scene, t: f32) {
             each(c, &homes, |c, home| jelly(c, home, t, zoom));
         }
         Scene::Cracks => cracks(c, &mut world.still, t),
+        Scene::Mango => mango(c, &mut world.still, world.page, t, zoom),
     }
     world.homes = homes;
 }
@@ -1232,5 +1233,246 @@ fn cracks(c: &mut Canvas, still: &mut Vec<[f32; 4]>, t: f32) {
         let x = chance(mote, 53) * w + (t * 0.4 + mote as f32).sin() * 3.0;
         let much = ((t * (0.9 + chance(mote, 54)) + mote as f32).sin() * 0.5 + 0.5).powi(2);
         c.dot(x as i32, y as i32, rgb(0xf6dc94), much * 0.9);
+    }
+}
+
+// ---- mango ----
+
+/// who is going down with the sun
+const NETIC: [&str; 7] = [
+    "......  ......  .##...  ##  ......",
+    "......  ......  .##...  ..  ......",
+    "#####.  .####.  #####.  ##  .#####",
+    "##..##  ##..##  .##...  ##  ##....",
+    "##..##  ######  .##...  ##  ##....",
+    "##..##  ##....  .##...  ##  ##....",
+    "##..##  .#####  ..###.  ##  .#####",
+];
+const NETIC_WIDE: f32 = 34.0;
+
+/// whether a place in the name is part of a letter, counted from its left and its top
+fn netic(u: f32, v: f32) -> bool {
+    if u < 0.0 || v < 0.0 {
+        return false;
+    }
+    NETIC.get(v as usize).and_then(|row| row.as_bytes().get(u as usize)) == Some(&b'#')
+}
+
+/// a sunset over open water with a name standing in it, and a dolphin who has a mango
+///
+/// the sun and the dolphin each go along the water to wherever least is written, since a name
+/// behind a paragraph is not one anybody can read
+fn mango(c: &mut Canvas, still: &mut Vec<[f32; 4]>, page: (f32, f32), t: f32, zoom: f32) {
+    let (w, h) = (c.w, c.h);
+    let big = zoom.min(h / 92.0).min(w / 90.0).max(0.45);
+    // in a small window the words are nearly all of it. the sun is made as small as the name can be
+    // and still be read, a dot to a stroke, and sits low enough to be under a list
+    let small = h < 120.0;
+    let tall = if small { h * 0.3 } else { (h * 0.4).min(74.0 * zoom) };
+    let sea = (h - tall).round();
+    let r = if small { 20.0 } else { 33.0 * big };
+    let foot = sea + tall * 0.36;
+    let his = big * if small { 0.72 } else { 1.0 };
+
+    let find = |c: &Canvas, wide: f32, rows: (f32, f32), away: Option<f32>| {
+        let mut best = (-1.0f32, w * 0.5);
+        for n in 0..=48 {
+            // the tail of one of them is a good way out behind it
+            let edge = if away.is_some() { wide * 1.5 } else { wide };
+            let x = edge + (w - edge - wide * if away.is_some() { 1.3 } else { 1.0 }).max(0.0) * n as f32 / 48.0;
+            let shy = away.map_or(1.0, |from| if (x - from).abs() < r + wide * 0.7 { 0.35 } else { 1.0 });
+            // beside the lists there is a line down the window, and nothing looks well behind it
+            let much = if small || away.is_some() { 0.05 } else { 0.3 };
+            let whole = if x - wide >= page.0 && x + wide <= page.1 { much } else { 0.0 };
+            // of two as good, the one nearer the middle
+            let score = (c.clear((x - wide, rows.0), (x + wide, rows.1)) + whole) * shy - (x / w - 0.5).abs() * 0.04;
+            if score > best.0 {
+                best = (score, x);
+            }
+        }
+        best
+    };
+    let sky = (sea - r * 0.8, sea + 3.0);
+    let body = (foot - 50.0 * his, foot);
+    if still.len() != 2 {
+        let sun = find(c, r, sky, None).1;
+        let fish = find(c, 20.0 * his, body, Some(sun)).1;
+        *still = vec![[sun, fish, t, 0.0], [sun, fish, 0.0, 0.0]];
+    }
+    let passed = (t - still[0][2]).clamp(0.0, 0.1);
+    still[0][2] = t;
+    // it is looked at again now and then, and they only go for somewhere a good deal better
+    still[1][2] += passed;
+    if still[1][2] > 1.5 {
+        still[1][2] = 0.0;
+        let best = find(c, r, sky, None);
+        if c.clear((still[1][0] - r, sky.0), (still[1][0] + r, sky.1)) < (best.0 - if small { 0.05 } else { 0.3 }) * 0.75 {
+            still[1][0] = best.1;
+        }
+        let best = find(c, 20.0 * his, body, Some(still[1][0]));
+        let here = c.clear((still[1][1] - 20.0 * his, body.0), (still[1][1] + 20.0 * his, body.1));
+        if here < (best.0 - 0.05) * 0.75 || (still[1][1] - still[1][0]).abs() < r {
+            still[1][1] = best.1;
+        }
+    }
+    let ease = 1.0 - (-passed * 1.3).exp();
+    for at in 0..2 {
+        still[0][at] += (still[1][at] - still[0][at]) * ease;
+    }
+    let (sun, fish) = (still[0][0], still[0][1]);
+
+    let [night, plum, rose, ember, gold] = [0x2a1040, 0x7c2470, 0xe8457a, 0xff8038, 0xffcf52].map(rgb);
+    stars(c, t, 0.3, rgb(0xffd9e8));
+    // the sky, hotter toward the water, with rays that turn and long thin clouds
+    c.wash(|x, y| {
+        if y > sea {
+            return (night, 0.0);
+        }
+        let up = (sea - y) / sea.max(1.0);
+        let (dx, dy) = (x - sun, y - sea);
+        let ray = (dy.atan2(dx) * 22.0 + t * 0.16).sin() * smooth(sea * 1.3, r, dx.hypot(dy));
+        let heat = 1.0 - up * 1.25 + ray * 0.07 - (dx.abs() / w) * 0.22;
+        let color = if heat < 0.45 {
+            mix(plum, rose, heat / 0.45)
+        } else {
+            mix(rose, mix(ember, gold, 0.25), (heat - 0.45) / 0.55)
+        };
+        let streak = smooth(0.56, 0.74, cloud(x * 0.013 / zoom + t * 0.02, y * 0.11 / zoom));
+        let color = mix(color, mix(gold, WHITE, 0.25), streak * 0.4 * smooth(0.1, 0.6, heat));
+        (color, smooth(0.02, 0.85, heat) * 0.86)
+    });
+    c.glow((sun, sea), r * 2.1, gold, 0.55);
+    // the sun, half gone, and the name standing on the water in front of it
+    let unit = if small { 1.0 } else { r * 1.74 / NETIC_WIDE };
+    let high = if small { 2.0 } else { unit * 1.55 };
+    let sun = if small { sun.round() } else { sun };
+    let name = |x: f32, y: f32| netic((x - sun) / unit + NETIC_WIDE / 2.0, y / high + 7.0);
+    c.shape((sun - r - 1.0, sea - r - 1.0), (sun + r + 1.0, sea), |x, y| {
+        let off = r - (x - sun).hypot(y - sea);
+        let up = (sea - y) / r;
+        (mix(rgb(0xff4f6d), rgb(0xffe873), smooth(0.0, 0.85, up)), (off + 0.5).clamp(0.0, 1.0))
+    });
+    c.shape((sun - r, sea - high * 7.0), (sun + r, sea), |x, y| {
+        (rgb(0x431046), if name(x, y - sea) { 1.0 } else { 0.0 })
+    });
+    let bird = rgb(0x4a1748);
+    for n in 0..3 {
+        let run = w + 60.0;
+        let x = (t * (3.0 + n as f32 * 0.7) + n as f32 * 23.0 + w * 0.3).rem_euclid(run) - 30.0;
+        gull(c, (x, sea - r * 1.25 - n as f32 * 7.0 * big + (t * 0.6 + n as f32).sin() * 2.0), 8.0 * big, t + n as f32, bird, 0.85);
+    }
+
+    // the water, with all of that again in it, in pieces
+    let deep = [rgb(0xf0566e), rgb(0xa8327c), rgb(0x55206e), rgb(0x1d1a52)];
+    c.wash_below(sea, |x, y| {
+        let down = (y - sea) / tall;
+        let at = (down.max(0.0).sqrt() * 3.0).min(2.999);
+        let mut color = mix(deep[at as usize], deep[at as usize + 1], at.fract());
+        let size = (0.35 + down * 1.5) * zoom;
+        let run = noise(x * 0.05 / size + t * 0.5, (y - sea) * 0.45 / size - t * 0.7);
+        color = mix(color, rgb(0x40c4c8), smooth(0.62, 0.9, run) * 0.42 * smooth(0.05, 0.6, down));
+        color = mix(color, night, smooth(0.42, 0.15, run) * 0.4);
+        let sway = (y * 0.9 / big + t * 2.4).sin() * (0.6 + down * 5.0) * big;
+        let off = (x + sway - sun).abs() / (r * (0.95 - down * 0.35));
+        if off < 1.0 {
+            let shine = smooth(0.3, 0.62, noise(x * 0.09 / zoom - t * 0.3, y * 0.75 - t * 1.4)) * (1.0 - off * off);
+            let ink = name(x + sway, -(y - sea) * 1.5);
+            color = mix(color, if ink { rgb(0x5a164f) } else { mix(gold, WHITE, 0.2) }, shine * if ink { 0.75 } else { 0.9 });
+        }
+        let edge = smooth(1.6, 0.0, y - sea) * 0.6;
+        (mix(color, rgb(0xffe2a0), edge), 0.96)
+    });
+    dolphin(c, (fish, foot), his, t);
+}
+
+/// a dolphin standing up out of the water. it is looking at you
+fn dolphin(c: &mut Canvas, at: Point, big: f32, t: f32) {
+    let bob = (t * 1.7).sin() * 1.4;
+    let lean = (t * 1.1).sin() * 0.07;
+    let p = |x: f32, up: f32| (at.0 + (x + up * lean + (up / 44.0).powi(2) * lean * 16.0) * big, at.1 - (up + bob) * big);
+    let (back, side, belly, line) = (rgb(0x3d5f8f), rgb(0x6f9cc4), rgb(0xf6dfe0), rgb(0x1b1f45));
+    // nothing of it is painted under the water it stands in
+    let under = c.under(at.1 + 3.0 * big);
+    // the spine from the water to the brow, and how thick it is there
+    const SPINE: [(f32, f32, f32); 7] =
+        [(-1.0, -5.0, 10.0), (-4.4, 3.0, 13.0), (-6.4, 11.0, 15.0), (-6.2, 18.0, 15.2), (-3.8, 24.4, 14.2), (0.0, 29.0, 13.2), (3.4, 31.6, 12.4)];
+    let along = |c: &mut Canvas, shift: f32, more: f32, share: f32, color: Rgb| {
+        for two in SPINE.windows(2) {
+            let ((x0, y0, w0), (x1, y1, w1)) = (two[0], two[1]);
+            c.stroke(p(x0 + shift, y0), p(x1 + shift, y1), ((w0 * share + more) * big, (w1 * share + more) * big), color, 1.0);
+        }
+    };
+    let flap = (t * 3.1).sin() * 3.0;
+    // its tail, come up out of the water behind it to see what is going on
+    let wag = (t * 2.0).sin() * 1.6;
+    for (more, color) in [(1.6, line), (0.0, back)] {
+        c.stroke(p(-19.0, -4.0), p(-21.5, 5.0 + wag), ((3.4 + more) * big, (2.6 + more) * big), color, 1.0);
+        c.leaf(p(-21.0, 4.0 + wag), p(-31.0 - more * 0.5, 10.6 + wag), (5.0 + more) * big, 0.4, (color, color), 1.0);
+        c.leaf(p(-21.8, 4.0 + wag), p(-13.4 + more * 0.5, 11.6 + wag), (5.0 + more) * big, 0.4, (color, color), 1.0);
+    }
+    // the fin on its back, swept toward the tail
+    for (more, color) in [(1.8, line), (0.0, back)] {
+        c.leaf(p(-9.0, 21.0), p(-22.0 - more * 0.6, 16.2 - more * 0.4), (8.0 + more) * big, 0.2, (color, color), 1.0);
+        c.leaf(p(-9.0, 17.0), p(-20.6 - more * 0.6, 15.6 - more * 0.4), (6.0 + more) * big, 0.2, (color, color), 1.0);
+    }
+    // the beak, under the brow, with rather too many teeth in it
+    c.stroke(p(6.0, 27.4), p(23.4, 31.0), (9.6 * big, 5.6 * big), line, 1.0);
+    along(c, 0.0, 2.0, 1.0, line);
+    along(c, 0.0, 0.0, 1.0, back);
+    along(c, 1.5, 0.0, 0.78, side);
+    for two in SPINE[..6].windows(2) {
+        let ((x0, y0, w0), (x1, y1, w1)) = (two[0], two[1]);
+        c.stroke(p(x0 + 4.6, y0 - 0.6), p(x1 + 4.6, y1 - 0.6), (w0 * 0.34 * big, w1 * 0.34 * big), belly, 1.0);
+    }
+    c.stroke(p(7.0, 29.0), p(23.0, 32.0), (6.0 * big, 3.0 * big), side, 1.0);
+    c.stroke(p(4.6, 25.2), p(22.4, 29.6), (4.4 * big, 2.4 * big), belly, 1.0);
+    c.stroke(p(5.4, 26.8), p(23.0, 30.7), (1.7 * big, 1.5 * big), line, 1.0);
+    for tooth in 0..8 {
+        let x = 8.4 + tooth as f32 * 1.9;
+        c.disc(p(x, 26.8 + (x - 5.4) * 0.222), 0.66 * big, rgb(0xfffbea), 1.0);
+    }
+    // its arms, held out to keep the balance
+    c.leaf(p(-1.0, 16.6), p(12.6, 8.4 + flap), 7.0 * big, 0.4, (line, line), 1.0);
+    c.leaf(p(-0.6, 16.3), p(11.4, 9.0 + flap), 4.8 * big, 0.4, (side, back), 1.0);
+    // an eye that is too big, and that blinks once in a while and looks up to see it is still there
+    let (_, blink) = round(t, 5.3, 0.3);
+    let (_, toss) = round(t, 9.0, 0.45);
+    let up = if toss < 0.17 { (toss / 0.17 * PI).sin() } else { 0.0 };
+    let eye = p(5.6, 31.4);
+    c.disc(eye, 3.3 * big, line, 1.0);
+    if blink > 0.96 {
+        c.stroke(p(3.0, 31.2), p(8.2, 31.2), (1.4 * big, 1.4 * big), side, 1.0);
+    } else {
+        c.disc(eye, 2.6 * big, rgb(0xfffdf4), 1.0);
+        let look = ((t * 0.7).sin() * 0.8, 1.6 * up - 0.2);
+        c.disc(p(5.6 + look.0, 31.4 + look.1), 1.3 * big, rgb(0x120a24), 1.0);
+        c.disc(p(5.2 + look.0, 32.0 + look.1), 0.45 * big, WHITE, 1.0);
+    }
+
+    // the mango. every nine seconds it is thrown up, turns over once and is caught
+    let sway = (t * 2.3).sin();
+    let fruit = p(2.2 + sway * 1.0, 43.8 + up * 13.0);
+    let turn = -0.35 + sway * 0.16 + if up > 0.0 { toss / 0.17 * TAU } else { 0.0 };
+    let (sin, cos) = turn.sin_cos();
+    let m = |x: f32, y: f32| (fruit.0 + (x * cos - y * sin) * big, fruit.1 + (x * sin + y * cos) * big);
+    c.oval(fruit, 9.2 * big, 7.0 * big, turn, rgb(0x5a1c2c), 1.0);
+    c.oval(fruit, 8.2 * big, 6.0 * big, turn, rgb(0xffa51f), 1.0);
+    c.oval(m(3.4, 1.4), 4.6 * big, 3.9 * big, turn, rgb(0xf2543c), 0.75);
+    c.oval(m(-3.6, -0.6), 3.8 * big, 3.8 * big, turn, rgb(0xffd23f), 0.9);
+    c.oval(m(-2.6, -2.8), 2.2 * big, 1.0 * big, turn, rgb(0xfff4c4), 0.9);
+    c.stroke(m(-7.4, -1.6), m(-9.6, -3.6), (1.5 * big, 1.2 * big), rgb(0x5b3a22), 1.0);
+    c.leaf(m(-9.0, -3.2), m(-2.4, -9.4), 4.6 * big, 0.5, (rgb(0x2f9e4a), rgb(0x9be04f)), 1.0);
+
+    c.whole(under);
+    // the water it stands in
+    for n in 0..3 {
+        let (_, out) = round(t, 2.6, n as f32 / 3.0);
+        c.ring((at.0 - 2.0 * big, at.1 + 1.0 * big), (10.0 + out * 13.0) * big, (2.0 + out * 2.6) * big, 1.2 * big, rgb(0xffe6d6), (1.0 - out) * 0.75);
+    }
+    c.oval((at.0 - 2.5 * big, at.1 + 3.6 * big), 10.5 * big, 2.0 * big, 0.0, rgb(0x7a2a78), 0.96);
+    for n in 0..9 {
+        let x = -13.0 + n as f32 * 2.7;
+        let y = (t * 3.0 + n as f32 * 1.9).sin() * 0.8;
+        c.disc((at.0 + x * big, at.1 + (1.2 + y - (n as f32 - 4.0).abs() * 0.2) * big), 1.5 * big, rgb(0xfff3ea), 0.9);
     }
 }

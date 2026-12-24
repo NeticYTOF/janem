@@ -141,6 +141,7 @@ centred line which size it needs.
 | `aurora` | night | plain | curtains of light over a ridge of firs |
 | `lagoon` | deep water | beads | jellyfish and motes |
 | `kintsugi` | black glaze | mended seam | gold cracks |
+| `mango` | plum | brush | netic setting with the sun, a dolphin with a mango on its head |
 
 the line in that table is how cards are drawn (the message box, popups, the picked
 message). the dividers between panes and the rules under titles are the same quiet line in

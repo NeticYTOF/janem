@@ -223,6 +223,20 @@ pub enum LoginRequest {
 }
 
 /// the sign-in screen
+/// which field a complaint is about, so it can be said beside that field rather than
+/// once over the whole screen
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum About {
+    /// the token that was pasted
+    Token,
+    /// the name or number over the password
+    Login,
+    /// the password under it
+    Password,
+    /// the code that was texted or shown in an app
+    Code,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignIn {
     pub step: Step,
@@ -230,6 +244,8 @@ pub struct SignIn {
     pub picked: usize,
     /// what went wrong last, until something else is tried
     pub error: Option<String>,
+    /// which field that complaint is about, when it is about one
+    pub about: Option<About>,
     /// what is being waited for. nothing can be typed while there is something
     pub doing: Option<Doing>,
     pub token: Secret,
@@ -257,6 +273,7 @@ impl Default for SignIn {
             step: Step::Choose,
             picked: 0,
             error: None,
+            about: None,
             doing: None,
             token: Secret::default(),
             login: Secret::default(),
@@ -282,6 +299,16 @@ impl SignIn {
     /// the ways in, with what went wrong over them
     pub fn failed(why: impl Into<String>) -> Self {
         Self { error: Some(why.into()), ..Self::default() }
+    }
+
+    /// which field a complaint right now would be about
+    fn about_now(&self) -> About {
+        match self.step {
+            Step::Token => About::Token,
+            Step::Password if self.on_password => About::Password,
+            Step::MfaCode(_) => About::Code,
+            _ => About::Login,
+        }
     }
 
     /// what the account can back its password up with
@@ -454,6 +481,7 @@ impl SignIn {
 
     fn complain(&mut self, why: &str) -> Option<LoginRequest> {
         self.error = Some(why.to_owned());
+        self.about = Some(self.about_now());
         None
     }
 
@@ -511,6 +539,10 @@ impl SignIn {
         self.wipe();
         self.step = Step::Password;
         self.on_password = true;
+        // a complaint that sends somebody back to the password is about the name or the
+        // password, and the password is the field they were filling, so it is said under
+        // that one. the words themselves name both, so nothing is hidden by the choice
+        self.about = error.as_ref().map(|_| About::Password);
         self.error = error;
     }
 
@@ -574,6 +606,7 @@ impl SignIn {
                     self.code.wipe();
                     self.doing = None;
                     self.error = Some(why);
+                    self.about = Some(self.about_now());
                 }
                 // and a code that failed has not, so it goes back to the ways in
                 _ => self.choose(Some(why)),

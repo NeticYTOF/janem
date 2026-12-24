@@ -3852,8 +3852,11 @@ impl App {
         let roles = roles.map(|row| (format!("@{}", row.name), format!("<@&{}>", row.id)));
         let places = here.channels.iter().filter(|row| !row.is_category);
         let places = places.map(|row| (format!("#{}", row.name), format!("<#{}>", row.id)));
+        // a thread can be called anything at all, so it is only meant when it was picked
+        let threads = here.threads.iter().map(|row| (format!("#{}", row.name), format!("<#{}>", row.id)));
+        let threads = threads.filter(|(said, code)| self.named.iter().any(|(name, picked)| name == said && picked == code));
         // these two are words discord knows as they are
-        let known = people.chain(roles).chain(places).filter(|(said, _)| said != "@everyone" && said != "@here");
+        let known = people.chain(roles).chain(places).chain(threads).filter(|(said, _)| said != "@everyone" && said != "@here");
         // a name that more than one has is nobody, unless one of them was picked
         let mut codes: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
         for (said, code) in known {

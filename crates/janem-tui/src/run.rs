@@ -4231,6 +4231,12 @@ fn suggest_names(app: &mut App, start: usize) {
                 items.push((channel.name.clone(), format!("#{} ", channel.name)));
                 codes.push(format!("<#{}>", channel.id));
             }
+            // a thread is pointed at the same way, and says where it is
+            let threads = app.snapshot.threads.iter().filter_map(|thread| Some((answers(&thread.name, &needle)?, thread)));
+            for thread in best(threads.collect()).take(4) {
+                items.push((format!("{}  in {}", thread.name, thread.parent), format!("#{} ", thread.name)));
+                codes.push(format!("<#{}>", thread.id));
+            }
         }
         // one letter after a colon is a face more often than the start of a name, and enter
         // would put something else in its place
@@ -10458,6 +10464,28 @@ mod tests {
         assert_eq!(labels(&app)[0], "general");
         handle_key(&mut app, key(KeyCode::Enter));
         assert_eq!(app.composer, "/find in:general ");
+    }
+
+    #[test]
+    fn a_thread_can_be_pointed_at_like_a_channel() {
+        let mut app = main_app();
+        app.guild_index = 1;
+        app.editing = true;
+        app.snapshot.threads = vec![crate::app::ThreadRow {
+            id: "77".to_owned(), name: "gen three plans".to_owned(), parent: "help".to_owned(), ..app.snapshot.threads[0].clone()
+        }];
+        for ch in "see #gen".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        let list = app.autocomplete.as_ref().expect("something is offered");
+        let labels: Vec<&str> = list.items.iter().map(|(label, _)| label.as_str()).collect();
+        assert_eq!(labels, ["general", "gen three plans  in help"], "after the channels");
+        handle_key(&mut app, key(KeyCode::Down));
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(app.composer, "see #gen three plans ");
+        assert_eq!(app.as_sent(&app.composer), "see <#77> ");
+        app.snapshot.threads[0].name = "1".to_owned();
+        assert_eq!(app.as_sent("we are #1"), "we are #1", "nobody meant the thread");
     }
 
     #[test]

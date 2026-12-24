@@ -892,6 +892,8 @@ impl Cache {
             "PRESENCE_UPDATE" => self.apply_presence(body)?,
             "VOICE_STATE_UPDATE" => self.apply_voice_state(body)?,
             "CALL_CREATE" | "CALL_UPDATE" => self.apply_call(body)?,
+            // one whose machine went away is not over
+            "CALL_DELETE" if body.get("unavailable").and_then(Value::as_bool) == Some(true) => {}
             "CALL_DELETE" => {
                 if let Some(channel) = id_in(body, "channel_id").map(ChannelId) {
                     self.calls.remove(&channel);
@@ -2896,6 +2898,9 @@ mod tests {
         cache.apply("CALL_UPDATE", &json!({ "channel_id": "700", "ringing": [] })).unwrap();
         assert!(!cache.rings(ChannelId(700)));
         assert_eq!(cache.calls().collect::<Vec<_>>(), [ChannelId(700)]);
+        // the machine it is on went away, and the call comes back on another
+        cache.apply("CALL_DELETE", &json!({ "channel_id": "700", "unavailable": true })).unwrap();
+        assert!(cache.calls().next().is_some());
         cache.apply("CALL_DELETE", &json!({ "channel_id": "700" })).unwrap();
         assert!(cache.calls().next().is_none() && cache.in_call(ChannelId(700)).is_empty());
         let _ = cache.voice_rooms(GuildId(100));

@@ -852,7 +852,8 @@ impl Live {
         });
         let rows = app.snapshot.channels.iter().map(|row| row.id.as_str());
         let thread = app.thread_open.as_ref().map(|(id, _)| id.as_str());
-        let ids = rows.chain(thread).filter_map(|id| id.parse().ok()).chain(guild.map(|guild| guild.0));
+        let posts = app.snapshot.posts.iter().map(|post| post.id.as_str());
+        let ids = rows.chain(thread).chain(posts).filter_map(|id| id.parse().ok()).chain(guild.map(|guild| guild.0));
         app.standings = self.cache.read(|cache| ids.filter_map(|id| Some((id, cache.standing(id)?))).collect());
         (app.locked, app.needs_tag) = self.cache.read(|cache| {
             let known = |id| cache.channel(id);
@@ -3135,8 +3136,8 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         Binding::MessageReply => {
             match app.snapshot.messages.get(app.message_index) {
                 Some(message) => {
-                    app.reply_to = Some((message.id.clone(), message.author.clone()));
-                    app.editing = true;
+                    let to = (message.id.clone(), message.author.clone());
+                    app.start_reply(to);
                 }
                 None => {
                     app.notice = Some("there is no message under the cursor".to_owned());
@@ -3620,16 +3621,22 @@ fn mouse_event(app: &mut App, mouse: MouseEvent) -> Action {
                 }
                 app.open_overlay(OverlayKind::Actions);
             } else if pane != Pane::Members {
-                let rows = if pane == Pane::Guilds { &app.guild_rows } else { &app.channel_rows };
+                // the rows are posts while a forum is open
+                let posts = pane == Pane::Channels && app.forum.is_some();
+                let rows = match pane {
+                    Pane::Guilds => &app.guild_rows,
+                    _ if posts => &app.post_rows,
+                    _ => &app.channel_rows,
+                };
                 let found = rows
                     .borrow()
                     .iter()
                     .position(|at| at.is_some_and(|(top, bottom)| mouse.row >= top && mouse.row <= bottom));
                 let Some(found) = found else { return Action::None };
-                if pane == Pane::Guilds {
-                    app.guild_index = found;
-                } else {
-                    app.channel_index = found;
+                match pane {
+                    Pane::Guilds => app.guild_index = found,
+                    _ if posts => app.post_index = found,
+                    _ => app.channel_index = found,
                 }
                 return open_chores(app);
             }
@@ -3717,9 +3724,9 @@ fn mouse_event(app: &mut App, mouse: MouseEvent) -> Action {
                 drop(last);
                 if doubled {
                     if let Some(message) = app.snapshot.messages.get(app.message_index) {
-                        app.reply_to = Some((message.id.clone(), message.author.clone()));
-                        app.editing = true;
-                        app.notice = Some(format!("replying to {}", message.author));
+                        let to = (message.id.clone(), message.author.clone());
+                        app.notice = Some(format!("replying to {}", to.1));
+                        app.start_reply(to);
                     }
                     return Action::None;
                 }
@@ -5594,8 +5601,8 @@ fn pick_message_action(app: &mut App, picked: Option<&crate::app::OverlayItem>) 
     match item.label.as_str() {
         "reply" => {
             if let Some(message) = app.selected_message() {
-                app.reply_to = Some((message.id.clone(), message.author.clone()));
-                app.editing = true;
+                let to = (message.id.clone(), message.author.clone());
+                app.start_reply(to);
             }
             Action::None
         }
@@ -6090,10 +6097,14 @@ fn chores(app: &App) -> Vec<(String, Action)> {
             out.push((words.to_owned(), Action::Chore(Chore::Mute { guild, channel, minutes })));
         }
     };
-    // an open thread is what is being looked at, so it is what these are about
-    if app.focus == Pane::Messages
-        && let Some(thread) = app.thread_open.as_ref().and_then(|(id, _)| number(id)).map(ChannelId)
-    {
+    // an open thread is what is being looked at, so it is what these are about, and so is the
+    // post the cursor is on in a forum
+    let about = match app.focus {
+        Pane::Messages => app.thread_open.as_ref().map(|(id, _)| id),
+        Pane::Channels if app.forum.is_some() => app.snapshot.posts.get(app.post_index).map(|post| &post.id),
+        _ => None,
+    };
+    if let Some(thread) = about.and_then(|id| number(id)).map(ChannelId) {
         for (words, chore) in [
             ("tell me everything here", Chore::ThreadNews(thread, 2)),
             ("tell me mentions only", Chore::ThreadNews(thread, 4)),
@@ -13564,6 +13575,47 @@ mod tests {
         }
         assert!(!frame.contains("](") && !frame.contains("-#"), "{frame}");
         assert_eq!(open_selected(&mut app), Action::OpenUrl { url: "https://example.com/a".to_owned() });
+    }
+
+    #[test]
+    fn answering_somebody_lets_go_of_the_message_being_changed() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.composer = "half a thought".to_owned();
+        app.composer_at = Some(4);
+        let mine = app.snapshot.messages.iter().position(|row| row.mine).expect("one of mine");
+        app.message_index = mine;
+        handle_key(&mut app, key(KeyCode::Char('e')));
+        assert!(app.edit_target.is_some());
+        assert_eq!(app.composer_cursor(), app.composer.chars().count(), "the cursor is at the end of the words");
+        let _ = crate::dump_frame(&app, 120, 40);
+        let other = (0..app.message_rows.borrow().len()).find(|at| *at != mine).unwrap();
+        let (top, _) = app.message_rows.borrow()[other];
+        let column = app.regions.get().messages.x + 6;
+        for _ in 0..2 {
+            handle_mouse(&mut app, MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column, row: top, modifiers: KeyModifiers::NONE });
+        }
+        assert_eq!(app.reply_to.as_ref().map(|(id, _)| id.clone()), Some(app.snapshot.messages[other].id.clone()));
+        assert_eq!(app.edit_target, None, "enter would change the old message");
+        assert_eq!(app.composer, "half a thought");
+    }
+
+    #[test]
+    fn a_right_click_on_a_post_is_about_the_post() {
+        let mut app = main_app();
+        app.focus = Pane::Channels;
+        let at = app.snapshot.channels.iter().position(|row| row.is_forum).expect("a forum");
+        app.channel_index = at;
+        app.forum = Some((app.snapshot.channels[at].id.clone(), "showcase".to_owned()));
+        app.snapshot.posts[1].id = "77".to_owned();
+        let _ = crate::dump_frame(&app, 120, 40);
+        let (top, _) = app.post_rows.borrow()[1].expect("a second post");
+        let column = app.regions.get().channels.x + 4;
+        handle_mouse(&mut app, MouseEvent { kind: MouseEventKind::Down(MouseButton::Right), column, row: top, modifiers: KeyModifiers::NONE });
+        assert_eq!((app.post_index, app.channel_index), (1, at));
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::RowActions));
+        let follow = Action::Chore(janem_discord::Chore::Follow(janem_discord::ChannelId(77), true));
+        assert!(app.chores.iter().any(|(_, action)| *action == follow), "{:?}", app.chores);
     }
 
     #[test]

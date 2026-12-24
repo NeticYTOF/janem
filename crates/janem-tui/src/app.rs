@@ -4658,8 +4658,17 @@ impl App {
         }
         self.edit_target = Some(message_id);
         self.composer = body;
+        self.composer_at = None;
         self.editing = true;
         self.overlay = None;
+    }
+
+    /// the box is for an answer to a message, given as its id and whose it is. a message that
+    /// was being changed is let go of, since enter does one thing or the other
+    pub fn start_reply(&mut self, to: (String, String)) {
+        self.cancel_edit();
+        self.reply_to = Some(to);
+        self.editing = true;
     }
 
     /// stop changing a message and put the composer back to empty

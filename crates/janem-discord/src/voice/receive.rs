@@ -44,6 +44,8 @@ impl Player {
 
 /// one packet on its way to the speaker
 pub struct Waiting {
+    /// whose stream it is, which has a decoder of its own
+    pub ssrc: u64,
     /// who sent it, when the call knows
     pub user: Option<u64>,
     /// the opus frame, or none when the packet that should have been here never arrived
@@ -91,10 +93,6 @@ struct Jitter {
 }
 
 impl Jitter {
-    fn new() -> Self {
-        Self::default()
-    }
-
     /// take one packet in
     fn push(
         &mut self,
@@ -133,7 +131,7 @@ impl Jitter {
     /// what should play now: one packet per stream, a concealment where one is missing
     fn due(&mut self, now: std::time::Instant) -> Vec<Waiting> {
         let mut out = Vec::new();
-        for stream in self.streams.values_mut() {
+        for (&ssrc, stream) in &mut self.streams {
             let Some((head, head_user, _, head_at)) = stream.packets.front() else {
                 continue;
             };
@@ -148,7 +146,7 @@ impl Jitter {
                 stream.last_user = user.or(stream.last_user);
                 stream.next = stream.next.wrapping_add(1);
                 stream.missed = 0;
-                out.push(Waiting { user, frame: Some(frame) });
+                out.push(Waiting { ssrc, user, frame: Some(frame) });
                 continue;
             }
             // the head is ahead of what should play, so something in between is missing
@@ -163,7 +161,7 @@ impl Jitter {
                         continue;
                     }
                     stream.next = stream.next.wrapping_add(1);
-                    out.push(Waiting { user: head_user.or(stream.last_user), frame: None });
+                    out.push(Waiting { ssrc, user: head_user.or(stream.last_user), frame: None });
                 }
                 continue;
             }
@@ -171,6 +169,52 @@ impl Jitter {
             stream.packets.pop_front();
         }
         out
+    }
+}
+
+/// how far from nothing sound has to be before it is somebody talking. a client may send
+/// silence for as long as a call lasts, as this one does
+const QUIET: u16 = 30;
+
+/// everybody in the call, on their way to one speaker
+#[derive(Default)]
+struct Room {
+    jitter: Jitter,
+    /// opus remembers the sound before, so two people cannot take turns at one decoder
+    players: std::collections::HashMap<u64, Player>,
+}
+
+impl Room {
+    /// the next twenty milliseconds of everybody at once, and who can be heard in it
+    fn next(&mut self, now: std::time::Instant, callers: &super::CallersHandle) -> (Option<Vec<i16>>, Vec<u64>) {
+        let mut together: Option<Vec<i32>> = None;
+        let mut heard = Vec::new();
+        for waiting in self.jitter.due(now) {
+            if !self.players.contains_key(&waiting.ssrc)
+                && let Ok(player) = Player::new()
+            {
+                self.players.insert(waiting.ssrc, player);
+            }
+            let Some(player) = self.players.get_mut(&waiting.ssrc) else { continue };
+            let Ok(samples) = player.decode(waiting.frame.as_deref()) else { continue };
+            // how loud this person should be, and silence when they are muted. a
+            // stream nobody has claimed plays as sent rather than being dropped.
+            let mut shaped = samples.to_vec();
+            if let Some(user) = waiting.user {
+                if shaped.iter().any(|value| value.unsigned_abs() > QUIET) {
+                    heard.push(user);
+                }
+                if let Ok(callers) = callers.lock() {
+                    callers.shape(user, &mut shaped);
+                }
+            }
+            let sum = together.get_or_insert_with(|| vec![0; FRAME_VALUES]);
+            for (sum, value) in sum.iter_mut().zip(shaped) {
+                *sum += i32::from(value);
+            }
+        }
+        let whole = |value: i32| value.clamp(i16::MIN.into(), i16::MAX.into()) as i16;
+        (together.map(|sum| sum.into_iter().map(whole).collect()), heard)
     }
 }
 
@@ -184,12 +228,11 @@ pub async fn run(
     callers: super::CallersHandle,
     events: tokio::sync::mpsc::Sender<crate::client::ClientEvent>,
 ) -> Result<(), Error> {
-    let mut player = Player::new()?;
     let mut buffer = vec![0u8; 2048];
-    let mut played = 0u64;
+    let mut played = false;
     // the speaker's clock: one packet every twenty milliseconds, whatever the network
     // did in between
-    let mut jitter = Jitter::new();
+    let mut room = Room::default();
     let mut ticker = tokio::time::interval(std::time::Duration::from_millis(20));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     // who was heard recently, so the interface can show a ring around the people who
@@ -289,45 +332,35 @@ pub async fn run(
         let user = ssrc.and_then(|ssrc| {
             callers.lock().ok().and_then(|callers| callers.user_for(ssrc))
         });
-        jitter.push(ssrc.map(u64::from).unwrap_or(0), seq, user, frame, std::time::Instant::now());
+        room.jitter.push(ssrc.map(u64::from).unwrap_or(0), seq, user, frame, std::time::Instant::now());
         }
         _ = ticker.tick() => {
-            for waiting in jitter.due(std::time::Instant::now()) {
-                let Ok(samples) = player.decode(waiting.frame.as_deref()) else {
-                    continue;
-                };
-                // how loud this person should be, and silence when they are muted. a
-                // stream nobody has claimed plays as sent rather than being dropped.
-                let mut shaped = samples.to_vec();
-                if let Some(user) = waiting.user
-                    && let Ok(callers) = callers.lock()
-                {
-                    callers.shape(user, &mut shaped);
-                }
+            let now = std::time::Instant::now();
+            let (sound, talking) = room.next(now, &callers);
+            if let Some(sound) = sound {
                 if let Some(output) = &output {
-                    output.push(&shaped);
+                    output.push(&sound);
                 }
-                played += 1;
-                if let Some(user) = waiting.user {
-                    heard.insert(user, std::time::Instant::now());
-                }
-                // a sweep every fifth of a second is enough for a ring and cheap enough
-                // that it never touches the sound path
-                if last_sweep.elapsed() > std::time::Duration::from_millis(200) {
-                    last_sweep = std::time::Instant::now();
-                    heard.retain(|_, at| at.elapsed() < std::time::Duration::from_millis(400));
-                    let mut now: Vec<u64> = heard.keys().copied().collect();
-                    now.sort_unstable();
-                    if now != announced {
-                        announced = now.clone();
-                        let ids: Vec<String> = now.iter().map(|id| id.to_string()).collect();
-                        let _ = events
-                            .send(crate::client::ClientEvent::VoiceSpeaking { user_ids: ids })
-                            .await;
-                    }
-                }
-                if played == 1 {
+                if !played {
+                    played = true;
                     tracing::info!("voice: first packet decoded");
+                }
+            }
+            heard.extend(talking.into_iter().map(|user| (user, now)));
+            // a sweep every fifth of a second is enough for a ring and cheap enough
+            // that it never touches the sound path. it goes on when nothing arrives,
+            // which is how the last one to talk is seen to stop
+            if last_sweep.elapsed() > std::time::Duration::from_millis(200) {
+                last_sweep = now;
+                heard.retain(|_, at| at.elapsed() < std::time::Duration::from_millis(400));
+                let mut now: Vec<u64> = heard.keys().copied().collect();
+                now.sort_unstable();
+                if now != announced {
+                    let ids: Vec<String> = now.iter().map(|id| id.to_string()).collect();
+                    announced = now;
+                    let _ = events
+                        .send(crate::client::ClientEvent::VoiceSpeaking { user_ids: ids })
+                        .await;
                 }
             }
         }
@@ -338,7 +371,7 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::voice::audio::{Collector, Encoder};
+    use crate::voice::audio::{Collector, Encoder, FRAME_SAMPLES};
 
     fn at(ms: u64) -> std::time::Instant {
         std::time::Instant::now() + std::time::Duration::from_millis(ms)
@@ -350,7 +383,7 @@ mod tests {
 
     #[test]
     fn a_late_packet_still_plays_in_order() {
-        let mut jitter = Jitter::new();
+        let mut jitter = Jitter::default();
         let now = at(0);
         // the first packet sets where the stream starts, and plays at once
         jitter.push(1, 10, Some(7), vec![10], now);
@@ -367,7 +400,7 @@ mod tests {
 
     #[test]
     fn a_packet_that_never_arrives_is_concealed_instead_of_holding_everything_up() {
-        let mut jitter = Jitter::new();
+        let mut jitter = Jitter::default();
         let now = at(0);
         jitter.push(1, 10, Some(7), vec![10], now);
         assert_eq!(jitter.due(now).len(), 1);
@@ -382,7 +415,7 @@ mod tests {
         assert_eq!(frames(jitter.due(now)), vec![Some(vec![12])]);
 
         // and with nothing else arriving, one held packet plays once the wait is up
-        let mut patient = Jitter::new();
+        let mut patient = Jitter::default();
         patient.push(1, 20, None, vec![20], now);
         assert_eq!(patient.due(now).len(), 1);
         patient.push(1, 22, None, vec![22], now);
@@ -394,7 +427,7 @@ mod tests {
 
     #[test]
     fn a_stream_that_falls_far_behind_jumps_to_what_arrived() {
-        let mut jitter = Jitter::new();
+        let mut jitter = Jitter::default();
         let now = at(0);
         jitter.push(1, 10, None, vec![10], now);
         for seq in 20..24u16 {
@@ -416,7 +449,7 @@ mod tests {
 
     #[test]
     fn a_duplicate_packet_is_dropped_rather_than_played_twice() {
-        let mut jitter = Jitter::new();
+        let mut jitter = Jitter::default();
         let now = at(0);
         jitter.push(1, 10, None, vec![10], now);
         jitter.push(1, 10, None, vec![10], now);
@@ -438,6 +471,40 @@ mod tests {
         // the sound that comes back is not silence, which is all a lossy codec
         // promises about a tone it has just been given
         assert!(samples.iter().any(|s| s.abs() > 100));
+    }
+
+    #[test]
+    fn two_people_talking_at_once_are_heard_at_once() {
+        let callers = crate::voice::CallersHandle::default();
+        let (mut room, now) = (Room::default(), at(0));
+        let tone = |step: usize, pitch: f32| {
+            let mut block = [0i16; FRAME_VALUES];
+            for (i, value) in block.iter_mut().enumerate() {
+                *value = (((step * FRAME_SAMPLES + i / 2) as f32 * pitch).sin() * 6000.0) as i16;
+            }
+            block
+        };
+        let mut people = [0.05, 0.11].map(|pitch| (pitch, Encoder::new().unwrap(), Player::new().unwrap()));
+        for step in 0..5 {
+            let mut both = vec![0i16; FRAME_VALUES];
+            for (at, (pitch, encoder, alone)) in people.iter_mut().enumerate() {
+                let frame = encoder.encode(&tone(step, *pitch)).unwrap();
+                for (sum, value) in both.iter_mut().zip(alone.decode(Some(&frame)).unwrap()) {
+                    *sum += value;
+                }
+                room.jitter.push(at as u64, step as u16, Some(at as u64 + 7), frame, now);
+            }
+            let (sound, heard) = room.next(now, &callers);
+            assert_eq!(heard, [7, 8]);
+            // as long as one of them, and just what each sounds like alone
+            assert!(sound.unwrap() == both, "block {step} is not the two of them together");
+        }
+        // and somebody whose client sends silence is not talking
+        let quiet = Encoder::new().unwrap().encode(&[0; FRAME_VALUES]).unwrap();
+        room.jitter.push(9, 1, Some(9), quiet, now);
+        let (sound, heard) = room.next(now, &callers);
+        assert!(sound.is_some() && heard.is_empty());
+        assert!(room.next(now, &callers).0.is_none());
     }
 
     #[test]

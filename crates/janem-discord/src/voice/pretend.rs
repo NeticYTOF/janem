@@ -283,6 +283,10 @@ mod encrypted {
         };
         assert!(matches!(seen.expect("nobody was talking"),
             Some(crate::client::ClientEvent::VoiceSpeaking { user_ids }) if user_ids == ["1"]));
+        // nothing more arrives, and they are seen to have stopped
+        let over = tokio::time::timeout(std::time::Duration::from_secs(5), told.recv()).await;
+        assert!(matches!(over.expect("they are talking forever"),
+            Some(crate::client::ClientEvent::VoiceSpeaking { user_ids }) if user_ids.is_empty()));
         assert!(!listening.is_finished());
         listening.abort();
     }

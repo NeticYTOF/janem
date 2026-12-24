@@ -435,6 +435,60 @@ mod tests {
         }
     }
 
+    /// every row of a popup is inside its own frame, and it has one bottom edge
+    #[test]
+    fn a_popup_that_is_typed_in_has_one_edge_and_asks_for_what_it_is_about() {
+        type Open = fn(&mut crate::app::App);
+        let asks: [(Open, &str); 5] = [
+            (|app| app.bio_prompt(), "type your bio"),
+            (|app| app.pronouns_prompt(), "type your pronouns"),
+            (|app| app.nickname_prompt(), "type your nickname here"),
+            (|app| app.edit_activity(), "type your status"),
+            (|app| app.open_overlay(OverlayKind::Switcher), "type to filter"),
+        ];
+        for (width, height) in [(60, 18), (80, 24), (140, 40), (200, 50)] {
+            for (open, asked) in &asks {
+                let mut app = main_app();
+                open(&mut app);
+                let frame = cells(&app, width, height);
+                let text = words(&frame);
+                assert!(text.contains(asked), "{width}x{height} {asked}:\n{text}");
+                // and the title over it is whole as well
+                if let Some(title) = asked.strip_prefix("type ").filter(|title| title.starts_with("your ") && *title != "your status") {
+                    assert!(text.matches(title).count() >= 2, "{width}x{height} {title}:\n{text}");
+                }
+                let card = app.popup_area.get();
+                let (left, right) = (card.x, card.right() - 1);
+                // where a corner is at the side, there is none beside it
+                for y in card.top()..card.bottom() {
+                    let [out, inside] = [left, left + 1].map(|x| frame[(x, y)].symbol());
+                    assert!(out != " " && !["\u{2570}", "\u{256d}", "\u{2502}", "\u{250a}"].contains(&inside), "{text}");
+                    assert!(frame[(right, y)].symbol().chars().all(|ch| !ch.is_alphanumeric()), "{text}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_card_about_a_message_covers_a_narrow_pane_from_side_to_side() {
+        for (width, height) in [(60, 18), (80, 24)] {
+            let mut app = main_app();
+            app.focus = Pane::Messages;
+            cells(&app, width, height);
+            app.open_overlay(OverlayKind::Actions);
+            cells(&app, width, height);
+            let (card, pane) = (app.popup_area.get(), app.regions.get().messages);
+            assert_eq!((card.x, card.right()), (pane.x, pane.right()), "{width}x{height}");
+        }
+    }
+
+    #[test]
+    fn a_cut_is_not_made_after_a_comma() {
+        assert_eq!(fit("ship things, talk about them", 14), "ship things\u{2026}");
+        assert_eq!(super::text::fit_keys("enter saves   esc cancels   empty clears", "   ", 30), "enter saves   esc cancels");
+        assert_eq!(super::text::fit_keys("enter pick  j/k move  esc back", "  ", 21), "enter pick  esc back");
+    }
+
     /// a screen whose clock is stepped by hand, with everything on it already arrived
     fn moving() -> crate::app::App {
         let mut app = main_app();

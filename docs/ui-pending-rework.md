@@ -32,6 +32,18 @@ Still rough: closing the picture viewer is a cut, a popup that takes the place o
 over it at once, a section that is shut goes at once and only opening one is drawn, and while the
 box grows the newest line can be under it for a frame or two.
 
+## Popups and small windows
+
+- The line of a popup that is typed in is the foot of its card, under a line joined to both sides
+  (`paint.rs` `shelf`, `ui/popup.rs` `typing_line`), where it was a second box inside the first.
+- A prompt asks for what its title names, `type your bio`, and not always for a status.
+- A card about a message is as wide as the pane when the pane is under 54 cells (`shape`).
+- Keys that do not fit go whole, `esc` and `q` last (`ui/text.rs` `fit_keys`), in popups and on the
+  sign-in screen, whose rows end in dots where they are cut. A cut never leaves a comma behind.
+
+Still rough: a short list keeps up to three empty rows for the row that is said whole, a long path
+in the files popup loses its end, and at 30x10 the address on the sign-in screen shows only its end.
+
 ## What landed, and where it is decided
 
 All of it is on your own member card, the card that opens on `full profile` for the

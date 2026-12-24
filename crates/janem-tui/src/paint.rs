@@ -162,6 +162,20 @@ pub fn outline(buf: &mut Buffer, theme: &Theme, area: Rect, color: Color) {
     put(right, bottom, corners[3]);
 }
 
+/// a line across a card at `y`, joined to its sides, and what is under it edged in the same
+/// colour: a part of the card that is for something else than the rest of it
+pub fn shelf(buf: &mut Buffer, theme: &Theme, card: Rect, y: u16, color: Color) {
+    let stroke = theme.look().recipe().stroke;
+    let (left, right) = match stroke {
+        Stroke::Double => ("\u{2560}", "\u{2563}"),
+        Stroke::Inlay | Stroke::Seam => ("\u{2523}", "\u{252b}"),
+        _ => ("\u{251c}", "\u{2524}"),
+    };
+    outline(buf, theme, Rect { y, height: card.bottom() - y, ..card }, color);
+    buf[(card.x, y)].set_symbol(left);
+    buf[(card.right() - 1, y)].set_symbol(right);
+}
+
 /// a card: what was there is cleared away, and a line drawn round it
 ///
 /// its cells are marked as its own, so the scenery stays outside it and is not behind its words

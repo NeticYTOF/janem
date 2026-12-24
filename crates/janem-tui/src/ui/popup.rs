@@ -12,6 +12,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
 
+use super::text::fit_keys;
 use super::{cell_width, fit, person, plate, side, wrap};
 use crate::app::{App, Overlay, OverlayItem, OverlayKind};
 use crate::keymap::Binding;
@@ -51,7 +52,9 @@ struct Place {
 fn shape(app: &App, kind: OverlayKind, area: Rect) -> (u16, bool) {
     let pane = pane(app);
     if about_a_message(kind) && message_rows(app).is_some() {
-        return (50.min(pane.width.saturating_sub(2)), false);
+        // a pane that is hardly wider than the card is covered from side to side, or the corner
+        // of the box shows past the end of it
+        return (if pane.width < 54 { pane.width } else { 50 }, false);
     }
     if kind == OverlayKind::Profile && person_row(app).is_some() && pane.width >= 54 {
         return (50, false);
@@ -182,11 +185,12 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     // in a very short window the list comes before the keys that work on it
     let short = most < 9;
     let hint = if short { String::new() } else { overlay.hint.clone().unwrap_or_else(|| kind.hint(&app.keymap)) };
+    let hint = fit_keys(&hint, "   ", room);
     let hint_wide = cell_width(&hint);
     // the keys share the title's row when they both fit and get one of their own when not,
     // with room kept for a long list to say where in itself it is
     let counted = if rows.len() > 12 { 12 } else { 0 };
-    let stacked = cell_width(&title) + hint_wide + 3 + counted > room;
+    let stacked = cell_width(&title) + hint_wide + 5 + counted > room;
     let field = overlay.typing();
     // the top edge, the title, the keys, a row of air; then the list; then either the
     // line to type in with its edges or one row to end on
@@ -282,7 +286,7 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
         }
     }
     if field {
-        typing_line(&mut page, theme, overlay, Rect { x: 1, y: tall - 3, width: wide - 2, height: 3 });
+        typing_line(&mut page, theme, overlay, sheet);
     }
 
     // up out of the box, or out from the edge nearest what it is about, the words coming
@@ -299,11 +303,21 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     }
 }
 
-/// the line that is typed in, on the same row and the same paper as the composer
-fn typing_line(page: &mut Buffer, theme: &Theme, overlay: &Overlay, area: Rect) {
-    paint::frame(page, theme, area, theme.color(Token::Accent));
+/// the line that is typed in: the foot of the card, edged in the colour of where the keys are
+fn typing_line(page: &mut Buffer, theme: &Theme, overlay: &Overlay, card: Rect) {
+    let area = Rect { y: card.bottom() - 3, height: 3, ..card };
+    paint::shelf(page, theme, card, area.y, theme.color(Token::Accent));
+    let asked;
     let hint = match overlay.kind {
-        OverlayKind::Prompt => "type your status",
+        // what is asked for is the title, so the line asks for that and not for something else
+        OverlayKind::Prompt => match overlay.title.as_deref() {
+            None => "type your status",
+            Some(title) if title.starts_with("your ") || title.starts_with("the ") => {
+                asked = format!("type {title}");
+                &asked
+            }
+            Some(_) => "type here",
+        },
         // these two ask the server, so the line says what is being searched rather than
         // offering to filter what came back
         OverlayKind::Search => "type to search this channel",
@@ -314,17 +328,17 @@ fn typing_line(page: &mut Buffer, theme: &Theme, overlay: &Overlay, area: Rect) 
     let (y, end) = (area.y + 1, area.right() - 1);
     // what is typed last is what is being typed, so a long line shows its end
     let mut query = overlay.query.as_str();
-    while cell_width(query) > area.width as usize - 5 {
+    while cell_width(query) > area.width as usize - 7 {
         let mut rest = query.chars();
         rest.next();
         query = rest.as_str();
     }
     let words = theme.style(Token::Text);
-    let at = paint::write(page, area.x + 2, y, end, &[Span::styled(query.to_owned(), words)]);
+    let at = paint::write(page, area.x + 3, y, end, &[Span::styled(query.to_owned(), words)]);
     page[(at, y)].set_style(Style::default().bg(theme.color(Token::Accent)).fg(theme.paper()));
     if overlay.query.is_empty() {
         let quiet = theme.style(Token::Faint).add_modifier(Modifier::ITALIC);
-        paint::write(page, at + 1, y, end, &[Span::styled(hint, quiet)]);
+        paint::write(page, at + 1, y, end, &[Span::styled(fit(hint, (end - at).saturating_sub(2) as usize), quiet)]);
     }
 }
 

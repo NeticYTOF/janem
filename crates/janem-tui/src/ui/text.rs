@@ -36,9 +36,21 @@ pub fn fit(text: &str, width: usize) -> String {
     {
         out.truncate(at + if ch.is_whitespace() { 0 } else { ch.len_utf8() });
     }
-    out.truncate(out.trim_end().len());
+    // a comma before the dots is the end of a thing nobody can see the rest of
+    out.truncate(out.trim_end_matches(|ch: char| ch.is_whitespace() || matches!(ch, ',' | ';' | ':')).len());
     out.push('\u{2026}');
     out
+}
+
+/// the keys that fit in a width, whole ones only. the first is what the thing is for and `esc`
+/// or `q` is the way out of it, so the others go first
+pub(super) fn fit_keys(hint: &str, between: &str, room: usize) -> String {
+    let mut parts: Vec<&str> = hint.split(between).collect();
+    while parts.len() > 1 && cell_width(&parts.join(between)) > room {
+        let at = parts.iter().rposition(|part| !part.starts_with("esc") && !part.starts_with("q ")).unwrap_or(parts.len() - 1);
+        parts.remove(at);
+    }
+    fit(&parts.join(between), room)
 }
 
 /// a name cut short but for its extension, because that is the part of a file name that

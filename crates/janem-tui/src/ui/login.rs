@@ -17,7 +17,8 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 
 use super::write::sentence;
-use super::cell_width;
+use super::text::fit_keys;
+use super::{cell_width, fit};
 use crate::app::App;
 use crate::paint;
 use crate::theme::{Theme, Token};
@@ -310,7 +311,7 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, sign_in: &SignIn, area: Rect) {
         paint::write(buf, left, top, area.right(), &name);
     }
     lines(buf, app, &blocks, Rect { x: left, y: top + name_rows + gap, width: wide, height: area.height });
-    paint::write(buf, left, area.bottom() - 2, area.right(), &paint::keys(theme, keys));
+    paint::write(buf, left, area.bottom() - 2, area.right(), &paint::keys(theme, &fit_keys(keys, "  ", wide as usize)));
 }
 
 /// whether there is something to wait for
@@ -341,7 +342,7 @@ fn lines(buf: &mut Buffer, app: &App, blocks: &[Block], area: Rect) {
                 let weight = if *here { Modifier::BOLD } else { Modifier::empty() };
                 let spans = [
                     Span::styled(format!(" {number}  "), count),
-                    Span::styled(*words, style.add_modifier(weight)),
+                    Span::styled(fit(words, area.width.saturating_sub(4) as usize), style.add_modifier(weight)),
                 ];
                 paint::write(buf, area.x, y, end, &spans);
             }
@@ -464,7 +465,7 @@ fn scan(buf: &mut Buffer, app: &App, sign_in: &SignIn, area: Rect) {
     let last = at.bottom() - 2;
     squeeze(&mut said, last.saturating_sub(at.y + 1) as usize);
     lines(buf, app, &said, at);
-    paint::write(buf, at.x, last, area.right(), &paint::keys(theme, keys));
+    paint::write(buf, at.x, last, area.right(), &paint::keys(theme, &fit_keys(keys, "  ", (area.right() - at.x) as usize)));
 }
 
 /// a code, two squares to a cell, dark on light with its margin round it
@@ -615,6 +616,16 @@ mod tests {
                     assert!(frame.contains(words), "{width}x{height} without {words:?}:\n{}", crate::dump_frame(app, width, height));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_very_small_window_cuts_with_dots_and_keeps_the_way_out() {
+        let frame = crate::dump_frame(&at([]), 30, 10);
+        assert!(frame.contains("scan a code with your\u{2026}") && frame.contains("q quit"), "{frame}");
+        for app in [at([Pick(1)]), after_password(vec![challenge()])] {
+            let frame = crate::dump_frame(&app, 30, 10);
+            assert!(frame.contains("esc back"), "{frame}");
         }
     }
 

@@ -6265,7 +6265,7 @@ fn said_instead(text: &str) -> Option<String> {
     let rest = rest.trim();
     let after = |face: &str| if rest.is_empty() { face.to_owned() } else { format!("{rest} {face}") };
     Some(match name.trim_end() {
-        "/shrug" => after("\u{af}\\_(\u{30c4})\\_/\u{af}"),
+        "/shrug" => after(r"¯\\\_(ツ)\_/¯"),
         "/tableflip" => after("(\u{256f}\u{b0}\u{25a1}\u{b0})\u{256f}\u{fe35} \u{253b}\u{2501}\u{253b}"),
         "/unflip" => after("\u{252c}\u{2500}\u{252c} \u{30ce}( \u{309c}-\u{309c}\u{30ce})"),
         "/me" if !rest.is_empty() => format!("*{rest}*"),
@@ -15422,6 +15422,19 @@ mod tests {
         assert!(!app.may(permission::SEND) && !app.holds(permission::MANAGE_MESSAGES));
         app.granted = None;
         assert!(app.may(permission::SEND) && !app.holds(permission::MANAGE_MESSAGES));
+    }
+
+    #[test]
+    fn what_a_slash_turns_into_reads_as_it_was_meant() {
+        for (typed, read) in [
+            ("/shrug", "¯\\_(ツ)_/¯"),
+            ("/shrug who knows", "who knows ¯\\_(ツ)_/¯"),
+            ("/tableflip", "(╯°□°)╯︵ ┻━┻"),
+            ("/unflip", "┬─┬ ノ( ゜-゜ノ)"),
+            ("/me waves", "waves"),
+        ] {
+            assert_eq!(crate::markdown::plain(&said_instead(typed).unwrap()), read);
+        }
     }
 
     #[test]

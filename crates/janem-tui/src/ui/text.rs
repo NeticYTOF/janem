@@ -76,6 +76,20 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
             current.push(' ');
             used += 1;
         }
+        // one that is wider than a line of its own is broken where it has to be, or the end of
+        // it would be past the edge where nobody can read it
+        if word_width > width {
+            for ch in word.chars() {
+                let wide = ch.width().unwrap_or(0);
+                if used > 0 && used + wide > width {
+                    lines.push(std::mem::take(&mut current));
+                    used = 0;
+                }
+                current.push(ch);
+                used += wide;
+            }
+            continue;
+        }
         current.push_str(word);
         used += word_width;
     }
@@ -125,4 +139,17 @@ pub(super) fn draft_rows(text: &str, width: usize) -> Vec<String> {
     }
     rows.push(row);
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wrap;
+
+    #[test]
+    fn a_word_wider_than_the_line_goes_on_under_itself() {
+        assert_eq!(wrap("see https://a.b/cdefgh now", 10), ["see", "https://a.", "b/cdefgh", "now"]);
+        assert_eq!(wrap("日本語日本語", 5), ["日本", "語日", "本語"]);
+        assert_eq!(wrap("a b", 1), ["a", "b"]);
+        assert_eq!(wrap("日", 1), ["日"], "what cannot fit at all is still there");
+    }
 }

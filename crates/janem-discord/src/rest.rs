@@ -326,25 +326,8 @@ impl Rest {
             let text = response.text().await.unwrap_or_default();
 
             if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-                let (retry_after_ms, global) = match Error::from_http(429, &text) {
-                    Error::RateLimit { retry_after_ms, global } => (retry_after_ms, global),
-                    _ => (1000, false),
-                };
-                if is_slow_mode(&text) {
-                    return Err(Error::RateLimit { retry_after_ms, global: false });
-                }
-                self.limiter.penalise(
-                    &route_key,
-                    major,
-                    Duration::from_millis(retry_after_ms),
-                    global,
-                );
-                // a refusal is not a request that ran, so one more try after the
-                // wait it asked for cannot double anything up
-                if worth_another_try(attempt, 429) {
-                    continue;
-                }
-                return Err(Error::RateLimit { retry_after_ms, global });
+                self.refused(&route_key, major, &text, attempt)?;
+                continue;
             }
 
             // a place nobody has searched for a while is made ready first, and the answer until
@@ -377,6 +360,22 @@ impl Rest {
             crate::diary::note(|| format!("{route_key} could not be read: {e}"));
             Error::Protocol(format!("bad json from {path}: {e}"))
         })
+    }
+
+    /// take in a request that was refused for coming too soon, and say whether it is worth
+    /// another try. the wait it asked for is sat through by the next turn
+    fn refused(&self, route_key: &str, major: Option<u64>, text: &str, attempt: u32) -> Result<(), Error> {
+        let (retry_after_ms, global) = match Error::from_http(429, text) {
+            Error::RateLimit { retry_after_ms, global } => (retry_after_ms, global),
+            _ => (1000, false),
+        };
+        if is_slow_mode(text) {
+            return Err(Error::RateLimit { retry_after_ms, global: false });
+        }
+        self.limiter.penalise(route_key, major, Duration::from_millis(retry_after_ms), global);
+        // a refusal is not a request that ran, so one more try after the wait it asked for
+        // cannot double anything up
+        if worth_another_try(attempt, 429) { Ok(()) } else { Err(Error::RateLimit { retry_after_ms, global }) }
     }
 
     /// wait until a request may go. having waited is not having a place: whoever else was
@@ -412,7 +411,7 @@ impl Rest {
             .get("x-ratelimit-reset-after")
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.parse::<f64>().ok())
-            .map(Duration::from_secs_f64);
+            .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok());
         if bucket.is_some() || limit.is_some() || remaining.is_some() {
             self.limiter.observe(route_key, major, bucket, limit, remaining, reset_after);
         }
@@ -854,39 +853,55 @@ impl Rest {
         if let Some(said) = over_limit(&sizes, most) {
             return Err(Error::Internal(said));
         }
-        let mut form = reqwest::multipart::Form::new().text("payload_json", payload.to_string());
-        for (at, path) in paths.iter().enumerate() {
-            let bytes = std::fs::read(path)?;
-            let name = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("file")
-                .to_owned();
-            let part = reqwest::multipart::Part::bytes(bytes)
-                .file_name(name.clone())
-                .mime_str(mime_for(&name))
-                .map_err(|err| Error::Internal(format!("attachment type: {err}")))?;
-            form = form.part(format!("files[{at}]"), part);
-        }
-
         let path_string = format!("/channels/{channel}/messages");
         let url = format!("{}{}", self.base, path_string);
         let route_key = "POST /channels/{channel}/messages";
-        self.turn(route_key, Some(channel.0)).await?;
 
-        let response = self
-            .http
-            .post(&url)
-            .header(reqwest::header::AUTHORIZATION, &self.token)
-            .timeout(patience(sizes.iter().sum()))
-            .multipart(form)
-            .send()
-            .await
-            .map_err(|err| Error::Network(err.to_string()))?;
-        self.absorb_headers(route_key, Some(channel.0), response.headers());
+        let mut attempt = 0;
+        let (status, text) = loop {
+            attempt += 1;
+            self.turn(route_key, Some(channel.0)).await?;
+            // sending uses the form up, so a second try reads the files again rather than
+            // every upload holding them twice
+            let mut form = reqwest::multipart::Form::new().text("payload_json", payload.to_string());
+            for (at, path) in paths.iter().enumerate() {
+                let bytes = std::fs::read(path)?;
+                let name = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("file")
+                    .to_owned();
+                let part = reqwest::multipart::Part::bytes(bytes)
+                    .file_name(name.clone())
+                    .mime_str(mime_for(&name))
+                    .map_err(|err| Error::Internal(format!("attachment type: {err}")))?;
+                form = form.part(format!("files[{at}]"), part);
+            }
 
-        let status = response.status();
-        let text = response.text().await.unwrap_or_default();
+            let sent = self
+                .http
+                .post(&url)
+                .header(reqwest::header::AUTHORIZATION, &self.token)
+                .timeout(patience(sizes.iter().sum()))
+                .multipart(form)
+                .send()
+                .await;
+            let response = match sent {
+                Ok(response) => response,
+                Err(err) => {
+                    self.limiter.refund(route_key, Some(channel.0));
+                    return Err(Error::Network(err.to_string()));
+                }
+            };
+            self.absorb_headers(route_key, Some(channel.0), response.headers());
+
+            let status = response.status();
+            let text = response.text().await.unwrap_or_default();
+            if status != reqwest::StatusCode::TOO_MANY_REQUESTS {
+                break (status, text);
+            }
+            self.refused(route_key, Some(channel.0), &text, attempt)?;
+        };
         if !status.is_success() {
             return Err(Error::from_http(status.as_u16(), &text));
         }
@@ -1799,6 +1814,27 @@ mod tests {
         let (rest, count) = refusing(&[(429, r#"{ "message": "too many", "retry_after": 0.2, "global": false }"#), (200, SENT)]).await;
         assert!(rest.send_message(crate::ChannelId(7), "hey", None, "1").await.is_ok());
         assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_file_told_to_wait_is_sent_after_the_wait() {
+        let file = std::env::temp_dir().join(format!("janem-wait-{}.txt", std::process::id()));
+        std::fs::write(&file, "hey").unwrap();
+        let send = async |rest: &super::Rest| {
+            rest.upload_message(crate::ChannelId(7), std::slice::from_ref(&file), "", None, "1", 1000).await
+        };
+        let many = r#"{ "message": "too many", "retry_after": 0.2, "global": false }"#;
+        let (rest, count) = refusing(Box::leak(Box::new([(429, many), (200, SENT)]))).await;
+        let sent = send(&rest).await;
+        assert!(sent.is_ok(), "{sent:?}");
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 2);
+        // slow mode is not waited out, and says how long it is
+        let slow = r#"{ "message": "slow", "code": 20016, "retry_after": 60 }"#;
+        let (rest, count) = refusing(Box::leak(Box::new([(429, slow)]))).await;
+        let held = send(&rest).await;
+        assert!(matches!(held, Err(crate::Error::RateLimit { retry_after_ms: 60_000, .. })), "{held:?}");
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]

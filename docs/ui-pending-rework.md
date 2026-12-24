@@ -54,13 +54,25 @@ with motion off in the settings the finished screen is drawn at once.
 | the title of a pane takes on and loses the accent with the keys | 90 and 260 ms | `ui/side.rs` `title`, `ui/talk.rs` `header` |
 | a new reaction, or one more of one, is bright | 520 ms | `ui/talk.rs` `fresh` |
 | who is typing, the count of what is below, and a changed connection fade in | 200 to 320 ms | `ui/talk.rs`, `ui/status.rs` |
+| rows of a side list slide to a new place when a section is shut or opened, or the order changes | 190 ms | `paint.rs` `long_list`, the `at:` track |
+| a popup that takes the place of another starts from its size | 170 ms | `ui/popup.rs` `Leaving::start` |
+| a light goes down the side of the list the keys came to | 520 ms | `ui/side.rs` `edge` |
+| the bar of a poll moves when somebody votes | 480 ms | `ui/talk.rs` `bar_now` |
+| the lines across a conversation are drawn out when it is opened | 520 ms | `ui/talk.rs` `rule` |
+| the people of a server and the posts of a forum come in one after another | 260 ms | `ui/side.rs` `members`, `ui/forum.rs` `grid` |
+| the words of a sign-in step come in, and what was refused shakes | 130 and 520 ms | `ui/login.rs` `lines` and `draw` |
+| the picture viewer fades in | 200 ms | `ui.rs` `paint` |
+
+The row the keys are on never slides or fades, and scrolling is not a move: a row's place is its
+place in the list and not on the screen.
 
 `janem --dump-frame 100x24 --overlay settings --after 40` draws the popup 40 ms after it was
-opened, and `--closing` draws it on its way out. `--composer` with `--after` shows the box growing.
+opened, and `--closing` draws it on its way out. `--composer` with `--after` shows the box growing, and
+`--press "z"` presses keys first: `--focus channels --press z --after 30` is a section being shut.
 
-Still rough: closing the picture viewer is a cut, a popup that takes the place of another opens
-over it at once, a section that is shut goes at once and only opening one is drawn, and while the
-box grows the newest line can be under it for a frame or two.
+Still rough: the rows of a section that is shut are gone at once and only what is under them slides,
+a message that is deleted goes at once, half a page of a side list is a jump, and while the box
+grows the newest line can be under it for a frame or two.
 
 ## Popups and small windows
 

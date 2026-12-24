@@ -370,10 +370,41 @@ pub fn long_list(
         app.motion.fire(&format!("thumb:{name}"), 900.0);
     }
     let lit = raised(theme, plane);
-    for (index, row) in rows.iter().enumerate().skip(offset - first).take(height) {
-        let index = index + first;
-        let line = Rect { y: area.y + (index - offset) as u16, height: 1, ..area };
+    // a row that is somewhere else in its list than it was slides there, and what hangs under it
+    // goes along. scrolling is not that, and a popup is typed in too fast for it
+    let slides = app.motion.on() && !name.starts_with("popup:") && name != "suggestions";
+    let mut gap = 0i32;
+    let gaps: Vec<i32> = rows
+        .iter()
+        .enumerate()
+        .skip(offset - first)
+        .take(height)
+        .map(|(index, row)| {
+            let index = index + first;
+            if slides && !row.inert {
+                let at = app.motion.to(&format!("at:{name}:{}", row.key), index as f32, 190.0);
+                gap = ((at - index as f32).round() as i32).clamp(-8, 8);
+            }
+            // where the keys are is never on its way
+            if selected == Some(index) { 0 } else { gap }
+        })
+        .collect();
+    // the ones that stay where they are first, so that what is moving goes over them, and the
+    // row the keys are on over everything
+    let mut order: Vec<usize> = (0..gaps.len()).collect();
+    if gaps.iter().any(|gap| *gap != 0) {
+        order.sort_by_key(|at| (selected == Some(at + offset), gaps[*at] != 0));
+    }
+    for (row, index) in order.into_iter().map(|at| (&rows[at + offset - first], at + offset)) {
+        let y = i32::from(area.y) + (index - offset) as i32 + gaps[index - offset];
+        if y < i32::from(area.y) || y >= i32::from(area.bottom()) {
+            continue;
+        }
+        let line = Rect { y: y as u16, height: 1, ..area };
         let here = selected == Some(index);
+        if gaps[index - offset] != 0 && !(row.left.is_empty() && row.right.is_empty()) {
+            fill(buf, line, plane);
+        }
         let full = if here || row.quiet { 1.0 } else { 0.0 };
         let glow = if row.inert {
             0.0

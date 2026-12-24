@@ -117,6 +117,10 @@ fn place(app: &App, kind: OverlayKind, wide: u16, tall: u16, drawer: bool) -> Pl
 pub(crate) struct Leaving {
     page: Buffer,
     card: Rect,
+    kind: OverlayKind,
+    /// how much of it was open when it came: a popup that takes the place of another starts
+    /// from the size of that one
+    start: f32,
     /// how many rows at the end of it are there whatever has opened
     fixed: u16,
     upward: bool,
@@ -126,7 +130,7 @@ impl Leaving {
     /// lay as much of the popup on the screen as is open, and say where that is
     fn lay(&self, buf: &mut Buffer, open: f32) -> Rect {
         let (card, tall) = (self.card, self.card.height);
-        let shown = ((tall as f32 * (0.35 + 0.65 * open)).round() as u16).clamp((self.fixed + 2).min(tall), tall);
+        let shown = ((tall as f32 * (self.start + (1.0 - self.start) * open)).round() as u16).clamp((self.fixed + 2).min(tall), tall);
         for row in 0..shown {
             // the last rows are there from the first frame - the edge of a card, the line to
             // type in of a drawer - and the title and the picked row come out from behind them
@@ -150,6 +154,7 @@ pub(super) fn leave(buf: &mut Buffer, app: &App, area: Rect) {
         *last = None;
         return;
     }
+    gone.start = 0.35;
     // only what is left of it fades. what it has let go of is the room, coming back
     let rest = gone.lay(buf, left);
     paint::veil(buf, rest, app.theme.paper(), (1.0 - left) * 0.8);
@@ -298,7 +303,12 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     paint::veil(&mut page, inner, theme.paper(), 1.0 - open);
     let fixed = if drawer { foot } else { 1 };
     let upward = drawer || message_rows(app).is_some_and(|rows| about_a_message(kind) && card.bottom() <= rows.y);
-    let sheet = Leaving { page, card, fixed, upward };
+    let start = match app.leaving.take() {
+        Some(last) if last.kind == kind => last.start,
+        Some(last) => (f32::from(last.card.height) / f32::from(tall)).clamp(0.35, 1.0),
+        None => 0.35,
+    };
+    let sheet = Leaving { page, card, kind, start, fixed, upward };
     sheet.lay(buf, open);
     if app.motion.on() {
         app.leaving.replace(Some(sheet));

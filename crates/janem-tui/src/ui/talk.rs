@@ -321,6 +321,12 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
                 let known = before_this.contains_key(&message.id);
                 ((fresh(app, message, reaction, known) * 12.0) as u8).hash(&mut state);
             }
+            // and a vote moves the bar it was for
+            for (at, line) in message.extras.iter().enumerate() {
+                if let Some(cells) = bar_cells(line) {
+                    bar_now(app, message, at, cells).hash(&mut state);
+                }
+            }
             if let Some(answered) = message.reply_to.as_ref().and_then(|(id, _)| by_id.get(id.as_str())) {
                 (&answered.body, color_of(answered)).hash(&mut state);
             }
@@ -396,6 +402,8 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
     let editing = app.edit_target.as_deref();
     let near = theme.near();
     let mut faces: Vec<(u16, String)> = Vec::new();
+    // the lines across a conversation are drawn out from their words when it is opened
+    let drawn = app.motion.enter(&format!("ruled:{}", showing(app)), 520.0);
     for (row, piece) in pieces.iter().skip(skip).take(height).enumerate() {
         if skip + row < from {
             continue;
@@ -405,7 +413,7 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
         let said = match piece {
             Piece::Air => None,
             Piece::Rule(words, token) => {
-                rule(buf, theme, line, column, words, *token);
+                rule(buf, theme, line, column, words, *token, drawn);
                 None
             }
             Piece::Said(index, said) => Some((index, said)),
@@ -704,7 +712,7 @@ fn settle(app: &App, spans: &[(usize, usize)], target: usize, bottom: usize, hei
 
 /// a line across the conversation: the words where the plates start, and the rule running
 /// off the end of them to the edge of the pane
-fn rule(buf: &mut Buffer, theme: &Theme, line: Rect, column: Column, words: &str, token: Token) {
+fn rule(buf: &mut Buffer, theme: &Theme, line: Rect, column: Column, words: &str, token: Token, drawn: f32) {
     let yours = token == Token::Accent;
     let end = line.right();
     let words = fit(words, column.measure as usize - 2);
@@ -712,7 +720,7 @@ fn rule(buf: &mut Buffer, theme: &Theme, line: Rect, column: Column, words: &str
     let style = if yours { theme.bold(token) } else { theme.style(token) };
     let at = paint::write(buf, from, line.y, end, &[Span::styled(words, style)]) + 1;
     let dash = theme.style(if yours { Token::AccentDim } else { Token::Border });
-    let left = end.saturating_sub(at) as usize;
+    let left = (f32::from(end.saturating_sub(at)) * drawn).round() as usize;
     paint::write(buf, at, line.y, end, &[Span::styled("\u{2500}".repeat(left), dash)]);
 }
 
@@ -994,7 +1002,7 @@ fn extras(app: &App, message: &MessageRow, color: Color, measure: usize, out: &m
         .unwrap_or(0);
     let mut in_card = false;
     let open = app.uncovered.contains(&message.id);
-    for extra in message.extras.iter().map(|line| crate::markdown::card_line(line, open)) {
+    for (place, extra) in message.extras.iter().map(|line| crate::markdown::card_line(line, open)).enumerate() {
         let extra = extra.as_str();
         if let Some(words) = extra.strip_prefix(BAR) {
             for line in wrap(words, measure.saturating_sub(3)) {
@@ -1025,7 +1033,9 @@ fn extras(app: &App, message: &MessageRow, color: Color, measure: usize, out: &m
             let end = rest.rfind(full).map(|last| last + '\u{2588}'.len_utf8()).unwrap_or(0);
             let (bar, share) = rest.split_at(end);
             let filled = bar.chars().filter(|ch| *ch == '\u{2588}').count();
-            let empty = bar.chars().count() - filled;
+            let cells = bar.chars().count();
+            let filled = bar_now(app, message, place, filled).min(cells);
+            let empty = cells - filled;
             if widest + 2 + bar.chars().count() + cell_width(share) <= measure {
                 let name = name.trim_end();
                 out.push(Said::of(vec![
@@ -1211,6 +1221,16 @@ pub(super) fn picture_rows(
             ratatui::text::Line::from(spans)
         })
         .collect()
+}
+
+/// how much of the bar on a line of a poll is full, when there is one
+fn bar_cells(line: &str) -> Option<usize> {
+    line.contains(['\u{2588}', '\u{2591}']).then(|| line.chars().filter(|ch| *ch == '\u{2588}').count())
+}
+
+/// and how much of it is on the way there
+fn bar_now(app: &App, message: &MessageRow, at: usize, cells: usize) -> usize {
+    app.motion.to(&format!("bar:{}:{at}", message.id), cells as f32, 480.0).round() as usize
 }
 
 /// how new the count on a reaction is, from one down to nothing. on a message that was here

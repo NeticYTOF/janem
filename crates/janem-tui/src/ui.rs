@@ -157,10 +157,12 @@ fn paint(buf: &mut Buffer, app: &App, area: Rect) {
             app.hush.set(0.5 * open);
             paint::veil(buf, area, theme.paper(), 0.5 * open);
         }
-        app.leaving.take();
         // the picture viewer is the one box that is not a list, so it draws itself
         if overlay.kind == crate::app::OverlayKind::Viewer {
+            app.leaving.take();
             popup::draw_picture(buf, app, overlay, area);
+            let shown = app.motion.enter("viewer", 200.0);
+            paint::veil(buf, app.popup_area.get(), theme.paper(), 1.0 - shown);
         } else {
             popup::draw(buf, app, overlay, area);
         }
@@ -642,6 +644,108 @@ mod tests {
         // the row the keys are on is there at once, and of the rest the first comes before the last
         let far = |frame: &Buffer, y: u16| crate::paint::contrast(frame[(x, y)].fg, last[(x, y)].fg);
         assert!(far(&mid, rows[0]) <= far(&mid, rows[2]), "{rows:?}");
+        settled(&app);
+    }
+
+    #[test]
+    fn what_is_under_a_section_slides_up_when_it_is_shut_and_down_when_it_is_opened() {
+        let mut app = moving();
+        app.focus = Pane::Channels;
+        app.channel_index = app.snapshot.channels.iter().position(|row| row.is_category).unwrap();
+        step(&app, 1000.0);
+        let lounge = |frame: &Buffer| {
+            words(frame).lines().position(|line| line.contains("lounge")).expect("the channel is gone")
+        };
+        let open = lounge(&step(&app, 16.0));
+        for shut in [true, false] {
+            app.toggle_fold();
+            let (mut seen, mut last) = (Vec::new(), lounge(&step(&app, 0.0)));
+            for _ in 0..20 {
+                let now = lounge(&step(&app, 16.0));
+                assert!(if shut { now <= last } else { now >= last }, "it turned round: {last} {now}");
+                if now != last {
+                    seen.push(now);
+                }
+                last = now;
+            }
+            assert!(seen.len() > 1, "it jumped: {seen:?}");
+            assert_eq!(last == open, !shut);
+        }
+        settled(&app);
+    }
+
+    #[test]
+    fn scrolling_a_list_is_never_held_back() {
+        let mut app = moving();
+        let some = app.snapshot.channels.last().unwrap().clone();
+        app.snapshot.channels = (0..100)
+            .map(|at| crate::app::ChannelRow { id: format!("c{at}"), name: format!("room-{at}"), is_voice: false, ..some.clone() })
+            .collect();
+        app.focus = Pane::Channels;
+        app.channel_index = 0;
+        step(&app, 2000.0);
+        for _ in 0..60 {
+            app.move_selection(1);
+            let there = words(&step(&app, 16.0));
+            assert!(there.contains(&format!("room-{} ", app.channel_index)), "{there}");
+            let far = app.channel_index + 1;
+            let y = app.channel_rows.borrow()[far].unwrap().0 as usize;
+            assert!(there.lines().nth(y).unwrap().contains(&format!("room-{far} ")), "{there}");
+        }
+        settled(&app);
+    }
+
+    #[test]
+    fn a_popup_that_takes_the_place_of_another_starts_from_its_size() {
+        let mut app = moving();
+        app.open_overlay(OverlayKind::Keymap);
+        step(&app, 16.0);
+        step(&app, 1000.0);
+        let foot = app.popup_area.get().bottom();
+        let top = |frame: &Buffer, x: u16| (0..foot).find(|y| frame[(x, *y)].symbol() == "\u{256d}").unwrap_or(foot);
+        app.open_overlay(OverlayKind::Settings);
+        let first = step(&app, 16.0);
+        let card = app.popup_area.get();
+        assert_eq!(top(&first, card.x), card.y, "{}", words(&first));
+        settled(&app);
+    }
+
+    #[test]
+    fn a_vote_moves_the_bar_it_was_for() {
+        let mut app = moving();
+        let message = app.snapshot.messages.iter_mut().find(|row| row.extras.iter().any(|line| line.contains('\u{2591}'))).unwrap();
+        for line in &mut message.extras {
+            *line = line.replace('\u{2588}', "\u{2591}");
+        }
+        step(&app, 0.0);
+        step(&app, 2000.0);
+        let full = |app: &crate::app::App, frame: &Buffer| {
+            let pane = app.regions.get().messages;
+            let y = words(frame).lines().position(|line| line.contains("1. ship it")).unwrap() as u16;
+            let cells: Vec<Color> = (pane.x..pane.right()).filter(|x| frame[(*x, y)].symbol() == "\u{2501}").map(|x| frame[(x, y)].fg).collect();
+            cells.iter().filter(|color| **color != *cells.last().unwrap()).count()
+        };
+        assert_eq!(full(&app, &step(&app, 16.0)), 0);
+        let message = app.snapshot.messages.iter_mut().find(|row| row.extras.iter().any(|line| line.contains("1. ship it"))).unwrap();
+        let line = message.extras.iter_mut().find(|line| line.contains("1. ship it")).unwrap();
+        *line = line.replacen('\u{2591}', "\u{2588}", 6);
+        let grown: Vec<usize> = (0..40).map(|_| full(&app, &step(&app, 16.0))).collect();
+        assert!(grown.windows(2).all(|two| two[0] <= two[1]) && grown[0] < 6, "{grown:?}");
+        assert!(grown.iter().any(|cells| (1..6).contains(cells)) && grown.last() == Some(&6), "{grown:?}");
+        settled(&app);
+    }
+
+    #[test]
+    fn a_light_goes_down_the_side_of_the_list_the_keys_came_to() {
+        let mut app = moving();
+        app.focus = Pane::Messages;
+        step(&app, 2000.0);
+        app.focus = Pane::Channels;
+        step(&app, 0.0);
+        let side = app.regions.get().channels;
+        let at = |frame: &Buffer| (side.top()..side.bottom()).map(|y| frame[(side.right() - 1, y)].fg).collect::<Vec<_>>();
+        let (mid, rest) = (at(&step(&app, 50.0)), at(&step(&app, 2000.0)));
+        assert!(mid != rest && rest.windows(2).all(|two| two[0] == two[1]));
         settled(&app);
     }
 

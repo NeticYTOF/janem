@@ -1971,9 +1971,24 @@ impl Overlay {
             return self.found();
         }
         let needle = plain(&self.query);
+        // the keys list keeps what each key does in the words beside it, not in the
+        // key itself, so looking only at the key would say a person's own help list
+        // does not know the name they just typed. the heading in front of the words is
+        // dropped, or every row would answer to the name of the group it sits under
+        let keys = self.kind == OverlayKind::Keymap;
         self.items
             .iter()
-            .filter(|item| plain(&item.label).contains(&needle))
+            .filter(|item| {
+                if plain(&item.label).contains(&needle) {
+                    return true;
+                }
+                if !keys {
+                    return false;
+                }
+                let words = item.description.as_deref().unwrap_or_default();
+                let words = words.split_once(": ").map_or(words, |(_, rest)| rest);
+                plain(words).contains(&needle)
+            })
             .collect()
     }
 
@@ -6483,4 +6498,33 @@ pub(crate) fn overlay_for(
     };
 
     Overlay::of(kind, items)
+}
+
+#[cfg(test)]
+mod keymap_filter_tests {
+    use super::*;
+
+    #[test]
+    fn typing_in_the_keys_list_finds_a_key_by_what_it_does() {
+        let mut app = App::new(Theme::default());
+        app.open_overlay(OverlayKind::Keymap);
+        let overlay = app.overlay.as_mut().expect("the keys list is open");
+        overlay.query = "deafen".to_owned();
+        let words: Vec<String> = overlay
+            .filtered()
+            .iter()
+            .filter_map(|item| item.description.clone())
+            .collect();
+        assert!(
+            words.iter().any(|said| said.contains("deafen")),
+            "typing in the keys list found nothing: {words:?}"
+        );
+        // the heading a row sits under is not part of the match, or the group's name
+        // would bring back every row in it
+        overlay.query = "any: ".to_owned();
+        assert!(
+            overlay.filtered().is_empty(),
+            "a heading matched as if it were words"
+        );
+    }
 }

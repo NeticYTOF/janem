@@ -2,7 +2,8 @@
 
 janem's keys are a file, not a table buried in the code. The list `?` draws comes
 from the same file the client reads, so the help can never describe a key that does
-nothing.
+nothing. Typing in it narrows the list, and the words beside each key are searched as
+well as the key itself, so "deafen" finds `alt+m` without knowing it is `alt+m`.
 
 ## where the file is
 

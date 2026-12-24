@@ -71,6 +71,15 @@ struct Cli {
     #[arg(long, global = true)]
     overlay: Option<String>,
 
+    /// what the dumped screen has in it: ready, dms, empty, loading, reconnecting, offline, long
+    /// or busy
+    #[arg(long, global = true, default_value = "ready")]
+    state: String,
+
+    /// which pane of the dumped screen the keys are in: servers, channels, messages or members
+    #[arg(long, global = true)]
+    focus: Option<String>,
+
     /// put this text in the composer before drawing, for checking the suggestions
     #[arg(long, global = true)]
     composer: Option<String>,
@@ -148,7 +157,17 @@ fn main() -> anyhow::Result<()> {
         if cli.screen == "login" {
             app.screen = Screen::Login(login_fixture(&cli.login_state)?);
         } else {
-            app.enter_main();
+            main_fixture(&mut app, &cli.state)?;
+        }
+        if let Some(name) = &cli.focus {
+            use janem_tui::app::Pane;
+            app.focus = match name.as_str() {
+                "servers" => Pane::Guilds,
+                "channels" => Pane::Channels,
+                "messages" => Pane::Messages,
+                "members" => Pane::Members,
+                other => anyhow::bail!("there is no pane called {other}"),
+            };
         }
         if let Some(text) = &cli.composer {
             app.composer = text.clone();
@@ -205,6 +224,16 @@ fn main() -> anyhow::Result<()> {
             // the one a person actually sees
             if kind == "prompt" {
                 app.edit_activity();
+            } else if kind == "bio" {
+                app.bio_prompt();
+            } else if kind == "name" {
+                app.rename_self_prompt("aarav");
+            } else if kind == "picture" {
+                app.avatar_prompt();
+            } else if kind == "pronouns" {
+                app.pronouns_prompt();
+            } else if kind == "nickname" {
+                app.nickname_prompt();
             } else if kind == "preview" {
                 // a held file drawn by the same path the composer uses, so the frame is
                 // the preview and not a copy of what the preview would draw
@@ -1663,6 +1692,132 @@ fn login_fixture(name: &str) -> anyhow::Result<SignIn> {
         sign_in.on(event);
     }
     Ok(sign_in)
+}
+
+/// the main screen in one of the states it can be in, made of the mock and nothing else
+fn main_fixture(app: &mut App, name: &str) -> anyhow::Result<()> {
+    use janem_tui::app::Connection;
+    // the channels of the mock are a server's, so that is the server that is open
+    app.guild_index = 1;
+    let room = &mut app.snapshot;
+    match name {
+        "ready" => {}
+        "dms" => {
+            app.guild_index = 0;
+            room.channels = room.dms.clone();
+            room.channel_name = "sleepy".to_owned();
+            room.channel_topic = None;
+            room.party = room.members.iter().filter(|member| member.name == "sleepy" || member.name == "aarav").cloned().collect();
+            room.members.clear();
+            room.member_count = 0;
+            room.threads.clear();
+        }
+        // a server somebody has just made: a channel, and nobody in it who has said anything
+        "empty" => {
+            room.messages.clear();
+            room.typing.clear();
+            room.threads.clear();
+            room.inbox.clear();
+            room.pins.clear();
+            room.gifs.clear();
+            room.stickers.clear();
+            room.search_results.clear();
+            room.dms.clear();
+            room.channel_topic = None;
+            room.members.retain(|member| member.name == "aarav");
+            room.member_count = 1;
+        }
+        // signed in, and nothing has come yet
+        "loading" => {
+            app.guild_index = 0;
+            *room = janem_tui::app::Snapshot { connection: Connection::Connecting, ..Default::default() };
+        }
+        "reconnecting" => room.connection = Connection::Reconnecting { resumable: false },
+        "offline" => {
+            room.connection = Connection::Offline { reason: "the network went away and has not come back".to_owned() };
+        }
+        // a name with nowhere to break, one that is two cells to a letter, and one that goes on
+        "long" => {
+            let names = [
+                "a-server-with-a-name-that-goes-on-for-longer-than-anybody-would-read".to_owned(),
+                "\u{65e5}\u{672c}\u{8a9e}\u{306e}\u{540d}\u{524d}".repeat(6),
+                "w".repeat(90),
+                "the one that everybody calls something shorter but nobody ever renamed".to_owned(),
+            ];
+            let of = |at: usize| names[at % names.len()].clone();
+            for (at, guild) in room.guilds.iter_mut().enumerate().skip(1) {
+                (guild.name, guild.mentions) = (of(at - 1), 1234);
+            }
+            for (at, channel) in room.channels.iter_mut().enumerate() {
+                channel.name = of(at);
+                channel.mentions = if channel.mentions > 0 { 1234 } else { 0 };
+            }
+            for (at, member) in room.members.iter_mut().enumerate() {
+                (member.name, member.doing) = (of(at), of(at + 3));
+                member.roles.iter_mut().for_each(|role| *role = of(at + 1));
+            }
+            for (at, message) in room.messages.iter_mut().enumerate() {
+                message.author = of(at);
+                message.body = format!("{} {} https://example.com/{}", of(at + 1), of(at + 2), "deep/".repeat(30));
+                message.attachments.iter_mut().for_each(|file| *file = format!("{}.log (1.2 KB)", of(at)));
+            }
+            for (at, thread) in room.threads.iter_mut().enumerate() {
+                (thread.name, thread.parent) = (of(at + 3), of(at));
+            }
+            for (at, row) in room.inbox.iter_mut().enumerate() {
+                (row.author, row.guild_name, row.channel_name, row.preview) = (of(at), of(at + 1), of(at + 2), of(at + 3));
+            }
+            room.pins.iter_mut().chain(&mut room.search_results).for_each(|(_, said)| *said = format!("{}: {}", of(3), of(0)));
+            room.typing = (0..3).map(of).collect();
+            room.channel_name = of(0);
+            room.channel_topic = Some(of(3));
+            room.me = of(0);
+        }
+        // more of everything than any screen has rows for
+        "busy" => {
+            let grown = |count: usize, len: usize| (0..count).map(move |at| (at, at % len));
+            room.guilds = grown(60, 4)
+                .map(|(at, of)| {
+                    let mut guild = room.guilds[of + 1].clone();
+                    (guild.id, guild.name) = (format!("g{at}"), format!("{} {at}", guild.name));
+                    guild
+                })
+                .collect();
+            room.channels = grown(140, room.channels.len())
+                .map(|(at, of)| {
+                    let mut channel = room.channels[of].clone();
+                    (channel.id, channel.name) = (format!("ch{at}"), format!("{} {at}", channel.name));
+                    channel
+                })
+                .collect();
+            let first = room.messages[0].at.unwrap_or(0);
+            let earlier: Vec<_> = grown(200, 3)
+                .map(|(at, of)| {
+                    let mut message = room.messages[of].clone();
+                    message.id = format!("old{at}");
+                    message.at = Some(first - (200 - at as i64) * 240);
+                    message
+                })
+                .collect();
+            room.messages.splice(0..0, earlier);
+            room.members = grown(400, room.members.len())
+                .map(|(at, of)| {
+                    let mut member = room.members[of].clone();
+                    (member.id, member.name) = (format!("p{at}"), format!("{} {at}", member.name));
+                    member
+                })
+                .collect();
+            janem_tui::app::group_members(&mut room.members);
+            room.member_count = 123_456;
+            let inbox = room.inbox.clone();
+            room.inbox = inbox.iter().cycle().take(60).cloned().collect();
+            let threads = room.threads.clone();
+            room.threads = threads.iter().cycle().take(80).cloned().collect();
+        }
+        other => anyhow::bail!("there is no state called {other}"),
+    }
+    app.enter_main();
+    Ok(())
 }
 
 /// close the connection in use, and the state that belonged to it

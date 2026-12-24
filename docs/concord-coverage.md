@@ -1,0 +1,181 @@
+# coverage
+
+every row of the feature inventory, judged against the code of this repository by reading it.
+
+- **implemented**: the behaviour is there, though it may look or be reached differently
+- **partial**: some of it is there, and the note says what is missing
+- **absent**: nothing does it
+
+`tui/` is `crates/janem-tui/src/`, `discord/` is `crates/janem-discord/src/` and `bin/` is
+`crates/janem/src/`. a name after a file is the function, type or value in it that carries the
+behaviour. nothing here was tried against discord itself: the verdicts are about the code.
+
+## AUTH
+
+| id | verdict | where, or what is missing |
+| --- | --- | --- |
+| AUTH-001 | implemented | `discord/sign_in.rs` SignIn::walk and SignIn::enter, `tui/ui/login.rs` |
+| AUTH-002 | implemented | `discord/sign_in.rs` SignIn::enter, `tui/run.rs` login_key |
+| AUTH-003 | partial | `discord/sign_in.rs` has the two fields and tab between them. missing: a status for each field, there is one shared error line |
+| AUTH-004 | implemented | `discord/sign_in.rs` SignIn::enter and SignIn::back, `discord/password_login.rs` read_login |
+| AUTH-005 | implemented | `discord/sign_in.rs` SignIn::enter and SignIn::back, `discord/password_login.rs` check_code |
+| AUTH-006 | implemented | `discord/qr_login.rs`, drawn by `tui/ui/login.rs` |
+| AUTH-007 | implemented | `discord/password_login.rs` CAPTCHA is said as the refusal, and nothing tries to solve it |
+| AUTH-008 | implemented | `discord/sign_in.rs` SignIn::field takes nothing while a request is out, SignIn::back stops it |
+| AUTH-009 | implemented | `discord/sign_in.rs` Secret and SignIn::wipe |
+| AUTH-010 | partial | `discord/auth.rs` TokenStore keeps it in the system's keychain. missing: a plain file mode and the choice between modes |
+| AUTH-011 | absent | `bin/main.rs` load_token reads no environment variable |
+| AUTH-012 | partial | `bin/main.rs` run_tui on Action::SignOut forgets the token. missing: going back to the sign-in screen, it asks for a restart instead, and it is in the settings and not on the profile |
+| AUTH-013 | partial | no saved session opens the sign-in screen. missing: a refused session only says so on the status line, and a keychain that fails ends the program |
+| AUTH-014 | absent | `discord/password_login.rs` http sends a user agent and nothing else, with no fingerprint or super properties |
+
+## SHELL
+
+| id | verdict | where, or what is missing |
+| --- | --- | --- |
+| SHELL-001 | partial | `tui/ui.rs` main draws the four panes, each under its own title. missing: one header line over all of them, that is the status line at the foot |
+| SHELL-001a | implemented | `tui/ui/grid.rs` Grid::of keeps forty columns for the conversation and takes from the lists first |
+| SHELL-002 | partial | widths are kept by `tui/app.rs` remember_channel_width and remember_member_width. missing: hiding and showing a pane by hand, only the width of the window does it |
+| SHELL-003 | partial | `tui/app.rs` focus_next by tab, h and l, and the arrows. missing: the number keys, which vote in polls |
+| SHELL-004 | partial | `tui/run.rs` resize_pane on `<` and `>`, and dragging an edge. missing: a width for the servers, and the alt keys |
+| SHELL-005 | partial | `tui/ui/status.rs` says the name, the connection, the call and the keys. missing: the version, a deafened mark and a new-version notice |
+| SHELL-005a | implemented | `tui/ui/status.rs` draw fits the connection's reason to the room it has |
+| SHELL-006 | absent | janem stays open and says it is offline instead: `tui/ui/status.rs`, `tui/ui/side.rs` presence_note |
+| SHELL-007a | implemented | `tui/run.rs` dispatch asks first, with y and n as keys |
+| SHELL-007b | partial | `tui/run.rs` dispatch on Dismiss leaves a thread, then a forum, then goes back a pane. missing: the pins as a level of it, they are a popup |
+| SHELL-007c | partial | `tui/run.rs` dispatch opens a server, a channel or a person. missing: on a message it opens the menu rather than its thread or file |
+| SHELL-007d | implemented | `tui/run.rs` load_older and at_a_gap, from single steps and half pages |
+| SHELL-007e | partial | search on `/` and a channel filter on ctrl+f. missing: a search over the people and a filter over the servers |
+| SHELL-007f | partial | `tui/keymap.rs` Keymap::leader_step reaches the settings, the inbox and the switcher. missing: showing and hiding panes, your own profile and a redraw |
+| SHELL-007g | partial | v joins and leaves, s shares, ctrl+t opens the microphone. missing: deafening yourself |
+| SHELL-007h | absent | the settings are one list, `tui/app.rs` OverlayKind::Settings |
+| SHELL-007i | absent | ctrl+n is the settings and ctrl+p the switcher, `tui/keymap.rs` |
+| SHELL-007j | partial | the message actions and marking a server read have keys of their own. missing: the rest of the server, channel and thread actions, which are only in their list |
+| SHELL-008 | absent | nothing redraws the whole terminal on a key |
+| SHELL-009 | partial | the leader window lists its actions, `tui/app.rs` OverlayKind::Leader. missing: named groups |
+| SHELL-010 | partial | `tui/keymap.rs` Keymap::leader_step takes up to three letters and ctrl+x pairs. missing: sequences that begin with any other key |
+| SHELL-011 | partial | an empty list turns an action off, `tui/keymap.rs`. missing: refusing the reserved keys |
+| SHELL-012 | partial | `tui/ui/talk.rs` notice is a card as wide as its words. missing: a look of its own for success and for errors |
+| SHELL-012a | partial | a newer notice takes the place of the older, `tui/app.rs` notice. missing: the severities |
+| SHELL-013 | absent | loading is drawn as bars that breathe, `tui/ui/talk.rs` |
+| SHELL-013a | absent | there is no such figure to keep still |
+| SHELL-014 | partial | `tui/run.rs` mouse_event picks on a click and opens the actions on a right click. missing: a double click that opens like enter, it replies, and a menu on people |
+| SHELL-015 | partial | one click opens a server or a channel, always. missing: the setting for it |
+| SHELL-016 | implemented | `tui/run.rs` key_press gives every key to the popup while there is one, OverlayKind::typed and OverlayKind::filters say what letters do |
+| SHELL-016a | implemented | `tui/app.rs` App has one overlay at a time |
+| SHELL-016b | partial | a form is a run of prompts and choices, each in place of the one before. missing: a list over a form that stays open under it |
+| SHELL-017 | partial | `tui/run.rs` overlay keys walk by row and by page. missing: keys for the first and last row, and scopes of their own in the keymap |
+| SHELL-018 | absent | the arrows are the fixed movement, ctrl+n and ctrl+p are other actions |
+| SHELL-019 | implemented | `tui/app.rs` overlay_for builds OverlayKind::Keymap out of the keymap in use |
+| SHELL-020 | implemented | `tui/keymap.rs` Keymap::leader_step narrows the window to what can still come |
+
+## POPUP
+
+| id | verdict | where, or what is missing |
+| --- | --- | --- |
+| POPUP-001 | partial | OverlayKind::Actions walks, picks and has a key on each row. missing: dimmed rows, what does not apply is left out, and q to close |
+| POPUP-002 | partial | `tui/run.rs` chores is one flat list with the mute lengths in it. missing: the submenu |
+| POPUP-003 | partial | `tui/run.rs` chores lists each room somebody can be moved to. missing: that list as a step of its own |
+| POPUP-004 | partial | the same flat list, with the mute lengths and the news levels in it. missing: the submenus |
+| POPUP-005 | partial | enter on a person opens the card straight away. missing: the menu, on a right click too |
+| POPUP-006 | implemented | OverlayKind::Links filters as you type and enter opens the browser |
+| POPUP-007 | partial | `tui/run.rs` ask_first offers it as a file, with y and n. missing: tab between two buttons, the answers are rows |
+| POPUP-008 | partial | OverlayKind::Confirm for a deletion, resting on no. missing: asking before a pin |
+| POPUP-009 | implemented | `tui/run.rs` ask_first |
+| POPUP-010 | partial | leaving asks first. missing: the name of the server in the question |
+| POPUP-011 | partial | leaving asks first. missing: the name of the group |
+| POPUP-012 | partial | deleting a thread asks first. missing: calling a post a post |
+| POPUP-013 | absent | the settings are one list and open directly |
+| POPUP-014 | partial | OverlayKind::Settings turns a row on enter and saves at once. missing: gauges moved with left and right |
+| POPUP-015 | absent | the talk key is changed in `keymap.toml` only |
+| POPUP-016 | partial | `tui/run.rs` viewer_key walks, opens, saves, plays and zooms. missing: a full screen toggle, z fits or looks closer |
+| POPUP-017 | implemented | `Ask::Person` answered by `discord/ask.rs` person_rows as a list that walks |
+| POPUP-018 | partial | your own card opens a prompt for each field. missing: the form with its server tab, pasting a picture, and signing out from it |
+| POPUP-019 | partial | the status is OverlayKind::Choice in the settings. missing: coming back to the profile after it |
+| POPUP-020 | partial | OverlayKind::Reactions filters, picks and pins with ctrl+f. missing: picking by a digit |
+| POPUP-021 | partial | a digit votes at once, `tui/run.rs`. missing: a list to tick several answers in before sending them |
+| POPUP-022 | partial | `Ask::Reactors` lists them and enter opens the person. missing: going back to the list |
+| POPUP-023 | absent | OverlayKind::Debug shows facts and no log, which is a file, `discord/diary.rs` |
+| POPUP-024 | implemented | OverlayKind::Keymap |
+| POPUP-025 | partial | OverlayKind::Switcher filters and picks. missing: a cursor that moves in the words, and ctrl+c quits janem |
+| POPUP-026 | partial | OverlayKind::Inbox, where tab changes how much it covers. missing: a tab for what is unread, and marking read from it |
+| POPUP-027 | partial | OverlayKind::Search is one line that takes filters as words. missing: fields to tab between, and a cursor that moves in the line |
+| POPUP-028 | partial | `tui/run.rs` gif_enter searches and picks. missing: a retry key and the strip of titles |
+| POPUP-029 | partial | the composer takes the title on its first line and tab walks the tags, `tui/ui/write.rs` banner. missing: a form with fields for them |
+| POPUP-030 | partial | OverlayKind::ThreadEdit renames and closes, `tui/run.rs` chores has the tags, the slow mode and the quiet time. missing: one form for all of it |
+| POPUP-031 | partial | OverlayKind::CallAudio turns somebody up and down. missing: muting them from it, that is a key in the channel list |
+| POPUP-032 | implemented | `tui/ui/talk.rs` notice takes no keys |
+| POPUP-033 | partial | OverlayKind::Downloads lists the files. missing: how far each one is, and it does take keys |
+| POPUP-034 | implemented | `tui/sharp.rs` Sharp::gather puts emoji pictures over the cells they were marked in |
+
+## GUILD
+
+| id | verdict | where, or what is missing |
+| --- | --- | --- |
+| GUILD-001 | implemented | `tui/ui/side.rs` rail, with folders that open and shut |
+| GUILD-002 | partial | OverlayKind::Folders names a folder. missing: its colour |
+| GUILD-003 | implemented | `discord/state.rs` Cache::guild_summaries |
+| GUILD-004a | partial | `Command::AckGuild` marks them in batches. missing: it is offered when nothing is unread too |
+| GUILD-004b | partial | `tui/run.rs` chores lists the lengths, and only the way back for one that is muted. missing: the submenu |
+| GUILD-004c | partial | 15 minutes, 1, 8 and 24 hours, and until it is undone. missing: 3 hours |
+| GUILD-004d | partial | `Chore::ServerNews` sets the level discord keeps, and the list says which it is. missing: one row that turns it on and off |
+| GUILD-004e | partial | it asks first. missing: the name of the server |
+| GUILD-004f | partial | OverlayKind::Folders lists them all from one key. missing: it as a row of the folder's own actions |
+| GUILD-004g | absent | `tui/run.rs` chores gives its rows no keys or numbers |
+| GUILD-005 | absent | the level is kept by discord and not in the config, `Chore::ServerNews` |
+| GUILD-006 | implemented | `discord/state.rs` Cache::to_read and `discord/rest.rs` ack_many |
+| GUILD-007 | partial | it asks first. missing: the name of the server |
+| GUILD-008 | partial | what does not apply is left out, or refused with a notice that says why. missing: the dimmed row |
+| GUILD-009 | implemented | `tui/app.rs` remember_channel and land, kept as `ui.last_channels` |
+| GUILD-010 | absent | nothing keeps which server was open last |
+| GUILD-011 | partial | folded categories are kept, `tui/app.rs` save_folds. missing: which folders are open, they start shut |
+| GUILD-012 | implemented | `discord/state.rs` Cache::apply keeps a server that is only unavailable |
+| GUILD-013 | partial | the rules screen and the verification levels hold the composer, `discord/barred.rs` barred. missing: onboarding |
+| GUILD-014 | implemented | `discord/state.rs` apply_role and apply_emojis |
+| GUILD-015 | implemented | `discord/state.rs` take_settings, apply_quiet and take_level |
+
+## CHAN
+
+| id | verdict | where, or what is missing |
+| --- | --- | --- |
+| CHAN-001 | partial | `tui/ui/side.rs` channels draws categories that fold, and a forum's posts in their place. missing: threads as branches under their channel |
+| CHAN-002 | partial | `tui/ui/side.rs` glyph marks voice and forum channels. missing: marks for announcements, stages and groups |
+| CHAN-003 | partial | they are listed by name with who is around. missing: the pictures of the people |
+| CHAN-004 | implemented | `tui/ui/side.rs` channels keeps the category over what matches |
+| CHAN-005a | partial | `tui/run.rs` dispatch on Voice joins. missing: joining is not off for the call you are in, the same key leaves it |
+| CHAN-005b | implemented | `tui/run.rs` dispatch on Voice |
+| CHAN-005c | partial | `Command::ShareScreen` starts and stops it. missing: a choice of what to share |
+| CHAN-005d | partial | OverlayKind::Streams picks one and it plays inside janem. missing: mpv, and it as a row on the person |
+| CHAN-005e | implemented | OverlayKind::CallAudio |
+| CHAN-005f | partial | the pins are a popup, OverlayKind::Pins. missing: them as a conversation to scroll |
+| CHAN-005g | partial | OverlayKind::Threads lists a server's. missing: a view for one channel, only its closed ones are asked for alone |
+| CHAN-005h | partial | `Chore::Read`. missing: it is offered when nothing is unread too |
+| CHAN-005i | partial | `Chore::Close`. missing: a row of its own, it shares one with leaving a group |
+| CHAN-005j | partial | the same row, and it asks first. missing: a row of its own |
+| CHAN-005k | partial | `Chore::Mute` in the same flat list of lengths. missing: the submenu, and 3 hours |
+| CHAN-005l | implemented | `tui/run.rs` chores with `Chore::ServerMute` |
+| CHAN-005m | implemented | `tui/run.rs` chores with `Chore::ServerDeafen` |
+| CHAN-005n | partial | `Chore::Move`, a row for each room. missing: the second step |
+| CHAN-005o | implemented | `Chore::Move` to nowhere |
+| CHAN-005p | partial | the rows are left out without the permission. missing: a title that says which kind of list it is |
+| CHAN-006 | partial | the same lengths as a server. missing: 3 hours and the submenu |
+| CHAN-007 | implemented | `discord/chore.rs` request and `discord/state.rs` take_mute |
+| CHAN-008 | partial | both work and leaving asks first. missing: they are one row |
+| CHAN-009 | partial | only for somebody in a call, with the permission. missing: the second step |
+| CHAN-010 | implemented | `tui/run.rs` chores asks App::holds for each permission |
+| CHAN-011 | implemented | `Command::FetchPins`, asked for when OverlayKind::Pins opens |
+| CHAN-012 | partial | OverlayKind::Threads says the name, the channel and whether it is unread. missing: the preview, the tags, the reactions and both counts |
+| CHAN-013 | implemented | `Ask::Archived`, page by page, private ones as well |
+| CHAN-014 | implemented | `tui/ui/side.rs` call and channels |
+| CHAN-015 | partial | read, unread and a count of mentions, `tui/adapter.rs` channel_row. missing: the level for what is told without a mention |
+| CHAN-016 | implemented | `discord/state.rs` apply_unreads and apply_ack |
+| CHAN-017 | partial | `tui/ui/forum.rs` grid draws tiles with tags and the first picture. missing: marks for a pinned, locked or closed post |
+| CHAN-018 | partial | `tui/run.rs` dispatch on ForumFilter walks the tags one press at a time. missing: a row that shows them |
+| CHAN-019 | partial | an empty channel says so in the conversation and what bars writing is over the box, `tui/ui/write.rs` banner. missing: a state of its own for a conversation not begun yet |
+| CHAN-020 | partial | a draft and its suggestions stay with their channel. missing: there is no draft translation to stop, and a paste is not called off |
+| CHAN-021 | implemented | `discord/client.rs` run_loop on a second READY |
+| CHAN-022 | partial | `tui/app.rs` App::switcher over every server. missing: matching letters that are apart, and a search over servers with a star |
+| CHAN-023 | partial | backspace and enter work. missing: moving the cursor in the words, and ctrl+c closing only the popup |
+| CHAN-024 | implemented | `discord/state.rs` Cache::covering |
+| CHAN-025 | partial | what an account may not see is left out of the list, `discord/state.rs` look. a refusal that comes later is said. missing: listing them as closed |
+| CHAN-026 | implemented | `tui/app.rs` slow_mode_wait, counted down by `tui/ui/write.rs` banner |

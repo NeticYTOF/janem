@@ -29,6 +29,8 @@ pub mod syntax;
 pub mod theme;
 pub mod ui;
 
+use unicode_width::UnicodeWidthStr;
+
 pub use app::{
     App, Autocomplete, Choice, Connection, Overlay, OverlayKind, Pane, Screen, Settings,
     Snapshot,
@@ -55,10 +57,13 @@ pub fn dump_frame(app: &App, width: u16, height: u16) -> String {
     let mut out = String::with_capacity((area.width as usize + 1) * area.height as usize);
     for y in 0..area.height {
         let mut line = String::new();
+        let mut covered = 0;
         for x in 0..area.width {
-            let cell = &buffer[(x, y)];
-            let symbol = cell.symbol();
-            line.push_str(if symbol.is_empty() { " " } else { symbol });
+            let symbol = buffer[(x, y)].symbol();
+            if x >= covered {
+                line.push_str(if symbol.is_empty() { " " } else { symbol });
+                covered = x + (symbol.width() as u16).max(1);
+            }
         }
         out.push_str(line.trim_end());
         out.push('\n');
@@ -79,8 +84,14 @@ pub fn dump_frame_ansi(app: &App, width: u16, height: u16) -> String {
     let area = *buffer.area();
     let mut out = String::new();
     for y in 0..area.height {
+        let mut covered = 0;
         for x in 0..area.width {
             let cell = &buffer[(x, y)];
+            // the cell a wide letter runs over is not a cell of its own in a terminal
+            if x < covered {
+                continue;
+            }
+            covered = x + (cell.symbol().width() as u16).max(1);
             let style = cell.style();
             let mut codes: Vec<String> = Vec::new();
             // the modifiers come too, because a reversed cell is how the composer
@@ -146,6 +157,19 @@ mod tests {
         assert!(text.contains("general"), "{text}");
         assert!(text.contains("agneya"), "{text}");
         assert!(text.contains("general  ship"), "{text}");
+    }
+
+    #[test]
+    fn a_dumped_row_is_as_wide_as_the_screen_with_wide_letters_in_it() {
+        let mut app = App::new(Theme::default());
+        app.snapshot = app::mock_snapshot();
+        app.enter_main();
+        app.snapshot.channel_name = "\u{65e5}\u{672c}\u{8a9e}".to_owned();
+        let frame = dump_frame(&app, 140, 40);
+        let top = frame.lines().next().unwrap();
+        assert!(top.contains("\u{65e5}\u{672c}\u{8a9e}"), "{top}");
+        let edge = |row: &str| row[..row.rfind('\u{2502}').unwrap()].width();
+        assert_eq!(edge(top), edge(frame.lines().nth(1).unwrap()), "{frame}");
     }
 
     #[test]

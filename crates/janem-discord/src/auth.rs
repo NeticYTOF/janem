@@ -33,8 +33,13 @@ impl Default for TokenStore {
 
 impl TokenStore {
     /// read the stored token, if there is one
+    ///
+    /// a session is filed under its account, so with nothing under the plain name the one
+    /// account there is gets asked for. with several nobody has said which, and it is none
     pub fn load(self) -> Result<Option<String>, Error> {
-        self.load_for(None)
+        match self {
+            Self::Secure => load_only(secure_load),
+        }
     }
 
     /// store a token
@@ -117,6 +122,19 @@ pub struct Account {
 
 /// the entry the list of accounts lives under
 const ACCOUNTS: &str = "discord-accounts";
+
+/// the session to open when nobody has said whose
+fn load_only(
+    read: impl Fn(&str) -> Result<Option<String>, Error>,
+) -> Result<Option<String>, Error> {
+    if let Some(token) = read(&entry_for(None))? {
+        return Ok(Some(token));
+    }
+    match parse_accounts(read(ACCOUNTS)?).as_slice() {
+        [only] => read(&entry_for(Some(&only.id))),
+        _ => Ok(None),
+    }
+}
 
 /// the stored list, or nothing when there is none yet
 ///
@@ -280,17 +298,46 @@ mod tests {
         assert_ne!(entry_for(Some("123")), entry_for(Some("456")));
     }
 
-    /// a dummy, not a session: this proves the store is the platform's own by
-    /// writing something and reading it back, and never prints a real token
+    fn store_of(ids: &[&str], plain: Option<&str>) -> std::collections::HashMap<String, String> {
+        let list: Vec<Account> =
+            ids.iter().map(|id| Account { id: (*id).to_owned(), name: String::new() }).collect();
+        let mut store: std::collections::HashMap<_, _> =
+            ids.iter().map(|id| (entry_for(Some(id)), format!("dummy {id}"))).collect();
+        store.insert(ACCOUNTS.to_owned(), write_accounts(&list));
+        store.extend(plain.map(|token| (ACCOUNT.to_owned(), token.to_owned())));
+        store
+    }
+
+    #[test]
+    fn the_only_account_is_the_one_that_is_loaded() {
+        let store = store_of(&["1"], None);
+        assert_eq!(load_only(|name| Ok(store.get(name).cloned())).unwrap().as_deref(), Some("dummy 1"));
+        // a session under the plain name still comes first
+        let store = store_of(&["1"], Some("dummy plain"));
+        assert_eq!(load_only(|name| Ok(store.get(name).cloned())).unwrap().as_deref(), Some("dummy plain"));
+    }
+
+    #[test]
+    fn with_two_accounts_or_none_nothing_is_guessed() {
+        for ids in [&["1", "2"][..], &[]] {
+            let store = store_of(ids, None);
+            assert_eq!(load_only(|name| Ok(store.get(name).cloned())).unwrap(), None);
+        }
+    }
+
+    /// a dummy, not a session: this proves the store is the platform's own by writing
+    /// something and reading it back. it has an entry nobody's account can have, so it never
+    /// touches a real session, and what it reads is compared and never printed
     #[cfg(feature = "keychain")]
     #[test]
     fn the_secure_store_round_trips_a_dummy_value() {
         let store = TokenStore::Secure;
+        let nobody = Some("janem-test-nobody");
         let dummy = "janem-test-value-not-a-session";
-        store.save(dummy).expect("the platform store refused a write");
-        let loaded = store.load().expect("the platform store refused a read");
-        assert_eq!(loaded.as_deref(), Some(dummy), "the store gave back something else");
-        store.clear().expect("the platform store refused a delete");
-        assert_eq!(store.load().unwrap(), None, "the store kept it after a clear");
+        store.save_for(nobody, dummy).expect("the platform store refused a write");
+        let loaded = store.load_for(nobody).expect("the platform store refused a read");
+        assert!(loaded.as_deref() == Some(dummy), "the store gave back something else");
+        store.clear_for(nobody).expect("the platform store refused a delete");
+        assert!(store.load_for(nobody).unwrap().is_none(), "the store kept it after a clear");
     }
 }

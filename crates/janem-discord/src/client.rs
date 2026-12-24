@@ -956,8 +956,32 @@ impl Client {
     }
 }
 
-/// the commands of one place, by its id
-type Offered = Arc<std::sync::Mutex<Option<(u64, Arc<Vec<crate::model::AppCommand>>)>>>;
+/// the commands of the place being read
+#[derive(Default)]
+struct OfferedHere {
+    /// the server, or the conversation outside one
+    place: u64,
+    /// the channel the list was last wanted for
+    channel: ChannelId,
+    /// nothing until the list has come
+    list: Option<Arc<Vec<crate::model::AppCommand>>>,
+}
+
+type Offered = Arc<std::sync::Mutex<OfferedHere>>;
+
+/// keep a list that came, unless another place has been gone to since it was asked for
+fn keep_offered(offered: &Offered, place: u64, list: Arc<Vec<crate::model::AppCommand>>) {
+    let mut held = offered.lock().expect("commands lock poisoned");
+    if held.place == place {
+        held.list = Some(list);
+    }
+}
+
+/// discord saying that a place has no commands for this account, rather than the question
+/// or its answer being lost on the way
+fn has_no_commands(error: &Error) -> bool {
+    matches!(error, Error::Permission(_) | Error::Http { status: 400 | 403 | 404, .. })
+}
 
 async fn run_loop(
     rest: Arc<Rest>,
@@ -1345,17 +1369,22 @@ async fn run_loop(
                         }
                         // a server's slash commands changed. what is held here is
                         // what a typed /name is turned into, so it is asked for again
-                        // rather than left saying what was true before the change
+                        // rather than left saying what was true before the change. another
+                        // server's are asked for when it is next read
+                        let reading = {
+                            let held = offered.lock().expect("commands lock poisoned");
+                            (held.place, held.channel)
+                        };
                         if let Some(guild) = command_index_guild(&name, &body)
-                            && let Some(channel) = cache.read(|cache| cache.seat(guild))
+                            && let (place, channel) = reading
+                            && place == guild.0
                         {
                             let rest = Arc::clone(&rest);
                             let events = events.clone();
                             let offered = Arc::clone(&offered);
                             tokio::spawn(async move {
                                 if let Ok(list) = rest.commands(Some(guild), channel).await {
-                                    *offered.lock().expect("commands lock poisoned") =
-                                        Some((guild.0, Arc::new(list.clone())));
+                                    keep_offered(&offered, guild.0, Arc::new(list.clone()));
                                     let _ = events
                                         .send(ClientEvent::Commands {
                                             channel_id: channel,
@@ -1402,26 +1431,31 @@ async fn run_loop(
                     let place = guild.map_or(channel_id.0, |guild| guild.0);
                     let (rest, events) = (Arc::clone(&rest), events.clone());
                     let offered = Arc::clone(&offered);
+                    let known = {
+                        let mut held = offered.lock().expect("commands lock poisoned");
+                        if held.place != place {
+                            *held = OfferedHere { place, ..Default::default() };
+                        }
+                        held.channel = channel_id;
+                        held.list.clone()
+                    };
                     // a big server's list is slow to come, and nothing waits for it
                     tokio::spawn(async move {
-                        let known = {
-                            let held = offered.lock().expect("commands lock poisoned");
-                            held.as_ref().filter(|(at, _)| *at == place).map(|(_, list)| Arc::clone(list))
-                        };
                         let list = match known {
                             Some(list) => list,
                             // nobody asked for this, so nobody is told that it did not come
                             None => match rest.commands(guild, channel_id).await {
                                 Ok(list) => {
                                     let list = Arc::new(list);
-                                    let held = Some((place, Arc::clone(&list)));
-                                    *offered.lock().expect("commands lock poisoned") = held;
+                                    keep_offered(&offered, place, Arc::clone(&list));
                                     list
                                 }
-                                // a conversation without any is not asked about again
-                                Err(_) => {
-                                    *offered.lock().expect("commands lock poisoned") =
-                                        Some((place, Arc::default()));
+                                // a conversation without any is not asked about again, and one
+                                // whose list was lost on the way is, from the next channel on
+                                Err(err) => {
+                                    if has_no_commands(&err) {
+                                        keep_offered(&offered, place, Arc::default());
+                                    }
                                     return;
                                 }
                             },
@@ -1670,7 +1704,7 @@ async fn run_loop(
 /// a command of the place being read, by its id or else by its name
 fn offered_here(offered: &Offered, place: u64, name: &str, id: &str) -> Option<crate::model::AppCommand> {
     let known = offered.lock().expect("commands lock poisoned");
-    let (_, list) = known.as_ref().filter(|(at, _)| *at == place)?;
+    let list = known.list.as_ref().filter(|_| known.place == place)?;
     let same = |command: &&crate::model::AppCommand| if id.is_empty() { command.name == name } else { command.id == id };
     list.iter().find(same).cloned()
 }
@@ -2883,6 +2917,49 @@ mod tests {
                 assert_eq!(error.message(), "/ping did not work: the app behind it did not answer in time");
             }
             other => panic!("nothing was said about it: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_commands_of_the_place_being_read_are_not_lost_to_another_server() {
+        let (base, mut asked) = answering(&[
+            ("GET /channels/7/application-command-index", r#"{ "application_commands": [
+                { "id": "1", "name": "play", "application_id": "2", "type": 1, "version": "3" }] }"#),
+            ("GET /guilds/10/application-command-index", r#"{ "application_commands": [] }"#),
+        ])
+        .await;
+        let mut bench = bench(&base);
+        let elsewhere = json!({ "id": "10", "name": "elsewhere", "channels": [{ "id": "11", "type": 0, "name": "general" }] });
+        bench.cache.writer().write().unwrap().apply("GUILD_CREATE", &elsewhere).unwrap();
+        bench.commands.send(Command::FetchCommands { nonce: "a".into(), channel_id: ChannelId(7) }).await.unwrap();
+        assert!(matches!(bench.events.recv().await, Some(ClientEvent::Commands { .. })));
+        asked.recv().await.unwrap();
+
+        let changed = json!({ "guild_id": "10" });
+        let name = "GUILD_APPLICATION_COMMAND_INDEX_UPDATE".to_owned();
+        bench.signals.send(GatewaySignal::Dispatch { name, body: changed, sequence: 1 }).await.unwrap();
+        // long enough for the other server's to have been asked for and kept
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(asked.try_recv().is_err(), "a server nobody is reading was asked for its commands");
+
+        let run = Command::RunCommand {
+            nonce: "b".into(), channel_id: ChannelId(7), guild_id: None, name: "play".into(), id: "1".into(), args: vec![],
+        };
+        bench.commands.send(run).await.unwrap();
+        let sent = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv()).await.expect("the command was not sent");
+        assert!(sent.unwrap().starts_with("POST /interactions"));
+    }
+
+    #[tokio::test]
+    async fn commands_that_did_not_come_are_asked_for_again() {
+        // the answer is not what was asked for, which is not the same as there being none
+        let (base, mut asked) = answering(&[("GET /channels/7/application-command-index", "<html>")]).await;
+        let bench = bench(&base);
+        for _ in 0..2 {
+            bench.commands.send(Command::FetchCommands { nonce: "a".into(), channel_id: ChannelId(7) }).await.unwrap();
+            let again = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv()).await.expect("it was not asked again");
+            assert!(again.unwrap().starts_with("GET /channels/7/application-command-index"));
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         }
     }
 

@@ -1207,10 +1207,9 @@ fn run_tui(
                                 None,
                             );
                         }
-                        app.notice = Some(
-                            "signed out: the session was forgotten, restart janem to sign in again"
-                                .to_owned(),
-                        );
+                        // the run ends here and comes back with the sign-in screen,
+                        // so nobody is asked to restart anything
+                        app.sign_out_now = true;
                     }
                     Err(error) => {
                         return Some(format!("could not sign out: {}", error.message()));
@@ -1606,6 +1605,16 @@ fn run_tui(
                 runtime = Some(started.0);
                 handle = Some(started.1);
                 live = Some(started.2);
+            }
+            janem_tui::Outcome::SignOut => {
+                // the session was forgotten before this, so the client goes and the
+                // sign-in screen takes its place, with no restart asked for
+                leave(&mut handle, &mut runtime, &mut live);
+                let accounts = TokenStore::Secure.accounts().unwrap_or_default();
+                app.change_account();
+                app.set_accounts(account_rows(&accounts), None);
+                app.screen = Screen::Login(SignIn::default());
+                app.notice = Some("signed out".to_owned());
             }
             janem_tui::Outcome::Switch { account } => {
                 // the account being left is closed before the other one is read, so

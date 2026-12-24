@@ -25,7 +25,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | AUTH-009 | implemented | `discord/sign_in.rs` Secret and SignIn::wipe |
 | AUTH-010 | partial | `discord/auth.rs` TokenStore keeps it in the system's keychain. missing: a plain file mode and the choice between modes |
 | AUTH-011 | absent | `bin/main.rs` load_token reads no environment variable |
-| AUTH-012 | partial | `bin/main.rs` run_tui on Action::SignOut forgets the token. missing: going back to the sign-in screen, it asks for a restart instead, and it is in the settings and not on the profile |
+| AUTH-012 | partial | `bin/main.rs` Action::SignOut forgets the token and the account, and `Outcome::SignOut` closes the session and puts the sign-in screen up, so nothing asks for a restart. missing: it is still in the settings rather than on the profile |
 | AUTH-013 | partial | no saved session opens the sign-in screen. missing: a refused session only says so on the status line, and a keychain that fails ends the program |
 | AUTH-014 | absent | `discord/password_login.rs` http sends a user agent and nothing else, with no fingerprint or super properties |
 

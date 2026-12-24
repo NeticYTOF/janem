@@ -2435,6 +2435,8 @@ pub struct App {
     pub dragging_rail: std::cell::Cell<bool>,
     /// true when signing out has been asked for once and wants a second press
     pub confirm_signout: bool,
+    /// the person signed out, and this run ends so the sign-in screen can come up
+    pub sign_out_now: bool,
     /// true while a watched share is drawn big
     pub preview_big: bool,
     /// the clock everything that moves is asked by, still until the loop starts it
@@ -2648,6 +2650,7 @@ impl App {
     dragging_members: std::cell::Cell::new(false),
     dragging_rail: std::cell::Cell::new(false),
     confirm_signout: false,
+    sign_out_now: false,
     preview_big: false,
             motion: crate::motion::Motion::default(),
             leaving: Default::default(),

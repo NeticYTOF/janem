@@ -3912,6 +3912,8 @@ const RESTED: std::time::Duration = std::time::Duration::from_millis(140);
 pub enum Outcome {
     /// the person quit
     Quit,
+    /// the person signed out, so the session is gone and the sign-in screen is next
+    SignOut,
     /// the person signed in here, and this is the session to file and open
     SignedIn(Secret),
     /// the person asked for another account, so the caller owns the connection again
@@ -7143,6 +7145,11 @@ pub fn run(
             on_action(app, Action::Typing { channel });
         }
         each_file(app, action, &mut on_action);
+        // signing out ends this run rather than the program: the caller closes the
+        // session and comes back with the sign-in screen in its place
+        if std::mem::take(&mut app.sign_out_now) {
+            return Ok(Outcome::SignOut);
+        }
         if let Some(watch) = &mut watch {
             watch.took(Stopwatch::KEYS, started);
         }

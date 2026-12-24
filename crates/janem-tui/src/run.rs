@@ -1476,7 +1476,18 @@ fn login_event(sign_in: &mut SignIn, event: LoginEvent) -> Action {
     }
 }
 
+/// a key as what it types. windows says that altgr is ctrl and alt together, and hands over the
+/// character it made: nobody who types an at sign that way is holding down ctrl
+fn as_typed(mut key: KeyEvent) -> KeyEvent {
+    let altgr = KeyModifiers::CONTROL | KeyModifiers::ALT;
+    if key.modifiers.contains(altgr) && matches!(key.code, KeyCode::Char(ch) if !ch.is_ascii_alphanumeric() && ch != ' ') {
+        key.modifiers.remove(altgr);
+    }
+    key
+}
+
 pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
+    let key = as_typed(key);
     // letting a key go is not doing something else
     let key = if repeats(app, &key) { KeyEvent::new(key.code, key.modifiers) } else { key };
     if key.kind == KeyEventKind::Press {
@@ -4512,7 +4523,8 @@ fn wanted_post_image(app: &mut App) -> Action {
 fn split_attach(text: &str) -> Option<(String, String)> {
     let trimmed = text.trim();
     let rest = trimmed.strip_prefix("/attach ")?;
-    let path = rest.trim();
+    // a path copied from a file manager has quotes round it
+    let path = rest.trim().trim_matches('"');
     if path.is_empty() {
         return None;
     }
@@ -4528,6 +4540,11 @@ fn split_command(text: &str) -> Option<(String, Vec<String>)> {
     let rest = text.trim().strip_prefix('/')?;
     let (name, mut rest) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
     if name.is_empty() || name == "attach" {
+        return None;
+    }
+    // a command is called by one word, and anything else that starts this way is only a line
+    // that does: a path, or two people being apart by a stroke
+    if name.chars().count() > 32 || !name.chars().all(|ch| ch.is_alphanumeric() || "-_'".contains(ch)) {
         return None;
     }
     // words between quotes are one word, for an option that is not the last and has a space
@@ -13616,6 +13633,35 @@ mod tests {
         assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::RowActions));
         let follow = Action::Chore(janem_discord::Chore::Follow(janem_discord::ChannelId(77), true));
         assert!(app.chores.iter().any(|(_, action)| *action == follow), "{:?}", app.chores);
+    }
+
+    #[test]
+    fn what_altgr_types_is_typed() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.editing = true;
+        let both = KeyModifiers::CONTROL | KeyModifiers::ALT;
+        for (ch, held) in [('a', KeyModifiers::NONE), ('@', both), ('\u{20ac}', both), ('\u{104}', both | KeyModifiers::SHIFT), ('\\', both)] {
+            handle_key(&mut app, KeyEvent::new(KeyCode::Char(ch), held));
+        }
+        assert_eq!(app.composer, "a@\u{20ac}\u{104}\\");
+        // with a letter it is really both of them held, which types nothing
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), both));
+        assert_eq!(app.composer, "a@\u{20ac}\u{104}\\");
+    }
+
+    #[test]
+    fn a_line_that_starts_with_a_path_is_not_a_command() {
+        for said in ["/etc/hosts is wrong", "/ hello", "/o\\ help", "/path.txt"] {
+            assert_eq!(split_command(said), None, "{said}");
+        }
+        for (said, name) in [("/play song", "play"), ("/dj-set", "dj-set"), ("/it's", "it's"), ("/\u{0438}\u{0433}\u{0440}\u{0430} x", "\u{0438}\u{0433}\u{0440}\u{0430}")] {
+            assert_eq!(split_command(said).map(|(name, _)| name).as_deref(), Some(name));
+        }
+        let path = |said: &str| split_attach(said).map(|(path, _)| path);
+        assert_eq!(path("/attach \"C:\\a file.png\"").as_deref(), Some(r"C:\a file.png"));
+        assert_eq!(path("/attach C:/b.png").as_deref(), Some("C:/b.png"));
+        assert_eq!(path("/attach \"\""), None);
     }
 
     #[test]

@@ -215,6 +215,17 @@ fn worth_another_try(attempt: u32, status: u16) -> bool {
     status == 429 && attempt < 2
 }
 
+/// how long a request is held back for without a word. discord can ask for hours, and what is
+/// asked for has to come to something while whoever asked still remembers it
+const HELD: Duration = Duration::from_secs(10);
+
+/// whether a refusal is a channel's slow mode. it is about one person's messages there, and
+/// not about how many requests are left
+fn is_slow_mode(text: &str) -> bool {
+    let said = serde_json::from_str::<Value>(text).ok();
+    said.and_then(|said| said.get("code")?.as_u64()) == Some(20_016)
+}
+
 /// how long discord wants to be given before it is asked to search again, when that is all it
 /// has to say
 fn not_ready(text: &str) -> Option<Duration> {
@@ -287,7 +298,7 @@ impl Rest {
         let mut attempt = 0;
         let (status, text) = loop {
             attempt += 1;
-            self.turn(&route_key, major).await;
+            self.turn(&route_key, major).await?;
 
             let mut request = self
                 .http
@@ -319,6 +330,9 @@ impl Rest {
                     Error::RateLimit { retry_after_ms, global } => (retry_after_ms, global),
                     _ => (1000, false),
                 };
+                if is_slow_mode(&text) {
+                    return Err(Error::RateLimit { retry_after_ms, global: false });
+                }
                 self.limiter.penalise(
                     &route_key,
                     major,
@@ -366,12 +380,17 @@ impl Rest {
     }
 
     /// wait until a request may go. having waited is not having a place: whoever else was
-    /// waiting woke up at the same moment, so it is asked for again
-    async fn turn(&self, route_key: &str, major: Option<u64>) {
+    /// waiting woke up at the same moment, so it is asked for again. a wait too long to sit
+    /// through is handed back at once
+    async fn turn(&self, route_key: &str, major: Option<u64>) -> Result<(), Error> {
         loop {
             let wait = self.limiter.reserve(route_key, major).wait;
             if wait.is_zero() {
-                return;
+                return Ok(());
+            }
+            if wait > HELD {
+                let retry_after_ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
+                return Err(Error::RateLimit { retry_after_ms, global: false });
             }
             tokio::time::sleep(wait).await;
         }
@@ -847,7 +866,7 @@ impl Rest {
         let path_string = format!("/channels/{channel}/messages");
         let url = format!("{}{}", self.base, path_string);
         let route_key = "POST /channels/{channel}/messages";
-        self.turn(route_key, Some(channel.0)).await;
+        self.turn(route_key, Some(channel.0)).await?;
 
         let response = self
             .http
@@ -1729,6 +1748,51 @@ mod tests {
             required,
             ..CommandOption::default()
         }
+    }
+
+    /// answer each request in turn with a refusal or a message, and count them
+    async fn refusing(answers: &'static [(u16, &'static str)]) -> (super::Rest, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let asked = std::sync::Arc::clone(&count);
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let at = asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let (status, said) = answers[at.min(answers.len() - 1)];
+                let _ = socket.read(&mut [0u8; 8192]).await;
+                let reply = format!("HTTP/1.1 {status} so\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{said}", said.len());
+                let _ = socket.write_all(reply.as_bytes()).await;
+            }
+        });
+        (super::Rest::with_base("not a token".to_owned(), &base).unwrap(), count)
+    }
+
+    const SENT: &str = r#"{ "id": "1", "channel_id": "7", "author": { "id": "9", "username": "me" }, "content": "hey" }"#;
+
+    #[tokio::test]
+    async fn a_message_refused_for_hours_is_handed_back_now() {
+        let soon = std::time::Duration::from_secs(5);
+        for (refusal, asked_again) in [
+            // slow mode is over when a moderator says so, so the next one is let through
+            (r#"{ "message": "slow", "code": 20016, "retry_after": 21600 }"#, 2),
+            // with no requests left there is no use in asking
+            (r#"{ "message": "too many", "retry_after": 21600.5, "global": false }"#, 1),
+        ] {
+            let answers: &'static [(u16, &'static str)] = Box::leak(Box::new([(429, refusal), (200, SENT)]));
+            let (rest, count) = refusing(answers).await;
+            let send = || rest.send_message(crate::ChannelId(7), "hey", None, "1");
+            let first = tokio::time::timeout(soon, send()).await.expect("it is waiting for hours");
+            assert!(matches!(first, Err(crate::Error::RateLimit { retry_after_ms: 21_600_000.., .. })), "{first:?}");
+            let second = tokio::time::timeout(soon, send()).await.expect("the next one is waiting for hours");
+            assert_eq!(second.is_ok(), asked_again == 2, "{second:?}");
+            assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), asked_again);
+        }
+        // a short wait is sat through, and nobody hears of it
+        let (rest, count) = refusing(&[(429, r#"{ "message": "too many", "retry_after": 0.2, "global": false }"#), (200, SENT)]).await;
+        assert!(rest.send_message(crate::ChannelId(7), "hey", None, "1").await.is_ok());
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
     #[test]

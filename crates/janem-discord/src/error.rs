@@ -97,7 +97,7 @@ impl Error {
     pub fn message(&self) -> String {
         match self {
             Self::RateLimit { retry_after_ms, .. } => {
-                format!("rate limited, retrying in {}s", retry_after_ms.div_ceil(1000))
+                format!("discord wants no more of that for {}s", retry_after_ms.div_ceil(1000))
             }
             // these are written here, for whoever is reading: a command that wants another
             // word is not a fault of the program, and does not need calling one

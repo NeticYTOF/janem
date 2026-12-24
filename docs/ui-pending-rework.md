@@ -83,8 +83,9 @@ grows the newest line can be under it for a frame or two.
 - Keys that do not fit go whole, `esc` and `q` last (`ui/text.rs` `fit_keys`), in popups and on the
   sign-in screen, whose rows end in dots where they are cut. A cut never leaves a comma behind.
 
-Still rough: a short list keeps up to three empty rows for the row that is said whole, a long path
-in the files popup loses its end, and at 30x10 the address on the sign-in screen shows only its end.
+These three were rough and are not any more: a list keeps no rows for a row nobody is on, the files
+popup is named by its folder from the end, and the field on the sign-in screen gives its label a
+third of the width. See the section on cuts below for what each one is now.
 
 ## What landed, and where it is decided
 

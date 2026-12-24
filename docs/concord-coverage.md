@@ -27,7 +27,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | AUTH-011 | deliberate | `bin/main.rs` `load_token` reads the platform store and nothing else. concord also takes a token from the environment; janem does not on purpose, and the doc comment says why: "one place a session lives, so there is one place to look when it should be gone". an environment token would also be readable by every process the client starts |
 | AUTH-012 | implemented | `bin/main.rs` Action::SignOut forgets the token and the account, `Outcome::SignOut` closes the session and puts the sign-in screen up with no restart asked for, and the row is on your own profile card as well as in the settings, asking twice from whichever list it was pressed in |
 | AUTH-013 | implemented | no saved session opens the sign-in screen; a keychain that will not open, a session discord refuses when the client starts, and a session refused while it is running all put that screen up with the reason (`bin/main.rs`, `Outcome::Refused`, `Connection::AuthFailed {{ reason }}`), and a session that could not be forgotten says so rather than being tried again next start |
-| AUTH-014 | absent | `discord/password_login.rs` http sends a user agent and nothing else, with no fingerprint or super properties |
+| AUTH-014 | partial | `discord/password_login.rs` `super_properties` sends `X-Super-Properties` on every login request, base64 json saying what the client is (platform, release channel, its own version, the same user agent as every other request). missing: `X-Fingerprint`, which discord hands out with the gateway hello and a login request does not have |
 
 ## SHELL
 

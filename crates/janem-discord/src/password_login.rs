@@ -22,11 +22,40 @@ pub(crate) const CAPTCHA: &str =
 
 /// a client for the requests somebody makes before they have a session
 pub(crate) fn http() -> Result<reqwest::Client, String> {
+    // what discord is told about the client making the request. concord sends the same
+    // kind of blob, and a login that carries none is one more thing discord's risk check
+    // has to guess about. it says what this client is rather than pretending to be a
+    // browser, and the only part of it that is a claim is the platform it is running on
+    let mut headers = reqwest::header::HeaderMap::new();
+    if let Ok(value) = reqwest::header::HeaderValue::from_str(&super_properties()) {
+        headers.insert("X-Super-Properties", value);
+    }
     reqwest::Client::builder()
         .user_agent(USER_AGENT)
+        .default_headers(headers)
         .timeout(std::time::Duration::from_secs(30))
         .build()
         .map_err(|_| "this machine would not make a secure connection".to_owned())
+}
+
+/// the blob discord reads about this client, base64 of a small json object
+fn super_properties() -> String {
+    use base64::Engine;
+    let said = serde_json::json!({
+        "os": "Windows",
+        "browser": "Discord Client",
+        "device": "",
+        "system_locale": "en-US",
+        "client_version": env!("CARGO_PKG_VERSION"),
+        "os_version": "",
+        "release_channel": "stable",
+        "client_build_number": 0,
+        "browser_user_agent": USER_AGENT,
+        "browser_version": "",
+        "referrer": "",
+        "referring_domain": "",
+    });
+    base64::engine::general_purpose::STANDARD.encode(said.to_string())
 }
 
 /// a request that never got an answer, without the address it was for
@@ -218,6 +247,21 @@ pub(crate) fn refusal(status: u16, body: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_login_says_what_the_client_is() {
+        use base64::Engine;
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(super_properties())
+            .expect("the blob is base64");
+        let said: serde_json::Value = serde_json::from_slice(&raw).expect("and it is json");
+        assert_eq!(said["os"], "Windows");
+        assert_eq!(said["browser"], "Discord Client");
+        assert_eq!(said["release_channel"], "stable");
+        // the user agent is the one every other request carries, so the two cannot drift
+        assert_eq!(said["browser_user_agent"], USER_AGENT);
+        assert!(said["client_version"].as_str().is_some_and(|one| !one.is_empty()));
+    }
+
     use super::*;
 
     fn said(event: LoginEvent) -> String {

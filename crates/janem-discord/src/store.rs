@@ -8,7 +8,7 @@
 //! Writes are one line at a time, appended, so a crash mid-write loses at most the
 //! last line and never corrupts what came before.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
@@ -52,12 +52,37 @@ impl Store {
     /// append what is new in a page of one channel's history
     ///
     /// opening a channel brings the same page every time, so what the end of the file
-    /// already has is left out: otherwise the file grows by a page on every visit
+    /// already has is left out: otherwise the file grows by a page on every visit. what was
+    /// edited since is written again, and what is missing from the page was deleted
     pub fn append_page(&self, messages: &[Message]) -> Result<(), Error> {
         let Some(first) = messages.first() else { return Ok(()) };
         let path = self.channel_path(first.channel_id);
-        let known: HashSet<MessageId> = tail(&path, 1000)?.iter().filter_map(|line| id_of(line)).collect();
-        self.write(&path, messages.iter().filter(|message| !known.contains(&message.id)))
+        let lines = tail(&path, 1000)?;
+        let known: HashMap<MessageId, Line> = lines.iter().filter_map(|line| about(line)).map(|line| (line.id, line)).collect();
+        let there: HashSet<MessageId> = messages.iter().map(|message| message.id).collect();
+        let (oldest, newest) = (there.iter().min().copied(), there.iter().max().copied());
+        let within = |id: MessageId| Some(id) > oldest && Some(id) < newest;
+        let lost = known.values().filter(|line| !line.gone && within(line.id) && !there.contains(&line.id));
+        self.forget(first.channel_id, &lost.map(|line| line.id).collect::<Vec<_>>())?;
+        let same = |message: &Message| {
+            known.get(&message.id).is_some_and(|line| line.gone || line.edited_timestamp == message.edited_timestamp)
+        };
+        self.write(&path, messages.iter().filter(|message| !same(message)))
+    }
+
+    /// write a message that changed again, because the last line about one is what it says
+    pub fn change(&self, message: &Message) -> Result<(), Error> {
+        self.write(&self.channel_path(message.channel_id), [message])
+    }
+
+    /// say that some messages were deleted, where there is a history they could be in
+    pub fn forget(&self, channel: ChannelId, gone: &[MessageId]) -> Result<(), Error> {
+        let path = self.channel_path(channel);
+        if !path.exists() {
+            return Ok(());
+        }
+        let line = |id: &MessageId| format!("{{\"id\":\"{id}\",\"gone\":true}}\n");
+        self.write_lines(&path, &gone.iter().map(line).collect::<String>())
     }
 
     fn write<'a>(
@@ -71,6 +96,10 @@ impl Store {
                 .map_err(|e| Error::Internal(format!("store: {e}")))?;
             lines.push('\n');
         }
+        self.write_lines(path, &lines)
+    }
+
+    fn write_lines(&self, path: &Path, lines: &str) -> Result<(), Error> {
         if lines.is_empty() {
             return Ok(());
         }
@@ -83,7 +112,7 @@ impl Store {
 
     /// the id of the newest line in a channel file, when there is one
     fn last_id(&self, path: &Path) -> Result<Option<MessageId>, Error> {
-        Ok(tail(path, 1)?.last().and_then(|line| id_of(line)))
+        Ok(tail(path, 1)?.last().and_then(|line| about(line)).map(|line| line.id))
     }
 
     /// the directory attachments are kept in, created if needed
@@ -103,9 +132,15 @@ impl Store {
     pub fn recent(&self, channel: ChannelId, limit: usize) -> Result<Vec<Message>, Error> {
         let lines = tail(&self.channel_path(channel), (limit * 2).max(200))?;
         let mut found: BTreeMap<MessageId, Message> = BTreeMap::new();
-        for message in lines.iter().filter_map(|line| serde_json::from_str::<Message>(line).ok()) {
-            found.insert(message.id, message);
+        let mut gone = HashSet::new();
+        for line in &lines {
+            if let Ok(message) = serde_json::from_str::<Message>(line) {
+                found.insert(message.id, message);
+            } else if let Some(line) = about(line).filter(|line| line.gone) {
+                gone.insert(line.id);
+            }
         }
+        found.retain(|id, _| !gone.contains(id));
         let over = found.len().saturating_sub(limit);
         Ok(found.into_values().skip(over).collect())
     }
@@ -147,13 +182,18 @@ impl Store {
     }
 }
 
-/// the id of the message on a line
-fn id_of(line: &str) -> Option<MessageId> {
-    #[derive(serde::Deserialize)]
-    struct Id {
-        id: MessageId,
-    }
-    serde_json::from_str::<Id>(line).ok().map(|line| line.id)
+/// which message a line is about, and what became of it
+#[derive(serde::Deserialize)]
+struct Line {
+    id: MessageId,
+    #[serde(default)]
+    edited_timestamp: Option<String>,
+    #[serde(default)]
+    gone: bool,
+}
+
+fn about(line: &str) -> Option<Line> {
+    serde_json::from_str(line).ok()
 }
 
 /// the last lines of a file, oldest first, without reading the rest of it
@@ -265,6 +305,36 @@ mod tests {
         store.append_page(&page(1..=50)).unwrap();
         let ids: Vec<u64> = store.recent(ChannelId(200), 20).unwrap().iter().map(|m| m.id.0).collect();
         assert_eq!(ids, (81..=100).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn what_was_edited_or_deleted_is_read_back_that_way() {
+        let store = temp_store("changes");
+        let said = |store: &Store| -> Vec<String> {
+            store.recent(ChannelId(200), 10).unwrap().into_iter().map(|message| message.content).collect()
+        };
+        let page: Vec<Message> = (1..=5).map(|id| message(id, 200)).collect();
+        store.append_page(&page).unwrap();
+        store.change(&Message { content: "better".into(), edited_timestamp: Some("t".into()), ..message(2, 200) }).unwrap();
+        store.forget(ChannelId(200), &[MessageId(3)]).unwrap();
+        assert_eq!(said(&store), ["message 1", "better", "message 4", "message 5"]);
+
+        // the same happened while nobody was here to be told, and a page is all there is to go by
+        let later = [
+            message(1, 200),
+            Message { content: "best".into(), edited_timestamp: Some("u".into()), ..message(2, 200) },
+            message(5, 200),
+        ];
+        store.append_page(&later).unwrap();
+        assert_eq!(said(&store), ["message 1", "best", "message 5"]);
+        let size = || std::fs::metadata(store.channel_path(ChannelId(200))).unwrap().len();
+        let once = size();
+        store.append_page(&later).unwrap();
+        assert_eq!(size(), once, "the same page again is nothing new");
+
+        // a channel nothing is kept of does not get a file to say so in
+        store.forget(ChannelId(201), &[MessageId(3)]).unwrap();
+        assert!(!store.channel_path(ChannelId(201)).exists());
     }
 
     #[test]

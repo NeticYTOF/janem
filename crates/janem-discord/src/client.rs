@@ -1331,6 +1331,9 @@ async fn run_loop(
                         {
                             return;
                         }
+                        if let Some(store) = &store {
+                            write_down(store, &cache, &name, &body);
+                        }
                         // everybody in the call is listed, whoever was there first, and again
                         // when one of them comes, goes, mutes or is called something else
                         if matches!(
@@ -1699,6 +1702,32 @@ async fn run_loop(
 
             else => return,
         }
+    }
+}
+
+/// keep the history on disk saying what the one on screen does about an edit or a deletion
+fn write_down(store: &Store, cache: &CacheView, name: &str, body: &Value) {
+    let id = |value: &Value| value.as_str().and_then(|id| id.parse().ok()).map(MessageId);
+    let Some(channel) = body.get("channel_id").and_then(Value::as_str).and_then(|id| ChannelId::parse(id).ok()) else {
+        return;
+    };
+    let kept = match name {
+        "MESSAGE_UPDATE" => {
+            let Some(message) = body.get("id").and_then(id) else { return };
+            // the one held has what an update leaves out
+            let held = cache.read(|cache| cache.message(channel, message).cloned());
+            let Some(message) = held.or_else(|| serde_json::from_value(body.clone()).ok()) else { return };
+            store.change(&message)
+        }
+        "MESSAGE_DELETE" => store.forget(channel, &body.get("id").and_then(id).into_iter().collect::<Vec<_>>()),
+        "MESSAGE_DELETE_BULK" => {
+            let gone = body.get("ids").and_then(Value::as_array).into_iter().flatten().filter_map(id);
+            store.forget(channel, &gone.collect::<Vec<_>>())
+        }
+        _ => return,
+    };
+    if let Err(err) = kept {
+        crate::diary::note(|| format!("a change to a message was not kept: {err}"));
     }
 }
 
@@ -2530,6 +2559,10 @@ async fn handle_command(
                                 let writer = cache.writer();
                                 let mut guard = writer.write().expect("cache lock poisoned");
                                 for message in &known {
+                                    // what is held already is at least as new as the file
+                                    if guard.message(channel_id, message.id).is_some() {
+                                        continue;
+                                    }
                                     let body =
                                         serde_json::to_value(message).unwrap_or(Value::Null);
                                     let _ = guard.keep_message(&body);
@@ -2681,7 +2714,10 @@ async fn handle_command(
             let mut pool: Vec<Message> = cache.read(|cache| cache.messages(channel_id, 500));
             if let Some(store) = &store {
                 match store.recent(channel_id, 500) {
-                    Ok(history) => pool.extend(history),
+                    Ok(history) => {
+                        let held: std::collections::HashSet<MessageId> = pool.iter().map(|message| message.id).collect();
+                        pool.extend(history.into_iter().filter(|message| !held.contains(&message.id)));
+                    }
                     Err(err) => tracing::warn!(%err, "store search failed"),
                 }
             }
@@ -2842,6 +2878,10 @@ mod tests {
     }
 
     fn bench(base: &str) -> Bench {
+        bench_with(base, None)
+    }
+
+    fn bench_with(base: &str, store: Option<Store>) -> Bench {
         let (commands, command_rx) = mpsc::channel(16);
         let (signals, signal_rx) = mpsc::channel(16);
         let (event_tx, events) = mpsc::channel(64);
@@ -2852,7 +2892,7 @@ mod tests {
         tokio::spawn(run_loop(
             rest,
             cache.clone(),
-            None,
+            store,
             command_rx,
             signal_rx,
             event_tx,
@@ -2958,6 +2998,40 @@ mod tests {
         bench.commands.send(run).await.unwrap();
         let sent = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv()).await.expect("the command was not sent");
         assert!(sent.unwrap().starts_with("POST /interactions"));
+    }
+
+    #[tokio::test]
+    async fn the_history_on_disk_hears_of_edits_and_deletions() {
+        let folder = std::env::temp_dir().join(format!("janem-changes-{}", std::process::id()));
+        let store = Store::open(&folder).unwrap();
+        // nothing listens here, so the file is all there is to show
+        let mut bench = bench_with("http://127.0.0.1:9", Some(store.clone()));
+        let said = |id: &str, content: &str, edited: Value| json!({ "id": id, "channel_id": "7", "content": content,
+            "author": { "id": "9", "username": "zoe" }, "timestamp": "2026-12-20T17:00:00+00:00", "edited_timestamp": edited });
+        for (sequence, (name, body)) in [
+            ("MESSAGE_CREATE", said("1", "one", Value::Null)),
+            ("MESSAGE_CREATE", said("2", "two", Value::Null)),
+            ("MESSAGE_CREATE", said("3", "three", Value::Null)),
+            ("MESSAGE_CREATE", said("4", "four", Value::Null)),
+            ("MESSAGE_CREATE", said("5", "five", Value::Null)),
+            ("MESSAGE_UPDATE", said("1", "one, better", json!("2026-12-20T18:00:00+00:00"))),
+            ("MESSAGE_DELETE", json!({ "id": "2", "channel_id": "7" })),
+            ("MESSAGE_DELETE_BULK", json!({ "ids": ["3", "4"], "channel_id": "7" })),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let signal = GatewaySignal::Dispatch { name: name.to_owned(), body, sequence: sequence as u64 + 1 };
+            bench.signals.send(signal).await.unwrap();
+        }
+        while !matches!(bench.events.recv().await, Some(ClientEvent::MessageDeleted { message_id: MessageId(3), .. })) {}
+        bench.commands.send(Command::FetchHistory { channel_id: ChannelId(7), before: None, after: None, limit: 50 }).await.unwrap();
+        while !matches!(bench.events.recv().await, Some(ClientEvent::HistoryPage { .. })) {}
+        let shown = bench.cache.read(|cache| cache.messages(ChannelId(7), 50));
+        let words = |list: Vec<Message>| list.into_iter().map(|message| message.content).collect::<Vec<_>>();
+        let kept = store.recent(ChannelId(7), 50).unwrap();
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!((words(shown), words(kept)), (vec!["one, better".to_owned(), "five".into()], vec!["one, better".to_owned(), "five".into()]));
     }
 
     #[tokio::test]

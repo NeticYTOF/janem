@@ -1722,6 +1722,23 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
         }
     }
 
+    // the four panes answer to 1 to 4, in the order they are drawn. a number that voted
+    // for an answer above never reaches this, so a poll under the cursor keeps the digits it
+    // was given, and a number typed into the box is text like any other
+    if !app.editing
+        && app.overlay.is_none()
+        && key.modifiers.is_empty()
+        && let KeyCode::Char(digit @ '1'..='4') = key.code
+    {
+        app.focus = match digit {
+            '1' => Pane::Guilds,
+            '2' => Pane::Channels,
+            '3' => Pane::Messages,
+            _ => Pane::Members,
+        };
+        return Action::None;
+    }
+
     // an open overlay takes the keyboard first
     if let Some((kind, typing)) =
         app.overlay.as_ref().map(|overlay| (overlay.kind, overlay.typing()))
@@ -12995,6 +13012,29 @@ mod tests {
         // and a number past the last answer does nothing either
         app.message_index = 0;
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('9'))), Action::None);
+    }
+
+    #[test]
+    fn a_number_focuses_the_pane_it_names_unless_a_poll_wants_it() {
+        let mut app = main_app();
+        // a message with no poll under the cursor: the number is the pane's
+        app.message_index = 0;
+        app.snapshot.messages[0].poll_answers.clear();
+        for (digit, pane) in [
+            ('1', Pane::Guilds),
+            ('2', Pane::Channels),
+            ('3', Pane::Messages),
+            ('4', Pane::Members),
+        ] {
+            app.focus = Pane::Channels;
+            assert_eq!(handle_key(&mut app, key(KeyCode::Char(digit))), Action::None);
+            assert_eq!(app.focus, pane, "{digit} should focus {pane:?}");
+        }
+        // and a poll under the cursor takes the number first, without moving the keys
+        app.snapshot.messages[0].poll_answers = vec![(1, "yes".to_owned())];
+        app.focus = Pane::Members;
+        assert!(matches!(handle_key(&mut app, key(KeyCode::Char('1'))), Action::VotePoll { .. }));
+        assert_eq!(app.focus, Pane::Members, "a vote is not a jump");
     }
 
     #[test]

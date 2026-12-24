@@ -3964,6 +3964,28 @@ fn take_choices(app: &mut App, line: &str, names: Vec<String>) {
     }
 }
 
+/// how well a name answers to what was typed, the lowest first: it starts so, a word further
+/// on does, or it is somewhere inside. many a name begins with a picture or a rank
+fn answers(name: &str, needle: &str) -> Option<u8> {
+    let name = plain(name);
+    if name.starts_with(needle) {
+        return Some(0);
+    }
+    let mut before = ' ';
+    let word = name.char_indices().any(|(at, ch)| {
+        let begins = ch.is_alphanumeric() && !before.is_alphanumeric();
+        before = ch;
+        begins && name[at..].starts_with(needle)
+    });
+    if word { Some(1) } else { name.contains(needle).then_some(2) }
+}
+
+/// the best of what was found, as many as there is room for
+fn best<T>(mut found: Vec<(u8, T)>) -> impl Iterator<Item = T> {
+    found.sort_by_key(|(how, _)| *how);
+    found.into_iter().take(8).map(|(_, it)| it)
+}
+
 /// who, where or what emoji the word at the cursor could be, when it starts like one
 fn suggest_names(app: &mut App, start: usize) {
     let token = &app.composer[start..app.composer_cursor_byte()];
@@ -3987,25 +4009,22 @@ fn suggest_names(app: &mut App, start: usize) {
     let mut codes: Vec<String> = Vec::new();
     match trigger {
         '@' => {
-            for member in app.snapshot.members.iter().chain(&app.snapshot.party) {
+            let people = app.snapshot.members.iter().chain(&app.snapshot.party).filter_map(|member| {
                 // somebody can be known by the name of their account, and is shown with it then
-                let label = if plain(&member.name).starts_with(&needle) {
-                    member.name.clone()
-                } else if plain(&member.username).starts_with(&needle) {
-                    format!("{}  {}", member.name, member.username)
-                } else {
-                    continue;
-                };
+                let named = answers(&member.name, &needle).filter(|how| *how < 2);
+                let account = || answers(&member.username, &needle).filter(|how| *how == 0);
+                named.map(|how| (how, (member, false))).or_else(|| account().map(|how| (how, (member, true))))
+            });
+            for (member, by_account) in best(people.collect()) {
+                let label = if by_account { format!("{}  {}", member.name, member.username) } else { member.name.clone() };
                 items.push((label, format!("@{} ", member.name)));
                 codes.push(format!("<@{}>", member.id));
-                if items.len() >= 8 {
-                    break;
-                }
             }
             // a role comes after the people, when it is one that can be called
             let any = app.holds(janem_discord::permission::MENTION_EVERYONE);
             let roles = app.snapshot.roles.iter().filter(|role| any || role.mentionable);
-            for role in roles.filter(|role| plain(&role.name).starts_with(&needle)).take(4) {
+            let roles = roles.filter_map(|role| Some((answers(&role.name, &needle).filter(|how| *how < 2)?, role)));
+            for role in best(roles.collect()).take(4) {
                 items.push((format!("{}  a role", role.name), format!("@{} ", role.name)));
                 codes.push(format!("<@&{}>", role.id));
             }
@@ -4017,17 +4036,11 @@ fn suggest_names(app: &mut App, start: usize) {
             }
         }
         '#' => {
-            for channel in &app.snapshot.channels {
-                if channel.is_category {
-                    continue;
-                }
-                if plain(&channel.name).starts_with(&needle) {
-                    items.push((channel.name.clone(), format!("#{} ", channel.name)));
-                    codes.push(format!("<#{}>", channel.id));
-                }
-                if items.len() >= 8 {
-                    break;
-                }
+            let places = app.snapshot.channels.iter().filter(|channel| !channel.is_category);
+            let places = places.filter_map(|channel| Some((answers(&channel.name, &needle)?, channel)));
+            for channel in best(places.collect()) {
+                items.push((channel.name.clone(), format!("#{} ", channel.name)));
+                codes.push(format!("<#{}>", channel.id));
             }
         }
         ':' => {
@@ -4039,21 +4052,16 @@ fn suggest_names(app: &mut App, start: usize) {
             }
             // the server's own emoji come after the unicode ones, and go into the
             // message as <:name:id> so discord draws them rather than spelling them
-            for emoji in app
-                .snapshot
-                .emojis
-                .iter()
-                .filter(|emoji| emoji.name.to_lowercase().starts_with(&needle))
-                .take(8)
-            {
+            let here = app.snapshot.emojis.iter().filter_map(|emoji| Some((answers(&emoji.name, &needle)?, emoji)));
+            for emoji in best(here.collect()) {
                 items.push((
                     format!(":{}:  this server", emoji.name),
                     format!("{} ", emoji.mention()),
                 ));
             }
             // and those of the others last, where they can be used
-            let far = app.emojis_elsewhere().filter(|(_, emoji)| emoji.name.to_lowercase().starts_with(&needle));
-            items.extend(far.take(8).map(|(server, emoji)| (format!(":{}:  {server}", emoji.name), format!("{} ", emoji.mention()))));
+            let far = app.emojis_elsewhere().filter_map(|found| Some((answers(&found.1.name, &needle)?, found)));
+            items.extend(best(far.collect()).map(|(server, emoji)| (format!(":{}:  {server}", emoji.name), format!("{} ", emoji.mention()))));
         }
         _ => {}
     }
@@ -13585,6 +13593,41 @@ mod tests {
         app.start_edit("42".to_owned(), "/shrug is a command".to_owned());
         let saved = handle_key(&mut app, key(KeyCode::Enter));
         assert!(matches!(saved, Action::Edit { message, .. } if message == "42"), "{:?}", app.notice);
+    }
+
+    #[test]
+    fn a_name_is_found_by_any_word_of_it_and_the_ones_that_start_so_come_first() {
+        let mut app = main_app();
+        app.editing = true;
+        let offered = |app: &mut App, typed: &str| -> Vec<String> {
+            (app.composer, app.composer_at) = (typed.to_owned(), None);
+            suggest(app);
+            app.autocomplete.take().map(|list| list.items.into_iter().map(|(label, _)| label).collect()).unwrap_or_default()
+        };
+        let mut row = app.snapshot.members[0].clone();
+        app.snapshot.members = ["\u{1f338} maya", "sam mayall", "amaya", "Maya B"]
+            .map(|name| {
+                (row.id, row.name, row.username) = (name.to_owned(), name.to_owned(), "x".to_owned());
+                row.clone()
+            })
+            .into();
+        assert_eq!(offered(&mut app, "@may"), ["Maya B", "\u{1f338} maya", "sam mayall"]);
+        // more people than there is room for do not keep out the one that starts so
+        let many = (0..20).map(|n| crate::app::MemberRow { name: format!("the maya {n}"), ..row.clone() });
+        app.snapshot.members = many.chain([row.clone()]).collect::<Vec<_>>().into();
+        let names = offered(&mut app, "@maya");
+        assert_eq!((names.len(), names[0].as_str()), (8, "Maya B"));
+
+        let mut place = app.snapshot.channels.iter().find(|row| !row.is_category).unwrap().clone();
+        app.snapshot.channels = ["\u{1f4ac}\u{2503}general", "off-topic", "generated"]
+            .map(|name| {
+                place.name = name.to_owned();
+                place.clone()
+            })
+            .into();
+        assert_eq!(offered(&mut app, "#gen"), ["generated", "\u{1f4ac}\u{2503}general"]);
+        assert_eq!(offered(&mut app, "#topic"), ["off-topic"]);
+        assert_eq!(offered(&mut app, "#nothing"), [""; 0]);
     }
 
     #[test]

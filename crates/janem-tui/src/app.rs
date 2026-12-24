@@ -2137,6 +2137,8 @@ pub struct App {
     pub post_index: usize,
     /// the tags that forum offers, as (id, name)
     pub forum_tag_list: Vec<(String, String)>,
+    /// the ones among them that only somebody who looks after threads may use
+    pub forum_tags_kept: Vec<String>,
     /// the tags the next post carries, by id
     pub post_tags: Vec<String>,
     /// every post in the forum, before a tag filter narrows the list
@@ -2436,6 +2438,7 @@ impl App {
             forum: None,
             post_index: 0,
     forum_tag_list: Vec::new(),
+    forum_tags_kept: Vec::new(),
     post_tags: Vec::new(),
     all_posts: Vec::new(),
     post_filter: None,

@@ -473,6 +473,7 @@ impl Live {
                         .iter()
                         .map(|tag| (tag.id.clone(), tag.name.clone()))
                         .collect();
+                    app.forum_tags_kept = tags.iter().filter(|tag| tag.moderated).map(|tag| tag.id.clone()).collect();
                     app.snapshot.posts = posts
                         .iter()
                         .map(|post| crate::app::PostRow {
@@ -1828,15 +1829,18 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
             _ if wanted == Some(crate::keymap::Binding::Complete)
                 && app.posting.is_some()
                 && app.autocomplete.is_none() => {
-                if app.forum_tag_list.is_empty() {
-                    app.notice = Some("this forum has no tags".to_owned());
-                } else if app.post_tags.last() == app.forum_tag_list.last().map(|(id, _)| id) {
+                let tags = usable_tags(app);
+                if tags.is_empty() {
+                    let none = app.forum_tag_list.is_empty();
+                    let why = if none { "this forum has no tags" } else { "the tags here are for moderators" };
+                    app.notice = Some(why.to_owned());
+                } else if app.post_tags.last() == tags.last().map(|(id, _)| id) {
                     app.post_tags.clear();
                     app.notice = Some("no tags on this post".to_owned());
                 } else {
                     let on = app.post_tags.last();
-                    let at = app.forum_tag_list.iter().position(|(id, _)| Some(id) == on).map_or(0, |at| at + 1);
-                    let next = app.forum_tag_list[at].clone();
+                    let at = tags.iter().position(|(id, _)| Some(id) == on).map_or(0, |at| at + 1);
+                    let next = tags[at].clone();
                     // a post takes five, so the first of them makes room for the next
                     if app.post_tags.len() == TAGS {
                         app.post_tags.remove(0);
@@ -1905,7 +1909,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                         Some((title, body)) => (title.trim().to_owned(), body.trim().to_owned()),
                         None => (text.trim().to_owned(), String::new()),
                     };
-                    let untagged = app.needs_tag && app.post_tags.is_empty() && !app.forum_tag_list.is_empty();
+                    let untagged = app.needs_tag && app.post_tags.is_empty() && !usable_tags(app).is_empty();
                     if title.is_empty() || body.is_empty() || untagged || title.chars().count() > 100 {
                         // the words are not lost: the composer keeps them and the
                         // notice says what is missing
@@ -5923,6 +5927,44 @@ fn as_it_stands(app: &App, words: String, action: Action) -> Option<(String, Act
     (known.is_none() || !already).then_some((words, action))
 }
 
+/// the tags of the open forum that this account may put on a post or take off
+fn usable_tags(app: &App) -> Vec<(String, String)> {
+    let any = app.may(janem_discord::permission::MANAGE_THREADS);
+    app.forum_tag_list.iter().filter(|(id, _)| any || !app.forum_tags_kept.contains(id)).cloned().collect()
+}
+
+/// a post's tags, each to be put on or taken off
+fn tag_chores(app: &App, thread: janem_discord::ChannelId) -> Vec<(String, Action)> {
+    let stands = app.standings.get(&thread.0).copied().unwrap_or_default();
+    let id = thread.to_string();
+    let Some(post) = app.all_posts.iter().find(|post| post.id == id) else { return Vec::new() };
+    if app.forum.is_none() || stands.closed || !(stands.mine || app.may(janem_discord::permission::MANAGE_THREADS)) {
+        return Vec::new();
+    }
+    let worn: Vec<u64> = app
+        .forum_tag_list
+        .iter()
+        .filter(|(_, name)| post.tags.contains(name))
+        .filter_map(|(id, _)| id.parse().ok())
+        .collect();
+    let row = |(id, name): (String, String)| {
+        let tag: u64 = id.parse().ok()?;
+        let on = worn.contains(&tag);
+        // a post takes five, and some forums want one at least
+        if if on { app.needs_tag && worn.len() == 1 } else { worn.len() >= TAGS } {
+            return None;
+        }
+        let kept = worn.iter().copied().filter(|worn| *worn != tag).chain((!on).then_some(tag));
+        let mut tags = [0; TAGS];
+        for (place, tag) in tags.iter_mut().zip(kept) {
+            *place = tag;
+        }
+        let words = if on { format!("take off the tag {name}") } else { format!("tag it {name}") };
+        Some((words, Action::Chore(janem_discord::Chore::Tags(thread, tags))))
+    };
+    usable_tags(app).into_iter().filter_map(row).collect()
+}
+
 /// what can be done to the server, channel or thread under the keys, as the rows say it
 fn chores(app: &App) -> Vec<(String, Action)> {
     use janem_discord::{ChannelId, Chore, GuildId};
@@ -5984,6 +6026,7 @@ fn chores(app: &App) -> Vec<(String, Action)> {
                 out.push((words.to_owned(), Action::Chore(chore)));
             }
         }
+        out.extend(tag_chores(app, thread));
         return out;
     }
     if app.focus == Pane::Guilds {
@@ -12660,6 +12703,63 @@ mod tests {
             }
             _ => panic!("enter should have made a post"),
         }
+    }
+
+    #[test]
+    fn a_post_is_tagged_and_untagged_and_a_moderators_tag_is_left_to_them() {
+        use janem_discord::{ChannelId, Chore, Standing, permission};
+        let mut app = main_app();
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        app.forum_tag_list = (1..=7).map(|at| (at.to_string(), format!("t{at}"))).collect();
+        app.forum_tags_kept = vec!["2".to_owned(), "7".to_owned()];
+        app.thread_open = Some(("22".to_owned(), "fans".to_owned()));
+        app.focus = Pane::Messages;
+        let wear = |app: &mut App, tags: &[u64]| {
+            let tags = tags.iter().map(|at| format!("t{at}")).collect();
+            app.all_posts = vec![crate::app::PostRow { id: "22".to_owned(), title: "fans".to_owned(), tags }];
+        };
+        let rows = |app: &App| -> Vec<(String, [u64; 5])> {
+            let tags = |(words, action)| match action {
+                Action::Chore(Chore::Tags(ChannelId(22), tags)) => Some((words, tags)),
+                _ => None,
+            };
+            chores(app).into_iter().filter_map(tags).collect()
+        };
+        let has = |rows: &[(String, [u64; 5])], words: &str| rows.iter().any(|(row, _)| row == words);
+
+        // a moderator has all of them
+        app.granted = Some(permission::VIEW | permission::MANAGE_THREADS);
+        wear(&mut app, &[1, 2]);
+        let now = rows(&app);
+        assert_eq!(now.len(), 7);
+        assert_eq!(now[0], ("take off the tag t1".to_owned(), [2, 0, 0, 0, 0]));
+        assert_eq!(now[2], ("tag it t3".to_owned(), [1, 2, 3, 0, 0]));
+        // five is all it takes, and then only fewer
+        wear(&mut app, &[1, 2, 3, 4, 5]);
+        assert!(rows(&app).iter().all(|(words, _)| words.starts_with("take off")));
+
+        // somebody else has only their own post, and not the tags that are kept
+        app.granted = Some(permission::VIEW | permission::SEND);
+        wear(&mut app, &[1, 2]);
+        assert!(rows(&app).is_empty(), "not theirs");
+        app.standings.insert(22, Standing { mine: true, ..Standing::default() });
+        let now = rows(&app);
+        assert!(!has(&now, "take off the tag t2") && !has(&now, "tag it t7"), "{now:?}");
+        assert!(now.contains(&("take off the tag t1".to_owned(), [2, 0, 0, 0, 0])), "the kept one stays on");
+        // the last one stays where one is needed
+        app.needs_tag = true;
+        wear(&mut app, &[1]);
+        assert!(!has(&rows(&app), "take off the tag t1"));
+        app.standings.insert(22, Standing { mine: true, closed: true, ..Standing::default() });
+        assert!(rows(&app).is_empty(), "a closed one is opened first");
+
+        // and a new post is not offered what it would be refused for
+        app.posting = Some("c3".to_owned());
+        app.editing = true;
+        for _ in 0..3 {
+            handle_key(&mut app, key(KeyCode::Tab));
+        }
+        assert_eq!(app.post_tags, ["1", "3", "4"]);
     }
 
     #[test]

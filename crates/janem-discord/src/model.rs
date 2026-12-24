@@ -705,6 +705,8 @@ pub struct ForumTag {
     pub id: String,
     /// what the tag is called
     pub name: String,
+    /// only the people who look after threads put it on or take it off
+    pub moderated: bool,
     /// the emoji that goes with it, when there is one
     #[serde(rename = "emoji_name")]
     pub emoji: Option<String>,

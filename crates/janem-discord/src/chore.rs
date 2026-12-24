@@ -28,6 +28,8 @@ pub enum Chore {
     Quiet(ChannelId, u64),
     /// how many seconds somebody waits between two messages in a thread, 0 for none
     Pace(ChannelId, u32),
+    /// the tags a post carries from now on, with 0 for none in the places left over
+    Tags(ChannelId, [u64; 5]),
     /// keep a post at the top of its forum, or let it go
     PinPost(ChannelId, bool),
     /// delete a thread and what was said in it
@@ -88,6 +90,10 @@ pub(crate) fn request(chore: Chore, until: Option<String>) -> Option<(&'static s
         Chore::Pace(channel, seconds) => {
             ("PATCH", format!("/channels/{channel}"), Some(json!({ "rate_limit_per_user": seconds })))
         }
+        Chore::Tags(channel, tags) => {
+            let tags: Vec<String> = tags.iter().filter(|tag| **tag != 0).map(u64::to_string).collect();
+            ("PATCH", format!("/channels/{channel}"), Some(json!({ "applied_tags": tags })))
+        }
         Chore::ThreadNews(channel, flags) => {
             ("PATCH", format!("/channels/{channel}/thread-members/@me/settings"), Some(json!({ "flags": flags })))
         }
@@ -134,7 +140,10 @@ mod tests {
         let path = "/channels/9".to_owned();
         let (quiet, pace) = (Chore::Quiet(ChannelId(9), 4320), Chore::Pace(ChannelId(9), 60));
         assert_eq!(call(quiet), ("PATCH", path.clone(), Some(json!({ "auto_archive_duration": 4320 }))));
-        assert_eq!(call(pace), ("PATCH", path, Some(json!({ "rate_limit_per_user": 60 }))));
+        assert_eq!(call(pace), ("PATCH", path.clone(), Some(json!({ "rate_limit_per_user": 60 }))));
+        let tagged = |tags| call(Chore::Tags(ChannelId(9), tags));
+        assert_eq!(tagged([7, 8, 0, 0, 0]), ("PATCH", path.clone(), Some(json!({ "applied_tags": ["7", "8"] }))));
+        assert_eq!(tagged([0; 5]), ("PATCH", path, Some(json!({ "applied_tags": [] }))));
     }
 
     #[test]

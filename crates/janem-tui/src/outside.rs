@@ -13,6 +13,10 @@ use std::process::{Command, Stdio};
 /// a terminal can be asked to fill the clipboard but most of them refuse to read it back,
 /// so this asks the system the way a script would
 pub fn clipboard() -> Result<String, String> {
+    // what somebody copied is not for a test to read, and asking takes a second each time
+    if cfg!(test) {
+        return Ok(String::new());
+    }
     let candidates: &[(&str, &[&str])] = if cfg!(windows) {
         &[(
             "powershell",
@@ -47,9 +51,27 @@ pub fn clipboard() -> Result<String, String> {
 /// what a picture taken off the clipboard is called, until it is sent
 const PASTED: &str = "janem-pasted-";
 
+/// where a message too long to say is while it is sent as a file: a folder of its own, because
+/// whoever gets it reads what the file is called
+const SAID: &str = "janem-message-";
+
+/// write a message out so that it can be sent as a file. two windows have one each
+pub fn written_out(text: &str) -> std::io::Result<String> {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let stamp = since.map_or(0, |since| since.as_millis());
+    let folder = std::env::temp_dir().join(format!("{SAID}{}-{stamp}", std::process::id()));
+    std::fs::create_dir_all(&folder)?;
+    let path = folder.join("message.txt");
+    std::fs::write(&path, text)?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
 /// the files on the clipboard: the ones that were copied, or a picture that was, written out
 /// so that it can be sent like any other file
 pub fn clipboard_files() -> Vec<String> {
+    if cfg!(test) {
+        return Vec::new();
+    }
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|since| since.as_millis())
@@ -106,9 +128,16 @@ pub fn files_in(text: &str) -> Vec<String> {
     paths.collect::<Option<Vec<String>>>().unwrap_or_default()
 }
 
-/// a picture that was only written out to be sent is not kept once it has been
+/// a picture or a message that was only written out to be sent is not kept once it has been
 pub fn drop_pasted(path: &str) {
     let path = Path::new(path);
+    let folder = path.parent().filter(|folder| folder.parent() == Some(std::env::temp_dir().as_path()));
+    if let Some(folder) = folder
+        && folder.file_name().is_some_and(|name| name.to_string_lossy().starts_with(SAID))
+    {
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_dir(folder);
+    }
     let ours = path.file_name().is_some_and(|name| name.to_string_lossy().starts_with(PASTED));
     if ours && path.parent() == Some(std::env::temp_dir().as_path()) {
         let _ = std::fs::remove_file(path);

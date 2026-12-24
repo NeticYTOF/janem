@@ -2005,12 +2005,10 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                     app.composer_at = None;
                     app.editing = true;
                     // or it can go as a file, which has no limit to speak of
-                    let file = std::env::temp_dir().join("janem-message.txt");
-                    let takes = app.edit_target.is_none() && app.may(janem_discord::permission::ATTACH);
-                    if takes && std::fs::write(&file, &app.composer).is_ok() {
-                        let paths = vec![file.to_string_lossy().into_owned()];
+                    if app.edit_target.is_none() && app.may(janem_discord::permission::ATTACH) {
                         app.editing = false;
-                        ask_first(app, "send it as a file", Action::SendAttachment { paths, content: String::new() });
+                        // which file is known once the answer is yes
+                        ask_first(app, "send it as a file", Action::SendAttachment { paths: Vec::new(), content: String::new() });
                     }
                     return Action::None;
                 }
@@ -6153,10 +6151,18 @@ fn pick_chore(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
         if !label.starts_with("yes") {
             return Action::None;
         }
-        // the words are in the file now
-        if matches!(action, Action::SendAttachment { .. }) {
+        if let Action::SendAttachment { content, .. } = action {
+            // it is only written down to be sent, and not for a question answered with no
+            let file = match crate::outside::written_out(&app.composer) {
+                Ok(file) => file,
+                Err(why) => {
+                    app.notice = Some(format!("it could not be made a file: {why}"));
+                    return Action::None;
+                }
+            };
             app.composer.clear();
             app.composer_at = None;
+            return Action::SendAttachment { paths: vec![file], content };
         }
         return action;
     }
@@ -12953,7 +12959,7 @@ mod tests {
     fn the_paste_key_over_a_popup_leaves_the_box_under_it_alone() {
         let mut app = main_app();
         app.open_overlay(OverlayKind::Palette);
-        // whatever this machine has copied, or nothing at all, it is not the box's
+        // there is nothing copied in a test, and that is said over the popup
         handle_key(&mut app, KeyEvent::new(KeyCode::Char('v'), KeyModifiers::CONTROL));
         assert!(app.composer.is_empty() && !app.editing);
         let overlay = app.overlay.as_ref().unwrap();
@@ -13863,6 +13869,44 @@ mod tests {
         handle_key(&mut app, key(KeyCode::Enter));
         let accept = handle_key(&mut app, key(KeyCode::Enter));
         assert_eq!(accept, Action::Chore(Chore::Accept(UserId(8))));
+    }
+
+    #[test]
+    fn the_header_says_when_something_was_pinned() {
+        let mut app = main_app();
+        assert!(!crate::dump_frame(&app, 140, 40).contains("new pins"));
+        app.snapshot.new_pins = true;
+        let key = app.keymap.keys_label(Binding::Pins);
+        let frame = crate::dump_frame(&app, 140, 40);
+        assert!(frame.contains(&format!("new pins, {key}")), "{frame}");
+    }
+
+    #[test]
+    fn a_message_sent_as_a_file_is_written_only_for_that_and_not_kept() {
+        let mut app = main_app();
+        app.editing = true;
+        let long = "private ".repeat(700);
+        app.composer = long.clone();
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        let mine = format!("janem-message-{}", std::process::id());
+        let left = || {
+            let there = std::fs::read_dir(std::env::temp_dir()).unwrap().flatten();
+            there.filter(|entry| entry.file_name().to_string_lossy().starts_with(&mine)).count()
+        };
+        assert_eq!(left(), 0, "it was written down before the answer");
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('n'))), Action::None);
+        assert_eq!((app.composer.as_str(), left()), (long.as_str(), 0));
+
+        app.editing = true;
+        handle_key(&mut app, key(KeyCode::Enter));
+        let Action::SendAttachment { paths, content } = handle_key(&mut app, key(KeyCode::Char('y'))) else {
+            panic!("it goes as a file")
+        };
+        assert_eq!((std::fs::read_to_string(&paths[0]).unwrap(), content.as_str()), (long, ""));
+        assert!(paths[0].ends_with("message.txt") && app.composer.is_empty());
+        app.sending_files = vec![("n".to_owned(), "c1".to_owned(), paths, content)];
+        app.files_accepted("n");
+        assert_eq!(left(), 0, "it stays behind after it is sent");
     }
 
     #[test]

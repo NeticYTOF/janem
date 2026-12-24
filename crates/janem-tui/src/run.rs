@@ -692,17 +692,17 @@ impl Live {
                         app.notice = Some(format!("could not fetch that file: {reason}"));
                     }
                     download_failed(app, &url, &reason);
-                    // do not ask again for any of this message's pictures, or a broken
-                    // one retries forever
-                    let count = app
+                    // do not ask for this one again, or a broken one retries forever. the
+                    // others on the message may be fine
+                    let id = message_id.to_string();
+                    let at = app
                         .snapshot
                         .messages
                         .iter()
-                        .find(|row| row.id == message_id.to_string())
-                        .map(|row| row.attachment_urls.len())
-                        .unwrap_or(0);
-                    for index in 0..count {
-                        app.requested_media.insert(format!("{message_id}:{index}"));
+                        .find(|row| row.id == id)
+                        .and_then(|row| row.attachment_urls.iter().position(|known| *known == url));
+                    if let Some(at) = at {
+                        app.requested_media.insert(format!("{id}:{at}"));
                     }
                 }
                 janem_discord::ClientEvent::MessageCreated { channel_id, .. }
@@ -945,17 +945,30 @@ impl Live {
         app.keep_acked();
         // put back every picture that has already been fetched, so scrolling and
         // rebuilding the snapshot does not throw the images away
+        self.put_pictures(app);
+        // the server is the authority on what has been read, so a mark that is behind
+        // a channel the server calls read catches up: reading on a phone would
+        // otherwise leave a "3 new" line here for messages already seen
+        app.sync_read_mark();
+    }
+
+    /// put the pictures that have come on the messages they came with. a small one can come
+    /// before a big one that was posted ahead of it, and they are shown the way they were posted
+    fn put_pictures(&self, app: &mut App) {
         for row in &mut app.snapshot.messages {
             if !app.settings.pictures {
                 row.medias.clear();
             } else if let Some(paths) = self.media.get(&row.id) {
                 row.medias = paths.clone();
+                if paths.len() > 1 {
+                    let names: Vec<_> = row.attachment_urls.iter().map(|url| crate::app::kept_name(&row.id, url)).collect();
+                    row.medias.sort_by_cached_key(|path| {
+                        let name = Some(crate::app::name_of(path));
+                        names.iter().position(|known| *known == name).unwrap_or(usize::MAX)
+                    });
+                }
             }
         }
-        // the server is the authority on what has been read, so a mark that is behind
-        // a channel the server calls read catches up: reading on a phone would
-        // otherwise leave a "3 new" line here for messages already seen
-        app.sync_read_mark();
     }
 }
 
@@ -5642,27 +5655,35 @@ fn pick_message_action(app: &mut App, picked: Option<&crate::app::OverlayItem>) 
     }
 }
 
-/// ask for a file on the selected message, so it can be copied into downloads when it
-/// lands. a file that is not a picture has no local copy until something asks for one
+/// ask for the files on the selected message, so they can be copied into downloads when they
+/// land. a file that is not a picture has no local copy until something asks for one
 fn save_file(app: &mut App) -> Action {
     let Some(message) = app.selected_message() else {
         app.notice = Some("there is no message under the cursor".to_owned());
         return Action::None;
     };
-    let Some(url) = message.attachment_urls.first().cloned() else {
+    let id = message.id.clone();
+    // the name comes from the url itself, which is where discord puts the file name
+    let mut files: std::collections::VecDeque<_> = message
+        .attachment_urls
+        .iter()
+        .map(|url| (id.clone(), url.clone(), crate::app::name_in_url(url)))
+        .collect();
+    for (_, url, name) in &files {
+        app.downloads.push(crate::app::DownloadRow {
+            name: name.clone(),
+            state: crate::app::DownloadState::Fetching,
+        });
+        app.saving.push((url.clone(), name.clone()));
+    }
+    let many = files.len();
+    let Some((message_id, url, filename)) = files.pop_front() else {
         app.notice = Some("that message has no file on it".to_owned());
         return Action::None;
     };
-    // the name comes from the url itself, which is where discord puts the file name
-    let name = crate::app::name_in_url(&url);
-    let id = message.id.clone();
-    app.notice = Some(format!("fetching {name}"));
-    app.downloads.push(crate::app::DownloadRow {
-        name: name.clone(),
-        state: crate::app::DownloadState::Fetching,
-    });
-    app.saving.push((url.clone(), name.clone()));
-    Action::FetchAttachment { message_id: id, url, filename: name }
+    app.notice = Some(if many == 1 { format!("fetching {filename}") } else { format!("fetching {many} files") });
+    app.more_files = files.into();
+    Action::FetchAttachment { message_id, url, filename }
 }
 
 /// copy a file that has just landed where a person looks for it, and say where it went
@@ -5712,22 +5733,21 @@ fn save_picture(app: &mut App) -> Action {
 
 /// the same, into a folder named here, so a test does not write to a real downloads
 fn save_picture_into(app: &mut App, folder: &std::path::Path) -> Action {
-    let pictures: Vec<String> = app
+    let pictures: Vec<(String, String)> = app
         .selected_message()
-        .map(|row| row.medias.clone())
-        .unwrap_or_default();
+        .map(crate::app::files_on)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|file| Some((file.path?, file.name)))
+        .collect();
     if pictures.is_empty() {
         app.notice = Some("that message has no picture on it".to_owned());
         return Action::None;
     }
     let mut saved = 0;
     let mut missed = 0;
-    for path in &pictures {
-        let Some(name) = std::path::Path::new(path).file_name() else {
-            missed += 1;
-            continue;
-        };
-        if std::fs::copy(path, free_name(folder, &name.to_string_lossy())).is_ok() {
+    for (path, name) in &pictures {
+        if std::fs::copy(path, free_name(folder, name)).is_ok() {
             saved += 1;
         } else {
             missed += 1;
@@ -6881,6 +6901,18 @@ pub fn run(
             // nobody asked for this, so nobody is told when it does not go
             on_action(app, Action::Typing { channel });
         }
+        each_file(app, action, &mut on_action);
+        if let Some(watch) = &mut watch {
+            watch.took(Stopwatch::KEYS, started);
+        }
+    }
+}
+
+/// do what a key asked for, and ask for the rest of the files when it was to save several
+fn each_file(app: &mut App, action: Action, mut on_action: impl FnMut(&mut App, Action) -> Option<String>) {
+    let rest = std::mem::take(&mut app.more_files);
+    let rest = rest.into_iter().map(|(message_id, url, filename)| Action::FetchAttachment { message_id, url, filename });
+    for action in std::iter::once(action).chain(rest) {
         let fetched = match &action {
             Action::FetchAttachment { url, .. } => Some(url.clone()),
             _ => None,
@@ -6888,9 +6920,6 @@ pub fn run(
         if let Some(notice) = on_action(app, action) {
             not_asked(app, fetched.as_deref(), &notice);
             app.notice = Some(notice);
-        }
-        if let Some(watch) = &mut watch {
-            watch.took(Stopwatch::KEYS, started);
         }
     }
 }
@@ -13304,6 +13333,99 @@ mod tests {
         handle_key(&mut app, up);
         assert_eq!(app.viewer_zoom, 0);
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_file_is_saved_as_itself_when_a_picture_is_on_the_same_message() {
+        let folder = std::env::temp_dir().join(format!("janem-mixed-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("out")).unwrap();
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.message_index = 2;
+        let url = |name: &str| format!("https://cdn.discordapp.com/x/{name}?ex=1&is=2");
+        // only the picture has been fetched, under the name it is kept by here
+        let picture = folder.join(kept("7", &url("a.png")));
+        std::fs::write(&picture, b"a picture").unwrap();
+        let row = &mut app.snapshot.messages[2];
+        row.id = "7".to_owned();
+        row.medias = vec![picture.display().to_string()];
+        row.attachment_urls = vec![url("notes.zip"), url("a.png")];
+        app.viewer_message = Some("7".to_owned());
+        let files = app.viewer_files();
+        assert_eq!(files.len(), 2);
+        let asked = save_viewed_into(&mut app, files[0].clone(), &folder.join("out"));
+        let wrong = folder.join("out/notes.zip").exists();
+        save_viewed_into(&mut app, files[1].clone(), &folder.join("out"));
+        let right = std::fs::read(folder.join("out/a.png")).ok();
+        // and taking the pictures out calls them what they were called
+        let _ = std::fs::remove_file(folder.join("out/a.png"));
+        save_picture_into(&mut app, &folder.join("out"));
+        let named = folder.join("out/a.png").exists();
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(!wrong, "the picture was saved as the zip");
+        assert_eq!(asked, Action::FetchAttachment { message_id: "7".into(), url: url("notes.zip"), filename: "notes.zip".into() });
+        assert_eq!(right.as_deref(), Some(&b"a picture"[..]));
+        assert!(named, "the picture was saved under the name it is kept by");
+    }
+
+    /// what a file is called where janem keeps it
+    fn kept(id: &str, url: &str) -> String {
+        crate::app::kept_name(id, url).unwrap()
+    }
+
+    #[test]
+    fn pictures_are_in_the_order_they_were_posted_whichever_came_first() {
+        let (sender, events) = tokio::sync::mpsc::channel(4);
+        let mut live = Live::new(janem_discord::CacheView::new(janem_discord::Cache::new()), events);
+        let mut app = main_app();
+        app.settings.pictures = true;
+        let url = |at: u8| format!("https://cdn.discordapp.com/x/{at}.png?ex=1");
+        let path = |at: u8| format!("kept/{}", kept("7", &url(at)));
+        for at in [3, 1, 2] {
+            let message_id = janem_discord::MessageId(7);
+            sender.try_send(janem_discord::ClientEvent::AttachmentReady { message_id, url: url(at), path: path(at) }).unwrap();
+        }
+        let mut row = app.snapshot.messages[2].clone();
+        live.pump(&mut app);
+        row.id = "7".to_owned();
+        row.attachment_urls = [1, 2, 3].map(url).to_vec();
+        app.snapshot.messages = vec![row];
+        live.put_pictures(&mut app);
+        assert_eq!(app.snapshot.messages[0].medias, [1, 2, 3].map(path));
+    }
+
+    #[test]
+    fn one_picture_that_does_not_come_leaves_the_others_to_come() {
+        let (sender, events) = tokio::sync::mpsc::channel(4);
+        let mut live = Live::new(janem_discord::CacheView::new(janem_discord::Cache::new()), events);
+        let mut app = main_app();
+        let row = &mut app.snapshot.messages[2];
+        row.id = "7".to_owned();
+        row.attachment_urls = ["a", "b"].map(|name| format!("https://cdn.discordapp.com/x/{name}.png")).to_vec();
+        let url = row.attachment_urls[0].clone();
+        app.requested_media.insert("7:0".to_owned());
+        let message_id = janem_discord::MessageId(7);
+        sender.try_send(janem_discord::ClientEvent::AttachmentFailed { message_id, url, reason: "gone".into() }).unwrap();
+        live.pump(&mut app);
+        assert!(app.requested_media.contains("7:0") && !app.requested_media.contains("7:1"));
+    }
+
+    #[test]
+    fn every_file_on_a_message_is_saved() {
+        let mut app = main_app();
+        app.message_index = 2;
+        let url = |name: &str| format!("https://cdn.discordapp.com/x/{name}");
+        app.snapshot.messages[2].attachment_urls = vec![url("one.log"), url("two.log"), url("three.log")];
+        let mut asked = Vec::new();
+        let first = save_file(&mut app);
+        each_file(&mut app, first, |_, action| {
+            if let Action::FetchAttachment { filename, .. } = action {
+                asked.push(filename);
+            }
+            Some("not connected yet".to_owned())
+        });
+        assert_eq!(asked, ["one.log", "two.log", "three.log"]);
+        assert_eq!(app.downloads.iter().filter(|row| row.state == crate::app::DownloadState::Fetching).count(), 0);
     }
 
     #[test]

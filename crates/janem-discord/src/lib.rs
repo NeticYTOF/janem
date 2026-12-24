@@ -36,7 +36,7 @@ pub mod voice;
 pub use auth::TokenStore;
 pub use login_driver::LoginDriver;
 pub use barred::Barred;
-pub use client::{Client, ClientEvent, Command, ConnectionState, Handle};
+pub use client::{Client, ClientEvent, Command, ConnectionState, Handle, kept_name};
 pub use ask::{Ask, Row};
 pub use chore::Chore;
 pub use config::Config;

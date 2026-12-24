@@ -2731,15 +2731,7 @@ async fn handle_command(
                     return;
                 }
             };
-            // the name comes from the message, so it is cleaned before it becomes part of a
-            // path: no separators, no dots-only names. half the screenshots there are have
-            // the same name, so where a file came from is part of what it is called here
-            let safe = safe_filename(&filename);
-            let from = url.split('?').next().unwrap_or(&url);
-            let which = from.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-                (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-            });
-            let path = directory.join(format!("{message_id}-{:08x}-{safe}", which as u32));
+            let path = directory.join(kept_name(message_id, &url, &filename));
             if path.metadata().is_ok_and(|file| file.len() > 0) {
                 let path = path.to_string_lossy().into_owned();
                 let _ = events.send(ClientEvent::AttachmentReady { message_id, url, path }).await;
@@ -4405,6 +4397,21 @@ async fn small(store: Option<&Store>, rest: &Rest, url: &str) -> Option<String> 
         std::fs::write(&path, bytes).ok()?;
     }
     Some(path.to_string_lossy().into_owned())
+}
+
+/// what a file that came with a message is called where it is kept
+///
+/// the name comes from the message, so it is cleaned before it becomes part of a path: no
+/// separators, no dots-only names. half the screenshots there are have the same name, so where
+/// a file came from is part of what it is called here
+#[must_use]
+pub fn kept_name(message_id: MessageId, url: &str, filename: &str) -> String {
+    let safe = safe_filename(filename);
+    let from = url.split('?').next().unwrap_or(url);
+    let which = from.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("{message_id}-{:08x}-{safe}", which as u32)
 }
 
 fn safe_filename(name: &str) -> String {

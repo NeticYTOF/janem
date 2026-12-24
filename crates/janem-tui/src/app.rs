@@ -1146,6 +1146,32 @@ pub fn name_in_url(url: &str) -> String {
     if name.trim_matches(['.', ' ']).is_empty() { "attachment".to_owned() } else { name }
 }
 
+/// what the file at an address is called where janem keeps it, for a message with a real id
+pub fn kept_name(message: &str, url: &str) -> Option<String> {
+    let id = janem_discord::MessageId(message.parse().ok()?);
+    Some(janem_discord::kept_name(id, url, &name_in_url(url)))
+}
+
+/// the files on a message, each with the copy of it that is here, if there is one
+///
+/// only pictures are fetched to be shown, so which copy is whose is told by its name and not
+/// by where it is in the list: a zip posted ahead of a picture has no copy
+pub fn files_on(row: &MessageRow) -> Vec<ViewFile> {
+    let mut here: Vec<(String, &String)> = row.medias.iter().map(|path| (name_of(path), path)).collect();
+    let mut files: Vec<ViewFile> = row
+        .attachment_urls
+        .iter()
+        .map(|url| {
+            let name = name_in_url(url);
+            let kept = kept_name(&row.id, url);
+            let at = here.iter().position(|(called, _)| *called == name || Some(called) == kept.as_ref());
+            ViewFile { name, path: at.map(|at| here.remove(at).1.clone()), url: Some(url.clone()) }
+        })
+        .collect();
+    files.extend(here.into_iter().map(|(name, path)| ViewFile { name, path: Some(path.clone()), url: None }));
+    files
+}
+
 /// one file the viewer can show
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ViewFile {
@@ -2162,6 +2188,9 @@ pub struct App {
     /// the files that saves asked for and are on their way, by address and file name, so the
     /// download that answers one is copied where a person looks instead of drawn as a picture
     pub saving: Vec<(String, String)>,
+    /// the files still to be asked for after the first, when several are saved at once: the
+    /// message, the address and the name
+    pub more_files: Vec<(String, String, String)>,
     /// every file fetched this session, newest last, so a save can be followed to its end
     pub downloads: Vec<DownloadRow>,
     /// the picture the viewer is drawing, by the path it is cached at
@@ -2458,6 +2487,7 @@ impl App {
             notice_since: std::time::Instant::now(),
             notice_last: None,
             saving: Vec::new(),
+            more_files: Vec::new(),
             downloads: Vec::new(),
             viewing: None,
             viewer_zoom: 0,
@@ -3980,21 +4010,7 @@ impl App {
                 .map(|path| ViewFile { name: name_of(path), path: Some(path.clone()), url: None })
                 .collect();
         };
-        let Some(row) = self.snapshot.messages.iter().find(|row| &row.id == id) else {
-            return Vec::new();
-        };
-        (0..row.attachment_urls.len().max(row.medias.len()))
-            .map(|at| {
-                let url = row.attachment_urls.get(at).cloned();
-                let path = row.medias.get(at).cloned();
-                let name = match (&url, &path) {
-                    (Some(url), _) => name_in_url(url),
-                    (None, Some(path)) => name_of(path),
-                    (None, None) => "file".to_owned(),
-                };
-                ViewFile { name, path, url }
-            })
-            .collect()
+        self.snapshot.messages.iter().find(|row| &row.id == id).map(files_on).unwrap_or_default()
     }
 
     /// put an emoji at the top of the picker, or take it off again, and write it down

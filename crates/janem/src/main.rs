@@ -579,7 +579,17 @@ fn run_tui(
     // the accounts janem holds a session for, and the one to open with
     let mut accounts = TokenStore::Secure.accounts().unwrap_or_default();
     let mut current = accounts.first().map(|account| account.id.clone());
-    match load_token(current.as_deref())? {
+    // a store that will not open does not end the program: the way in is the sign-in
+    // screen, and it says what went wrong rather than closing the window
+    let mut could_not_read: Option<String> = None;
+    let stored = match load_token(current.as_deref()) {
+        Ok(token) => token,
+        Err(why) => {
+            could_not_read = Some(format!("could not read the saved session: {why}"));
+            None
+        }
+    };
+    match stored {
         Some(token) => {
             // a session stored before janem knew about accounts is filed under the
             // account it belongs to, so the list and the store agree from now on
@@ -590,15 +600,28 @@ fn run_tui(
                 accounts.push(account);
             }
             app.set_accounts(account_rows(&accounts), current);
-            let started = start_backend(&app, &config, token)?;
-            runtime = Some(started.0);
-            handle = Some(started.1);
-            live = Some(started.2);
-            app.enter_main();
+            // a session discord will not take is a reason to sign in again, not a
+            // reason to end the program
+            match start_backend(&app, &config, token) {
+                Ok(started) => {
+                    runtime = Some(started.0);
+                    handle = Some(started.1);
+                    live = Some(started.2);
+                    app.enter_main();
+                }
+                Err(why) => {
+                    app.screen = Screen::Login(SignIn::failed(format!(
+                        "the saved session was not accepted: {why}"
+                    )));
+                }
+            }
         }
         None => {
             app.set_accounts(account_rows(&accounts), current);
-            app.screen = Screen::Login(SignIn::default());
+            app.screen = Screen::Login(match could_not_read {
+                Some(why) => SignIn::failed(why),
+                None => SignIn::default(),
+            });
         }
     }
 

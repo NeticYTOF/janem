@@ -877,14 +877,15 @@ mod tests {
                 app.channel_rows.borrow().iter().flatten().map(|(top, _)| *top).collect();
             // every entry is the row after the one before it, with one row of air over a heading.
             // the last is a call, which owns the rows of the two people sitting in it as well
-            assert_eq!(channels, [1, 2, 3, 4, 5, 7, 8 + 2].map(|row| row + top), "{width}x{height}");
+            // these are screen rows, and the panes start under the line over them
+            assert_eq!(channels, [1, 2, 3, 4, 5, 7, 8 + 2].map(|row| row + top + at.channels.y), "{width}x{height}");
 
             // the people the same, with a heading and one row of air between two groups
             let people: Vec<u16> =
                 app.member_rows.borrow().iter().flatten().map(|(top, _)| *top).collect();
             if at.members.width > 0 {
                 assert_eq!(people[0], at.members.y + 2 + top, "{width}x{height}");
-                assert_eq!(people, [2, 5, 8, 11, 12, 15].map(|row| row + top), "{width}x{height}");
+                assert_eq!(people, [2, 5, 8, 11, 12, 15].map(|row| row + top + at.members.y), "{width}x{height}");
             }
         }
     }
@@ -1027,7 +1028,9 @@ mod tests {
         let version = app.overlay.as_ref().unwrap().items.iter().position(|item| item.label == "version");
         app.overlay.as_mut().unwrap().selected = version.expect("the version row");
         let frame = crate::dump_frame(&app, 80, 24);
-        assert_eq!(frame.matches("0.1.0").count(), 1, "{frame}");
+        // the line over the panes says the version too, so only the rows under it count
+        let body: String = frame.lines().skip(1).collect::<Vec<_>>().join("\n");
+        assert_eq!(body.matches("0.1.0").count(), 1, "{frame}");
     }
 
     #[test]
@@ -1463,7 +1466,9 @@ mod tests {
     fn a_message_with_more_pictures_than_are_drawn_says_so() {
         let mut app = main_app();
         app.snapshot.messages[1].medias = (0..6).map(|at| format!("mock/{at}.png")).collect();
-        let frame = crate::dump_frame(&app, 100, 30);
+        // one row taller than the usual dump: the line over the panes takes one, and this is
+        // about what a message says about its pictures, not about what fits
+        let frame = crate::dump_frame(&app, 100, 31);
         assert!(frame.contains("and 2 more pictures, o opens the message"), "{frame}");
 
         // four or fewer says nothing, because nothing is missing
@@ -1531,7 +1536,7 @@ mod tests {
             assert!(first.contains("yesterday"), "{width}x{height} opens on {first:?}");
             // the plate goes straight under the rule, and nothing moves as the cursor walks
             let rows = app.message_rows.borrow().clone();
-            assert_eq!(rows[0].0, FIRST + 1, "{width}x{height}");
+            assert_eq!(rows[0].0, FIRST + 1 + app.regions.get().messages.y, "{width}x{height}");
             assert!(rows.windows(2).all(|pair| pair[1].0 > pair[0].1), "{width}x{height}: {rows:?}");
             app.focus = Pane::Messages;
             for index in 0..rows.len() {
@@ -1545,7 +1550,7 @@ mod tests {
                 message.at = None;
             }
             let _ = cells(&app, width, height);
-            assert_eq!(app.message_rows.borrow()[0].0, FIRST, "{width}x{height}");
+            assert_eq!(app.message_rows.borrow()[0].0, FIRST + app.regions.get().messages.y, "{width}x{height}");
 
             // and the line over what is new goes between two messages without moving the first
             let channel = app.snapshot.channels.iter().position(|row| !row.is_category && !row.is_voice);
@@ -1555,7 +1560,8 @@ mod tests {
             let ruled = pane(&app, width, height, |regions| regions.messages);
             let rule = ruled.lines().position(|row| row.contains("new since")).expect("the rule");
             let rows = app.message_rows.borrow().clone();
-            assert_eq!((rows[0].0, rows[1].0), (FIRST, rule as u16 + 1), "{width}x{height}");
+            let down = app.regions.get().messages.y;
+            assert_eq!((rows[0].0, rows[1].0), (FIRST + down, rule as u16 + 1 + down), "{width}x{height}");
         }
     }
 
@@ -2013,6 +2019,8 @@ mod tests {
         let area = of(app.regions.get());
         frame
             .lines()
+            .skip(area.y as usize)
+            .take(area.height as usize)
             .map(|line| {
                 let row: String =
                     line.chars().skip(area.x as usize).take(area.width as usize).collect();

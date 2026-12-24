@@ -166,10 +166,11 @@ mod tests {
         app.enter_main();
         app.snapshot.channel_name = "\u{65e5}\u{672c}\u{8a9e}".to_owned();
         let frame = dump_frame(&app, 140, 40);
-        let top = frame.lines().next().unwrap();
+        // the line over the panes comes first, so the titles are the line under it
+        let top = frame.lines().nth(1).unwrap();
         assert!(top.contains("\u{65e5}\u{672c}\u{8a9e}"), "{top}");
         let edge = |row: &str| row[..row.rfind('\u{2502}').unwrap()].width();
-        assert_eq!(edge(top), edge(frame.lines().nth(1).unwrap()), "{frame}");
+        assert_eq!(edge(top), edge(frame.lines().nth(2).unwrap()), "{frame}");
     }
 
     #[test]

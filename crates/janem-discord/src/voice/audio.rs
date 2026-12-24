@@ -73,6 +73,31 @@ impl Collector {
     }
 }
 
+/// what a microphone heard, as the two sides a call carries: a mono one is the same on both,
+/// and of more than two the first two are the front
+fn two_sided(heard: &[i16], channels: u16) -> Vec<i16> {
+    match channels {
+        0 | 2 => heard.to_vec(),
+        1 => heard.iter().flat_map(|&value| [value, value]).collect(),
+        many => heard.chunks_exact(many.into()).flat_map(|frame| [frame[0], frame[1]]).collect(),
+    }
+}
+
+/// lay a call's two sides out over the speakers there are: one gets both, and the ones past
+/// the front two stay quiet. what is missing is silence, which is what nobody talking is
+fn lay_out(waiting: &mut std::collections::VecDeque<i16>, slots: &mut [i16], channels: u16) {
+    for frame in slots.chunks_mut(channels.max(1).into()) {
+        let mut next = || waiting.pop_front().unwrap_or(0);
+        let (left, right) = (next(), next());
+        frame.fill(0);
+        match frame {
+            [both] => *both = ((i32::from(left) + i32::from(right)) / 2) as i16,
+            [first, second, ..] => (*first, *second) = (left, right),
+            [] => {}
+        }
+    }
+}
+
 /// opus, set up the way discord expects a voice client to set it up
 pub struct Encoder {
     opus: Opus,
@@ -223,7 +248,7 @@ fn start(
             move |data: &[i16], _: &cpal::InputCallbackInfo| {
                 // a full channel means the sender has stopped reading, and losing
                 // sound beats blocking the audio thread
-                let _ = sender.send(data.to_vec());
+                let _ = sender.send(two_sided(data, channels));
             },
             move |err| tracing::warn!("voice: the microphone said {err}"),
             None,
@@ -348,11 +373,7 @@ fn start_output(
                     Ok(queue) => queue,
                     Err(_) => return,
                 };
-                for slot in data.iter_mut() {
-                    // silence when there is nothing to play, which is what a call
-                    // with nobody talking should sound like
-                    *slot = queue.pop_front().unwrap_or(0);
-                }
+                lay_out(&mut queue, data, channels);
             },
             move |err| tracing::warn!("voice: the speaker said {err}"),
             None,
@@ -397,6 +418,24 @@ mod tests {
         let blocks = c.push(&vec![0i16; FRAME_VALUES * 2 + 10]);
         assert_eq!(blocks.len(), 2);
         assert_eq!(c.waiting(), 10);
+    }
+
+    #[test]
+    fn a_device_with_one_side_or_many_sounds_like_the_call() {
+        // a headset's one microphone was taken for two, and spoke at twice the speed
+        assert_eq!(two_sided(&[1, 2, 3], 1), [1, 1, 2, 2, 3, 3]);
+        assert_eq!(two_sided(&[1, 2, 3, 4], 2), [1, 2, 3, 4]);
+        assert_eq!(two_sided(&[1, 2, 9, 9, 3, 4, 9, 9], 4), [1, 2, 3, 4]);
+
+        let played = |channels: u16, slots: usize| {
+            let mut waiting = std::collections::VecDeque::from([10, 20, 30, 40]);
+            let mut out = vec![7i16; slots];
+            lay_out(&mut waiting, &mut out, channels);
+            out
+        };
+        assert_eq!(played(2, 6), [10, 20, 30, 40, 0, 0]);
+        assert_eq!(played(1, 3), [15, 35, 0]);
+        assert_eq!(played(6, 12), [10, 20, 0, 0, 0, 0, 30, 40, 0, 0, 0, 0]);
     }
 
     #[test]

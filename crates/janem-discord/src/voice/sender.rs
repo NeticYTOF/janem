@@ -30,7 +30,7 @@ const QUEUE_LIMIT: usize = 50;
 const TAIL: Duration = Duration::from_millis(250);
 
 /// send what the microphone hears until the call ends. without one, or once it has gone away,
-/// silence goes out: the server only sends the others' sound to somebody it hears from
+/// silence goes out, as it does for one that is shut
 ///
 /// `open` is the microphone's gate. while it is shut the sound is thrown away instead
 /// of sent, and silence goes out in its place: discord expects a packet every twenty
@@ -59,6 +59,9 @@ pub async fn run(
     // encoded once, since it never changes
     let silence = encoder.encode(&[0i16; audio::FRAME_VALUES])?;
 
+    // discord ends a call that sends sound before it has said whose it is, and a shut
+    // microphone sends silence without ever saying that somebody is talking
+    call.speaking(false)?;
     loop {
         tokio::select! {
             chunk = async { sound.as_mut()?.recv().await }, if sound.is_some() => {
@@ -93,12 +96,12 @@ pub async fn run(
                     noise.set_on(noise_on.load(Ordering::Relaxed));
                     noise.apply(&mut block);
                     let frame = encoder.encode(&block)?;
-                    call.send_frame(&frame).await?;
-                    last_frame = Instant::now();
                     if !talking {
                         call.speaking(true)?;
                         talking = true;
                     }
+                    call.send_frame(&frame).await?;
+                    last_frame = Instant::now();
                 } else if talking && last_frame.elapsed() > TAIL {
                     call.speaking(false)?;
                     talking = false;

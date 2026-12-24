@@ -236,13 +236,26 @@ mod encrypted {
         begin(&mut a, &mut b).await;
         let on = || std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
         let sending = tokio::spawn(crate::voice::sender::run(one, None, on(), on()));
-        // the server hears from them, or it would send them nothing
+        // what goes out is silence
         for _ in 0..3 {
             let mut packet = [0u8; 512];
             let wait = std::time::Duration::from_secs(2);
             let heard = tokio::time::timeout(wait, a.udp.recv_from(&mut packet)).await.expect("nothing was sent");
             assert!(packet::open(&two.key, &packet[..heard.unwrap().0]).is_ok());
         }
+        // and it was told whose sound this is first, or it ends the call
+        let told = async {
+            loop {
+                if let Some(Ok(Message::Text(said))) = a.ws.next().await
+                    && let said = serde_json::from_str::<Value>(said.as_str()).unwrap()
+                    && said["op"] == 5
+                {
+                    break said;
+                }
+            }
+        };
+        let told = tokio::time::timeout(std::time::Duration::from_secs(2), told).await.expect("it was never told");
+        assert_eq!((&told["d"]["ssrc"], &told["d"]["speaking"]), (&json!(100), &json!(0)));
         assert!(!sending.is_finished());
         sending.abort();
     }

@@ -253,8 +253,12 @@ pub async fn run(
         // arrive, and what is due plays on the tick, in order
         tokio::select! {
         received = socket.recv_from(&mut buffer) => {
-        let (length, _from) = received
-            .map_err(|e| Error::Network(format!("voice udp recv: {e}")))?;
+        let length = match received {
+            Ok((length, _from)) => length,
+            // something sent earlier was turned away, which says nothing about what is next
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => continue,
+            Err(e) => return Err(Error::Network(format!("voice udp recv: {e}"))),
+        };
         if length <= packet::HEADER_LEN + packet::TAG_LEN {
             continue;
         }
@@ -505,6 +509,18 @@ mod tests {
         let (sound, heard) = room.next(now, &callers);
         assert!(sound.is_some() && heard.is_empty());
         assert!(room.next(now, &callers).0.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_packet_that_was_turned_away_does_not_end_the_listening() {
+        let gone = UdpSocket::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap();
+        let socket = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+        // windows tells of it at the next read, as if the socket were broken
+        socket.send_to(b"anybody there", gone).await.unwrap();
+        let (events, _told) = tokio::sync::mpsc::channel(8);
+        let listening = run(socket, vec![0; 32], None, None, Default::default(), events);
+        let over = tokio::time::timeout(std::time::Duration::from_millis(300), listening).await;
+        assert!(over.is_err(), "it stopped: {over:?}");
     }
 
     #[test]

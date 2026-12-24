@@ -1034,6 +1034,8 @@ async fn run_loop(
     // the slash commands of the server being read, or of the conversation outside one, so a
     // typed /name can be turned into the interaction discord wants without asking again
     let offered: Offered = Arc::default();
+    // the last thing on its way to each place, for the next one there to wait for
+    let mut saying: std::collections::HashMap<ChannelId, tokio::task::JoinHandle<()>> = std::collections::HashMap::new();
     // the commands that were run and not heard of again, by the number each was sent with, so
     // that one that fails can be named
     let mut ran: Vec<(String, String)> = Vec::new();
@@ -1805,14 +1807,30 @@ async fn run_loop(
                     let _ = outbound.send(crate::playing::with(presence.clone(), playing.as_ref()));
                     continue;
                 }
+                // what is said in one place goes one after the other, or two quick lines would be
+                // a race that the second can win
+                let place = match &command {
+                    Command::SendMessage { channel_id, .. }
+                    | Command::SendSticker { channel_id, .. }
+                    | Command::Aloud { channel_id, .. } => Some(*channel_id),
+                    _ => None,
+                };
+                let before = place.and_then(|place| saying.remove(&place));
                 let rest = Arc::clone(&rest);
                 let cache = cache.clone();
                 let events = events.clone();
                 let store = store.clone();
                 let outbound = outbound.clone();
-                tokio::spawn(async move {
+                let task = tokio::spawn(async move {
+                    if let Some(before) = before {
+                        let _ = before.await;
+                    }
                     handle_command(rest, cache, store, command, events, outbound).await;
                 });
+                if let Some(place) = place {
+                    saying.retain(|_, task| !task.is_finished());
+                    saying.insert(place, task);
+                }
             }
 
             else => return,
@@ -4003,6 +4021,40 @@ mod tests {
             sent["op"] == 14 && sent["d"]["channels"].get("11").is_some()
         });
         assert!(looked, "discord was never asked to say what goes on in it");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn what_is_said_quickly_arrives_in_the_order_it_was_said() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let bench = bench(&format!("http://{}", listener.local_addr().unwrap()));
+        let say = async |channel: u64, content: &str| {
+            let (nonce, content) = (content.to_owned(), content.to_owned());
+            let said = Command::SendMessage { nonce, channel_id: ChannelId(channel), content, reply_to: None };
+            bench.commands.send(said).await.unwrap();
+        };
+        let hear = async || {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut said = Vec::new();
+            while !said.ends_with(b"}") {
+                assert_ne!(socket.read_buf(&mut said).await.unwrap(), 0);
+            }
+            (socket, String::from_utf8_lossy(&said).into_owned())
+        };
+        let soon = std::time::Duration::from_millis(300);
+        say(7, "one").await;
+        say(7, "two").await;
+        let (mut first, said) = hear().await;
+        assert!(said.contains("\"one\""), "{said}");
+        assert!(tokio::time::timeout(soon, hear()).await.is_err(), "the second did not wait for the first to be there");
+        // another conversation has nothing to do with it
+        say(8, "elsewhere").await;
+        let (_other, said) = tokio::time::timeout(soon, hear()).await.expect("it was held up as well");
+        assert!(said.contains("elsewhere"), "{said}");
+        // one that is refused does not hold up the rest
+        first.write_all(b"HTTP/1.1 403 no\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}").await.unwrap();
+        let (_second, said) = tokio::time::timeout(soon, hear()).await.expect("the second was never sent");
+        assert!(said.contains("\"two\""), "{said}");
     }
 
     #[tokio::test]

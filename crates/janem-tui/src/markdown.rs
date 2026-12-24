@@ -300,6 +300,11 @@ fn url_end(text: &str) -> usize {
 /// what they mean. a tile is too small to draw them, and a tile that says `**bold**`
 /// is a tile that looks like a bug
 pub fn plain(text: &str) -> String {
+    plain_lines(text).join(" ")
+}
+
+/// the same with its lines kept apart, without the empty ones
+pub fn plain_lines(text: &str) -> Vec<String> {
     let text = &spoken(text, &[], |name, _| format!(":{name}:"));
     // a link becomes its label first: the label is what the writer meant, and the url
     // in the middle of a sentence is not
@@ -311,7 +316,7 @@ pub fn plain(text: &str) -> String {
             said.trim().to_owned()
         }
     });
-    words.filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ")
+    words.filter(|line| !line.is_empty()).collect()
 }
 
 /// a message with words where discord writes codes: the names of the people, the roles and the
@@ -394,7 +399,13 @@ fn blocks(text: &str) -> Vec<Block> {
             None if rest[..at].is_empty() || rest[..at].ends_with('\n') => (inside, ""),
             None => break,
         };
-        plain_blocks(rest[..at].strip_suffix('\n').unwrap_or(&rest[..at]), &mut quoted, &mut out);
+        // code inside of a quote, as in what was forwarded, has the mark of one on every line
+        let mut before = &rest[..at];
+        let in_quote = before.ends_with("> ") && matches!(before[..before.len() - 2].chars().last(), None | Some('\n'));
+        if in_quote {
+            before = &before[..before.len() - 2];
+        }
+        plain_blocks(before.strip_suffix('\n').unwrap_or(before), &mut quoted, &mut out);
         // what the fence said it is, so a block of rust is coloured as rust and a block
         // with no language is left plain
         let named = |name: &str| name.chars().all(|ch| ch.is_ascii_alphanumeric() || "_+-.#".contains(ch));
@@ -402,7 +413,9 @@ fn blocks(text: &str) -> Vec<Block> {
             Some((first, code)) if named(first.trim()) => (first.trim().to_lowercase(), code),
             _ => (String::new(), code),
         };
-        out.extend(code.trim_end().lines().map(|line| Block::Code(line.to_owned(), language.clone())));
+        let code = if in_quote { code.trim_end_matches("\n> ") } else { code };
+        let line = |line: &'_ str| if in_quote { line.strip_prefix("> ").unwrap_or(line).to_owned() } else { line.to_owned() };
+        out.extend(code.trim_end().lines().map(|said| Block::Code(line(said), language.clone())));
         rest = after.strip_prefix('\n').unwrap_or_else(|| after.trim_start_matches(' '));
         from = 0;
     }
@@ -667,6 +680,7 @@ mod tests {
         assert_eq!(drawn("see ```x = 1``` ok"), "see \n▎ x = 1\nok");
         assert_eq!(drawn("```\none\n\ntwo"), "▎ one\n▎ \n▎ two");
         assert_eq!(drawn("what is ``` for"), "what is ``` for");
+        assert_eq!(drawn("*sent*\n> ```\n> one\n>   two\n> ```\n> done"), "sent\n▎ one\n▎   two\n▏done");
         assert_eq!(drawn("``` ``` a"), "``` ``` a");
         assert_eq!(drawn(">>> one\ntwo"), "▏one\n▏two");
         assert_eq!(drawn("-# small"), "small");

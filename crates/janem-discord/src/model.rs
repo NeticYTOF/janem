@@ -548,6 +548,9 @@ pub struct Poll {
     pub allow_multiselect: bool,
     #[serde(default)]
     pub results: Option<PollResults>,
+    /// when it ends, for one that does
+    #[serde(default)]
+    pub expiry: Option<String>,
 }
 
 /// what a poll asks
@@ -571,6 +574,8 @@ pub struct PollAnswer {
 pub struct PollMedia {
     #[serde(default, deserialize_with = "or_default")]
     pub text: String,
+    #[serde(default, deserialize_with = "or_default")]
+    pub emoji: Option<Emoji>,
 }
 
 /// what the votes add up to

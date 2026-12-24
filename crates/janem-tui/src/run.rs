@@ -1639,16 +1639,21 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
     // claimed when the message really carries a poll, so typing is never swallowed.
     if !app.editing
         && app.overlay.is_none()
-        && let KeyCode::Char(digit @ '1'..='9') = key.code
+        && let KeyCode::Char(digit @ '0'..='9') = key.code
     {
         let answers = app
             .selected_message()
             .map(|row| row.poll_answers.clone())
             .unwrap_or_default();
-        let pressed = digit.to_digit(10).unwrap_or(0) as usize;
+        // the tenth is the last there can be, and has the key after the nine
+        let pressed = digit.to_digit(10).filter(|digit| *digit > 0).unwrap_or(10) as usize;
         if pressed > 0 && pressed <= answers.len() {
             let (answer, text) = answers[pressed - 1].clone();
-            app.notice = Some(format!("voted for {text}"));
+            let line = format!("  {pressed}. ");
+            let taken = app.selected_message().is_some_and(|row| {
+                row.extras.iter().any(|extra| extra.starts_with(&line) && extra.ends_with("your vote"))
+            });
+            app.notice = Some(if taken { format!("took back the vote for {text}") } else { format!("voted for {text}") });
             let message = app
                 .selected_message()
                 .map(|row| row.id.clone())
@@ -12649,6 +12654,15 @@ mod tests {
         // a number with no poll under the cursor does nothing at all
         app.message_index = 1;
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('1'))), Action::None);
+        // the same one again takes it back
+        app.snapshot.messages[0].extras = vec!["  1. yes  1  bar 100% - your vote".to_owned()];
+        app.message_index = 0;
+        assert!(matches!(handle_key(&mut app, key(KeyCode::Char('1'))), Action::VotePoll { answer: 1, .. }));
+        assert_eq!(app.notice.as_deref(), Some("took back the vote for yes"));
+        app.snapshot.messages[0].poll_answers = (1..=10).map(|id| (id, format!("n{id}"))).collect();
+        assert!(matches!(handle_key(&mut app, key(KeyCode::Char('0'))), Action::VotePoll { answer: 10, .. }));
+        app.snapshot.messages[0].poll_answers.truncate(2);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('0'))), Action::None);
         // and a number past the last answer does nothing either
         app.message_index = 0;
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('9'))), Action::None);

@@ -611,10 +611,11 @@ fn message_row(message: &Message, me: Option<UserId>) -> MessageRow {
         poll_answers: message
             .poll
             .as_ref()
+            .filter(|poll| !poll_over(poll))
             .map(|poll| {
                 poll.answers
                     .iter()
-                    .map(|answer| (answer.answer_id, answer.poll_media.text.clone()))
+                    .map(|answer| (answer.answer_id, poll_answer(answer)))
                     .collect()
             })
             .unwrap_or_default(),
@@ -660,49 +661,50 @@ fn sticker_url(message: &Message) -> Option<String> {
 /// discord carries all three beside the content, so a client that reads only the
 /// content shows a blank message where a bot posted a card. these are the shapes a
 /// terminal can show honestly in a few lines: an embed's author, title, description
-/// and fields, a sticker's name, a poll's question and its counts. the whole set is
-/// capped so a link preview can never push a conversation off the screen.
+/// and fields, a sticker's name, a poll's question and its counts. what a bot says is its card, so
+/// there is room for one; the page behind a link is only pointed at, so a preview can never push
+/// a conversation off the screen.
 fn extras(message: &Message) -> Vec<String> {
-    const MOST: usize = 8;
+    const BAR: char = '\u{258e}';
     let mut lines: Vec<String> = Vec::new();
-    let mut push = |line: String| {
-        if lines.len() < MOST {
-            lines.push(line);
-        }
-    };
 
     for embed in &message.embeds {
-        if let Some(author) = embed
-            .author
-            .as_ref()
-            .and_then(|author| author.get("name"))
-            .and_then(|name| name.as_str())
-        {
-            push(format!("{} {author}", "\u{258e}"));
-        }
-        if let Some(title) = &embed.title {
-            push(format!("{} {title}", "\u{258e}"));
-        }
+        // a bot's own card, and not what discord made of a link
+        let own = embed.kind.as_deref().is_none_or(|kind| kind == "rich");
+        let most = if own { 24 } else { 8 };
+        // the marks in a card are not drawn, and neither are the codes for people and times
+        let said = |text: &str| crate::markdown::plain_lines(&with_times(text));
+        let mut card: Vec<String> = Vec::new();
+        let author = embed.author.as_ref().and_then(|author| author.get("name")?.as_str());
+        card.extend(author.map(str::to_owned));
+        card.extend(embed.title.as_deref().map(|title| said(title).join(" ")));
         if let Some(description) = &embed.description {
-            // two lines is a preview, not the article
-            for line in shorten(description, 78).lines().take(2) {
-                push(format!("{} {line}", "\u{258e}"));
+            let words = said(description);
+            if own {
+                card.extend(words.iter().map(|line| shorten(line, 600)));
+            } else {
+                card.push(shorten(&words.join(" "), 160));
             }
         }
         for field in &embed.fields {
-            push(format!(
-                "{} {}: {}",
-                "\u{258e}",
-                field.name,
-                shorten(&field.value, 60)
-            ));
+            let value = said(&field.value).join(" ");
+            card.push(format!("{}: {}", said(&field.name).join(" "), shorten(&value, if own { 300 } else { 60 })));
         }
+        let footer = embed.footer.as_ref().and_then(|footer| footer.get("text")?.as_str());
+        card.extend(footer.filter(|_| own).map(|footer| shorten(footer, 160)));
         if embed.title.is_none() && embed.description.is_none() {
-            if let Some(url) = &embed.url {
-                push(format!("{} {url}", "\u{258e}"));
-            }
+            card.extend(embed.url.clone());
         }
+        card.retain(|line| !line.trim().is_empty());
+        if card.len() > most {
+            card.truncate(most - 1);
+            card.push("\u{2026}".to_owned());
+        }
+        // several cards on one message share the room, and the first has the most to say
+        let room = 32usize.saturating_sub(lines.len());
+        lines.extend(card.into_iter().take(room).map(|line| format!("{BAR} {line}")));
     }
+    let mut push = |line: String| lines.push(line);
 
     for sticker in &message.sticker_items {
         if !sticker.name.is_empty() {
@@ -732,11 +734,7 @@ fn extras(message: &Message) -> Vec<String> {
             .unwrap_or(0.0);
         // the answers are numbered, because a number is what votes for one
         for (index, answer) in poll.answers.iter().enumerate() {
-            let text = if answer.poll_media.text.is_empty() {
-                "an answer"
-            } else {
-                answer.poll_media.text.as_str()
-            };
+            let text = poll_answer(answer);
             let count = poll.results.as_ref().and_then(|results| {
                 results
                     .answer_counts
@@ -759,12 +757,37 @@ fn extras(message: &Message) -> Vec<String> {
                 None => push(format!("  {}. {text}", index + 1)),
             }
         }
-        if !poll.answers.is_empty() {
-            push(format!("  press 1-{} to vote", poll.answers.len()));
+        match poll.answers.len() {
+            0 => {}
+            _ if poll_over(poll) => push("  the poll is over".to_owned()),
+            // there are never more than ten
+            10.. => push("  press 1-9, or 0 for the tenth, to vote".to_owned()),
+            many => push(format!("  press 1-{many} to vote")),
         }
     }
 
     lines
+}
+
+/// one answer of a poll in words, with the emoji in front of it. it can be only that
+fn poll_answer(answer: &janem_discord::model::PollAnswer) -> String {
+    let media = &answer.poll_media;
+    let emoji = media.emoji.as_ref().and_then(|emoji| {
+        let name = emoji.name.as_ref().filter(|name| !name.is_empty())?;
+        Some(if emoji.id.is_some() { format!(":{name}:") } else { name.clone() })
+    });
+    match (emoji, media.text.as_str()) {
+        (Some(emoji), "") => emoji,
+        (Some(emoji), text) => format!("{emoji} {text}"),
+        (None, "") => "an answer".to_owned(),
+        (None, text) => text.to_owned(),
+    }
+}
+
+/// whether nobody can vote in it any more
+fn poll_over(poll: &janem_discord::model::Poll) -> bool {
+    let ends = poll.expiry.as_deref().and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok());
+    poll.results.as_ref().is_some_and(|results| results.is_finalized) || ends.is_some_and(|at| at <= chrono::Local::now())
 }
 
 /// a small bar and a share, so a poll answer reads as a result and not only a count
@@ -1093,7 +1116,48 @@ mod extras_tests {
             "timestamp": "2026-12-21T02:00:00+00:00",
             "embeds": [{ "title": "a long card", "fields": fields }]
         }));
-        assert_eq!(message_row(&message, None).extras.len(), 8);
+        let shown = message_row(&message, None).extras;
+        assert_eq!((shown.len(), shown[23].as_str()), (24, "\u{258e} \u{2026}"), "and it says there is more");
+        // what discord made of a link is shorter still
+        let mut preview = message;
+        preview.embeds[0].kind = Some("article".to_owned());
+        assert_eq!(message_row(&preview, None).extras.len(), 8);
+    }
+
+    #[test]
+    fn what_a_bot_says_in_its_card_is_all_there_and_reads_as_words() {
+        let message = parse(json!({
+            "id": "1", "channel_id": "2", "author": { "id": "9", "username": "bot" }, "content": "",
+            "timestamp": "2026-12-21T02:00:00+00:00",
+            "embeds": [{ "type": "rich", "title": "**now** playing",
+                "description": format!("[a song](https://a.b/c_d) for <@5>\n\n**up next**\n{}", "word ".repeat(40)),
+                "fields": [{ "name": "__by__", "value": "`some_body`" }], "footer": { "text": "page 1 of 3" } }]
+        }));
+        let shown = message_row(&message, None).extras;
+        let long = format!("▎ {}", "word ".repeat(40).trim_end());
+        assert_eq!(shown, ["▎ now playing", "▎ a song for @someone", "▎ up next", &long, "▎ by: some_body", "▎ page 1 of 3"]);
+    }
+
+    #[test]
+    fn every_answer_of_a_poll_is_there_until_it_is_over() {
+        let poll = |more: serde_json::Value| {
+            let answers: Vec<_> = (1..=10).map(|id| json!({ "answer_id": id, "poll_media": { "text": format!("n{id}") } })).collect();
+            let mut poll = json!({ "question": { "text": "which" }, "answers": answers });
+            poll["answers"][1]["poll_media"] = json!({ "emoji": { "id": null, "name": "🍵" } });
+            poll["answers"][2]["poll_media"] = json!({ "text": "cat", "emoji": { "id": "5", "name": "meow" } });
+            poll.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            message_row(&parse(json!({ "id": "1", "channel_id": "2", "author": { "id": "9", "username": "x" }, "content": "",
+                "timestamp": "2026-12-21T02:00:00+00:00", "poll": poll })), None)
+        };
+        let open = poll(json!({ "expiry": "2999-01-01T00:00:00+00:00" }));
+        assert_eq!(open.extras.len(), 12);
+        assert_eq!((open.extras[2].as_str(), open.extras[3].as_str(), open.extras[10].as_str()), ("  2. 🍵", "  3. :meow: cat", "  10. n10"));
+        assert!(open.extras[11].contains("0 for the tenth"));
+        assert_eq!(open.poll_answers.len(), 10);
+        for over in [json!({ "expiry": "2020-01-01T00:00:00+00:00" }), json!({ "results": { "is_finalized": true, "answer_counts": [] } })] {
+            let over = poll(over);
+            assert_eq!((over.extras[11].as_str(), over.poll_answers.len()), ("  the poll is over", 0));
+        }
     }
 }
 

@@ -815,12 +815,7 @@ impl Cache {
                     let under = |row: &&Channel| row.parent_id == Some(id) && matches!(row.kind, 10..=12);
                     let threads: Vec<ChannelId> = self.channels.values().filter(under).map(|row| row.id).collect();
                     for id in threads.into_iter().chain([id]) {
-                        self.channels.remove(&id);
-                        self.messages.remove(&id);
-                        self.gaps.remove(&id);
-                        self.typing.remove(&id);
-                        self.read_state.remove(&id);
-                        self.followed.remove(&id);
+                        self.lose(id);
                     }
                 }
             }
@@ -894,6 +889,16 @@ impl Cache {
             _ => {}
         }
         Ok(())
+    }
+
+    /// a channel that is not there any more, and what was held about it
+    fn lose(&mut self, id: ChannelId) {
+        self.channels.remove(&id);
+        self.messages.remove(&id);
+        self.gaps.remove(&id);
+        self.typing.remove(&id);
+        self.read_state.remove(&id);
+        self.followed.remove(&id);
     }
 
     fn remember_user(&mut self, user: &User) {
@@ -975,6 +980,14 @@ impl Cache {
                 keys.join(" ")
             )
         });
+        // a conversation that was closed in the meantime, or a group that was left, is not listed
+        if let Some(open) = body.get("private_channels").and_then(Value::as_array) {
+            let open: HashSet<u64> = open.iter().filter_map(|raw| id_in(raw, "id")).collect();
+            let gone = |row: &&Channel| row.guild_id.is_none() && matches!(row.kind, 1 | 3) && !open.contains(&row.id.0);
+            for id in self.channels.values().filter(gone).map(|row| row.id).collect::<Vec<_>>() {
+                self.lose(id);
+            }
+        }
         for raw in body.get("private_channels").and_then(Value::as_array).into_iter().flatten() {
             if let Ok(channel) = Channel::deserialize(raw) {
                 self.channels.insert(channel.id, channel);
@@ -2726,6 +2739,22 @@ mod tests {
         let shown = cache.typing(channel);
         assert_eq!(shown.len(), 1, "{shown:?}");
         assert!(shown[0].since.elapsed() < TYPING_WINDOW, "stamped now");
+    }
+
+    #[test]
+    fn a_conversation_that_was_closed_while_nobody_listened_is_gone_after_the_next_ready() {
+        let mut cache = Cache::new();
+        let dm = |id: &str| json!({ "id": id, "type": 1, "recipients": [{ "id": "9", "username": "wren" }] });
+        let home = json!({ "id": "10", "name": "home", "channels": [{ "id": "11", "type": 0 }] });
+        let ready = |open: Value| json!({ "user": { "id": "1", "username": "me" }, "guilds": [home], "private_channels": open });
+        cache.apply("READY", &ready(json!([dm("70"), dm("71")]))).unwrap();
+        cache.apply("READY", &ready(json!([dm("71")]))).unwrap();
+        assert!(cache.channel(ChannelId(70)).is_none(), "it was closed on the phone");
+        assert!(cache.channel(ChannelId(71)).is_some() && cache.channel(ChannelId(11)).is_some());
+        // one that says nothing about them is not one that says there are none
+        let quiet = json!({ "user": { "id": "1", "username": "me" }, "guilds": [] });
+        cache.apply("READY", &quiet).unwrap();
+        assert!(cache.channel(ChannelId(71)).is_some());
     }
 
     #[test]

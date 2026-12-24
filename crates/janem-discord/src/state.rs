@@ -770,12 +770,17 @@ impl Cache {
             "CHANNEL_DELETE" | "THREAD_DELETE" => {
                 if let Some(id) = body.get("id").and_then(|v| v.as_str()) {
                     let id = ChannelId::parse(id)?;
-                    self.channels.remove(&id);
-                    self.messages.remove(&id);
-                    self.gaps.remove(&id);
-                    self.typing.remove(&id);
-                    self.read_state.remove(&id);
-                    self.followed.remove(&id);
+                    // its threads go with it, and nothing is said about them
+                    let under = |row: &&Channel| row.parent_id == Some(id) && matches!(row.kind, 10..=12);
+                    let threads: Vec<ChannelId> = self.channels.values().filter(under).map(|row| row.id).collect();
+                    for id in threads.into_iter().chain([id]) {
+                        self.channels.remove(&id);
+                        self.messages.remove(&id);
+                        self.gaps.remove(&id);
+                        self.typing.remove(&id);
+                        self.read_state.remove(&id);
+                        self.followed.remove(&id);
+                    }
                 }
             }
             // somebody added to a group dm, or taken out of one. a group is named
@@ -2893,6 +2898,29 @@ mod tests {
         // and looking at the events of the server does not read the channel either
         cache.apply("MESSAGE_ACK", &json!({ "channel_id": "100", "message_id": "950", "ack_type": 1 })).unwrap();
         assert_eq!(held(&cache), read);
+    }
+
+    #[test]
+    fn a_channel_that_is_deleted_takes_its_threads_with_it() {
+        let mut cache = Cache::new();
+        cache.apply("READY", &json!({ "user": { "id": "1", "username": "me" }, "guilds": [] })).unwrap();
+        let home = json!({ "id": "10", "name": "home", "channels": [{ "id": "12", "type": 0 }, { "id": "13", "type": 0 }],
+            "members": [{ "user": { "id": "1", "username": "me" }, "joined_at": "2020-01-01T00:00:00+00:00", "roles": [] }] });
+        cache.apply("GUILD_CREATE", &home).unwrap();
+        for (thread, parent) in [("50", "12"), ("51", "13")] {
+            let made = json!({ "id": thread, "type": 11, "guild_id": "10", "parent_id": parent, "name": "plans",
+                "last_message_id": "900000000000000000", "member": { "id": thread, "user_id": "1", "flags": 0 } });
+            cache.apply("THREAD_CREATE", &made).unwrap();
+        }
+        let waiting = |cache: &Cache| cache.guild_summary(GuildId(10)).unread_channels;
+        assert_eq!(waiting(&cache), 2);
+        // discord says it of the channel and of nothing under it
+        cache.apply("CHANNEL_DELETE", &json!({ "id": "12", "type": 0, "guild_id": "10" })).unwrap();
+        assert_eq!(waiting(&cache), 1, "a thread nobody can open keeps the server unread for good");
+        assert!(cache.channel(ChannelId(50)).is_none() && cache.channel(ChannelId(51)).is_some());
+        // a category that goes leaves its channels where they are
+        cache.apply("CHANNEL_DELETE", &json!({ "id": "9", "type": 4, "guild_id": "10" })).unwrap();
+        assert!(cache.channel(ChannelId(13)).is_some());
     }
 
     #[test]

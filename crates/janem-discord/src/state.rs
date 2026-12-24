@@ -40,6 +40,8 @@ pub mod permission {
     pub const REACT: u64 = 1 << 6;
     /// write in a channel
     pub const SEND: u64 = 1 << 11;
+    /// have a message read aloud
+    pub const SEND_ALOUD: u64 = 1 << 12;
     /// delete what others wrote
     pub const MANAGE_MESSAGES: u64 = 1 << 13;
     /// put a file on a message

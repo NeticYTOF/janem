@@ -2004,11 +2004,14 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 {
                     return action;
                 }
+                // one that is to be read aloud is a message like any other until it goes
+                let aloud = to_say(&text).filter(|_| app.edit_target.is_none()).map(str::to_owned);
                 let (text, plain) = match said_instead(text.trim()) {
                     Some(words) => (words, true),
                     None => (text, false),
                 };
                 if !plain
+                    && aloud.is_none()
                     && app.edit_target.is_none()
                     && let Some((name, args)) = split_command(&app.as_sent(&text))
                 {
@@ -2035,8 +2038,15 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                     app.editing = true;
                     return Action::None;
                 }
+                if aloud.is_some() && !app.may(janem_discord::permission::SEND_ALOUD) {
+                    app.notice = Some("you cannot have a message read aloud here".to_owned());
+                    app.composer = text;
+                    app.composer_at = None;
+                    app.editing = true;
+                    return Action::None;
+                }
                 let file = !app.pending_files.is_empty() || text.trim() == "/attach" || split_attach(&text).is_some();
-                if file && app.edit_target.is_none() && !app.may(janem_discord::permission::ATTACH) {
+                if file && aloud.is_none() && app.edit_target.is_none() && !app.may(janem_discord::permission::ATTACH) {
                     app.notice = Some(NO_FILES.to_owned());
                     app.composer = text;
                     app.composer_at = None;
@@ -2060,7 +2070,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 // discord refuses a message over its limit, so the box stops short of
                 // the refusal and says how far over it is, keeping the words in the box
                 // a name goes out as who it is, which is longer than it looks
-                let counted = app.as_sent(&text).chars().count();
+                let counted = app.as_sent(aloud.as_deref().unwrap_or(&text)).chars().count();
                 let most = app.snapshot.limits.message;
                 if counted > most {
                     app.notice = Some(format!(
@@ -2072,7 +2082,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                     app.composer_at = None;
                     app.editing = true;
                     // or it can go as a file, which has no limit to speak of
-                    if app.edit_target.is_none() && app.may(janem_discord::permission::ATTACH) {
+                    if aloud.is_none() && app.edit_target.is_none() && app.may(janem_discord::permission::ATTACH) {
                         app.editing = false;
                         // which file is known once the answer is yes
                         ask_first(app, "send it as a file", Action::SendAttachment { paths: Vec::new(), content: String::new() });
@@ -2128,6 +2138,9 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 // once
                 // whoever said one thing is about to say another, so the box stays open
                 app.editing = true;
+                if let Some(content) = aloud {
+                    return Action::Aloud { channel: app.composer_channel().unwrap_or_default(), content };
+                }
                 if !app.pending_files.is_empty() && app.edit_target.is_none() {
                     return Action::SendAttachment {
                         paths: std::mem::take(&mut app.pending_files),
@@ -6251,7 +6264,6 @@ fn own_command(app: &mut App, text: &str) -> Option<Action> {
                 Action::None
             }
         },
-        "/tts" if !rest.is_empty() => Action::Aloud { channel: app.composer_channel()?, content: rest },
         "/find" if !rest.is_empty() => {
             let channel = janem_discord::ChannelId(app.reading_channel()?.parse().ok()?);
             let guild = server.and_then(|id| id.parse().ok()).map(janem_discord::GuildId);
@@ -6289,6 +6301,12 @@ fn pick_answer(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Actio
         description: Some(format!("{channel}:{message}")),
     };
     pick_inbox(app, Some(&item))
+}
+
+/// what is to be read aloud, when that is what was typed
+fn to_say(text: &str) -> Option<&str> {
+    let words = text.trim().strip_prefix("/tts")?;
+    Some(words.trim()).filter(|said| words.starts_with(char::is_whitespace) && !said.is_empty())
 }
 
 /// what is typed with a slash and never leaves as a command: discord's own clients turn these
@@ -13494,6 +13512,35 @@ mod tests {
         app.open_overlay(OverlayKind::Answers);
         assert_eq!(handle_key(&mut app, key(KeyCode::Delete)), Action::None);
         assert!(!crate::dump_frame(&app, 100, 30).contains("delete takes one off"));
+    }
+
+    #[test]
+    fn a_message_to_be_read_aloud_is_held_by_what_holds_any_other() {
+        use janem_discord::permission;
+        let type_it = |app: &mut App| {
+            app.focus = Pane::Messages;
+            app.composer = "/tts mind the gap".to_owned();
+            app.composer_at = None;
+            app.editing = true;
+            handle_key(app, key(KeyCode::Enter))
+        };
+        let mut app = main_app();
+        app.snapshot.connection = crate::app::Connection::Ready;
+        let channel = app.composer_channel().unwrap();
+        let every = permission::VIEW | permission::SEND | 1 << 12;
+        for (can, said) in [(permission::VIEW, "you can read here but not write"), (every & !(1 << 12), "read aloud")] {
+            app.granted = Some(can);
+            assert_eq!(type_it(&mut app), Action::None, "it went with {can:b}");
+            assert_eq!(app.composer, "/tts mind the gap", "the words are kept");
+            assert!(app.notice.as_deref().unwrap_or_default().contains(said), "{:?}", app.notice);
+        }
+        app.granted = Some(every);
+        let gone = Action::Aloud { channel: channel.clone(), content: "mind the gap".to_owned() };
+        assert_eq!(type_it(&mut app), gone);
+        assert!(app.last_sent.contains_key(&channel), "the next one waits from this one");
+        app.snapshot.connection = crate::app::Connection::Reconnecting { resumable: true };
+        assert_eq!(type_it(&mut app), Action::None);
+        assert_eq!(app.composer, "/tts mind the gap");
     }
 
     #[test]

@@ -635,7 +635,7 @@ fn run_tui(
                     Err(err) => Some(format!("could not react: {}", err.message())),
                 }
             }
-            Action::Ask(_) | Action::Nickname { .. } | Action::GuildPronouns { .. } | Action::Note { .. } | Action::Aloud { .. } => {
+            Action::Ask(_) | Action::Nickname { .. } | Action::GuildPronouns { .. } | Action::Note { .. } => {
                 let (Some(sender), Some(runtime)) = (sender.as_ref(), runtime_handle.as_ref()) else {
                     return Some("not connected yet".to_owned());
                 };
@@ -657,16 +657,27 @@ fn run_tui(
                         user_id: janem_discord::UserId(id),
                         note,
                     }),
-                    Action::Aloud { channel, content } => number(&channel).map(|id| Command::Aloud {
-                        nonce: nonce(),
-                        channel_id: janem_discord::ChannelId(id),
-                        content: app.as_sent(&content),
-                    }),
                     _ => None,
                 };
                 command.and_then(|command| {
                     let sent = runtime.block_on(sender.send(command));
                     sent.err().map(|err| format!("could not do that: {}", err.message()))
+                })
+            }
+            Action::Aloud { channel, content } => {
+                // kept until discord has it, the way any other message is
+                let nonce = nonce();
+                app.sending_text.push((nonce.clone(), channel.clone(), format!("/tts {content}")));
+                let sent = match (sender.as_ref(), runtime_handle.as_ref(), channel.parse::<u64>()) {
+                    (Some(sender), Some(runtime), Ok(raw)) => {
+                        let channel_id = janem_discord::ChannelId(raw);
+                        let command = Command::Aloud { nonce: nonce.clone(), channel_id, content: app.as_sent(&content) };
+                        runtime.block_on(sender.send(command)).map_err(|err| format!("could not send: {}", err.message()))
+                    }
+                    _ => Err("not connected yet".to_owned()),
+                };
+                sent.err().inspect(|_| {
+                    app.text_refused(&nonce);
                 })
             }
             Action::Chore(chore) => {

@@ -948,6 +948,9 @@ impl Client {
         let presence =
             gateway::presence_update(&config.presence.status, config.presence.activity.as_deref());
         let store = config.cache_path().ok().and_then(|path| Store::open(path).ok());
+        if let Some(store) = store.clone() {
+            std::thread::spawn(move || store.trim_media(crate::store::MEDIA));
+        }
 
         tokio::spawn(gateway::run(
             token,

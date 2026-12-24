@@ -20,6 +20,8 @@ use crate::model::Message;
 const FULL: u64 = 32 * 1024 * 1024;
 /// and this much of its newest end is kept, which is more than anything reads back
 const KEPT: usize = 16 * 1024 * 1024;
+/// how much the pictures and files that were fetched may take, all together
+pub const MEDIA: u64 = 512 * 1024 * 1024;
 
 /// the message log on disk
 #[derive(Debug, Clone)]
@@ -135,6 +137,46 @@ impl Store {
         let directory = self.root.join("attachments");
         std::fs::create_dir_all(&directory)?;
         Ok(directory)
+    }
+
+    /// let go of the files fetched longest ago, until what is left is half of `most`, when they
+    /// take more than that. they are copies, and one that is wanted again is fetched again.
+    ///
+    /// the folder is wherever the config says, so only what has a name given here is touched
+    pub fn trim_media(&self, most: u64) -> Result<(), Error> {
+        let ours = |name: &str| {
+            let mut parts = name.splitn(3, '-');
+            let (id, which) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+            parts.next().is_some()
+                && !id.is_empty()
+                && id.bytes().all(|byte| byte.is_ascii_digit())
+                && which.len() == 8
+                && which.bytes().all(|byte| byte.is_ascii_hexdigit())
+        };
+        let mut files = Vec::new();
+        for entry in std::fs::read_dir(self.media_dir()?)?.flatten() {
+            if let Ok(about) = entry.metadata()
+                && about.is_file()
+                && ours(&entry.file_name().to_string_lossy())
+            {
+                files.push((about.modified()?, about.len(), entry.path()));
+            }
+        }
+        let mut total: u64 = files.iter().map(|(_, size, _)| size).sum();
+        if total <= most {
+            return Ok(());
+        }
+        files.sort();
+        for (_, size, path) in files {
+            if total <= most / 2 {
+                break;
+            }
+            // one that is open in another program stays for the next time
+            if std::fs::remove_file(path).is_ok() {
+                total -= size;
+            }
+        }
+        Ok(())
     }
 
     /// the newest `limit` messages in a channel, oldest first
@@ -379,6 +421,30 @@ mod tests {
         let recent = store.recent(ChannelId(200), 2).unwrap();
         assert_eq!(recent.len(), 2);
         assert_eq!(recent[1].id, MessageId(5));
+    }
+
+    #[test]
+    fn files_fetched_longest_ago_go_when_there_are_too_many() {
+        let store = temp_store("trim");
+        let folder = store.media_dir().unwrap();
+        let day = |day: u64| std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(day * 86_400);
+        // the order they are listed in is not the order they came in, and two are not janem's
+        for (name, came) in [("1-0a0b0c0d-new.png", 9), ("2-0a0b0c0d-old.png", 1), ("3-0a0b0c0d-mid.png", 5),
+            ("holiday.png", 0), ("2024-holiday-1.png", 0)] {
+            let file = std::fs::File::create(folder.join(name)).unwrap();
+            file.set_len(100).unwrap();
+            file.set_modified(day(came)).unwrap();
+        }
+        let left = || {
+            let mut names: Vec<String> =
+                std::fs::read_dir(&folder).unwrap().map(|file| file.unwrap().file_name().into_string().unwrap()).collect();
+            names.sort();
+            names
+        };
+        store.trim_media(300).unwrap();
+        assert_eq!(left().len(), 5, "there is room for all of them");
+        store.trim_media(299).unwrap();
+        assert_eq!(left(), ["1-0a0b0c0d-new.png", "2024-holiday-1.png", "holiday.png"]);
     }
 
     #[test]

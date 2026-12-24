@@ -95,7 +95,7 @@ fn connection(app: &App) -> (String, Token) {
             (format!("offline: {reason}"), Token::Danger)
         }
         Connection::Offline { .. } => ("offline".to_owned(), Token::Danger),
-        Connection::AuthFailed => ("auth failed".to_owned(), Token::Danger),
+        Connection::AuthFailed { .. } => ("auth failed".to_owned(), Token::Danger),
     }
 }
 

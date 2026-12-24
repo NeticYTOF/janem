@@ -798,6 +798,14 @@ impl Live {
         } else {
             app.reconnecting_since = None;
         }
+        // a session discord has refused is not something to sit and watch on the status
+        // line: the run ends and the sign-in screen comes up, which is the only place a
+        // person can do anything about it
+        if let crate::app::Connection::AuthFailed { reason } = &app.snapshot.connection
+            && !matches!(was, crate::app::Connection::AuthFailed { .. })
+        {
+            app.refused = Some(reason.clone());
+        }
         // the list of people is made again when somebody in it changed. in a big server
         // somebody always has, so there it is made again every other second at the most
         let crowd = guild.map(|id| (id, self.cache.read(|cache| cache.crowd(id))));
@@ -3982,6 +3990,11 @@ pub enum Outcome {
     Quit,
     /// the person signed out, so the session is gone and the sign-in screen is next
     SignOut,
+    /// discord refused the session while the client was running
+    Refused {
+        /// why, in the backend's words
+        reason: String,
+    },
     /// the person signed in here, and this is the session to file and open
     SignedIn(Secret),
     /// the person asked for another account, so the caller owns the connection again
@@ -7051,6 +7064,11 @@ pub fn run(
                     app.notice = Some(notice);
                 }
             }
+        }
+        // the refusal is acted on before anything else in this tick, so nothing is
+        // asked of a session that is already gone
+        if let Some(reason) = app.refused.take() {
+            return Ok(Outcome::Refused { reason });
         }
         // somebody whose name is being typed may not be known here yet
         let wanted = wanted_people(app);

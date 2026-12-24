@@ -441,7 +441,7 @@ pub fn connection_of(state: &ConnectionState) -> Connection {
         ConnectionState::Offline { reason } => Connection::Offline {
             reason: reason.clone(),
         },
-        ConnectionState::AuthFailed { .. } => Connection::AuthFailed,
+        ConnectionState::AuthFailed { reason } => Connection::AuthFailed { reason: reason.clone() },
     }
 }
 
@@ -1254,6 +1254,20 @@ mod extras_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_refused_session_keeps_the_words_discord_used() {
+        let state = janem_discord::ConnectionState::AuthFailed {
+            reason: "closed 4004".to_owned(),
+        };
+        assert_eq!(
+            super::connection_of(&state),
+            crate::app::Connection::AuthFailed {
+                reason: "closed 4004".to_owned(),
+            },
+            "the reason is what the sign-in screen says, so it has to survive the trip"
+        );
+    }
+
     use super::*;
 
     #[test]

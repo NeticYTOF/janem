@@ -41,8 +41,11 @@ pub enum Connection {
         /// why it stopped, in the backend's words
         reason: String,
     },
-    /// the token is dead
-    AuthFailed,
+    /// the token is dead, and this is what the backend said when it found out
+    AuthFailed {
+        /// why, in the backend's words
+        reason: String,
+    },
 }
 
 impl Connection {
@@ -53,7 +56,7 @@ impl Connection {
             Self::Ready => "ready",
             Self::Reconnecting { .. } => "reconnecting",
             Self::Offline { .. } => "offline",
-            Self::AuthFailed => "auth failed",
+            Self::AuthFailed { .. } => "auth failed",
         }
     }
 }
@@ -2448,6 +2451,8 @@ pub struct App {
     pub confirm_signout: bool,
     /// the person signed out, and this run ends so the sign-in screen can come up
     pub sign_out_now: bool,
+    /// discord refused the session, and this run ends so the sign-in screen can come up
+    pub refused: Option<String>,
     /// true while a watched share is drawn big
     pub preview_big: bool,
     /// the clock everything that moves is asked by, still until the loop starts it
@@ -2662,6 +2667,7 @@ impl App {
     dragging_rail: std::cell::Cell::new(false),
     confirm_signout: false,
     sign_out_now: false,
+    refused: None,
     preview_big: false,
             motion: crate::motion::Motion::default(),
             leaving: Default::default(),
@@ -4468,8 +4474,8 @@ impl App {
                             "reconnecting, the gap is lost".to_owned()
                         }
                         Connection::Offline { reason } => format!("offline: {reason}"),
-                        Connection::AuthFailed => {
-                            "signed out: discord refused the session".to_owned()
+                        Connection::AuthFailed { reason } => {
+                            format!("signed out: discord refused the session ({reason})")
                         }
                     },
                 );

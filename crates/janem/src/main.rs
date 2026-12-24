@@ -1639,6 +1639,22 @@ fn run_tui(
                 handle = Some(started.1);
                 live = Some(started.2);
             }
+            janem_tui::Outcome::Refused { reason } => {
+                // the token is dead, so it goes, and the sign-in screen comes up saying
+                // what discord said rather than leaving the client on a dead session
+                leave(&mut handle, &mut runtime, &mut live);
+                let account = app.settings.account.clone();
+                let _ = TokenStore::Secure.clear_for(account.as_deref());
+                if let Some(id) = account.as_deref() {
+                    let _ = TokenStore::Secure.forget_account(id);
+                }
+                let accounts = TokenStore::Secure.accounts().unwrap_or_default();
+                app.change_account();
+                app.set_accounts(account_rows(&accounts), None);
+                app.screen = Screen::Login(SignIn::failed(format!(
+                    "discord refused the session ({reason}), so it was forgotten"
+                )));
+            }
             janem_tui::Outcome::SignOut => {
                 // the session was forgotten before this, so the client goes and the
                 // sign-in screen takes its place, with no restart asked for

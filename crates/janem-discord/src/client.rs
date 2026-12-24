@@ -1035,7 +1035,7 @@ async fn run_loop(
     // typed /name can be turned into the interaction discord wants without asking again
     let offered: Offered = Arc::default();
     // the last thing on its way to each place, for the next one there to wait for
-    let mut saying: std::collections::HashMap<ChannelId, tokio::task::JoinHandle<()>> = std::collections::HashMap::new();
+    let mut saying: std::collections::HashMap<(ChannelId, &str), tokio::task::JoinHandle<()>> = Default::default();
     // the commands that were run and not heard of again, by the number each was sent with, so
     // that one that fails can be named
     let mut ran: Vec<(String, String)> = Vec::new();
@@ -1808,11 +1808,18 @@ async fn run_loop(
                     continue;
                 }
                 // what is said in one place goes one after the other, or two quick lines would be
-                // a race that the second can win
+                // a race that the second can win. so does what is done to the messages there: a
+                // reaction put on and taken off again is to end up off
                 let place = match &command {
                     Command::SendMessage { channel_id, .. }
                     | Command::SendSticker { channel_id, .. }
-                    | Command::Aloud { channel_id, .. } => Some(*channel_id),
+                    | Command::Aloud { channel_id, .. } => Some((*channel_id, "said")),
+                    Command::EditMessage { channel_id, .. }
+                    | Command::DeleteMessage { channel_id, .. }
+                    | Command::AddReaction { channel_id, .. }
+                    | Command::RemoveReaction { channel_id, .. }
+                    | Command::VotePoll { channel_id, .. }
+                    | Command::PinMessage { channel_id, .. } => Some((*channel_id, "changed")),
                     _ => None,
                 };
                 let before = place.and_then(|place| saying.remove(&place));
@@ -4055,6 +4062,39 @@ mod tests {
         first.write_all(b"HTTP/1.1 403 no\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}").await.unwrap();
         let (_second, said) = tokio::time::timeout(soon, hear()).await.expect("the second was never sent");
         assert!(said.contains("\"two\""), "{said}");
+    }
+
+    #[tokio::test]
+    async fn two_answers_to_a_poll_given_quickly_are_both_kept() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let bench = bench(&format!("http://{}", listener.local_addr().unwrap()));
+        let poll = json!({ "question": { "text": "tea?" }, "allow_multiselect": true, "answers": [
+            { "answer_id": 1, "poll_media": { "text": "green" } }, { "answer_id": 2, "poll_media": { "text": "black" } }] });
+        let asks = json!({ "id": "5", "channel_id": "7", "author": { "id": "9", "username": "x" }, "content": "", "poll": poll });
+        {
+            let writer = bench.cache.writer();
+            let mut cache = writer.write().unwrap();
+            cache.apply("READY", &json!({ "user": { "id": "1", "username": "me" }, "guilds": [] })).unwrap();
+            cache.apply("MESSAGE_CREATE", &asks).unwrap();
+        }
+        for answer in [1, 2] {
+            let pick = Command::VotePoll { nonce: "v".into(), channel_id: ChannelId(7), message_id: MessageId(5), answer };
+            bench.commands.send(pick).await.unwrap();
+        }
+        let mut last = String::new();
+        for _ in 0..2 {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut said = Vec::new();
+            while !said.ends_with(b"}") {
+                assert_ne!(socket.read_buf(&mut said).await.unwrap(), 0);
+            }
+            // long enough for the other one to go out, if it does not wait
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            socket.write_all(b"HTTP/1.1 204 ok\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await.unwrap();
+            last = String::from_utf8_lossy(&said).into_owned();
+        }
+        assert!(last.ends_with("{\"answer_ids\":[1,2]}") || last.ends_with("{\"answer_ids\":[2,1]}"), "{last}");
     }
 
     #[tokio::test]

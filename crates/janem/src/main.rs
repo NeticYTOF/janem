@@ -754,6 +754,7 @@ fn run_tui(
                     return Some("that message has no id to hang a file on".to_owned());
                 };
                 let command = Command::FetchAttachment {
+                    keep: app.saving.iter().any(|(saved, _)| *saved == url),
                     nonce: nonce(),
                     message_id: janem_discord::MessageId(message_id),
                     url,

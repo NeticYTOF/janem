@@ -239,6 +239,8 @@ pub enum Command {
         url: String,
         /// the name to save it under
         filename: String,
+        /// somebody asked to have it, and it is not only there to be drawn
+        keep: bool,
     },
     /// page through a channel, backwards or forwards
     FetchHistory {
@@ -2621,7 +2623,7 @@ async fn handle_command(
             let path = small(store.as_ref(), &rest, &url).await;
             let _ = events.send(ClientEvent::SmallReady { url, path }).await;
         }
-        Command::FetchAttachment { nonce, message_id, url, filename } => {
+        Command::FetchAttachment { nonce, message_id, url, filename, keep } => {
             let Some(store) = store.as_ref() else {
                 let reason = "there is no cache directory to keep files in".to_owned();
                 let _ = events.send(ClientEvent::AttachmentFailed { message_id, url, reason }).await;
@@ -2650,26 +2652,18 @@ async fn handle_command(
                 let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
                 return;
             }
-            match rest.download(&url).await {
-                Ok(bytes) => {
-                    match std::fs::write(&path, &bytes) {
-                        Ok(()) => {
-                            let _ = events
-                                .send(ClientEvent::AttachmentReady {
-                                    message_id,
-                                    url,
-                                    path: path.to_string_lossy().into_owned(),
-                                })
-                                .await;
-                            let _ = events
-                                .send(ClientEvent::CommandOk { nonce, message: None })
-                                .await;
-                        }
-                        Err(error) => {
-                            let reason = Error::Io(error).message();
-                            let _ = events.send(ClientEvent::AttachmentFailed { message_id, url, reason }).await;
-                        }
-                    }
+            // a picture that is only drawn is not worth any amount of memory, and a file somebody
+            // asked to keep is wanted whatever it weighs
+            let came = if keep {
+                rest.download_to(&url, &path).await
+            } else {
+                rest.download(&url).await.and_then(|bytes| Ok(std::fs::write(&path, &bytes)?))
+            };
+            match came {
+                Ok(()) => {
+                    let path = path.to_string_lossy().into_owned();
+                    let _ = events.send(ClientEvent::AttachmentReady { message_id, url, path }).await;
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
                 }
                 Err(error) => {
                     let reason = error.message();
@@ -3211,6 +3205,31 @@ mod tests {
         let (shown, kept) = (bench.cache.read(|cache| cache.messages(ChannelId(7), 50)), store.recent(ChannelId(7), 50).unwrap());
         let _ = std::fs::remove_dir_all(&folder);
         assert_eq!((ids(shown), ids(kept)), (vec![1, 2, 3], vec![1, 2, 3]));
+    }
+
+    #[tokio::test]
+    async fn a_file_somebody_asks_for_is_saved_however_big_it_is() {
+        let folder = std::env::temp_dir().join(format!("janem-big-{}", std::process::id()));
+        let big = 26 * 1024 * 1024;
+        let film = "x".repeat(big).leak();
+        let (base, _asked) = answering(Box::leak(Box::new([("GET /film.mp4", &*film)]))).await;
+        let mut bench = bench_with(&base, Some(Store::open(&folder).unwrap()));
+        let mut fetch = async |keep: bool, what: &str| {
+            let (nonce, url, filename) = ("1".to_owned(), format!("{base}/{what}"), what.to_owned());
+            bench.commands.send(Command::FetchAttachment { nonce, message_id: MessageId(5), url, filename, keep }).await.unwrap();
+            let wait = std::time::Duration::from_secs(20);
+            tokio::time::timeout(wait, bench.events.recv()).await.expect("nothing came of it").unwrap()
+        };
+        let drawn = fetch(false, "film.mp4").await;
+        let kept = fetch(true, "film.mp4").await;
+        let size = match &kept {
+            ClientEvent::AttachmentReady { path, .. } => std::fs::metadata(path).unwrap().len(),
+            _ => 0,
+        };
+        let left = std::fs::read_dir(folder.join("attachments")).unwrap().count();
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(matches!(drawn, ClientEvent::AttachmentFailed { .. }), "{drawn:?}");
+        assert_eq!((size, left), (big as u64, 1), "{kept:?}");
     }
 
     #[tokio::test]

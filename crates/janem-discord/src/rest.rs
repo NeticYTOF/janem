@@ -948,6 +948,40 @@ impl Rest {
         Ok(bytes.to_vec())
     }
 
+    /// fetch a file straight onto the disk, however big it is, a piece at a time.
+    ///
+    /// it is written beside where it goes and moved there once all of it came, so half a file
+    /// is never taken for the whole one
+    pub async fn download_to(&self, url: &str, path: &std::path::Path) -> Result<(), Error> {
+        static ONE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let one = ONE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let beside = path.with_extension(format!("{}-{one}.part", std::process::id()));
+        let came = self.pour(url, &beside).await.and_then(|()| Ok(std::fs::rename(&beside, path)?));
+        if came.is_err() {
+            let _ = std::fs::remove_file(&beside);
+        }
+        came
+    }
+
+    async fn pour(&self, url: &str, path: &std::path::Path) -> Result<(), Error> {
+        use std::io::Write;
+        // hours are fine while something is coming, and half a minute of nothing is not
+        let quiet = |_| Error::Network("the file stopped coming".to_owned());
+        let broken = |err: reqwest::Error| Error::Network(err.to_string());
+        let asked = self.http.get(url).timeout(Duration::from_secs(24 * 3600)).send();
+        let mut response = tokio::time::timeout(patience(0), asked).await.map_err(quiet)?.map_err(broken)?;
+        if !response.status().is_success() {
+            return Err(Error::from_http(response.status().as_u16(), ""));
+        }
+        let mut file = std::fs::File::create(path)?;
+        while let Some(piece) =
+            tokio::time::timeout(patience(0), response.chunk()).await.map_err(quiet)?.map_err(broken)?
+        {
+            file.write_all(&piece)?;
+        }
+        Ok(())
+    }
+
     /// mark many channels read at once, each up to a message. discord takes a hundred of them
     /// in one request
     pub async fn ack_many(&self, read: &[(ChannelId, MessageId)]) -> Result<(), Error> {

@@ -1030,6 +1030,14 @@ async fn run_loop(
     // the task that owns a joined call, so leaving can stop it instead of leaving a
     // socket and a microphone running behind an idle screen
     let mut voice_task: Option<tokio::task::JoinHandle<()>> = None;
+    // which call that is, when it was begun, and how it tells that it is over: in words, and
+    // whether the connection is all that went
+    let mut call_number = 0u64;
+    let mut call_begun = tokio::time::Instant::now();
+    let (call_over, mut over) = mpsc::channel::<(u64, String, bool)>(4);
+    // where it was joined and how, to come back the same way, and how often that was tried
+    let mut seat: (Option<String>, bool, bool) = (None, false, false);
+    let mut came_back = 0u8;
     // when a join that has not been answered yet should be given up on, so "asking to
     // join" cannot last for the rest of the session
     let mut join_deadline: Option<tokio::time::Instant> = None;
@@ -1067,6 +1075,8 @@ async fn run_loop(
             // "asking to join" for ever
             _ = tokio::time::sleep_until(join_due), if join_deadline.is_some() => {
                 join_deadline = None;
+                // an answer that is late would put this account in a call nobody is in
+                let _ = outbound.send(crate::voice::join(seat.0.as_deref(), None, false, false));
                 ticket = crate::voice::VoiceTicket::default();
                 hang_up(&mut voice_open, &mut voice_task, &mut callers_now);
                 watched = Watched::default();
@@ -1082,6 +1092,39 @@ async fn run_loop(
                 if *shutdown.borrow() {
                     return;
                 }
+            }
+            Some((number, why, lost)) = over.recv() => {
+                // one that was left or moved since is not the call that is on
+                if !voice_open || number != call_number {
+                    continue;
+                }
+                let channel = std::mem::take(&mut ticket).channel_id;
+                hang_up(&mut voice_open, &mut voice_task, &mut callers_now);
+                if share_wanted {
+                    stop_share(&mut share_wanted, &mut share_ticket, &mut share_task);
+                    let _ = events.send(ClientEvent::ShareEnded { reason: why.clone() }).await;
+                }
+                if !std::mem::take(&mut watched).key.is_empty() {
+                    let _ = events.send(ClientEvent::WatchEnded { reason: None }).await;
+                }
+                // discord has this account sitting there still, and a join to where it sits is
+                // not answered. one that was taken out may be on its way to another channel
+                if why != crate::voice::why_closed(4014) {
+                    let _ = outbound.send(crate::voice::join(seat.0.as_deref(), None, false, false));
+                }
+                if call_begun.elapsed() > std::time::Duration::from_secs(60) {
+                    came_back = 0;
+                }
+                let state = if lost && came_back < 3 {
+                    came_back += 1;
+                    let (guild, mute, deaf) = &seat;
+                    let _ = outbound.send(crate::voice::join(guild.as_deref(), Some(&channel), *mute || muted, *deaf));
+                    join_deadline = Some(tokio::time::Instant::now() + crate::voice::JOIN_TIMEOUT);
+                    crate::voice::VoiceState::Requesting
+                } else {
+                    crate::voice::VoiceState::Closed(why)
+                };
+                let _ = events.send(ClientEvent::Voice { state }).await;
             }
 
             Some(signal) = signals.recv() => {
@@ -1257,7 +1300,9 @@ async fn run_loop(
                             let ticket = ticket.clone();
                             let user_id = me.clone().unwrap_or_default();
                             let speaking = events.clone();
-                            let report = events.clone();
+                            call_number += 1;
+                            call_begun = tokio::time::Instant::now();
+                            let (report, number) = (call_over.clone(), call_number);
                             // the devices are cloned here because the task below owns
                             // everything it touches
                             let microphone = voice_devices.input.clone();
@@ -1273,25 +1318,38 @@ async fn run_loop(
                             callers_now = Some(callers.clone());
                             voice_task = Some(tokio::spawn(async move {
                                 let (tx, mut rx) = mpsc::channel(8);
-                                let forward = async move {
+                                let ended = async move {
+                                    use crate::voice::VoiceState;
                                     while let Some(state) = rx.recv().await {
-                                        let _ = speaking.send(ClientEvent::Voice { state }).await;
+                                        match state {
+                                            VoiceState::Closed(why) => return (why, false),
+                                            VoiceState::Lost(why) => return (why, true),
+                                            state => {
+                                                let _ = speaking.send(ClientEvent::Voice { state }).await;
+                                            }
+                                        }
+                                    }
+                                    std::future::pending().await
+                                };
+                                tokio::pin!(ended);
+                                let work = async move {
+                                    let call = crate::voice::connect(&ticket, &user_id, tx, callers).await;
+                                    let call = call.map_err(|error| (error.message(), false))?;
+                                    let done = join_call(call, microphone, speaker, voice_events, gate, noise).await;
+                                    done.map_err(|error| (error.message(), matches!(error, Error::Network(_))))
+                                };
+                                // a call whose socket has gone takes its microphone with it
+                                let (why, lost) = tokio::select! {
+                                    biased;
+                                    over = &mut ended => over,
+                                    done = work => {
+                                        let own = done.err().unwrap_or(("the call is over".to_owned(), false));
+                                        // the server's own word for it is the better one
+                                        let wait = std::time::Duration::from_millis(200);
+                                        tokio::time::timeout(wait, ended).await.unwrap_or(own)
                                     }
                                 };
-                                let work = async move {
-                                    let call = crate::voice::connect(&ticket, &user_id, tx, callers).await?;
-                                    join_call(call, microphone, speaker, voice_events, gate, noise).await
-                                };
-                                let (result, ()) = tokio::join!(work, forward);
-                                if let Err(error) = result {
-                                    let _ = report
-                                        .send(ClientEvent::Voice {
-                                            state: crate::voice::VoiceState::Closed(
-                                                error.message().to_owned(),
-                                            ),
-                                        })
-                                        .await;
-                                }
+                                let _ = report.send((number, why, lost)).await;
                             }));
                         }
                         if name == "MESSAGE_CREATE"
@@ -1532,6 +1590,7 @@ async fn run_loop(
                         *self_deaf,
                     );
                     let _ = outbound.send(payload);
+                    (seat, came_back) = ((guild, *self_mute, *self_deaf), 0);
                     join_deadline = if channel_id.is_some() {
                         Some(tokio::time::Instant::now() + crate::voice::JOIN_TIMEOUT)
                     } else {
@@ -3369,6 +3428,108 @@ mod tests {
         bench.commands.send(Command::Talking { on: true, held: false }).await.unwrap();
         assert_eq!(told(&mut bench).await, false);
         assert!(!shut(&bench));
+    }
+
+    /// a voice server, as far as a call being up
+    #[cfg(not(feature = "audio"))]
+    async fn seated(room: &tokio::net::TcpListener) -> tokio_tungstenite::WebSocketStream<tokio::net::TcpStream> {
+        use futures_util::{SinkExt, StreamExt};
+        let up = async {
+            let mut ws = tokio_tungstenite::accept_async(room.accept().await.unwrap().0).await.unwrap();
+            let udp = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            ws.send(json!({ "op": 8, "d": { "heartbeat_interval": 60000 } }).to_string().into()).await.unwrap();
+            ws.next().await.unwrap().unwrap();
+            let modes = ["aead_aes256_gcm_rtpsize", "aead_xchacha20_poly1305_rtpsize"];
+            let port = udp.local_addr().unwrap().port();
+            let ready = json!({ "op": 2, "d": { "ssrc": 5, "ip": "127.0.0.1", "port": port, "modes": modes } });
+            ws.send(ready.to_string().into()).await.unwrap();
+            let mut asked = [0u8; 74];
+            let (_, from) = udp.recv_from(&mut asked).await.unwrap();
+            asked[1] = 2;
+            asked[8..17].copy_from_slice(b"127.0.0.1");
+            asked[72..].copy_from_slice(&from.port().to_be_bytes());
+            udp.send_to(&asked, from).await.unwrap();
+            let chosen = ws.next().await.unwrap().unwrap();
+            let chosen: Value = serde_json::from_str(chosen.to_text().unwrap()).unwrap();
+            let session = json!({ "op": 4, "d": { "mode": chosen["d"]["data"]["mode"], "secret_key": vec![0; 32] } });
+            ws.send(session.to_string().into()).await.unwrap();
+            ws
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(5), up).await.expect("nobody came")
+    }
+
+    // with sound this would open the microphone of whoever runs it
+    #[cfg(not(feature = "audio"))]
+    #[tokio::test]
+    async fn a_call_whose_connection_went_is_come_back_to_and_one_that_ended_is_not() {
+        use crate::voice::VoiceState;
+        let mut bench = bench("http://127.0.0.1:9");
+        let hear = |name: &str, body: Value| GatewaySignal::Dispatch { name: name.to_owned(), body, sequence: 1 };
+        bench.signals.send(hear("READY", json!({ "user": { "id": "1", "username": "me" }, "guilds": [] }))).await.unwrap();
+        let mut rooms = Vec::new();
+        for _ in 0..3 {
+            rooms.push(tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap());
+        }
+        let at = |room: usize| rooms[room].local_addr().unwrap().to_string();
+        let answer = |room: usize| [
+            hear("VOICE_STATE_UPDATE", json!({ "guild_id": "10", "channel_id": "11", "user_id": "1", "session_id": "s" })),
+            hear("VOICE_SERVER_UPDATE", json!({ "guild_id": "10", "token": format!("t{room}"), "endpoint": at(room) })),
+        ];
+        // the channels discord is asked for, up to one that is waited for
+        async fn asked(bench: &mut Bench) -> Value {
+            loop {
+                let said = tokio::time::timeout(std::time::Duration::from_secs(2), bench.outbound.recv()).await;
+                let said = said.expect("discord was not told").unwrap();
+                if said["op"] == 4 {
+                    return said["d"].clone();
+                }
+            }
+        }
+        async fn until(bench: &mut Bench, wanted: impl Fn(&VoiceState) -> bool) {
+            loop {
+                let said = tokio::time::timeout(std::time::Duration::from_secs(2), bench.events.recv()).await;
+                if matches!(said.expect("the call never got there"), Some(ClientEvent::Voice { state }) if wanted(&state)) {
+                    return;
+                }
+            }
+        }
+        let up = |state: &VoiceState| matches!(state, VoiceState::Ready { .. });
+        let join = || Command::JoinVoice {
+            guild_id: Some(GuildId(10)), channel_id: Some(ChannelId(11)), self_mute: true, self_deaf: false, ring: false,
+        };
+
+        bench.commands.send(join()).await.unwrap();
+        assert_eq!(asked(&mut bench).await["channel_id"], "11");
+        for signal in answer(0) {
+            bench.signals.send(signal).await.unwrap();
+        }
+        let first = seated(&rooms[0]).await;
+        until(&mut bench, up).await;
+        // the network has a bad moment. it is left and joined, since discord thinks it is there
+        drop(first);
+        assert_eq!(asked(&mut bench).await["channel_id"], Value::Null);
+        let back = asked(&mut bench).await;
+        assert_eq!((&back["guild_id"], &back["channel_id"], &back["self_mute"]), (&json!("10"), &json!("11"), &json!(true)));
+        for signal in answer(1) {
+            bench.signals.send(signal).await.unwrap();
+        }
+        let mut second = seated(&rooms[1]).await;
+        until(&mut bench, up).await;
+
+        // somebody takes this account out, which is not a thing to come back from
+        let out = tokio_tungstenite::tungstenite::protocol::CloseFrame { code: 4014.into(), reason: "".into() };
+        second.close(Some(out)).await.unwrap();
+        until(&mut bench, |state| matches!(state, VoiceState::Closed(why) if why.contains("taken out"))).await;
+        let more = tokio::time::timeout(std::time::Duration::from_millis(200), asked(&mut bench)).await;
+        assert!(more.is_err(), "{more:?}");
+        // and joining again is a new call
+        bench.commands.send(join()).await.unwrap();
+        assert_eq!(asked(&mut bench).await["channel_id"], "11");
+        for signal in answer(2) {
+            bench.signals.send(signal).await.unwrap();
+        }
+        let _third = seated(&rooms[2]).await;
+        until(&mut bench, up).await;
     }
 
     #[test]

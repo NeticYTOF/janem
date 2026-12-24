@@ -66,6 +66,8 @@ pub enum VoiceState {
     },
     /// it ended, in words
     Closed(String),
+    /// the connection went and the call did not, so it is worth coming back to
+    Lost(String),
 }
 
 /// the two dispatches that carry a voice server, as they arrive on the main gateway
@@ -104,6 +106,11 @@ impl VoiceTicket {
     /// the url to open, with the version discord wants
     pub fn url(&self) -> String {
         let endpoint = self.endpoint.trim_end_matches('/');
+        // a pretend server on this machine has no certificate
+        #[cfg(test)]
+        if endpoint.starts_with("127.0.0.1:") {
+            return format!("ws://{endpoint}/?v=8");
+        }
         format!("wss://{endpoint}/?v=8")
     }
 }
@@ -214,6 +221,14 @@ pub fn why_closed(code: u16) -> String {
         4022 => "the call is over".to_owned(),
         code => format!("the voice server closed the call ({code})"),
     }
+}
+
+/// the same, and whether the call is still there to come back to
+fn closed(code: u16) -> VoiceState {
+    let why = why_closed(code);
+    // under four thousand is the connection's own trouble. after that they are discord's: a
+    // session that ran out, and a server that fell over. the rest are meant
+    if code < 4000 || matches!(code, 4006 | 4009 | 4015) { VoiceState::Lost(why) } else { VoiceState::Closed(why) }
 }
 
 /// say whether we are talking, for the ring around the avatar
@@ -484,10 +499,10 @@ async fn handshake(
     let who_is_here = callers.clone();
     let keys = dave.clone();
     tokio::spawn(async move {
-        if let Some(reason) =
+        if let Some(over) =
             control_loop(write, read, early, interval, control_rx, keys, who_is_here).await
         {
-            let _ = closing.send(VoiceState::Closed(reason)).await;
+            let _ = closing.send(over).await;
         }
     });
 
@@ -604,7 +619,7 @@ impl VoiceConnection {
     /// in everyone else's client
     pub fn speaking(&self, talking: bool) -> Result<(), crate::error::Error> {
         self.control.send(speaking(self.ssrc, talking)).map_err(|_| {
-            crate::error::Error::Protocol("voice: the call has already ended".into())
+            crate::error::Error::Network("voice: the call has already ended".into())
         })
     }
 
@@ -692,7 +707,7 @@ async fn control_loop<W, R>(
     mut control: tokio::sync::mpsc::UnboundedReceiver<Value>,
     dave: Option<DaveSlot>,
     callers: CallersHandle,
-) -> Option<String>
+) -> Option<VoiceState>
 where
     W: futures_util::Sink<tokio_tungstenite::tungstenite::Message> + Unpin,
     R: futures_util::Stream<
@@ -709,7 +724,8 @@ where
     beat.tick().await;
     let mut nonce = 0u64;
     let mut heard = -1i64;
-    let quiet = || Some("the voice socket went quiet".to_owned());
+    let lost = |why: &str| Some(VoiceState::Lost(why.to_owned()));
+    let quiet = || lost("the voice socket went quiet");
 
     // nobody can be let into the group before they have said who they are
     #[cfg(feature = "dave")]
@@ -746,11 +762,11 @@ where
             }
             frame = read.next() => {
                 match frame {
-                    Some(Ok(Message::Close(Some(why)))) => return Some(why_closed(why.code.into())),
+                    Some(Ok(Message::Close(Some(why)))) => return Some(closed(why.code.into())),
                     Some(Ok(Message::Close(None))) | None => {
-                        return Some("the voice socket closed".to_owned());
+                        return lost("the voice socket closed");
                     }
-                    Some(Err(_)) => return Some("the voice socket failed".to_owned()),
+                    Some(Err(_)) => return lost("the voice socket failed"),
                     // every frame that matters is answered in one place: who is in the
                     // call, and every encryption step the server asks for
                     Some(Ok(frame)) => {
@@ -1169,7 +1185,7 @@ mod tests {
         )]);
         let write = futures_util::sink::drain::<tokio_tungstenite::tungstenite::Message>();
         let reason = control_loop(write, read, Vec::new(), 1000, control, None, callers).await;
-        assert_eq!(reason.as_deref(), Some("the voice socket closed"));
+        assert_eq!(reason, Some(VoiceState::Lost("the voice socket closed".to_owned())));
     }
 
     #[tokio::test]

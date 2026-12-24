@@ -343,7 +343,8 @@ async fn open(
     let callers = super::CallersHandle::default();
     let who = callers.clone();
     tokio::spawn(async move {
-        if let Some(why) = super::control_loop(write, read, early, interval, control_rx, keys, who).await {
+        if let Some(super::VoiceState::Closed(why) | super::VoiceState::Lost(why)) =
+            super::control_loop(write, read, early, interval, control_rx, keys, who).await {
             let _ = over.send(why);
         }
     });

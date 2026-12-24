@@ -439,7 +439,7 @@ impl Live {
                                 there => format!("voice: connected, {there} in the call"),
                             }
                         }
-                        janem_discord::VoiceState::Closed(reason) => format!("voice: {reason}"),
+                        janem_discord::VoiceState::Closed(reason) | janem_discord::VoiceState::Lost(reason) => format!("voice: {reason}"),
                     };
                     if let janem_discord::VoiceState::Closed(reason) = &state {
                         // the call is gone from this side too, and the status line only

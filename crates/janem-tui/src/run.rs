@@ -240,7 +240,7 @@ impl Live {
                         .map(|message| {
                             hit_row(
                                 message.author.display_name().to_string(),
-                                &message.content,
+                                &self.cache.read(|cache| crate::adapter::line_of(cache, message)),
                                 &message.id.to_string(),
                             )
                         })
@@ -561,6 +561,11 @@ impl Live {
                         app.notice = Some("the answer arrived while you were typing, ask again".to_owned());
                     } else {
                         app.answers = rows;
+                        // a line that goes to a message has its words as they were written
+                        for row in app.answers.iter_mut().filter(|row| row.message.is_some()) {
+                            let names = self.cache.read(|cache| crate::adapter::names_in(cache, row.guild, &row.text));
+                            row.text = crate::markdown::plain_named(&row.text, &names);
+                        }
                         app.open_overlay(OverlayKind::Answers);
                     }
                     self.dirty = true;
@@ -604,7 +609,7 @@ impl Live {
                         .map(|message| {
                             hit_row(
                                 message.author.display_name().to_string(),
-                                &message.content,
+                                &self.cache.read(|cache| crate::adapter::line_of(cache, message)),
                                 &message.id.to_string(),
                             )
                         })
@@ -5486,12 +5491,10 @@ fn pick_inbox(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
 /// words as fits the narrowest box the list opens in, so the author's name cannot push
 /// the sentence out of the box and the sentence cannot push the author out
 fn hit_row(author: String, content: &str, id: &str) -> (String, String) {
-    // the words, not the markers: a list row is one line, the same as an inbox row
-    let body = crate::markdown::plain(content);
     let prefix = format!("{author}: ");
     (
         id.to_owned(),
-        crate::app::fit_words(&prefix, &body, crate::app::ROW_ROOM),
+        crate::app::fit_words(&prefix, content, crate::app::ROW_ROOM),
     )
 }
 

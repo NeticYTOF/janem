@@ -87,8 +87,14 @@ pub(crate) fn friend_rows(known: &[crate::model::Relationship]) -> Vec<Row> {
 
 /// a message as one line that goes to it
 pub(crate) fn message_row(message: &Value) -> Row {
-    let said: String = words(message, "/content")
-        .unwrap_or("(a picture, a file or a card)")
+    let mut text = words(message, "/content").unwrap_or("(a picture, a file or a card)").to_owned();
+    for user in message.get("mentions").and_then(Value::as_array).into_iter().flatten() {
+        if let Some(id) = number(user, "id") {
+            let called = format!("@{}", name(user));
+            text = text.replace(&format!("<@{id}>"), &called).replace(&format!("<@!{id}>"), &called);
+        }
+    }
+    let said: String = text
         .chars()
         .map(|ch| if ch.is_control() { ' ' } else { ch })
         .take(90)
@@ -211,6 +217,13 @@ pub(crate) fn search_query(typed: &str, person: impl Fn(&str) -> Option<UserId>)
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_line_that_goes_to_a_message_names_who_it_names() {
+        let row = message_row(&json!({ "id": "1", "content": "<@43> and <@!44>", "author": { "username": "kim" },
+            "mentions": [{ "id": "43", "username": "lee" }, { "id": "44", "username": "ann", "global_name": "Ann" }] }));
+        assert_eq!(row.text, "kim: @lee and @Ann");
+    }
 
     #[test]
     fn whoever_waits_for_an_answer_is_first_among_the_friends() {

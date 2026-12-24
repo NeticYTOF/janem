@@ -303,6 +303,11 @@ pub fn plain(text: &str) -> String {
     plain_lines(text).join(" ")
 }
 
+/// the same, with what is known of who and where the codes in it stand for
+pub fn plain_named(text: &str, names: &[(String, String)]) -> String {
+    plain_lines(&spoken(text, names, |name, _| format!(":{name}:"))).join(" ")
+}
+
 /// the same with its lines kept apart, without the empty ones
 pub fn plain_lines(text: &str) -> Vec<String> {
     let text = &spoken(text, &[], |name, _| format!(":{name}:"));

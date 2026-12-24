@@ -36,7 +36,7 @@ pub fn inbox(cache: &janem_discord::Cache, dms: &[Channel], limit: usize) -> Vec
                 channel: channel.id.to_string(),
                 channel_name: channel.display_name(),
                 author: message.author.display_name().to_owned(),
-                preview: inbox_preview(&message.content),
+                preview: line_of(cache, message).chars().take(70).collect(),
                 message_id: message.id.to_string(),
                 quiet: !cache.tells(message),
             });
@@ -96,15 +96,36 @@ pub fn heard(cache: &janem_discord::Cache, message: &janem_discord::Message) -> 
     }
     let place = cache.channel(message.channel_id)?.display_name();
     let title = format!("{} in #{place}", message.author.display_name());
-    Some((message.channel_id.to_string(), crate::notify::Note { title, body: inbox_preview(&message.content) }))
+    Some((message.channel_id.to_string(), crate::notify::Note { title, body: line_of(cache, message) }))
 }
 
-/// one line of a message for the inbox list
-///
-/// an inbox row is a line on a narrow overlay, so it gets the words and not the
-/// markers: a row that says `**shipped**` is a row that looks like a bug
-fn inbox_preview(content: &str) -> String {
-    crate::markdown::plain(content).chars().take(70).collect()
+/// a message as one line, for a list or a popup: the words and not the marks, with everybody it
+/// names by name, or what it carries when it has no words
+pub fn line_of(cache: &janem_discord::Cache, message: &Message) -> String {
+    let guild = cache.channel(message.channel_id).and_then(|channel| channel.guild_id);
+    let mut names = names_in(cache, guild, &message.content);
+    for user in &message.mentions {
+        let name = guild.and_then(|guild| cache.member_name(guild, user.id)).unwrap_or_else(|| user.display_name().to_owned());
+        names.push((format!("<@{}>", user.id), format!("@{name}")));
+        names.push((format!("<@!{}>", user.id), format!("@{name}")));
+    }
+    let words = crate::markdown::plain_named(&with_times(&message.content), &names);
+    if !words.is_empty() {
+        return words;
+    }
+    match message.attachments.as_slice() {
+        [] => {}
+        [file] => return format!("sent {}", file.filename),
+        files => return format!("sent {} files", files.len()),
+    }
+    if let Some(sticker) = message.sticker_items.first() {
+        return format!("sent the sticker {}", sticker.name);
+    }
+    if let Some(poll) = &message.poll {
+        return format!("asks: {}", poll.question.text);
+    }
+    let card = message.embeds.iter().find_map(|embed| embed.title.as_deref().or(embed.description.as_deref()));
+    card.map(crate::markdown::plain).unwrap_or_default()
 }
 
 /// every channel there is to go to: the dms, then each server's in the order of its own list
@@ -204,7 +225,8 @@ pub fn snapshot(
                         fold_away(&mut row, why);
                         return row;
                     }
-                    name_places(cache, guild, &mut row);
+                    let places = names_in(cache, guild, &row.body);
+                    row.names.extend(places);
                     if let Some(guild) = guild {
                         name_people(cache, guild, message, &mut row);
                     }
@@ -468,9 +490,9 @@ fn name_people(cache: &janem_discord::Cache, guild: GuildId, message: &Message, 
 }
 
 /// the channels and the roles a message names, by the names they have here
-fn name_places(cache: &janem_discord::Cache, guild: Option<GuildId>, row: &mut MessageRow) {
+pub fn names_in(cache: &janem_discord::Cache, guild: Option<GuildId>, text: &str) -> Vec<(String, String)> {
     let mut found = Vec::new();
-    for part in row.body.split('<').skip(1) {
+    for part in text.split('<').skip(1) {
         let Some(code) = part.split_once('>').map(|(code, _)| code) else { continue };
         let name = if let Some(id) = code.strip_prefix("@&").and_then(|id| id.parse().ok()) {
             guild
@@ -486,7 +508,7 @@ fn name_places(cache: &janem_discord::Cache, guild: Option<GuildId>, row: &mut M
             found.push((format!("<{code}>"), name));
         }
     }
-    row.names.extend(found);
+    found
 }
 
 /// leave of a message only that it was said, by somebody whose words are not wanted
@@ -1011,13 +1033,36 @@ mod extras_tests {
 
     #[test]
     fn an_inbox_line_says_the_words_without_the_markers() {
-        let said = inbox_preview("**shipped** `v2`\nand the second line too");
+        let line = |text: &str| line_of(&janem_discord::Cache::new(), &parse(json!({ "id": "1", "channel_id": "2",
+            "author": { "id": "3", "username": "wren" }, "content": text })));
+        let said = line("**shipped** `v2`\nand the second line too");
         assert!(!said.contains('*'), "the markers reached the inbox: {said:?}");
         assert!(!said.contains('`'), "a code marker reached the inbox: {said:?}");
         assert!(said.starts_with("shipped v2 and the second line"), "{said:?}");
+    }
 
-        // a long one is cut at seventy characters rather than running on
-        assert!(inbox_preview(&"word ".repeat(40)).chars().count() <= 70);
+    #[test]
+    fn a_line_about_a_message_says_who_it_names_and_what_it_carries() {
+        let mut cache = janem_discord::Cache::new();
+        let body = json!({
+            "user": { "id": "1", "username": "me" }, "guilds": [{ "id": "10", "name": "home",
+                "roles": [{ "id": "5", "name": "helpers" }], "channels": [{ "id": "11", "type": 0, "name": "pets" }],
+                "members": [{ "user": { "id": "1", "username": "me" }, "nick": "captain", "roles": [] }] }],
+        });
+        cache.apply("READY", &body).unwrap();
+        let line = |more: serde_json::Value| {
+            let mut body = json!({ "id": "1", "channel_id": "11", "author": { "id": "9", "username": "wren" }, "content": "" });
+            body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            line_of(&cache, &parse(body))
+        };
+        let named = json!({ "content": "<@1> **look** in <#11>, <@&5>", "mentions": [{ "id": "1", "username": "me" }] });
+        assert_eq!(line(named), "@captain look in #pets, @helpers");
+        assert_eq!(line(json!({ "attachments": [{ "id": "3", "filename": "cat.png" }] })), "sent cat.png");
+        let two = json!({ "attachments": [{ "id": "3", "filename": "a.png" }, { "id": "4", "filename": "b.png" }] });
+        assert_eq!(line(two), "sent 2 files");
+        assert_eq!(line(json!({ "sticker_items": [{ "id": "3", "name": "hi", "format_type": 1 }] })), "sent the sticker hi");
+        assert_eq!(line(json!({ "poll": { "question": { "text": "lunch?" }, "answers": [] } })), "asks: lunch?");
+        assert_eq!(line(json!({ "embeds": [{ "title": "build **passed**" }] })), "build passed");
     }
 
     #[test]

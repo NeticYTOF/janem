@@ -1472,6 +1472,7 @@ fn run_tui(
                 // only now is there a session to swap to: the
                 // account in use has been up the whole time and goes before the new one starts
                 leave(&mut handle, &mut runtime, &mut live);
+                app.change_account();
                 let started = open_session(&mut app, &config, token.show().to_owned())?;
                 runtime = Some(started.0);
                 handle = Some(started.1);
@@ -1481,6 +1482,7 @@ fn run_tui(
                 // the account being left is closed before the other one is read, so
                 // two sessions are never live at once
                 leave(&mut handle, &mut runtime, &mut live);
+                app.change_account();
                 let accounts = TokenStore::Secure.accounts().unwrap_or_default();
                 let name = accounts
                     .iter()

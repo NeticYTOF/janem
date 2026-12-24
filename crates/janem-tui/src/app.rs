@@ -1965,6 +1965,9 @@ pub struct Preview {
     pub blocks: Vec<Vec<u8>>,
 }
 
+/// the drafts of an account by channel, and its half written posts by forum
+pub type SetAside = (std::collections::HashMap<String, String>, std::collections::HashMap<String, (String, Vec<String>)>);
+
 /// the interface's own state
 #[derive(Debug)]
 pub struct App {
@@ -2054,6 +2057,8 @@ pub struct App {
     /// text that was being written for a channel, kept until it is sent, so moving
     /// to another channel and back does not throw away half a sentence
     pub drafts: std::collections::HashMap<String, String>,
+    /// the drafts and the half written posts of the accounts that are not in use
+    pub set_aside: std::collections::HashMap<String, SetAside>,
     /// what each forum post's first message carries, by post id, so a tile can
     /// show the picture that was posted rather than only the title
     pub post_previews: std::collections::HashMap<String, PostPreview>,
@@ -2391,6 +2396,7 @@ impl App {
             paths: (None, None),
             loaded_channel: None,
             drafts: std::collections::HashMap::new(),
+            set_aside: std::collections::HashMap::new(),
             post_previews: std::collections::HashMap::new(),
             post_asked: std::collections::HashSet::new(),
             group_picks: Vec::new(),
@@ -3414,10 +3420,45 @@ impl App {
         notes
     }
 
+    /// start over for another account. what is on screen, what was being written and the call are
+    /// the last one's, and only what belongs to the machine and whoever sits at it is kept
+    pub fn change_account(&mut self) {
+        self.stash_draft();
+        let fresh = App::new(self.theme.clone());
+        let was = std::mem::replace(self, fresh);
+        self.keymap = was.keymap;
+        self.keymap_path = was.keymap_path;
+        self.keymap_warnings = was.keymap_warnings;
+        self.settings = was.settings;
+        self.paths = was.paths;
+        self.images = was.images;
+        self.player = was.player;
+        self.config_path = was.config_path;
+        self.theme_path = was.theme_path;
+        self.channel_width = was.channel_width;
+        self.member_width = was.member_width;
+        self.scenery = was.scenery;
+        self.files_at = was.files_at;
+        self.read_marks = was.read_marks;
+        self.read_marks_path = was.read_marks_path;
+        self.voice_overlay_path = was.voice_overlay_path;
+        self.voice_exported = was.voice_exported;
+        self.focused = was.focused;
+        (self.mic_open, self.hold_to_talk) = (was.mic_open, was.hold_to_talk);
+        // what was half written waits for the account it was written with
+        self.set_aside = was.set_aside;
+        if let Some(account) = &self.settings.account {
+            self.set_aside.insert(account.clone(), (was.drafts, was.kept_posts));
+        }
+    }
+
     /// the accounts janem holds a session for, and which one is in use
     pub fn set_accounts(&mut self, accounts: Vec<(String, String)>, account: Option<String>) {
         self.settings.accounts = accounts;
         self.settings.account = account;
+        if let Some((drafts, posts)) = self.settings.account.as_ref().and_then(|account| self.set_aside.remove(account)) {
+            (self.drafts, self.kept_posts) = (drafts, posts);
+        }
     }
 
     /// where the cursor sits in the composer, counted in characters from the start

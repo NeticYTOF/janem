@@ -12304,6 +12304,42 @@ mod tests {
     }
 
     #[test]
+    fn nothing_of_one_account_is_there_for_the_next() {
+        let mut app = main_app();
+        let accounts = vec![("1".to_owned(), "aarav".to_owned()), ("2".to_owned(), "work".to_owned())];
+        app.set_accounts(accounts.clone(), Some("1".to_owned()));
+        app.channel_index = app.snapshot.channels.iter().position(|row| !row.is_category).unwrap();
+        app.loaded_channel = app.selected_channel().map(|row| row.id.clone());
+        app.focus = Pane::Messages;
+        app.editing = true;
+        app.composer = "only for them".to_owned();
+        app.voice = Some("c6".to_owned());
+        app.pending_files = vec!["a.png".to_owned()];
+        app.notes_started = true;
+        app.settings.status = "invisible".to_owned();
+        app.mic_open = false;
+        app.channel_width.set(31);
+
+        app.change_account();
+        app.set_accounts(accounts.clone(), Some("2".to_owned()));
+        app.enter_main();
+        let frame = crate::dump_frame(&app, 140, 40);
+        assert!(!frame.contains("homelab") && !frame.contains("only for them"), "{frame}");
+        // enter in the moment before the next one is there sends nothing as them
+        app.focus = Pane::Messages;
+        app.editing = true;
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.voice.is_none() && app.pending_files.is_empty() && app.drafts.is_empty() && !app.notes_started);
+        // what is about the machine and whoever sits at it stays
+        assert_eq!((app.settings.status.as_str(), app.mic_open, app.channel_width.get()), ("invisible", false, 31));
+
+        // and the words are where they were left when the first one is back
+        app.change_account();
+        app.set_accounts(accounts, Some("1".to_owned()));
+        assert_eq!(app.drafts.values().map(String::as_str).collect::<Vec<_>>(), ["only for them"]);
+    }
+
+    #[test]
     fn the_account_list_switches_to_the_row_that_was_picked() {
         let mut app = main_app();
         app.set_accounts(

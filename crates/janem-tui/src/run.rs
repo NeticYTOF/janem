@@ -565,6 +565,10 @@ impl Live {
                     }
                     self.dirty = true;
                 }
+                janem_discord::ClientEvent::MentionForgotten(id) => {
+                    app.forget_mention(id);
+                    self.dirty = true;
+                }
                 janem_discord::ClientEvent::Gifs { gifs, .. } => {
                     if app.overlay.as_ref().is_none_or(|overlay| overlay.kind != OverlayKind::Gifs) {
                         continue;
@@ -1725,6 +1729,13 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
             KeyCode::Tab if kind == OverlayKind::Threads => {
                 app.toggle_threads_scope();
                 return Action::None;
+            }
+            KeyCode::Delete if kind == OverlayKind::Answers => {
+                let on = app.overlay.as_ref().map(|overlay| overlay.selected);
+                let row = on.and_then(|at| app.answers.get(at)).filter(|row| row.mention);
+                let Some(id) = row.and_then(|row| row.message) else { return Action::None };
+                app.forget_mention(id);
+                return Action::Chore(janem_discord::Chore::Forget(id));
             }
             KeyCode::Tab if kind == OverlayKind::Inbox => {
                 app.toggle_inbox_scope();
@@ -13445,6 +13456,44 @@ mod tests {
         says(&mut app, 0, "it is not there any more");
         app.settings.pictures = false;
         says(&mut app, 1, "pictures are off");
+    }
+
+    #[test]
+    fn a_mention_is_taken_off_the_list_here_and_from_elsewhere() {
+        let (sender, events) = tokio::sync::mpsc::channel(4);
+        let mut live = Live::new(janem_discord::CacheView::new(janem_discord::Cache::new()), events);
+        let mut app = main_app();
+        let row = |id: u64, text: &str| janem_discord::Row {
+            text: text.to_owned(),
+            message: Some(janem_discord::MessageId(id)),
+            mention: true,
+            ..Default::default()
+        };
+        let rows = [row(1, "ana: one"), row(2, "bo: two"), row(3, "cy: one more"), row(4, "di: four")].to_vec();
+        sender.try_send(janem_discord::ClientEvent::Answer { rows }).unwrap();
+        live.pump(&mut app);
+        assert!(crate::dump_frame(&app, 100, 30).contains("delete takes one off"));
+        let on = |app: &App| {
+            let overlay = app.overlay.as_ref().unwrap();
+            overlay.filtered().get(overlay.selected).map(|item| item.label.clone()).unwrap_or_default()
+        };
+        handle_key(&mut app, key(KeyCode::Down));
+        handle_key(&mut app, key(KeyCode::Down));
+        assert_eq!(on(&app), "cy: one more");
+        // one above it goes on a phone, and the cursor stays on what it was on
+        let gone = |id| janem_discord::ClientEvent::MentionForgotten(janem_discord::MessageId(id));
+        sender.try_send(gone(1)).unwrap();
+        live.pump(&mut app);
+        assert_eq!(on(&app), "cy: one more");
+        let asked = handle_key(&mut app, key(KeyCode::Delete));
+        assert_eq!(asked, Action::Chore(janem_discord::Chore::Forget(janem_discord::MessageId(3))));
+        assert_eq!(on(&app), "di: four");
+        assert_eq!(app.answers.iter().map(|row| row.text.as_str()).collect::<Vec<_>>(), ["bo: two", "di: four"]);
+        // an answer that is no mention has nothing to take off
+        app.answers = vec![janem_discord::Row { mention: false, ..row(9, "a search") }];
+        app.open_overlay(OverlayKind::Answers);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Delete)), Action::None);
+        assert!(!crate::dump_frame(&app, 100, 30).contains("delete takes one off"));
     }
 
     #[test]

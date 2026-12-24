@@ -544,6 +544,8 @@ pub enum ClientEvent {
     GuildRemoved(GuildId),
     /// a guild's channels changed
     ChannelsUpdated(GuildId),
+    /// a message was taken off the list of recent mentions, here or on another client
+    MentionForgotten(MessageId),
     /// somebody asked to be friends
     FriendRequest {
         /// what they are called
@@ -2295,6 +2297,9 @@ fn apply_dispatch(cache: &CacheView, name: &str, body: &Value) -> Option<ClientE
             let id = crate::ids::UserId::parse(body["id"].as_str()?).ok()?;
             Some(ClientEvent::FriendRequest { name: cache.user(id)?.display_name().to_owned() })
         }
+        "RECENT_MENTION_DELETE" => {
+            Some(ClientEvent::MentionForgotten(MessageId::parse(body.get("message_id")?.as_str()?).ok()?))
+        }
         // these are only in the cache, and nothing else says that the screen is behind it
         "VOICE_STATE_UPDATE" | "GUILD_MEMBER_ADD" | "GUILD_MEMBER_UPDATE" | "GUILD_MEMBER_REMOVE"
         | "USER_UPDATE" | "USER_GUILD_SETTINGS_UPDATE" | "NOTIFICATION_SETTINGS_UPDATE"
@@ -2364,6 +2369,7 @@ async fn answer(rest: &Rest, cache: &CacheView, ask: crate::Ask) -> Result<Vec<c
             // a mention does not say which server it was in, and the cache does
             cache.read(|cache| {
                 for row in &mut rows {
+                    row.mention = true;
                     row.guild = row.channel.and_then(|id| cache.channel(id)?.guild_id);
                 }
             });
@@ -4203,6 +4209,7 @@ mod tests {
             let mut rows = answer(&rest, &cache, ask).await.unwrap();
             assert_eq!(rows.len(), first + 1);
             assert!(rows[..first].iter().all(|row| row.more.is_none() && row.channel.is_some()));
+            assert!(rows[..first].iter().all(|row| row.mention == (first == 25)));
             let more = rows.pop().unwrap().more.expect("the rest is asked for from the last line");
             let rows = answer(&rest, &cache, more).await.unwrap();
             assert_eq!(rows.iter().map(|row| row.text.as_str()).collect::<Vec<_>>(), [last]);

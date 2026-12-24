@@ -37,6 +37,8 @@ pub struct Row {
     pub thread: bool,
     /// who the line is about, for what can be done about them
     pub person: Option<(UserId, String)>,
+    /// it is one of the recent mentions, which can be taken off that list
+    pub mention: bool,
     /// enter asks this instead of going anywhere, for the rest of a long answer
     pub more: Option<Ask>,
 }
@@ -96,9 +98,7 @@ pub(crate) fn message_row(message: &Value) -> Row {
         guild: number(message, "guild_id").map(GuildId),
         channel: number(message, "channel_id").map(ChannelId),
         message: number(message, "id").map(MessageId),
-        thread: false,
-        person: None,
-        more: None,
+        ..Row::default()
     }
 }
 

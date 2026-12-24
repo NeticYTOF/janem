@@ -4016,6 +4016,22 @@ impl App {
         self.snapshot.messages.iter().find(|row| &row.id == id).map(files_on).unwrap_or_default()
     }
 
+    /// take a message off the list of recent mentions, if that is what is on screen. the cursor
+    /// stays on the row it was on, or goes to the next one when that is the row that went
+    pub fn forget_mention(&mut self, id: janem_discord::MessageId) {
+        let Some(on) = self.overlay.as_ref().filter(|overlay| overlay.kind == OverlayKind::Answers).map(|overlay| overlay.selected) else {
+            return;
+        };
+        let Some(at) = self.answers.iter().position(|row| row.mention && row.message == Some(id)) else {
+            return;
+        };
+        self.answers.remove(at);
+        self.open_overlay(OverlayKind::Answers);
+        if let Some(overlay) = &mut self.overlay {
+            overlay.selected = (on - usize::from(on > at)).min(self.answers.len().saturating_sub(1));
+        }
+    }
+
     /// put an emoji at the top of the picker, or take it off again, and write it down
     pub fn toggle_pinned_emoji(&mut self, emoji: &str) -> bool {
         let pinned = match self.pinned_emoji.iter().position(|known| known == emoji) {
@@ -4084,15 +4100,19 @@ impl App {
             }
             OverlayKind::People => Overlay::of(kind, people_items(self)),
             OverlayKind::Actions => Overlay::of(kind, action_items(self)),
-            OverlayKind::Answers => Overlay::of(
-                kind,
-                self.answers
-                    .iter()
-                    .enumerate()
-                    // the number is which row this is, and is not drawn
-                    .map(|(at, row)| OverlayItem { label: row.text.clone(), key: None, description: Some(at.to_string()) })
-                    .collect(),
-            ),
+            OverlayKind::Answers => {
+                // the number is which row this is, and is not drawn
+                let item = |(at, row): (usize, &janem_discord::Row)| OverlayItem {
+                    label: row.text.clone(),
+                    key: None,
+                    description: Some(at.to_string()),
+                };
+                let mut overlay = Overlay::of(kind, self.answers.iter().enumerate().map(item).collect());
+                if self.answers.iter().any(|row| row.mention) {
+                    overlay.hint = Some(format!("delete takes one off   {}", kind.hint(&self.keymap)));
+                }
+                overlay
+            }
             OverlayKind::RowActions => Overlay::of(
                 kind,
                 self.chores

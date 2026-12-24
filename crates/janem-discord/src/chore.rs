@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::ids::{ChannelId, GuildId, UserId};
+use crate::ids::{ChannelId, GuildId, MessageId, UserId};
 
 /// one thing to do
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,6 +16,8 @@ pub enum Chore {
     ServerNews(GuildId, u8),
     /// leave a server
     LeaveGuild(GuildId),
+    /// take a message off the list of recent mentions
+    Forget(MessageId),
     /// close a dm, or leave a group
     Close(ChannelId),
     /// join a thread's members, or leave them
@@ -79,6 +81,7 @@ pub(crate) fn request(chore: Chore, until: Option<String>) -> Option<(&'static s
         }
         Chore::LeaveGuild(guild) => ("DELETE", format!("/users/@me/guilds/{guild}"), Some(json!({ "lurking": false }))),
         Chore::Close(channel) | Chore::DeleteThread(channel) => ("DELETE", format!("/channels/{channel}"), None),
+        Chore::Forget(message) => ("DELETE", format!("/users/@me/mentions/{message}"), None),
         Chore::Follow(channel, join) => {
             (if join { "PUT" } else { "DELETE" }, format!("/channels/{channel}/thread-members/@me"), None)
         }
@@ -132,6 +135,7 @@ mod tests {
         assert_eq!(call(Chore::Accept(UserId(9))), ("PUT", path.clone(), Some(json!({}))));
         assert_eq!(call(Chore::Unrelate(UserId(9))), ("DELETE", path.clone(), None));
         assert_eq!(call(Chore::Ignore(UserId(9), false)), ("DELETE", format!("{path}/ignore"), None));
+        assert_eq!(call(Chore::Forget(MessageId(5))), ("DELETE", "/users/@me/mentions/5".to_owned(), None));
     }
 
     #[test]

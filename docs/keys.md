@@ -131,6 +131,7 @@ post with no way to take it off.
 | `inbox` | `ctrl+i` | mentions and unreads. `tab` in the list asks the other question: everywhere, or only the server the rail is on, with the title saying which and the rows carrying their server |
 | `settings` | `,`, `ctrl+n` | settings, including this file's path |
 | `help` | `?` | this list, drawn from the file |
+| `redraw` | `ctrl+l` | draw the whole screen again, for when another program has written over the terminal and the frame is left in pieces. everything on screen is forgotten and drawn from the state, so nothing is lost by it |
 | `leader` | `space` | open the leader window, a short list of single letters |
 | `stickers` | `G` | the sticker picker: this server's stickers, then discord's packs |
 | `push_to_talk` | `ctrl+t` | hold to talk in a call; one press toggles where the terminal cannot report a release |

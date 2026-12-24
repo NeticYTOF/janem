@@ -51,7 +51,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | SHELL-007h | absent | the settings are one list, `tui/app.rs` OverlayKind::Settings |
 | SHELL-007i | absent | ctrl+n is the settings and ctrl+p the switcher, `tui/keymap.rs` |
 | SHELL-007j | partial | the message actions and marking a server read have keys of their own. missing: the rest of the server, channel and thread actions, which are only in their list |
-| SHELL-008 | absent | nothing redraws the whole terminal on a key |
+| SHELL-008 | implemented | `ctrl+l` (`Binding::Redraw`, `Action::Redraw`) clears the terminal, forgets the sharp cache and the worn rows, and draws from the state again. it is in the keymap file and in the palette like every other binding |
 | SHELL-009 | partial | the leader window lists its actions, `tui/app.rs` OverlayKind::Leader. missing: named groups |
 | SHELL-010 | partial | `tui/keymap.rs` Keymap::leader_step takes up to three letters and ctrl+x pairs. missing: sequences that begin with any other key |
 | SHELL-011 | partial | an empty list turns an action off, `tui/keymap.rs`. missing: refusing the reserved keys |

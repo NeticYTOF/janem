@@ -74,6 +74,8 @@ pub enum Binding {
     PaneNarrower,
     /// hide the list the keys are in, or bring it back
     PaneHide,
+    /// draw the whole screen again, for when a terminal has been written over
+    Redraw,
     /// start or stop sharing the screen into the call
     ShareScreen,
     /// start or stop sending the camera into the call
@@ -217,7 +219,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 84] = [
+    pub const ALL: [Binding; 85] = [
         Binding::RemoveLastAttachment,
         Binding::CopyChannelId,
         Binding::MoveDown,
@@ -301,6 +303,7 @@ impl Binding {
         Binding::ZoomIn,
         Binding::ZoomOut,
         Binding::ZoomToggle,
+        Binding::Redraw,
         Binding::Quit,
     ];
 
@@ -391,6 +394,7 @@ impl Binding {
             Binding::ZoomIn => "zoom_in",
             Binding::ZoomOut => "zoom_out",
             Binding::ZoomToggle => "zoom_toggle",
+            Binding::Redraw => "redraw",
         }
     }
 
@@ -481,6 +485,7 @@ impl Binding {
             Binding::ZoomIn => "look closer",
             Binding::ZoomOut => "step back",
             Binding::ZoomToggle => "the whole picture, or a close look",
+            Binding::Redraw => "draw the screen again",
         }
     }
 
@@ -885,6 +890,9 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         set(Binding::NextLook, &[plain(KeyCode::F(2))]);
         set(Binding::Help, &[plain(KeyCode::Char('?'))]);
         set(Binding::Dismiss, &[plain(KeyCode::Esc)]);
+        // ctrl+l is what every terminal client uses to draw over a screen that
+        // something else has written on, and the pane keys already have plain l
+        set(Binding::Redraw, &[Key { code: KeyCode::Char('l'), ctrl: true, alt: false }]);
         set(Binding::Quit, &[plain(KeyCode::Char('q'))]);
         // space is free outside the composer, which is where the leader is used
         set(Binding::Leader, &[plain(KeyCode::Char(' '))]);
@@ -1541,5 +1549,21 @@ mod tests {
         assert!(!second.created);
         assert_eq!(second.keymap, Keymap::defaults());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn redrawing_is_ctrl_l_and_nothing_else_wants_it() {
+        let keymap = Keymap::defaults();
+        let keys = keymap.keys(Binding::Redraw);
+        assert_eq!(keys.len(), 1, "one key draws the screen again");
+        let key = keys[0];
+        assert_eq!(key.code, KeyCode::Char('l'));
+        assert!(key.ctrl && !key.alt, "ctrl+l, so it does not fight the pane keys");
+        let taken = Binding::ALL
+            .into_iter()
+            .filter(|binding| *binding != Binding::Redraw)
+            .flat_map(|binding| keymap.keys(binding).to_vec())
+            .any(|other| other.code == key.code && other.ctrl == key.ctrl && other.alt == key.alt);
+        assert!(!taken, "ctrl+l is already spoken for");
     }
 }

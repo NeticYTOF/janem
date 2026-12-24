@@ -6313,6 +6313,7 @@ pub(crate) const PALETTE: &[(&str, crate::keymap::Binding, &str)] = {
         ("change the theme", Binding::Looks, "app"),
         ("next theme", Binding::NextLook, "app"),
         ("show keys", Binding::Help, "help"),
+        ("draw the screen again", Binding::Redraw, "app"),
         ("quit", Binding::Quit, "app"),
     ]
 };

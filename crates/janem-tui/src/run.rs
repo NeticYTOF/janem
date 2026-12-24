@@ -1091,6 +1091,8 @@ fn selected(app: &App) -> (Option<janem_discord::GuildId>, Option<janem_discord:
 pub enum Action {
     /// nothing beyond what already changed in the app
     None,
+    /// draw the whole screen again
+    Redraw,
     /// leave
     Quit,
     /// a question whose answer is a list
@@ -2720,6 +2722,9 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
             }
             Action::None
         }
+        // a screen another program has written over is fixed by forgetting every
+        // cache and drawing the lot again, which is the caller's job
+        Binding::Redraw => Action::Redraw,
         // a stray q should not close the client: ctrl+c still does it at once
         Binding::Quit => {
             ask_first(app, "quit janem", Action::Quit);
@@ -7106,6 +7111,12 @@ pub fn run(
             }
             Action::Play { url } => {
                 app.notice = Some(crate::outside::play(&app.player, &url));
+                continue;
+            }
+            Action::Redraw => {
+                terminal.clear()?;
+                app.sharp.borrow_mut().forget();
+                worn.clear();
                 continue;
             }
             Action::Quit => return Ok(Outcome::Quit),

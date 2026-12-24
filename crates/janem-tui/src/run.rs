@@ -3757,7 +3757,7 @@ fn mouse_event(app: &mut App, mouse: MouseEvent) -> Action {
                 );
                 *last = Some((now, mouse.column, mouse.row));
                 drop(last);
-                if doubled {
+                if doubled && !app.uncover() {
                     if let Some(message) = app.snapshot.messages.get(app.message_index) {
                         let to = (message.id.clone(), message.author.clone());
                         app.notice = Some(format!("replying to {}", to.1));
@@ -4756,6 +4756,10 @@ fn load_older(app: &App) -> Action {
 /// the message says "o opens it" when a picture cannot be drawn, so o has to mean
 /// that, and a link is the same promise in words
 fn open_selected(app: &mut App) -> Action {
+    // what is hidden is looked at before it is opened
+    if app.uncover() {
+        return Action::None;
+    }
     let Some(message) = app.selected_message() else {
         // in a forum's grid there is no message yet, so enter opens the post under the
         // cursor: the grid is a place to act from, not only one to look at
@@ -4816,8 +4820,9 @@ fn create_thread(app: &mut App) -> Action {
         app.notice = Some("you cannot start a thread here".to_owned());
         return Action::None;
     }
-    let words: String = message.body.split_whitespace().take(8).collect::<Vec<_>>().join(" ");
-    let name = if words.is_empty() {
+    let words = crate::markdown::plain_named(&message.body, &message.names);
+    let words = words.split_whitespace().take(8).collect::<Vec<_>>().join(" ");
+    let name = if words.is_empty() || crate::markdown::hides(&message.body) {
         format!("thread on {}", message.author)
     } else {
         words.chars().take(60).collect()
@@ -5773,6 +5778,16 @@ fn pick_message_action(app: &mut App, picked: Option<&crate::app::OverlayItem>) 
         "copy link" => copy_and_say(app, message_link(app), "a link to the message"),
         "save the picture" => save_picture(app),
         "save the file" => save_file(app),
+        "show what is hidden" => {
+            app.uncover();
+            Action::None
+        }
+        "hide it again" => {
+            if let Some(id) = app.selected_message().map(|row| row.id.clone()) {
+                app.uncovered.remove(&id);
+            }
+            Action::None
+        }
         "try the picture again" => {
             // a picture that did not draw is usually a download that had not finished,
             // so this forgets what was known about it and the next frame reads the file
@@ -13917,6 +13932,40 @@ mod tests {
     }
 
     #[test]
+    fn what_somebody_hid_is_hidden_until_it_is_asked_for() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        let last = app.snapshot.messages.len() - 1;
+        app.message_index = last;
+        let row = &mut app.snapshot.messages[last];
+        row.body = "the ending: ||**everybody** lives||, see".to_owned();
+        (row.reply_to, row.attachments) = (None, Vec::new());
+        let id = row.id.clone();
+        let frame = crate::dump_frame(&app, 120, 40);
+        assert!(frame.contains("the ending: ") && !frame.contains("everybody lives") && !frame.contains("||"), "{frame}");
+        assert!(!crate::markdown::plain(&app.snapshot.messages[last].body).contains("lives"), "nor in a popup or a list");
+        // the menu offers it, and enter does it before it opens anything
+        app.open_overlay(OverlayKind::Actions);
+        assert!(app.overlay.take().unwrap().items.iter().any(|item| item.label == "show what is hidden"));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('o'))), Action::None);
+        let frame = crate::dump_frame(&app, 120, 40);
+        assert!(frame.contains("the ending: everybody lives, see"), "{frame}");
+        app.open_overlay(OverlayKind::Actions);
+        assert!(app.overlay.take().unwrap().items.iter().any(|item| item.label == "hide it again"));
+
+        // a picture is hidden by its name, and a card by the marks in it
+        app.uncovered.clear();
+        let row = &mut app.snapshot.messages[last];
+        row.body = "look".to_owned();
+        row.medias = vec![format!("cache/{id}-SPOILER_end.png")];
+        let frame = crate::dump_frame(&app, 120, 40);
+        assert!(frame.contains("a hidden picture") && !frame.contains("SPOILER_end"), "{frame}");
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('o'))), Action::None, "it is shown before it is opened");
+        assert!(crate::dump_frame(&app, 120, 40).contains("SPOILER_end"));
+        assert!(matches!(handle_key(&mut app, key(KeyCode::Char('o'))), Action::OpenUrl { .. }));
+    }
+
+    #[test]
     fn every_file_on_a_message_is_saved() {
         let mut app = main_app();
         app.message_index = 2;
@@ -14833,6 +14882,14 @@ mod tests {
                 assert!(name.chars().count() <= 60, "name too long");
             }
             other => panic!("expected a thread, got {other:?}"),
+        }
+        // everybody reads the name, so it has no marks or codes in it and gives nothing away
+        app.snapshot.messages[0].names = vec![("<@12>".to_owned(), "@wren".to_owned())];
+        let author = app.snapshot.messages[0].author.clone();
+        for (body, wanted) in [("**ship** it <@12>", "ship it @wren".to_owned()), ("he ||dies||", format!("thread on {author}"))] {
+            app.snapshot.messages[0].body = body.to_owned();
+            let Action::CreateThread { name, .. } = handle_key(&mut app, key(KeyCode::Char('M'))) else { panic!("no thread") };
+            assert_eq!(name, wanted);
         }
     }
 

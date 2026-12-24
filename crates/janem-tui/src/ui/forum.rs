@@ -87,6 +87,9 @@ pub(super) fn grid(buf: &mut Buffer, app: &App, area: Rect) {
         if let Some(preview) = preview {
             let rows = stop.saturating_sub(y);
             match &preview.path {
+                Some(path) if crate::app::hidden_file(path) => {
+                    put(&[Span::styled(fit("a hidden picture", room), theme.style(Token::Faint))], &mut y);
+                }
                 Some(path) if rows > 0 => {
                     let drawn = app.media.borrow_mut().get(path, inside.width, rows);
                     match drawn {

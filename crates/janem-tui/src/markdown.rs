@@ -29,6 +29,8 @@ pub struct Flags {
     pub code: bool,
     /// a url, which is underlined and coloured as a link
     pub link: bool,
+    /// `||a spoiler||`, which is covered until somebody asks for it
+    pub hidden: bool,
     /// `-# said quietly`, and where a link with a name of its own goes
     pub small: bool,
 }
@@ -134,7 +136,8 @@ fn walk(chars: &[char], flags: Flags, runs: &mut Vec<Run>) {
             at += length;
             continue;
         }
-        let marks: [(&str, bool, Flags); 5] = [
+        let marks: [(&str, bool, Flags); 6] = [
+            ("||", flags.hidden, Flags { hidden: true, ..flags }),
             ("**", flags.bold, Flags { bold: true, ..flags }),
             ("__", flags.underline, Flags { underline: true, ..flags }),
             ("~~", flags.strike, Flags { strike: true, ..flags }),
@@ -153,6 +156,52 @@ fn walk(chars: &[char], flags: Flags, runs: &mut Vec<Run>) {
         say(runs, rest[0].to_string(), flags);
         at += 1;
     }
+}
+
+/// put something over what is hidden, as wide as it is and with its lines and gaps where they
+/// were. how it was marked goes too, or a link would still look like one
+fn cover(runs: &mut Vec<Run>) {
+    for run in runs.iter_mut().filter(|run| run.flags.hidden) {
+        run.text = covered(&run.text);
+        run.flags = Flags { hidden: true, small: true, ..Flags::default() };
+    }
+}
+
+fn covered(text: &str) -> String {
+    let over = |ch: char| if ch.is_whitespace() { ch.to_string() } else { "\u{2592}".repeat(crate::ui::cell_width(ch.encode_utf8(&mut [0; 4]))) };
+    text.chars().map(over).collect()
+}
+
+/// does a message hide something
+pub fn hides(text: &str) -> bool {
+    text.contains("||")
+        && blocks(text).iter().any(|block| match block {
+            Block::Code(..) => false,
+            Block::Text(runs) | Block::Quote(runs) | Block::Bullet(runs) | Block::Heading(runs, _) => {
+                runs.iter().any(|run| run.flags.hidden)
+            }
+        })
+}
+
+/// what goes round the hidden words of a card, which is made into plain lines before it is
+/// known whether they are to be shown
+const HIDDEN: [char; 2] = ['\u{1}', '\u{2}'];
+
+/// a line of a card, with what it hides covered or shown
+pub fn card_line(line: &str, open: bool) -> String {
+    let mut out = String::with_capacity(line.len());
+    for (at, part) in line.split(HIDDEN[0]).enumerate() {
+        // one whose end was cut off is hidden to the end
+        let (inside, after) = if at == 0 { ("", part) } else { part.split_once(HIDDEN[1]).unwrap_or((part, "")) };
+        out += &if open { inside.to_owned() } else { covered(inside) };
+        out += after;
+    }
+    out
+}
+
+/// does a line of a card hide something
+pub fn card_hides(line: &str) -> bool {
+    line.contains(HIDDEN[0])
 }
 
 /// put some words after the runs there are, in the last of them when they are drawn the same
@@ -312,6 +361,11 @@ pub fn plain_named(text: &str, names: &[(String, String)]) -> String {
 
 /// the same with its lines kept apart, without the empty ones
 pub fn plain_lines(text: &str) -> Vec<String> {
+    card_lines(text).iter().map(|line| card_line(line, false)).collect()
+}
+
+/// the same, for [`card_line`] to cover or show what they hide
+pub fn card_lines(text: &str) -> Vec<String> {
     let text = &spoken(text, &[], |name, _| format!(":{name}:"));
     // a link becomes its label first: the label is what the writer meant, and the url
     // in the middle of a sentence is not
@@ -319,7 +373,8 @@ pub fn plain_lines(text: &str) -> Vec<String> {
     let words = blocks(&text).into_iter().map(|block| match block {
         Block::Code(line, _) => line.trim().to_owned(),
         Block::Text(runs) | Block::Quote(runs) | Block::Bullet(runs) | Block::Heading(runs, _) => {
-            let said: String = runs.into_iter().map(|run| run.text).collect();
+            let word = |run: Run| if run.flags.hidden { format!("{}{}{}", HIDDEN[0], run.text, HIDDEN[1]) } else { run.text };
+            let said: String = runs.into_iter().map(word).collect();
             said.trim().to_owned()
         }
     });
@@ -503,9 +558,23 @@ pub fn lines(text: &str, theme: &Theme, width: usize) -> Vec<Line<'static>> {
 /// the same, with the first line held to a width of its own, for a message whose first
 /// line shares its row with something else
 pub fn lines_after(text: &str, theme: &Theme, first: usize, rest: usize) -> Vec<Line<'static>> {
+    laid_out(text, theme, first, rest, false)
+}
+
+/// the same, with what it hides shown
+pub fn lines_open(text: &str, theme: &Theme, first: usize, rest: usize) -> Vec<Line<'static>> {
+    laid_out(text, theme, first, rest, true)
+}
+
+fn laid_out(text: &str, theme: &Theme, first: usize, rest: usize, open: bool) -> Vec<Line<'static>> {
     let mut out: Vec<Line<'static>> = Vec::new();
 
-    for block in blocks(text) {
+    for mut block in blocks(text) {
+        if let Block::Text(runs) | Block::Quote(runs) | Block::Bullet(runs) | Block::Heading(runs, _) = &mut block
+            && !open
+        {
+            cover(runs);
+        }
         let width = if out.is_empty() { first } else { rest }.max(4);
         let wrap_runs = |runs: &[Run], theme: &Theme, first: &str, after: &str| {
             wrap_runs(runs, width, rest.max(4), theme, first, after)
@@ -636,6 +705,19 @@ mod tests {
     }
 
     #[test]
+    fn a_spoiler_is_covered_and_its_marks_are_only_its_own() {
+        assert_eq!(plain("it was ||the *cat*|| all along"), "it was \u{2592}\u{2592}\u{2592} \u{2592}\u{2592}\u{2592} all along");
+        assert_eq!(plain("a || b"), "a || b", "one that is never closed is only two bars");
+        assert_eq!(plain("`a || b || c`"), "a || b || c", "and code is code");
+        let words = "||over\ntwo lines||";
+        assert!(!text_of(&lines(words, &theme(), 40)).contains("two"));
+        assert_eq!(text_of(&lines_open(words, &theme(), 40, 40)), "over\ntwo lines");
+        let link = "||https://a.example/x||";
+        assert!(!text_of(&lines(link, &theme(), 40)).contains("example"));
+        assert!(hides(words) && !hides("a || b") && !hides("`||x||`"));
+    }
+
+    #[test]
     fn bold_loses_its_asterisks_and_keeps_the_words() {
         let runs = inline("this is **loud** now");
         assert_eq!(
@@ -663,8 +745,8 @@ mod tests {
     /// what a line comes to, each run with the marks it is drawn with
     fn drawn(text: &str) -> String {
         let run = |run: Run| {
-            let Flags { bold, italic, underline, strike, code, link, small } = run.flags;
-            let marks = [(bold, 'b'), (italic, 'i'), (underline, 'u'), (strike, 's'), (code, 'c'), (link, 'l'), (small, 'q')];
+            let Flags { bold, italic, underline, strike, code, link, small, hidden } = run.flags;
+            let marks = [(bold, 'b'), (italic, 'i'), (underline, 'u'), (strike, 's'), (code, 'c'), (link, 'l'), (small, 'q'), (hidden, 'h')];
             let marks: String = marks.into_iter().filter_map(|(on, mark)| on.then_some(mark)).collect();
             if marks.is_empty() { run.text } else { format!("{{{marks} {}}}", run.text) }
         };

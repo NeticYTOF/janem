@@ -307,6 +307,21 @@ pub struct MessageRow {
     pub reaction_ids: Vec<Option<String>>,
 }
 
+impl MessageRow {
+    /// is there a spoiler in it: words, a card, or a picture
+    pub fn hides(&self) -> bool {
+        crate::markdown::hides(&self.body)
+            || self.extras.iter().any(|line| crate::markdown::card_hides(line))
+            || self.medias.iter().any(|path| hidden_file(path))
+    }
+}
+
+/// is a file one that somebody hid, which discord says by how its name begins. the copy of it
+/// here has the id of its message before that
+pub fn hidden_file(path: &str) -> bool {
+    name_of(path).contains("SPOILER_")
+}
+
 /// what the composer is suggesting as you type
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Autocomplete {
@@ -1806,6 +1821,10 @@ fn action_items(app: &App) -> Vec<OverlayItem> {
         item("copy message id".to_owned(), Some("I"), None),
         item("translate".to_owned(), Some("T"), None),
     ];
+    if let Some(row) = app.selected_message().filter(|row| row.hides()) {
+        let (label, at) = if app.covers(row) { ("show what is hidden", 0) } else { ("hide it again", items.len()) };
+        items.insert(at, item(label.to_owned(), None, None));
+    }
     if !app.may(permission::PIN | permission::MANAGE_MESSAGES) {
         items.retain(|item| item.label != "pin" && item.label != "unpin");
     }
@@ -2297,6 +2316,8 @@ pub struct App {
     pub camera: bool,
     /// the share being watched, as brightness blocks
     pub preview: Option<Preview>,
+    /// the messages whose hidden words and pictures were asked for
+    pub uncovered: std::collections::HashSet<String>,
     /// whose share is being watched, by id and name, from when it is asked for
     pub watching: Option<(String, String)>,
     /// whoever shows that share has stopped for a moment
@@ -2552,6 +2573,7 @@ impl App {
     sharing: false,
     camera: false,
     preview: None,
+    uncovered: Default::default(),
     watching: None,
     watch_paused: false,
     read_marks: std::collections::HashMap::new(),
@@ -4701,6 +4723,17 @@ impl App {
                 self.snapshot.channels.iter().any(|row| &row.id == id && !row.is_category)
             }),
         }
+    }
+
+    /// show what the message under the cursor hides, when it still hides something
+    pub fn uncover(&mut self) -> bool {
+        let Some(id) = self.selected_message().filter(|row| self.covers(row)).map(|row| row.id.clone()) else { return false };
+        self.uncovered.insert(id)
+    }
+
+    /// does a message hide something that nobody asked for yet
+    pub fn covers(&self, row: &MessageRow) -> bool {
+        row.hides() && !self.uncovered.contains(&row.id)
     }
 
     /// the message under the cursor, if the channel has any

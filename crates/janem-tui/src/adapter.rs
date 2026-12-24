@@ -702,7 +702,7 @@ fn extras(message: &Message) -> Vec<String> {
         let own = embed.kind.as_deref().is_none_or(|kind| kind == "rich");
         let most = if own { 24 } else { 8 };
         // the marks in a card are not drawn, and neither are the codes for people and times
-        let said = |text: &str| crate::markdown::plain_lines(&with_times(text));
+        let said = |text: &str| crate::markdown::card_lines(&with_times(text));
         let mut card: Vec<String> = Vec::new();
         let author = embed.author.as_ref().and_then(|author| author.get("name")?.as_str());
         card.extend(author.map(str::to_owned));

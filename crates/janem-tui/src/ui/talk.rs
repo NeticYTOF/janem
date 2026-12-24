@@ -313,7 +313,8 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
         let from = {
             let mut state = DefaultHasher::new();
             let editing = app.edit_target.as_deref() == Some(message.id.as_str());
-            (stamp, message, color, together, picked, editing).hash(&mut state);
+            let open = app.uncovered.contains(&message.id);
+            (stamp, message, color, together, picked, editing, open).hash(&mut state);
             if let Some(answered) = message.reply_to.as_ref().and_then(|(id, _)| by_id.get(id.as_str())) {
                 (&answered.body, color_of(answered)).hash(&mut state);
             }
@@ -913,11 +914,12 @@ fn lines_of(
         let body = crate::markdown::spoken(&message.body, &message.names, |name, id| {
             app.sharp.borrow_mut().emoji(id).unwrap_or_else(|| format!(":{name}:"))
         });
-        for line in crate::markdown::lines_after(&body, theme, first, measure) {
+        let laid = if app.uncovered.contains(&message.id) { crate::markdown::lines_open } else { crate::markdown::lines_after };
+        for line in laid(&body, theme, first, measure) {
             out.push(Said::of(line.spans));
         }
     }
-    extras(theme, message, color, measure, &mut out);
+    extras(app, message, color, measure, &mut out);
     grounded(theme, measure, &mut out);
     files(theme, message, measure, &mut out);
     pictures(app, message, measure, &mut out);
@@ -968,8 +970,9 @@ fn grounded(theme: &Theme, measure: usize, out: &mut [Said]) {
 }
 
 /// an embed, a sticker or a poll, under the words it came with
-fn extras(theme: &Theme, message: &MessageRow, color: Color, measure: usize, out: &mut Vec<Said>) {
+fn extras(app: &App, message: &MessageRow, color: Color, measure: usize, out: &mut Vec<Said>) {
     const BAR: char = '\u{258e}';
+    let theme = &app.theme;
     // the bars of one poll start in the same column, so their lengths can be compared
     let full = |ch: char| ch == '\u{2588}' || ch == '\u{2591}';
     let widest = message
@@ -979,7 +982,9 @@ fn extras(theme: &Theme, message: &MessageRow, color: Color, measure: usize, out
         .max()
         .unwrap_or(0);
     let mut in_card = false;
-    for extra in &message.extras {
+    let open = app.uncovered.contains(&message.id);
+    for extra in message.extras.iter().map(|line| crate::markdown::card_line(line, open)) {
+        let extra = extra.as_str();
         if let Some(words) = extra.strip_prefix(BAR) {
             for line in wrap(words, measure.saturating_sub(3)) {
                 let style = if in_card { theme.style(Token::Muted) } else { theme.bold(Token::Text) };
@@ -1057,6 +1062,16 @@ fn pictures(app: &App, message: &MessageRow, measure: usize, out: &mut Vec<Said>
         return;
     }
     let theme = &app.theme;
+    let hidden = message.medias.iter().filter(|path| crate::app::hidden_file(path)).count();
+    if hidden > 0 && app.covers(message) {
+        let what = if message.medias.len() == 1 { "a hidden picture".to_owned() } else { format!("{} pictures, some hidden", message.medias.len()) };
+        out.push(Said::of(vec![
+            Span::styled("\u{2592} ", theme.style(Token::Info)),
+            Span::styled(what, theme.style(Token::Text)),
+            Span::styled(format!("  {} shows it", app.keymap.keys_label(Binding::OpenSelected)), theme.style(Token::Faint)),
+        ]));
+        return;
+    }
     let count = message.medias.len().min(4);
     let gap = 1u16;
     let room = ((measure as u16).saturating_sub(gap * (count as u16).saturating_sub(1))

@@ -38,6 +38,6 @@ cargo test --workspace
 
 runs the suite. janem probe runs the backend with no interface at all and prints the event stream, which is how the gateway gets tested without a terminal.
 
-it is early. the backend came first and the interface is being drawn on top of it, so if something looks unfinished it is.
+it's early. the backend came first and the interface is being drawn on top of it, so if something looks unfinished, it is.
 
-discord in a terminal, without the gigabyte. thats janem.
+discord in a terminal, without the gigabyte. that's janem.

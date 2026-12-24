@@ -1294,6 +1294,11 @@ async fn run_loop(
                         if name == "READY" && std::mem::replace(&mut begun, true)
                             && let Some(channel_id) = cache.read(Cache::reading)
                         {
+                            // a new session has not been told what is being looked at, and says little
+                            // about a big server until it is
+                            if let Some(guild) = cache.read(|cache| cache.channel(channel_id).and_then(|c| c.guild_id)) {
+                                let _ = outbound.send(gateway::look_at(&guild.to_string(), &channel_id.to_string(), 0));
+                            }
                             let again = Command::FetchHistory { channel_id, before: None, after: None, limit: 50 };
                             tokio::spawn(handle_command(
                                 Arc::clone(&rest), cache.clone(), store.clone(), again, events.clone(), outbound.clone(),
@@ -3474,7 +3479,8 @@ mod tests {
         let mut bench = bench(&base);
         let ready = || GatewaySignal::Dispatch {
             name: "READY".to_owned(),
-            body: json!({ "user": { "id": "1", "username": "me" }, "guilds": [] }),
+            body: json!({ "user": { "id": "1", "username": "me" },
+                "guilds": [{ "id": "10", "name": "big", "channels": [{ "id": "7", "type": 0, "name": "general" }] }] }),
             sequence: 1,
         };
         bench.signals.send(ready()).await.unwrap();
@@ -3489,8 +3495,14 @@ mod tests {
             }
         };
         page().await;
+        let mut looked_at = || {
+            let mut said = std::iter::from_fn(|| bench.outbound.try_recv().ok());
+            said.any(|said| said["op"] == 14 && said["d"]["guild_id"] == "10" && said["d"]["channels"].get("7").is_some())
+        };
+        assert!(looked_at());
         bench.signals.send(ready()).await.unwrap();
         page().await;
+        assert!(looked_at(), "discord was not told again what is being looked at");
     }
 
     #[tokio::test]

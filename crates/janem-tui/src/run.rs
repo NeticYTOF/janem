@@ -991,6 +991,23 @@ impl Live {
             return;
         };
         let on = app.snapshot.posts.get(app.post_index).map(|post| post.id.clone());
+        // its tags can be changed while it is open. none at all is taken for not being told
+        let offered = self.cache.read(|cache| cache.channel(forum).map(|forum| forum.available_tags.clone()));
+        if let Some(offered) = offered.filter(|offered| !offered.is_empty()) {
+            let now: Vec<_> = offered.iter().map(|tag| (tag.id.clone(), tag.name.clone())).collect();
+            if now != app.forum_tag_list {
+                // a post only has the names of its tags, so those follow the new ones
+                let was = std::mem::replace(&mut app.forum_tag_list, now);
+                let called = |name: &String| {
+                    let (id, _) = was.iter().find(|(_, was)| was == name)?;
+                    app.forum_tag_list.iter().find(|(tag, _)| tag == id).map(|(_, name)| name.clone())
+                };
+                for post in &mut app.all_posts {
+                    post.tags = post.tags.iter().filter_map(called).collect();
+                }
+            }
+            app.forum_tags_kept = offered.iter().filter(|tag| tag.moderated).map(|tag| tag.id.clone()).collect();
+        }
         let tags = &app.forum_tag_list;
         let posts = &mut app.all_posts;
         self.cache.read(|cache| {
@@ -4148,6 +4165,9 @@ fn suggest_names(app: &mut App, start: usize) {
                 codes.push(format!("<#{}>", channel.id));
             }
         }
+        // one letter after a colon is a face more often than the start of a name, and enter
+        // would put something else in its place
+        ':' if needle.chars().count() < 2 => {}
         ':' => {
             for emoji in crate::emoji::search(&needle, 8) {
                 items.push((
@@ -4293,6 +4313,9 @@ fn accept_autocomplete(app: &mut App) -> bool {
     }
     // only the word that was being typed is replaced, and what comes after it stays
     let at = app.composer[..start].chars().count();
+    // the space that comes with it is the one that is there already, when there is one
+    let spaced = insert.ends_with(' ') && app.composer[end..].starts_with(' ');
+    let end = if spaced { end + 1 } else { end };
     app.composer.replace_range(start..end, "");
     app.set_composer_cursor(at);
     app.composer_insert(&insert);
@@ -13718,6 +13741,34 @@ mod tests {
     }
 
     #[test]
+    fn a_smiley_is_sent_as_it_was_typed() {
+        for smiley in [":D", ":p", ":o", ":3", ":x", ":c", ":"] {
+            let mut app = main_app();
+            app.focus = Pane::Messages;
+            app.editing = true;
+            for ch in format!("lol {smiley}").chars() {
+                handle_key(&mut app, key(KeyCode::Char(ch)));
+            }
+            assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::Send(format!("lol {smiley}")), "{}", app.composer);
+        }
+    }
+
+    #[test]
+    fn a_name_picked_in_the_middle_of_a_line_leaves_one_space() {
+        let mut app = main_app();
+        app.editing = true;
+        app.composer = "hi  there".to_owned();
+        app.set_composer_cursor(3);
+        for ch in "@ag".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        handle_key(&mut app, key(KeyCode::Tab));
+        assert_eq!(app.composer, "hi @agneya there");
+        handle_key(&mut app, key(KeyCode::Char('x')));
+        assert_eq!(app.composer, "hi @agneya xthere", "and the next word is typed after the space");
+    }
+
+    #[test]
     fn every_file_on_a_message_is_saved() {
         let mut app = main_app();
         app.message_index = 2;
@@ -13889,6 +13940,21 @@ mod tests {
         turn(&mut live, &mut app, moved());
         assert_eq!(titles(&app), ["third", "first, solved"]);
         assert_eq!(app.reading_channel().as_deref(), Some("30"));
+
+        // the forum's tags are changed while it is open, and a post says what it is called now,
+        // one that is too old to be known as well
+        let forum = |name: &str| json!({ "id": "12", "guild_id": "10", "type": 15, "name": "help", "position": 1,
+            "available_tags": [{ "id": "7", "name": name, "moderated": false }, { "id": "8", "name": "ours", "moderated": true }] });
+        hear("CHANNEL_UPDATE", forum("solved"));
+        turn(&mut live, &mut app, moved());
+        let tags = |app: &App| app.forum_tag_list.iter().map(|(_, name)| name.clone()).collect::<Vec<_>>();
+        assert_eq!(tags(&app), ["solved", "ours"]);
+        assert_eq!(app.forum_tags_kept, ["8"]);
+        app.all_posts.push(crate::app::PostRow { id: "2".to_owned(), title: "old".to_owned(), tags: vec!["solved".to_owned()] });
+        hear("CHANNEL_UPDATE", forum("answered"));
+        turn(&mut live, &mut app, moved());
+        assert_eq!(tags(&app), ["answered", "ours"]);
+        assert_eq!(app.all_posts.last().unwrap().tags, ["answered"]);
 
         // going somewhere else in the server shuts it
         app.channel_index = at(&app, "11");
@@ -14453,8 +14519,8 @@ mod tests {
         }
         handle_key(&mut app, key(KeyCode::Down));
         handle_key(&mut app, key(KeyCode::Enter));
-        assert_eq!(app.composer, "ask @wren  about it", "the rest of the sentence is still there");
-        assert_eq!(app.as_sent(&app.composer), "ask <@10>  about it");
+        assert_eq!(app.composer, "ask @wren about it", "the rest of the sentence is still there");
+        assert_eq!(app.as_sent(&app.composer), "ask <@10> about it");
         // and a suggestion does not outlive the words it was for
         app.composer = "@sa".to_owned();
         app.composer_at = None;

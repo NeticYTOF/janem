@@ -1846,6 +1846,19 @@ async fn run_loop(
                     | Command::RemoveReaction { channel_id, .. }
                     | Command::VotePoll { channel_id, .. }
                     | Command::PinMessage { channel_id, .. } => Some((*channel_id, "changed")),
+                    // a call does not ring on because something else is being done
+                    Command::Chore { chore: crate::Chore::Ring(_) | crate::Chore::Decline(_), .. } => None,
+                    // the last word on a mute, a name or a folder is the one that counts, and no
+                    // channel has this number
+                    Command::Chore { .. }
+                    | Command::Nickname { .. }
+                    | Command::GuildPronouns { .. }
+                    | Command::EditPronouns { .. }
+                    | Command::EditBio { .. }
+                    | Command::EditDisplayName { .. }
+                    | Command::Note { .. }
+                    | Command::EditThread { .. }
+                    | Command::SetGuildFolders { .. } => Some((ChannelId(0), "settled")),
                     _ => None,
                 };
                 let before = place.and_then(|place| saying.remove(&place));
@@ -2527,6 +2540,18 @@ async fn handle_command(
             };
             match done {
                 Ok(()) => {
+                    // known at once, or the same one picked again before discord has said so
+                    // would be put on twice and never taken off
+                    let (name, id) = match emoji.rsplit_once(':') {
+                        Some((name, id)) if id.parse::<u64>().is_ok() => (name, Some(id)),
+                        _ => (emoji.as_str(), None),
+                    };
+                    let body = serde_json::json!({ "channel_id": channel_id.to_string(), "message_id": message_id.to_string(),
+                        "user_id": cache.read(|cache| cache.me().map(|me| me.id.to_string())), "emoji": { "id": id, "name": name } });
+                    let what = if mine { "MESSAGE_REACTION_REMOVE" } else { "MESSAGE_REACTION_ADD" };
+                    if let Some(event) = apply_dispatch(&cache, what, &body) {
+                        let _ = events.send(event).await;
+                    }
                     let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
                 }
                 Err(error) => fail(nonce, error).await,
@@ -4155,6 +4180,62 @@ mod tests {
         first.write_all(b"HTTP/1.1 403 no\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}").await.unwrap();
         let (_second, said) = tokio::time::timeout(soon, hear()).await.expect("the second was never sent");
         assert!(said.contains("\"two\""), "{said}");
+    }
+
+    #[tokio::test]
+    async fn a_reaction_picked_twice_is_put_on_and_taken_off() {
+        let (base, mut asked) = answering(&[]).await;
+        let bench = bench(&base);
+        let hear = |name: &str, body: Value| GatewaySignal::Dispatch { name: name.to_owned(), body, sequence: 1 };
+        bench.signals.send(hear("READY", json!({ "user": { "id": "1", "username": "me" }, "guilds": [] }))).await.unwrap();
+        let said = json!({ "id": "5", "channel_id": "7", "content": "hey", "author": { "id": "9", "username": "kim" } });
+        bench.signals.send(hear("MESSAGE_CREATE", said)).await.unwrap();
+        while bench.cache.read(|cache| cache.message(ChannelId(7), MessageId(5)).is_none()) {
+            tokio::task::yield_now().await;
+        }
+        // discord has not said a word about the first by the time of the second
+        for emoji in ["\u{1f525}", "cat:8"] {
+            for way in ["PUT", "DELETE"] {
+                let (nonce, emoji) = ("r".to_owned(), emoji.to_owned());
+                let pick = Command::AddReaction { nonce, channel_id: ChannelId(7), message_id: MessageId(5), emoji };
+                bench.commands.send(pick).await.unwrap();
+                let mut line = asked.recv().await.unwrap();
+                while line.starts_with("GET") {
+                    line = asked.recv().await.unwrap();
+                }
+                assert!(line.starts_with(way), "{way}: {}", line.lines().next().unwrap_or_default());
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn what_is_turned_on_and_off_again_ends_up_off() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let bench = bench(&format!("http://{}", listener.local_addr().unwrap()));
+        let guild = Some(GuildId(5));
+        let mute = |minutes| Command::Chore { nonce: "m".to_owned(), chore: crate::Chore::Mute { guild, channel: None, minutes } };
+        bench.commands.send(mute(Some(0))).await.unwrap();
+        bench.commands.send(mute(None)).await.unwrap();
+        let hear = async || {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut said = Vec::new();
+            while !said.ends_with(b"}") {
+                assert_ne!(socket.read_buf(&mut said).await.unwrap(), 0);
+            }
+            (socket, String::from_utf8_lossy(&said).into_owned())
+        };
+        let soon = std::time::Duration::from_millis(300);
+        let (mut first, said) = hear().await;
+        assert!(said.contains("\"muted\":true"), "{said}");
+        assert!(tokio::time::timeout(soon, hear()).await.is_err(), "undoing it did not wait for it to be done");
+        // a call that rings is answered at once, whatever else is on its way
+        bench.commands.send(Command::Chore { nonce: "d".to_owned(), chore: crate::Chore::Decline(ChannelId(9)) }).await.unwrap();
+        let (_call, said) = tokio::time::timeout(soon, hear()).await.expect("the call rang on");
+        assert!(said.contains("stop-ringing"), "{said}");
+        first.write_all(b"HTTP/1.1 200 ok\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}").await.unwrap();
+        let (_second, said) = tokio::time::timeout(soon, hear()).await.expect("it was never undone");
+        assert!(said.contains("\"muted\":false"), "{said}");
     }
 
     #[tokio::test]

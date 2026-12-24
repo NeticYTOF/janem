@@ -120,6 +120,29 @@ fn main() -> anyhow::Result<()> {
         let (width, height) = parse_size(size)?;
         let mut app = App::new(theme);
         app.snapshot = janem_tui::app::mock_snapshot();
+        // local only: fill the conversation with history so a frame shows a full pane
+        if let Ok(n) = std::env::var("JANEM_DUMP_FILL") {
+            if let Ok(n) = n.parse::<usize>() {
+                let template = app.snapshot.messages[1].clone();
+                let start = template.at.unwrap_or(0);
+                let mut filled: Vec<janem_tui::app::MessageRow> = Vec::new();
+                for i in 0..n {
+                    let mut row = template.clone();
+                    row.id = format!("fill{i}");
+                    row.author = ["agneya", "aarav", "sam", "kit"][i % 4].to_owned();
+                    row.initials = row.author.chars().take(2).collect::<String>().to_uppercase();
+                    row.author_hue = (i % 8) as u8;
+                    row.body = format!("history {i}: the homelab box is up, the backup ran, and the switch is where it should be.");
+                    row.time = format!("7:{:02} pm", i % 60);
+                    row.at = Some(start - ((n - i) as i64) * 120);
+                    filled.push(row);
+                }
+                let newest = filled.len().saturating_sub(1);
+                filled.extend(app.snapshot.messages.clone());
+                app.snapshot.messages = filled;
+                app.message_index = newest;
+            }
+        }
         if cli.screen == "login" {
             app.screen = Screen::Login(match cli.login_state.as_str() {
                 "opening" => LoginState::Opening,

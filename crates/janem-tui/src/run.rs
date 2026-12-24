@@ -13691,6 +13691,33 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_made_of_several_letters_is_one_to_the_box() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.editing = true;
+        for emoji in ["\u{2764}\u{fe0f}", "\u{1f1ec}\u{1f1e7}", "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}", "\u{1f44d}\u{1f3fd}", "1\u{fe0f}\u{20e3}"] {
+            app.composer = format!("a{emoji}");
+            app.composer_at = None;
+            handle_key(&mut app, key(KeyCode::Backspace));
+            assert_eq!(app.composer, "a", "half of {emoji} is left");
+            app.composer = format!("a{emoji}b");
+            app.set_composer_cursor(1);
+            handle_key(&mut app, key(KeyCode::Right));
+            handle_key(&mut app, key(KeyCode::Char('c')));
+            assert_eq!(app.composer, format!("a{emoji}cb"));
+            handle_key(&mut app, key(KeyCode::Left));
+            handle_key(&mut app, key(KeyCode::Left));
+            handle_key(&mut app, key(KeyCode::Delete));
+            assert_eq!(app.composer, "acb");
+        }
+        // a syllable is taken apart the way it was put together
+        app.composer = "\u{915}\u{93f}".to_owned();
+        app.composer_at = None;
+        handle_key(&mut app, key(KeyCode::Backspace));
+        assert_eq!(app.composer, "\u{915}");
+    }
+
+    #[test]
     fn every_file_on_a_message_is_saved() {
         let mut app = main_app();
         app.message_index = 2;

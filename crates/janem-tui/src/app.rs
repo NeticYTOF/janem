@@ -3554,48 +3554,63 @@ impl App {
         self.set_composer_cursor(at + text.chars().count());
     }
 
+    /// where the cursor can be, counted in characters. what is drawn as one is often several: a
+    /// flag is two, and a family is five
+    fn composer_stops(&self) -> Vec<usize> {
+        let mut at = 0;
+        let mut stops = vec![0];
+        stops.extend(unicode_segmentation::UnicodeSegmentation::graphemes(self.composer.as_str(), true).map(|one| {
+            at += one.chars().count();
+            at
+        }));
+        stops
+    }
+
+    /// take out what is between two places, and leave the cursor where it was cut
+    fn composer_cut(&mut self, from: usize, to: usize) {
+        let byte = |at: usize| self.composer.char_indices().nth(at).map_or(self.composer.len(), |(byte, _)| byte);
+        let range = byte(from)..byte(to);
+        self.composer.replace_range(range, "");
+        self.set_composer_cursor(from);
+    }
+
     /// delete the character before the cursor, and say whether there was one
+    ///
+    /// an emoji goes whole. a syllable goes sign by sign, the way it was typed
     pub fn composer_backspace(&mut self) -> bool {
         let at = self.composer_cursor();
         if at == 0 {
             return false;
         }
-        let start = self
-            .composer
-            .char_indices()
-            .nth(at - 1)
-            .map(|(byte, _)| byte)
-            .unwrap_or(0);
-        let end = self.composer_cursor_byte();
-        self.composer.replace_range(start..end, "");
-        self.set_composer_cursor(at - 1);
+        let from = self.composer_stops().into_iter().rev().find(|stop| *stop < at).unwrap_or(0);
+        let emoji = |ch: char| matches!(ch, '\u{200d}' | '\u{fe0f}' | '\u{20e3}' | '\u{1f1e6}'..='\u{1f1ff}' | '\u{1f3fb}'..='\u{1f3ff}');
+        let whole = self.composer.chars().skip(from).take(at - from).any(emoji);
+        self.composer_cut(if whole { from } else { at - 1 }, at);
         true
     }
 
     /// delete the character under the cursor, which is what delete means
     pub fn composer_delete(&mut self) -> bool {
         let at = self.composer_cursor();
-        if at >= self.composer.chars().count() {
+        let Some(to) = self.composer_stops().into_iter().find(|stop| *stop > at) else {
             return false;
-        }
-        let start = self.composer_cursor_byte();
-        let end = self
-            .composer
-            .char_indices()
-            .nth(at + 1)
-            .map(|(byte, _)| byte)
-            .unwrap_or(self.composer.len());
-        self.composer.replace_range(start..end, "");
-        self.set_composer_cursor(at);
+        };
+        self.composer_cut(at, to);
         true
     }
 
     /// move the cursor by characters, stopping at both ends
     pub fn composer_move(&mut self, delta: isize) {
-        let at = self.composer_cursor() as isize;
-        let end = self.composer.chars().count() as isize;
-        let moved = (at + delta).clamp(0, end);
-        self.set_composer_cursor(moved as usize);
+        let stops = self.composer_stops();
+        let at = self.composer_cursor();
+        // one that is inside a character goes to the near end of it first
+        let on = match stops.binary_search(&at) {
+            Ok(on) => on,
+            Err(next) if delta < 0 => next,
+            Err(next) => next - 1,
+        };
+        let to = (on as isize + delta).clamp(0, stops.len() as isize - 1) as usize;
+        self.set_composer_cursor(stops[to]);
     }
 
     /// move the cursor a line up or down, keeping the column where that line is long

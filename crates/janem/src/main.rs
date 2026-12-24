@@ -88,6 +88,11 @@ struct Cli {
     #[arg(long, global = true)]
     closing: bool,
 
+    /// press these keys before drawing, a space between one and the next. what they would ask
+    /// discord for is not asked
+    #[arg(long, global = true, value_name = "KEYS")]
+    press: Option<String>,
+
     /// put this text in the composer before drawing, for checking the suggestions
     #[arg(long, global = true)]
     composer: Option<String>,
@@ -323,11 +328,23 @@ fn main() -> anyhow::Result<()> {
             app.viewer_zoom = cli.viewer_zoom;
         }
         app.channel_filter = cli.channel_filter.as_ref().map(|text| text.to_lowercase());
-        if let Some(ms) = cli.after {
+        if cli.after.is_some() {
             passes(&app, 0.0);
             if cli.closing {
                 passes(&app, 5000.0);
                 app.close_overlay();
+                passes(&app, 0.0);
+            }
+            if cli.press.is_some() {
+                passes(&app, 5000.0);
+            }
+        }
+        for name in cli.press.iter().flat_map(|keys| keys.split_whitespace()) {
+            let key = janem_tui::Key::parse(name).ok_or_else(|| anyhow::anyhow!("there is no key called {name}"))?;
+            janem_tui::handle_key(&mut app, key.pressed());
+        }
+        if let Some(ms) = cli.after {
+            if cli.press.is_some() {
                 passes(&app, 0.0);
             }
             app.motion.advance(ms);

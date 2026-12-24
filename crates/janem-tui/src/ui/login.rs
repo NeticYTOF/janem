@@ -310,7 +310,13 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, sign_in: &SignIn, area: Rect) {
         let name = [Span::styled("janem", theme.bold(Token::TextStrong))];
         paint::write(buf, left, top, area.right(), &name);
     }
-    lines(buf, app, &blocks, Rect { x: left, y: top + name_rows + gap, width: wide, height: area.height });
+    // what was turned down shakes its head, once
+    let shake = sign_in.error.as_ref().map_or(0.0, |why| {
+        let at = app.motion.enter(&format!("refused:{why}"), 520.0);
+        (at * std::f32::consts::TAU * 2.0).sin() * (1.0 - at) * 5.0
+    });
+    let x = left.saturating_add_signed((shake.round() as i16).clamp(-2, 2));
+    lines(buf, app, &blocks, Rect { x, y: top + name_rows + gap, width: wide, height: area.height });
     paint::write(buf, left, area.bottom() - 2, area.right(), &paint::keys(theme, &fit_keys(keys, "  ", wide as usize)));
 }
 
@@ -348,8 +354,14 @@ fn lines(buf: &mut Buffer, app: &App, blocks: &[Block], area: Rect) {
             }
             Line::Field(label, text, here) => field(buf, theme, Rect { y, height: 1, ..area }, label, text, *here),
         }
-        // the words come up one after another on the first frame, and never again
+        // the words come up one after another on the first frame, and quicker than that from
+        // one step to the next
         let shown = app.motion.enter(&format!("login:{at}"), 260.0 + 90.0 * at as f32);
+        let step = match &app.screen {
+            crate::app::Screen::Login(state) => format!("step:{:?}:{at}", state.step),
+            crate::app::Screen::Main => String::new(),
+        };
+        let shown = shown.min(app.motion.enter(&step, 130.0 + 30.0 * at as f32));
         let row = Rect { y, height: 1, width: area.width + 1, ..area };
         paint::veil(buf, row, theme.color(Token::Surface), 1.0 - shown);
     }
@@ -617,6 +629,22 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_password_that_is_refused_shakes_and_is_still_again() {
+        let app = after_password(vec![Refused("that is not it".into())]);
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..60 {
+            app.motion.advance(16.0);
+            let frame = crate::dump_frame(&app, 80, 24);
+            seen.insert(frame.lines().find_map(|line| line.find("that is not it")).unwrap());
+        }
+        assert!(seen.len() > 2, "{seen:?}");
+        app.motion.advance(5000.0);
+        let there = crate::dump_frame(&app, 80, 24);
+        app.motion.set(false);
+        assert_eq!(there, crate::dump_frame(&app, 80, 24));
     }
 
     #[test]

@@ -35,11 +35,20 @@ fn title(buf: &mut Buffer, app: &App, area: Rect, pane: Pane, words: &str, keys:
 
 /// the line down one side of a list, between it and the pane beside it. the row that is
 /// filled stops at it
-fn edge(buf: &mut Buffer, app: &App, area: Rect, x: u16, pulled: bool) {
+fn edge(buf: &mut Buffer, app: &App, area: Rect, x: u16, pane: Pane, pulled: bool) {
     let plane = app.theme.color(Token::Surface);
     // quiet enough to divide without being looked at, until it is being pulled
     let color = if pulled { app.theme.color(Token::Accent) } else { paint::mix(app.theme.paper(), app.theme.color(Token::Border), 0.45) };
+    // when the keys come to a list a light goes down the side of it, once
+    let keys = holds(app, pane);
+    let run = app.motion.to(&format!("edge:{pane:?}"), f32::from(keys), if keys { 520.0 } else { 0.0 });
+    let run = if keys && run < 1.0 { Some(run) } else { None };
     for y in area.top()..area.bottom() {
+        let color = run.map_or(color, |run| {
+            let far = (f32::from(y - area.y) - run * f32::from(area.height)).abs();
+            let near = (1.0 - far / (f32::from(area.height) / 4.0)).max(0.0);
+            paint::mix(color, app.theme.color(Token::Accent), near * (1.0 - run * run))
+        });
         let cell = &mut buf[(x, y)];
         // the thumb of a long list runs on the same line and is what that part of it says
         if cell.symbol() != paint::THUMB {
@@ -325,7 +334,7 @@ pub(super) fn guilds(buf: &mut Buffer, app: &App, area: Rect) {
         }
     }
     let offset = paint::list(buf, app, "guilds", inner, &rows, selected, focused, plane);
-    edge(buf, app, area, area.right() - 1, false);
+    edge(buf, app, area, area.right() - 1, Pane::Guilds, false);
     // the owners are guild indices, so the table is as long as the server list, not as
     // long as the rows: a folder row owns the first server inside it
     *app.guild_rows.borrow_mut() = landed(&owners, app.snapshot.guilds.len(), offset, inner);
@@ -410,7 +419,7 @@ pub(super) fn channels(buf: &mut Buffer, app: &App, area: Rect) {
     }
     // the edge between the list and the conversation can be pulled, and says so while it
     // is being pulled
-    edge(buf, app, area, area.right() - 1, app.dragging.get());
+    edge(buf, app, area, area.right() - 1, Pane::Channels, app.dragging.get());
 }
 
 fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
@@ -872,15 +881,18 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect) {
         }
     }
     let first = paint::offset(app, "members", selected, owners.len(), inner);
+    // the people of another server come in from the top of the pane down
+    let whose = format!("people:{}", app.selected_guild().map_or("", |guild| guild.id.as_str()));
+    let come = |row: usize| app.motion.unfold(&whose, (row - first) / 2);
     let rows: Vec<Row> = (first..owners.len())
         .take(inner.height as usize)
         .map(|row| match (owners[row], owners.get(row + 1).copied().flatten()) {
             (Some(index), _) if row > 0 && owners[row - 1] == Some(index) => {
                 let line = members[index].doing.lines().next().unwrap_or_default();
                 let words = Span::styled(format!("  {}", fit(line, width.saturating_sub(2))), theme.style(Token::Faint));
-                Row { left: vec![words], inert: true, ..Row::default() }
+                Row { left: vec![words], inert: true, veiled: come(row), ..Row::default() }
             }
-            (Some(index), _) => person_row(app, &members[index], width),
+            (Some(index), _) => Row { veiled: come(row), ..person_row(app, &members[index], width) },
             // the row over somebody is their group's heading
             (None, Some(index)) => {
                 let (here, role) = group_of(index);
@@ -906,6 +918,7 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect) {
                         Span::styled(format!(" {count}"), theme.style(Token::Faint)),
                     ],
                     inert: true,
+                    veiled: come(row),
                     ..Row::default()
                 }
             }
@@ -925,7 +938,7 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect) {
     }
     *app.member_rows.borrow_mut() = places;
     // the edge can be pulled, so there is something there to pull
-    edge(buf, app, area, area.x, app.dragging_members.get());
+    edge(buf, app, area, area.x, Pane::Members, app.dragging_members.get());
 }
 
 /// the dot beside a person, a different shape for each state as well as a colour

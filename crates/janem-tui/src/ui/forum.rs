@@ -68,6 +68,7 @@ pub(super) fn grid(buf: &mut Buffer, app: &App, area: Rect) {
             width: tile.width.saturating_sub(4),
             height: tall - 2,
         };
+        let coming = app.motion.unfold(&format!("tiles:{}", app.forum.as_ref().map_or("", |(id, _)| id)), index - (first * columns) as usize);
         let mut y = inside.y;
         let mut put = |spans: &[Span], y: &mut u16| {
             if *y < inside.bottom() {
@@ -128,6 +129,9 @@ pub(super) fn grid(buf: &mut Buffer, app: &App, area: Rect) {
         if !post.tags.is_empty() {
             let mut last = inside.bottom() - 1;
             put(&[Span::styled(fit(&post.tags.join(", "), room), theme.style(Token::Info))], &mut last);
+        }
+        if !here {
+            paint::veil(buf, tile, theme.paper(), coming);
         }
     }
 }

@@ -633,6 +633,14 @@ impl Key {
         }
     }
 
+    /// the press of this key, as the terminal would tell of it
+    pub fn pressed(&self) -> KeyEvent {
+        let mut held = KeyModifiers::NONE;
+        held.set(KeyModifiers::CONTROL, self.ctrl);
+        held.set(KeyModifiers::ALT, self.alt);
+        KeyEvent::new(self.code, held)
+    }
+
     /// how this key is written in the file and on screen
     pub fn label(&self) -> String {
         let mut out = String::new();

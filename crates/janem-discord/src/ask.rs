@@ -14,12 +14,12 @@ pub enum Ask {
     Reactors(ChannelId, MessageId),
     /// somebody's profile, and the note you keep on them
     Person(UserId, Option<GuildId>),
-    /// the messages that mentioned you lately
-    Mentions,
+    /// the messages that mentioned you lately, or those from before one of them
+    Mentions(Option<MessageId>),
     /// everybody you are friends with, have blocked, or have a request open with
     Friends,
-    /// the closed threads of a channel
-    Archived(ChannelId),
+    /// the closed threads of a channel, from the newest or from where a page of them ended
+    Archived(ChannelId, Option<String>),
     /// discord's own search of a server, or of one dm
     Search { guild: Option<GuildId>, channel: ChannelId, words: String, page: u32 },
 }
@@ -132,22 +132,14 @@ pub(crate) fn person_rows(profile: &Value, note: Option<&str>) -> Vec<Row> {
     rows
 }
 
-/// the closed threads of a channel
-pub(crate) fn thread_rows(body: &Value) -> Vec<Row> {
-    body.get("threads")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .map(|thread| Row {
-            text: words(thread, "/name").unwrap_or("a thread").to_owned(),
-            guild: number(thread, "guild_id").map(GuildId),
-            channel: number(thread, "id").map(ChannelId),
-            message: None,
-            thread: true,
-            person: None,
-            more: None,
-        })
-        .collect()
+/// one closed thread, which enter opens
+pub(crate) fn thread_row(thread: &crate::model::Channel) -> Row {
+    Row {
+        guild: thread.guild_id,
+        channel: Some(thread.id),
+        thread: true,
+        ..Row::said(thread.name.as_deref().unwrap_or("a thread"))
+    }
 }
 
 /// what a search found. each hit comes wrapped in a list of its own

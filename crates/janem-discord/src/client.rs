@@ -2230,7 +2230,7 @@ fn apply_dispatch(cache: &CacheView, name: &str, body: &Value) -> Option<ClientE
 
 /// ask one question and lay the answer out as rows
 async fn answer(rest: &Rest, cache: &CacheView, ask: crate::Ask) -> Result<Vec<crate::Row>, Error> {
-    use crate::ask::{message_row, person_rows, reactor_rows, search_query, search_rows, thread_rows};
+    use crate::ask::{message_row, person_rows, reactor_rows, search_query, search_rows, thread_row};
     use crate::{Ask, Row};
     let mut rows = match ask {
         Ask::Translate(channel, message) => {
@@ -2261,8 +2261,9 @@ async fn answer(rest: &Rest, cache: &CacheView, ask: crate::Ask) -> Result<Vec<c
             let note = rest.read(&format!("/users/@me/notes/{user}")).await.ok();
             person_rows(&profile, note.as_ref().and_then(|body| body.get("note")?.as_str()))
         }
-        Ask::Mentions => {
-            let body = rest.read("/users/@me/mentions?limit=25&roles=true&everyone=true").await?;
+        Ask::Mentions(before) => {
+            let from = before.map(|id| format!("&before={id}")).unwrap_or_default();
+            let body = rest.read(&format!("/users/@me/mentions?limit=25&roles=true&everyone=true{from}")).await?;
             let mut rows: Vec<Row> = body.as_array().into_iter().flatten().map(message_row).collect();
             // a mention does not say which server it was in, and the cache does
             cache.read(|cache| {
@@ -2270,11 +2271,20 @@ async fn answer(rest: &Rest, cache: &CacheView, ask: crate::Ask) -> Result<Vec<c
                     row.guild = row.channel.and_then(|id| cache.channel(id)?.guild_id);
                 }
             });
+            // discord does not say whether there are more, and a page that is not full is the last
+            if let Some(last) = rows.last().and_then(|row| row.message).filter(|_| rows.len() >= 25) {
+                rows.push(Row { more: Some(Ask::Mentions(Some(last))), ..Row::said("older mentions") });
+            }
             rows
         }
         Ask::Friends => cache.read(|cache| crate::ask::friend_rows(&cache.relationships())),
-        Ask::Archived(channel) => {
-            thread_rows(&rest.read(&format!("/channels/{channel}/threads/archived/public?limit=50")).await?)
+        Ask::Archived(channel, before) => {
+            let (threads, older) = rest.forum_posts(channel, before.as_deref()).await?;
+            let mut rows: Vec<Row> = threads.iter().map(thread_row).collect();
+            if older.is_some() {
+                rows.push(Row { more: Some(Ask::Archived(channel, older)), ..Row::said("older threads") });
+            }
+            rows
         }
         Ask::Search { guild, channel, words, page } => {
             let query = search_query(&words, |name| cache.read(|cache| cache.user_named(name)));
@@ -3923,6 +3933,41 @@ mod tests {
             sent["op"] == 14 && sent["d"]["channels"].get("11").is_some()
         });
         assert!(looked, "discord was never asked to say what goes on in it");
+    }
+
+    #[tokio::test]
+    async fn closed_threads_and_mentions_go_on_past_the_first_page() {
+        use crate::Ask;
+        let said = |id: u64| json!({ "id": id.to_string(), "channel_id": "7", "content": "hey @me" });
+        let full = json!((0..25).map(|at| said(100 - at)).collect::<Vec<_>>());
+        let shut = |id: &str, more: bool| {
+            let at = format!("2026-12-{id}T10:00:00+00:00");
+            json!({ "has_more": more, "threads": [{ "id": id, "type": 11, "guild_id": "3", "parent_id": "7",
+                "name": format!("thread {id}"), "thread_metadata": { "archived": true, "archive_timestamp": at } }] })
+        };
+        let page = |path: &'static str, body: Value| (path, &*body.to_string().leak());
+        let threads = "GET /channels/7/threads/archived/public?limit=50";
+        let (base, _asked) = answering(Box::leak(Box::new([
+            page("GET /users/@me/mentions?limit=25&roles=true&everyone=true&before=76", json!([said(5)])),
+            page("GET /users/@me/mentions", full),
+            page("GET /channels/7/threads/archived/public?limit=50&before=2026-12-20T10%3A00%3A00%2B00%3A00", shut("19", false)),
+            page(threads, shut("20", true)),
+        ])))
+        .await;
+        let rest = Rest::with_base("t".to_owned(), &base).unwrap();
+        let cache = CacheView::new(Cache::default());
+        for (ask, first, last) in [
+            (Ask::Mentions(None), 25, "someone: hey @me"),
+            (Ask::Archived(ChannelId(7), None), 1, "thread 19"),
+        ] {
+            let mut rows = answer(&rest, &cache, ask).await.unwrap();
+            assert_eq!(rows.len(), first + 1);
+            assert!(rows[..first].iter().all(|row| row.more.is_none() && row.channel.is_some()));
+            let more = rows.pop().unwrap().more.expect("the rest is asked for from the last line");
+            let rows = answer(&rest, &cache, more).await.unwrap();
+            assert_eq!(rows.iter().map(|row| row.text.as_str()).collect::<Vec<_>>(), [last]);
+            assert!(rows[0].more.is_none(), "that was all of them");
+        }
     }
 
     #[tokio::test]

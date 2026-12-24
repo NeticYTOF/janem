@@ -6087,7 +6087,7 @@ fn chores(app: &App) -> Vec<(String, Action)> {
             };
             out.push((words, Action::Ask(janem_discord::Ask::Friends)));
         }
-        out.push(("recent mentions".to_owned(), Action::Ask(janem_discord::Ask::Mentions)));
+        out.push(("recent mentions".to_owned(), Action::Ask(janem_discord::Ask::Mentions(None))));
         let Some(guild) = server else { return out };
         out.push(("mark the server read".to_owned(), Action::AckGuild { guild: guild.0.to_string() }));
         quieting(&mut out, Some(guild), None);
@@ -6127,7 +6127,7 @@ fn chores(app: &App) -> Vec<(String, Action)> {
     if !row.is_category {
         out.push(("mark as read".to_owned(), Action::Chore(Chore::Read(channel))));
         if server.is_some() {
-            out.push(("closed threads".to_owned(), Action::Ask(janem_discord::Ask::Archived(channel))));
+            out.push(("closed threads".to_owned(), Action::Ask(janem_discord::Ask::Archived(channel, None))));
         }
     }
     quieting(&mut out, server, Some(channel));
@@ -15419,7 +15419,7 @@ mod tests {
         assert_eq!(crate::app::playable(&row), None);
         row.attachment_urls.push("https://cdn.discordapp.com/a/clip.MP4?ex=1".into());
         assert!(crate::app::playable(&row).is_some_and(|url| url.contains("clip")));
-        let more = janem_discord::Ask::Mentions;
+        let more = janem_discord::Ask::Mentions(None);
         app.answers = vec![janem_discord::Row { more: Some(more.clone()), ..Default::default() }];
         let picked = crate::app::OverlayItem { label: String::new(), key: None, description: Some("0".into()) };
         assert_eq!(pick_answer(&mut app, Some(&picked)), Action::Ask(more));

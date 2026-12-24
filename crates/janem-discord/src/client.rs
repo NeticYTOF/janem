@@ -1296,7 +1296,7 @@ async fn run_loop(
                         {
                             let again = Command::FetchHistory { channel_id, before: None, after: None, limit: 50 };
                             tokio::spawn(handle_command(
-                                Arc::clone(&rest), cache.clone(), store.clone(), again, events.clone(),
+                                Arc::clone(&rest), cache.clone(), store.clone(), again, events.clone(), outbound.clone(),
                             ));
                         }
                         if let Some(command) = answered(&name, &body, &mut ran)
@@ -1322,7 +1322,7 @@ async fn run_loop(
                         {
                             let ring = Command::Chore { nonce: String::new(), chore: crate::Chore::Ring(channel) };
                             tokio::spawn(handle_command(
-                                Arc::clone(&rest), cache.clone(), store.clone(), ring, events.clone(),
+                                Arc::clone(&rest), cache.clone(), store.clone(), ring, events.clone(), outbound.clone(),
                             ));
                         }
                         let ready = starts_the_session(&name);
@@ -1654,7 +1654,7 @@ async fn run_loop(
                         Some(query) => Some(gateway::find_people(&guild, query, *limit)),
                         None => cache.read(|cache| {
                             let seat = cache.seat(*guild_id)?.to_string();
-                            Some(gateway::look_at(&guild, &seat, cache.known_people(*guild_id)))
+                            Some(gateway::look_at(&guild, &seat, cache.listed(*guild_id)))
                         }),
                     };
                     if let Some(ask) = ask {
@@ -1691,8 +1691,9 @@ async fn run_loop(
                 let cache = cache.clone();
                 let events = events.clone();
                 let store = store.clone();
+                let outbound = outbound.clone();
                 tokio::spawn(async move {
-                    handle_command(rest, cache, store, command, events).await;
+                    handle_command(rest, cache, store, command, events, outbound).await;
                 });
             }
 
@@ -2152,7 +2153,14 @@ async fn handle_command(
     store: Option<Store>,
     command: Command,
     events: mpsc::Sender<ClientEvent>,
+    outbound: mpsc::UnboundedSender<Value>,
 ) {
+    // history says who wrote it, and not what they are called in the server or their roles there
+    let ask_about = |found: Option<(GuildId, Vec<crate::UserId>)>| {
+        for (guild, some) in found.iter().flat_map(|(guild, all)| all.chunks(100).map(move |some| (guild, some))) {
+            let _ = outbound.send(gateway::who_are(&guild.to_string(), some));
+        }
+    };
     let fail = |nonce: String, error: Error| async {
         let _ = events.send(ClientEvent::CommandFailed { nonce, error }).await;
     };
@@ -2552,6 +2560,7 @@ async fn handle_command(
                             (None, None) => Page::Newest,
                         };
                         guard.keep_page(channel_id, &messages, at);
+                        ask_about(guard.strangers(channel_id, &messages));
                     }
                     if let Some(store) = &store {
                         let _ = store.append_page(&messages);
@@ -2581,6 +2590,7 @@ async fn handle_command(
                         let writer = cache.writer();
                         let mut guard = writer.write().expect("cache lock poisoned");
                         guard.keep_page(channel_id, &messages, Page::Around);
+                        ask_about(guard.strangers(channel_id, &messages));
                     }
                     if let Some(store) = &store {
                         let _ = store.append_page(&messages);
@@ -2948,6 +2958,40 @@ mod tests {
         bench.commands.send(run).await.unwrap();
         let sent = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv()).await.expect("the command was not sent");
         assert!(sent.unwrap().starts_with("POST /interactions"));
+    }
+
+    #[tokio::test]
+    async fn whoever_wrote_the_history_is_asked_about_once() {
+        let page = r#"[
+            { "id": "3", "channel_id": "11", "content": "c", "author": { "id": "42", "username": "hook", "bot": true, "discriminator": "0000" } },
+            { "id": "2", "channel_id": "11", "content": "b", "author": { "id": "41", "username": "kim" }, "mentions": [{ "id": "43", "username": "lee" }] },
+            { "id": "1", "channel_id": "11", "content": "a", "author": { "id": "40", "username": "zoe" } }]"#;
+        let (base, _asked) = answering(Box::leak(Box::new([("GET /channels/11/messages", page)]))).await;
+        let mut bench = bench(&base);
+        let tell = |name: &str, body: Value| bench.cache.writer().write().unwrap().apply(name, &body).unwrap();
+        tell("GUILD_CREATE", json!({ "id": "10", "name": "big", "channels": [{ "id": "11", "type": 0, "name": "general" }],
+            "members": [{ "user": { "id": "40", "username": "zoe" }, "roles": [] }] }));
+        let read = || Command::FetchHistory { channel_id: ChannelId(11), before: None, after: None, limit: 50 };
+        for turn in 0..3 {
+            bench.commands.send(read()).await.unwrap();
+            while !matches!(bench.events.recv().await, Some(ClientEvent::HistoryPage { .. })) {}
+            let mut about = Vec::new();
+            while let Ok(said) = bench.outbound.try_recv() {
+                if said["op"] == 8 {
+                    assert_eq!(said["d"]["guild_id"], "10");
+                    about.push(said["d"]["user_ids"].clone());
+                }
+            }
+            match turn {
+                // not the one who is known, nor what a webhook posted
+                0 => assert_eq!(about, [json!(["41", "43"])]),
+                1 => assert!(about.is_empty(), "asked again: {about:?}"),
+                _ => assert_eq!(about.len(), 1, "not asked again after discord refused"),
+            }
+            if turn == 1 {
+                tell("RATE_LIMITED", json!({ "opcode": 8, "retry_after": 1.0, "meta": { "guild_id": "10" } }));
+            }
+        }
     }
 
     #[tokio::test]

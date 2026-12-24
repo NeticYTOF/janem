@@ -176,6 +176,10 @@ pub struct Cache {
     messages: HashMap<ChannelId, VecDeque<Message>>,
     users: HashMap<UserId, User>,
     members: HashMap<GuildId, HashMap<UserId, Member>>,
+    /// how far down the list beside a server's channels discord has been asked and answered
+    listed: HashMap<GuildId, usize>,
+    /// who was asked about by id already, so that somebody who left is not asked about for ever
+    wondered: HashSet<(GuildId, UserId)>,
     presences: HashMap<(GuildId, UserId), &'static str>,
     /// the last thing said about whether somebody is around, wherever it was said
     around: HashMap<UserId, &'static str>,
@@ -792,7 +796,14 @@ impl Cache {
             "MESSAGE_CREATE" => {
                 self.count_arrival(body);
                 self.done_typing(body);
+                self.meet(body);
                 self.keep_message(body)?
+            }
+            // too many were asked about at once, and nobody was told who they are
+            "RATE_LIMITED" => {
+                if let Some(guild) = body.get("meta").and_then(|meta| id_in(meta, "guild_id")) {
+                    self.wondered.retain(|(at, _)| at.0 != guild);
+                }
             }
             "MESSAGE_UPDATE" => self.apply_message_update(body)?,
             "MESSAGE_DELETE" => self.apply_message_delete(body)?,
@@ -872,6 +883,9 @@ impl Cache {
         self.take_verified(body.get("user").unwrap_or(&Value::Null));
         self.session = body.get("session_id").and_then(Value::as_str).unwrap_or_default().to_owned();
 
+        // what was asked of the session before may never have been answered
+        self.wondered.clear();
+        self.listed.clear();
         // this can be the second time: a session that could not be picked up where it was. what
         // happened in between was sent to nobody, so what is held may be out of date
         self.muted.clear();
@@ -1304,6 +1318,53 @@ impl Cache {
         })
     }
 
+    /// whoever a message says something about: it comes with what its author and the people it
+    /// names are called in the server and the roles they have there
+    fn meet(&mut self, body: &Value) {
+        let Some(guild) = id_in(body, "guild_id").map(GuildId) else { return };
+        let author = body.get("author").zip(body.get("member"));
+        let named = body.get("mentions").and_then(Value::as_array).into_iter().flatten();
+        let named = named.filter_map(|user| Some((user, user.get("member")?)));
+        let mut news = false;
+        for (user, member) in author.into_iter().chain(named) {
+            let (Ok(user), Ok(member)) = (User::deserialize(user), Member::deserialize(member)) else { continue };
+            let here = self.members.entry(guild).or_default();
+            if here.get(&user.id).is_some_and(|was| was.nick == member.nick && was.roles == member.roles) {
+                continue;
+            }
+            here.insert(user.id, Member { user: Some(user), ..member });
+            news = true;
+        }
+        if news {
+            self.stir(guild);
+        }
+    }
+
+    /// the people in some messages who nothing is known of in their server, each only once.
+    /// history does not say what anybody is called there, and a big server's list never ends
+    pub(crate) fn strangers(&mut self, channel: ChannelId, messages: &[Message]) -> Option<(GuildId, Vec<UserId>)> {
+        let guild = self.channels.get(&channel)?.guild_id?;
+        let known = self.members.get(&guild);
+        let mut found = Vec::new();
+        for message in messages {
+            let answered = message.referenced_message.as_ref().map(|answered| &answered.author);
+            for user in [&message.author].into_iter().chain(answered).chain(&message.mentions) {
+                // what posts through a webhook is nobody
+                let nobody = user.bot == Some(true) && user.discriminator.as_deref() == Some("0000");
+                let met = known.is_some_and(|known| known.contains_key(&user.id));
+                if !nobody && !met && self.wondered.insert((guild, user.id)) {
+                    found.push(user.id);
+                }
+            }
+        }
+        (!found.is_empty()).then_some((guild, found))
+    }
+
+    /// how far down the list beside a server's channels has been read
+    pub fn listed(&self, guild: GuildId) -> usize {
+        self.listed.get(&guild).copied().unwrap_or(0)
+    }
+
     /// how many of a server's people are known
     pub fn known_people(&self, guild: GuildId) -> usize {
         self.members.get(&guild).map_or(0, HashMap::len)
@@ -1352,6 +1413,10 @@ impl Cache {
         let ops = body.get("ops").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
         for op in ops {
             let many = op.get("items").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+            if let Some(from) = op.pointer("/range/0").and_then(Value::as_u64) {
+                let listed = self.listed.entry(guild).or_default();
+                *listed = (*listed).max(from as usize + many.len());
+            }
             for raw in many.iter().chain(op.get("item")).filter_map(|item| item.get("member")) {
                 let Ok(member) = Member::deserialize(raw) else { continue };
                 let Some(user) = &member.user else { continue };
@@ -3032,6 +3097,26 @@ mod tests {
     }
 
     #[test]
+    fn a_message_says_what_its_people_are_called_in_the_server() {
+        let mut cache = ready(json!([server("10", json!([{ "id": "11", "type": 0 }]), json!([]))]));
+        let said = |id: &str, nick: &str| json!({ "id": id, "channel_id": "11", "guild_id": "10", "content": "hey",
+            "author": { "id": "40", "username": "zoe_1" }, "member": { "nick": nick, "roles": ["7"] },
+            "mentions": [{ "id": "41", "username": "kim", "member": { "nick": "Kimmy", "roles": [] } }] });
+        cache.apply("MESSAGE_CREATE", &said("1", "Captain")).unwrap();
+        let name = |cache: &Cache, id| cache.member_name(GuildId(10), UserId(id));
+        assert_eq!((name(&cache, 40).as_deref(), name(&cache, 41).as_deref()), (Some("Captain"), Some("Kimmy")));
+        assert_eq!(cache.member(GuildId(10), UserId(40)).unwrap().roles, [crate::RoleId(7)]);
+        // the list of people is not made again for somebody who is as they were
+        let crowd = cache.crowd(GuildId(10));
+        cache.apply("MESSAGE_CREATE", &said("2", "Captain")).unwrap();
+        assert_eq!(cache.crowd(GuildId(10)), crowd);
+        cache.apply("MESSAGE_CREATE", &said("3", "Admiral")).unwrap();
+        assert_eq!(name(&cache, 40).as_deref(), Some("Admiral"));
+        // and none of them is a row of the list beside the channel that was read
+        assert_eq!(cache.listed(GuildId(10)), 0);
+    }
+
+    #[test]
     fn the_list_beside_a_conversation_fills_in_the_people() {
         let mut cache = ready(json!([server("10", json!([{ "id": "11", "type": 0 }]), json!([]))]));
         let person = |id: &str| json!({ "member": { "user": { "id": id, "username": id }, "roles": [],
@@ -3043,6 +3128,7 @@ mod tests {
                 { "op": "DELETE", "index": 1 } ] }))
             .unwrap();
         assert_eq!(cache.known_people(GuildId(10)), 4);
+        assert_eq!(cache.listed(GuildId(10)), 3);
         assert_eq!(cache.presences.get(&(GuildId(10), UserId(42))), Some(&"dnd"));
         assert_eq!(cache.seat(GuildId(10)), Some(ChannelId(11)));
     }

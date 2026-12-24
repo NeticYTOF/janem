@@ -228,6 +228,15 @@ pub fn find_people(guild: &str, query: &str, limit: u16) -> Value {
     })
 }
 
+/// ask who some people are in a server, a hundred of them at the most
+pub fn who_are(guild: &str, people: &[crate::UserId]) -> Value {
+    let people: Vec<String> = people.iter().map(ToString::to_string).collect();
+    json!({
+        "op": op::FIND_PEOPLE,
+        "d": { "guild_id": guild, "user_ids": people, "presences": true }
+    })
+}
+
 /// the address to come back to, asked for in the same words as the first one
 ///
 /// discord gives only the host. without the version it answers in the oldest one it has, where

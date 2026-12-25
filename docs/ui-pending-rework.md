@@ -51,6 +51,13 @@ the six that no frame has drawn. A name for it is two lines in the same chain, `
 the way `nickname` calls `app.nickname_prompt()`, and a dump has a server open so the prompt has
 one to belong to.
 
+Before trusting any `--overlay` name, know that an unknown one is not refused: `overlay_kind`
+(`crates/janem/src/main.rs:2103`) ends in `_ => OverlayKind::Palette`, so a misspelt name, or
+`pronouns-here` today, draws the palette and says nothing. The pane names next to it do refuse
+(`there is no pane called {other}`), and `--overlay palette` is the only name the fallthrough is
+actually for, so the fix is to name `palette` and make the rest an error - which is also what
+makes a new `pronouns-here` name worth adding.
+
 Two limits worth knowing before trusting a frame. `--press` runs the key and keeps what the
 key did to the app itself, but a key that only returns an action for the run loop (copying,
 jumping, picking a line in the palette) does nothing in a dump: `--notice` draws the card and

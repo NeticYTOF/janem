@@ -7,6 +7,38 @@ each key does, and what is rough about it. Everything here is committed and on `
 Nothing in this file is a promise that the shape is right. It is a description of what is
 there so a rework does not have to read the diff.
 
+## Every way to dump a frame
+
+`janem --dump-frame WIDTHxHEIGHT` prints one frame of the interface and nothing else, and
+every flag below is global, so they combine. A frame is the only proof a change is done, so
+this is the list to check anything against.
+
+| flag | what it puts in the frame |
+| --- | --- |
+| `--ansi` | the same frame with colour escapes, for looking at colour and not only layout |
+| `--screen main\|login` | which screen; the login screen has its own states below |
+| `--login-state NAME` | `idle`, `token`, `token-checking`, `token-refused`, `password`, `password-checking`, `password-refused`, `mfa`, `mfa-texting`, `code-app`, `code-text`, `code-refused`, `qr-fetching`, `qr`, `qr-expired`, `qr-scanned`, `qr-cancelled`, `saving` |
+| `--state NAME` | `ready`, `dms`, `empty`, `loading`, `reconnecting`, `offline`, `long`, `busy` |
+| `--overlay NAME` | a popup over the screen; `--closing` with `--after` draws it on its way out |
+| `--focus servers\|channels\|messages\|members` | which pane the keys are in |
+| `--after MS` | the frame that many milliseconds after whatever was asked for, on its way in |
+| `--press KEYS` | keys pressed before the frame, a space between one and the next |
+| `--notice said\|done\|wrong` | a card up, at rest, as if something had just happened |
+| `--drag rail+6`, `channels-4`, `members+3` | a pane's edge dragged and let go |
+| `--composer TEXT`, `--composer-at N` | words in the box, and where the cursor sits in them |
+| `--forum NAME` | a forum or media channel open, for the grid of its posts |
+| `--channel-filter TEXT` | the channel list narrowed, for the filter at work |
+| `--viewer-zoom N` | how close the picture viewer is looking, in doublings |
+| `--latest VERSION` | the version-is-out notice, without a network |
+| `--deafened` | the frame as a deafened account |
+| `--scenery`, `--look NAME` | the look's scene, and which look |
+
+Two limits worth knowing before trusting a frame. `--press` runs the key and keeps what the
+key did to the app itself, but a key that only returns an action for the run loop (copying,
+jumping, picking a line in the palette) does nothing in a dump: `--notice` draws the card and
+a test is what covers the rest. And the fixtures are small, so a list shorter than half a page
+cannot show the difference between half a page and ten rows.
+
 ## Closing the picture viewer (branch `work/agent-ui`, 2026-12-24)
 
 The viewer used to cut straight to the room when it closed. What it drew is now kept as a

@@ -2851,11 +2851,19 @@ impl App {
     pub fn nickname_prompt(&mut self) {
         self.editing_nickname = true;
         self.prompt_guild = self.selected_guild().map(|row| row.id.clone());
+        // the box starts on the nickname this server has, so changing one letter does not
+        // mean typing the whole name again; an empty answer still puts the name back
+        let current = self
+            .snapshot
+            .members
+            .get(self.member_index)
+            .and_then(|member| member.nick.clone())
+            .unwrap_or_default();
         self.open_overlay(OverlayKind::Prompt);
         if let Some(overlay) = &mut self.overlay {
             overlay.title = Some("your nickname here".to_owned());
             overlay.hint = Some("32 characters   empty puts your name back".to_owned());
-            overlay.query = String::new();
+            overlay.query = current;
         }
     }
 
@@ -2904,9 +2912,9 @@ impl App {
         if let Some(overlay) = &mut self.overlay {
             overlay.title = Some("your name across discord".to_owned());
             overlay.hint = Some("32 characters   a name cannot be empty".to_owned());
-            // the box starts empty: the card behind it already says what the name is
-            overlay.query = String::new();
-            let _ = current;
+            // the box starts on the name the account has, so one letter can be changed
+            // without typing the whole name again
+            overlay.query = current.to_owned();
         }
     }
 

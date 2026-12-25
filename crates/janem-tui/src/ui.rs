@@ -499,6 +499,10 @@ mod tests {
             for (open, asked) in &asks {
                 let mut app = main_app();
                 open(&mut app);
+                // an empty box is the one that says what it is for
+                if let Some(overlay) = app.overlay.as_mut() {
+                    overlay.query.clear();
+                }
                 let frame = cells(&app, width, height);
                 let text = words(&frame);
                 assert!(text.contains(asked), "{width}x{height} {asked}:\n{text}");

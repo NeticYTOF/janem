@@ -9580,6 +9580,8 @@ mod tests {
         }
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
         assert!(app.editing_nickname, "the prompt is open for the nickname");
+        // the box starts on the nickname the fixture has, so it is cleared to type a new one
+        app.overlay.as_mut().unwrap().query.clear();
         for ch in "aarav".chars() {
             let _ = handle_key(&mut app, key(KeyCode::Char(ch)));
         }
@@ -9590,6 +9592,7 @@ mod tests {
         assert!(!app.editing_nickname);
         // an empty answer puts the name on the account back
         app.nickname_prompt();
+        app.overlay.as_mut().unwrap().query.clear();
         assert_eq!(
             handle_key(&mut app, key(KeyCode::Enter)),
             Action::Nickname { guild: app.selected_guild().map(|row| row.id.clone()).unwrap_or_default(), nick: String::new() }
@@ -9662,6 +9665,8 @@ mod tests {
             .position(|guild| guild.id != was)
             .expect("another server to go to");
         app.guild_index = other;
+        // the box starts on the nickname the server has, so it is cleared to type a new one
+        app.overlay.as_mut().unwrap().query.clear();
         for ch in "aarav".chars() {
             let _ = handle_key(&mut app, key(KeyCode::Char(ch)));
         }
@@ -9736,6 +9741,8 @@ mod tests {
         }
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
         assert!(app.renaming_self, "the prompt is open for your own name");
+        // the box starts on the name the card drew, so it is cleared to type a new one
+        app.overlay.as_mut().unwrap().query.clear();
         for ch in "Aarav".chars() {
             let _ = handle_key(&mut app, key(KeyCode::Char(ch)));
         }
@@ -10670,6 +10677,37 @@ mod tests {
         app.me_bio = Some("   ".to_owned());
         app.open_overlay(OverlayKind::Profile);
         assert_eq!(said(&app).as_deref(), Some("no bio"));
+    }
+
+    #[test]
+    fn the_prompts_for_your_name_and_your_nickname_start_on_what_they_are() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        app.snapshot.members[0].name = "aarav".to_owned();
+        app.snapshot.members[0].nick = Some("captain".to_owned());
+        app.rename_self_prompt("aarav");
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.query.clone()).as_deref(),
+            Some("aarav"),
+            "the name box starts on the name"
+        );
+        app.nickname_prompt();
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.query.clone()).as_deref(),
+            Some("captain"),
+            "the nickname box starts on the nickname"
+        );
+        // and with no nickname there is nothing to start on
+        app.snapshot.members[0].nick = None;
+        app.nickname_prompt();
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.query.clone()).as_deref(), Some(""));
     }
 
     #[test]

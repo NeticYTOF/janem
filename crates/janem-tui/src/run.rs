@@ -1816,6 +1816,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
             // one key somebody does not press is a list that feels stuck. where a line is
             // being typed in, a q is a q
             _ if !typing && wanted == Some(Binding::Quit) => {
+                app.forget_pending();
                 app.close_overlay();
                 return Action::None;
             }
@@ -1845,6 +1846,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
             // is typed in, a letter the file gave to closing is a letter, so esc closes
             // there whatever the file says: a popup must never trap anybody
             _ if wanted == Some(Binding::Dismiss) || (typing && key.code == KeyCode::Esc) => {
+                app.forget_pending();
                 app.close_overlay();
                 if !app.editing {
                     app.cancel_edit();
@@ -6858,6 +6860,7 @@ fn popup_mouse(app: &mut App, mouse: MouseEvent) -> Action {
             if !inside {
                 app.leader = false;
                 app.leader_typed.clear();
+                app.forget_pending();
                 app.close_overlay();
                 return Action::None;
             }
@@ -10305,6 +10308,107 @@ mod tests {
                 archived: None,
             }
         );
+    }
+
+    /// open a box, put it away with esc, then answer the status prompt: the answer has to
+    /// become the status rather than the box that was left
+    fn answered_after_esc(mut app: crate::app::App, open: fn(&mut crate::app::App)) -> Action {
+        open(&mut app);
+        let _ = handle_key(&mut app, key(KeyCode::Esc));
+        assert!(app.overlay.is_none(), "esc puts the box away");
+        app.open_overlay(OverlayKind::Prompt);
+        app.overlay.as_mut().unwrap().query = "building".to_owned();
+        handle_key(&mut app, key(KeyCode::Enter))
+    }
+
+    /// the status an answer became, or a panic saying what it became instead
+    fn became_status(action: Action) -> String {
+        match action {
+            Action::SetPresence { activity, .. } => activity.unwrap_or_default(),
+            other => panic!("a plain prompt sets the status, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_bio_prompt_left_with_esc_does_not_write_a_bio_later() {
+        let action = answered_after_esc(main_app(), crate::app::App::bio_prompt);
+        assert_eq!(became_status(action), "building");
+    }
+
+    #[test]
+    fn a_picture_prompt_left_with_esc_does_not_send_a_picture_later() {
+        let action = answered_after_esc(main_app(), crate::app::App::avatar_prompt);
+        assert_eq!(became_status(action), "building");
+    }
+
+    #[test]
+    fn a_pronouns_prompt_left_with_esc_does_not_change_pronouns_later() {
+        let action = answered_after_esc(main_app(), crate::app::App::pronouns_prompt);
+        assert_eq!(became_status(action), "building");
+    }
+
+    #[test]
+    fn a_nickname_prompt_left_with_esc_does_not_set_a_nickname_later() {
+        let action = answered_after_esc(main_app(), crate::app::App::nickname_prompt);
+        assert_eq!(became_status(action), "building");
+    }
+
+    #[test]
+    fn a_server_pronouns_prompt_left_with_esc_does_not_change_them_later() {
+        let action = answered_after_esc(main_app(), crate::app::App::guild_pronouns_prompt);
+        assert_eq!(became_status(action), "building");
+    }
+
+    #[test]
+    fn a_name_prompt_left_with_esc_does_not_change_the_name_later() {
+        let action = answered_after_esc(main_app(), |app| app.rename_self_prompt("aarav"));
+        assert_eq!(became_status(action), "building");
+    }
+
+    #[test]
+    fn a_channel_filter_left_with_esc_does_not_eat_the_next_answer() {
+        let action = answered_after_esc(main_app(), |app| {
+            app.filtering_channels = true;
+            app.open_overlay(OverlayKind::Prompt);
+        });
+        assert_eq!(became_status(action), "building");
+    }
+
+    #[test]
+    fn a_folder_name_left_with_esc_does_not_eat_the_next_answer() {
+        let action = answered_after_esc(main_app(), |app| {
+            app.naming_folder = Some(0);
+            app.open_overlay(OverlayKind::Prompt);
+        });
+        assert_eq!(became_status(action), "building");
+    }
+
+    #[test]
+    fn the_sign_out_row_asks_again_after_the_card_was_left() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        let press = |app: &mut crate::app::App| {
+            app.open_overlay(OverlayKind::Profile);
+            let at = app
+                .overlay
+                .as_ref()
+                .and_then(|overlay| overlay.items.iter().position(|item| item.label == "sign out"))
+                .expect("the card offers signing out");
+            app.overlay.as_mut().unwrap().selected = at;
+            handle_key(app, key(KeyCode::Enter))
+        };
+        assert_eq!(press(&mut app), Action::None, "the first press only asks");
+        assert!(app.confirm_signout);
+        let _ = handle_key(&mut app, key(KeyCode::Esc));
+        assert!(!app.confirm_signout, "the question goes with the card");
+        assert_eq!(press(&mut app), Action::None, "so the next press asks again");
     }
 
     #[test]

@@ -4961,6 +4961,27 @@ impl App {
         }
     }
 
+    /// forget the box that was open, so one put away without an answer leaves nothing behind
+    /// for the next one to act on
+    ///
+    /// this is not in `close_overlay` because `pick_overlay` closes the overlay before it calls
+    /// `pick_prompt`: a box that was answered still has to know what it was for
+    pub fn forget_pending(&mut self) {
+        self.filtering_channels = false;
+        self.naming_folder = None;
+        self.editing_bio = false;
+        self.editing_avatar = false;
+        self.editing_guild_pronouns = false;
+        self.editing_nickname = false;
+        self.editing_pronouns = false;
+        self.renaming_self = false;
+        self.renaming_thread = None;
+        self.prompt_guild = None;
+        // the sign-out row is armed by its first press, and a list that goes away puts its
+        // question away with it
+        self.confirm_signout = false;
+    }
+
     /// the selected guild row
     pub fn selected_guild(&self) -> Option<&GuildRow> {
         self.snapshot.guilds.get(self.guild_index)

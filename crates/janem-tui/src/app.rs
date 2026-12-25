@@ -5250,10 +5250,21 @@ fn newest_first(a: &str, b: &str) -> std::cmp::Ordering {
             }
         }
         self.save_folds();
-        self.notice = Some(if closed {
-            format!("{name} is folded")
+        // a category is stored in capitals because the list draws it as a label, and a card
+        // is a sentence: a name in one case comes down whole, and a name with capitals of
+        // its own only loses its first letter
+        let said = if name.chars().any(char::is_lowercase) {
+            match name.chars().next() {
+                Some(first) => first.to_lowercase().collect::<String>() + &name[first.len_utf8()..],
+                None => name,
+            }
         } else {
-            format!("{name} is open")
+            name.to_lowercase()
+        };
+        self.say(if closed {
+            format!("{said} is folded")
+        } else {
+            format!("{said} is open")
         });
         Some(id)
     }

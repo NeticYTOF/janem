@@ -144,6 +144,7 @@ with motion off in the settings the finished screen is drawn at once.
 | a new reaction, or one more of one, is bright | 520 ms | `ui/talk.rs` `fresh` |
 | who is typing, the count of what is below, and a changed connection fade in | 200 to 320 ms | `ui/talk.rs`, `ui/status.rs` |
 | rows of a side list slide to a new place when a section is shut or opened, or the order changes | 190 ms | `paint.rs` `long_list`, the `at:` track |
+| a row that has gone is drawn where it was while it fades | 190 ms | `paint.rs` `long_list`, the `gone:` track |
 | a popup that takes the place of another starts from its size | 170 ms | `ui/popup.rs` `Leaving::start` |
 | a light goes down the side of the list the keys came to | 520 ms | `ui/side.rs` `edge` |
 | the bar of a poll moves when somebody votes | 480 ms | `ui/talk.rs` `bar_now` |
@@ -170,22 +171,21 @@ Half a page in a side list is half of that list now, not a fixed ten rows: the k
 list's own height for it (`run::half_a_page`), so it moves the same part of the screen at
 every size. That was the fourth rough line here and it is not one any more.
 
-Still rough: the rows of a section that is shut are gone at once and only what is under them slides,
-a message that is deleted goes at once, and while the box grows the newest line can be under it
-for a frame or two. The first two want the same thing, a row that has gone being drawn for a
-moment as it goes, which is what `ui/popup.rs` `keep` and `Leaving` already do for a whole box;
-nothing does it for a row.
+A row that has gone is drawn for the moment it takes to leave, in the lists (eda30af).
+`paint::long_list` keeps what each list drew last frame - the row's key, the screen row it was on,
+and its words as their own (`Vec<(String, Style)>`, because `Row` borrows) - and a key that was
+drawn and is not drawn now is fired for 190 ms and drawn where it was, under the rows that are
+still there, veiled toward the paper by `Motion::fired`. Two guards: a list that scrolled drew
+other rows rather than fewer, and a list that changed all at once - another channel's people - is
+not rows leaving one after another, so neither fades anything. With motion off the row goes at
+once, which is what off means. `--dump-frame 80x24 --focus channels --press z --after 40` draws
+general, help and showcase where they were while voice and lounge slide up, and `--after 300` has
+them gone.
 
-What that wants, for whoever builds it: `paint::long_list` already keeps each row's place between
-frames (`at:{name}:{key}`), so the same bookkeeping says which rows have gone. It needs one map of
-what each list drew last frame - the row's key, the screen row it was on, and its words as their
-own (`Vec<(String, Style)>`, because `Row` borrows) - and, for a key that was drawn and is not
-drawn now, a `fire("gone:{name}:{key}", 190.0)`: drawn at its old row, under the rows that are
-still there, veiled toward the paper by `Motion::fired`. Two guards matter. A list that scrolled
-drew other rows, not fewer, so nothing fades when the offset moved. And a list that changed all at
-once - another channel's people - is not rows leaving one after another, so nothing fades when more
-than a couple of dozen go. With motion off `fired` answers 1.0 and the row goes at once, which is
-what off means.
+Still rough: the conversation is not a list, so a message that is deleted still goes at once, and
+while the box grows the newest line can be under it for a frame or two. The deleted message wants
+the same book in `ui/talk.rs`, where the rows are built from the messages rather than by
+`paint::long_list`.
 
 ## The card that says something happened (branch `work/agent-ui`, 2026-12-25)
 

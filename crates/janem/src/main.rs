@@ -336,6 +336,11 @@ fn main() -> anyhow::Result<()> {
                     app.snapshot.me_id = member.id.clone();
                 }
                 app.open_overlay(janem_tui::OverlayKind::Profile);
+            } else if kind == "thread-edit" {
+                // the thread's own card, which has nothing to say until a thread is open
+                let thread = app.snapshot.threads.first().cloned();
+                app.thread_open = thread.as_ref().map(|row| (row.id.clone(), row.parent_id.clone()));
+                app.open_overlay(janem_tui::OverlayKind::ThreadEdit);
             } else if kind == "thread-rename" {
                 // the prompt a rename puts on screen, so the frame shows that box and not
                 // only the menu that opens it

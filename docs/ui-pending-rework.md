@@ -33,6 +33,12 @@ this is the list to check anything against.
 | `--deafened` | the frame as a deafened account |
 | `--scenery`, `--look NAME` | the look's scene, and which look |
 
+The overlays named `bio`, `name`, `picture`, `pronouns`, `nickname` and `prompt` open the prompts
+the card and the status row open, through the same code the key goes through, so a prompt can be
+checked in a frame like anything else: `--overlay bio` at 80x24 draws `your bio    190 characters
+empty clears it` beside the title, and at 40x12 the hint takes a row of its own, whole. `--overlay
+picture` is the same for the path the picture row asks for.
+
 Two limits worth knowing before trusting a frame. `--press` runs the key and keeps what the
 key did to the app itself, but a key that only returns an action for the run loop (copying,
 jumping, picking a line in the palette) does nothing in a dump: `--notice` draws the card and

@@ -272,6 +272,11 @@ account you are signed in as. Nothing new was drawn anywhere else.
 | your own card can set your nickname here | 58e4a7d | a row and a prompt, only drawn while a server is open |
 | your own card can set the pronouns this server shows | 439948f | a row, a prompt, and a new call to PATCH /guilds/{guild}/members/@me |
 | the docs say what the card can change now | 7352a43 | parity.md and roadmap.md, no code |
+| a prompt about a server answers for that server | a6fc390 | the nickname and the server pronouns go to the server the card was opened in, not to whichever one the rail has moved to |
+| every prompt says what an answer looks like | b9ee39c | a hint in the prompt's own line: 190 characters for the bio, 32 for a name and a nickname, 40 for pronouns, the picture's path |
+| a refused answer stays in its prompt | 313fd67 | an empty name and a path that does not open reopen the prompt with the reason in its line, instead of a notice at the bottom |
+| the picture is shown before it is sent | d0196e6 | the viewer opens on the picture, enter sends it, esc keeps the one that is there, and the file keys do nothing while it is a question |
+| the card's prompt can be dumped | c36b87b | the brief says how, and that `--overlay picture --press enter` is the refusal |
 
 The other UI since f944e65 is not described here; it is the owner's own work and lives in
 his commits (scenery, sharp pictures, the rail, the lists, the login screen). This file is

@@ -406,16 +406,18 @@ night in db8e2b0; what is left below is the rest:
   docs.discord.food/resources/user, where the user object, the profile metadata object and both
   PATCH endpoints all say max 40, and the community limit tables agree. One of those tables claims
   the bio went to 300 in September 2026; Discord's own article and the unofficial reference both
-  still say 190, so 190 stands. Nothing checks a length before the call, so a bio past 190 is cut
-  rather than refused.
+  still say 190, so 190 stands. A length is checked before the call now (d6c494d): an answer
+  past the cap comes back with the count rather than being cut.
 - **Nothing is optimistically applied.** Every one of these waits for the gateway to send
   the change back, so the card behind the prompt shows the old value until the round trip
   lands. That is deliberate (one answer, from one place) but it looks like nothing happened
   for a moment.
 - **A refused answer is said in the prompt** (since this list was written, `run::again`): an
-  empty name and a picture path that does not open reopen the prompt with what was typed and
-  the reason in its own line, so it is fixed where it was written rather than found again on
-  the card. A call that fails after the answer was accepted is still a one-line notice, since
+  empty name, a picture path that does not open, and since d6c494d an answer longer than
+  Discord takes - the bio's 190, the pronouns' and the server pronouns' 40, the nickname's and
+  the name's 32 - all reopen the prompt with what was typed and the reason in its own line, so
+  it is fixed where it was written rather than found again on the card. The frames are
+  `--overlay bio --press` 240 letters and `enter`, at 80x24 and 140x40. A call that fails after the answer was accepted is still a one-line notice, since
   there is no field left to put it against.
 - **None of it has been run against a live account.** The picture, pronoun, nickname and
   guild-pronoun calls have unit tests and the shapes Discord documents, and nothing more.

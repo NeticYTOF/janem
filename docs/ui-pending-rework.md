@@ -449,6 +449,33 @@ wrong thing to Discord, so they are the two to fix first whatever the order says
   thread rename, and it passes only because `open_overlay` clears `renaming_thread` and
   `rename_thread_prompt` sets it again afterwards. The other six flags have no such clearing, so
   that test is the template for the missing ones, not evidence that they are covered.
+
+  The shape of the fix, so it does not have to be worked out again:
+
+  ```rust
+  // app.rs, beside close_overlay. not in close_overlay itself, because pick_overlay
+  // closes the overlay before it calls pick_prompt: an answered box still has to know
+  // what it was for
+  pub fn forget_pending(&mut self) {
+      self.filtering_channels = false;
+      self.naming_folder = None;
+      self.editing_bio = false;
+      self.editing_avatar = false;
+      self.editing_guild_pronouns = false;
+      self.editing_nickname = false;
+      self.editing_pronouns = false;
+      self.renaming_self = false;
+      self.renaming_thread = None;
+      self.prompt_guild = None;
+      // the sign-out row is armed by its first press, and a list that goes away puts
+      // its question away with it
+      self.confirm_signout = false;
+  }
+  ```
+
+  called from the three places a box is put away rather than answered: `run.rs:1818`
+  (the `q` arm), `run.rs:1847` (the dismiss arm, which is `esc`), and `run.rs:6861`
+  (a click outside the popup), each just before its `close_overlay()`.
 - **The sign-out confirm stays armed after `esc`, the same way.** `ask_to_sign_out` (`run.rs:3430`)
   sets `confirm_signout` on the first press and clears it only on the second, so closing the card
   - or the settings list, which offers the same row - between the two presses leaves it armed:

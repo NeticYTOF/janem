@@ -255,6 +255,24 @@ pub struct Row<'a> {
     pub heading: bool,
 }
 
+/// a row of a list as it was drawn, so that a row which has gone can be drawn for the moment it
+/// takes to leave
+#[derive(Debug, Default)]
+pub struct Drawn {
+    /// what the row is called between frames
+    pub key: String,
+    /// the screen row it was on
+    pub y: u16,
+    /// its words, kept as its own because a row only borrows them
+    pub left: Vec<(String, Style)>,
+    /// what was true of it, against the right edge
+    pub right: Vec<(String, Style)>,
+    /// drawn this frame
+    pub here: bool,
+    /// on its way out
+    pub leaving: bool,
+}
+
 /// where a list is scrolled to
 ///
 /// it stays where it `was` until the cursor comes within two rows of its edge, and then
@@ -395,6 +413,74 @@ pub fn long_list(
     if gaps.iter().any(|gap| *gap != 0) {
         order.sort_by_key(|at| (selected == Some(at + offset), gaps[*at] != 0));
     }
+    // a row that has gone is drawn for the moment it takes to leave, the way a popup folds away
+    // when it is closed. what this list drew last frame is what says which rows have gone
+    let mut book = app.list_rows.borrow_mut();
+    let drawn = book.entry(name.to_owned()).or_default();
+    for row in drawn.iter_mut() {
+        row.here = false;
+    }
+    let owned = |spans: &[Span]| -> Vec<(String, Style)> {
+        spans.iter().map(|span| (span.content.to_string(), span.style)).collect()
+    };
+    for at in order.iter().copied() {
+        let row = &rows[at + offset - first];
+        if row.key.is_empty() {
+            continue;
+        }
+        let y = i32::from(area.y) + at as i32 + gaps[at];
+        if y < i32::from(area.y) || y >= i32::from(area.bottom()) {
+            continue;
+        }
+        let (left, right) = (owned(&row.left), owned(&row.right));
+        match drawn.iter_mut().find(|seen| seen.key == row.key) {
+            Some(seen) => {
+                seen.y = y as u16;
+                seen.here = true;
+                seen.leaving = false;
+                seen.left = left;
+                seen.right = right;
+            }
+            None => drawn.push(Drawn {
+                key: row.key.clone(),
+                y: y as u16,
+                left,
+                right,
+                here: true,
+                leaving: false,
+            }),
+        }
+    }
+    // a row that is gone starts going now. a list that scrolled drew other rows rather than
+    // fewer of them, and a list that changed all at once - another channel's people - is not
+    // rows leaving one after another
+    let gone = drawn.iter().filter(|seen| !seen.here && !seen.leaving).count();
+    if slides && was == Some(offset) && gone > 0 && gone <= 24 {
+        for seen in drawn.iter_mut().filter(|seen| !seen.here && !seen.leaving) {
+            app.motion.fire(&format!("gone:{name}:{}", seen.key), 190.0);
+            seen.leaving = true;
+        }
+    }
+    for seen in drawn.iter().filter(|seen| !seen.here && seen.leaving) {
+        let share = app.motion.fired(&format!("gone:{name}:{}", seen.key));
+        if share >= 1.0 || seen.y < area.y || seen.y >= area.bottom() {
+            continue;
+        }
+        let left: Vec<Span> =
+            seen.left.iter().map(|(text, style)| Span::styled(text.clone(), *style)).collect();
+        let right: Vec<Span> =
+            seen.right.iter().map(|(text, style)| Span::styled(text.clone(), *style)).collect();
+        let line = Rect { y: seen.y, height: 1, ..area };
+        let right_width = width_of(&right) as u16;
+        let edge = area.right().saturating_sub(1);
+        let limit = if right_width > 0 { edge.saturating_sub(right_width + 1) } else { edge };
+        write(buf, area.x + 2, line.y, limit, &left);
+        write(buf, edge.saturating_sub(right_width), line.y, edge, &right);
+        veil(buf, line, theme.paper(), share);
+    }
+    drawn.retain(|seen| {
+        seen.here || (seen.leaving && app.motion.fired(&format!("gone:{name}:{}", seen.key)) < 1.0)
+    });
     for (row, index) in order.into_iter().map(|at| (&rows[at + offset - first], at + offset)) {
         let y = i32::from(area.y) + (index - offset) as i32 + gaps[index - offset];
         if y < i32::from(area.y) || y >= i32::from(area.bottom()) {

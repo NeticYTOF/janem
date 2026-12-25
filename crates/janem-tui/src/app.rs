@@ -2502,6 +2502,9 @@ pub struct App {
     /// how far each list was scrolled last frame, so a list stays still while the cursor
     /// walks about inside it
     pub list_offsets: std::cell::RefCell<std::collections::HashMap<String, usize>>,
+    /// the rows each list drew last frame, so a row that has gone can be drawn for the moment it
+    /// takes to leave
+    pub list_rows: std::cell::RefCell<std::collections::HashMap<String, Vec<crate::paint::Drawn>>>,
     /// where the popup is, and the row each of its entries was drawn on, for the mouse
     pub popup_area: std::cell::Cell<ratatui::layout::Rect>,
     /// the screen row and the entry on it
@@ -2636,6 +2639,7 @@ impl App {
             editor_wanted: false,
             pinned_emoji: Vec::new(),
             list_offsets: Default::default(),
+            list_rows: Default::default(),
             popup_area: Default::default(),
             popup_rows: Default::default(),
             folders: Vec::new(),

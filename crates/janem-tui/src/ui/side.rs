@@ -1007,4 +1007,36 @@ mod tests {
         app.closed_folders = vec!["9".into()];
         assert!(rail(&app).iter().any(|entry| entry.row.name == "2 servers"));
     }
+
+    #[test]
+    fn a_row_that_has_gone_is_drawn_for_the_moment_it_takes_to_leave() {
+        let app = App::new(Theme::default());
+        app.motion.advance(0.0);
+        let area = Rect::new(0, 0, 20, 6);
+        let said = |buf: &Buffer| {
+            (0..area.height)
+                .map(|y| (0..area.width).map(|x| buf[(x, y)].symbol().to_owned()).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let row = |key: &str, words: &str| Row {
+            key: key.to_owned(),
+            left: vec![Span::raw(words.to_owned())],
+            ..Row::default()
+        };
+        let three = [row("a", "one"), row("b", "two"), row("c", "three")];
+        let mut buf = Buffer::empty(area);
+        paint::list(&mut buf, &app, "gone-test", area, &three, Some(0), true, Color::Reset);
+        assert!(said(&buf).contains("three"), "{}", said(&buf));
+        // the third row goes, and is drawn where it was while it goes
+        let two = [row("a", "one"), row("b", "two")];
+        let mut buf = Buffer::empty(area);
+        paint::list(&mut buf, &app, "gone-test", area, &two, Some(0), true, Color::Reset);
+        assert!(said(&buf).contains("three"), "still drawn as it goes: {}", said(&buf));
+        // and it is gone once the moment is over
+        app.motion.advance(200.0);
+        let mut buf = Buffer::empty(area);
+        paint::list(&mut buf, &app, "gone-test", area, &two, Some(0), true, Color::Reset);
+        assert!(!said(&buf).contains("three"), "gone when it has gone: {}", said(&buf));
+    }
 }

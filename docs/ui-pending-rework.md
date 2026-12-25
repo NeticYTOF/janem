@@ -202,7 +202,13 @@ cannot show this one: deleting goes through the run loop, which `--press` does n
 is `a_message_that_is_deleted_is_drawn_for_the_moment_it_takes_to_leave`, which draws the screen,
 takes the last message off the snapshot and draws again, then lets the moment pass.
 
-Still rough: while the box grows the newest line can be under it for a frame or two.
+Still rough, though reading it on 2026-12-25 found no way for it to happen: while the box grows the
+newest line was said to sit under it for a frame or two. `ui.rs` `conversation` lays the window out
+every frame with the box's own animated height (`motion.to("strip", ...)`, floored at
+`write::least`), and `ui/write.rs` `composer` draws only inside the rows it was given, so the
+conversation and the box cannot disagree about where the box starts. A dump could not show it
+either (`--state long --composer ... --after 40` and `--after 90`). If it is ever seen again it is
+worth a frame, because nothing in the layout explains it.
 
 The line that says who is typing fits itself now. It used to be written clipped at the pane edge, so
 a conversation whose typers have long names ended on "and" with nothing after it; when the whole

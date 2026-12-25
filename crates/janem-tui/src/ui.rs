@@ -292,6 +292,7 @@ fn main(buf: &mut Buffer, app: &App, area: Rect) {
         // filled in by the header when it draws a count, so a frame with none leaves it
         // empty rather than pointing at where the last one was
         header_threads: None,
+        notice_card: None,
         composer: Rect::default(),
         look_button: None,
     });
@@ -2596,6 +2597,15 @@ mod tests {
         talk::notice(&mut buf, &app, area);
         let said: String = buf.content.iter().map(|cell| cell.symbol()).collect();
         assert!(said.contains("that did not work"), "the news was said nowhere: {said:?}");
+    }
+
+    #[test]
+    fn a_drawn_notice_card_is_written_down_for_the_mouse() {
+        let mut app = main_app();
+        app.wrong("that did not work");
+        app.motion.set(false);
+        let _ = cells(&app, 80, 24);
+        assert!(app.regions.get().notice_card.is_some(), "the mouse does not know where it is");
     }
 
     #[test]

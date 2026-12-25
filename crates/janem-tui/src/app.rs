@@ -1485,6 +1485,9 @@ pub struct Regions {
     pub composer: ratatui::layout::Rect,
     /// the theme's name on the bottom line, the same way: pressing it opens the list
     pub look_button: Option<(u16, u16, u16)>,
+    /// the notice card, when one was drawn: it sits over the conversation, and a click on
+    /// it is not a click on what is under it
+    pub notice_card: Option<ratatui::layout::Rect>,
 }
 
 /// somewhere to go: one channel, in whichever server
@@ -2890,6 +2893,13 @@ impl App {
     pub fn deafened_set(&mut self, on: bool) {
         self.self_deaf.set(on);
         self.save_setting("ui", "self_deaf", if on { "on" } else { "off" });
+    }
+
+    /// whether a point is on the notice card that was drawn last frame
+    pub fn on_notice(&self, x: u16, y: u16) -> bool {
+        self.regions.get().notice_card.is_some_and(|card| {
+            x >= card.x && x < card.right() && y >= card.y && y < card.bottom()
+        })
     }
 
     /// whether a pane is hidden by hand
@@ -5870,6 +5880,22 @@ mod tests {
         app.age_notices();
         assert!(app.notice.is_some(), "the second saying was cut short by the first");
         assert!(app.notice_since.elapsed().as_secs() < 2, "the clock did not start again");
+    }
+
+    #[test]
+    fn a_click_on_the_notice_card_is_not_a_click_on_what_is_under_it() {
+        let mut app = App::new(Theme::default());
+        let mut regions = app.regions.get();
+        regions.notice_card = Some(ratatui::layout::Rect::new(10, 2, 20, 4));
+        app.regions.set(regions);
+        assert!(app.on_notice(10, 2), "the near corner of the card is on it");
+        assert!(app.on_notice(29, 5), "the far corner of the card is on it");
+        assert!(!app.on_notice(9, 2), "a column before the card is not on it");
+        assert!(!app.on_notice(30, 5), "a column after the card is not on it");
+        assert!(!app.on_notice(10, 6), "a row below the card is not on it");
+        // and with no card drawn, nothing is on it
+        app.regions.set(crate::app::Regions::default());
+        assert!(!app.on_notice(10, 2), "a click landed on a card that is not there");
     }
 
     #[test]

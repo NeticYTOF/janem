@@ -1360,6 +1360,11 @@ pub(super) fn notice(buf: &mut Buffer, app: &App, area: Rect) -> bool {
         width: wide.saturating_sub(late),
         height: tall,
     };
+    // the mouse has to know where it went, or a click on the card lands on a message the
+    // person cannot see
+    let mut regions = app.regions.get();
+    regions.notice_card = Some(card);
+    app.regions.set(regions);
     paint::frame(buf, theme, card, theme.color(edge));
     for (row, line) in lines.iter().enumerate() {
         let y = card.y + 1 + row as u16;

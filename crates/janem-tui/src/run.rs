@@ -3718,6 +3718,11 @@ fn mouse_event(app: &mut App, mouse: MouseEvent) -> Action {
     if matches!(app.screen, Screen::Login(_)) {
         return Action::None;
     }
+    // a notice is drawn over the conversation, so a click on it is not a click on a message
+    // under it: what is under it is a message nobody can see
+    if app.on_notice(mouse.column, mouse.row) {
+        return Action::None;
+    }
     let under = app.pane_at(mouse.column, mouse.row);
     let regions = app.regions.get();
     if app.overlay.is_some() {

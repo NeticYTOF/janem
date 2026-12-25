@@ -182,10 +182,20 @@ once, which is what off means. `--dump-frame 80x24 --focus channels --press z --
 general, help and showcase where they were while voice and lounge slide up, and `--after 300` has
 them gone.
 
-Still rough: the conversation is not a list, so a message that is deleted still goes at once, and
-while the box grows the newest line can be under it for a frame or two. The deleted message wants
-the same book in `ui/talk.rs`, where the rows are built from the messages rather than by
-`paint::long_list`.
+Still rough: a message that is deleted still goes at once, and while the box grows the newest line
+can be under it for a frame or two.
+
+The deleted message is not the lists' problem and it wants a different book. `ui/talk.rs` `messages`
+does not draw rows through `paint::long_list`: it lays every message into `Piece`s (`spans` says
+where each one starts and ends in line space), keeps each message's laid lines in `Memory::laid` by
+its id, and slides the window with `Memory::anchor` - the cursor's message and where its first line
+sat - so what goes or arrives keeps the rest where the eye left it. What is missing is only the
+drawing of the message that has gone. Its lines are in `laid` from the last frame, so it wants the
+screen row it was drawn on kept beside them (a second map of id to row is the smallest thing that
+fits), fired for 190 ms on the frame its id stops being in `app.snapshot.messages`, and drawn under
+the rest, veiled toward the paper, the way `paint::long_list` now draws a row that has gone. A frame
+cannot show it: deleting goes through the run loop, which `--press` does not run, so a test that
+draws `messages` twice with the snapshot changed in between is what proves it.
 
 ## The card that says something happened (branch `work/agent-ui`, 2026-12-25)
 

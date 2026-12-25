@@ -145,6 +145,7 @@ with motion off in the settings the finished screen is drawn at once.
 | who is typing, the count of what is below, and a changed connection fade in | 200 to 320 ms | `ui/talk.rs`, `ui/status.rs` |
 | rows of a side list slide to a new place when a section is shut or opened, or the order changes | 190 ms | `paint.rs` `long_list`, the `at:` track |
 | a row that has gone is drawn where it was while it fades | 190 ms | `paint.rs` `long_list`, the `gone:` track |
+| a message that has gone is drawn where it was while it fades | 190 ms | `ui/talk.rs` `messages`, `Memory::rows` and `Memory::going` |
 | a popup that takes the place of another starts from its size | 170 ms | `ui/popup.rs` `Leaving::start` |
 | a light goes down the side of the list the keys came to | 520 ms | `ui/side.rs` `edge` |
 | the bar of a poll moves when somebody votes | 480 ms | `ui/talk.rs` `bar_now` |
@@ -182,20 +183,16 @@ once, which is what off means. `--dump-frame 80x24 --focus channels --press z --
 general, help and showcase where they were while voice and lounge slide up, and `--after 300` has
 them gone.
 
-Still rough: a message that is deleted still goes at once, and while the box grows the newest line
-can be under it for a frame or two.
+A message that has gone is drawn for the moment it takes to leave too (11855be). `ui/talk.rs`
+`messages` keeps the screen rows each message was drawn on in `Memory::rows`, and a message whose id
+is no longer in the snapshot keeps the lines `Memory::laid` already had for it, fired for 190 ms and
+drawn where it was, under everything still there, veiled toward the paper - the recipe the lists got
+in eda30af. A channel that changed is not a message going, so nothing fades across a switch. A frame
+cannot show this one: deleting goes through the run loop, which `--press` does not run, so the proof
+is `a_message_that_is_deleted_is_drawn_for_the_moment_it_takes_to_leave`, which draws the screen,
+takes the last message off the snapshot and draws again, then lets the moment pass.
 
-The deleted message is not the lists' problem and it wants a different book. `ui/talk.rs` `messages`
-does not draw rows through `paint::long_list`: it lays every message into `Piece`s (`spans` says
-where each one starts and ends in line space), keeps each message's laid lines in `Memory::laid` by
-its id, and slides the window with `Memory::anchor` - the cursor's message and where its first line
-sat - so what goes or arrives keeps the rest where the eye left it. What is missing is only the
-drawing of the message that has gone. Its lines are in `laid` from the last frame, so it wants the
-screen row it was drawn on kept beside them (a second map of id to row is the smallest thing that
-fits), fired for 190 ms on the frame its id stops being in `app.snapshot.messages`, and drawn under
-the rest, veiled toward the paper, the way `paint::long_list` now draws a row that has gone. A frame
-cannot show it: deleting goes through the run loop, which `--press` does not run, so a test that
-draws `messages` twice with the snapshot changed in between is what proves it.
+Still rough: while the box grows the newest line can be under it for a frame or two.
 
 ## The card that says something happened (branch `work/agent-ui`, 2026-12-25)
 

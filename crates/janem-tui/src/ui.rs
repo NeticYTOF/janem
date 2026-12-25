@@ -2565,8 +2565,10 @@ mod tests {
         app.snapshot.channels[at].name = "a-name-far-too-long-for-the-rail-to-hold".into();
 
         let frame = crate::dump_frame(&app, 100, 30);
+        // the header over the panes names the channel too, so this looks below it
         let row = frame
             .lines()
+            .skip(1)
             .find(|line| line.contains(" a-name"))
             .unwrap_or_default()
             .to_owned();

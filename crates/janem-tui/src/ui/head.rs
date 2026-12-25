@@ -9,6 +9,7 @@ use ratatui::layout::Rect;
 use ratatui::text::Span;
 
 use crate::app::App;
+use super::text::fit;
 use crate::paint;
 use crate::theme::Token;
 
@@ -36,9 +37,36 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, area: Rect) {
         right.push(Span::styled(format!("{} deafened", theme.icons.deafened), theme.style(Token::Warn)));
     }
     let wide = paint::width_of(&right) as u16;
+    let began = paint::width_of(&left) as u16;
     // a line with no room for both would run them together, and the name is the one that
     // stays: a version that is out is worth reading only once the rest of it is
-    if wide > 0 && area.width > paint::width_of(&left) as u16 + wide + 4 {
+    if wide > 0 && area.width > began + wide + 4 {
         paint::write(buf, area.right().saturating_sub(wide + 1), area.y, area.right(), &right);
     }
+    // and where the keys are, in the middle, in the room the two ends leave. it is the
+    // first thing to go when the window is narrow, because the panes below say the same
+    // thing and they say it in full
+    let spare = area.width.saturating_sub(began + wide + 6);
+    if spare > 8
+        && let Some(place) = place(app)
+    {
+        let said = fit(&place, spare as usize - 2);
+        let at = area.x + 1 + began + 2;
+        paint::write(buf, at, area.y, area.right(), &[Span::styled(said, theme.style(Token::Faint))]);
+    }
+}
+
+/// where the keys are: the server and the channel in it
+///
+/// the direct messages are a server with no name of its own, so there the channel is
+/// what the middle says
+fn place(app: &App) -> Option<String> {
+    let guild = app.selected_guild()?;
+    let channel = app.selected_channel()?;
+    let server = guild.name.trim();
+    Some(if server.is_empty() {
+        channel.name.clone()
+    } else {
+        format!("{server} / {}", channel.name)
+    })
 }

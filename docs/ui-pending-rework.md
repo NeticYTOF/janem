@@ -199,7 +199,9 @@ the left, cut to the room that leaves, and `? keys` stays at the far end. At 40x
 ` that did not work               ? keys`.
 
 Still rough: the foot is one row, so at those sizes the news costs the rest of the hints for
-the few seconds it is up.
+the few seconds it is up. And the card is drawn over the conversation rather than taking the
+mouse with it: a click on the card is a click on whatever is under it, which is a message the
+person cannot see.
 
 ## Popups and small windows
 

@@ -136,7 +136,7 @@ post with no way to take it off.
 | `leader` | `space` | open the leader window, a short list of single letters |
 | `stickers` | `G` | the sticker picker: this server's stickers, then discord's packs |
 | `push_to_talk` | `ctrl+t` | hold to talk in a call; one press toggles where the terminal cannot report a release |
-| `dismiss` | `esc` | close the overlay, then the thread, then the notice |
+| `dismiss` | `esc` | close the overlay, then the thread, then a forum's post list, then the notice, and only then move the keys back a pane |
 | `quit` | `q` | quit |
 | `half_page_down` | `ctrl+d`, `pagedown` | half a page down the conversation, stopping inside a message too tall for the window. in a list or a popup it moves the cursor |
 | `half_page_up` | `ctrl+u`, `pageup` | half a page up the same way, pulling older messages at the top. the page keys also work while a draft is being written |

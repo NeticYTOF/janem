@@ -495,3 +495,39 @@ night in db8e2b0; what is left below is the rest:
   the other list says "press enter again and the session is forgotten" the moment it opens. It
   is the same class as the flags above and belongs in the same fix: the confirm is another thing
   that has to be forgotten when the box that asked for it goes.
+
+## The card says what things are, and a value too long for its column (branch `work/agent-ui`, 2026-12-26)
+
+Your own card is a list of things you can change, and most of its rows used to say what an
+empty answer does rather than what the thing is: "empty clears them" on both pronouns rows,
+and nothing at all about the bio or the nickname. This stretch made the rows say the value.
+
+- **the bio row says the bio** (7dfeec7): `app.rs` `profile_items`, from `app.me_bio`, which
+  arrives on `ClientEvent::OwnProfile` after the profile fetch. The first line only, and "no
+  bio" when there is none or it is blank.
+- **the name and nickname prompts start on what they change** (77c29c8): `rename_self_prompt`
+  and `nickname_prompt` open with the current value in the box, so the prompt is an edit and
+  not a retype. A nickname that is not set opens empty, since an empty answer is what clears it.
+- **a value with more to say than its column goes under its label** (b431a2d): `ui/popup.rs`
+  `rows`, the `VALUE_FLOOR` constant. The label column is six tenths of the card at most and
+  now never leaves a value fewer than fourteen columns; a value that still does not fit is not
+  cut - it is drawn on the line under its label at the width of the card. Before this the bio
+  read "the homelab box..." at both 80x24 and 140x40.
+- **the pronouns row says the pronouns** (c94667f): `model::Profile::pronouns` (forty
+  characters, absent when none is set or the profile is private, from the profile object in
+  docs.discord.food/resources/user), carried on `ClientEvent::OwnProfile` beside the bio, and
+  the row says them or "none set". The rule about an empty answer stays in the prompt's hint.
+
+Still rough:
+
+- **the card is a menu, not a form** (POPUP-018). Every row is a thing to press, and the values
+  beside them are read-only; there is no place on the card to type in.
+- **the server pronouns row still says the rule.** That value is on the profile fetched with
+  `?guild_id=`, which is a second fetch the client does not make yet, so
+  `change your pronouns here` says "empty clears them" while the row above it says he/him.
+- **no dev binary on this machine.** `cargo build` dies with `rustc-LLVM ERROR: out of memory`
+  while linking, three times over, on the dev profile; the test profile compiles fine. The
+  frames above come from `run::tests::the_card_at_both_sizes_says_what_the_bio_and_the_nickname_are`,
+  which draws the card at 80x24 and 140x40 through `dump_frame` and prints both, so a card
+  frame is `cargo test -j 1 -p janem-tui --lib the_card_at_both_sizes -- --nocapture` rather
+  than `--overlay profile-you` until a build links.

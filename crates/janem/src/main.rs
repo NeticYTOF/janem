@@ -277,6 +277,9 @@ fn main() -> anyhow::Result<()> {
                 app.pronouns_prompt();
             } else if kind == "nickname" {
                 app.nickname_prompt();
+            } else if kind == "pronouns-here" {
+                // the server's pronouns prompt: it needs a server open, and a dump has one
+                app.guild_pronouns_prompt();
             } else if kind == "avatar-preview" {
                 // the picture row's preview: the picture in the viewer, with the line that says
                 // what the keys do, before anything is sent
@@ -351,7 +354,7 @@ fn main() -> anyhow::Result<()> {
                     app.rename_thread_prompt(&row.id, &row.name);
                 }
             } else {
-                app.open_overlay(overlay_kind(kind));
+                app.open_overlay(overlay_kind(kind)?);
             }
             // after the overlay is up, whichever way it went up: the fixture picture is
             // opened by the branch above rather than by open_overlay
@@ -2100,8 +2103,8 @@ fn ui_number(config: &Config, key: &str, fallback: u16) -> u16 {
     }
 }
 
-fn overlay_kind(kind: &str) -> janem_tui::OverlayKind {
-    match kind {
+fn overlay_kind(kind: &str) -> anyhow::Result<janem_tui::OverlayKind> {
+    Ok(match kind {
         "switcher" => janem_tui::OverlayKind::Switcher,
         "leader" => janem_tui::OverlayKind::Leader,
         "themes" => janem_tui::OverlayKind::Looks,
@@ -2134,8 +2137,11 @@ fn overlay_kind(kind: &str) -> janem_tui::OverlayKind {
     "streams" => janem_tui::OverlayKind::Streams,
     "call-audio" => janem_tui::OverlayKind::CallAudio,
         "confirm" => janem_tui::OverlayKind::Confirm,
-        _ => janem_tui::OverlayKind::Palette,
-    }
+        // the palette is a name of its own now: anything else is a misspelling, and a dump
+        // that drew the palette for a name nobody checked is a frame that proves nothing
+        "palette" => janem_tui::OverlayKind::Palette,
+        other => anyhow::bail!("there is no overlay called {other}"),
+    })
 }
 
 fn load_theme(path: &Option<PathBuf>) -> Theme {

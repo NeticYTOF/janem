@@ -2308,6 +2308,8 @@ pub struct App {
     pub downloads: Vec<DownloadRow>,
     /// the picture the viewer is drawing, by the path it is cached at
     pub viewing: Option<String>,
+    /// the picture the picture row was given, while it is being looked at before it is sent
+    pub pending_avatar: Option<String>,
     /// the message whose files the viewer is walking, when they are a message's rather than
     /// the ones held under the box
     pub viewer_message: Option<String>,
@@ -2636,6 +2638,7 @@ impl App {
             failed_media: std::collections::HashMap::new(),
             downloads: Vec::new(),
             viewing: None,
+            pending_avatar: None,
             viewer_zoom: 0,
             viewer_message: None,
             viewer_at: 0,
@@ -2824,6 +2827,20 @@ impl App {
             overlay.hint = Some("32 characters   empty puts your name back".to_owned());
             overlay.query = String::new();
         }
+    }
+
+    /// the picture the picture row was given, shown before it is sent
+    ///
+    /// the picture is looked at in the viewer, with the line that says what the keys do, so a
+    /// path that reads is never sent sight unseen
+    pub fn preview_avatar(&mut self, path: &str) {
+        self.pending_avatar = Some(path.to_owned());
+        self.viewing = Some(path.to_owned());
+        self.viewer_zoom = 0;
+        let mut overlay = Overlay::of(OverlayKind::Viewer, Vec::new());
+        overlay.title = Some("your new picture".to_owned());
+        overlay.hint = Some("enter sends it   esc keeps the one that is there".to_owned());
+        self.overlay = Some(overlay);
     }
 
     /// the prompt that changes the pronouns on this account's profile

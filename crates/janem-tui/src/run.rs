@@ -2417,6 +2417,36 @@ fn call_audio_key(app: &mut App, key: &KeyEvent) -> Action {
 
 /// the keys of the picture viewer, which has a file up and no list
 fn viewer_key(app: &mut App, key: &KeyEvent) -> Action {
+    // a picture the picture row was given is looked at before it is sent: enter sends it, esc
+    // keeps the one that is there
+    if let Some(path) = app.pending_avatar.clone() {
+        // enter sends it, the way enter saves the line that named the picture, and the keys the
+        // viewer already gives to opening a file send it too
+        let sends = key.code == KeyCode::Enter
+            || matches!(
+                app.keymap.lookup_in_viewer(key),
+                Some(Binding::ViewerPlay | Binding::OpenSelected)
+            );
+        match app.keymap.lookup_in_viewer(key) {
+            _ if sends => {
+                app.pending_avatar = None;
+                app.close_overlay();
+                return match App::avatar_data_uri(&path) {
+                    Ok(data_uri) => Action::EditAvatar { data_uri },
+                    Err(reason) => {
+                        app.notice = Some(reason);
+                        Action::None
+                    }
+                };
+            }
+            Some(Binding::Dismiss) => {
+                app.pending_avatar = None;
+                app.close_overlay();
+                return Action::None;
+            }
+            _ => {}
+        }
+    }
     let files = app.viewer_files();
     let file = files.get(app.viewer_at).cloned();
     match app.keymap.lookup_in_viewer(key) {
@@ -3595,7 +3625,11 @@ fn pick_prompt(app: &mut App, text: &str) -> Action {
     // here so a path that does not open says so instead of sending nothing
     if std::mem::take(&mut app.editing_avatar) {
         return match crate::app::App::avatar_data_uri(text) {
-            Ok(data_uri) => Action::EditAvatar { data_uri },
+            // the picture is looked at before it is sent, and the viewer's enter sends it
+            Ok(_) => {
+                app.preview_avatar(text);
+                Action::None
+            }
             Err(reason) => {
                 app.editing_avatar = true;
                 again(app, "the path to your picture", text, &reason);
@@ -9398,11 +9432,24 @@ mod tests {
         for ch in path.to_string_lossy().chars() {
             let _ = handle_key(&mut app, key(KeyCode::Char(ch)));
         }
+        // the picture is looked at before it is sent, and the viewer's enter sends it
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.pending_avatar.is_some(), "the picture is up to be looked at");
         assert_eq!(
             handle_key(&mut app, key(KeyCode::Enter)),
             Action::EditAvatar { data_uri: "data:image/png;base64,AQIDBA==".to_owned() }
         );
-        assert!(!app.editing_avatar);
+        assert!(app.pending_avatar.is_none());
+        // and esc leaves the one that is there alone
+        app.avatar_prompt();
+        for ch in path.to_string_lossy().chars() {
+            let _ = handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.pending_avatar.is_some());
+        assert_eq!(handle_key(&mut app, key(KeyCode::Esc)), Action::None);
+        assert!(app.pending_avatar.is_none(), "nothing was sent");
+        assert!(!matches!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::Viewer)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

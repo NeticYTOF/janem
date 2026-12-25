@@ -481,17 +481,30 @@ pub(super) fn draw_picture(buf: &mut Buffer, app: &App, overlay: &Overlay, area:
             paint::write(buf, x, y, inner.right(), &[Span::styled(line, theme.style(Token::Muted))]);
         }
     }
-    let mut hints = vec![
-        format!("{} link", key(Binding::ViewerCopyUrl)),
-        format!("{} save", key(Binding::ViewerSave)),
-        format!("{} open", key(Binding::ViewerPlay)),
-        format!("{}/{} zoom", key(Binding::ZoomIn), key(Binding::ZoomOut)),
-        format!("{} fit", key(Binding::ZoomToggle)),
-    ];
-    if files.len() > 1 {
+    // a picture the picture row was given is looked at before it is sent, so the line says what
+    // sends it rather than what can be done with a file. the key that sends is the one kept
+    // when the line is too long for the card
+    let sending = app.pending_avatar.is_some();
+    let mut hints = if sending {
+        vec![
+            format!("{} keeps the one there", key(Binding::Dismiss)),
+            format!("{} sends it", key(Binding::Open)),
+        ]
+    } else {
+        vec![
+            format!("{} link", key(Binding::ViewerCopyUrl)),
+            format!("{} save", key(Binding::ViewerSave)),
+            format!("{} open", key(Binding::ViewerPlay)),
+            format!("{}/{} zoom", key(Binding::ZoomIn), key(Binding::ZoomOut)),
+            format!("{} fit", key(Binding::ZoomToggle)),
+        ]
+    };
+    if files.len() > 1 && !sending {
         hints.insert(0, format!("{}/{} next", key(Binding::MoveDown), key(Binding::MoveUp)));
     }
-    hints.push(format!("{} closes", key(Binding::Dismiss)));
+    if !sending {
+        hints.push(format!("{} closes", key(Binding::Dismiss)));
+    }
     // whole keys give way from the middle, and the way out is the last to go
     while hints.len() > 1 && cell_width(&hints.join("  ")) + 4 > card.width as usize {
         hints.remove(hints.len() - 2);

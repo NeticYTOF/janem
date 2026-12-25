@@ -351,11 +351,14 @@ Honest, in the order it will bite a rework:
   save. What is here is one flat list of rows that each open a prompt. Six rows that all
   look alike, four of them about pronouns or names, is a poor way to show that some of them
   are about the account and some only about this server.
-- **The picture row takes a typed path.** No file picker, no clipboard paste, and no
-  preview: what you typed is what gets sent. There was a preview in progress (show the
-  picture in the viewer, `enter` sends, `esc` keeps the old one, with the viewer's hint
-  line changed to `enter sends it`), and it was reverted before commit, so it is **not in
-  the tree**. If the rework wants it, that is the shape it had.
+- **The picture row takes a typed path, and shows the picture before it sends it** (since
+  this list was written). A path that reads opens the viewer on the picture, and the viewer's
+  own line says `esc keeps the one there   enter sends it`: enter is what sends it, esc sends
+  nothing and keeps the picture that is there. A path that does not read stays in the prompt
+  with the reason. There is still no file picker and no paste, and nothing is previewed while
+  the path is being typed, only before it is sent.
+  `--dump-frame 80x24 --overlay avatar-preview` draws it; at 40x12 the line keeps
+  `enter sends it` and gives up the rest.
 - **The prompts say what an answer looks like now.** Each of the six carries a hint in the
   popup's hint row - 190 characters for the bio and what an empty line does, 32 for a name
   and a nickname, 40 for pronouns, the picture's path - so the row's description is no longer

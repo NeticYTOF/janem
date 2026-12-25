@@ -277,6 +277,10 @@ fn main() -> anyhow::Result<()> {
                 app.pronouns_prompt();
             } else if kind == "nickname" {
                 app.nickname_prompt();
+            } else if kind == "avatar-preview" {
+                // the picture row's preview: the picture in the viewer, with the line that says
+                // what the keys do, before anything is sent
+                app.preview_avatar("C:\\Users\\aarav\\.instinct\\viewer-fixture.png");
             } else if kind == "preview" {
                 // a held file drawn by the same path the composer uses, so the frame is
                 // the preview and not a copy of what the preview would draw

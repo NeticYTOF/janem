@@ -452,10 +452,11 @@ pub fn long_list(
         }
     }
     // a row that is gone starts going now. a list that scrolled drew other rows rather than
-    // fewer of them, and a list that changed all at once - another channel's people - is not
-    // rows leaving one after another
+    // fewer of them, and a list that kept none of its rows is another list altogether - another
+    // channel's people, another server's channels - and not rows leaving one after another
     let gone = drawn.iter().filter(|seen| !seen.here && !seen.leaving).count();
-    if slides && was == Some(offset) && gone > 0 && gone <= 24 {
+    let kept = drawn.iter().filter(|seen| seen.here).count();
+    if slides && was == Some(offset) && kept > 0 && gone > 0 && gone <= 24 {
         for seen in drawn.iter_mut().filter(|seen| !seen.here && !seen.leaving) {
             app.motion.fire(&format!("gone:{name}:{}", seen.key), 190.0);
             seen.leaving = true;

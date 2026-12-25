@@ -1039,4 +1039,33 @@ mod tests {
         paint::list(&mut buf, &app, "gone-test", area, &two, Some(0), true, Color::Reset);
         assert!(!said(&buf).contains("three"), "gone when it has gone: {}", said(&buf));
     }
+
+    #[test]
+    fn a_list_that_is_another_list_altogether_fades_nothing() {
+        let app = App::new(Theme::default());
+        app.motion.advance(0.0);
+        let area = Rect::new(0, 0, 20, 6);
+        let said = |buf: &Buffer| {
+            (0..area.height)
+                .map(|y| (0..area.width).map(|x| buf[(x, y)].symbol().to_owned()).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let row = |key: &str, words: &str| Row {
+            key: key.to_owned(),
+            left: vec![Span::raw(words.to_owned())],
+            ..Row::default()
+        };
+        let mine = [row("a", "one"), row("b", "two"), row("c", "three")];
+        let mut buf = Buffer::empty(area);
+        paint::list(&mut buf, &app, "swap-test", area, &mine, Some(0), true, Color::Reset);
+        assert!(said(&buf).contains("one"), "{}", said(&buf));
+        // another list with none of the same rows is not rows leaving: nothing of it is left
+        let theirs = [row("d", "four"), row("e", "five"), row("f", "six")];
+        let mut buf = Buffer::empty(area);
+        paint::list(&mut buf, &app, "swap-test", area, &theirs, Some(0), true, Color::Reset);
+        let screen = said(&buf);
+        assert!(!screen.contains("one") && !screen.contains("three"), "left behind: {screen}");
+        assert!(screen.contains("four") && screen.contains("six"), "{screen}");
+    }
 }

@@ -37,7 +37,9 @@ The overlays named `bio`, `name`, `picture`, `pronouns`, `nickname` and `prompt`
 the card and the status row open, through the same code the key goes through, so a prompt can be
 checked in a frame like anything else: `--overlay bio` at 80x24 draws `your bio    190 characters
 empty clears it` beside the title, and at 40x12 the hint takes a row of its own, whole. `--overlay
-picture` is the same for the path the picture row asks for.
+picture` is the same for the path the picture row asks for, and `--overlay picture --press enter` is
+the refusal: the prompt stays up with `a picture needs a path` where its hint was, at 80x24 and at
+40x12.
 
 Two limits worth knowing before trusting a frame. `--press` runs the key and keeps what the
 key did to the app itself, but a key that only returns an action for the run loop (copying,

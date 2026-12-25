@@ -55,8 +55,8 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | SHELL-009 | partial | the leader window lists its actions, `tui/app.rs` OverlayKind::Leader. missing: named groups |
 | SHELL-010 | partial | `tui/keymap.rs` Keymap::leader_step takes up to three letters and ctrl+x pairs. missing: sequences that begin with any other key |
 | SHELL-011 | partial | an empty list turns an action off, `tui/keymap.rs`. missing: refusing the reserved keys |
-| SHELL-012 | partial | `tui/ui/talk.rs` notice is a card as wide as its words. missing: a look of its own for success and for errors |
-| SHELL-012a | partial | a newer notice takes the place of the older, `tui/app.rs` notice. missing: the severities |
+| SHELL-012 | implemented | `tui/ui/talk.rs` notice is a card as wide as its words, and its edge is drawn in the colour of what it is: `tui/app.rs` `Notice::{Said,Done,Wrong}` through `App::say`, `App::done` and `App::wrong`, which every place that carries bad news uses. a window too small for the card says it on one line over the conversation, and one with no conversation on screen says it in the foot. 3503b46, 5b56dd7, c6124cb |
+| SHELL-012a | implemented | a newer notice takes the place of the older, `tui/app.rs` `age_notices`, and it brings its own kind; the same words said again start their own clock too, which `App::say` marks. 6d65e23, dbc4719 |
 | SHELL-013 | absent | loading is drawn as bars that breathe, `tui/ui/talk.rs` |
 | SHELL-013a | absent | there is no such figure to keep still |
 | SHELL-014 | partial | `tui/run.rs` mouse_event picks on a click and opens the actions on a right click. missing: a double click that opens like enter, it replies, and a menu on people |

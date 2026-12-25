@@ -40,6 +40,9 @@ pub struct Memory {
     rows: HashMap<String, (u16, u16)>,
     /// the lines of a message that has gone, and where they were, while they take to leave
     going: HashMap<String, ((u16, u16), Rc<Vec<Said>>)>,
+    /// how many rows those lines are holding, kept from the frame the message went so the
+    /// layout keeps them free on the frame after it as well
+    reserved: usize,
 }
 
 impl Memory {
@@ -378,11 +381,30 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
             }
         }
         going.retain(|id, _| app.motion.fired(&format!("gone:talk:{id}")) < 1.0);
+        memory.reserved = going.values().map(|(_, lines)| lines.len()).sum();
         memory.going = going;
     }
 
     // who is typing gets a line of its own under the last thing said, not one that reads
     // as part of it, as long as that line does not cost the pane a message
+    // a message that is fading out keeps its rows in the layout while it goes, so the
+    // conversation under it does not slide into them and the fade happens where it can be
+    // seen. the count comes from the frame the message went, and on that very frame from the
+    // rows it had last frame, since `going` is only filled later in this one; the room comes
+    // back on the frame after it has gone
+    let gone_now: usize = {
+        let memory = app.talk.borrow();
+        let live: std::collections::HashSet<&str> =
+            app.snapshot.messages.iter().map(|row| row.id.as_str()).collect();
+        memory
+            .rows
+            .iter()
+            .filter(|(id, _)| !live.contains(id.as_str()))
+            .map(|(_, rows)| usize::from(rows.1.saturating_sub(rows.0)) + 1)
+            .sum()
+    };
+    let going_lines = app.talk.borrow().reserved.max(gone_now);
+    pieces.extend((0..going_lines).map(|_| Piece::Air));
     let full = inner.height as usize;
     let lines = pieces.len();
     if inner.height >= 16

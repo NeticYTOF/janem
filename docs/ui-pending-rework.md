@@ -43,21 +43,16 @@ row's preview, `--overlay thread-edit` opens the first thread so its card has so
 the refusal: the prompt stays up with `a picture needs a path` where its hint was, at 80x24 and at
 40x12.
 
-One of the six has no name yet: `your pronouns here`, the prompt the card's server-pronouns row
-opens. The chain in `crates/janem/src/main.rs` (around line 265) covers `bio`, `name`, `picture`,
-`pronouns`, `nickname`, `prompt`, `thread-rename`, `avatar-preview` and the rest, and there is no
-`pronouns-here` in it, so that prompt's hint (`40 characters   empty clears them`) is the one of
-the six that no frame has drawn. A name for it is two lines in the same chain, `app.guild_pronouns_prompt()`
-the way `nickname` calls `app.nickname_prompt()`, and a dump has a server open so the prompt has
-one to belong to.
+The sixth, `your pronouns here`, has a name of its own since efb2fc7: `--overlay pronouns-here`
+calls `app.guild_pronouns_prompt()` the way `nickname` calls `app.nickname_prompt()`. The frames
+are 80x24 (hint stacked under the title, the typed line below), 140x40 (title and hint on one row)
+and 40x12 (both whole), and all three were read.
 
-Before trusting any `--overlay` name, know that an unknown one is not refused: `overlay_kind`
-(`crates/janem/src/main.rs:2103`) ends in `_ => OverlayKind::Palette`, so a misspelt name, or
-`pronouns-here` today, draws the palette and says nothing. The pane names next to it do refuse
-(`there is no pane called {other}`) and so does `--state` (`there is no state called {other}`,
-line 2001), so `overlay_kind` is the only one of the three that swallows a typo. `--overlay
-palette` is the only name the fallthrough is actually for, so the fix is to name `palette` and
-make the rest an error - which is also what makes a new `pronouns-here` name worth adding.
+An unknown `--overlay` name used to be drawn as the palette: `overlay_kind` ended in `_ =>
+OverlayKind::Palette`, so a misspelt name said nothing and a frame could look like proof of
+something it never drew. Since efb2fc7 it names `palette` and bails on anything else
+(`there is no overlay called {other}`), which is what `--state` and the `--pane` names already
+did. `--overlay not-a-thing` printing that error is the frame for it.
 
 Two limits worth knowing before trusting a frame. `--press` runs the key and keeps what the
 key did to the app itself, but a key that only returns an action for the run loop (copying,
@@ -379,8 +374,9 @@ the answer becomes the right action.
 
 ## What is rough, row by row
 
-Honest, in the order it will bite a rework. The last two are the only ones here that send the
-wrong thing to Discord, so they are the two to fix first whatever the order says:
+Honest, in the order it will bite a rework. The two that sent the wrong thing to Discord - the
+prompt flag and the sign-out confirm - were found by reading on 2026-12-25 and fixed the same
+night in db8e2b0; what is left below is the rest:
 
 - **The card is a menu, not a form.** The inventory's shape is a profile popup with Global
   and Guild tabs where each field is edited in place, with `j/k` between fields and `s` to
@@ -428,8 +424,8 @@ wrong thing to Discord, so they are the two to fix first whatever the order says
   written, commit in `app.rs` `prompt_guild`): the prompt remembers its server when it opens,
   so moving the rail before the answer no longer sends the nickname or the server pronouns
   to the server you moved to. The test is `a_nickname_goes_to_the_server_the_card_was_opened_in`.
-- **A prompt left with `esc` keeps its flag, and the next answer goes to it.** Found by reading
-  on 2026-12-25, not fixed and not proven by a frame. Each prompt sets a flag on `App` when it
+- **A prompt left with `esc` used to keep its flag, and the next answer went to it** (found by
+  reading and fixed in db8e2b0, with a test per flag). Each prompt sets a flag on `App` when it
   opens - `editing_bio`, `editing_avatar`, `editing_pronouns`, `editing_nickname`,
   `editing_guild_pronouns`, `renaming_self`, and for the two that are not on the card,
   `filtering_channels` and `naming_folder` - and `pick_prompt` reads them in a fixed order and
@@ -452,7 +448,7 @@ wrong thing to Discord, so they are the two to fix first whatever the order says
   `rename_thread_prompt` sets it again afterwards. The other six flags have no such clearing, so
   that test is the template for the missing ones, not evidence that they are covered.
 
-  The shape of the fix, so it does not have to be worked out again:
+  The fix as it landed, kept here because a new box that is put away has to be added to it:
 
   ```rust
   // app.rs, beside close_overlay. not in close_overlay itself, because pick_overlay
@@ -478,7 +474,7 @@ wrong thing to Discord, so they are the two to fix first whatever the order says
   called from the three places a box is put away rather than answered: `run.rs:1818`
   (the `q` arm), `run.rs:1847` (the dismiss arm, which is `esc`), and `run.rs:6861`
   (a click outside the popup), each just before its `close_overlay()`.
-- **The sign-out confirm stays armed after `esc`, the same way.** `ask_to_sign_out` (`run.rs:3430`)
+- **The sign-out confirm used to stay armed after `esc`, the same way** (fixed in db8e2b0). `ask_to_sign_out` (`run.rs:3430`)
   sets `confirm_signout` on the first press and clears it only on the second, so closing the card
   - or the settings list, which offers the same row - between the two presses leaves it armed:
   the next single press on that row signs out without asking, and the row's own description in

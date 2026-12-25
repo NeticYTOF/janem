@@ -455,6 +455,8 @@ pub struct MemberRow {
     pub name: String,
     /// the name of the account, which somebody may know them by instead
     pub username: String,
+    /// what this server calls them, when it calls them something else
+    pub nick: Option<String>,
     /// online, idle, dnd or offline
     pub status: String,
     /// role colour, when the member has one
@@ -1106,7 +1108,9 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
             items.push(OverlayItem {
                 label: "change your nickname here".to_owned(),
                 key: Some("enter".to_owned()),
-                description: Some("empty puts your name back".to_owned()),
+                // the row changes this server's nickname, so it says what that is now rather
+                // than only what an empty answer does; the prompt's own line carries that
+                description: Some(member.nick.clone().unwrap_or_else(|| "the name on your account".to_owned())),
             });
             items.push(OverlayItem {
                 label: "change your pronouns here".to_owned(),
@@ -5683,12 +5687,12 @@ pub fn mock_snapshot() -> Snapshot {
     ];
 
     let mut members = vec![
-        MemberRow { id: "1".into(), roles: vec!["maintainer".into()], joined: Some("2025-11-03".into()), name: "agneya".into(), username: "agneya".into(), status: "online".into(), role_color: Some((0x6f, 0xa8, 0xd9)), role_position: 2, bot: false, doing: String::new() },
-        MemberRow { id: "2".into(), roles: vec!["owner".into()], joined: Some("2024-02-11".into()), name: "aarav".into(), username: "aarav".into(), status: "online".into(), role_color: Some((0xe3, 0xa4, 0x4b)), role_position: 5, bot: false, doing: String::new() },
-        MemberRow { id: "3".into(), roles: vec!["bot".into()], joined: None, name: "orry".into(), username: "orry".into(), status: "online".into(), role_color: None, role_position: 1, bot: true, doing: String::new() },
-        MemberRow { id: "4".into(), roles: vec![], joined: None, name: "someone".into(), username: "someone".into(), status: "idle".into(), role_color: None, role_position: 0, bot: false, doing: String::new() },
-        MemberRow { id: "5".into(), roles: vec![], joined: None, name: "sleepy".into(), username: "sleepy".into(), status: "dnd".into(), role_color: None, role_position: 0, bot: false, doing: String::new() },
-        MemberRow { id: "6".into(), roles: vec![], joined: None, name: "gone".into(), username: "gone".into(), status: "offline".into(), role_color: None, role_position: 0, bot: false, doing: String::new() },
+        MemberRow { id: "1".into(), roles: vec!["maintainer".into()], joined: Some("2025-11-03".into()), name: "agneya".into(), username: "agneya".into(), nick: None, status: "online".into(), role_color: Some((0x6f, 0xa8, 0xd9)), role_position: 2, bot: false, doing: String::new() },
+        MemberRow { id: "2".into(), roles: vec!["owner".into()], joined: Some("2024-02-11".into()), name: "aarav".into(), username: "aarav".into(), nick: Some("captain".into()), status: "online".into(), role_color: Some((0xe3, 0xa4, 0x4b)), role_position: 5, bot: false, doing: String::new() },
+        MemberRow { id: "3".into(), roles: vec!["bot".into()], joined: None, name: "orry".into(), username: "orry".into(), nick: None, status: "online".into(), role_color: None, role_position: 1, bot: true, doing: String::new() },
+        MemberRow { id: "4".into(), roles: vec![], joined: None, name: "someone".into(), username: "someone".into(), nick: None, status: "idle".into(), role_color: None, role_position: 0, bot: false, doing: String::new() },
+        MemberRow { id: "5".into(), roles: vec![], joined: None, name: "sleepy".into(), username: "sleepy".into(), nick: None, status: "dnd".into(), role_color: None, role_position: 0, bot: false, doing: String::new() },
+        MemberRow { id: "6".into(), roles: vec![], joined: None, name: "gone".into(), username: "gone".into(), nick: None, status: "offline".into(), role_color: None, role_position: 0, bot: false, doing: String::new() },
     ];
     // the mock is ordered the way the adapter orders a real server, so the frame shows
     // the headings in the order a person would see them

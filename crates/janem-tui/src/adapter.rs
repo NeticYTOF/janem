@@ -270,6 +270,7 @@ pub fn snapshot(
                                 .or_else(|| member.user.as_ref().map(|u| u.display_name().to_owned()))
                                 .unwrap_or_else(|| "someone".to_owned()),
                             username: member.user.as_ref().map(|u| u.username.clone()).unwrap_or_default(),
+                            nick: member.nick.clone(),
                             status: cache.presence(guild_id, user_id).to_owned(),
                             role_color,
                             bot: member.user.as_ref().and_then(|u| u.bot).unwrap_or(false),
@@ -394,6 +395,7 @@ pub fn snapshot(
                     joined: None,
                     name: user.display_name().to_owned(),
                     username: user.username.clone(),
+                    nick: None,
                     status: cache.around(user.id).unwrap_or("offline").to_owned(),
                     role_color: None,
                     role_position: 0,

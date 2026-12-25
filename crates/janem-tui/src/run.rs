@@ -10530,6 +10530,31 @@ mod tests {
     }
 
     #[test]
+    fn the_card_says_what_this_server_calls_you() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        let said = |app: &App| {
+            app.overlay
+                .as_ref()
+                .and_then(|overlay| overlay.items.iter().find(|item| item.label == "change your nickname here"))
+                .and_then(|item| item.description.clone())
+        };
+        app.open_overlay(OverlayKind::Profile);
+        assert_eq!(said(&app).as_deref(), Some("the name on your account"), "with no nickname the row says so");
+        // and with one it says what it is, because that is the thing the row changes
+        app.snapshot.members[0].nick = Some("captain".to_owned());
+        app.open_overlay(OverlayKind::Profile);
+        assert_eq!(said(&app).as_deref(), Some("captain"));
+    }
+
+    #[test]
     fn a_prompt_closed_without_an_answer_does_not_rename_a_thread_later() {
         let mut app = main_app();
         app.thread_open = Some(("c6".to_owned(), "c1".to_owned()));

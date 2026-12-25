@@ -6099,19 +6099,33 @@ fn save_picture_into(app: &mut App, folder: &std::path::Path) -> Action {
     Action::None
 }
 
+#[cfg(test)]
+mod copy_tests {
+    use super::*;
+
+    #[test]
+    fn copying_nothing_says_it_as_a_failure() {
+        let mut app = App::new(crate::theme::Theme::default());
+        copy_and_say(&mut app, None, "the text");
+        assert_eq!(app.notice_kind, crate::app::Notice::Wrong);
+    }
+}
+
 /// put something on the clipboard and say what went there
 ///
 /// the sentence names what was copied rather than saying "copied", because a clipboard
 /// is invisible and the only proof a person gets is the words
 fn copy_and_say(app: &mut App, text: Option<String>, what: &str) -> Action {
     let Some(text) = text else {
-        app.notice = Some("there is no message under the cursor".to_owned());
+        app.wrong("there is no message under the cursor");
         return Action::None;
     };
-    app.notice = Some(match crate::clipboard::copy(&text) {
-        Ok(()) => format!("copied {what}"),
-        Err(err) => format!("could not reach the clipboard: {err}"),
-    });
+    // a clipboard is invisible, so its answer is either news that it worked or news that
+    // it did not, and the card says which by its edge as well as by its words
+    match crate::clipboard::copy(&text) {
+        Ok(()) => app.done(format!("copied {what}")),
+        Err(err) => app.wrong(format!("could not reach the clipboard: {err}")),
+    }
     Action::None
 }
 

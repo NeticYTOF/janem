@@ -2988,7 +2988,7 @@ impl App {
             return;
         };
         if let Err(err) = std::fs::write(&path, text) {
-            self.notice = Some(format!("could not keep where you were reading: {err}"));
+            self.wrong(format!("could not keep where you were reading: {err}"));
         }
     }
 
@@ -3516,7 +3516,7 @@ impl App {
                             self.wrong(format!("messages kept: {count}, for this run only"));
                         }
                     }
-                    _ => self.notice = Some(format!("{value} is not a number of messages")),
+                    _ => self.wrong(format!("{value} is not a number of messages")),
                 }
                 None
             }
@@ -3602,7 +3602,7 @@ impl App {
         match janem_discord::config::patch(&path, "color", &[entry]) {
             Ok(()) => true,
             Err(err) => {
-                self.notice = Some(format!("could not write {}: {err}", path.display()));
+                self.wrong(format!("could not write {}: {err}", path.display()));
                 false
             }
         }
@@ -3610,14 +3610,13 @@ impl App {
 
     fn save_setting(&mut self, section: &str, key: &str, value: &str) -> bool {
         let Some(path) = self.config_path.clone() else {
-            self.notice =
-                Some("there is no config file on this system, so nothing was saved".to_owned());
+            self.wrong("there is no config file on this system, so nothing was saved");
             return false;
         };
         match janem_discord::config::patch(&path, section, &[(key.to_owned(), value.to_owned())]) {
             Ok(()) => true,
             Err(err) => {
-                self.notice = Some(format!("could not write {}: {err}", path.display()));
+                self.wrong(format!("could not write {}: {err}", path.display()));
                 false
             }
         }
@@ -4752,7 +4751,7 @@ impl App {
             (None, Some(id)) => self.inbox_server = Some(id),
             (Some(_), _) => self.inbox_server = None,
             (None, None) => {
-                self.notice = Some("the inbox has no server to narrow to: pick one on the rail".to_owned());
+                self.wrong("the inbox has no server to narrow to: pick one on the rail");
                 return;
             }
         }
@@ -4891,7 +4890,7 @@ impl App {
         self.settle_jump();
         self.jump_asked.take_if(|asked| asked == message);
         if self.jump_to.take_if(|(_, wanted)| wanted == message).is_some() && read {
-            self.notice = Some("that message is not there any more".to_owned());
+            self.wrong("that message is not there any more");
         }
     }
 
@@ -5818,6 +5817,14 @@ pub fn mock_snapshot() -> Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_setting_that_cannot_be_written_says_so_as_a_failure() {
+        let mut app = App::new(Theme::default());
+        app.config_path = None;
+        assert!(!app.save_setting("look", "name", "dusk"), "it said it was saved");
+        assert_eq!(app.notice_kind, Notice::Wrong);
+    }
 
     #[test]
     fn a_notice_goes_after_a_few_seconds_and_a_new_one_starts_its_own_clock() {

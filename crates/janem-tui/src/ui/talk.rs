@@ -1337,7 +1337,14 @@ pub(super) fn notice(buf: &mut Buffer, app: &App, area: Rect) {
         width: wide.saturating_sub(late),
         height: tall,
     };
-    paint::frame(buf, theme, card, theme.color(Token::Accent));
+    // the edge says which kind of news this is: a card that something worked and a card
+    // that something did not should not look the same
+    let edge = match app.notice_kind {
+        crate::app::Notice::Wrong => Token::Danger,
+        crate::app::Notice::Done => Token::Info,
+        crate::app::Notice::Said => Token::Accent,
+    };
+    paint::frame(buf, theme, card, theme.color(edge));
     for (row, line) in lines.iter().enumerate() {
         let y = card.y + 1 + row as u16;
         paint::write(

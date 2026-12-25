@@ -61,6 +61,21 @@ impl Connection {
     }
 }
 
+/// how a notice reads
+///
+/// a card that says a message was sent and a card that says it was not are not the same
+/// news, and the colour of the card is the fastest way to say which is which
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Notice {
+    /// just news
+    #[default]
+    Said,
+    /// something worked
+    Done,
+    /// something did not
+    Wrong,
+}
+
 /// one row in the server rail
 #[derive(Debug, Clone)]
 pub struct GuildRow {
@@ -2109,6 +2124,8 @@ pub struct App {
     pub composer_at: Option<usize>,
     /// a one line message for the status bar, like a failed send
     pub notice: Option<String>,
+    /// how that notice reads: news, something that worked, or something that did not
+    pub notice_kind: Notice,
     /// true while the composer has the keyboard
     pub editing: bool,
     /// the message being replied to, as (id, author), shown above the composer
@@ -2517,6 +2534,7 @@ impl App {
             composer: String::new(),
             composer_at: None,
             notice: None,
+        notice_kind: Notice::Said,
             editing: false,
             reply_to: None,
             edit_target: None,
@@ -3147,6 +3165,18 @@ impl App {
     /// a notice is a sentence about something that just happened, so it gets a few
     /// seconds and then goes. a sentence that stays forever stops being read, and the
     /// status line is where the things that matter are supposed to be
+    /// say something that worked
+    pub fn done(&mut self, said: impl Into<String>) {
+        self.notice = Some(said.into());
+        self.notice_kind = Notice::Done;
+    }
+
+    /// say something that did not work, which reads differently from news
+    pub fn wrong(&mut self, said: impl Into<String>) {
+        self.notice = Some(said.into());
+        self.notice_kind = Notice::Wrong;
+    }
+
     pub fn age_notices(&mut self) {
         match self.notice.clone() {
             None => self.notice_last = None,

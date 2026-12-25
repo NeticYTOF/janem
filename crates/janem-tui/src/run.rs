@@ -7049,7 +7049,7 @@ pub fn run(
             if let Some(channel) = app.reading_channel() {
                 let wanted = Action::FetchPins { channel };
                 if let Some(notice) = on_action(app, wanted) {
-                    app.notice = Some(notice);
+                    app.wrong(notice);
                 }
             }
         }
@@ -7072,7 +7072,7 @@ pub fn run(
                 // one picture is asked for at a time, and the next is looked for after it
                 look |= matches!(wanted, Action::FetchAttachment { .. });
                 if let Some(notice) = on_action(app, wanted) {
-                    app.notice = Some(notice);
+                    app.wrong(notice);
                 }
             }
             // faces and emoji are small, and a page of them comes at once
@@ -7084,7 +7084,7 @@ pub fn run(
             if rested && app.focused {
                 let wanted = wanted_ack(app);
                 if let Some(notice) = on_action(app, wanted) {
-                    app.notice = Some(notice);
+                    app.wrong(notice);
                 }
             }
         }
@@ -7098,20 +7098,20 @@ pub fn run(
         if wanted != Action::None
             && let Some(notice) = on_action(app, wanted)
         {
-            app.notice = Some(notice);
+            app.wrong(notice);
         }
         let wanted = wanted_posts(app);
         if wanted != Action::None
             && let Some(notice) = on_action(app, wanted)
         {
-            app.notice = Some(notice);
+            app.wrong(notice);
         }
         // and what goes in a command can be up to the app behind it
         let wanted = wanted_choices(app);
         if wanted != Action::None
             && let Some(notice) = on_action(app, wanted)
         {
-            app.notice = Some(notice);
+            app.wrong(notice);
         }
         // the window's own title says where this window is. it is written only when it
         // changes, because a title written every frame is a title that flickers
@@ -7279,7 +7279,7 @@ fn each_file(app: &mut App, action: Action, mut on_action: impl FnMut(&mut App, 
         };
         if let Some(notice) = on_action(app, action) {
             not_asked(app, fetched.as_deref(), &notice);
-            app.notice = Some(notice);
+            app.wrong(notice);
         }
     }
 }

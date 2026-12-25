@@ -2531,7 +2531,10 @@ fn at_the_end(app: &App, was: usize) -> bool {
 fn half_page(app: &mut App, down: bool) -> Action {
     let was = (focused_index(app), app.reading_into.clone());
     if app.focus != Pane::Messages {
-        app.move_selection(if down { 10 } else { -10 });
+        // half a page of the list the keys are in, not a fixed ten rows: the same key has
+        // to move the same part of what is on screen at every size
+        let step = half_a_page(app);
+        app.move_selection(if down { step } else { -step });
         if at_the_end(app, was.0) {
             app.notice =
                 Some(format!("that is the {} of the list", if down { "bottom" } else { "top" }));
@@ -2567,6 +2570,21 @@ fn half_page(app: &mut App, down: bool) -> Action {
         }
         older => older,
     }
+}
+
+/// how many rows half a page is in the list the keys are in
+///
+/// a side list keeps its top row for the title, and half of what is left is what the key
+/// promises. one row at least, so the key always moves
+fn half_a_page(app: &App) -> isize {
+    let regions = app.regions.get();
+    let area = match app.focus {
+        Pane::Guilds => regions.rail,
+        Pane::Channels => regions.channels,
+        Pane::Members => regions.members,
+        Pane::Messages => regions.messages,
+    };
+    area.height.saturating_sub(1).div_ceil(2).max(1) as isize
 }
 
 /// whether a file from outside has a message to go on: not into a box that is up, a post, or
@@ -6100,7 +6118,7 @@ fn save_picture_into(app: &mut App, folder: &std::path::Path) -> Action {
 }
 
 #[cfg(test)]
-mod copy_tests {
+mod key_tests {
     use super::*;
 
     #[test]
@@ -6108,6 +6126,24 @@ mod copy_tests {
         let mut app = App::new(crate::theme::Theme::default());
         copy_and_say(&mut app, None, "the text");
         assert_eq!(app.notice_kind, crate::app::Notice::Wrong);
+    }
+
+    #[test]
+    fn half_a_page_is_half_the_list_and_not_a_fixed_ten() {
+        // the same key has to move the same part of what is on screen at every size, so a
+        // tall list moves further than a short one
+        let mut app = App::new(crate::theme::Theme::default());
+        app.focus = Pane::Channels;
+        let mut regions = app.regions.get();
+        regions.channels.height = 21;
+        app.regions.set(regions);
+        assert_eq!(half_a_page(&app), 10);
+        regions.channels.height = 7;
+        app.regions.set(regions);
+        assert_eq!(half_a_page(&app), 3);
+        regions.channels.height = 1;
+        app.regions.set(regions);
+        assert_eq!(half_a_page(&app), 1, "the key has to move even in a list of no height");
     }
 }
 

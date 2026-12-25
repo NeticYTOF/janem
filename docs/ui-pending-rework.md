@@ -427,7 +427,11 @@ Honest, in the order it will bite a rework:
   `close_overlay`, because `pick_overlay` closes the overlay before it calls `pick_prompt`; what
   is needed is one place that forgets the pending prompt on every close that is not a pick, and
   a test per flag: open it, `esc` it, open another prompt, answer, and the action is the other
-  prompt's.
+  prompt's. There is one precedent and it does not generalise:
+  `a_prompt_closed_without_an_answer_does_not_rename_a_thread_later` (`run.rs:10311`) covers the
+  thread rename, and it passes only because `open_overlay` clears `renaming_thread` and
+  `rename_thread_prompt` sets it again afterwards. The other six flags have no such clearing, so
+  that test is the template for the missing ones, not evidence that they are covered.
 - **The sign-out confirm stays armed after `esc`, the same way.** `ask_to_sign_out` (`run.rs:3430`)
   sets `confirm_signout` on the first press and clears it only on the second, so closing the card
   - or the settings list, which offers the same row - between the two presses leaves it armed:

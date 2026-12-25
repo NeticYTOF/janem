@@ -10614,6 +10614,27 @@ mod tests {
     }
 
     #[test]
+    fn the_card_says_what_your_name_is_now() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        app.snapshot.members[0].name = "aarav".to_owned();
+        app.open_overlay(OverlayKind::Profile);
+        let said = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().find(|item| item.label == "change your name"))
+            .and_then(|item| item.description.clone());
+        assert_eq!(said.as_deref(), Some("aarav"), "the row shows the name it would change");
+    }
+
+    #[test]
     fn a_prompt_closed_without_an_answer_does_not_rename_a_thread_later() {
         let mut app = main_app();
         app.thread_open = Some(("c6".to_owned(), "c1".to_owned()));

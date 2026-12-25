@@ -1103,7 +1103,8 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
         items.push(OverlayItem {
             label: "change your name".to_owned(),
             key: Some("enter".to_owned()),
-            description: Some("across discord".to_owned()),
+            // what it is now; the prompt's title says the change goes across discord
+            description: Some(member.name.clone()),
         });
         items.push(OverlayItem {
             label: "change your picture".to_owned(),

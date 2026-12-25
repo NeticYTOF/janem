@@ -1393,14 +1393,17 @@ pub(super) fn notice_in_foot(buf: &mut Buffer, app: &App, area: Rect) {
         crate::app::Notice::Done => Token::Info,
         crate::app::Notice::Said => Token::Accent,
     };
-    paint::fill(buf, area, theme.color(Token::Surface));
+    // the dot at the start of the foot is how the connection is going, and that is the one
+    // thing the news does not get to cover: everything after it is the news's
+    let after = area.x.saturating_add(2);
+    paint::fill(buf, Rect { x: after, width: area.width.saturating_sub(2), ..area }, theme.color(Token::Surface));
     // the foot is where a person looks for the keys, so it keeps them: the news takes what
     // it needs from the left and the way to the keys stays at the far end
     let keys = format!("{} keys", app.keymap.keys_label(crate::keymap::Binding::Help));
     let keys_wide = cell_width(&keys) as u16;
-    let room = area.width.saturating_sub(2 + keys_wide + 2).max(8);
+    let room = area.width.saturating_sub(4 + keys_wide + 2).max(8);
     let one = fit(said, room as usize);
-    paint::write(buf, area.x + 1, area.y, area.right(), &[Span::styled(one, theme.style(edge))]);
+    paint::write(buf, after + 1, area.y, area.right(), &[Span::styled(one, theme.style(edge))]);
     if area.width > keys_wide + 4 {
         paint::write(
             buf,

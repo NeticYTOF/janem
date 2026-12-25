@@ -2615,6 +2615,8 @@ mod tests {
         assert!(said.contains("that did not work"), "the news was said nowhere");
         // and the way to the keys stays in the foot, because that is where it is looked for
         assert!(said.contains("keys"), "the foot lost the way to the keys");
+        // and the dot that says how the connection is going is not covered by the news
+        assert!(said.contains('\u{25cf}'), "the foot lost the connection dot");
     }
 
     #[test]

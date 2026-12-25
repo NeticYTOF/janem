@@ -2599,6 +2599,19 @@ mod tests {
     }
 
     #[test]
+    fn a_notice_is_drawn_over_a_popup_rather_than_behind_it() {
+        // settings are saved with that box open, and at 80x24 the box covers the whole of
+        // the corner the card sits in, so a card behind it is a card nobody sees
+        let mut app = main_app();
+        app.open_overlay(crate::app::OverlayKind::Settings);
+        app.wrong("that did not work");
+        app.motion.set(false);
+        let drawn = cells(&app, 80, 24);
+        let said: String = drawn.content.iter().map(|cell| cell.symbol()).collect();
+        assert!(said.contains("that did not work"), "the box covered the news");
+    }
+
+    #[test]
     fn a_filter_that_matches_nothing_says_so() {
         // the server has channels, the filter just does not match any of them, and saying
         // there are none would send somebody looking for a server to pick

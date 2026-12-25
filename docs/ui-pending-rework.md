@@ -384,11 +384,17 @@ Honest, in the order it will bite a rework:
   popup's hint row - 190 characters for the bio and what an empty line does, 32 for a name
   and a nickname, 40 for pronouns, the picture's path - so the row's description is no longer
   the only place the rule is written.
-- **Two of the lengths are Discord's, two are still guesses.** Discord's docs
-  (docs.discord.com/developers/resources/user, "Usernames and Nicknames") say usernames are 2 to
-  32 characters and nicknames 1 to 32, which is what the name and the nickname rows cap at. The
-  bio's 190 and the pronouns' 40 are not on any page reachable from that resource today, so they
-  are still what they were, and the bio's minimum is not checked at all.
+- **The lengths are Discord's, except the pronouns' 40, which comes from outside Discord's
+  docs.** Usernames 2 to 32 and nicknames 1 to 32 are on
+  docs.discord.com/developers/resources/user ("Usernames and Nicknames"), which is what the name
+  and the nickname rows cap at. The bio's 190 is on Discord's own Custom Profiles article ("The
+  About Me section can contain ... up to 190 characters", read 2026-12-25). Discord's public
+  developer docs never mention pronouns; the 40 is from the unofficial API reference at
+  docs.discord.food/resources/user, where the user object, the profile metadata object and both
+  PATCH endpoints all say max 40, and the community limit tables agree. One of those tables claims
+  the bio went to 300 in September 2026; Discord's own article and the unofficial reference both
+  still say 190, so 190 stands. Nothing checks a length before the call, so a bio past 190 is cut
+  rather than refused.
 - **Nothing is optimistically applied.** Every one of these waits for the gateway to send
   the change back, so the card behind the prompt shows the old value until the round trip
   lands. That is deliberate (one answer, from one place) but it looks like nothing happened

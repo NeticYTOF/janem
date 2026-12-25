@@ -1124,7 +1124,12 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
         items.push(OverlayItem {
             label: "change your pronouns".to_owned(),
             key: Some("enter".to_owned()),
-            description: Some("empty clears them".to_owned()),
+            // what they are, and an empty answer clears them, which the prompt's own line
+            // says; the row that changes this server's own is not this one
+            description: Some(match app.me_pronouns.as_deref() {
+                Some(pronouns) if !pronouns.trim().is_empty() => pronouns.to_owned(),
+                _ => "none set".to_owned(),
+            }),
         });
         if app.selected_guild().is_some() {
             items.push(OverlayItem {
@@ -2517,6 +2522,9 @@ pub struct App {
     /// the bio on this account's own profile, once the profile has been asked for: it is the
     /// only place the bio comes from, and the card says what it is
     pub me_bio: Option<String>,
+    /// the pronouns on this account's own profile, from the same answer: the card says what
+    /// they are rather than only what an empty answer does
+    pub me_pronouns: Option<String>,
     /// the person signed out, and this run ends so the sign-in screen can come up
     pub sign_out_now: bool,
     /// discord refused the session, and this run ends so the sign-in screen can come up
@@ -2743,6 +2751,7 @@ impl App {
     dragging_rail: std::cell::Cell::new(false),
     confirm_signout: false,
     me_bio: None,
+    me_pronouns: None,
     sign_out_now: false,
     refused: None,
     preview_big: false,

@@ -159,8 +159,9 @@ impl Live {
                     self.connection = state;
                     self.dirty = true;
                 }
-                janem_discord::ClientEvent::OwnProfile { bio } => {
+                janem_discord::ClientEvent::OwnProfile { bio, pronouns } => {
                     app.me_bio = bio;
+                    app.me_pronouns = pronouns;
                     self.dirty = true;
                 }
                 janem_discord::ClientEvent::Latency(duration) => {
@@ -10680,6 +10681,35 @@ mod tests {
     }
 
     #[test]
+    fn the_pronouns_row_says_what_they_are_and_none_when_they_are_not() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        let said = |app: &App| {
+            app.overlay
+                .as_ref()
+                .and_then(|overlay| overlay.items.iter().find(|item| item.label == "change your pronouns"))
+                .and_then(|item| item.description.clone())
+        };
+        // nothing has been asked for yet, so nothing is known and the row says so
+        app.open_overlay(OverlayKind::Profile);
+        assert_eq!(said(&app).as_deref(), Some("none set"));
+        app.me_pronouns = Some("he/him".to_owned());
+        app.open_overlay(OverlayKind::Profile);
+        assert_eq!(said(&app).as_deref(), Some("he/him"));
+        // an empty answer to the prompt clears them, and a cleared profile has none
+        app.me_pronouns = Some("   ".to_owned());
+        app.open_overlay(OverlayKind::Profile);
+        assert_eq!(said(&app).as_deref(), Some("none set"));
+    }
+
+    #[test]
     fn the_prompts_for_your_name_and_your_nickname_start_on_what_they_are() {
         let mut app = main_app();
         let me = app
@@ -10725,6 +10755,7 @@ mod tests {
         app.member_index = 0;
         app.snapshot.members[0].nick = Some("captain".to_owned());
         app.me_bio = Some("the homelab box, mostly\na second line nobody sees".to_owned());
+        app.me_pronouns = Some("he/him".to_owned());
         app.open_overlay(OverlayKind::Profile);
         for (width, height) in [(80u16, 24u16), (140, 40)] {
             let frame = crate::dump_frame(&app, width, height);
@@ -10732,6 +10763,7 @@ mod tests {
             // the description column is narrow, so what is shown is the start of it
             assert!(frame.contains("the homelab box"), "{width}x{height}:\n{frame}");
             assert!(frame.contains("captain"), "{width}x{height}:\n{frame}");
+            assert!(frame.contains("he/him"), "{width}x{height}:\n{frame}");
         }
     }
 

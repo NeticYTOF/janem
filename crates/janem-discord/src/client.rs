@@ -495,6 +495,8 @@ pub enum ClientEvent {
     OwnProfile {
         /// what the profile says, when it says anything
         bio: Option<String>,
+        /// and what it says about the person, which is a field of its own
+        pronouns: Option<String>,
     },
     /// who is talking right now, from the sound that is actually arriving rather than
     /// from the flag anyone sends about themselves
@@ -2666,7 +2668,10 @@ async fn handle_command(
             match rest.user_profile(me.id).await {
                 Ok(profile) => {
                     let _ = events
-                        .send(ClientEvent::OwnProfile { bio: profile.bio.clone() })
+                        .send(ClientEvent::OwnProfile {
+                            bio: profile.bio.clone(),
+                            pronouns: profile.pronouns.clone(),
+                        })
                         .await;
                     let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
                 }

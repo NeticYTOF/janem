@@ -134,6 +134,10 @@ pub struct Profile {
     pub user: User,
     #[serde(default)]
     pub bio: Option<String>,
+    /// what the account says about itself, up to forty characters. a profile with none
+    /// set sends none, and a private profile sends none whatever is set
+    #[serde(default)]
+    pub pronouns: Option<String>,
     #[serde(default)]
     pub banner: Option<String>,
     #[serde(default)]

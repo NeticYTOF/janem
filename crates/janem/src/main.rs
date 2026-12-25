@@ -340,6 +340,7 @@ fn main() -> anyhow::Result<()> {
                 }
                 // a dump has asked for no profile, so the card is given one to say
                 app.me_bio = Some("the homelab box, mostly\na second line nobody sees".to_owned());
+                app.me_pronouns = Some("he/him".to_owned());
                 app.open_overlay(janem_tui::OverlayKind::Profile);
             } else if kind == "thread-edit" {
                 // the thread's own card, which has nothing to say until a thread is open

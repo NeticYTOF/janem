@@ -360,16 +360,8 @@ fn main() -> anyhow::Result<()> {
                 passes(&app, 5000.0);
             }
         }
-        for name in cli.press.iter().flat_map(|keys| keys.split_whitespace()) {
-            let key = janem_tui::Key::parse(name).ok_or_else(|| anyhow::anyhow!("there is no key called {name}"))?;
-            janem_tui::handle_key(&mut app, key.pressed());
-        }
-        if let Some(ms) = cli.after {
-            if cli.press.is_some() {
-                passes(&app, 0.0);
-            }
-            app.motion.advance(ms);
-        }
+        // the notice goes up before the keys are pressed, so a dump can show a card being
+        // dismissed: --notice wrong --press esc is the card and then esc taking it away
         if let Some(kind) = cli.notice.as_deref() {
             // a notice is drawn for a moment after something happens, so a dumped frame
             // needs a way to ask for one rather than waiting for something to happen
@@ -385,6 +377,16 @@ fn main() -> anyhow::Result<()> {
             // use to anybody: with motion off every value is already where it is going,
             // so what is printed is the card at rest
             app.motion.set(false);
+        }
+        for name in cli.press.iter().flat_map(|keys| keys.split_whitespace()) {
+            let key = janem_tui::Key::parse(name).ok_or_else(|| anyhow::anyhow!("there is no key called {name}"))?;
+            janem_tui::handle_key(&mut app, key.pressed());
+        }
+        if let Some(ms) = cli.after {
+            if cli.press.is_some() {
+                passes(&app, 0.0);
+            }
+            app.motion.advance(ms);
         }
         if let Some(said) = cli.drag.as_deref() {
             // the edges the mouse is resolved against come from a draw, so one frame

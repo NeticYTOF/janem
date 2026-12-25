@@ -23,7 +23,7 @@ this is the list to check anything against.
 | `--focus servers\|channels\|messages\|members` | which pane the keys are in |
 | `--after MS` | the frame that many milliseconds after whatever was asked for, on its way in |
 | `--press KEYS` | keys pressed before the frame, a space between one and the next |
-| `--notice said\|done\|wrong` | a card up, at rest, as if something had just happened. any other words are the notice itself, for looking at a long one |
+| `--notice said\|done\|wrong` | a card up, at rest, as if something had just happened, before any keys are pressed: with `--press esc` it is the card and then esc taking it away. any other words are the notice itself, for looking at a long one |
 | `--drag rail+6`, `channels-4`, `members+3` | a pane's edge dragged and let go |
 | `--composer TEXT`, `--composer-at N` | words in the box, and where the cursor sits in them |
 | `--forum NAME` | a forum or media channel open, for the grid of its posts |

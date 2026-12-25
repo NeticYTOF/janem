@@ -814,7 +814,7 @@ fn run_tui(
                 let number = |id: &str| id.parse::<u64>().ok();
                 let command = match action {
                     Action::Ask(ask) => Some(Command::Ask { nonce: nonce(), ask }),
-            Action::OwnProfile => Some(Command::OwnProfile { nonce: nonce() }),
+            Action::OwnProfile { guild } => Some(Command::OwnProfile { nonce: nonce(), guild }),
                     Action::Nickname { guild, nick } => number(&guild).map(|id| Command::Nickname {
                         nonce: nonce(),
                         guild_id: janem_discord::GuildId(id),

@@ -1220,6 +1220,24 @@ impl Rest {
         .await
     }
 
+    /// the profile one server shows for someone. the pronouns a server sets for you
+    /// live here and nowhere else, which is why it is a second call
+    pub async fn guild_profile(
+        &self,
+        user: crate::ids::UserId,
+        guild: &str,
+    ) -> Result<crate::model::Profile, Error> {
+        self.request(
+            Method::Get,
+            Route::UserProfile,
+            &format!("/users/{user}/profile?guild_id={guild}"),
+            None,
+            None,
+            None,
+        )
+        .await
+    }
+
     /// everyone the account has a relationship with: friends, blocked people and
     /// requests in both directions
     pub async fn relationships(&self) -> Result<Vec<crate::model::Relationship>, Error> {

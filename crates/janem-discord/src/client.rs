@@ -143,10 +143,13 @@ pub enum Command {
     },
     /// change the pronouns on this account's profile, empty to clear them
     EditPronouns { nonce: String, pronouns: String },
-    /// ask for this account's own profile, which is the only place the bio comes from
+    /// ask for this account's own profile, which is the only place the bio comes from,
+    /// and for the profile the server being read shows, when there is one
     OwnProfile {
         /// correlation id
         nonce: String,
+        /// the server whose own pronouns to ask for as well
+        guild: Option<String>,
     },
     /// change the bio on this account's profile
     EditBio {
@@ -496,6 +499,13 @@ pub enum ClientEvent {
         /// what the profile says, when it says anything
         bio: Option<String>,
         /// and what it says about the person, which is a field of its own
+        pronouns: Option<String>,
+    },
+    /// what one server shows for you, which is the only place its own pronouns come from
+    OwnGuildProfile {
+        /// which server answered
+        guild: String,
+        /// what it shows, when it shows anything
         pronouns: Option<String>,
     },
     /// who is talking right now, from the sound that is actually arriving rather than
@@ -2654,7 +2664,7 @@ async fn handle_command(
             }
             Err(error) => fail(nonce, error).await,
         },
-        Command::OwnProfile { nonce } => {
+        Command::OwnProfile { nonce, guild } => {
             let me = cache.read(|cache| cache.me().cloned());
             let Some(me) = me else {
                 let _ = events
@@ -2673,6 +2683,16 @@ async fn handle_command(
                             pronouns: profile.pronouns.clone(),
                         })
                         .await;
+                    // a server keeps its own pronouns, so the server being read is asked
+                    // as well; a server that will not answer leaves the card saying what an
+                    // empty answer does, which is what it said before
+                    if let Some(guild) = guild
+                        && let Ok(shown) = rest.guild_profile(me.id, &guild).await
+                    {
+                        let _ = events
+                            .send(ClientEvent::OwnGuildProfile { guild, pronouns: shown.pronouns })
+                            .await;
+                    }
                     let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
                 }
                 Err(error) => fail(nonce, error).await,

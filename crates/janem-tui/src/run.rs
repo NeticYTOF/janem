@@ -164,6 +164,10 @@ impl Live {
                     app.me_pronouns = pronouns;
                     self.dirty = true;
                 }
+                janem_discord::ClientEvent::OwnGuildProfile { guild, pronouns } => {
+                    app.me_guild_pronouns = Some((guild, pronouns));
+                    self.dirty = true;
+                }
                 janem_discord::ClientEvent::Latency(duration) => {
                     self.latency_ms = Some(duration.as_millis());
                 }
@@ -1110,8 +1114,9 @@ pub enum Action {
     Quit,
     /// a question whose answer is a list
     Ask(janem_discord::Ask),
-    /// ask for this account's own profile, so the card can say what the bio is
-    OwnProfile,
+    /// ask for this account's own profile, so the card can say what the bio is, and for
+    /// what the server being read shows, when one is open
+    OwnProfile { guild: Option<String> },
     /// what this account is called in the server being read
     Nickname { guild: String, nick: String },
     /// the pronouns this server shows on your profile in it
@@ -2979,7 +2984,11 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
                 }
                 Pane::Channels => return go_in(app),
             });
-            if mine { Action::OwnProfile } else { Action::None }
+            if mine {
+                Action::OwnProfile { guild: app.selected_guild().map(|guild| guild.id.clone()) }
+            } else {
+                Action::None
+            }
         }
         Binding::React => {
             if app.selected_message().is_none() {
@@ -9675,6 +9684,40 @@ mod tests {
             handle_key(&mut app, key(KeyCode::Enter)),
             Action::Nickname { guild: was, nick: "aarav".to_owned() }
         );
+    }
+
+    #[test]
+    fn the_server_pronouns_row_says_what_this_server_shows_and_nothing_else() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        let guild = app.selected_guild().map(|row| row.id.clone()).expect("a server to be open");
+        let said = |app: &App| {
+            app.overlay
+                .as_ref()
+                .and_then(|overlay| overlay.items.iter().find(|item| item.label == "change your pronouns here"))
+                .and_then(|item| item.description.clone())
+        };
+        // nothing has been asked for yet, so the row says what an empty answer does
+        app.open_overlay(OverlayKind::Profile);
+        assert_eq!(said(&app).as_deref(), Some("empty clears them"));
+        app.me_guild_pronouns = Some((guild.clone(), Some("they/them".to_owned())));
+        app.open_overlay(OverlayKind::Profile);
+        assert_eq!(said(&app).as_deref(), Some("they/them"));
+        // a server that shows none says so rather than showing an empty column
+        app.me_guild_pronouns = Some((guild.clone(), None));
+        app.open_overlay(OverlayKind::Profile);
+        assert_eq!(said(&app).as_deref(), Some("none set"));
+        // and an answer for another server is not this one's to show
+        app.me_guild_pronouns = Some(("9999".to_owned(), Some("she/her".to_owned())));
+        app.open_overlay(OverlayKind::Profile);
+        assert_eq!(said(&app).as_deref(), Some("empty clears them"));
     }
 
     #[test]

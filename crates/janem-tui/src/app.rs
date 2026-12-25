@@ -1131,7 +1131,7 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
                 _ => "none set".to_owned(),
             }),
         });
-        if app.selected_guild().is_some() {
+        if let Some(guild) = app.selected_guild().map(|guild| guild.id.clone()) {
             items.push(OverlayItem {
                 label: "change your nickname here".to_owned(),
                 key: Some("enter".to_owned()),
@@ -1142,7 +1142,15 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
             items.push(OverlayItem {
                 label: "change your pronouns here".to_owned(),
                 key: Some("enter".to_owned()),
-                description: Some("empty clears them".to_owned()),
+                // what this server shows, once it has answered for this server; until then
+                // the row says what an empty answer does, as it did before the fetch existed
+                description: Some(match app.me_guild_pronouns.as_ref() {
+                    Some((answered, pronouns)) if *answered == guild => match pronouns {
+                        Some(pronouns) if !pronouns.trim().is_empty() => pronouns.clone(),
+                        _ => "none set".to_owned(),
+                    },
+                    _ => "empty clears them".to_owned(),
+                }),
             });
         }
         // the card of the account the client is running is where a person looks for
@@ -2525,6 +2533,9 @@ pub struct App {
     /// the pronouns on this account's own profile, from the same answer: the card says what
     /// they are rather than only what an empty answer does
     pub me_pronouns: Option<String>,
+    /// what the server being read shows for you, and which server answered: an answer for
+    /// another server is not this one's
+    pub me_guild_pronouns: Option<(String, Option<String>)>,
     /// the person signed out, and this run ends so the sign-in screen can come up
     pub sign_out_now: bool,
     /// discord refused the session, and this run ends so the sign-in screen can come up
@@ -2752,6 +2763,7 @@ impl App {
     confirm_signout: false,
     me_bio: None,
     me_pronouns: None,
+    me_guild_pronouns: None,
     sign_out_now: false,
     refused: None,
     preview_big: false,

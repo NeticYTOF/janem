@@ -62,6 +62,12 @@ a test: `cargo test -j 1 -p janem-tui
 the same `dump_frame` the CLI prints, and prints both. That is a frame, not a substitute for one;
 what it cannot do is run the keys a dump would run.
 
+Every overlay that exists was dumped at 40x12 and measured: thirty of them, each inside a 40
+column box with no line past the width and no more than twelve lines. The names that are not
+overlays (`looks`, `row-actions`) print `there is no overlay called ...` and are not frames. If
+that sweep is run again, read the files with `-Encoding UTF8`: PowerShell 5.1 decodes the
+box-drawing characters as three bytes each and every line measures three times its width.
+
 Two limits worth knowing before trusting a frame. `--press` runs the key and keeps what the
 key did to the app itself, but a key that only returns an action for the run loop (copying,
 jumping, picking a line in the palette) does nothing in a dump: `--notice` draws the card and

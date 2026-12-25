@@ -543,6 +543,9 @@ struct Listed {
     whole: String,
 }
 
+/// the columns a row's value keeps for itself before the labels give way
+const VALUE_FLOOR: usize = 14;
+
 /// lay the entries of a popup out as rows
 fn rows(
     app: &App,
@@ -568,7 +571,13 @@ fn rows(
     let widest =
         overlay.items.iter().map(|item| cell_width(&item.label)).max().unwrap_or(0) + swatch;
     let place = matches!(kind, OverlayKind::Switcher | OverlayKind::Threads);
-    let column = if described && !place { widest.min(room * 6 / 10) } else { room };
+    // and the value keeps a floor of its own, so a list of long labels cannot squeeze what
+    // a row has to say into a word or two
+    let column = if described && !place {
+        widest.min(room * 6 / 10).min(room.saturating_sub(VALUE_FLOOR).max(room / 2))
+    } else {
+        room
+    };
     // the commands have a key at the far end of the row as well, so in a wide drawer the
     // three columns are spread over it rather than two of them huddling at the left
     let column = if kind == OverlayKind::Palette { column.max(room * 2 / 5) } else { column };
@@ -616,6 +625,8 @@ fn rows(
             selected = out.len();
         }
 
+        // a value with more to say than the column allows is said under the label instead
+        let mut under: Option<(String, Token)> = None;
         let mut right: Vec<Span<'static>> = Vec::new();
         // a file's size is read down the right edge, like the weight it is
         let mut named = (*item).clone();
@@ -668,7 +679,6 @@ fn rows(
         let mut left = label(app, overlay, item, index, here, label_room);
         // a row that fits has said everything already, so nothing under the list repeats it
         let short = !place && !whole && cell_width(&item.label) + swatch > label_room;
-        let mut long = false;
         if described && !place && !description.is_empty() {
             let used = paint::width_of(&left);
             left.push(Span::raw(" ".repeat((column + 2).saturating_sub(used).max(2))));
@@ -682,28 +692,26 @@ fn rows(
             }
             let used = paint::width_of(&left);
             let token = if kind == OverlayKind::Keymap { Token::Text } else { Token::Muted };
-            long = cell_width(&description) > room.saturating_sub(used + gap);
+            let room_for_it = room.saturating_sub(used + gap);
+            let mut long = cell_width(&description) > room_for_it;
             // a command's group is one word, and half of it is worse than none of it
             if long && kind == OverlayKind::Palette {
                 long = false;
                 description.clear();
             }
-            left.push(Span::styled(
-                fit(&description, room.saturating_sub(used + gap)),
-                theme.style(token),
-            ));
+            if long {
+                // the line under the label has the width of the card, not of the column
+                under = Some((description.clone(), token));
+            } else {
+                left.push(Span::styled(fit(&description, room_for_it), theme.style(token)));
+            }
         }
         // only the row the keys are on is said whole under the list, so only that row
         // decides how much room the saying takes: a list keeps no rows open for a row that
         // is not being read, which is what left a short one with blanks under it
-        if (short || long) && here {
-            let words = match (short, long) {
-                (true, true) => format!("{}  {description}", item.label),
-                (true, false) => item.label.clone(),
-                _ => description.clone(),
-            };
-            cut = wrap(&words, room).len().min(2);
-            whole_words = words;
+        if short && here {
+            cut = wrap(&item.label, room).len().min(2);
+            whole_words = item.label.clone();
         }
         owners.resize(out.len(), None);
         owners.push(Some(index));
@@ -715,6 +723,18 @@ fn rows(
             fill: destroys(kind, item).then(|| theme.color(Token::Danger)),
             ..Row::default()
         });
+        // a value that had more to say than its column allows says it under the label
+        if let Some((said, token)) = under {
+            owners.push(None);
+            out.push(Row {
+                left: vec![
+                    Span::raw("  "),
+                    Span::styled(fit(&said, room.saturating_sub(2)), theme.style(token)),
+                ],
+                inert: true,
+                ..Row::default()
+            });
+        }
     }
     Listed { rows: out, owners, selected, cut, whole: whole_words }
 }

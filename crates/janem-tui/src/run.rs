@@ -2542,7 +2542,7 @@ fn half_page(app: &mut App, down: bool) -> Action {
         return selected_channel_action(app);
     }
     let Some(id) = app.selected_message().map(|row| row.id.clone()) else {
-        app.notice = Some("nothing here yet".to_owned());
+        app.say("nothing here yet");
         return Action::None;
     };
     let into = app.reading_into.take().filter(|(known, _)| *known == id).map(|(_, lines)| lines);
@@ -2559,7 +2559,7 @@ fn half_page(app: &mut App, down: bool) -> Action {
         return Action::None;
     }
     if down {
-        app.notice = Some("that is the newest message here".to_owned());
+        app.say("that is the newest message here");
         return Action::None;
     }
     match load_older(app) {
@@ -2753,9 +2753,9 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
             app.reading_into = None;
             let newest = app.snapshot.messages.len().saturating_sub(1);
             if app.snapshot.messages.is_empty() {
-                app.notice = Some("nothing here yet".to_owned());
+                app.say("nothing here yet");
             } else if app.message_index == newest {
-                app.notice = Some("that is the newest message here".to_owned());
+                app.say("that is the newest message here");
             } else {
                 app.message_index = newest;
                 app.notice = None;
@@ -2852,7 +2852,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
                 return action;
             }
             if at_the_end(app, was) {
-                app.notice = Some(match app.focus {
+                app.say(match app.focus {
                     Pane::Messages => "that is the newest message here".to_owned(),
                     _ => "that is the bottom of the list".to_owned(),
                 });
@@ -3120,7 +3120,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         }
         Binding::PaneHide => {
             let said = app.toggle_pane();
-            app.notice = Some(said);
+            app.say(said);
             Action::None
         }
         Binding::VoiceDeafen => {

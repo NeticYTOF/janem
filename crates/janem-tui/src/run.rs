@@ -2220,7 +2220,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                     } else {
                         "the files are kept, enter retries"
                     };
-                    app.notice = Some(format!("not connected - {what}"));
+                    app.wrong(format!("not connected - {what}"));
                     app.composer = text;
                     app.composer_at = None;
                     app.editing = true;

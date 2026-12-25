@@ -43,6 +43,14 @@ row's preview, `--overlay thread-edit` opens the first thread so its card has so
 the refusal: the prompt stays up with `a picture needs a path` where its hint was, at 80x24 and at
 40x12.
 
+One of the six has no name yet: `your pronouns here`, the prompt the card's server-pronouns row
+opens. The chain in `crates/janem/src/main.rs` (around line 265) covers `bio`, `name`, `picture`,
+`pronouns`, `nickname`, `prompt`, `thread-rename`, `avatar-preview` and the rest, and there is no
+`pronouns-here` in it, so that prompt's hint (`40 characters   empty clears them`) is the one of
+the six that no frame has drawn. A name for it is two lines in the same chain, `app.guild_pronouns_prompt()`
+the way `nickname` calls `app.nickname_prompt()`, and a dump has a server open so the prompt has
+one to belong to.
+
 Two limits worth knowing before trusting a frame. `--press` runs the key and keeps what the
 key did to the app itself, but a key that only returns an action for the run loop (copying,
 jumping, picking a line in the palette) does nothing in a dump: `--notice` draws the card and

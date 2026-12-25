@@ -1798,6 +1798,29 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
             }
             return Action::None;
         }
+        // the ends of a long list are one key away rather than a page at a time
+        match key.code {
+            KeyCode::Home => {
+                if let Some(overlay) = &mut app.overlay {
+                    overlay.select_first();
+                }
+                return Action::None;
+            }
+            KeyCode::End => {
+                if let Some(overlay) = &mut app.overlay {
+                    overlay.select_last();
+                }
+                return Action::None;
+            }
+            // and q leaves a list the way esc does, because a list that only leaves on the
+            // one key somebody does not press is a list that feels stuck. where a line is
+            // being typed in, a q is a q
+            _ if !typing && wanted == Some(Binding::Quit) => {
+                app.close_overlay();
+                return Action::None;
+            }
+            _ => {}
+        }
         match key.code {
             // the inbox answers "what is waiting" for everywhere or for one server, and
             // the thread list answers it for the server or for one channel: tab asks the
@@ -15550,6 +15573,26 @@ mod tests {
         let overlay = app.overlay.as_ref().expect("no card");
         assert_eq!(overlay.items[0].label, "aarav");
         assert!(overlay.items.iter().any(|item| item.label == "mention"));
+    }
+
+    #[test]
+    fn q_leaves_a_list_and_the_ends_are_one_key_away() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Settings);
+        // q closes a list rather than asking to leave janem
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('q'))), Action::None);
+        assert!(app.overlay.is_none(), "q should close the list");
+
+        app.open_overlay(OverlayKind::Settings);
+        let rows = app.overlay.as_ref().map(|overlay| overlay.filtered().len()).unwrap_or(0);
+        handle_key(&mut app, key(KeyCode::End));
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.selected),
+            Some(rows.saturating_sub(1)),
+            "end should go to the last row"
+        );
+        handle_key(&mut app, key(KeyCode::Home));
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.selected), Some(0));
     }
 
     #[test]

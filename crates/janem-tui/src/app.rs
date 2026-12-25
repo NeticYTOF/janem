@@ -2046,6 +2046,16 @@ impl Overlay {
         self.kind.typed() || !self.query.is_empty()
     }
 
+    /// the first row, which is where the list starts however it was filtered
+    pub fn select_first(&mut self) {
+        self.selected = 0;
+    }
+
+    /// the last row of the list as it is filtered now
+    pub fn select_last(&mut self) {
+        self.selected = self.filtered().len().saturating_sub(1);
+    }
+
     /// move the selection, clamped
     pub fn move_selection(&mut self, delta: isize) {
         let len = self.filtered().len();

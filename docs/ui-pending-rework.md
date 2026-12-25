@@ -378,7 +378,8 @@ the answer becomes the right action.
 
 ## What is rough, row by row
 
-Honest, in the order it will bite a rework:
+Honest, in the order it will bite a rework. The last two are the only ones here that send the
+wrong thing to Discord, so they are the two to fix first whatever the order says:
 
 - **The card is a menu, not a form.** The inventory's shape is a profile popup with Global
   and Guild tabs where each field is edited in place, with `j/k` between fields and `s` to

@@ -2588,6 +2588,20 @@ mod tests {
     }
 
     #[test]
+    fn a_filter_that_matches_nothing_says_so() {
+        // the server has channels, the filter just does not match any of them, and saying
+        // there are none would send somebody looking for a server to pick
+        let mut app = main_app();
+        app.channel_filter = Some("zzzz".to_owned());
+        let drawn = cells(&app, 80, 24);
+        let said: String = drawn.content.iter().map(|cell| cell.symbol()).collect();
+        // the pane is narrow, so the line is wrapped and the two halves are not one run
+        assert!(said.contains("nothing here"), "the list said something else: {said:?}");
+        assert!(said.contains("matches zzzz"), "the filter is not named: {said:?}");
+        assert!(!said.contains("no channels here yet"), "it said the server has none");
+    }
+
+    #[test]
     fn a_notice_too_long_for_the_card_ends_in_a_mark_that_there_is_more() {
         let mut app = main_app();
         app.notice = Some(

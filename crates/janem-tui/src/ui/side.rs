@@ -596,12 +596,14 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
         }
     }
     if rows.is_empty() {
-        let said = if reading.is_none() && app.snapshot.guilds.len() > 1 {
-            "pick a server, h moves there"
-        } else {
-            "no channels here yet"
+        // a filter that matches nothing is not a server with no channels in it, and saying
+        // so would send somebody looking for a server to pick
+        let said = match (&app.channel_filter, reading.is_none() && app.snapshot.guilds.len() > 1) {
+            (Some(wanted), _) => format!("nothing here matches {wanted}"),
+            (None, true) => "pick a server, h moves there".to_owned(),
+            (None, false) => "no channels here yet".to_owned(),
         };
-        for (at, line) in super::wrap(said, width).into_iter().enumerate() {
+        for (at, line) in super::wrap(&said, width).into_iter().enumerate() {
             let y = inner.y + at as u16;
             if y < inner.bottom() {
                 paint::write(buf, inner.x + 2, y, inner.right(), &[Span::styled(line, theme.style(Token::Faint))]);

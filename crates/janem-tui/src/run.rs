@@ -10710,6 +10710,31 @@ mod tests {
         assert_eq!(app.overlay.as_ref().map(|overlay| overlay.query.clone()).as_deref(), Some(""));
     }
 
+    /// the card as a frame, at the two sizes a card is checked at, so the words on it can be
+    /// read rather than only asserted
+    #[test]
+    fn the_card_at_both_sizes_says_what_the_bio_and_the_nickname_are() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        app.snapshot.members[0].nick = Some("captain".to_owned());
+        app.me_bio = Some("the homelab box, mostly\na second line nobody sees".to_owned());
+        app.open_overlay(OverlayKind::Profile);
+        for (width, height) in [(80u16, 24u16), (140, 40)] {
+            let frame = crate::dump_frame(&app, width, height);
+            eprintln!("---- {width}x{height} ----\n{frame}");
+            // the description column is narrow, so what is shown is the start of it
+            assert!(frame.contains("the homelab box"), "{width}x{height}:\n{frame}");
+            assert!(frame.contains("captain"), "{width}x{height}:\n{frame}");
+        }
+    }
+
     #[test]
     fn a_prompt_closed_without_an_answer_does_not_rename_a_thread_later() {
         let mut app = main_app();

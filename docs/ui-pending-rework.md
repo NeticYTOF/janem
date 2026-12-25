@@ -25,7 +25,10 @@ and `--after 90` both draw the typing line clear above the box, so either the mo
   `RAIL_SET` beside the other two lists, `app.rail_width`, saved as `ui.rail_width` and read
   back at start. `<` and `>` resize whichever list the keys are in, the servers included, and
   `alt+left` / `alt+right` do the same without moving the keys.
-- **`H` hides the list the keys are in and brings it back.** The conversation is never hidden
+- **`H` hides the list the keys are in and brings it back.** Once it has gone the notice says
+  which digit brings it back (`the channels hidden, 2 brings them back`), because the keys
+  have fallen to the conversation by then and `H` there answers for the conversation. The
+  conversation is never hidden
   (the key says so rather than doing nothing), and when the list under the keys goes, the keys
   fall to the conversation. `Grid::without` gives the hidden pane's width to the conversation
   rather than to the window's proportions, and `1`-`4` bring a pane back as they jump into it,

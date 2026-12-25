@@ -2913,10 +2913,12 @@ impl App {
     /// hide the pane the keys are in, or bring it back. the conversation stays whatever is
     /// asked: a client with nothing to read is not a client
     pub fn toggle_pane(&mut self) -> String {
-        let (bit, name) = match self.focus {
-            Pane::Guilds => (1u8, "the servers"),
-            Pane::Channels => (2, "the channels"),
-            Pane::Members => (4, "the people"),
+        // the digit is the way back: once the list has gone the keys fall to the
+        // conversation, and there the hide key answers for the conversation instead
+        let (bit, name, digit) = match self.focus {
+            Pane::Guilds => (1u8, "the servers", "1"),
+            Pane::Channels => (2, "the channels", "2"),
+            Pane::Members => (4, "the people", "4"),
             Pane::Messages => {
                 return "the conversation stays, there would be nothing to read".to_owned();
             }
@@ -2931,9 +2933,8 @@ impl App {
         if !self.save_setting("ui", "hidden", &self.hidden.get().to_string()) {
             self.notice = Some("this list is hidden for this run only".to_owned());
         }
-        let key = self.keymap.keys_label(crate::keymap::Binding::PaneHide);
         if hidden {
-            format!("{name} hidden, {key} brings them back")
+            format!("{name} hidden, {digit} brings them back")
         } else {
             format!("{name} back")
         }
@@ -5824,6 +5825,21 @@ mod tests {
         app.config_path = None;
         assert!(!app.save_setting("look", "name", "dusk"), "it said it was saved");
         assert_eq!(app.notice_kind, Notice::Wrong);
+    }
+
+    #[test]
+    fn hiding_a_list_says_the_digit_that_brings_it_back() {
+        // after the list goes the keys fall to the conversation, where the hide key answers
+        // for the conversation, so the way back is the digit that jumps into the list
+        let mut app = App::new(Theme::default());
+        app.focus = Pane::Members;
+        let mut regions = app.regions.get();
+        regions.members.width = 20;
+        app.regions.set(regions);
+        let said = app.toggle_pane();
+        assert!(app.hides(Pane::Members));
+        assert!(said.contains('4'), "{said}");
+        assert!(!said.contains("hide"), "{said}");
     }
 
     #[test]

@@ -546,3 +546,18 @@ Still rough:
   which draws the card at 80x24 and 140x40 through `dump_frame` and prints both, so a card
   frame is `cargo test -j 1 -p janem-tui --lib the_card_at_both_sizes -- --nocapture` rather
   than `--overlay profile-you` until a build links.
+
+## The room a deleted message gives back (branch `work/agent-ui`, 2026-12-26)
+
+When the last message in a conversation is deleted, its rows are held while it fades and then
+given back. The window used to take all of them up on one frame: `settle` clamped the chase to
+the new bottom, so the conversation above dropped by the three rows the message held at once.
+`settle` now lets the window stand where it stood, up to a screen past the end of the
+conversation, until the chase arrives, so the conversation slides a row at a time. The test is
+`a_message_that_is_leaving_does_not_move_the_one_above_it`, which draws a frame every 16ms
+through the whole fade and fails on any frame that moves the message above by more than one row;
+it reads 3, 3, ..., 3, 4, 5, 5, 6, 6.
+
+Still rough: the slide is still a slide. Holding the window still for good would mean leaving
+blank rows at the bottom of the pane until something new arrives, which the window does not do
+yet.

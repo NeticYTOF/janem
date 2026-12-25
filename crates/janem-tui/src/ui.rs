@@ -590,6 +590,48 @@ mod tests {
         assert!(!said.contains(&mark), "gone when it has gone: {said}");
     }
 
+    /// the row of the message above a deleted one, frame by frame, to find the step where
+    /// it moves
+    #[test]
+    fn a_message_that_is_leaving_does_not_move_the_one_above_it() {
+        let mut app = App::new(crate::theme::Theme::default());
+        app.snapshot = crate::app::mock_snapshot();
+        app.screen = Screen::Main;
+        app.message_index = app.snapshot.messages.len().saturating_sub(1);
+        app.motion.advance(0.0);
+        let above = app
+            .snapshot
+            .messages
+            .iter()
+            .rev()
+            .nth(1)
+            .map(|row| row.body.lines().next().unwrap_or_default().chars().take(12).collect::<String>())
+            .unwrap_or_default();
+        let row_of = |app: &App| {
+            words(&cells(app, 80, 24)).lines().position(|line| line.contains(&above))
+        };
+        let was = row_of(&app);
+        app.snapshot.messages.pop();
+        let mut seen = vec![was];
+        for step in 0..24 {
+            let at = row_of(&app);
+            seen.push(at);
+            eprintln!("step {step}: {at:?}");
+            app.motion.advance(16.0);
+        }
+        eprintln!("{}", words(&cells(&app, 80, 24)));
+        // the room comes back when the fade ends, and the window may slide into it - but a
+        // frame may not drop the conversation by more than one row
+        for pair in seen.windows(2) {
+            let (Some(was), Some(now)) = (pair[0], pair[1]) else { continue };
+            assert!(
+                now.abs_diff(was) <= 1,
+                "the message above moved {} rows in one frame: {seen:?}",
+                now.abs_diff(was)
+            );
+        }
+    }
+
     fn step(app: &crate::app::App, ms: f64) -> Buffer {
         app.motion.advance(ms);
         cells(app, 140, 40)

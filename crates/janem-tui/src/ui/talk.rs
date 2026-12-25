@@ -43,6 +43,9 @@ pub struct Memory {
     /// how many rows those lines are holding, kept from the frame the message went so the
     /// layout keeps them free on the frame after it as well
     reserved: usize,
+    /// how many of those rows stopped being held on this frame, so the window can stay where
+    /// it is for that frame instead of dropping by them in one step
+    released: usize,
 }
 
 impl Memory {
@@ -381,7 +384,9 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
             }
         }
         going.retain(|id, _| app.motion.fired(&format!("gone:talk:{id}")) < 1.0);
+        let before = memory.reserved;
         memory.reserved = going.values().map(|(_, lines)| lines.len() + 1).sum();
+        memory.released = before.saturating_sub(memory.reserved);
         memory.going = going;
     }
 
@@ -425,6 +430,9 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
     let height = full - usize::from(counted);
     let total = pieces.len();
     let bottom = total.saturating_sub(height);
+    // the rows a message has just stopped holding are let stand past the end of the
+    // conversation for as long as the window takes to ease into them, so the conversation
+    // above slides instead of dropping by them in one frame
     let skip = settle(app, &spans, window.target, bottom, height);
     // at rest nothing is drawn of a message whose start is off the top. on the way there
     // it is, because a line that vanishes half way up a scroll reads as a flicker
@@ -684,6 +692,7 @@ fn window(
         return Window { target, from: target, more: target + height < total };
     }
 
+
     let floor = floor(opens, total, height);
     let was = if memory.channel == showing(app) {
         memory.top.as_ref().and_then(|id| messages.iter().position(|row| row.id == *id))
@@ -768,11 +777,14 @@ fn settle(app: &App, spans: &[(usize, usize)], target: usize, bottom: usize, hei
     let newest = messages.last();
     let newest_id = newest.map(|row| row.id.clone()).unwrap_or_default();
     let mut at = target as f32;
+    // where the window stood last frame, which is where it still stands while it eases
+    let mut stood = None;
     if memory.channel == channel {
         if let Some((id, rel)) = &memory.anchor
             && let Some(index) = messages.iter().position(|row| &row.id == id)
         {
             let was = spans[index].0 as f32 - rel;
+            stood = Some(was);
             // a jump of many screens is shown as the last screen of itself
             let far = height as f32 * 1.5;
             let from = was.clamp(target as f32 - far, target as f32 + far);
@@ -790,7 +802,12 @@ fn settle(app: &App, spans: &[(usize, usize)], target: usize, bottom: usize, hei
             }
         }
     }
-    let at = at.clamp(0.0, bottom as f32);
+    // a window easing into rows that have just been given back stands past the end of the
+    // conversation until it arrives, rather than being cut to the new bottom on the first
+    // frame of the slide: a message leaving at the bottom would otherwise drop the
+    // conversation above it by every row it held in one frame
+    let stood = stood.map(|was| was.clamp(0.0, bottom as f32 + height as f32)).unwrap_or(bottom as f32);
+    let at = at.clamp(0.0, stood.max(bottom as f32));
     let anchor = app.message_index.min(messages.len().saturating_sub(1));
     memory.anchor =
         messages.get(anchor).map(|row| (row.id.clone(), spans[anchor].0 as f32 - at));

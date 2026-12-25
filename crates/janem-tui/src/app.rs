@@ -1098,10 +1098,16 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
         items.push(OverlayItem {
             label: "change your bio".to_owned(),
             key: Some("enter".to_owned()),
-            // the first line of it, or that there is none; the prompt's line says an empty
-            // answer clears it
+            // the whole of it on one line, its own lines kept apart by a mark rather than
+            // dropped: a bio with two lines used to show only the first, and the second was
+            // on nobody's screen. the prompt's line says an empty answer clears it
             description: Some(match app.me_bio.as_deref() {
-                Some(bio) if !bio.trim().is_empty() => bio.lines().next().unwrap_or_default().to_owned(),
+                Some(bio) if !bio.trim().is_empty() => bio
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" \u{00b7} "),
                 _ => "no bio".to_owned(),
             }),
         });

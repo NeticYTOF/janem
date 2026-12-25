@@ -10717,7 +10717,7 @@ mod tests {
         // the first line is what there is room for, and an empty bio is no bio
         app.me_bio = Some("the homelab box, mostly\na second line".to_owned());
         app.open_overlay(OverlayKind::Profile);
-        assert_eq!(said(&app).as_deref(), Some("the homelab box, mostly"));
+        assert_eq!(said(&app).as_deref(), Some("the homelab box, mostly \u{00b7} a second line"));
         app.me_bio = Some("   ".to_owned());
         app.open_overlay(OverlayKind::Profile);
         assert_eq!(said(&app).as_deref(), Some("no bio"));

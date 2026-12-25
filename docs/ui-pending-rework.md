@@ -518,9 +518,11 @@ Your own card is a list of things you can change, and most of its rows used to s
 empty answer does rather than what the thing is: "empty clears them" on both pronouns rows,
 and nothing at all about the bio or the nickname. This stretch made the rows say the value.
 
-- **the bio row says the bio** (7dfeec7): `app.rs` `profile_items`, from `app.me_bio`, which
-  arrives on `ClientEvent::OwnProfile` after the profile fetch. The first line only, and "no
-  bio" when there is none or it is blank.
+- **the bio row says the bio** (7dfeec7, all of it since this stretch): `app.rs` `profile_items`,
+  from `app.me_bio`, which arrives on `ClientEvent::OwnProfile` after the profile fetch. The
+  whole bio on one line, its own line breaks kept apart by `·` rather than dropped - the first
+  line alone meant a second line was on nobody's screen - and "no bio" when there is none or it
+  is blank. At 80x24 the card reads `the homelab box, mostly · a second line…`.
 - **the name and nickname prompts start on what they change** (77c29c8): `rename_self_prompt`
   and `nickname_prompt` open with the current value in the box, so the prompt is an edit and
   not a retype. A nickname that is not set opens empty, since an empty answer is what clears it.

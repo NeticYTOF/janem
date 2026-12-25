@@ -54,8 +54,10 @@ something it never drew. Since efb2fc7 it names `palette` and bails on anything 
 (`there is no overlay called {other}`), which is what `--state` and the `--pane` names already
 did. `--overlay not-a-thing` printing that error is the frame for it.
 
-When no dev binary will link (the machine has run out of memory at the link step for a whole
-night), a frame is still owed and can still be taken from a test: `cargo test -j 1 -p janem-tui
+A release build links where the dev one has run out of memory: `cargo build -j 1 --release -p
+janem` (16 minutes from cold, then incremental), and `target/release/janem.exe --dump-frame ...`
+prints the same frames. When even that is not there, a frame is still owed and can be taken from
+a test: `cargo test -j 1 -p janem-tui
 --lib the_card_at_both_sizes -- --nocapture` draws the profile card at 80x24 and 140x40 through
 the same `dump_frame` the CLI prints, and prints both. That is a frame, not a substitute for one;
 what it cannot do is run the keys a dump would run.
@@ -548,12 +550,14 @@ Still rough:
 
 - **the card is a menu, not a form** (POPUP-018). Every row is a thing to press, and the values
   beside them are read-only; there is no place on the card to type in.
-- **no dev binary on this machine.** `cargo build` dies with `rustc-LLVM ERROR: out of memory`
-  while linking, three times over, on the dev profile; the test profile compiles fine. The
-  frames above come from `run::tests::the_card_at_both_sizes_says_what_the_bio_and_the_nickname_are`,
-  which draws the card at 80x24 and 140x40 through `dump_frame` and prints both, so a card
-  frame is `cargo test -j 1 -p janem-tui --lib the_card_at_both_sizes -- --nocapture` rather
-  than `--overlay profile-you` until a build links.
+- **the dev profile will not link on this machine, but the release one does.** `cargo build`
+  dies with `rustc-LLVM ERROR: out of memory` while linking, three times over; the test profile
+  compiles fine. `cargo build -j 1 --release -p janem` linked in 15m59s (2026-12-26), and
+  `target/release/janem.exe --dump-frame ...` prints the same frames the debug binary would, so
+  a card frame is `--overlay profile-you` again. The test route
+  (`run::tests::the_card_at_both_sizes_says_what_the_bio_and_the_nickname_are`) still exists for
+  the things a dump cannot do: the box prefilled from a fetch, and anything that needs a round
+  trip first.
 
 ## The room a deleted message gives back (branch `work/agent-ui`, 2026-12-26)
 

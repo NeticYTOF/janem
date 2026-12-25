@@ -315,8 +315,10 @@ fn main(buf: &mut Buffer, app: &App, area: Rect) {
         side::members(buf, app, columns[3]);
     }
     status::draw(buf, app, rows[2]);
-    // news the conversation had no room for goes in the foot, which is drawn at every size
-    if !said {
+    // news the conversation had no room for goes in the foot, which is drawn at every size.
+    // with a popup open the card is drawn over the popup instead, so the foot keeps its keys
+    // rather than saying the same thing twice
+    if !said && app.overlay.is_none() {
         talk::notice_in_foot(buf, app, rows[2]);
     }
     // a share goes over the panes but under a popup, and never over the status line
@@ -2619,6 +2621,7 @@ mod tests {
         let drawn = cells(&app, 80, 24);
         let said: String = drawn.content.iter().map(|cell| cell.symbol()).collect();
         assert!(said.contains("that did not work"), "the box covered the news");
+        assert_eq!(said.matches("that did not work").count(), 1, "the news was said twice");
     }
 
     #[test]

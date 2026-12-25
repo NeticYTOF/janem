@@ -312,7 +312,8 @@ The card is one list. For the account's own card the rows are, in this order:
 8. `change your name` - `across discord`
 9. `change your picture` - `the path to a png, jpeg, gif or webp`
 10. `change your pronouns` - `empty clears them`
-11. `change your nickname here` - `empty puts your name back` (only while a server is open)
+11. `change your nickname here` - the nickname this server has, or `the name on your account`
+    (only while a server is open; since 3690853 the row shows the value rather than the rule)
 12. `change your pronouns here` - `empty clears them` (only while a server is open)
 
 Rows 7 to 12 are the new ones. Rows 11 and 12 are skipped entirely when no server is open,
@@ -330,7 +331,7 @@ answer, `esc` closes it and sends nothing.
 | change your name | `your name across discord` | refused: notice `a name cannot be empty`, nothing sent | 32 chars | `PATCH /users/@me` `{global_name}` |
 | change your picture | `the path to your picture` | refused: notice `a picture needs a path` | - | `PATCH /users/@me` `{avatar: data uri}` |
 | change your pronouns | `your pronouns` | clears them | 40 chars | `PATCH /users/@me/profile` `{pronouns}` |
-| change your nickname here | `your nickname here` | puts the account's name back | 32 chars | `PATCH /guilds/{guild}/members/@me` `{nick}` |
+| change your nickname here | `your nickname here` | puts the account's name back | 32 chars, refused with the count past it | `PATCH /guilds/{guild}/members/@me` `{nick}` |
 | change your pronouns here | `your pronouns here` | clears them | 40 chars | `PATCH /guilds/{guild}/members/@me` `{pronouns}` |
 
 The picture row is the only one that reads the disk. `App::avatar_data_uri(path)` in

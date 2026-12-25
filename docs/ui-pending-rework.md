@@ -428,3 +428,10 @@ Honest, in the order it will bite a rework:
   is needed is one place that forgets the pending prompt on every close that is not a pick, and
   a test per flag: open it, `esc` it, open another prompt, answer, and the action is the other
   prompt's.
+- **The sign-out confirm stays armed after `esc`, the same way.** `ask_to_sign_out` (`run.rs:3430`)
+  sets `confirm_signout` on the first press and clears it only on the second, so closing the card
+  - or the settings list, which offers the same row - between the two presses leaves it armed:
+  the next single press on that row signs out without asking, and the row's own description in
+  the other list says "press enter again and the session is forgotten" the moment it opens. It
+  is the same class as the flags above and belongs in the same fix: the confirm is another thing
+  that has to be forgotten when the box that asked for it goes.

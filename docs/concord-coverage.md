@@ -16,14 +16,14 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | --- | --- | --- |
 | AUTH-001 | implemented | `discord/sign_in.rs` SignIn::walk and SignIn::enter, `tui/ui/login.rs` |
 | AUTH-002 | implemented | `discord/sign_in.rs` SignIn::enter, `tui/run.rs` login_key |
-| AUTH-003 | partial | `discord/sign_in.rs` has the two fields and tab between them. missing: a status for each field, there is one shared error line |
+| AUTH-003 | implemented | `discord/sign_in.rs` `SignIn::about` says which field a complaint is about, and `tui/ui/login.rs` draws it under that field: the token, the email or phone, the password, the code. 1cdaeca |
 | AUTH-004 | implemented | `discord/sign_in.rs` SignIn::enter and SignIn::back, `discord/password_login.rs` read_login |
 | AUTH-005 | implemented | `discord/sign_in.rs` SignIn::enter and SignIn::back, `discord/password_login.rs` check_code |
 | AUTH-006 | implemented | `discord/qr_login.rs`, drawn by `tui/ui/login.rs` |
 | AUTH-007 | implemented | `discord/password_login.rs` CAPTCHA is said as the refusal, and nothing tries to solve it |
 | AUTH-008 | implemented | `discord/sign_in.rs` SignIn::field takes nothing while a request is out, SignIn::back stops it |
 | AUTH-009 | implemented | `discord/sign_in.rs` Secret and SignIn::wipe |
-| AUTH-010 | partial | `discord/auth.rs` TokenStore keeps it in the system's keychain. missing: a plain file mode and the choice between modes |
+| AUTH-010 | deliberate | `discord/auth.rs` keeps the session in the platform's secure storage and says why there is no second mode: "there is deliberately no second option. a session written to a file, a log, ...". concord has a file mode; janem does not on purpose |
 | AUTH-011 | deliberate | `bin/main.rs` `load_token` reads the platform store and nothing else. concord also takes a token from the environment; janem does not on purpose, and the doc comment says why: "one place a session lives, so there is one place to look when it should be gone". an environment token would also be readable by every process the client starts |
 | AUTH-012 | implemented | `bin/main.rs` Action::SignOut forgets the token and the account, `Outcome::SignOut` closes the session and puts the sign-in screen up with no restart asked for, and the row is on your own profile card as well as in the settings, asking twice from whichever list it was pressed in |
 | AUTH-013 | implemented | no saved session opens the sign-in screen; a keychain that will not open, a session discord refuses when the client starts, and a session refused while it is running all put that screen up with the reason (`bin/main.rs`, `Outcome::Refused`, `Connection::AuthFailed {{ reason }}`), and a session that could not be forgotten says so rather than being tried again next start |
@@ -49,7 +49,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | SHELL-007f | partial | `tui/keymap.rs` Keymap::leader_step reaches the settings, the inbox and the switcher. hiding and showing a pane is `H` on its own pane, not a leader letter. missing: your own profile and a redraw |
 | SHELL-007g | implemented | v joins and leaves, s shares, ctrl+t opens the microphone, alt+m deafens and undeafens (`Command::SetDeaf`, kept in `ui.self_deaf`) |
 | SHELL-007h | absent | the settings are one list, `tui/app.rs` OverlayKind::Settings |
-| SHELL-007i | absent | ctrl+n is the settings and ctrl+p the switcher, `tui/keymap.rs` |
+| SHELL-007i | implemented | the settings are `,` and ctrl+n, the switcher ctrl+p, the command palette ctrl+k and the notifications ctrl+i (`tui/keymap.rs` defaults) |
 | SHELL-007j | partial | the message actions and marking a server read have keys of their own. missing: the rest of the server, channel and thread actions, which are only in their list |
 | SHELL-008 | implemented | `ctrl+l` (`Binding::Redraw`, `Action::Redraw`) clears the terminal, forgets the sharp cache and the worn rows, and draws from the state again. it is in the keymap file and in the palette like every other binding |
 | SHELL-009 | partial | the leader window lists its actions, `tui/app.rs` OverlayKind::Leader. missing: named groups |

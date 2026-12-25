@@ -70,8 +70,13 @@ the deafened mark when there is a key for it.
 - `ui::main` lays the window out as header, panes, status. `Regions` are unchanged, so
   everything that reads them is one row lower than it was.
 
-Still rough: the header says nothing about the account, the server or the call; it is only
-the build and what is newer.
+Between the two ends, in the room they leave, the middle says where the keys are: the
+server and the channel in it, or just the channel in the direct messages (`ui/head.rs`
+`place`). It is fitted to that room and only dropped when there is almost none of it, so
+40x12 still reads `janem 0.1.0 hack club / general`.
+
+Still rough: the header says nothing about the account, and nothing about a call while one
+is going (the strip over the conversation names the call and how to leave it).
 
 ### Cuts that keep the part that matters
 
@@ -116,6 +121,12 @@ place in the list and not on the screen.
 `janem --dump-frame 100x24 --overlay settings --after 40` draws the popup 40 ms after it was
 opened, and `--closing` draws it on its way out. `--composer` with `--after` shows the box growing, and
 `--press "z"` presses keys first: `--focus channels --press z --after 30` is a section being shut.
+
+`--press` runs the key and keeps whatever the key did to the app itself. A key that only
+starts something, by returning an action for the run loop (copying, jumping to a message,
+picking a line in the palette), is not run by a dump, so its notice cannot be seen in a
+frame that way: `--notice said|done|wrong` draws the card itself, and a test is what covers
+the rest.
 
 Still rough: the rows of a section that is shut are gone at once and only what is under them slides,
 a message that is deleted goes at once, half a page of a side list is a jump, and while the box

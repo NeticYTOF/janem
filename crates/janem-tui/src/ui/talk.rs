@@ -1323,7 +1323,21 @@ pub(super) fn notice(buf: &mut Buffer, app: &App, area: Rect) {
     let lines: Vec<String> = wrap(said, most).into_iter().take(4).collect();
     let wide = lines.iter().map(|line| cell_width(line)).max().unwrap_or(0) as u16 + 4;
     let tall = lines.len() as u16 + 2;
+    // the edge says which kind of news this is: a card that something worked and a card
+    // that something did not should not look the same
+    let edge = match app.notice_kind {
+        crate::app::Notice::Wrong => Token::Danger,
+        crate::app::Notice::Done => Token::Info,
+        crate::app::Notice::Said => Token::Accent,
+    };
     if area.height < tall || area.width < wide + 1 {
+        // there is no room for a card. the news goes on one line at the top instead, cut
+        // to what fits and in the colour of its kind, because news said nowhere is worse
+        // than news that covers the oldest line for the few seconds it is up
+        if area.height > 0 && area.width > 6 {
+            let one = fit(said, area.width.saturating_sub(2) as usize);
+            paint::write(buf, area.x + 1, area.y, area.right(), &[Span::styled(one, theme.style(edge))]);
+        }
         return;
     }
     let shown = app.motion.enter(&format!("notice:{said}"), 200.0);
@@ -1336,13 +1350,6 @@ pub(super) fn notice(buf: &mut Buffer, app: &App, area: Rect) {
         y: area.y,
         width: wide.saturating_sub(late),
         height: tall,
-    };
-    // the edge says which kind of news this is: a card that something worked and a card
-    // that something did not should not look the same
-    let edge = match app.notice_kind {
-        crate::app::Notice::Wrong => Token::Danger,
-        crate::app::Notice::Done => Token::Info,
-        crate::app::Notice::Said => Token::Accent,
     };
     paint::frame(buf, theme, card, theme.color(edge));
     for (row, line) in lines.iter().enumerate() {

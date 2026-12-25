@@ -2567,6 +2567,21 @@ mod tests {
     }
 
     #[test]
+    fn a_window_too_short_for_the_card_says_the_news_on_one_line() {
+        // a card needs three rows and a small window has none to give. the news then goes
+        // on one line over the top of the conversation, because news said nowhere is
+        // worse than news that covers the oldest line for the few seconds it is up
+        let mut app = main_app();
+        app.wrong("that did not work");
+        app.motion.set(false);
+        let area = Rect::new(0, 0, 60, 2);
+        let mut buf = Buffer::empty(area);
+        talk::notice(&mut buf, &app, area);
+        let said: String = buf.content.iter().map(|cell| cell.symbol()).collect();
+        assert!(said.contains("that did not work"), "the news was said nowhere: {said:?}");
+    }
+
+    #[test]
     fn a_long_channel_name_still_shows_the_thread_badge() {
         let mut app = main_app();
         // a row has one mark, and the channel's own news would come before its threads'

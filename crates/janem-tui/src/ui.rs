@@ -133,6 +133,9 @@ fn paint(buf: &mut Buffer, app: &App, area: Rect) {
             if state.step != janem_discord::sign_in::Step::Qr {
                 scene(buf, app, area);
             }
+            // a notice is about the client and not about the step, and it has to be seen
+            // here too: signing out and a session that could not be kept both land here
+            let _ = talk::notice(buf, app, area);
         }
         Screen::Main => {
             main(buf, app, area);

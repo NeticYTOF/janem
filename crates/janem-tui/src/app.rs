@@ -2857,11 +2857,20 @@ impl App {
     pub fn guild_pronouns_prompt(&mut self) {
         self.editing_guild_pronouns = true;
         self.prompt_guild = self.selected_guild().map(|row| row.id.clone());
+        // what this server shows, once it has answered for this server: the box starts on it
+        // so an answer is an edit, and an empty answer still clears it. a server that has not
+        // answered, or answered for another one, starts the box empty
+        let now = match (self.prompt_guild.as_deref(), self.me_guild_pronouns.as_ref()) {
+            (Some(guild), Some((answered, pronouns))) if guild == answered => {
+                pronouns.clone().unwrap_or_default()
+            }
+            _ => String::new(),
+        };
         self.open_overlay(OverlayKind::Prompt);
         if let Some(overlay) = &mut self.overlay {
             overlay.title = Some("your pronouns here".to_owned());
             overlay.hint = Some("40 characters   empty clears them".to_owned());
-            overlay.query = String::new();
+            overlay.query = now;
         }
     }
 
@@ -2905,12 +2914,14 @@ impl App {
     /// the prompt that changes the pronouns on this account's profile
     pub fn pronouns_prompt(&mut self) {
         self.editing_pronouns = true;
+        // the box starts on what they are, so an answer is an edit; an empty answer still
+        // clears them, and discord takes a blank one
+        let now = self.me_pronouns.clone().unwrap_or_default();
         self.open_overlay(OverlayKind::Prompt);
         if let Some(overlay) = &mut self.overlay {
             overlay.title = Some("your pronouns".to_owned());
             overlay.hint = Some("40 characters   empty clears them".to_owned());
-            // empty, and an empty answer clears them: discord takes a blank answer
-            overlay.query = String::new();
+            overlay.query = now;
         }
     }
 

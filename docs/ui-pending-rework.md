@@ -525,13 +525,21 @@ and nothing at all about the bio or the nickname. This stretch made the rows say
   docs.discord.food/resources/user), carried on `ClientEvent::OwnProfile` beside the bio, and
   the row says them or "none set". The rule about an empty answer stays in the prompt's hint.
 
+- **the server's own pronouns row says what that server shows** (7821d43): `rest::guild_profile`
+  fetches `/users/{me}/profile?guild_id=`, `ClientEvent::OwnGuildProfile` carries the answer with
+  the server that gave it, and the card shows it for that server alone - "none set" when the
+  server shows none, and what an empty answer does when no server has answered yet. No frame:
+  the value arrives after a round trip a dump cannot make, so the test is the proof.
+- **both pronouns prompts start on what they change** (this stretch): `pronouns_prompt` starts the
+  box on `app.me_pronouns`, and `guild_pronouns_prompt` on `app.me_guild_pronouns` when the answer
+  was for the server the card was opened in, so an answer is an edit rather than a retype. An
+  empty answer still clears them. The frame is in
+  `the_pronouns_prompts_start_on_what_they_change`, which draws the box at 80x24 with he/him in it.
+
 Still rough:
 
 - **the card is a menu, not a form** (POPUP-018). Every row is a thing to press, and the values
   beside them are read-only; there is no place on the card to type in.
-- **the server pronouns row still says the rule.** That value is on the profile fetched with
-  `?guild_id=`, which is a second fetch the client does not make yet, so
-  `change your pronouns here` says "empty clears them" while the row above it says he/him.
 - **no dev binary on this machine.** `cargo build` dies with `rustc-LLVM ERROR: out of memory`
   while linking, three times over, on the dev profile; the test profile compiles fine. The
   frames above come from `run::tests::the_card_at_both_sizes_says_what_the_bio_and_the_nickname_are`,

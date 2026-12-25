@@ -10786,6 +10786,40 @@ mod tests {
     /// the card as a frame, at the two sizes a card is checked at, so the words on it can be
     /// read rather than only asserted
     #[test]
+    fn the_pronouns_prompts_start_on_what_they_change() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        let guild = app.selected_guild().map(|row| row.id.clone()).expect("a server to be open");
+        let boxed = |app: &App| app.overlay.as_ref().map(|overlay| overlay.query.clone());
+        app.me_pronouns = Some("he/him".to_owned());
+        app.pronouns_prompt();
+        assert_eq!(boxed(&app).as_deref(), Some("he/him"), "the box starts on the pronouns");
+        // and the box on screen is the one that says so
+        let frame = crate::dump_frame(&app, 80, 24);
+        eprintln!("---- pronouns prompt 80x24 ----\n{frame}");
+        assert!(frame.contains("he/him"), "{frame}");
+        // nothing known yet, so there is nothing to start on and an empty answer still clears
+        app.me_pronouns = None;
+        app.pronouns_prompt();
+        assert_eq!(boxed(&app).as_deref(), Some(""));
+        // a server's box starts on what that server shows, and only when it was the one that
+        // answered: another server's pronouns are not this one's
+        app.me_guild_pronouns = Some((guild.clone(), Some("they/them".to_owned())));
+        app.guild_pronouns_prompt();
+        assert_eq!(boxed(&app).as_deref(), Some("they/them"), "the server box starts on its own");
+        app.me_guild_pronouns = Some(("9999".to_owned(), Some("she/her".to_owned())));
+        app.guild_pronouns_prompt();
+        assert_eq!(boxed(&app).as_deref(), Some(""));
+    }
+
+    #[test]
     fn the_card_at_both_sizes_says_what_the_bio_and_the_nickname_are() {
         let mut app = main_app();
         let me = app

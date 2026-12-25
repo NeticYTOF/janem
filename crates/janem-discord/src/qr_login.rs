@@ -257,7 +257,10 @@ async fn connection(events: &Sender<LoginEvent>) -> Result<Ending, String> {
             Answer::Ticket(ticket) => {
                 let _ = events.send(LoginEvent::QrConfirmed).await;
                 let _ = socket.close(None).await;
-                let request = http()?
+                // this one carries the handshake's own fingerprint, so the default on
+                // the client is only what every request before a session carries
+                let request = http()
+                    .await?
                     .post(format!("{API_BASE}/users/@me/remote-auth/login"))
                     .header("X-Fingerprint", handshake.name())
                     .json(&json!({ "ticket": ticket.as_str() }));

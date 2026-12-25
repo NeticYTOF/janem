@@ -151,6 +151,7 @@ with motion off in the settings the finished screen is drawn at once.
 | the people of a server and the posts of a forum come in one after another | 260 ms | `ui/side.rs` `members`, `ui/forum.rs` `grid` |
 | the words of a sign-in step come in, and what was refused shakes | 130 and 520 ms | `ui/login.rs` `lines` and `draw` |
 | the picture viewer fades in | 200 ms | `ui.rs` `paint` |
+| a notice slides in from the right edge and fades out over its last quarter second | 200 ms in, 250 ms out | `ui/talk.rs` `notice` |
 
 The row the keys are on never slides or fades, and scrolling is not a move: a row's place is its
 place in the list and not on the screen.

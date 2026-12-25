@@ -411,3 +411,20 @@ Honest, in the order it will bite a rework:
   written, commit in `app.rs` `prompt_guild`): the prompt remembers its server when it opens,
   so moving the rail before the answer no longer sends the nickname or the server pronouns
   to the server you moved to. The test is `a_nickname_goes_to_the_server_the_card_was_opened_in`.
+- **A prompt left with `esc` keeps its flag, and the next answer goes to it.** Found by reading
+  on 2026-12-25, not fixed and not proven by a frame. Each prompt sets a flag on `App` when it
+  opens - `editing_bio`, `editing_avatar`, `editing_pronouns`, `editing_nickname`,
+  `editing_guild_pronouns`, `renaming_self`, and for the two that are not on the card,
+  `filtering_channels` and `naming_folder` - and `pick_prompt` reads them in a fixed order and
+  takes the first one that is set. Nothing clears one when the prompt is closed without an
+  answer: the dismiss branch of `key_press` (`run.rs`, the `Binding::Dismiss` arm around line
+  1847, and the `q` arm just above it) calls `App::close_overlay`, and `close_overlay` only drops
+  the overlay. So `esc` on the bio prompt and then an answer to any later prompt - the status
+  prompt, a thread rename, the channel filter - is sent as a bio: `PATCH /users/@me {bio}` with
+  the words that belonged somewhere else, and the thing that was being answered is not done. The
+  same holds for the other five, and `filtering_channels` is read before all of them, so a filter
+  left with `esc` eats every prompt after it. The flags cannot simply be cleared in
+  `close_overlay`, because `pick_overlay` closes the overlay before it calls `pick_prompt`; what
+  is needed is one place that forgets the pending prompt on every close that is not a pick, and
+  a test per flag: open it, `esc` it, open another prompt, answer, and the action is the other
+  prompt's.

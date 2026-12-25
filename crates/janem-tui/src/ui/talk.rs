@@ -43,9 +43,15 @@ pub struct Memory {
     /// how many rows those lines are holding, kept from the frame the message went so the
     /// layout keeps them free on the frame after it as well
     reserved: usize,
-    /// how many of those rows stopped being held on this frame, so the window can stay where
-    /// it is for that frame instead of dropping by them in one step
+    /// how many of those rows stopped being held on this frame
     released: usize,
+    /// where the window was drawn on the last frame, which is where it stands when the room a
+    /// message gave back comes back
+    stood: usize,
+    /// where the window stood when the room came back, and the newest message of that moment:
+    /// the place is kept while nothing lands and the pane is not scrolled away, so a message
+    /// going does not shuffle the conversation under it
+    hold: Option<(usize, String)>,
 }
 
 impl Memory {
@@ -422,7 +428,36 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
         pieces.push(Piece::Air);
     }
 
+    // when the room a message gave back comes back, the window does not take it up: it stays
+    // where it stood and the empty rows wait under the conversation
+    let released = app.talk.borrow().released;
+    if released > 0 {
+        // the anchor may be the message that has just gone, so the place it stood is taken
+        // from where the window was drawn last frame rather than from the anchor
+        let at = app.talk.borrow().stood;
+        let newest = app.snapshot.messages.last().map(|row| row.id.clone()).unwrap_or_default();
+        app.talk.borrow_mut().hold = Some((at, newest));
+    }
+
     let window = window(app, &mut pieces, &mut spans, &mut opens, full);
+    // the gap stays open until something lands or the pane is scrolled away from the bottom
+    let newest_id = app.snapshot.messages.last().map(|row| row.id.clone()).unwrap_or_default();
+    let window = {
+        let mut memory = app.talk.borrow_mut();
+        match memory.hold.clone() {
+            // the window stays where it stood, even though that is now past the end of the
+            // conversation: the rows the message gave back are the blank ones under it
+            Some((at, held_for)) if held_for == newest_id => {
+                Window { target: at, from: at, more: false }
+            }
+            // something landed: the gap closes on it
+            Some(_) => {
+                memory.hold = None;
+                window
+            }
+            None => window,
+        }
+    };
     // when there is more under the window the bottom row says how much, and which key goes
     // there, so a channel that has grown under the window is not silent
     let below = app.below();
@@ -434,6 +469,7 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
     // conversation for as long as the window takes to ease into them, so the conversation
     // above slides instead of dropping by them in one frame
     let skip = settle(app, &spans, window.target, bottom, height);
+    app.talk.borrow_mut().stood = skip;
     // at rest nothing is drawn of a message whose start is off the top. on the way there
     // it is, because a line that vanishes half way up a scroll reads as a flicker
     let from = if skip == window.target { window.from } else { skip };

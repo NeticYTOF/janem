@@ -554,12 +554,17 @@ Still rough:
 When the last message in a conversation is deleted, its rows are held while it fades and then
 given back. The window used to take all of them up on one frame: `settle` clamped the chase to
 the new bottom, so the conversation above dropped by the three rows the message held at once.
-`settle` now lets the window stand where it stood, up to a screen past the end of the
-conversation, until the chase arrives, so the conversation slides a row at a time. The test is
-`a_message_that_is_leaving_does_not_move_the_one_above_it`, which draws a frame every 16ms
-through the whole fade and fails on any frame that moves the message above by more than one row;
-it reads 3, 3, ..., 3, 4, 5, 5, 6, 6.
+It does not move at all now. When the room comes back, `Memory.hold` keeps the window where it
+stood, even though that is past the end of the conversation, so the rows the message gave back
+are the blank ones under it; the hold lets go when something lands (the new message takes the
+blank rows and nothing above it moves) or when the pane is scrolled up past where it stood.
+`Memory.stood` carries the frame's own window start from one frame to the next, because the
+anchor may be the message that has just gone.
 
-Still rough: the slide is still a slide. Holding the window still for good would mean leaving
-blank rows at the bottom of the pane until something new arrives, which the window does not do
-yet.
+The test is `a_message_that_is_leaving_does_not_move_the_one_above_it`: it draws a frame every
+16ms through the whole fade and asserts the message above holds its row on every frame, then
+lands a new message and asserts the rows above still hold while the new one fills the gap. It
+reads 3, 3, ..., 3 for the whole fade.
+
+Still rough: the blank rows are only closed by a message landing or a scroll, so a pane that
+nobody touches keeps them, which is the point, but nothing says so on screen.

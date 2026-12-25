@@ -611,7 +611,8 @@ mod tests {
             words(&cells(app, 80, 24)).lines().position(|line| line.contains(&above))
         };
         let was = row_of(&app);
-        app.snapshot.messages.pop();
+        let gone = app.snapshot.messages.pop().expect("a message to delete");
+        let mark: String = gone.body.lines().next().unwrap_or_default().chars().take(12).collect();
         let mut seen = vec![was];
         for step in 0..24 {
             let at = row_of(&app);
@@ -620,16 +621,29 @@ mod tests {
             app.motion.advance(16.0);
         }
         eprintln!("{}", words(&cells(&app, 80, 24)));
-        // the room comes back when the fade ends, and the window may slide into it - but a
-        // frame may not drop the conversation by more than one row
+        // nothing moves, not one row, while it goes and after it has gone: the rows it held
+        // stay empty under the conversation rather than the conversation shuffling up
         for pair in seen.windows(2) {
-            let (Some(was), Some(now)) = (pair[0], pair[1]) else { continue };
-            assert!(
-                now.abs_diff(was) <= 1,
-                "the message above moved {} rows in one frame: {seen:?}",
-                now.abs_diff(was)
-            );
+            assert_eq!(pair[0], pair[1], "the message above moved: {seen:?}");
         }
+        // and the gap closes the moment something lands: the new message takes the empty rows
+        // and nothing above it moves
+        let mut next = gone.clone();
+        next.id = "a-message-after-it".to_owned();
+        app.snapshot.messages.push(next);
+        let said = words(&cells(&app, 80, 24));
+        let after = said.lines().position(|line| line.contains(&above));
+        eprintln!("after a message lands: {after:?}, it stood at {was:?}");
+        eprintln!("{said}");
+        assert_eq!(after, was, "the conversation above moved when the gap closed");
+        let filled = said
+            .lines()
+            .position(|line| line.contains(&mark))
+            .expect("the message that landed is on screen");
+        assert!(
+            Some(filled) > was,
+            "the message that landed filled the gap under it: {filled:?} was {was:?}"
+        );
     }
 
     fn step(app: &crate::app::App, ms: f64) -> Buffer {

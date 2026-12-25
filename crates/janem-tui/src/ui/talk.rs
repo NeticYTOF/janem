@@ -36,6 +36,10 @@ pub struct Memory {
     /// every message as it was last laid out, by its id, and what it was laid out from.
     /// a conversation is long and hardly any of it changes from one frame to the next
     laid: HashMap<String, (u64, Rc<Vec<Said>>)>,
+    /// the screen rows each message was drawn on last frame
+    rows: HashMap<String, (u16, u16)>,
+    /// the lines of a message that has gone, and where they were, while they take to leave
+    going: HashMap<String, ((u16, u16), Rc<Vec<Said>>)>,
 }
 
 impl Memory {
@@ -353,6 +357,30 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
 
     app.talk.borrow_mut().laid = laid;
 
+    // a message that has gone is drawn for the moment it takes to leave: where it was, under
+    // what is still there, veiled toward the paper, the way a row of a list is
+    {
+        let live: std::collections::HashSet<&str> =
+            app.snapshot.messages.iter().map(|row| row.id.as_str()).collect();
+        let mut memory = app.talk.borrow_mut();
+        let same = memory.channel == showing(app);
+        let was = std::mem::take(&mut memory.rows);
+        let mut going = if same { std::mem::take(&mut memory.going) } else { HashMap::new() };
+        if same {
+            for (id, rows) in &was {
+                if live.contains(id.as_str()) || going.contains_key(id) {
+                    continue;
+                }
+                if let Some((_, lines)) = before_this.get(id) {
+                    app.motion.fire(&format!("gone:talk:{id}"), 190.0);
+                    going.insert(id.clone(), (*rows, Rc::clone(lines)));
+                }
+            }
+        }
+        going.retain(|id, _| app.motion.fired(&format!("gone:talk:{id}")) < 1.0);
+        memory.going = going;
+    }
+
     // who is typing gets a line of its own under the last thing said, not one that reads
     // as part of it, as long as that line does not cost the pane a message
     let full = inner.height as usize;
@@ -398,6 +426,43 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
             ((top + start.saturating_sub(skip)) as u16, (top + last) as u16)
         })
         .collect();
+
+    // where every message is this frame, for the next one to know which has gone
+    {
+        let rows = app.message_rows.borrow();
+        let mut memory = app.talk.borrow_mut();
+        memory.rows = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, (top, _))| *top != u16::MAX)
+            .filter_map(|(index, rows)| {
+                app.snapshot.messages.get(index).map(|row| (row.id.clone(), *rows))
+            })
+            .collect();
+    }
+    // the lines of a message that has gone, where they were, under everything still there
+    {
+        let memory = app.talk.borrow();
+        for (id, (rows, lines)) in &memory.going {
+            let share = app.motion.fired(&format!("gone:talk:{id}"));
+            if share >= 1.0 {
+                continue;
+            }
+            for (offset, said) in lines.iter().enumerate() {
+                let y = rows.0.saturating_add(offset as u16);
+                if y >= inner.bottom() {
+                    break;
+                }
+                let line = Rect { y, height: 1, ..inner };
+                let from = inner.x + column.text + column.hang;
+                let end = (from + measure as u16).min(inner.right());
+                let right = paint::width_of(&said.right) as u16;
+                paint::write(buf, from, y, end.saturating_sub(right), &said.spans);
+                paint::write(buf, end.saturating_sub(right), y, end, &said.right);
+                paint::veil(buf, line, theme.paper(), share);
+            }
+        }
+    }
 
     let editing = app.edit_target.as_deref();
     let near = theme.near();

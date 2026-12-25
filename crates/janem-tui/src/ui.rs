@@ -549,6 +549,28 @@ mod tests {
         app
     }
 
+    #[test]
+    fn a_message_that_is_deleted_is_drawn_for_the_moment_it_takes_to_leave() {
+        let mut app = App::new(crate::theme::Theme::default());
+        app.snapshot = crate::app::mock_snapshot();
+        app.screen = Screen::Main;
+        app.message_index = app.snapshot.messages.len().saturating_sub(1);
+        app.motion.advance(0.0);
+        let body = app.snapshot.messages.last().expect("a message").body.to_string();
+        let mark = body.lines().next().unwrap_or_default().chars().take(12).collect::<String>();
+        assert!(!mark.is_empty(), "the message has words in it");
+        let said = words(&cells(&app, 80, 24));
+        assert!(said.contains(&mark), "the message is on screen: {said}");
+        // it is deleted, and the room it leaves is the room it is drawn in while it goes
+        app.snapshot.messages.pop();
+        let said = words(&cells(&app, 80, 24));
+        assert!(said.contains(&mark), "still drawn as it goes: {said}");
+        // and it has gone once the moment is over
+        app.motion.advance(200.0);
+        let said = words(&cells(&app, 80, 24));
+        assert!(!said.contains(&mark), "gone when it has gone: {said}");
+    }
+
     fn step(app: &crate::app::App, ms: f64) -> Buffer {
         app.motion.advance(ms);
         cells(app, 140, 40)

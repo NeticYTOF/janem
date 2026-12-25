@@ -561,10 +561,25 @@ mod tests {
         assert!(!mark.is_empty(), "the message has words in it");
         let said = words(&cells(&app, 80, 24));
         assert!(said.contains(&mark), "the message is on screen: {said}");
+        // where the message above it sits, so the fade can be seen to hold that place
+        let above = app
+            .snapshot
+            .messages
+            .iter()
+            .rev()
+            .nth(1)
+            .map(|row| row.body.lines().next().unwrap_or_default().chars().take(12).collect::<String>())
+            .unwrap_or_default();
+        let row_of = |app: &App, needle: &str| {
+            words(&cells(app, 80, 24)).lines().position(|line| line.contains(needle))
+        };
+        let was = row_of(&app, &above);
+        assert!(was.is_some(), "the message above it is on screen");
         // it is deleted, and the room it leaves is the room it is drawn in while it goes
         app.snapshot.messages.pop();
         let said = words(&cells(&app, 80, 24));
         assert!(said.contains(&mark), "still drawn as it goes: {said}");
+        assert_eq!(row_of(&app, &above), was, "and the one above it has not moved: {said}");
         // and it has gone once the moment is over
         app.motion.advance(200.0);
         let said = words(&cells(&app, 80, 24));

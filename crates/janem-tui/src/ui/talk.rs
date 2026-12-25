@@ -381,7 +381,7 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
             }
         }
         going.retain(|id, _| app.motion.fired(&format!("gone:talk:{id}")) < 1.0);
-        memory.reserved = going.values().map(|(_, lines)| lines.len()).sum();
+        memory.reserved = going.values().map(|(_, lines)| lines.len() + 1).sum();
         memory.going = going;
     }
 
@@ -400,7 +400,10 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
             .rows
             .iter()
             .filter(|(id, _)| !live.contains(id.as_str()))
-            .map(|(_, rows)| usize::from(rows.1.saturating_sub(rows.0)) + 1)
+            // one more than the rows: the air that separates it from the message above goes
+            // with it, and without that the window scrolls back a row and everything below
+            // slides down while the fade runs
+            .map(|(_, rows)| usize::from(rows.1.saturating_sub(rows.0)) + 2)
             .sum()
     };
     let going_lines = app.talk.borrow().reserved.max(gone_now);

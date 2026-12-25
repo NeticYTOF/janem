@@ -362,7 +362,9 @@ Honest, in the order it will bite a rework:
 - **The picture row takes a typed path, and shows the picture before it sends it** (since
   this list was written). A path that reads opens the viewer on the picture, and the viewer's
   own line says `esc keeps the one there   enter sends it`: enter is what sends it, esc sends
-  nothing and keeps the picture that is there. A path that does not read stays in the prompt
+  nothing and keeps the picture that is there. While it is up, the viewer's file keys - save, copy
+  the link, open it elsewhere, the next file - do nothing, because the picture has not been sent
+  yet; zoom still works, since looking closer is how a picture is judged. A path that does not read stays in the prompt
   with the reason. There is still no file picker and no paste, and nothing is previewed while
   the path is being typed, only before it is sent.
   `--dump-frame 80x24 --overlay avatar-preview` draws it; at 40x12 the line keeps

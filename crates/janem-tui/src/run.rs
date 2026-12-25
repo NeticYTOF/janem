@@ -2444,7 +2444,11 @@ fn viewer_key(app: &mut App, key: &KeyEvent) -> Action {
                 app.close_overlay();
                 return Action::None;
             }
-            _ => {}
+            // looking closer is part of judging the picture; saving it, copying its link,
+            // opening it elsewhere and the next file are all about a file, and this is a
+            // question about a picture that has not been sent
+            Some(Binding::ZoomIn | Binding::ZoomOut | Binding::ZoomToggle) => {}
+            _ => return Action::None,
         }
     }
     let files = app.viewer_files();
@@ -9435,6 +9439,12 @@ mod tests {
         // the picture is looked at before it is sent, and the viewer's enter sends it
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
         assert!(app.pending_avatar.is_some(), "the picture is up to be looked at");
+        // the keys that are about a file do nothing while this is a question about a picture
+        let saves = app.downloads.len();
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('s'))), Action::None);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('y'))), Action::None);
+        assert_eq!(app.downloads.len(), saves, "nothing was saved");
+        assert!(app.pending_avatar.is_some(), "and it is still up to be sent");
         assert_eq!(
             handle_key(&mut app, key(KeyCode::Enter)),
             Action::EditAvatar { data_uri: "data:image/png;base64,AQIDBA==".to_owned() }

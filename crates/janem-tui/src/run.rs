@@ -3520,6 +3520,17 @@ fn gif_enter(app: &mut App, picked: Option<&crate::app::OverlayItem>, typed: &st
 }
 
 /// take the typed custom status and put it to work
+/// the prompt again, with the reason it was refused, so the answer can be fixed where it was
+/// typed instead of being found again on the card
+fn again(app: &mut App, title: &str, typed: &str, reason: &str) {
+    app.open_overlay(OverlayKind::Prompt);
+    if let Some(overlay) = &mut app.overlay {
+        overlay.title = Some(title.to_owned());
+        overlay.query = typed.to_owned();
+        overlay.hint = Some(reason.to_owned());
+    }
+}
+
 fn pick_prompt(app: &mut App, text: &str) -> Action {
     // a prompt about a server answers for the server it was opened in, not for whichever one
     // the rail has been moved to since
@@ -3586,7 +3597,8 @@ fn pick_prompt(app: &mut App, text: &str) -> Action {
         return match crate::app::App::avatar_data_uri(text) {
             Ok(data_uri) => Action::EditAvatar { data_uri },
             Err(reason) => {
-                app.notice = Some(reason);
+                app.editing_avatar = true;
+                again(app, "the path to your picture", text, &reason);
                 Action::None
             }
         };
@@ -3617,7 +3629,8 @@ fn pick_prompt(app: &mut App, text: &str) -> Action {
     if std::mem::take(&mut app.renaming_self) {
         let name = text.trim();
         if name.is_empty() {
-            app.notice = Some("a name cannot be empty".to_owned());
+            app.renaming_self = true;
+            again(app, "your name across discord", text, "a name cannot be empty");
             return Action::None;
         }
         return Action::EditDisplayName { name: name.chars().take(32).collect() };
@@ -9372,12 +9385,10 @@ mod tests {
             let _ = handle_key(&mut app, key(KeyCode::Char(ch)));
         }
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
-        assert!(!app.editing_avatar);
-        assert!(
-            app.notice.as_deref().unwrap_or_default().contains("could not read that picture"),
-            "{:?}",
-            app.notice
-        );
+        // the prompt stays open with the reason in its own line, so the path can be fixed there
+        assert!(app.editing_avatar, "the picture prompt is still open");
+        let why = app.overlay.as_ref().and_then(|overlay| overlay.hint.clone()).unwrap_or_default();
+        assert!(why.contains("could not read that picture"), "{why:?}");
         // and a real picture goes as the data uri discord takes
         let dir = std::env::temp_dir().join(format!("janem-avatar-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("temp dir");
@@ -9473,6 +9484,35 @@ mod tests {
         assert_eq!(
             handle_key(&mut app, key(KeyCode::Enter)),
             Action::Nickname { guild: app.selected_guild().map(|row| row.id.clone()).unwrap_or_default(), nick: String::new() }
+        );
+    }
+
+    #[test]
+    fn a_refused_answer_stays_in_the_prompt_with_the_reason() {
+        let mut app = main_app();
+        let me = app.snapshot.members.first().map(|member| member.id.clone()).expect("a member");
+        app.snapshot.me_id = me;
+        // a name that is left empty is refused where it was typed, not at the bottom of the screen
+        app.rename_self_prompt("aarav");
+        if let Some(overlay) = &mut app.overlay {
+            overlay.query.clear();
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.renaming_self, "the prompt is still open");
+        let overlay = app.overlay.as_ref().expect("the prompt is open");
+        assert_eq!(overlay.hint.as_deref(), Some("a name cannot be empty"));
+        // and so is a picture path that does not open
+        app.avatar_prompt();
+        for ch in "C:/nowhere.png".chars() {
+            let _ = handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.editing_avatar, "the picture prompt is still open");
+        let overlay = app.overlay.as_ref().expect("the prompt is open");
+        assert!(
+            overlay.hint.as_deref().is_some_and(|why| why.contains("could not read that picture")),
+            "{:?}",
+            overlay.hint
         );
     }
 

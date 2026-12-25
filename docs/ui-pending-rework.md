@@ -358,9 +358,11 @@ Honest, in the order it will bite a rework:
   the change back, so the card behind the prompt shows the old value until the round trip
   lands. That is deliberate (one answer, from one place) but it looks like nothing happened
   for a moment.
-- **Errors are a notice line.** A refused picture path, a failed call, and a name that was
-  left empty all come back as the same one-line notice at the bottom. There is no
-  per-field status, which the inventory's own login form does have.
+- **A refused answer is said in the prompt** (since this list was written, `run::again`): an
+  empty name and a picture path that does not open reopen the prompt with what was typed and
+  the reason in its own line, so it is fixed where it was written rather than found again on
+  the card. A call that fails after the answer was accepted is still a one-line notice, since
+  there is no field left to put it against.
 - **None of it has been run against a live account.** The picture, pronoun, nickname and
   guild-pronoun calls have unit tests and the shapes Discord documents, and nothing more.
   The account route is not something that can be smoke-tested.

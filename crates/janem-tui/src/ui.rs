@@ -2597,6 +2597,8 @@ mod tests {
         let drawn = cells(&app, 40, 12);
         let said: String = drawn.content.iter().map(|cell| cell.symbol()).collect();
         assert!(said.contains("that did not work"), "the news was said nowhere");
+        // and the way to the keys stays in the foot, because that is where it is looked for
+        assert!(said.contains("keys"), "the foot lost the way to the keys");
     }
 
     #[test]

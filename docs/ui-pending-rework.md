@@ -152,8 +152,12 @@ window (`ui/talk.rs` `notice_in_foot`), which is drawn at every size. Checked on
 `--dump-frame 140x40 --notice wrong` draws the card and the foot keeps its keys,
 `--dump-frame 60x18` and `80x10` draw the one line, `--dump-frame 40x12` draws it in the foot.
 
-Still rough: the news is the only thing in the foot then, so for those few seconds the keys
-that would tell a person what to do about it are not there.
+The foot keeps the way to the keys while it says the news: the news takes what it needs from
+the left, cut to the room that leaves, and `? keys` stays at the far end. At 40x12 it reads
+` that did not work               ? keys`.
+
+Still rough: the foot is one row, so at those sizes the news costs the rest of the hints for
+the few seconds it is up.
 
 ## Popups and small windows
 

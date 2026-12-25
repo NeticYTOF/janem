@@ -1386,8 +1386,22 @@ pub(super) fn notice_in_foot(buf: &mut Buffer, app: &App, area: Rect) {
         crate::app::Notice::Said => Token::Accent,
     };
     paint::fill(buf, area, theme.color(Token::Surface));
-    let one = fit(said, area.width.saturating_sub(2) as usize);
+    // the foot is where a person looks for the keys, so it keeps them: the news takes what
+    // it needs from the left and the way to the keys stays at the far end
+    let keys = format!("{} keys", app.keymap.keys_label(crate::keymap::Binding::Help));
+    let keys_wide = cell_width(&keys) as u16;
+    let room = area.width.saturating_sub(2 + keys_wide + 2).max(8);
+    let one = fit(said, room as usize);
     paint::write(buf, area.x + 1, area.y, area.right(), &[Span::styled(one, theme.style(edge))]);
+    if area.width > keys_wide + 4 {
+        paint::write(
+            buf,
+            area.right().saturating_sub(keys_wide + 1),
+            area.y,
+            area.right(),
+            &[Span::styled(keys, theme.style(Token::Faint))],
+        );
+    }
 }
 
 /// the one line a narrow screen gets about the call it is sitting in

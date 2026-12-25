@@ -176,6 +176,17 @@ for a frame or two. The first two want the same thing, a row that has gone being
 moment as it goes, which is what `ui/popup.rs` `keep` and `Leaving` already do for a whole box;
 nothing does it for a row.
 
+What that wants, for whoever builds it: `paint::long_list` already keeps each row's place between
+frames (`at:{name}:{key}`), so the same bookkeeping says which rows have gone. It needs one map of
+what each list drew last frame - the row's key, the screen row it was on, and its words as their
+own (`Vec<(String, Style)>`, because `Row` borrows) - and, for a key that was drawn and is not
+drawn now, a `fire("gone:{name}:{key}", 190.0)`: drawn at its old row, under the rows that are
+still there, veiled toward the paper by `Motion::fired`. Two guards matter. A list that scrolled
+drew other rows, not fewer, so nothing fades when the offset moved. And a list that changed all at
+once - another channel's people - is not rows leaving one after another, so nothing fades when more
+than a couple of dozen go. With motion off `fired` answers 1.0 and the row goes at once, which is
+what off means.
+
 ## The card that says something happened (branch `work/agent-ui`, 2026-12-25)
 
 `ui/talk.rs` `notice` draws it: a small card under the header at the right-hand edge of the

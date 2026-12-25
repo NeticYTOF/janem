@@ -295,29 +295,40 @@ only about the profile editing rows.
 
 ## The card, row by row
 
-The rows are built in `profile_items(app: &App)` in `crates/janem-tui/src/app.rs` (around
-line 824), drawn by the popup renderer in `crates/janem-tui/src/ui/popup.rs`, opened by
-`pick_profile` in `crates/janem-tui/src/run.rs` (around line 4488), and the answers to the
-prompts are read in `pick_prompt` in the same file (around line 2925).
+The rows are built in `profile_items(app: &App)` in `crates/janem-tui/src/app.rs`, drawn by
+the popup renderer in `crates/janem-tui/src/ui/popup.rs`, opened by `pick_profile` in
+`crates/janem-tui/src/run.rs`, and the answers to the prompts are read in `pick_prompt` in the
+same file. The line numbers that used to be here had drifted by thousands, so they are gone:
+search for the names.
 
 The card is one list. For the account's own card the rows are, in this order:
 
 1. `dm`
-2. `start a group dm` - `pick people, then start it`
-3. `mention`
-4. `full profile` - `bio, servers you share, your note`
-5. `copy user id` - `for a report or a link`
-6. `joined 2024-02-11`
-7. `change your bio` - `empty clears it`
-8. `change your name` - `across discord`
-9. `change your picture` - `the path to a png, jpeg, gif or webp`
-10. `change your pronouns` - `empty clears them`
-11. `change your nickname here` - the nickname this server has, or `the name on your account`
+2. `@handle` - the account's own handle, and only when it is not the name it shows (75454d0)
+3. `start a group dm` - `pick people, then start it`
+4. `mention`
+5. `full profile` - `bio, servers you share, your note`
+6. `copy user id` - `for a report or a link`
+7. `joined 2024-02-11`
+8. `change your bio` - `empty clears it`
+9. `change your name` - `across discord`
+10. `change your picture` - `no picture`, or `a picture is set` (11fe0ff)
+11. `change your pronouns` - `empty clears them`
+12. `change your nickname here` - the nickname this server has, or `the name on your account`
     (only while a server is open; since 3690853 the row shows the value rather than the rule)
-12. `change your pronouns here` - `empty clears them` (only while a server is open)
+13. `change your pronouns here` - `empty clears them` (only while a server is open)
 
-Rows 7 to 12 are the new ones. Rows 11 and 12 are skipped entirely when no server is open,
-so the card is the same list whether or not you are in one.
+Rows 8 to 13 are the ones the profile work added. Rows 12 and 13 are skipped entirely when no
+server is open, so the card is the same list whether or not you are in one.
+
+Two of the six field rows show their state now (the picture's and the nickname's) and the rest
+still show their rule, because the bio, the pronouns and the name on the account are not on the
+`Snapshot`: `MemberRow` carries the nickname and the avatar hash off the member object, and the
+bio and pronouns only arrive with a profile fetch (`Ask::Person`, which reads
+`/user_profile/bio` and `/user_profile/pronouns`). Putting that profile on the snapshot when the
+card is opened is the next piece, and it is a fetch through all four layers rather than a slice:
+`rest.rs` has the profile call, `client.rs` needs a command for it, `adapter.rs` needs to land it
+on the snapshot, and `profile_items` reads it.
 
 ### What each row does
 

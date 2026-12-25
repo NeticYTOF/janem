@@ -68,8 +68,10 @@ what janem does differently.
 
 ## next
 
-1. the guild side of the profile card: guild pronouns beside the nickname that is there now,
-   and a preview of the picture before it goes.
+1. the profile card as a form rather than a menu: global and server tabs, each field edited
+   where it sits, and `s` to save. The guild pronouns and the nickname are on the card, and the
+   picture is shown in the viewer before it is sent, so what is left of that item is the shape.
+2. pasting a picture into the card rather than typing a path, and signing out from the card.
 
 ## deliberately out of scope for now
 

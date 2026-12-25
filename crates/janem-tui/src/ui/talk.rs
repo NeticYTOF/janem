@@ -1355,6 +1355,11 @@ pub(super) fn typing(buf: &mut Buffer, app: &App, area: Rect, column: Column) {
         .map(|line| line.strip_suffix(" is typing").unwrap_or(line))
         .collect();
     let words = |text: &str| Span::styled(text.to_owned(), theme.style(Token::Muted));
+    // the dots are where the next plate will be, and what is left after them is what the
+    // sentence has to fit in
+    let start = area.x + column.text;
+    let from = (start + 4).max(start + column.hang);
+    let room = area.right().saturating_sub(from) as usize;
     if people.len() > 3 {
         spans.push(words("several people are typing"));
     } else {
@@ -1368,10 +1373,26 @@ pub(super) fn typing(buf: &mut Buffer, app: &App, area: Rect, column: Column) {
             ));
         }
         spans.push(words(if people.len() == 1 { " is typing" } else { " are typing" }));
+        // a sentence cut in the middle ends on "and" and nothing after it, so when the names do
+        // not fit the rest of them become a count rather than a cut
+        if paint::width_of(&spans) > room {
+            let first = people.first().copied().unwrap_or_default();
+            let rest = if people.len() > 1 {
+                format!(" and {} more are typing", people.len() - 1)
+            } else {
+                " is typing".to_owned()
+            };
+            spans = vec![
+                Span::styled(fit(first, 20), Style::default().fg(person(app, first, None))),
+                words(&rest),
+            ];
+            if paint::width_of(&spans) > room {
+                let many = format!("{} people are typing", people.len());
+                spans = vec![words(&fit(&many, room))];
+            }
+        }
     }
-    // the dots are where the next plate will be
-    let from = paint::write(buf, area.x + column.text, area.y, area.right(), &dots) + 1;
-    let from = from.max(area.x + column.text + column.hang);
+    paint::write(buf, start, area.y, from, &dots);
     paint::write(buf, from, area.y, area.right(), &spans);
     let shown = app.motion.enter("typing", 220.0);
     paint::veil(buf, area, theme.paper(), 1.0 - shown);

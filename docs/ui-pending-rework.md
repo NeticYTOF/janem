@@ -204,6 +204,12 @@ takes the last message off the snapshot and draws again, then lets the moment pa
 
 Still rough: while the box grows the newest line can be under it for a frame or two.
 
+The line that says who is typing fits itself now. It used to be written clipped at the pane edge, so
+a conversation whose typers have long names ended on "and" with nothing after it; when the whole
+sentence does not fit, the first name is kept and the rest become a count instead
+(`a-server-with-a-... and 2 more are typing`). `--dump-frame 80x24 --state long` and `140x40` draw
+it; at 40x12 the conversation is not on screen, so there is no line to fit.
+
 ## The card that says something happened (branch `work/agent-ui`, 2026-12-25)
 
 `ui/talk.rs` `notice` draws it: a small card under the header at the right-hand edge of the

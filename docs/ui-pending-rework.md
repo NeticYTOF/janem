@@ -436,9 +436,11 @@ wrong thing to Discord, so they are the two to fix first whatever the order says
   takes the first one that is set. Nothing clears one when the prompt is closed without an
   answer: the dismiss branch of `key_press` (`run.rs`, the `Binding::Dismiss` arm around line
   1847, and the `q` arm just above it) calls `App::close_overlay`, and `close_overlay` only drops
-  the overlay. So `esc` on the bio prompt and then an answer to any later prompt - the status
-  prompt, a thread rename, the channel filter - is sent as a bio: `PATCH /users/@me {bio}` with
-  the words that belonged somewhere else, and the thing that was being answered is not done. The
+  the overlay. So `esc` on the bio prompt and then an answer to any later prompt - the palette's
+  `custom status` row (`run.rs:3417`), a thread rename, the channel filter - is sent as a bio:
+  `PATCH /users/@me {bio}` with the words that belonged somewhere else, and the thing that was
+  being answered is not done. The keys to do it by hand: open your own card, `change your bio`,
+  `esc`, then the palette's `custom status`, type, `enter`. The
   same holds for the other five, and `filtering_channels` is read before all of them, so a filter
   left with `esc` eats every prompt after it. The flags cannot simply be cleared in
   `close_overlay`, because `pick_overlay` closes the overlay before it calls `pick_prompt`; what

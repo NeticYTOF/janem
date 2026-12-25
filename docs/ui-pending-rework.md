@@ -358,8 +358,11 @@ Honest, in the order it will bite a rework:
   popup's hint row - 190 characters for the bio and what an empty line does, 32 for a name
   and a nickname, 40 for pronouns, the picture's path - so the row's description is no longer
   the only place the rule is written.
-- **The lengths are guesses.** 32 for a name and a nickname, 40 for pronouns, 190 for a
-  bio. Discord's own limits are not checked here and are not the same per field.
+- **Two of the lengths are Discord's, two are still guesses.** Discord's docs
+  (docs.discord.com/developers/resources/user, "Usernames and Nicknames") say usernames are 2 to
+  32 characters and nicknames 1 to 32, which is what the name and the nickname rows cap at. The
+  bio's 190 and the pronouns' 40 are not on any page reachable from that resource today, so they
+  are still what they were, and the bio's minimum is not checked at all.
 - **Nothing is optimistically applied.** Every one of these waits for the gateway to send
   the change back, so the card behind the prompt shows the old value until the round trip
   lands. That is deliberate (one answer, from one place) but it looks like nothing happened

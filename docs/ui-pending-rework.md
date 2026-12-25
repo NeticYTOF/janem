@@ -132,6 +132,24 @@ Still rough: the rows of a section that is shut are gone at once and only what i
 a message that is deleted goes at once, half a page of a side list is a jump, and while the box
 grows the newest line can be under it for a frame or two.
 
+## The card that says something happened (branch `work/agent-ui`, 2026-12-25)
+
+`ui/talk.rs` `notice` draws it: a small card under the header at the right-hand edge of the
+conversation, sliding in and fading out by itself after `NOTICE_LIFE`. It covers the oldest
+thing on screen rather than the newest, so what a person is reading is never what is covered.
+
+The edge of the card says what kind of news it is. `App::done`, `App::wrong` and a plain
+`app.notice = Some(..)` set `App::notice_kind` to `Notice::Done`, `Notice::Wrong` or
+`Notice::Said`, and the edge is drawn in that kind's colour: info, danger, accent. A place
+that only ever carries bad news says so with `wrong`, so a failure and a success do not look
+the same. `--notice said|done|wrong` dumps a frame with a card up, and turns motion off first
+so the frame is the card at rest and not the card still arriving.
+
+Still rough: at 40x12 the card is not drawn at all - there is no room for it - and the news
+is then said nowhere. A one-line form in the foot of the window, for the sizes where the card
+does not fit, is what it needs. Checked on 2026-12-25: `--dump-frame 60x18 --notice wrong`
+draws the card, `--dump-frame 40x12 --notice done` draws nothing.
+
 ## Popups and small windows
 
 - The line of a popup that is typed in is the foot of its card, under a line joined to both sides

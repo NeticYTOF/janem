@@ -10588,6 +10588,32 @@ mod tests {
     }
 
     #[test]
+    fn the_card_says_whether_there_is_a_picture_on_it() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        let said = |app: &App| {
+            app.overlay
+                .as_ref()
+                .and_then(|overlay| overlay.items.iter().find(|item| item.label == "change your picture"))
+                .and_then(|item| item.description.clone())
+        };
+        app.snapshot.members[0].avatar = None;
+        app.open_overlay(OverlayKind::Profile);
+        assert_eq!(said(&app).as_deref(), Some("no picture"));
+        // and one with a picture says so
+        app.snapshot.members[0].avatar = Some("a1b2c3".to_owned());
+        app.open_overlay(OverlayKind::Profile);
+        assert_eq!(said(&app).as_deref(), Some("a picture is set"));
+    }
+
+    #[test]
     fn a_prompt_closed_without_an_answer_does_not_rename_a_thread_later() {
         let mut app = main_app();
         app.thread_open = Some(("c6".to_owned(), "c1".to_owned()));

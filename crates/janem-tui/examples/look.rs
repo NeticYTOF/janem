@@ -150,6 +150,7 @@ fn busy(app: &mut App, dms: bool) {
             name: (*name).into(),
             username: (*name).into(),
             nick: None,
+            avatar: None,
             status: ["online", "idle", "dnd", "online", "offline"][at % 5].into(),
             role_color: match at { 0..3 => Some((0x57, 0xf2, 0x87)), 3..9 => Some((0xeb, 0x9e, 0x45)), _ => None },
             role_position: match at { 0..3 => 9, 3..9 => 7, _ => 0 },

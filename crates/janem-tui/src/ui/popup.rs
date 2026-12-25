@@ -627,6 +627,9 @@ fn rows(
 
         // a value with more to say than the column allows is said under the label instead
         let mut under: Option<(String, Token)> = None;
+        // whether the value did not fit beside its label, which is what decides whether the
+        // row under the list has to say it
+        let mut long = false;
         let mut right: Vec<Span<'static>> = Vec::new();
         // a file's size is read down the right edge, like the weight it is
         let mut named = (*item).clone();
@@ -638,6 +641,12 @@ fn rows(
             named.label = name.to_owned();
         }
         let item = &named;
+        // a row that shows a value rather than a hint: on your own card the rows that
+        // change a field say what that field is, and that is worth a line of its own when
+        // it will not fit beside the label. a row that says what a command is about keeps
+        // its hint cut short beside the label, since a card two rows taller is a card that
+        // hides the way out of it
+        let is_value = kind == OverlayKind::Profile && item.label.starts_with("change your ");
         if place && !description.is_empty() {
             let token = if description.contains("mention") {
                 Token::Accent
@@ -693,13 +702,13 @@ fn rows(
             let used = paint::width_of(&left);
             let token = if kind == OverlayKind::Keymap { Token::Text } else { Token::Muted };
             let room_for_it = room.saturating_sub(used + gap);
-            let mut long = cell_width(&description) > room_for_it;
+            long = cell_width(&description) > room_for_it;
             // a command's group is one word, and half of it is worse than none of it
             if long && kind == OverlayKind::Palette {
                 long = false;
                 description.clear();
             }
-            if long {
+            if long && is_value {
                 // the line under the label has the width of the card, not of the column
                 under = Some((description.clone(), token));
             } else {
@@ -709,9 +718,17 @@ fn rows(
         // only the row the keys are on is said whole under the list, so only that row
         // decides how much room the saying takes: a list keeps no rows open for a row that
         // is not being read, which is what left a short one with blanks under it
-        if short && here {
-            cut = wrap(&item.label, room).len().min(2);
-            whole_words = item.label.clone();
+        // a row whose value was cut beside its label still has its whole words said under
+        // the list, unless the value went on a line of its own and has already said them
+        let truncated = long && under.is_none();
+        if (short || truncated) && here {
+            let words = match (short, truncated) {
+                (true, true) => format!("{}  {description}", item.label),
+                (true, false) => item.label.clone(),
+                _ => description.clone(),
+            };
+            cut = wrap(&words, room).len().min(2);
+            whole_words = words;
         }
         owners.resize(out.len(), None);
         owners.push(Some(index));

@@ -508,11 +508,18 @@ and nothing at all about the bio or the nickname. This stretch made the rows say
 - **the name and nickname prompts start on what they change** (77c29c8): `rename_self_prompt`
   and `nickname_prompt` open with the current value in the box, so the prompt is an edit and
   not a retype. A nickname that is not set opens empty, since an empty answer is what clears it.
-- **a value with more to say than its column goes under its label** (b431a2d): `ui/popup.rs`
-  `rows`, the `VALUE_FLOOR` constant. The label column is six tenths of the card at most and
-  now never leaves a value fewer than fourteen columns; a value that still does not fit is not
-  cut - it is drawn on the line under its label at the width of the card. Before this the bio
-  read "the homelab box..." at both 80x24 and 140x40.
+- **a value with more to say than its column goes under its label** (b431a2d, narrowed in
+  78e2c1a): `ui/popup.rs` `rows`, the `VALUE_FLOOR` constant and `is_value`. The label column
+  is six tenths of the card at most and now never leaves a value fewer than fourteen columns;
+  a value that still does not fit is not cut - it is drawn on the line under its label at the
+  width of the card. Before this the bio read "the homelab box..." at both 80x24 and 140x40.
+
+  It is only the card's own field rows that do this (`OverlayKind::Profile` and a label that
+  starts `change your `). The first version did it for every description that did not fit,
+  and a frame showed the cost: three hints went under their labels as well, the card grew from
+  fifteen rows to eighteen, and `sign out` fell off the bottom at 80x24. A row that says what
+  a command is about keeps its hint cut short beside the label, and the row under the list
+  still says the cursor's row whole (`a_popup_says_the_whole_of_a_row_that_is_cut`).
 - **the pronouns row says the pronouns** (c94667f): `model::Profile::pronouns` (forty
   characters, absent when none is set or the profile is private, from the profile object in
   docs.discord.food/resources/user), carried on `ClientEvent::OwnProfile` beside the bio, and

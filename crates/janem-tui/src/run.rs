@@ -10800,13 +10800,16 @@ mod tests {
         app.me_bio = Some("the homelab box, mostly\na second line nobody sees".to_owned());
         app.me_pronouns = Some("he/him".to_owned());
         app.open_overlay(OverlayKind::Profile);
-        for (width, height) in [(80u16, 24u16), (140, 40)] {
+        // the two sizes a card is checked at, then the two a narrow window gives it, where
+        // the value under a label and the rows below it have to still fit
+        for (width, height) in [(80u16, 24u16), (140, 40), (60, 18), (40, 12)] {
             let frame = crate::dump_frame(&app, width, height);
             eprintln!("---- {width}x{height} ----\n{frame}");
-            // the description column is narrow, so what is shown is the start of it
-            assert!(frame.contains("the homelab box"), "{width}x{height}:\n{frame}");
-            assert!(frame.contains("captain"), "{width}x{height}:\n{frame}");
-            assert!(frame.contains("he/him"), "{width}x{height}:\n{frame}");
+            if width >= 80 {
+                assert!(frame.contains("the homelab box"), "{width}x{height}:\n{frame}");
+                assert!(frame.contains("captain"), "{width}x{height}:\n{frame}");
+                assert!(frame.contains("he/him"), "{width}x{height}:\n{frame}");
+            }
         }
     }
 

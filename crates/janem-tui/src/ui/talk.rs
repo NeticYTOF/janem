@@ -447,7 +447,7 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
         match memory.hold.clone() {
             // the window stays where it stood, even though that is now past the end of the
             // conversation: the rows the message gave back are the blank ones under it
-            Some((at, held_for)) if held_for == newest_id => {
+            Some((at, held_for)) if held_for == newest_id && memory.top.is_none() => {
                 Window { target: at, from: at, more: false }
             }
             // something landed: the gap closes on it

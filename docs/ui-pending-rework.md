@@ -566,5 +566,10 @@ The test is `a_message_that_is_leaving_does_not_move_the_one_above_it`: it draws
 lands a new message and asserts the rows above still hold while the new one fills the gap. It
 reads 3, 3, ..., 3 for the whole fade.
 
-Still rough: the blank rows are only closed by a message landing or a scroll, so a pane that
-nobody touches keeps them, which is the point, but nothing says so on screen.
+The hold also lets go when the pane is scrolled up to read history (`window()` clears
+`memory.top` at the bottom and sets it when the window is above the floor, so it is a reliable
+"at the bottom" signal), so the gap is not a lid on the conversation. The test scrolls up at the
+end and asserts the message above is no longer where it stood.
+
+Still rough: a pane that nobody touches keeps the blank rows, which is the point, but nothing
+says so on screen.

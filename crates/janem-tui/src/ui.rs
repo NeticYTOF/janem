@@ -644,6 +644,17 @@ mod tests {
             Some(filled) > was,
             "the message that landed filled the gap under it: {filled:?} was {was:?}"
         );
+        // and it lets go when the pane is scrolled up to read history: the hold is not a
+        // lid on the conversation
+        app.snapshot.messages.pop();
+        app.message_index = 0;
+        let scrolled = words(&cells(&app, 80, 24));
+        eprintln!("after scrolling up:\n{scrolled}");
+        let where_now = scrolled.lines().position(|line| line.contains(&above));
+        assert!(
+            where_now != was,
+            "the hold let go when the pane was scrolled up: {where_now:?} was {was:?}"
+        );
     }
 
     fn step(app: &crate::app::App, ms: f64) -> Buffer {

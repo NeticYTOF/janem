@@ -79,7 +79,9 @@ server and the channel in it, or just the channel in the direct messages (`ui/he
 40x12 still reads `janem 0.1.0 hack club / general`.
 
 Still rough: the header says nothing about the account, and nothing about a call while one
-is going (the strip over the conversation names the call and how to leave it).
+is going (the strip over the conversation names the call and how to leave it). The account is
+not missing from the screen, only from this row: the foot of the window opens with the
+account it is signed in as, which is the button that switches accounts.
 
 ### Cuts that keep the part that matters
 
@@ -131,9 +133,13 @@ picking a line in the palette), is not run by a dump, so its notice cannot be se
 frame that way: `--notice said|done|wrong` draws the card itself, and a test is what covers
 the rest.
 
+Half a page in a side list is half of that list now, not a fixed ten rows: the key asks the
+list's own height for it (`run::half_a_page`), so it moves the same part of the screen at
+every size. That was the fourth rough line here and it is not one any more.
+
 Still rough: the rows of a section that is shut are gone at once and only what is under them slides,
-a message that is deleted goes at once, half a page of a side list is a jump, and while the box
-grows the newest line can be under it for a frame or two.
+a message that is deleted goes at once, and while the box grows the newest line can be under it
+for a frame or two.
 
 ## The card that says something happened (branch `work/agent-ui`, 2026-12-25)
 

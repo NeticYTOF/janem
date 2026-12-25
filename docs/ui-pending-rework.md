@@ -348,9 +348,10 @@ Honest, in the order it will bite a rework:
   picture in the viewer, `enter` sends, `esc` keeps the old one, with the viewer's hint
   line changed to `enter sends it`), and it was reverted before commit, so it is **not in
   the tree**. If the rework wants it, that is the shape it had.
-- **No hint line on any of these prompts.** The bio, name, picture, pronoun and nickname
-  prompts are all empty boxes with a title. Nothing says what a valid answer looks like
-  except the row's own description, which is gone once the prompt is open.
+- **The prompts say what an answer looks like now.** Each of the six carries a hint in the
+  popup's hint row - 190 characters for the bio and what an empty line does, 32 for a name
+  and a nickname, 40 for pronouns, the picture's path - so the row's description is no longer
+  the only place the rule is written.
 - **The lengths are guesses.** 32 for a name and a nickname, 40 for pronouns, 190 for a
   bio. Discord's own limits are not checked here and are not the same per field.
 - **Nothing is optimistically applied.** Every one of these waits for the gateway to send

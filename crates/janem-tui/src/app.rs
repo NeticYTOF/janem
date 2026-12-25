@@ -2763,6 +2763,7 @@ impl App {
         self.open_overlay(OverlayKind::Prompt);
         if let Some(overlay) = &mut self.overlay {
             overlay.title = Some("your bio".to_owned());
+            overlay.hint = Some("190 characters   empty clears it".to_owned());
             // empty, and an empty answer clears it: discord takes a blank bio
             overlay.query = String::new();
         }
@@ -2805,6 +2806,7 @@ impl App {
         self.open_overlay(OverlayKind::Prompt);
         if let Some(overlay) = &mut self.overlay {
             overlay.title = Some("your pronouns here".to_owned());
+            overlay.hint = Some("40 characters   empty clears them".to_owned());
             overlay.query = String::new();
         }
     }
@@ -2819,6 +2821,7 @@ impl App {
         self.open_overlay(OverlayKind::Prompt);
         if let Some(overlay) = &mut self.overlay {
             overlay.title = Some("your nickname here".to_owned());
+            overlay.hint = Some("32 characters   empty puts your name back".to_owned());
             overlay.query = String::new();
         }
     }
@@ -2829,6 +2832,7 @@ impl App {
         self.open_overlay(OverlayKind::Prompt);
         if let Some(overlay) = &mut self.overlay {
             overlay.title = Some("your pronouns".to_owned());
+            overlay.hint = Some("40 characters   empty clears them".to_owned());
             // empty, and an empty answer clears them: discord takes a blank answer
             overlay.query = String::new();
         }
@@ -2840,6 +2844,7 @@ impl App {
         self.open_overlay(OverlayKind::Prompt);
         if let Some(overlay) = &mut self.overlay {
             overlay.title = Some("the path to your picture".to_owned());
+            overlay.hint = Some("a path to a png, jpeg, gif or webp".to_owned());
             // empty: the card behind it already draws the picture that is there
             overlay.query = String::new();
         }
@@ -2851,6 +2856,7 @@ impl App {
         self.open_overlay(OverlayKind::Prompt);
         if let Some(overlay) = &mut self.overlay {
             overlay.title = Some("your name across discord".to_owned());
+            overlay.hint = Some("32 characters   a name cannot be empty".to_owned());
             // the box starts empty: the card behind it already says what the name is
             overlay.query = String::new();
             let _ = current;

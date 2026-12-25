@@ -9477,6 +9477,28 @@ mod tests {
     }
 
     #[test]
+    fn every_prompt_on_your_card_says_what_an_answer_looks_like() {
+        let mut app = main_app();
+        let check = |app: &App| {
+            let overlay = app.overlay.as_ref().expect("the prompt is open");
+            assert!(overlay.hint.is_some(), "{:?} says nothing about an answer", overlay.title);
+        };
+        let opens: [fn(&mut App); 5] = [
+            App::bio_prompt,
+            App::avatar_prompt,
+            App::pronouns_prompt,
+            App::nickname_prompt,
+            App::guild_pronouns_prompt,
+        ];
+        for open in opens {
+            open(&mut app);
+            check(&app);
+        }
+        app.rename_self_prompt("aarav");
+        check(&app);
+    }
+
+    #[test]
     fn a_nickname_goes_to_the_server_the_card_was_opened_in() {
         let mut app = main_app();
         let me = app.snapshot.members.first().map(|member| member.id.clone()).expect("a member");

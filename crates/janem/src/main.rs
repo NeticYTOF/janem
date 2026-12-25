@@ -92,6 +92,10 @@ struct Cli {
     /// discord for is not asked
     #[arg(long, global = true, value_name = "KEYS")]
     press: Option<String>,
+    /// draw a notice of this kind before the frame: said, done or wrong
+    #[arg(long, global = true, value_name = "KIND")]
+    notice: Option<String>,
+
     /// drag a pane's edge this far before drawing, as in rail+6, channels-4 or members+3
     #[arg(long, global = true, value_name = "EDGE")]
     drag: Option<String>,
@@ -365,6 +369,19 @@ fn main() -> anyhow::Result<()> {
                 passes(&app, 0.0);
             }
             app.motion.advance(ms);
+        }
+        if let Some(kind) = cli.notice.as_deref() {
+            // a notice is drawn for a moment after something happens, so a dumped frame
+            // needs a way to ask for one rather than waiting for something to happen
+            match kind {
+                "done" => app.done("that worked"),
+                "wrong" => app.wrong("that did not work"),
+                _ => app.notice = Some("just news".to_owned()),
+            }
+            // the card slides in and fades, and a still frame of a card halfway in is no
+            // use to anybody: with motion off every value is already where it is going,
+            // so what is printed is the card at rest
+            app.motion.set(false);
         }
         if let Some(said) = cli.drag.as_deref() {
             // the edges the mouse is resolved against come from a draw, so one frame

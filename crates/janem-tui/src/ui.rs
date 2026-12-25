@@ -2549,6 +2549,24 @@ mod tests {
     }
 
     #[test]
+    fn a_failure_and_a_success_are_not_the_same_news() {
+        let mut app = main_app();
+        app.wrong("that did not work");
+        assert_eq!(app.notice_kind, crate::app::Notice::Wrong);
+        app.done("that worked");
+        assert_eq!(app.notice_kind, crate::app::Notice::Done);
+        app.notice = Some("just news".to_owned());
+        app.age_notices();
+        assert_eq!(app.notice_kind, crate::app::Notice::Done, "a notice keeps its kind");
+        // and the two kinds are drawn in colours of their own, which the frame shows
+        assert_ne!(
+            app.theme.color(Token::Danger),
+            app.theme.color(Token::Info),
+            "a failure and a success must not share a colour"
+        );
+    }
+
+    #[test]
     fn a_long_channel_name_still_shows_the_thread_badge() {
         let mut app = main_app();
         // a row has one mark, and the channel's own news would come before its threads'

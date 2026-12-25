@@ -3510,11 +3510,11 @@ impl App {
                     Ok(count) if count > 0 => {
                         self.settings.messages_per_channel = count;
                         let saved = self.save_setting("", "messages_per_channel", &count.to_string());
-                        self.notice = Some(if saved {
-                            format!("messages kept: {count}, from the next start")
+                        if saved {
+                            self.done(format!("messages kept: {count}, from the next start"));
                         } else {
-                            format!("messages kept: {count}, for this run only")
-                        });
+                            self.wrong(format!("messages kept: {count}, for this run only"));
+                        }
                     }
                     _ => self.notice = Some(format!("{value} is not a number of messages")),
                 }
@@ -3564,11 +3564,11 @@ impl App {
             let entry = ("look".to_owned(), format!("\"{name}\""));
             janem_discord::config::patch(&path, "", &[entry]).is_ok()
         });
-        self.notice = Some(if kept {
-            format!("theme: {name}")
+        if kept {
+            self.done(format!("theme: {name}"));
         } else {
-            format!("theme: {name}, for this run only")
-        });
+            self.wrong(format!("theme: {name}, for this run only"));
+        }
     }
 
     /// put on the look after this one and keep it, for flipping through them in place

@@ -2536,8 +2536,7 @@ fn half_page(app: &mut App, down: bool) -> Action {
         let step = half_a_page(app);
         app.move_selection(if down { step } else { -step });
         if at_the_end(app, was.0) {
-            app.notice =
-                Some(format!("that is the {} of the list", if down { "bottom" } else { "top" }));
+            app.say(format!("that is the {} of the list", if down { "bottom" } else { "top" }));
             return Action::None;
         }
         return selected_channel_action(app);
@@ -2565,7 +2564,7 @@ fn half_page(app: &mut App, down: bool) -> Action {
     }
     match load_older(app) {
         Action::None => {
-            app.notice = Some("that is the top of the loaded history".to_owned());
+            app.say("that is the top of the loaded history");
             Action::None
         }
         older => older,

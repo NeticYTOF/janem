@@ -2374,6 +2374,10 @@ pub struct App {
     pub notice_since: std::time::Instant,
     /// the notice that clock belongs to
     pub notice_last: Option<String>,
+    /// whether something was said since the last frame looked at the notice. the same words
+    /// said again are a new sentence, and a key pressed twice must not leave a card that
+    /// was on its way out
+    pub notice_fresh: std::cell::Cell<bool>,
     /// everyone sitting in the voice channel joined, in the order the server said
     pub voice_members: Vec<VoiceRow>,
     /// which of them the keys act on
@@ -2616,6 +2620,7 @@ impl App {
             voice_state: String::new(),
             notice_since: std::time::Instant::now(),
             notice_last: None,
+        notice_fresh: std::cell::Cell::new(false),
             saving: Vec::new(),
             more_files: Vec::new(),
             failed_media: std::collections::HashMap::new(),
@@ -3168,13 +3173,21 @@ impl App {
     /// status line is where the things that matter are supposed to be
     /// say something that worked
     pub fn done(&mut self, said: impl Into<String>) {
-        self.notice = Some(said.into());
+        self.say(said);
         self.notice_kind = Notice::Done;
+    }
+
+    /// say something, which is news either way, and start its clock whatever the last one
+    /// said: the same words said again are a new sentence
+    pub fn say(&mut self, said: impl Into<String>) {
+        self.notice = Some(said.into());
+        self.notice_kind = Notice::Said;
+        self.notice_fresh.set(true);
     }
 
     /// say something that did not work, which reads differently from news
     pub fn wrong(&mut self, said: impl Into<String>) {
-        self.notice = Some(said.into());
+        self.say(said);
         self.notice_kind = Notice::Wrong;
     }
 
@@ -3182,7 +3195,8 @@ impl App {
         match self.notice.clone() {
             None => self.notice_last = None,
             Some(text) => {
-                if self.notice_last.as_deref() != Some(text.as_str()) {
+                let again = self.notice_fresh.replace(false);
+                if again || self.notice_last.as_deref() != Some(text.as_str()) {
                     // a new sentence starts its own clock, so a quick second notice is
                     // not cut short by the one before it
                     self.notice_last = Some(text);
@@ -5840,6 +5854,22 @@ mod tests {
         assert!(app.hides(Pane::Members));
         assert!(said.contains('4'), "{said}");
         assert!(!said.contains("hide"), "{said}");
+    }
+
+    #[test]
+    fn the_same_words_said_again_start_their_own_clock() {
+        // a key pressed twice says the same thing twice, and the second saying must not be
+        // cut short by the first one's clock
+        let mut app = App::new(Theme::default());
+        app.say("that is the bottom of the list");
+        app.age_notices();
+        app.notice_since = std::time::Instant::now() - std::time::Duration::from_secs(8);
+        app.age_notices();
+        assert!(app.notice.is_some(), "it went before its nine seconds");
+        app.say("that is the bottom of the list");
+        app.age_notices();
+        assert!(app.notice.is_some(), "the second saying was cut short by the first");
+        assert!(app.notice_since.elapsed().as_secs() < 2, "the clock did not start again");
     }
 
     #[test]

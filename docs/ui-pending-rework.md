@@ -363,7 +363,7 @@ Honest, in the order it will bite a rework:
 - **None of it has been run against a live account.** The picture, pronoun, nickname and
   guild-pronoun calls have unit tests and the shapes Discord documents, and nothing more.
   The account route is not something that can be smoke-tested.
-- **The guild rows assume the open server.** They read the guild from whatever server the
-  rail is on when the answer is committed, not from the server the card was opened in. Open
-  the card, switch server with the rail, then commit, and the nickname goes to the server
-  you switched to.
+- **The guild rows read the server the card was opened in** (fixed since this list was
+  written, commit in `app.rs` `prompt_guild`): the prompt remembers its server when it opens,
+  so moving the rail before the answer no longer sends the nickname or the server pronouns
+  to the server you moved to. The test is `a_nickname_goes_to_the_server_the_card_was_opened_in`.

@@ -2168,6 +2168,9 @@ pub struct App {
     pub editing_nickname: bool,
     /// the prompt that changes the pronouns this server shows for you is open
     pub editing_guild_pronouns: bool,
+    /// the server a prompt about a server was opened in, so the answer goes there even if the
+    /// rail has moved since
+    pub prompt_guild: Option<String>,
     /// has the direct message list been asked for yet
     pub dm_requested: bool,
     /// the servers whose threads have been asked for, so a channel row can say when a
@@ -2563,6 +2566,7 @@ impl App {
     editing_pronouns: false,
     editing_nickname: false,
     editing_guild_pronouns: false,
+    prompt_guild: None,
             dm_requested: false,
         threads_asked: std::collections::HashSet::new(),
         names_asked: std::collections::HashSet::new(),
@@ -2797,6 +2801,7 @@ impl App {
     /// the prompt that changes the pronouns this server shows on your profile
     pub fn guild_pronouns_prompt(&mut self) {
         self.editing_guild_pronouns = true;
+        self.prompt_guild = self.selected_guild().map(|row| row.id.clone());
         self.open_overlay(OverlayKind::Prompt);
         if let Some(overlay) = &mut self.overlay {
             overlay.title = Some("your pronouns here".to_owned());
@@ -2810,6 +2815,7 @@ impl App {
     /// an empty answer clears it back to the name on the account
     pub fn nickname_prompt(&mut self) {
         self.editing_nickname = true;
+        self.prompt_guild = self.selected_guild().map(|row| row.id.clone());
         self.open_overlay(OverlayKind::Prompt);
         if let Some(overlay) = &mut self.overlay {
             overlay.title = Some("your nickname here".to_owned());

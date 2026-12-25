@@ -3521,6 +3521,9 @@ fn gif_enter(app: &mut App, picked: Option<&crate::app::OverlayItem>, typed: &st
 
 /// take the typed custom status and put it to work
 fn pick_prompt(app: &mut App, text: &str) -> Action {
+    // a prompt about a server answers for the server it was opened in, not for whichever one
+    // the rail has been moved to since
+    let opened = app.prompt_guild.take();
     // the channel list's filter: what was typed narrows the list, and an empty line
     // takes the narrowing off again
     if std::mem::take(&mut app.filtering_channels) {
@@ -3591,7 +3594,7 @@ fn pick_prompt(app: &mut App, text: &str) -> Action {
     // a prompt opened to change the pronouns this server shows answers that, and an
     // empty line clears them
     if std::mem::take(&mut app.editing_guild_pronouns) {
-        let Some(guild) = app.selected_guild().map(|row| row.id.clone()) else {
+        let Some(guild) = opened.clone().or_else(|| app.selected_guild().map(|row| row.id.clone())) else {
             app.notice = Some("guild pronouns belong to a server".to_owned());
             return Action::None;
         };
@@ -3600,7 +3603,7 @@ fn pick_prompt(app: &mut App, text: &str) -> Action {
     // a prompt opened to change your nickname answers that, and it belongs to the server
     // that is open, which is the one the card was drawn in
     if std::mem::take(&mut app.editing_nickname) {
-        let Some(guild) = app.selected_guild().map(|row| row.id.clone()) else {
+        let Some(guild) = opened.clone().or_else(|| app.selected_guild().map(|row| row.id.clone())) else {
             app.notice = Some("a nickname belongs to a server".to_owned());
             return Action::None;
         };
@@ -9470,6 +9473,30 @@ mod tests {
         assert_eq!(
             handle_key(&mut app, key(KeyCode::Enter)),
             Action::Nickname { guild: app.selected_guild().map(|row| row.id.clone()).unwrap_or_default(), nick: String::new() }
+        );
+    }
+
+    #[test]
+    fn a_nickname_goes_to_the_server_the_card_was_opened_in() {
+        let mut app = main_app();
+        let me = app.snapshot.members.first().map(|member| member.id.clone()).expect("a member");
+        app.snapshot.me_id = me;
+        let was = app.selected_guild().map(|row| row.id.clone()).expect("a server to be open");
+        app.nickname_prompt();
+        // the rail goes somewhere else before the answer is given
+        let other = app
+            .snapshot
+            .guilds
+            .iter()
+            .position(|guild| guild.id != was)
+            .expect("another server to go to");
+        app.guild_index = other;
+        for ch in "aarav".chars() {
+            let _ = handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::Nickname { guild: was, nick: "aarav".to_owned() }
         );
     }
 

@@ -2588,6 +2588,22 @@ mod tests {
     }
 
     #[test]
+    fn a_notice_too_long_for_the_card_ends_in_a_mark_that_there_is_more() {
+        let mut app = main_app();
+        app.notice = Some(
+            "one two three four five six seven eight nine ten eleven twelve thirteen fourteen \
+             fifteen sixteen seventeen eighteen nineteen twenty"
+                .to_owned(),
+        );
+        app.motion.set(false);
+        let area = Rect::new(0, 0, 40, 8);
+        let mut buf = Buffer::empty(area);
+        talk::notice(&mut buf, &app, area);
+        let said: String = buf.content.iter().map(|cell| cell.symbol()).collect();
+        assert!(said.contains('\u{2026}'), "the card stopped without saying there was more: {said:?}");
+    }
+
+    #[test]
     fn a_window_with_no_room_for_the_conversation_says_the_news_in_its_foot() {
         // 40x12 with the keys on the servers: the conversation is not drawn at all, so the
         // foot of the window is the only place left to say what happened

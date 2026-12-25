@@ -376,7 +376,10 @@ fn main() -> anyhow::Result<()> {
             match kind {
                 "done" => app.done("that worked"),
                 "wrong" => app.wrong("that did not work"),
-                _ => app.notice = Some("just news".to_owned()),
+                "said" => app.notice = Some("just news".to_owned()),
+                // anything else is the words themselves, so a long one can be looked at in
+                // a frame the way a short one is
+                words => app.notice = Some(words.to_owned()),
             }
             // the card slides in and fades, and a still frame of a card halfway in is no
             // use to anybody: with motion off every value is already where it is going,

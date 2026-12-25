@@ -1320,7 +1320,15 @@ pub(super) fn notice(buf: &mut Buffer, app: &App, area: Rect) -> bool {
     };
     let theme = &app.theme;
     let most = (area.width as usize).saturating_sub(8).min(72);
-    let lines: Vec<String> = wrap(said, most).into_iter().take(4).collect();
+    let wrapped = wrap(said, most);
+    let mut lines: Vec<String> = wrapped.iter().take(4).cloned().collect();
+    if wrapped.len() > lines.len()
+        && let Some(last) = lines.last_mut()
+    {
+        // the card holds four lines. the last of them ends in a mark that there is more,
+        // rather than stopping mid-sentence as if that were the whole of it
+        last.push('\u{2026}');
+    }
     let wide = lines.iter().map(|line| cell_width(line)).max().unwrap_or(0) as u16 + 4;
     let tall = lines.len() as u16 + 2;
     // the edge says which kind of news this is: a card that something worked and a card

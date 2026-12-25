@@ -1314,9 +1314,9 @@ pub(super) fn typing(buf: &mut Buffer, app: &App, area: Rect, column: Column) {
 
 /// something janem has to say, on a card that slides in under the header and leaves by
 /// itself. it covers the oldest thing on screen rather than the newest
-pub(super) fn notice(buf: &mut Buffer, app: &App, area: Rect) {
+pub(super) fn notice(buf: &mut Buffer, app: &App, area: Rect) -> bool {
     let Some(said) = &app.notice else {
-        return;
+        return false;
     };
     let theme = &app.theme;
     let most = (area.width as usize).saturating_sub(8).min(72);
@@ -1337,8 +1337,9 @@ pub(super) fn notice(buf: &mut Buffer, app: &App, area: Rect) {
         if area.height > 0 && area.width > 6 {
             let one = fit(said, area.width.saturating_sub(2) as usize);
             paint::write(buf, area.x + 1, area.y, area.right(), &[Span::styled(one, theme.style(edge))]);
+            return true;
         }
-        return;
+        return false;
     }
     let shown = app.motion.enter(&format!("notice:{said}"), 200.0);
     // the last quarter second is the way out
@@ -1363,6 +1364,30 @@ pub(super) fn notice(buf: &mut Buffer, app: &App, area: Rect) {
         );
     }
     paint::veil(buf, card, theme.paper(), 1.0 - shown);
+    true
+}
+
+/// news the conversation had no room to say, in the foot of the window
+///
+/// the foot is drawn at every size, so it is where the news goes when neither the card nor
+/// the line over the conversation has anywhere to be: a window too short for both, or one
+/// whose conversation is not on screen at all
+pub(super) fn notice_in_foot(buf: &mut Buffer, app: &App, area: Rect) {
+    let Some(said) = &app.notice else {
+        return;
+    };
+    if area.height == 0 || area.width < 8 {
+        return;
+    }
+    let theme = &app.theme;
+    let edge = match app.notice_kind {
+        crate::app::Notice::Wrong => Token::Danger,
+        crate::app::Notice::Done => Token::Info,
+        crate::app::Notice::Said => Token::Accent,
+    };
+    paint::fill(buf, area, theme.color(Token::Surface));
+    let one = fit(said, area.width.saturating_sub(2) as usize);
+    paint::write(buf, area.x + 1, area.y, area.right(), &[Span::styled(one, theme.style(edge))]);
 }
 
 /// the one line a narrow screen gets about the call it is sitting in

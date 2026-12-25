@@ -292,21 +292,27 @@ fn main(buf: &mut Buffer, app: &App, area: Rect) {
     if columns[1].width >= 12 {
         side::channels(buf, app, columns[1]);
     }
-    if columns[2].width >= 20 {
-        conversation(buf, app, columns[2]);
+    // did the conversation have a place to say what janem has to say
+    let said = if columns[2].width >= 20 {
+        conversation(buf, app, columns[2])
     } else {
         app.message_rows.borrow_mut().clear();
-    }
+        false
+    };
     if columns[3].width >= 12 {
         side::members(buf, app, columns[3]);
     }
     status::draw(buf, app, rows[2]);
+    // news the conversation had no room for goes in the foot, which is drawn at every size
+    if !said {
+        talk::notice_in_foot(buf, app, rows[2]);
+    }
     // a share goes over the panes but under a popup, and never over the status line
     preview(buf, app, main);
     scene(buf, app, main);
 }
 
-fn conversation(buf: &mut Buffer, app: &App, area: Rect) {
+fn conversation(buf: &mut Buffer, app: &App, area: Rect) -> bool {
     paint::fill(buf, area, app.theme.color(Token::Canvas));
     let column = Column::of(area.width);
     // on a cramped screen the people in the call are squeezed out of the channel list,
@@ -341,7 +347,7 @@ fn conversation(buf: &mut Buffer, app: &App, area: Rect) {
     regions.composer = rows[4];
     app.regions.set(regions);
     write::suggestions(buf, app, rows[1].union(rows[2]), column);
-    talk::notice(buf, app, rows[1]);
+    talk::notice(buf, app, rows[1])
 }
 
 /// the picture of a share being watched
@@ -2579,6 +2585,18 @@ mod tests {
         talk::notice(&mut buf, &app, area);
         let said: String = buf.content.iter().map(|cell| cell.symbol()).collect();
         assert!(said.contains("that did not work"), "the news was said nowhere: {said:?}");
+    }
+
+    #[test]
+    fn a_window_with_no_room_for_the_conversation_says_the_news_in_its_foot() {
+        // 40x12 with the keys on the servers: the conversation is not drawn at all, so the
+        // foot of the window is the only place left to say what happened
+        let mut app = main_app();
+        app.wrong("that did not work");
+        app.motion.set(false);
+        let drawn = cells(&app, 40, 12);
+        let said: String = drawn.content.iter().map(|cell| cell.symbol()).collect();
+        assert!(said.contains("that did not work"), "the news was said nowhere");
     }
 
     #[test]

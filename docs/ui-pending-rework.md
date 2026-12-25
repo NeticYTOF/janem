@@ -145,10 +145,15 @@ that only ever carries bad news says so with `wrong`, so a failure and a success
 the same. `--notice said|done|wrong` dumps a frame with a card up, and turns motion off first
 so the frame is the card at rest and not the card still arriving.
 
-Still rough: at 40x12 the card is not drawn at all - there is no room for it - and the news
-is then said nowhere. A one-line form in the foot of the window, for the sizes where the card
-does not fit, is what it needs. Checked on 2026-12-25: `--dump-frame 60x18 --notice wrong`
-draws the card, `--dump-frame 40x12 --notice done` draws nothing.
+A window too small for the card still says the news, in two steps down. With no room for a
+card, it goes on one line over the top of the conversation, cut to what fits. With no room
+for that either, or with the conversation not on screen at all, it goes in the foot of the
+window (`ui/talk.rs` `notice_in_foot`), which is drawn at every size. Checked on 2026-12-25:
+`--dump-frame 140x40 --notice wrong` draws the card and the foot keeps its keys,
+`--dump-frame 60x18` and `80x10` draw the one line, `--dump-frame 40x12` draws it in the foot.
+
+Still rough: the news is the only thing in the foot then, so for those few seconds the keys
+that would tell a person what to do about it are not there.
 
 ## Popups and small windows
 

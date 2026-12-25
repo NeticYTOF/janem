@@ -2611,6 +2611,25 @@ mod tests {
     }
 
     #[test]
+    fn every_popup_draws_its_card_at_a_small_window() {
+        // a popup that draws nothing is a popup nobody can see, and 40x12 is small enough
+        // that a card has to be shaped to fit rather than laid out the wide way
+        use OverlayKind::*;
+        let kinds = [
+            Inbox, Pins, Search, Threads, Keymap, Folders, Downloads, Accounts, Reactions, Colours,
+            Switcher, Streams, CallAudio, Palette, Settings, Gifs, Stickers, Leader, Profile,
+        ];
+        for kind in kinds {
+            let mut app = main_app();
+            app.open_overlay(kind);
+            app.motion.set(false);
+            let drawn = cells(&app, 40, 12);
+            let said: String = drawn.content.iter().map(|cell| cell.symbol()).collect();
+            assert!(said.contains('\u{256d}'), "{kind:?} drew no card at 40x12");
+        }
+    }
+
+    #[test]
     fn a_notice_is_drawn_over_a_popup_rather_than_behind_it() {
         // settings are saved with that box open, and at 80x24 the box covers the whole of
         // the corner the card sits in, so a card behind it is a card nobody sees

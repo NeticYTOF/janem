@@ -54,6 +54,12 @@ something it never drew. Since efb2fc7 it names `palette` and bails on anything 
 (`there is no overlay called {other}`), which is what `--state` and the `--pane` names already
 did. `--overlay not-a-thing` printing that error is the frame for it.
 
+When no dev binary will link (the machine has run out of memory at the link step for a whole
+night), a frame is still owed and can still be taken from a test: `cargo test -j 1 -p janem-tui
+--lib the_card_at_both_sizes -- --nocapture` draws the profile card at 80x24 and 140x40 through
+the same `dump_frame` the CLI prints, and prints both. That is a frame, not a substitute for one;
+what it cannot do is run the keys a dump would run.
+
 Two limits worth knowing before trusting a frame. `--press` runs the key and keeps what the
 key did to the app itself, but a key that only returns an action for the run loop (copying,
 jumping, picking a line in the palette) does nothing in a dump: `--notice` draws the card and

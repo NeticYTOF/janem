@@ -626,6 +626,13 @@ mod tests {
         for pair in seen.windows(2) {
             assert_eq!(pair[0], pair[1], "the message above moved: {seen:?}");
         }
+        // and the empty rows are not messages below: the pane does not count what is not there
+        let held = words(&cells(&app, 80, 24));
+        eprintln!("held:\n{held}");
+        assert!(
+            !held.contains(" below"),
+            "the pane counted the empty rows as messages below: {held}"
+        );
         // and the gap closes the moment something lands: the new message takes the empty rows
         // and nothing above it moves
         let mut next = gone.clone();

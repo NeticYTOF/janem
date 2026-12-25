@@ -364,8 +364,9 @@ picture is empty`. Nothing is sent in any of those cases.
   `EditPronouns`, `Nickname`, `GuildPronouns`, and the tests.
 - `crates/janem/src/main.rs`: turns each `Action` into a `Command`, and is where "not
   connected yet" is said.
-- `crates/janem-discord/src/rest.rs`: `edit_bio`, `edit_avatar`, `edit_pronouns` (around
-  line 596), `nickname` (1240), `guild_pronouns` (1248).
+- `crates/janem-discord/src/rest.rs`: `edit_bio`, `edit_avatar`, `edit_pronouns`,
+  `nickname`, `guild_pronouns`, and `guild_profile` for the profile a server shows. They are
+  named rather than numbered here because the numbers drift with every commit above them.
 - `crates/janem-discord/src/client.rs`: the `Command` variants and the handlers that call
   those.
 
@@ -444,10 +445,11 @@ night in db8e2b0; what is left below is the rest:
   `editing_guild_pronouns`, `renaming_self`, and for the two that are not on the card,
   `filtering_channels` and `naming_folder` - and `pick_prompt` reads them in a fixed order and
   takes the first one that is set. Nothing clears one when the prompt is closed without an
-  answer: the dismiss branch of `key_press` (`run.rs`, the `Binding::Dismiss` arm around line
-  1847, and the `q` arm just above it) calls `App::close_overlay`, and `close_overlay` only drops
+  answer: the dismiss branch of `key_press` (the `Binding::Dismiss` arm, and the `q` arm just
+  above it) calls `App::close_overlay`, and `close_overlay` only drops
   the overlay. So `esc` on the bio prompt and then an answer to any later prompt - the palette's
-  `custom status` row (`run.rs:3417`), a thread rename, the channel filter - is sent as a bio:
+  `custom status` row (the `"custom status"` arm of `pick_settings` in `run.rs`), a thread rename,
+  the channel filter - is sent as a bio:
   `PATCH /users/@me {bio}` with the words that belonged somewhere else, and the thing that was
   being answered is not done. The keys to do it by hand: open your own card, `change your bio`,
   `esc`, then the palette's `custom status`, type, `enter`. The
@@ -457,7 +459,7 @@ night in db8e2b0; what is left below is the rest:
   is needed is one place that forgets the pending prompt on every close that is not a pick, and
   a test per flag: open it, `esc` it, open another prompt, answer, and the action is the other
   prompt's. There is one precedent and it does not generalise:
-  `a_prompt_closed_without_an_answer_does_not_rename_a_thread_later` (`run.rs:10311`) covers the
+  `a_prompt_closed_without_an_answer_does_not_rename_a_thread_later` covers the
   thread rename, and it passes only because `open_overlay` clears `renaming_thread` and
   `rename_thread_prompt` sets it again afterwards. The other six flags have no such clearing, so
   that test is the template for the missing ones, not evidence that they are covered.
@@ -485,10 +487,10 @@ night in db8e2b0; what is left below is the rest:
   }
   ```
 
-  called from the three places a box is put away rather than answered: `run.rs:1818`
-  (the `q` arm), `run.rs:1847` (the dismiss arm, which is `esc`), and `run.rs:6861`
-  (a click outside the popup), each just before its `close_overlay()`.
-- **The sign-out confirm used to stay armed after `esc`, the same way** (fixed in db8e2b0). `ask_to_sign_out` (`run.rs:3430`)
+  called from the three places a box is put away rather than answered: the `q` arm and the
+  dismiss arm (`esc`) of `key_press`, and the click outside the popup in `handle_mouse`, each
+  just before its `close_overlay()`.
+- **The sign-out confirm used to stay armed after `esc`, the same way** (fixed in db8e2b0). `ask_to_sign_out`
   sets `confirm_signout` on the first press and clears it only on the second, so closing the card
   - or the settings list, which offers the same row - between the two presses leaves it armed:
   the next single press on that row signs out without asking, and the row's own description in

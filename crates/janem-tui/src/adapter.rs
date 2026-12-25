@@ -947,11 +947,17 @@ pub fn use_24_hours(on: bool) {
     HOURS24.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// the shape a clock takes, given the setting. it is a function of its own so it can be
+/// tested without the process-wide flag the running client sets
+fn form(hours24: bool) -> &'static str {
+    if hours24 { "%H:%M" } else { "%-I:%M %p" }
+}
+
 pub fn clock(timestamp: &str) -> String {
     use chrono::{DateTime, Local};
     match DateTime::parse_from_rfc3339(timestamp) {
         Ok(parsed) => {
-            let form = if HOURS24.load(std::sync::atomic::Ordering::Relaxed) { "%H:%M" } else { "%-I:%M %p" };
+            let form = form(HOURS24.load(std::sync::atomic::Ordering::Relaxed));
             parsed.with_timezone(&Local).format(form).to_string().to_lowercase()
         }
         Err(_) => String::new(),
@@ -1271,10 +1277,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_timestamp_becomes_a_lowercase_twelve_hour_clock() {
+    fn a_timestamp_becomes_a_lowercase_clock() {
+        // which hours are shown is one flag for the whole process, and the other tests in
+        // this binary can turn it over while this one runs, so what is asked for here is the
+        // shape every clock has. the choice itself is tested below, where nothing can move
         let text = clock("2026-12-20T17:41:00+00:00");
-        assert!(text.ends_with("pm") || text.ends_with("am"), "{text}");
         assert!(!text.contains('T'), "{text}");
+        assert!(!text.chars().any(|c| c.is_ascii_uppercase()), "{text}");
+        assert!(text.contains(':'), "{text}");
+    }
+
+    #[test]
+    fn the_hour_form_follows_the_setting() {
+        assert_eq!(super::form(true), "%H:%M");
+        assert_eq!(super::form(false), "%-I:%M %p");
     }
 
     #[test]

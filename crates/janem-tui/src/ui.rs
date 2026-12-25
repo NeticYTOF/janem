@@ -179,6 +179,10 @@ fn paint(buf: &mut Buffer, app: &App, area: Rect) {
         } else {
             popup::draw(buf, app, overlay, area);
         }
+        // a notice goes over the box rather than under it: a setting that was saved or that
+        // could not be written is said while this box is open, and a card behind it is a card
+        // nobody ever sees
+        let _ = talk::notice(buf, app, area);
     } else {
         // the room comes back as the box goes
         let left = app.motion.to("hush", 0.0, 140.0);

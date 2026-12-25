@@ -10546,12 +10546,45 @@ mod tests {
                 .and_then(|overlay| overlay.items.iter().find(|item| item.label == "change your nickname here"))
                 .and_then(|item| item.description.clone())
         };
+        // the fixture account has a nickname, so it is taken off for the first half
+        app.snapshot.members[0].nick = None;
         app.open_overlay(OverlayKind::Profile);
         assert_eq!(said(&app).as_deref(), Some("the name on your account"), "with no nickname the row says so");
         // and with one it says what it is, because that is the thing the row changes
         app.snapshot.members[0].nick = Some("captain".to_owned());
         app.open_overlay(OverlayKind::Profile);
         assert_eq!(said(&app).as_deref(), Some("captain"));
+    }
+
+    #[test]
+    fn the_card_says_which_handle_the_account_has() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        app.snapshot.members[0].name = "aarav".to_owned();
+        app.snapshot.members[0].username = "aarav_s".to_owned();
+        app.open_overlay(OverlayKind::Profile);
+        let labels: Vec<String> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|item| item.label.clone()).collect())
+            .unwrap_or_default();
+        assert!(labels.contains(&"@aarav_s".to_owned()), "the card shows the handle: {labels:?}");
+        // and a card whose name and handle are the same does not say it twice
+        app.snapshot.members[0].username = "aarav".to_owned();
+        app.open_overlay(OverlayKind::Profile);
+        let labels: Vec<String> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|item| item.label.clone()).collect())
+            .unwrap_or_default();
+        assert!(!labels.contains(&"@aarav".to_owned()), "said once is enough: {labels:?}");
     }
 
     #[test]

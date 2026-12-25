@@ -1032,6 +1032,15 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
             description: (!member.roles.is_empty()).then(|| member.roles.join(", ")),
         },
     ];
+    // the handle is how somebody finds the account, and it is not the name: a card that only
+    // says "aarav" leaves nothing to type into a search
+    if !member.username.is_empty() && member.username != member.name {
+        items.push(OverlayItem {
+            label: format!("@{}", member.username),
+            key: None,
+            description: None,
+        });
+    }
     let doing = member.doing.lines().map(|line| OverlayItem {
         // never the row's own words, because what a row does goes by those
         label: "now".to_owned(),

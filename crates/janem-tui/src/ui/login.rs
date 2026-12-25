@@ -611,6 +611,29 @@ mod tests {
         app
     }
 
+    #[test]
+    fn a_notice_is_drawn_on_the_sign_in_screen() {
+        // signing out and a session that could not be kept both land on this screen, and
+        // the main screen's card is the only place either is ever said
+        let mut app = at([Pick(1)]);
+        app.wrong("the session could not be kept");
+        app.motion.set(false);
+        let drawn = cells(&app, 80, 24);
+        let said: String = drawn.content.iter().map(|cell| cell.symbol()).collect();
+        assert!(said.contains("could not be kept"), "the sign-in screen said nothing");
+    }
+
+    #[test]
+    fn a_notice_never_lands_on_a_code_to_scan() {
+        // a card across the corner of a code is a code that will not scan
+        let mut app = at([Pick(0), Qr(code())]);
+        app.wrong("the session could not be kept");
+        app.motion.set(false);
+        let drawn = cells(&app, 80, 24);
+        let said: String = drawn.content.iter().map(|cell| cell.symbol()).collect();
+        assert!(!said.contains("could not be kept"), "a card landed on the code");
+    }
+
     fn cells(app: &App, width: u16, height: u16) -> Buffer {
         let backend = ratatui::backend::TestBackend::new(width, height);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();

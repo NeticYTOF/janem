@@ -338,6 +338,8 @@ fn main() -> anyhow::Result<()> {
                 if let Some(member) = app.snapshot.members.get(app.member_index) {
                     app.snapshot.me_id = member.id.clone();
                 }
+                // a dump has asked for no profile, so the card is given one to say
+                app.me_bio = Some("the homelab box, mostly\na second line nobody sees".to_owned());
                 app.open_overlay(janem_tui::OverlayKind::Profile);
             } else if kind == "thread-edit" {
                 // the thread's own card, which has nothing to say until a thread is open
@@ -811,6 +813,7 @@ fn run_tui(
                 let number = |id: &str| id.parse::<u64>().ok();
                 let command = match action {
                     Action::Ask(ask) => Some(Command::Ask { nonce: nonce(), ask }),
+            Action::OwnProfile => Some(Command::OwnProfile { nonce: nonce() }),
                     Action::Nickname { guild, nick } => number(&guild).map(|id| Command::Nickname {
                         nonce: nonce(),
                         guild_id: janem_discord::GuildId(id),

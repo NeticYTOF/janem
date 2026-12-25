@@ -143,6 +143,11 @@ pub enum Command {
     },
     /// change the pronouns on this account's profile, empty to clear them
     EditPronouns { nonce: String, pronouns: String },
+    /// ask for this account's own profile, which is the only place the bio comes from
+    OwnProfile {
+        /// correlation id
+        nonce: String,
+    },
     /// change the bio on this account's profile
     EditBio {
         /// correlation id
@@ -485,6 +490,12 @@ pub enum ClientEvent {
     Answer { rows: Vec<crate::Row> },
     /// the connection state changed
     Connection(ConnectionState),
+    /// the account's own profile arrived: the bio is only there, so it is asked for once the
+    /// connection is up and the card can say what it is
+    OwnProfile {
+        /// what the profile says, when it says anything
+        bio: Option<String>,
+    },
     /// who is talking right now, from the sound that is actually arriving rather than
     /// from the flag anyone sends about themselves
     VoiceSpeaking {
@@ -2641,6 +2652,27 @@ async fn handle_command(
             }
             Err(error) => fail(nonce, error).await,
         },
+        Command::OwnProfile { nonce } => {
+            let me = cache.read(|cache| cache.me().cloned());
+            let Some(me) = me else {
+                let _ = events
+                    .send(ClientEvent::CommandFailed {
+                        nonce,
+                        error: crate::Error::Internal("no account is signed in yet".to_owned()),
+                    })
+                    .await;
+                return;
+            };
+            match rest.user_profile(me.id).await {
+                Ok(profile) => {
+                    let _ = events
+                        .send(ClientEvent::OwnProfile { bio: profile.bio.clone() })
+                        .await;
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
         Command::EditBio { nonce, bio } => {
             match rest.edit_bio(&bio).await {
                 Ok(_) => {

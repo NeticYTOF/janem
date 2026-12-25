@@ -159,6 +159,10 @@ impl Live {
                     self.connection = state;
                     self.dirty = true;
                 }
+                janem_discord::ClientEvent::OwnProfile { bio } => {
+                    app.me_bio = bio;
+                    self.dirty = true;
+                }
                 janem_discord::ClientEvent::Latency(duration) => {
                     self.latency_ms = Some(duration.as_millis());
                 }
@@ -1105,6 +1109,8 @@ pub enum Action {
     Quit,
     /// a question whose answer is a list
     Ask(janem_discord::Ask),
+    /// ask for this account's own profile, so the card can say what the bio is
+    OwnProfile,
     /// what this account is called in the server being read
     Nickname { guild: String, nick: String },
     /// the pronouns this server shows on your profile in it
@@ -2960,6 +2966,9 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         // a closed folder under the cursor is the thing to open
         Binding::Open if app.focus == Pane::Guilds && in_closed_folder(app) => toggle_folder(app),
         Binding::Open => {
+            // your own card says what your bio is, and that only comes from the profile
+            let mine = app.focus == Pane::Members
+                && app.snapshot.members.get(app.member_index).is_some_and(|member| member.id == app.snapshot.me_id);
             app.open_overlay(match app.focus {
                 Pane::Messages => OverlayKind::Actions,
                 Pane::Members => OverlayKind::Profile,
@@ -2969,7 +2978,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
                 }
                 Pane::Channels => return go_in(app),
             });
-            Action::None
+            if mine { Action::OwnProfile } else { Action::None }
         }
         Binding::React => {
             if app.selected_message().is_none() {
@@ -10632,6 +10641,35 @@ mod tests {
             .and_then(|overlay| overlay.items.iter().find(|item| item.label == "change your name"))
             .and_then(|item| item.description.clone());
         assert_eq!(said.as_deref(), Some("aarav"), "the row shows the name it would change");
+    }
+
+    #[test]
+    fn the_card_says_what_the_bio_is() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        let said = |app: &App| {
+            app.overlay
+                .as_ref()
+                .and_then(|overlay| overlay.items.iter().find(|item| item.label == "change your bio"))
+                .and_then(|item| item.description.clone())
+        };
+        app.me_bio = None;
+        app.open_overlay(OverlayKind::Profile);
+        assert_eq!(said(&app).as_deref(), Some("no bio"));
+        // the first line is what there is room for, and an empty bio is no bio
+        app.me_bio = Some("the homelab box, mostly\na second line".to_owned());
+        app.open_overlay(OverlayKind::Profile);
+        assert_eq!(said(&app).as_deref(), Some("the homelab box, mostly"));
+        app.me_bio = Some("   ".to_owned());
+        app.open_overlay(OverlayKind::Profile);
+        assert_eq!(said(&app).as_deref(), Some("no bio"));
     }
 
     #[test]

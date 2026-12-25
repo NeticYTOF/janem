@@ -1098,7 +1098,12 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
         items.push(OverlayItem {
             label: "change your bio".to_owned(),
             key: Some("enter".to_owned()),
-            description: Some("empty clears it".to_owned()),
+            // the first line of it, or that there is none; the prompt's line says an empty
+            // answer clears it
+            description: Some(match app.me_bio.as_deref() {
+                Some(bio) if !bio.trim().is_empty() => bio.lines().next().unwrap_or_default().to_owned(),
+                _ => "no bio".to_owned(),
+            }),
         });
         items.push(OverlayItem {
             label: "change your name".to_owned(),
@@ -2509,6 +2514,9 @@ pub struct App {
     pub dragging_rail: std::cell::Cell<bool>,
     /// true when signing out has been asked for once and wants a second press
     pub confirm_signout: bool,
+    /// the bio on this account's own profile, once the profile has been asked for: it is the
+    /// only place the bio comes from, and the card says what it is
+    pub me_bio: Option<String>,
     /// the person signed out, and this run ends so the sign-in screen can come up
     pub sign_out_now: bool,
     /// discord refused the session, and this run ends so the sign-in screen can come up
@@ -2734,6 +2742,7 @@ impl App {
     dragging_members: std::cell::Cell::new(false),
     dragging_rail: std::cell::Cell::new(false),
     confirm_signout: false,
+    me_bio: None,
     sign_out_now: false,
     refused: None,
     preview_big: false,

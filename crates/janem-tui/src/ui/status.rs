@@ -5,7 +5,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::Span;
 
-use super::cell_width;
+use super::{cell_width, fit};
 use crate::app::{App, Connection, Pane};
 use crate::keymap::Binding;
 use crate::paint;
@@ -16,6 +16,9 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, area: Rect) {
     let (label, token) = connection(app);
     let ready = matches!(app.snapshot.connection, Connection::Ready);
     let pulse = if ready { 1.0 } else { 0.35 + 0.65 * app.motion.breath(1400.0, 0.0) };
+    // what the left of the foot says is cut to the room there is, between words and with a
+    // mark: a reason cut mid-word reads like a fault in the client rather than a long line
+    let room = area.width.saturating_sub(6) as usize;
     let mut spans = vec![
         Span::styled(
             "\u{25cf} ",
@@ -24,9 +27,9 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, area: Rect) {
         // while it is working the dot says so, and the words are who is signed in. how fast
         // the connection is can be looked up, and is not worth a place on every screen
         if ready && !app.snapshot.me.is_empty() {
-            Span::styled(app.snapshot.me.clone(), theme.style(Token::Muted))
+            Span::styled(fit(&app.snapshot.me, room), theme.style(Token::Muted))
         } else {
-            Span::styled(label, theme.style(if ready { Token::Muted } else { token }))
+            Span::styled(fit(&label, room), theme.style(if ready { Token::Muted } else { token }))
         },
     ];
     if app.voice.is_some() {

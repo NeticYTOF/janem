@@ -198,10 +198,12 @@ The foot keeps the way to the keys while it says the news: the news takes what i
 the left, cut to the room that leaves, and `? keys` stays at the far end. At 40x12 it reads
 ` that did not work               ? keys`.
 
+The card takes the mouse with it: the draw writes its rect into `Regions::notice_card`,
+`App::on_notice` answers whether a point is on it, and `mouse_event` returns at once for a
+click there, so a click on the card is not a click on a message nobody can see (989c653).
+
 Still rough: the foot is one row, so at those sizes the news costs the rest of the hints for
-the few seconds it is up. And the card is drawn over the conversation rather than taking the
-mouse with it: a click on the card is a click on whatever is under it, which is a message the
-person cannot see.
+the few seconds it is up.
 
 ## Popups and small windows
 

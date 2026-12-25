@@ -54,9 +54,10 @@ one to belong to.
 Before trusting any `--overlay` name, know that an unknown one is not refused: `overlay_kind`
 (`crates/janem/src/main.rs:2103`) ends in `_ => OverlayKind::Palette`, so a misspelt name, or
 `pronouns-here` today, draws the palette and says nothing. The pane names next to it do refuse
-(`there is no pane called {other}`), and `--overlay palette` is the only name the fallthrough is
-actually for, so the fix is to name `palette` and make the rest an error - which is also what
-makes a new `pronouns-here` name worth adding.
+(`there is no pane called {other}`) and so does `--state` (`there is no state called {other}`,
+line 2001), so `overlay_kind` is the only one of the three that swallows a typo. `--overlay
+palette` is the only name the fallthrough is actually for, so the fix is to name `palette` and
+make the rest an error - which is also what makes a new `pronouns-here` name worth adding.
 
 Two limits worth knowing before trusting a frame. `--press` runs the key and keeps what the
 key did to the app itself, but a key that only returns an action for the run loop (copying,

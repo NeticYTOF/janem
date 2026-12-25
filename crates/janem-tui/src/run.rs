@@ -3555,7 +3555,15 @@ fn gif_enter(app: &mut App, picked: Option<&crate::app::OverlayItem>, typed: &st
     }
 }
 
-/// take the typed custom status and put it to work
+/// whether an answer is longer than discord takes, and what to say about it
+///
+/// the answer comes back with the count rather than being cut: a word taken off the end is
+/// the person's word changed without being told
+fn too_long(text: &str, most: usize) -> Option<String> {
+    let counted = text.trim().chars().count();
+    (counted > most).then(|| format!("that is {counted} characters and discord takes {most}"))
+}
+
 /// the prompt again, with the reason it was refused, so the answer can be fixed where it was
 /// typed instead of being found again on the card
 fn again(app: &mut App, title: &str, typed: &str, reason: &str) {
@@ -3567,6 +3575,7 @@ fn again(app: &mut App, title: &str, typed: &str, reason: &str) {
     }
 }
 
+/// take the typed custom status and put it to work
 fn pick_prompt(app: &mut App, text: &str) -> Action {
     // a prompt about a server answers for the server it was opened in, not for whichever one
     // the rail has been moved to since
@@ -3625,7 +3634,13 @@ fn pick_prompt(app: &mut App, text: &str) -> Action {
     }
     // a prompt opened to change your own bio answers that, and an empty line clears it
     if std::mem::take(&mut app.editing_bio) {
-        return Action::EditBio { bio: text.trim().chars().take(190).collect() };
+        let bio = text.trim().to_owned();
+        if let Some(said) = too_long(&bio, 190) {
+            app.editing_bio = true;
+            again(app, "your bio", text, &said);
+            return Action::None;
+        }
+        return Action::EditBio { bio };
     }
     // a prompt opened to set your picture answers with its path, and the file is read
     // here so a path that does not open says so instead of sending nothing
@@ -3650,7 +3665,14 @@ fn pick_prompt(app: &mut App, text: &str) -> Action {
             app.notice = Some("guild pronouns belong to a server".to_owned());
             return Action::None;
         };
-        return Action::GuildPronouns { guild, pronouns: text.trim().chars().take(40).collect() };
+        let pronouns = text.trim().to_owned();
+        if let Some(said) = too_long(&pronouns, 40) {
+            app.editing_guild_pronouns = true;
+            app.prompt_guild = Some(guild);
+            again(app, "your pronouns here", text, &said);
+            return Action::None;
+        }
+        return Action::GuildPronouns { guild, pronouns };
     }
     // a prompt opened to change your nickname answers that, and it belongs to the server
     // that is open, which is the one the card was drawn in
@@ -3659,11 +3681,24 @@ fn pick_prompt(app: &mut App, text: &str) -> Action {
             app.notice = Some("a nickname belongs to a server".to_owned());
             return Action::None;
         };
-        return Action::Nickname { guild, nick: text.trim().chars().take(32).collect() };
+        let nick = text.trim().to_owned();
+        if let Some(said) = too_long(&nick, 32) {
+            app.editing_nickname = true;
+            app.prompt_guild = Some(guild);
+            again(app, "your nickname here", text, &said);
+            return Action::None;
+        }
+        return Action::Nickname { guild, nick };
     }
     // a prompt opened to change your own pronouns answers that, and an empty line clears them
     if std::mem::take(&mut app.editing_pronouns) {
-        return Action::EditPronouns { pronouns: text.trim().chars().take(40).collect() };
+        let pronouns = text.trim().to_owned();
+        if let Some(said) = too_long(&pronouns, 40) {
+            app.editing_pronouns = true;
+            again(app, "your pronouns", text, &said);
+            return Action::None;
+        }
+        return Action::EditPronouns { pronouns };
     }
     // a prompt opened to change your own name answers that, and nothing else
     if std::mem::take(&mut app.renaming_self) {
@@ -3673,7 +3708,12 @@ fn pick_prompt(app: &mut App, text: &str) -> Action {
             again(app, "your name across discord", text, "a name cannot be empty");
             return Action::None;
         }
-        return Action::EditDisplayName { name: name.chars().take(32).collect() };
+        if let Some(said) = too_long(name, 32) {
+            app.renaming_self = true;
+            again(app, "your name across discord", text, &said);
+            return Action::None;
+        }
+        return Action::EditDisplayName { name: name.to_owned() };
     }
     // a prompt opened to rename a thread answers that, not the custom status
     if let Some(thread) = app.renaming_thread.take() {
@@ -10409,6 +10449,84 @@ mod tests {
         let _ = handle_key(&mut app, key(KeyCode::Esc));
         assert!(!app.confirm_signout, "the question goes with the card");
         assert_eq!(press(&mut app), Action::None, "so the next press asks again");
+    }
+
+    #[test]
+    fn a_bio_longer_than_discord_takes_comes_back_with_the_count() {
+        let mut app = main_app();
+        app.bio_prompt();
+        app.overlay.as_mut().unwrap().query = "a".repeat(240);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None, "nothing is sent");
+        assert!(app.editing_bio, "the prompt is still open for the bio");
+        let overlay = app.overlay.as_ref().expect("the prompt is still up");
+        assert_eq!(overlay.kind, OverlayKind::Prompt);
+        assert_eq!(overlay.query.chars().count(), 240, "what was typed is still there");
+        assert_eq!(overlay.hint.as_deref(), Some("that is 240 characters and discord takes 190"));
+        // and 190 exactly goes, whole
+        app.overlay.as_mut().unwrap().query = "b".repeat(190);
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::EditBio { bio: "b".repeat(190) }
+        );
+    }
+
+    #[test]
+    fn pronouns_longer_than_discord_takes_come_back_with_the_count() {
+        let mut app = main_app();
+        app.pronouns_prompt();
+        app.overlay.as_mut().unwrap().query = "p".repeat(41);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.editing_pronouns, "the prompt is still open for the pronouns");
+        assert_eq!(
+            app.overlay.as_ref().and_then(|overlay| overlay.hint.clone()),
+            Some("that is 41 characters and discord takes 40".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_nickname_longer_than_discord_takes_comes_back_with_the_count() {
+        let mut app = main_app();
+        let guild = app.selected_guild().map(|row| row.id.clone()).expect("a server to be open");
+        app.nickname_prompt();
+        app.overlay.as_mut().unwrap().query = "n".repeat(33);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.editing_nickname, "the prompt is still open for the nickname");
+        assert_eq!(
+            app.overlay.as_ref().and_then(|overlay| overlay.hint.clone()),
+            Some("that is 33 characters and discord takes 32".to_owned())
+        );
+        // and the shorter answer still goes to the server the prompt was opened in
+        app.overlay.as_mut().unwrap().query = "aarav".to_owned();
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::Nickname { guild, nick: "aarav".to_owned() }
+        );
+    }
+
+    #[test]
+    fn the_server_pronouns_longer_than_discord_takes_come_back_with_the_count() {
+        let mut app = main_app();
+        app.guild_pronouns_prompt();
+        app.overlay.as_mut().unwrap().query = "t".repeat(41);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.editing_guild_pronouns, "the prompt is still open for them");
+        assert_eq!(
+            app.overlay.as_ref().and_then(|overlay| overlay.hint.clone()),
+            Some("that is 41 characters and discord takes 40".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_name_longer_than_discord_takes_comes_back_with_the_count() {
+        let mut app = main_app();
+        app.rename_self_prompt("aarav");
+        app.overlay.as_mut().unwrap().query = "A".repeat(33);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.renaming_self, "the prompt is still open for the name");
+        assert_eq!(
+            app.overlay.as_ref().and_then(|overlay| overlay.hint.clone()),
+            Some("that is 33 characters and discord takes 32".to_owned())
+        );
     }
 
     #[test]

@@ -509,7 +509,7 @@ and nothing at all about the bio or the nickname. This stretch made the rows say
   and `nickname_prompt` open with the current value in the box, so the prompt is an edit and
   not a retype. A nickname that is not set opens empty, since an empty answer is what clears it.
 - **a value with more to say than its column goes under its label** (b431a2d, narrowed in
-  78e2c1a): `ui/popup.rs` `rows`, the `VALUE_FLOOR` constant and `is_value`. The label column
+  99406c2): `ui/popup.rs` `rows`, the `VALUE_FLOOR` constant and `is_value`. The label column
   is six tenths of the card at most and now never leaves a value fewer than fourteen columns;
   a value that still does not fit is not cut - it is drawn on the line under its label at the
   width of the card. Before this the bio read "the homelab box..." at both 80x24 and 140x40.

@@ -172,7 +172,9 @@ every size. That was the fourth rough line here and it is not one any more.
 
 Still rough: the rows of a section that is shut are gone at once and only what is under them slides,
 a message that is deleted goes at once, and while the box grows the newest line can be under it
-for a frame or two.
+for a frame or two. The first two want the same thing, a row that has gone being drawn for a
+moment as it goes, which is what `ui/popup.rs` `keep` and `Leaving` already do for a whole box;
+nothing does it for a row.
 
 ## The card that says something happened (branch `work/agent-ui`, 2026-12-25)
 

@@ -3200,7 +3200,7 @@ impl App {
     pub fn voice_closed(&mut self, reason: &str) {
         self.out_of_call();
         self.voice_state = format!("voice: {reason}");
-        self.notice = Some(format!("voice: {reason}"));
+        self.wrong(format!("voice: {reason}"));
     }
 
     /// why nobody hears this account in the call it is in, or why it hears nobody, when that
@@ -3645,11 +3645,11 @@ impl App {
     /// read the keymap file again, after it has been edited
     pub fn reload_keymap(&mut self) {
         self.load_keymap();
-        self.notice = Some(match self.keymap_warnings.len() {
-            0 => "keys reloaded".to_owned(),
-            1 => "keys reloaded, with one problem: settings says which".to_owned(),
-            count => format!("keys reloaded, with {count} problems: settings says which"),
-        });
+        match self.keymap_warnings.len() {
+            0 => self.done("keys reloaded"),
+            1 => self.wrong("keys reloaded, with one problem: settings says which"),
+            count => self.wrong(format!("keys reloaded, with {count} problems: settings says which")),
+        }
     }
 
     /// which pane is under a point, if any
@@ -4194,7 +4194,7 @@ impl App {
         let size = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
         let most = self.snapshot.limits.file;
         if size > most {
-            self.notice = Some(format!(
+            self.wrong(format!(
                 "{} is {} and discord takes at most {}: it is not picked",
                 name_of(&path),
                 janem_discord::size_words(size),
@@ -4203,7 +4203,7 @@ impl App {
             return false;
         }
         if self.pending_files.len() >= MAX_ATTACHMENTS {
-            self.notice = Some(format!(
+            self.wrong(format!(
                 "a message carries {MAX_ATTACHMENTS} files: send these before picking another"
             ));
             return false;
@@ -4245,7 +4245,7 @@ impl App {
         if !self.pending_files.is_empty() {
             let many = self.pending_files.len() > 1;
             self.pending_files.clear();
-            self.notice = Some(
+            self.wrong(
                 if many {
                     "the files picked for that channel were dropped"
                 } else {

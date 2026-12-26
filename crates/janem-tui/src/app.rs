@@ -2177,12 +2177,23 @@ impl Overlay {
             // the glyph in front of a name is not part of it
             let name = label.trim_start_matches(|ch: char| !ch.is_alphanumeric());
             let place = plain(item.description.as_deref().unwrap_or_default());
-            if !words.iter().all(|word| label.contains(word) || place.contains(word)) {
+            // a word that is not in the name in one piece can still be in it in letters:
+            // "gnrl" finds "general", which is how a name is typed when it is not being read
+            let apart = |word: &str| {
+                let mut letters = name.chars();
+                word.chars().all(|wanted| letters.any(|ch| ch == wanted))
+            };
+            let whole = words.iter().all(|word| label.contains(word) || place.contains(word));
+            if !whole && !words.iter().all(|word| apart(word)) {
                 continue;
             }
             let first = words.first().copied().unwrap_or_default();
             let begins = |text: &str| text.split(|ch: char| !ch.is_alphanumeric()).any(|word| word.starts_with(first));
-            let rank = if name == typed.trim() {
+            let rank = if !whole {
+                // letters that are apart are the last resort, after every name that holds
+                // the word in one piece
+                5
+            } else if name == typed.trim() {
                 0
             } else if name.starts_with(first) {
                 1

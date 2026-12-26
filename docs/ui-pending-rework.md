@@ -821,3 +821,18 @@ What is rough:
 - A thread whose newest message is not in the cache says nothing, so a list read before the channel
   has been loaded reads as names again.
 
+
+## A name typed in letters that are apart is still found (branch `work/agent-ui`, 2026-12-26)
+
+The switcher looked for each word as one piece, so "gnrl" found nothing where "general" was the
+channel wanted. A word that is not in the name in one piece is looked for in its letters now, and
+those hits come after every name that holds the word whole, so a closer match never sits under a
+looser one. The search box's own list does not do this; it is the switcher's filter.
+
+What is rough:
+
+- Letters that are apart match in order only, so "lareneg" finds nothing. That is the rule, not a
+  bug, but nothing on screen says it.
+- The letters are matched against the name and not the place a row lives, so a thread is not found
+  by the channel it hangs off unless the word is in its own name.
+

@@ -12615,6 +12615,34 @@ mod tests {
     #[test]
     #[test]
     #[test]
+    #[test]
+    fn a_name_typed_in_letters_that_are_apart_is_still_found() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Switcher);
+        for letter in "gnrl".chars() {
+            handle_key(&mut app, key(KeyCode::Char(letter)));
+        }
+        let found = |app: &crate::app::App| -> Vec<String> {
+            app.overlay
+                .as_ref()
+                .map(|overlay| overlay.filtered().iter().map(|item| item.label.clone()).collect())
+                .unwrap_or_default()
+        };
+        assert!(
+            found(&app).iter().any(|label| label.contains("general")),
+            "gnrl should find general: {:?}",
+            found(&app)
+        );
+        // a word that is not in the name at all still finds nothing
+        for _ in 0..4 {
+            handle_key(&mut app, key(KeyCode::Backspace));
+        }
+        for letter in "zzz".chars() {
+            handle_key(&mut app, key(KeyCode::Char(letter)));
+        }
+        assert!(found(&app).is_empty(), "zzz should find nothing: {:?}", found(&app));
+    }
+
     fn delete_clears_the_downloads_that_are_finished() {
         let mut app = main_app();
         app.downloads = vec![

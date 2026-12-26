@@ -600,3 +600,30 @@ at the bottom instead. `a_message_deleted_out_of_the_middle_does_not_move_what_i
 frame-by-frame proof and is `#[ignore]`d until this is fixed. The fix is to keep the leaving
 message in the layout at its own place - drawn veiled, from `memory.going`, where the pieces are
 laid out - rather than drawing it at a remembered row and holding air at the end.
+
+## A message deleted out of the middle still moves what is under it
+
+The newest case is right: a message that goes keeps its rows at the end of the conversation
+and the window stays where it stood (`talk.rs`, `hold` and `released`). A message taken out
+of the middle is not. Its rows are given back as air at the end of the conversation, so
+everything under it slides up by the rows it took plus the air that separated it.
+
+What is known about the fix, from four traced attempts:
+
+- The rows have to go back where the message stood, found by the message that came after it.
+  A remembered line number from the last frame is not usable: by the time the frame is built
+  the message is out of the list and the number points past the end (traced: a splice at 27
+  into a 25-row list).
+- The count is not just the message's lines. When the message under it was grouped with it,
+  the one under becomes the first of its group, loses the air above it and gains a hang, so
+  the hole has to cover that air too. Sizing the hole as the successor's previous start minus
+  its current start covers both.
+- The hole has to outlive the 190 ms fade. If it closes when the fade ends the rows under it
+  move then instead, which the test catches.
+- Still open: with all of that in place the rows come out one short on the deletion frame.
+  The place and the count are right on paper (the going message stood at piece 12, the
+  message after it stood at 27 before and 27 after), and the frame shows the leaving line
+  drawn on the row of the message under it, so the row is being lost after the hole goes in,
+  in the window or in the veil's remembered row. The work is saved as a patch, not committed.
+- The test is `a_message_deleted_out_of_the_middle_does_not_move_what_is_under_it` in
+  `ui.rs`, ignored with that diagnosis.

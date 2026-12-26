@@ -95,6 +95,9 @@ pub struct GuildSummary {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Standing {
     pub muted: bool,
+    /// when the quiet ends, in milliseconds since the epoch, when it is on and of a set length.
+    /// none while it is on for good, and none when it is off
+    pub muted_until: Option<i64>,
     /// how much it asked to be told of there: 0 everything, 1 only mentions, 2 nothing
     pub level: Option<u8>,
     /// what follows is about a thread
@@ -603,8 +606,10 @@ impl Cache {
         if row.is_none() && !self.guilds.iter().any(|guild| guild.id.0 == id) {
             return None;
         }
+        let quiet = self.muted.get(&id).copied().flatten().filter(|until| *until > chrono::Utc::now());
         Some(Standing {
-            muted: self.is_muted(id),
+            muted: quiet.is_some(),
+            muted_until: quiet.map(|until| until.timestamp_millis()),
             level: self.levels.get(&id).copied(),
             followed: self.followed.contains(&ChannelId(id)),
             locked: row.is_some_and(Channel::is_locked),

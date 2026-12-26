@@ -6823,6 +6823,12 @@ fn about_here(app: &App) -> Option<janem_discord::ChannelId> {
     about.and_then(|id| id.parse::<u64>().ok()).map(janem_discord::ChannelId)
 }
 
+/// a moment in milliseconds since the epoch, as the timestamp a clock reads
+fn when(ms: i64) -> String {
+    use chrono::{DateTime, Utc};
+    DateTime::from_timestamp_millis(ms).map(|at| at.with_timezone(&Utc).to_rfc3339()).unwrap_or_default()
+}
+
 /// the rooms somebody in the call can be moved to, about the person the keys are on
 fn move_rows(app: &App) -> Vec<(String, Action)> {
     use janem_discord::{ChannelId, Chore, GuildId, UserId};
@@ -6963,15 +6969,19 @@ fn chores(app: &App) -> Vec<(String, Action)> {
     let server = app.selected_guild().filter(|row| row.id != "dm").and_then(|row| number(&row.id)).map(GuildId);
     // one row opens the lengths, because seven rows of them push everything else off the list
     let quieting = |out: &mut Vec<(String, Action)>, guild: Option<GuildId>, channel: Option<ChannelId>| {
-        // the row says whether the quiet is on. the lengths cannot say which one holds: the cache
-        // keeps whether something is muted and not how long for, so no length can claim it
-        let muted = guild
+        // the row says whether the quiet is on and when it runs out. the lengths themselves cannot
+        // say which one holds: a mute of a set length is one end time, not a length anybody can
+        // work back to, so the row says the end instead
+        let held = guild
             .and_then(|id| app.standings.get(&id.0))
-            .is_some_and(|now| now.muted)
-            || channel
-                .and_then(|id| app.standings.get(&id.0))
-                .is_some_and(|now| now.muted);
-        let words = if muted { "mute for (muted now)" } else { "mute for" };
+            .or_else(|| channel.and_then(|id| app.standings.get(&id.0)));
+        let words = match held {
+            Some(now) if now.muted && now.muted_until.is_some() => {
+                format!("mute for (until {})", crate::adapter::clock(&when(now.muted_until.unwrap_or_default())))
+            }
+            Some(now) if now.muted => "mute for (muted now)".to_owned(),
+            _ => "mute for".to_owned(),
+        };
         out.push((words.to_owned(), Action::None));
         out.push(("unmute".to_owned(), Action::Chore(Chore::Mute { guild, channel, minutes: None })));
     };
@@ -13044,6 +13054,25 @@ mod tests {
         let many = rows(&app);
         assert!(many.iter().any(|row| row == "leave the group"), "{many:?}");
         assert!(!many.iter().any(|row| row == "close the dm"), "{many:?}");
+    }
+
+    #[test]
+    fn a_quiet_of_a_set_length_says_when_it_ends() {
+        let mut app = main_app();
+        app.focus = Pane::Guilds;
+        app.snapshot.guilds[app.guild_index].id = "10".to_owned();
+        let until = 1_700_000_000_000 + 42 * 60 * 1000;
+        app.standings.insert(
+            10,
+            janem_discord::Standing { muted: true, muted_until: Some(until), ..janem_discord::Standing::default() },
+        );
+        open_chores(&mut app);
+        let rows: Vec<String> = app.chores.iter().map(|(words, _)| words.clone()).collect();
+        let row = rows.iter().find(|row| row.starts_with("mute for")).expect("the row");
+        assert!(row.starts_with("mute for (until "), "the row says when it ends: {row:?}");
+        // and it says it on the screen, not only in the list it was built into
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("mute for (until "), "the row should say it on screen:\n{frame}");
     }
 
     #[test]

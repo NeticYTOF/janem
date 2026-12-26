@@ -875,12 +875,19 @@ lengths themselves cannot say which one holds: the cache keeps whether something
 how long for, so no length can honestly claim to be the one. The row says "mute for (muted now)"
 when the quiet is on, the way the news levels say "(now)", and "unmute" is beside it either way.
 
+A quiet of a set length says when it ends now: the cache was already keeping discord's end time, so
+`Standing` carries it (`muted_until`, in milliseconds) and the row reads "mute for (until 9:42 pm)".
+The dump's conversation is muted until half past the hour, so a frame has one to show.
+
 What is rough:
 
-- It says that the quiet is on, not when it ends. Keeping discord's end time in the standing would
-  let the row say "muted until 9:42 pm", which is what a person actually wants to know.
-- The wording was checked on screen by a test that draws the frame and looks for the words; no dump
-  fixture carries a standing, so there is no `--dump-frame` picture of it to hand over.
+- A quiet that lasts until it is turned off says "(muted now)", which is true and less useful than a
+  time. There is no end to print.
+- The dump's end time is thirty minutes from whenever the dump is taken, so the picture shows a
+  different clock every time. That is the fixture being honest about a clock, not the row.
+- The `--dump-frame` picture of this row is outstanding: the release build was still linking when the
+  work was committed, and the test that draws the frame and looks for the words is the only check on
+  it so far.
 
 ## The rooms somebody can be moved to are a step of their own (branch `work/agent-ui`, 2026-12-26)
 

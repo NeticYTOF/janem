@@ -1965,6 +1965,13 @@ fn main_fixture(app: &mut App, name: &str) -> anyhow::Result<()> {
         "ready" => {}
         "dms" => {
             app.guild_index = 0;
+            // the conversation is quiet until half past the hour, so a frame shows the row that
+            // opens the lengths saying when the quiet runs out
+            let until = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|since| since.as_millis() as i64 + 30 * 60 * 1000)
+                .unwrap_or_default();
+            room.standings.insert(300, janem_discord::Standing { muted: true, muted_until: Some(until), ..Default::default() });
             room.channels = room.dms.clone();
             room.channel_name = "sleepy".to_owned();
             room.channel_topic = None;

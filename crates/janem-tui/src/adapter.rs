@@ -372,6 +372,11 @@ pub fn snapshot(
                     .last_message_id
                     .map(|id| id.to_string())
                     .unwrap_or_default(),
+                last_words: thread
+                    .last_message_id
+                    .and_then(|id| cache.message(thread.id, id))
+                    .map(|message| message.content.trim().chars().take(60).collect())
+                    .unwrap_or_default(),
             })
             .collect(),
             inbox,

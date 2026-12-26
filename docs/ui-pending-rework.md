@@ -806,3 +806,18 @@ What is rough:
 - The scope is the words "this server" rather than the server's name, so a list left open while the
   rail moves still says "this server" about the one it was asked from.
 
+
+## A thread row says what was last said in it (branch `work/agent-ui`, 2026-12-26)
+
+The thread list and the switcher gave a thread a name and the channel it hangs off, so a list of
+threads read as a list of names. `ThreadRow` carries the words of its newest message now, filled by
+the adapter from the cache, and the row says them after where it hangs off. The id it already
+carried stays, because the list is sorted by it and a snowflake sorts without a clock.
+
+What is rough:
+
+- The words are cut at 60 characters in the adapter, before the row knows how much room it has, so
+  a wide card still shows a shortened line rather than more of it.
+- A thread whose newest message is not in the cache says nothing, so a list read before the channel
+  has been loaded reads as names again.
+

@@ -164,7 +164,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | CHAN-009 | partial | only for somebody in a call, with the permission. missing: the second step |
 | CHAN-010 | implemented | `tui/run.rs` chores asks App::holds for each permission |
 | CHAN-011 | implemented | `Command::FetchPins`, asked for when OverlayKind::Pins opens |
-| CHAN-012 | partial | OverlayKind::Threads says the name, the channel and whether it is unread. missing: the preview, the tags, the reactions and both counts |
+| CHAN-012 | partial | OverlayKind::Threads says the name, the channel, whether it is unread, and what was last said in it (`ThreadRow::last_words`). missing: the tags, the reactions and both counts |
 | CHAN-013 | implemented | `Ask::Archived`, page by page, private ones as well |
 | CHAN-014 | implemented | `tui/ui/side.rs` call and channels |
 | CHAN-015 | partial | read, unread and a count of mentions, `tui/adapter.rs` channel_row. missing: the level for what is told without a mention |

@@ -189,6 +189,9 @@ pub struct ThreadRow {
     /// ids are snowflakes, so a list can put the thread that moved last at the top
     /// without asking any clock what time it is
     pub last: String,
+    /// what that message said, so the list reads as conversations rather than names. the id
+    /// above is for sorting; this is for reading
+    pub last_words: String,
 }
 
 /// one file janem went and fetched, and where it stands
@@ -5029,11 +5032,20 @@ impl App {
                         label: format!("{} {}", self.theme.icons.thread, thread.name),
                         // two threads can have the same name, so the row knows which it is
                         key: Some(format!("thread:{}", thread.id)),
-                        description: Some(match (thread.unread, thread.parent.is_empty()) {
-                            (true, false) => format!("unread in #{}", thread.parent),
-                            (false, false) => format!("in #{}", thread.parent),
-                            (true, true) => "unread".to_owned(),
-                            (false, true) => "thread".to_owned(),
+                        description: Some({
+                            let place = match (thread.unread, thread.parent.is_empty()) {
+                                (true, false) => format!("unread in #{}", thread.parent),
+                                (false, false) => format!("in #{}", thread.parent),
+                                (true, true) => "unread".to_owned(),
+                                (false, true) => "thread".to_owned(),
+                            };
+                            // what was last said in it: a thread list is read to find the
+                            // conversation that moved, and a name is not a conversation
+                            if thread.last_words.is_empty() {
+                                place
+                            } else {
+                                format!("{place}  {}", thread.last_words)
+                            }
                         }),
                     })
                     .collect();
@@ -6091,6 +6103,7 @@ pub fn mock_snapshot() -> Snapshot {
                 parent_id: "c1".into(),
                 unread: true,
                 last: "900000000000000009".into(),
+                last_words: "the homelab box is back up".into(),
             },
             ThreadRow {
                 id: "900000000000000002".into(),
@@ -6099,6 +6112,7 @@ pub fn mock_snapshot() -> Snapshot {
                 parent_id: "c4".into(),
                 unread: false,
                 last: "900000000000000008".into(),
+                last_words: "the fan is quieter now".into(),
             },
         ],
         inbox: vec![

@@ -11827,11 +11827,12 @@ mod tests {
             vec![
                 (
                     format!("{glyph} the homelab box"),
-                    Some("unread in #general".to_owned())
+                    // and what was last said in it, so the row reads as a conversation
+                    Some("unread in #general  the homelab box is back up".to_owned())
                 ),
                 (
                     format!("{glyph} fan noise"),
-                    Some("in #off-topic".to_owned())
+                    Some("in #off-topic  the fan is quieter now".to_owned())
                 ),
             ]
         );
@@ -12547,6 +12548,7 @@ mod tests {
                     parent_id: parent.clone(),
                     unread: false,
                     last: id.to_owned(),
+                    last_words: String::new(),
                 })
                 .into();
             for id in ["31", "32"] {

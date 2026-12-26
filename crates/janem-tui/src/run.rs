@@ -1799,19 +1799,45 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
         // a row with levels moves with the arrows, without going into it and back: the row
         // under the cursor says it takes them, so pressing one does what it says
         if matches!(key.code, KeyCode::Left | KeyCode::Right) && kind == OverlayKind::Settings {
+            let step = if key.code == KeyCode::Right { 1 } else { -1 };
             let on = app.overlay.as_ref().and_then(|overlay| {
                 overlay.filtered().get(overlay.selected).map(|item| item.label.clone())
             });
-            if on.as_deref() == Some("images") {
-                let said = app.cycle_pictures(if key.code == KeyCode::Right { 1 } else { -1 });
-                app.notice = Some(said);
-                let at = app.overlay.as_ref().map(|overlay| overlay.selected).unwrap_or(0);
-                app.open_overlay(OverlayKind::Settings);
-                if let Some(overlay) = &mut app.overlay {
-                    overlay.selected = at;
+            let mut action = Action::None;
+            match on.as_deref() {
+                Some("images") => {
+                    let said = app.cycle_pictures(step);
+                    app.notice = Some(said);
                 }
+                Some("status") => {
+                    if let Some(next) = app.step_choice(crate::app::Choice::Status, step) {
+                        app.notice = Some(format!("status: {next}"));
+                        action = Action::SetPresence {
+                            status: next,
+                            activity: app.settings.activity.clone(),
+                        };
+                    }
+                }
+                Some("notifications") => {
+                    if let Some(next) = app.step_choice(crate::app::Choice::Notifications, step) {
+                        app.notice = Some(format!("notifications: {next}"));
+                    }
+                }
+                Some("messages kept") => {
+                    if let Some(next) = app.step_choice(crate::app::Choice::Cache, step) {
+                        app.notice = Some(format!("messages kept: {next}"));
+                    }
+                }
+                // the arrows are not the key of a row that is not a level, and saying so
+                // would be noise on every other row of the list
+                _ => return Action::None,
             }
-            return Action::None;
+            let at = app.overlay.as_ref().map(|overlay| overlay.selected).unwrap_or(0);
+            app.open_overlay(OverlayKind::Settings);
+            if let Some(overlay) = &mut app.overlay {
+                overlay.selected = at;
+            }
+            return action;
         }
         let page = (app.popup_rows.borrow().len() / 2).max(1) as isize;
         let step = match (wanted, key.code) {
@@ -16450,6 +16476,50 @@ mod tests {
             "their card has none of your fields: {theirs:?}"
         );
         assert_eq!(title(&app), None, "and no halves to name");
+    }
+
+    /// a settings row that is a level moves with the arrows, in place
+    #[test]
+    fn the_arrows_step_the_status_and_the_history_where_they_sit() {
+        let mut app = main_app();
+        app.settings.status = "online".to_owned();
+        app.settings.messages_per_channel = 500;
+        app.open_overlay(OverlayKind::Settings);
+        let to = |app: &mut App, label: &str| {
+            let at = app
+                .overlay
+                .as_ref()
+                .and_then(|overlay| overlay.items.iter().position(|item| item.label == label))
+                .unwrap_or(0);
+            if let Some(overlay) = app.overlay.as_mut() {
+                overlay.selected = at;
+            }
+            at
+        };
+        let at = to(&mut app, "status");
+        let said = handle_key(&mut app, key(KeyCode::Right));
+        assert!(
+            matches!(&said, Action::SetPresence { status, .. } if status == "idle"),
+            "the status moved one level and discord is told: {said:?}"
+        );
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.selected), Some(at), "the cursor stayed");
+        // and back the other way, round the end of the list
+        let said = handle_key(&mut app, key(KeyCode::Left));
+        assert!(
+            matches!(&said, Action::SetPresence { status, .. } if status == "online"),
+            "the other arrow goes back: {said:?}"
+        );
+        let said = handle_key(&mut app, key(KeyCode::Left));
+        assert!(
+            matches!(&said, Action::SetPresence { status, .. } if status == "invisible"),
+            "the first level wraps to the last: {said:?}"
+        );
+        // the history is a level too
+        to(&mut app, "messages kept");
+        handle_key(&mut app, key(KeyCode::Right));
+        assert_eq!(app.settings.messages_per_channel, 1000, "500 is followed by 1000");
+        handle_key(&mut app, key(KeyCode::Right));
+        assert_eq!(app.settings.messages_per_channel, 100, "and the last wraps to the first");
     }
 
     /// the pictures row has levels and the arrows move it, writing each step down

@@ -1523,6 +1523,9 @@ impl OverlayKind {
                 keymap.first_label(Binding::PinEmoji)
             ),
             Self::Prompt => format!("{pick} saves   {close} cancels   empty clears it"),
+            // the settings rows that are levels move with the arrows, and the list says so
+            // once rather than on every row of it
+            Self::Settings => format!("{pick} pick   left and right step a level   {close} close"),
             // a card that only reads has nothing to pick, so it does not offer a key
             // that would do nothing
             Self::Streams | Self::Debug | Self::Keymap => format!("{close} close"),
@@ -3614,6 +3617,38 @@ impl App {
         if !self.save_setting("ui", name, if on { "on" } else { "off" }) {
             self.notice = Some(format!("{row} is changed for this run only"));
         }
+    }
+
+    /// a row that is a level rather than an on and off, stepped where it sits
+    ///
+    /// the same rows the list of its own shows, one at a time, so changing one thing does not
+    /// mean opening a list and coming back to the row it was on
+    pub fn step_choice(&mut self, choice: Choice, step: isize) -> Option<String> {
+        let rows: Vec<String> = choice_items(choice).into_iter().map(|item| item.label).collect();
+        if rows.is_empty() {
+            return None;
+        }
+        let now = match choice {
+            Choice::Status => self.settings.status.clone(),
+            Choice::Notifications => if self.settings.notifications { "on" } else { "off" }.to_owned(),
+            Choice::Cache => self.settings.messages_per_channel.to_string(),
+        };
+        let at = rows.iter().position(|row| *row == now).unwrap_or(0) as isize;
+        let count = rows.len() as isize;
+        let next = rows[(((at + step) % count + count) % count) as usize].clone();
+        // the row is changed here, where the list would have been: the same value the list
+        // would have set, so the two ways of changing it cannot disagree
+        self.apply_choice(&next);
+        match choice {
+            Choice::Status => self.settings.status = next.clone(),
+            Choice::Notifications => self.settings.notifications = next == "on",
+            Choice::Cache => {
+                if let Ok(kept) = next.parse::<usize>() {
+                    self.settings.messages_per_channel = kept;
+                }
+            }
+        }
+        Some(next)
     }
 
     /// how a picture is drawn is a row with levels rather than an on and off, so it moves a

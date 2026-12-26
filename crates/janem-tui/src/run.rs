@@ -1849,6 +1849,24 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 app.forget_mention(id);
                 return Action::Chore(janem_discord::Chore::Forget(id));
             }
+            // your own card has two halves and tab is how the other one is asked for: the
+            // fields of the account and the ones this server keeps are not the same fields
+            KeyCode::Tab
+                if kind == OverlayKind::Profile
+                    && app
+                        .snapshot
+                        .members
+                        .get(app.member_index)
+                        .is_some_and(|member| member.id == app.snapshot.me_id) =>
+            {
+                app.card_here = !app.card_here;
+                let at = app.overlay.as_ref().map(|overlay| overlay.selected).unwrap_or(0);
+                app.open_overlay(OverlayKind::Profile);
+                if let Some(overlay) = &mut app.overlay {
+                    overlay.selected = at.min(overlay.items.len().saturating_sub(1));
+                }
+                return Action::None;
+            }
             KeyCode::Tab if kind == OverlayKind::Inbox => {
                 app.toggle_inbox_scope();
                 return Action::None;
@@ -9577,6 +9595,8 @@ mod tests {
         app.snapshot.me_id = me;
         app.member_index = 0;
         let guild = app.selected_guild().map(|row| row.id.clone()).expect("a server to be open");
+        // the fields this server keeps are the other half of your own card
+        app.card_here = true;
         app.open_overlay(OverlayKind::Profile);
         let labels: Vec<String> = app
             .overlay
@@ -9705,17 +9725,25 @@ mod tests {
                 .and_then(|item| item.description.clone())
         };
         // nothing has been asked for yet, so the row says what an empty answer does
+        // the fields this server keeps are the other half of your own card
+        app.card_here = true;
         app.open_overlay(OverlayKind::Profile);
         assert_eq!(said(&app).as_deref(), Some("empty clears them"));
         app.me_guild_pronouns = Some((guild.clone(), Some("they/them".to_owned())));
+        // the fields this server keeps are the other half of your own card
+        app.card_here = true;
         app.open_overlay(OverlayKind::Profile);
         assert_eq!(said(&app).as_deref(), Some("they/them"));
         // a server that shows none says so rather than showing an empty column
         app.me_guild_pronouns = Some((guild.clone(), None));
+        // the fields this server keeps are the other half of your own card
+        app.card_here = true;
         app.open_overlay(OverlayKind::Profile);
         assert_eq!(said(&app).as_deref(), Some("none set"));
         // and an answer for another server is not this one's to show
         app.me_guild_pronouns = Some(("9999".to_owned(), Some("she/her".to_owned())));
+        // the fields this server keeps are the other half of your own card
+        app.card_here = true;
         app.open_overlay(OverlayKind::Profile);
         assert_eq!(said(&app).as_deref(), Some("empty clears them"));
     }
@@ -9732,6 +9760,8 @@ mod tests {
         app.snapshot.me_id = me;
         app.member_index = 0;
         let guild = app.selected_guild().map(|row| row.id.clone()).expect("a server to be open");
+        // the fields this server keeps are the other half of your own card
+        app.card_here = true;
         app.open_overlay(OverlayKind::Profile);
         let labels: Vec<String> = app
             .overlay
@@ -10608,10 +10638,14 @@ mod tests {
         };
         // the fixture account has a nickname, so it is taken off for the first half
         app.snapshot.members[0].nick = None;
+        // the fields this server keeps are the other half of your own card
+        app.card_here = true;
         app.open_overlay(OverlayKind::Profile);
         assert_eq!(said(&app).as_deref(), Some("the name on your account"), "with no nickname the row says so");
         // and with one it says what it is, because that is the thing the row changes
         app.snapshot.members[0].nick = Some("captain".to_owned());
+        // the fields this server keeps are the other half of your own card
+        app.card_here = true;
         app.open_overlay(OverlayKind::Profile);
         assert_eq!(said(&app).as_deref(), Some("captain"));
     }
@@ -10837,12 +10871,22 @@ mod tests {
         // the two sizes a card is checked at, then the two a narrow window gives it, where
         // the value under a label and the rows below it have to still fit
         for (width, height) in [(80u16, 24u16), (140, 40), (60, 18), (40, 12)] {
+            // the account's own half: the bio and the pronouns
+            app.card_here = false;
+            app.open_overlay(OverlayKind::Profile);
             let frame = crate::dump_frame(&app, width, height);
             eprintln!("---- {width}x{height} ----\n{frame}");
             if width >= 80 {
                 assert!(frame.contains("the homelab box"), "{width}x{height}:\n{frame}");
-                assert!(frame.contains("captain"), "{width}x{height}:\n{frame}");
                 assert!(frame.contains("he/him"), "{width}x{height}:\n{frame}");
+            }
+            // and this server's half: the nickname, which is not the account's
+            app.card_here = true;
+            app.open_overlay(OverlayKind::Profile);
+            let frame = crate::dump_frame(&app, width, height);
+            eprintln!("---- {width}x{height}, this server ----\n{frame}");
+            if width >= 80 {
+                assert!(frame.contains("captain"), "{width}x{height}, this server:\n{frame}");
             }
         }
     }
@@ -16296,6 +16340,68 @@ mod tests {
             Action::OpenDirectMessage { user } => assert_eq!(user, "2"),
             other => panic!("expected a dm, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn your_own_card_has_a_half_for_everywhere_and_a_half_for_this_server() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me.clone();
+        app.member_index = 0;
+        app.open_overlay(OverlayKind::Profile);
+        let labels = |app: &App| {
+            app.overlay
+                .as_ref()
+                .map(|overlay| overlay.items.iter().map(|item| item.label.clone()).collect::<Vec<_>>())
+                .unwrap_or_default()
+        };
+        let title = |app: &App| app.overlay.as_ref().and_then(|overlay| overlay.title.clone());
+        let everywhere = labels(&app);
+        assert!(
+            everywhere.iter().any(|label| label == "change your bio"),
+            "the account's own fields are on the first half: {everywhere:?}"
+        );
+        assert!(
+            !everywhere.iter().any(|label| label == "change your nickname here"),
+            "the server's fields are not on the first half: {everywhere:?}"
+        );
+        assert_eq!(title(&app).as_deref(), Some("you, everywhere"), "the box says which half it is");
+        handle_key(&mut app, key(KeyCode::Tab));
+        let here = labels(&app);
+        assert!(
+            here.iter().any(|label| label == "change your nickname here"),
+            "the server's own field is on the second half: {here:?}"
+        );
+        assert!(
+            !here.iter().any(|label| label == "change your bio"),
+            "the account's fields are not on the second half: {here:?}"
+        );
+        assert!(
+            here.iter().any(|label| label == "sign out"),
+            "the way out is on both halves: {here:?}"
+        );
+        assert_eq!(title(&app).as_deref(), Some("you, in this server"), "and it says which half that is");
+        // somebody else's card is one card: there is nothing of yours to change on it
+        let other = app
+            .snapshot
+            .members
+            .iter()
+            .position(|row| row.id != me)
+            .unwrap_or(0);
+        app.close_overlay();
+        app.member_index = other;
+        app.open_overlay(OverlayKind::Profile);
+        let theirs = labels(&app);
+        assert!(
+            !theirs.iter().any(|label| label == "change your bio"),
+            "their card has none of your fields: {theirs:?}"
+        );
+        assert_eq!(title(&app), None, "and no halves to name");
     }
 
     #[test]

@@ -1178,6 +1178,27 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
             description: None,
         });
     }
+    // your own card is a form with two halves: the account's own fields, which are true
+    // everywhere, and the ones this server keeps for you. tab asks the other half, and
+    // the halves are never on the screen together because one is not the other
+    if member.id == app.snapshot.me_id {
+        items.retain(|item| {
+            let this_server =
+                item.label == "change your nickname here" || item.label == "change your pronouns here";
+            // the way out is not a field of either half, so it is on both
+            item.label == "sign out" || this_server == app.card_here
+        });
+        if app.card_here && app.selected_guild().is_none() {
+            items.insert(
+                0,
+                OverlayItem {
+                    label: "no server open".to_owned(),
+                    key: None,
+                    description: Some("the account's own fields are on the other half".to_owned()),
+                },
+            );
+        }
+    }
     items
 }
 
@@ -2542,6 +2563,10 @@ pub struct App {
     /// what the server being read shows for you, and which server answered: an answer for
     /// another server is not this one's
     pub me_guild_pronouns: Option<(String, Option<String>)>,
+    /// which half of your own card is open: what is true everywhere, or what is true in
+    /// this server. the server's half is not the account's, so they are not on the screen
+    /// at the same time
+    pub card_here: bool,
     /// the person signed out, and this run ends so the sign-in screen can come up
     pub sign_out_now: bool,
     /// discord refused the session, and this run ends so the sign-in screen can come up
@@ -2609,6 +2634,7 @@ impl App {
             edit_target: None,
             screen: Screen::default(),
             overlay: None,
+            card_here: false,
             media: std::cell::RefCell::new(crate::media::ImageCache::new()),
             sharp: Default::default(),
             hush: Default::default(),
@@ -4524,6 +4550,24 @@ impl App {
             }
             OverlayKind::Profile => {
                 let mut overlay = Overlay::of(kind, profile_items(self));
+                // your own card says which half of it is open and that there is another,
+                // because a form that quietly hides half its fields reads as missing them
+                let mine = self
+                    .snapshot
+                    .members
+                    .get(self.member_index)
+                    .is_some_and(|member| member.id == self.snapshot.me_id);
+                if mine {
+                    overlay.title = Some(if self.card_here {
+                        "you, in this server".to_owned()
+                    } else {
+                        "you, everywhere".to_owned()
+                    });
+                    overlay.hint = Some(format!(
+                        "{}   tab the other half",
+                        kind.hint(&self.keymap)
+                    ));
+                }
                 // the first row is who it is, and the cursor starts on the first thing that
                 // can be done
                 overlay.selected = usize::from(overlay.items.len() > 1);

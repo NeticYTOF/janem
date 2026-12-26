@@ -868,6 +868,19 @@ What is rough:
   the row does with words that do not fit beside it is the next section.
 
 
+## The mute lengths include three hours (branch `work/agent-ui`, 2026-12-26)
+
+The quieting rows went 15 minutes, an hour, 8 hours, a day, until unmuted. Three hours is in the
+list now, between an hour and 8 hours, on the channel and on the server both.
+
+What is rough:
+
+- The list is ten rows on a conversation now, and the numbers beside them stop at nine, so the last
+  row is pickable with enter but says nothing about how. A list longer than nine wants either two
+  digits or the numbers dropped.
+- There is still no submenu: discord puts the lengths behind one row and this spreads them out.
+
+
 ## A conversation row says whether it closes or leaves (branch `work/agent-ui`, 2026-12-26)
 
 Closing a direct message and leaving a group are one call to discord, so the row said "close the dm,

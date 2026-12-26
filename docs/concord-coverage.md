@@ -152,7 +152,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | CHAN-005h | partial | `Chore::Read`. missing: it is offered when nothing is unread too |
 | CHAN-005i | implemented | `Chore::Close`, one row that says which it is: more than one other person in the conversation reads "leave the group", otherwise "close the dm" |
 | CHAN-005j | implemented | the same row, and it asks first |
-| CHAN-005k | partial | `Chore::Mute` in the same flat list of lengths. missing: the submenu, and 3 hours |
+| CHAN-005k | partial | `Chore::Mute` in the same flat list of lengths, 15 minutes through a day and 3 hours among them. missing: the submenu |
 | CHAN-005l | implemented | `tui/run.rs` chores with `Chore::ServerMute` |
 | CHAN-005m | implemented | `tui/run.rs` chores with `Chore::ServerDeafen` |
 | CHAN-005n | partial | `Chore::Move`, a row for each room. missing: the second step |

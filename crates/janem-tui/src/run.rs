@@ -6851,6 +6851,7 @@ fn chores(app: &App) -> Vec<(String, Action)> {
         for (words, minutes) in [
             ("mute for 15 minutes", Some(15)),
             ("mute for 1 hour", Some(60)),
+            ("mute for 3 hours", Some(180)),
             ("mute for 8 hours", Some(480)),
             ("mute for 24 hours", Some(1440)),
             ("mute until unmuted", Some(0)),

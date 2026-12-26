@@ -346,6 +346,9 @@ fn main() -> anyhow::Result<()> {
                     })
                     .collect();
                 app.open_overlay(janem_tui::OverlayKind::Answers);
+                // the title a search across the whole server gives the list
+                app.answers_scope = Some("this server".to_owned());
+                app.open_overlay(janem_tui::OverlayKind::Answers);
             } else if kind == "call-audio" {
                 // a call with two people in it, so the card has something to say
                 app.voice = app.snapshot.channels.first().map(|row| row.id.clone());

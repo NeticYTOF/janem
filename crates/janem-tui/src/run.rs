@@ -2593,12 +2593,16 @@ fn pick_overlay(app: &mut App, kind: OverlayKind) -> Action {
                     app.notice = Some("pick a channel first, j and k walk the channel list".to_owned());
                     Action::None
                 }
-                (true, Some(channel)) => Action::Ask(janem_discord::Ask::Search {
-                    guild,
-                    channel: janem_discord::ChannelId(channel),
-                    words,
-                    page: 0,
-                }),
+                (true, Some(channel)) => {
+                    // the found list will say where it looked
+                    app.answers_scope = Some("this server".to_owned());
+                    Action::Ask(janem_discord::Ask::Search {
+                        guild,
+                        channel: janem_discord::ChannelId(channel),
+                        words,
+                        page: 0,
+                    })
+                }
             }
         }
         OverlayKind::Search => pick_search(app, picked.as_ref()),
@@ -12666,6 +12670,12 @@ mod tests {
             app.notice
         );
         assert!(app.overlay.is_none(), "the box closes as the question goes out");
+        // the found list says where the search looked
+        assert_eq!(app.answers_scope.as_deref(), Some("this server"));
+        app.answers = vec![janem_discord::Row { text: "agneya: the homelab box".to_owned(), ..Default::default() }];
+        app.open_overlay(OverlayKind::Answers);
+        let title = app.overlay.as_ref().and_then(|overlay| overlay.title.clone());
+        assert_eq!(title.as_deref(), Some("found in this server"));
         // a box opened again still asks the server, so it says so rather than the channel
         app.open_overlay(OverlayKind::Search);
         let title = app.overlay.as_ref().and_then(|overlay| overlay.title.clone());

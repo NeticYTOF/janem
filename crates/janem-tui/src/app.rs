@@ -2287,6 +2287,9 @@ pub struct App {
     /// the channel the search box was opened on, so a search sent to the whole server still
     /// knows where it was asked from after the box has closed
     pub search_channel: Option<String>,
+    /// where the search that filled the found list looked, when it was the whole server rather
+    /// than the channel: a list of hits with no place attached reads as the channel it is over
+    pub answers_scope: Option<String>,
     /// decoded images, kept between frames
     pub media: std::cell::RefCell<crate::media::ImageCache>,
     /// and the same as real pictures, where the terminal takes them
@@ -2722,6 +2725,7 @@ impl App {
             back_to: None,
             search_all: false,
             search_channel: None,
+            answers_scope: None,
             card_here: false,
             card_return: None,
             media: std::cell::RefCell::new(crate::media::ImageCache::new()),
@@ -4716,6 +4720,8 @@ impl App {
         // server knows where it was asked from after the box has closed
         if kind == OverlayKind::Search {
             self.search_channel = self.reading_channel();
+            // a search that has not been asked yet has not looked anywhere
+            self.answers_scope = None;
         }
         // whatever a box was opened for, it was not a rename: the thread menu sets that
         // again after it builds its prompt, and a prompt closed without an answer leaves
@@ -4775,6 +4781,10 @@ impl App {
                     description: Some(at.to_string()),
                 };
                 let mut overlay = Overlay::of(kind, self.answers.iter().enumerate().map(item).collect());
+                // where it looked, when that was not the channel under the list
+                if let Some(scope) = &self.answers_scope {
+                    overlay.title = Some(format!("found in {scope}"));
+                }
                 if self.answers.iter().any(|row| row.mention) {
                     overlay.hint = Some(format!("delete takes one off   {}", kind.hint(&self.keymap)));
                 }

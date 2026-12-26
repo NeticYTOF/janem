@@ -791,3 +791,18 @@ What is rough:
 - The found list does not say where it looked: a server-wide search and a channel search both open
   the same list under the title "found".
 
+
+## The found list says where it looked (branch `work/agent-ui`, 2026-12-26)
+
+A search across the whole server and a search of one channel both opened the same list under the
+title "found", so a hit from another channel read as a hit in the one underneath. A server search
+titles the list "found in this server". The scope is cleared when the box is opened again, because a
+search that has not been asked yet has not looked anywhere.
+
+What is rough:
+
+- Only the server says anything: a channel search leaves the plain "found", because the channel is
+  the one already on screen behind the list.
+- The scope is the words "this server" rather than the server's name, so a list left open while the
+  rail moves still says "this server" about the one it was asked from.
+

@@ -868,6 +868,22 @@ What is rough:
   the row does with words that do not fit beside it is the next section.
 
 
+## A shut post says so on its tile (branch `work/agent-ui`, 2026-12-26)
+
+A forum tile drew its title, its picture and its tags, and nothing said a post was locked or closed,
+so a post nobody could write in looked like any other. The tile's last row says "locked", "closed" or
+"closed and locked" before the tags now, in the quiet colour, with the tags cut to what the mark
+leaves. It reads `App::standings` by the post's id, the same map the do-what list reads.
+
+What is rough:
+
+- A pinned post carries no mark yet, though the standing has the field for it.
+- The mark and the tags share one row, so a narrow tile shows the mark and cuts the tags. The mark
+  is the one that stays because it is the thing a reader cannot find out any other way.
+- The dump's `--forum` fixture marks the first post locked so a frame has something to show; the
+  snapshot itself carries no standings.
+
+
 ## Four coverage rows were older than the code (branch `work/agent-ui`, 2026-12-26)
 
 Read against the source rather than taken on trust:

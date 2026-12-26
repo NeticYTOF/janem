@@ -6,7 +6,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::Span;
 
-use super::{fit, wrap};
+use super::{cell_width, fit, wrap};
 use crate::app::{App, Pane};
 use crate::keymap::Binding;
 use crate::paint;
@@ -81,9 +81,23 @@ pub(super) fn grid(buf: &mut Buffer, app: &App, area: Rect) {
         for line in wrap(&post.title, room).into_iter().take(2) {
             put(&[Span::styled(fit(&line, room), title)], &mut y);
         }
+        // a post that is shut says so on the row the tags keep, because a tile has no room for
+        // a line of its own: locked is why it cannot be written in, closed is why it does not move
+        let shut = post
+            .id
+            .parse()
+            .ok()
+            .and_then(|id| app.standings.get(&id).copied())
+            .and_then(|now| match (now.closed, now.locked) {
+                (true, true) => Some("closed and locked"),
+                (true, false) => Some("closed"),
+                (false, true) => Some("locked"),
+                _ => None,
+            });
+        let last_row = shut.is_some() || !post.tags.is_empty();
         // the tag is how a post is found again, so it keeps the last row whatever the
         // words above it do
-        let stop = inside.bottom() - u16::from(!post.tags.is_empty());
+        let stop = inside.bottom() - u16::from(last_row);
         let preview = app.post_previews.get(&post.id);
         if let Some(preview) = preview {
             let rows = stop.saturating_sub(y);
@@ -126,9 +140,22 @@ pub(super) fn grid(buf: &mut Buffer, app: &App, area: Rect) {
                 }
             }
         }
-        if !post.tags.is_empty() {
+        if last_row {
+            let mut spans: Vec<Span> = Vec::new();
+            if let Some(shut) = shut {
+                spans.push(Span::styled(shut.to_owned(), theme.style(Token::Muted)));
+            }
+            if !post.tags.is_empty() {
+                // the tag is cut to what the mark leaves, so a shut post still shows its tags
+                let kept: usize = spans.iter().map(|span| cell_width(&span.content)).sum::<usize>() + 3;
+                if !spans.is_empty() {
+                    spans.push(Span::raw("   "));
+                }
+                let left = room.saturating_sub(kept);
+                spans.push(Span::styled(fit(&post.tags.join(", "), left), theme.style(Token::Info)));
+            }
             let mut last = inside.bottom() - 1;
-            put(&[Span::styled(fit(&post.tags.join(", "), room), theme.style(Token::Info))], &mut last);
+            put(&spans, &mut last);
         }
         if !here {
             paint::veil(buf, tile, theme.paper(), coming);

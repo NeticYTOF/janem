@@ -229,6 +229,13 @@ fn main() -> anyhow::Result<()> {
             app.forum = Some(("c3".to_owned(), name.clone()));
             app.snapshot.messages.clear();
             app.snapshot.channel_name = name.clone();
+            // the first post is shut, so the frame shows the mark a locked post carries beside
+            // its own tags
+            if let Some(post) = app.snapshot.posts.first()
+                && let Ok(id) = post.id.parse()
+            {
+                app.standings.insert(id, janem_discord::Standing { locked: true, ..Default::default() });
+            }
             // the first post has a picture on its way, so the frame shows what a tile
             // looks like before the picture lands as well as after
             if let Some(post) = app.snapshot.posts.first() {

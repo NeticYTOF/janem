@@ -12928,6 +12928,21 @@ mod tests {
     }
 
     #[test]
+    fn a_post_that_is_shut_says_so_on_its_tile() {
+        let mut app = main_app();
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        app.snapshot.messages.clear();
+        let post = app.snapshot.posts[0].id.parse::<u64>().expect("a post id is a number");
+        app.standings.insert(post, janem_discord::Standing { locked: true, ..janem_discord::Standing::default() });
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("locked"), "the tile should say the post is locked:\n{frame}");
+        // a post that is not shut says nothing about it, so the mark means something
+        app.standings.clear();
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(!frame.contains("locked"), "an open post should carry no mark:\n{frame}");
+    }
+
+    #[test]
     fn the_list_of_rows_says_what_it_is_about() {
         let mut app = main_app();
         // over a conversation the rows are about that conversation, and the title names it

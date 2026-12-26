@@ -12793,13 +12793,6 @@ mod tests {
         assert!(app.snapshot.search_results.is_empty());
     }
 
-    #[test]
-    #[test]
-    #[test]
-    #[test]
-    #[test]
-    #[test]
-    #[test]
     /// a test inserted above another one takes the attribute that sat above it, and the one
     /// below stops running without anything failing. this reads this file and fails when a
     /// function that looks like a test has nothing above it, so a lost attribute is a red

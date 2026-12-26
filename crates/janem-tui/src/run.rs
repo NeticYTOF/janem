@@ -2643,6 +2643,32 @@ fn call_audio_key(app: &mut App, key: &KeyEvent) -> Action {
     match app.keymap.lookup(key) {
         Some(Binding::VoiceLouder) => return call_audio_step(app, true),
         Some(Binding::VoiceQuieter) => return call_audio_step(app, false),
+        // the key the channel list uses for the same job, on the person picked in the call,
+        // so muting somebody does not mean leaving the card to find the member list
+        Some(Binding::VoiceMute) => {
+            let Some((name, user, muted)) = app.voice_members.get(app.voice_index).map(|member| {
+                (member.name.clone(), member.user_id.parse::<u64>().ok(), member.muted)
+            }) else {
+                app.notice = Some("nobody in the call is picked".to_owned());
+                return Action::None;
+            };
+            let Some(guild) = app
+                .selected_guild()
+                .filter(|row| row.id != "dm")
+                .and_then(|row| row.id.parse::<u64>().ok())
+                .map(janem_discord::GuildId)
+            else {
+                app.notice = Some("a server mute belongs to a server".to_owned());
+                return Action::None;
+            };
+            let Some(user) = user.map(janem_discord::UserId) else {
+                app.notice = Some("that person has no id to mute".to_owned());
+                return Action::None;
+            };
+            let on = !muted;
+            app.notice = Some(format!("{} {name}", if on { "muted" } else { "unmuted" }));
+            return Action::Chore(janem_discord::Chore::ServerMute(guild, user, on));
+        }
         _ => {}
     }
     Action::None
@@ -12616,6 +12642,43 @@ mod tests {
     #[test]
     #[test]
     #[test]
+    fn the_call_card_can_mute_the_person_it_has_picked() {
+        let mut app = main_app();
+        // a server mute carries the server's id, and the mock's ids are names
+        if let Some(at) = app.snapshot.guilds.iter().position(|row| row.id != "dm") {
+            app.snapshot.guilds[at].id = "1".to_owned();
+            app.guild_index = at;
+        }
+        app.voice = app.snapshot.channels.first().map(|row| row.id.clone());
+        app.voice_members = vec![
+            crate::app::VoiceRow::new("7".into(), "agneya".into(), false, false),
+            crate::app::VoiceRow::new("8".into(), "orry".into(), true, false),
+        ];
+        app.open_overlay(OverlayKind::CallAudio);
+        app.voice_index = 0;
+        // the key that mutes in the channel list mutes here too, and it says what it did
+        match handle_key(&mut app, key(KeyCode::Char('m'))) {
+            Action::Chore(janem_discord::Chore::ServerMute(guild, user, on)) => {
+                assert_eq!(user.0, 7);
+                assert!(on, "the first person is not muted yet");
+                assert_eq!(guild.0.to_string(), app.selected_guild().map(|row| row.id.clone()).unwrap_or_default());
+            }
+            other => panic!("{other:?} notice={:?}", app.notice),
+        }
+        assert_eq!(app.notice.as_deref(), Some("muted agneya"));
+        // and on somebody already muted it takes the mute off
+        app.voice_index = 1;
+        match handle_key(&mut app, key(KeyCode::Char('m'))) {
+            Action::Chore(janem_discord::Chore::ServerMute(_, user, on)) => {
+                assert_eq!(user.0, 8);
+                assert!(!on, "the second person is muted already");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(app.notice.as_deref(), Some("unmuted orry"));
+    }
+
+    #[test]
     fn a_name_typed_in_letters_that_are_apart_is_still_found() {
         let mut app = main_app();
         app.open_overlay(OverlayKind::Switcher);
@@ -12643,6 +12706,7 @@ mod tests {
         assert!(found(&app).is_empty(), "zzz should find nothing: {:?}", found(&app));
     }
 
+    #[test]
     fn delete_clears_the_downloads_that_are_finished() {
         let mut app = main_app();
         app.downloads = vec![
@@ -12669,6 +12733,7 @@ mod tests {
         assert_eq!(app.notice.as_deref(), Some("nothing finished to clear"));
     }
 
+    #[test]
     fn the_search_box_can_ask_the_whole_server() {
         let mut app = main_app();
         // the id a real account's channel has is a number, and the ask carries one: the mock's
@@ -12718,6 +12783,7 @@ mod tests {
         assert!(title.as_deref() != Some("search everywhere"), "{title:?}");
     }
 
+    #[test]
     fn the_rows_about_somebody_are_one_key_each() {
         let mut app = main_app();
         let (id, name) = {
@@ -12736,6 +12802,7 @@ mod tests {
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('2'))), wanted);
     }
 
+    #[test]
     fn an_empty_gif_search_is_asked_again_with_enter() {
         let mut app = main_app();
         app.snapshot.gifs.clear();
@@ -12756,6 +12823,7 @@ mod tests {
         assert_eq!(app.notice.as_deref(), Some("looking again"));
     }
 
+    #[test]
     fn a_person_picked_out_of_a_list_goes_back_to_it() {
         let mut app = main_app();
         let (id, name) = {
@@ -12785,6 +12853,7 @@ mod tests {
         );
     }
 
+    #[test]
     fn a_filter_is_corrected_where_the_caret_is() {
         let mut app = main_app();
         app.open_overlay(OverlayKind::Switcher);

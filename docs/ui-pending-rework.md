@@ -868,6 +868,20 @@ What is rough:
   the row does with words that do not fit beside it is the next section.
 
 
+## The mute row says whether the quiet is on (branch `work/agent-ui`, 2026-12-26)
+
+The row that opens the mute lengths read "mute for" whether or not the channel was muted, and the
+lengths themselves cannot say which one holds: the cache keeps whether something is muted and not
+how long for, so no length can honestly claim to be the one. The row says "mute for (muted now)"
+when the quiet is on, the way the news levels say "(now)", and "unmute" is beside it either way.
+
+What is rough:
+
+- It says that the quiet is on, not when it ends. Keeping discord's end time in the standing would
+  let the row say "muted until 9:42 pm", which is what a person actually wants to know.
+- The wording was checked on screen by a test that draws the frame and looks for the words; no dump
+  fixture carries a standing, so there is no `--dump-frame` picture of it to hand over.
+
 ## The rooms somebody can be moved to are a step of their own (branch `work/agent-ui`, 2026-12-26)
 
 The list about a call had a row for every room in the server - "move agneya to study", "move agneya to
@@ -880,8 +894,9 @@ about the person, not about the channel, and a channel whose id is not a number 
 
 What is rough:
 
-- `disconnect agneya` is still its own row above "move agneya", which is right, but the two read as
-  a pair that could be one step with a "nowhere" in it.
+- `disconnect agneya` is its own row above "move agneya" and stays that way: one drops the call and
+  the other does not, and folding them together would put a destructive choice inside a list of
+  places. That is a decision, not a gap.
 - The rooms list is every voice channel in the server, so a server with twenty of them is a long
   step with no filter box. Nobody has asked for one yet.
 
@@ -921,8 +936,9 @@ builds them, and escape goes back to the server's list the way it does from the 
 
 What is rough:
 
-- The mute lengths do not say which one holds, and the news levels do. One of the two is the odd one
-  out and nobody has decided which.
+- The mute lengths do not say which one holds, and they cannot: the cache keeps whether something is
+  muted and not how long for, so the row that opens them says "(muted now)" instead. Keeping the end
+  time would let the row say when the quiet ends, which is what a reader wants.
 - The thread's own levels ("tell me everything here" and the rest) are still flat in the list the
   thread's rows come from. They are the same shape and could take the same step.
 

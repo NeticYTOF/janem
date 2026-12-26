@@ -6962,8 +6962,17 @@ fn chores(app: &App) -> Vec<(String, Action)> {
     let mut out: Vec<(String, Action)> = Vec::new();
     let server = app.selected_guild().filter(|row| row.id != "dm").and_then(|row| number(&row.id)).map(GuildId);
     // one row opens the lengths, because seven rows of them push everything else off the list
-    let quieting = |out: &mut Vec<(String, Action)>, guild, channel| {
-        out.push(("mute for".to_owned(), Action::None));
+    let quieting = |out: &mut Vec<(String, Action)>, guild: Option<GuildId>, channel: Option<ChannelId>| {
+        // the row says whether the quiet is on. the lengths cannot say which one holds: the cache
+        // keeps whether something is muted and not how long for, so no length can claim it
+        let muted = guild
+            .and_then(|id| app.standings.get(&id.0))
+            .is_some_and(|now| now.muted)
+            || channel
+                .and_then(|id| app.standings.get(&id.0))
+                .is_some_and(|now| now.muted);
+        let words = if muted { "mute for (muted now)" } else { "mute for" };
+        out.push((words.to_owned(), Action::None));
         out.push(("unmute".to_owned(), Action::Chore(Chore::Mute { guild, channel, minutes: None })));
     };
     // an open thread is what is being looked at, so it is what these are about, and so is the
@@ -12429,13 +12438,19 @@ mod tests {
         app.focus = Pane::Guilds;
         // nothing is known, so nothing is left out
         let all = rows(&mut app);
-        assert!(has(&all, "unmute") && has(&all, "mute for") && has(&all, "notify me"));
+        assert!(has(&all, "unmute") && has(&all, "mute for") && has(&all, "notify me"), "{all:?}");
         app.standings.insert(10, Standing { level: Some(2), ..Standing::default() });
         let now = rows(&mut app);
         assert!(!has(&now, "unmute") && has(&now, "mute for") && has(&now, "notify me"), "{now:?}");
         app.standings.insert(10, Standing { muted: true, ..Standing::default() });
         let now = rows(&mut app);
-        assert!(has(&now, "unmute") && has(&now, "mute for"), "{now:?}");
+        // the row says the quiet is on, and the lengths do not pretend to know which one it was
+        assert!(has(&now, "unmute") && has(&now, "mute for (muted now)"), "{now:?}");
+        // and it says it on the screen, not only in the list it was built into
+        open_chores(&mut app);
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("mute for (muted now)"), "the row should say it on screen:\n{frame}");
+        app.overlay = None;
 
         app.focus = Pane::Messages;
         app.thread_open = Some(("22".to_owned(), "fans".to_owned()));

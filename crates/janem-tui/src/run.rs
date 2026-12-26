@@ -1955,6 +1955,23 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 app.toggle_inbox_scope();
                 return Action::None;
             }
+            // the search box asks the channel as the words are typed. tab asks the whole
+            // server instead, and says so on the box while it is on
+            KeyCode::Tab if kind == OverlayKind::Search => {
+                app.search_all = !app.search_all;
+                // the box is closed by the time the ask goes out, so where it was opened is
+                // kept now, while there is still a channel to read it from
+                app.search_channel = app.reading_channel().or(app.search_channel.take());
+                if let Some(overlay) = &mut app.overlay {
+                    overlay.title = app.search_all.then(|| "search everywhere".to_owned());
+                    overlay.hint = Some(if app.search_all {
+                        "enter asks the whole server   tab this channel".to_owned()
+                    } else {
+                        "the list narrows as you type   tab everywhere".to_owned()
+                    });
+                }
+                return Action::None;
+            }
             // closing and picking are in the file as well, so a list is picked and left
             // with the keys it says rather than with keys only the code knows. on a line that
             // is typed in, a letter the file gave to closing is a letter, so esc closes
@@ -2531,6 +2548,44 @@ fn pick_overlay(app: &mut App, kind: OverlayKind) -> Action {
         OverlayKind::Inbox => pick_inbox(app, picked.as_ref()),
         OverlayKind::Streams => pick_stream(app, picked.as_ref()),
         OverlayKind::Profile => pick_profile(app, picked.as_ref()),
+        // the box asks one channel as the words are typed, and the whole server on enter
+        // when tab has turned it to that: the ask is the same one /find makes
+        OverlayKind::Search if app.search_all => {
+            let words = typed.trim().to_owned();
+            let channel = app
+                .search_channel
+                .clone()
+                .or_else(|| app.reading_channel())
+                .or_else(|| {
+                    app.snapshot
+                        .channels
+                        .iter()
+                        .find(|row| !row.is_category)
+                        .map(|row| row.id.clone())
+                })
+                .and_then(|id| id.parse::<u64>().ok());
+            let guild = app
+                .selected_guild()
+                .filter(|row| row.id != "dm")
+                .and_then(|row| row.id.parse::<u64>().ok())
+                .map(janem_discord::GuildId);
+            match (words.chars().count() >= 2, channel) {
+                (false, _) => {
+                    app.notice = Some("two letters at least".to_owned());
+                    Action::None
+                }
+                (true, None) => {
+                    app.notice = Some("pick a channel first, j and k walk the channel list".to_owned());
+                    Action::None
+                }
+                (true, Some(channel)) => Action::Ask(janem_discord::Ask::Search {
+                    guild,
+                    channel: janem_discord::ChannelId(channel),
+                    words,
+                    page: 0,
+                }),
+            }
+        }
         OverlayKind::Search => pick_search(app, picked.as_ref()),
         OverlayKind::Reactions => pick_reaction(app, picked.as_ref()),
         OverlayKind::Settings => pick_settings(app, picked.as_ref()),
@@ -3161,6 +3216,8 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         Binding::Search => {
             // what was found last time may have been somewhere else
             app.snapshot.search_results.clear();
+            // where the box was opened, kept for a search that goes to the whole server
+            app.search_channel = app.reading_channel();
             app.open_overlay(OverlayKind::Search);
             Action::None
         }
@@ -5142,6 +5199,11 @@ fn search_action(app: &App) -> Action {
         return Action::None;
     };
     if overlay.kind != OverlayKind::Search {
+        return Action::None;
+    }
+    // the whole server is asked on enter instead: a search across a server for every letter
+    // typed is a request per letter
+    if app.search_all {
         return Action::None;
     }
     let query = overlay.query.trim();
@@ -12530,6 +12592,40 @@ mod tests {
     #[test]
     #[test]
     #[test]
+    #[test]
+    fn the_search_box_can_ask_the_whole_server() {
+        let mut app = main_app();
+        // the id a real account's channel has is a number, and the ask carries one: the mock's
+        // ids are names so the frames read
+        if let Some(at) = app.snapshot.channels.iter().position(|row| !row.is_category) {
+            app.snapshot.channels[at].id = "7".to_owned();
+            app.channel_index = at;
+        }
+        app.open_overlay(OverlayKind::Search);
+        // as the words are typed it is the channel that is asked
+        for letter in "ups".chars() {
+            handle_key(&mut app, key(KeyCode::Char(letter)));
+        }
+        assert!(!app.search_all);
+        assert!(matches!(handle_key(&mut app, key(KeyCode::Char('t'))), Action::Search { .. }));
+        // tab turns it to the whole server, and then nothing is asked until enter
+        assert_eq!(handle_key(&mut app, key(KeyCode::Tab)), Action::None);
+        assert!(app.search_all);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('a'))), Action::None);
+        // the box says what it will ask before it asks it
+        let frame = crate::dump_frame(&app, 80, 24);
+        assert!(frame.contains("search everywhere"), "the box should say it is asking the server:\n{frame}");
+        let asked = handle_key(&mut app, key(KeyCode::Enter));
+        assert!(
+            matches!(&asked, Action::Ask(janem_discord::Ask::Search { words, .. }) if words == "upsta"),
+            "asked={asked:?} all={} kind={:?} notice={:?}",
+            app.search_all,
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            app.notice
+        );
+        assert!(app.overlay.is_none(), "the box closes as the question goes out");
+    }
+
     fn the_rows_about_somebody_are_one_key_each() {
         let mut app = main_app();
         let (id, name) = {

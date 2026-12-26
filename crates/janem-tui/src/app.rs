@@ -2281,6 +2281,12 @@ pub struct App {
     /// the list somebody was picked out of, put back when what was opened about them is put
     /// away: a name read out of "who reacted" should not lose the rest of them
     pub back_to: Option<Overlay>,
+    /// whether the search box asks the whole server rather than the channel being read. the
+    /// channel is asked as the words are typed; the server is asked on enter
+    pub search_all: bool,
+    /// the channel the search box was opened on, so a search sent to the whole server still
+    /// knows where it was asked from after the box has closed
+    pub search_channel: Option<String>,
     /// decoded images, kept between frames
     pub media: std::cell::RefCell<crate::media::ImageCache>,
     /// and the same as real pictures, where the terminal takes them
@@ -2714,6 +2720,8 @@ impl App {
             screen: Screen::default(),
             overlay: None,
             back_to: None,
+            search_all: false,
+            search_channel: None,
             card_here: false,
             card_return: None,
             media: std::cell::RefCell::new(crate::media::ImageCache::new()),
@@ -4704,6 +4712,11 @@ impl App {
 
     /// open one of the overlays with the rows that fit the current state
     pub fn open_overlay(&mut self, kind: OverlayKind) {
+        // the search box remembers the channel it was opened on, so a search sent to the whole
+        // server knows where it was asked from after the box has closed
+        if kind == OverlayKind::Search {
+            self.search_channel = self.reading_channel();
+        }
         // whatever a box was opened for, it was not a rename: the thread menu sets that
         // again after it builds its prompt, and a prompt closed without an answer leaves
         // nothing behind for the next one to act on

@@ -99,7 +99,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | POPUP-024 | implemented | OverlayKind::Keymap |
 | POPUP-025 | partial | OverlayKind::Switcher filters and picks, and the caret moves in the line with the arrows, home and end, and delete takes out what it is on (`Overlay::move_cursor`). missing: ctrl+c quits janem |
 | POPUP-026 | partial | OverlayKind::Inbox, where tab changes how much it covers. missing: a tab for what is unread, and marking read from it |
-| POPUP-027 | partial | OverlayKind::Search is one line that takes filters as words. missing: fields to tab between, and a cursor that moves in the line |
+| POPUP-027 | partial | OverlayKind::Search is one line that takes filters as words, the caret moves in it (`Overlay::at`), and tab turns the box to the whole server, where enter asks it (`App::search_all`, `pick_overlay`). missing: separate fields to tab between |
 | POPUP-028 | partial | `tui/run.rs` gif_enter searches and picks, and enter on a search that came back with nothing asks again rather than doing nothing (`gif_enter`). missing: the strip of titles |
 | POPUP-029 | partial | the composer takes the title on its first line and tab walks the tags, `tui/ui/write.rs` banner. missing: a form with fields for them |
 | POPUP-030 | partial | OverlayKind::ThreadEdit renames and closes, `tui/run.rs` chores has the tags, the slow mode and the quiet time. missing: one form for all of it |

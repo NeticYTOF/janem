@@ -741,3 +741,25 @@ Rows that were checked and left alone: POPUP-025 (the caret moves in the line no
 POPUP-028 (an empty gif search is asked again with enter), POPUP-022 (a name picked out of a list
 goes back to it), GUILD-004g (the rows about somebody are numbered).
 
+
+## The search box can ask the whole server (branch `work/agent-ui`, 2026-12-26)
+
+The box asked the channel being read, as the words were typed, and nothing else. Tab turns it to the
+server: the title says "search everywhere", the line under it says enter asks the whole server, and
+enter sends the same `Ask::Search` that `/find` sends, so the answer arrives as the list of what was
+found. Typing no longer asks anything while it is on, because a search across a server for every
+letter is a request per letter.
+
+The channel the box was opened on is kept on `App::search_channel`, because the box is closed by the
+time the ask goes out.
+
+What is rough:
+
+- The ask carries the channel it was opened from even when the search is across the server, so the
+  box has to have been opened on a channel rather than on a category with nothing loaded. When
+  there is no channel to name, the box says so rather than asking.
+- Tab is the whole of the scope control: there is no row that says which scope is on, so the title
+  is the only place it is written.
+- The results of a server search land in the "found" list, not in the search box, so the box closes
+  and the list opens over the channel that was being read.
+

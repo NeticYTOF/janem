@@ -591,3 +591,12 @@ end and asserts the message above is no longer where it stood.
 
 Still rough: a pane that nobody touches keeps the blank rows, which is the point, but nothing
 says so on screen.
+
+And a bigger one, found by writing the test for the middle case: **the rows a message gives back
+are held at the end of the conversation, not where the message was.** For the last message those
+are the same place and everything above holds still. For a message taken out of the middle they
+are not: everything under it slides up into the gap on the first frame, and the blank rows appear
+at the bottom instead. `a_message_deleted_out_of_the_middle_does_not_move_what_is_under_it` is the
+frame-by-frame proof and is `#[ignore]`d until this is fixed. The fix is to keep the leaving
+message in the layout at its own place - drawn veiled, from `memory.going`, where the pieces are
+laid out - rather than drawing it at a remembered row and holding air at the end.

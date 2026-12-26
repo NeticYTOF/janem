@@ -667,6 +667,63 @@ mod tests {
         // two lines
     }
 
+    /// a message deleted out of the middle is the case somebody else causes: the rows under
+    /// it must not move while it goes, and the gap must stay where it was
+    ///
+    /// it does move, and this test is the proof of it: the rows a message gave back are held
+    /// at the end of the conversation, not where the message was, so a message taken out of
+    /// the middle slides everything under it up into the gap on the first frame and leaves the
+    /// air at the bottom. the last message is the case that works, because there the end of the
+    /// conversation is where it was. left ignored rather than deleted so the defect has a
+    /// frame-by-frame test waiting for it
+    #[ignore = "a message deleted out of the middle still shifts what is under it"]
+    #[test]
+    fn a_message_deleted_out_of_the_middle_does_not_move_what_is_under_it() {
+        let mut app = App::new(crate::theme::Theme::default());
+        app.snapshot = crate::app::mock_snapshot();
+        app.screen = Screen::Main;
+        app.message_index = app.snapshot.messages.len().saturating_sub(1);
+        app.motion.advance(0.0);
+        let _ = cells(&app, 80, 24);
+        let mark = |app: &App, at: usize| {
+            app.snapshot
+                .messages
+                .get(at)
+                .map(|row| row.body.lines().next().unwrap_or_default().chars().take(12).collect::<String>())
+                .unwrap_or_default()
+        };
+        // the message that goes has words in it, so its row can be found on the frame
+        let going = mark(&app, 2);
+        assert!(going.len() >= 6, "the message that goes has words in it: {going:?}");
+        let before: Vec<String> =
+            words(&cells(&app, 80, 24)).lines().map(str::to_owned).collect();
+        let at = before
+            .iter()
+            .position(|line| line.contains(&going))
+            .expect("the message is on screen before it goes");
+        // the rows the message itself takes, so what is compared is what is under it
+        let span = app.snapshot.messages[2].body.lines().count().max(1);
+        app.snapshot.messages.remove(2);
+        let mut seen = Vec::new();
+        for step in 0..24 {
+            let now: Vec<String> = words(&cells(&app, 80, 24)).lines().map(str::to_owned).collect();
+            seen.push(now.clone());
+            eprintln!("step {step}: {} rows", now.len());
+            app.motion.advance(16.0);
+        }
+        eprintln!("{}", seen.last().cloned().unwrap_or_default().join("\n"));
+        for (step, frame) in seen.iter().enumerate() {
+            // everything under the message that went keeps its row and its words
+            for row in (at + span)..before.len().min(frame.len()) {
+                assert_eq!(
+                    frame[row], before[row],
+                    "row {row} moved on step {step}: {:?} was {:?}",
+                    frame[row], before[row]
+                );
+            }
+        }
+    }
+
     /// a message taller than the pane is the only kind a half page means anything for, so
     /// the guard that lets the hold go on a half page needs one
     #[test]

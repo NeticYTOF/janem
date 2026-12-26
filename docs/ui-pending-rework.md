@@ -779,3 +779,15 @@ What is rough:
 - What was fetched is not deleted from the disk, only from the list. The path on the row is the only
   way back to the file.
 
+
+## A search box opened again remembers the server (branch `work/agent-ui`, 2026-12-26)
+
+The scope lives on the app rather than on the box, so the box was rebuilt saying "search in #general"
+while it was still asking the whole server. It says "search everywhere" when that is what it will do,
+and tab turns it back. Found while reading the code after landing the scope itself.
+
+What is rough:
+
+- The found list does not say where it looked: a server-wide search and a channel search both open
+  the same list under the title "found".
+

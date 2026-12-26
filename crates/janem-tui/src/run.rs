@@ -12666,6 +12666,16 @@ mod tests {
             app.notice
         );
         assert!(app.overlay.is_none(), "the box closes as the question goes out");
+        // a box opened again still asks the server, so it says so rather than the channel
+        app.open_overlay(OverlayKind::Search);
+        let title = app.overlay.as_ref().and_then(|overlay| overlay.title.clone());
+        assert_eq!(title.as_deref(), Some("search everywhere"));
+        // and turning it back says the channel again
+        assert_eq!(handle_key(&mut app, key(KeyCode::Tab)), Action::None);
+        assert!(!app.search_all);
+        app.open_overlay(OverlayKind::Search);
+        let title = app.overlay.as_ref().and_then(|overlay| overlay.title.clone());
+        assert!(title.as_deref() != Some("search everywhere"), "{title:?}");
     }
 
     fn the_rows_about_somebody_are_one_key_each() {

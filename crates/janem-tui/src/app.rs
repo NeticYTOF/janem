@@ -5051,12 +5051,19 @@ impl App {
             OverlayKind::Search => {
                 let mut overlay = overlay_for(kind, &self.snapshot, &self.keymap);
                 // search runs over one channel's messages, so the box says which one: a
-                // list of hits with no channel attached reads as the whole server
-                overlay.title = Some(if self.snapshot.channel_name.is_empty() {
+                // list of hits with no channel attached reads as the whole server. once the
+                // box has been turned to the whole server it says that, because a box opened
+                // again still asks the server and must not read as the channel
+                overlay.title = Some(if self.search_all {
+                    "search everywhere".to_owned()
+                } else if self.snapshot.channel_name.is_empty() {
                     "search".to_owned()
                 } else {
                     format!("search in #{}", self.snapshot.channel_name)
                 });
+                if self.search_all {
+                    overlay.hint = Some("enter asks the whole server   tab this channel".to_owned());
+                }
                 overlay
             }
             OverlayKind::Pins => {

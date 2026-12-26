@@ -1526,6 +1526,7 @@ impl OverlayKind {
             // the settings rows that are levels move with the arrows, and the list says so
             // once rather than on every row of it
             Self::Settings => format!("{pick} pick   left and right step a level   {close} close"),
+            Self::Inbox => format!("{pick} go   delete marks it read   {close} close"),
             // a card that only reads has nothing to pick, so it does not offer a key
             // that would do nothing
             Self::Streams | Self::Debug | Self::Keymap => format!("{close} close"),
@@ -3621,6 +3622,34 @@ impl App {
         if !self.save_setting("ui", name, if on { "on" } else { "off" }) {
             self.notice = Some(format!("{row} is changed for this run only"));
         }
+    }
+
+    /// the inbox row under the cursor is marked read: it comes off the list here and the
+    /// backend is told, so it does not come back with the next fetch
+    pub fn forget_inbox_row(&mut self) -> Option<janem_discord::MessageId> {
+        let (on, place) = {
+            let overlay = self
+                .overlay
+                .as_ref()
+                .filter(|overlay| overlay.kind == OverlayKind::Inbox)?;
+            let rows = overlay.filtered();
+            let item = rows.get(overlay.selected)?;
+            (overlay.selected, item.description.clone()?)
+        };
+        // the row keeps where it happened in its description, channel and message apart
+        let (channel, message) = place.split_once(':')?;
+        let id = message.parse::<u64>().ok()?;
+        let gone = self
+            .snapshot
+            .inbox
+            .iter()
+            .position(|row| row.channel == channel && row.message_id == message)?;
+        self.snapshot.inbox.remove(gone);
+        self.open_overlay(OverlayKind::Inbox);
+        if let Some(overlay) = &mut self.overlay {
+            overlay.selected = on.min(overlay.items.len().saturating_sub(1));
+        }
+        Some(janem_discord::MessageId(id))
     }
 
     /// the card a prompt was opened from comes back, with the cursor on the row that was

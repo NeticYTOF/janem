@@ -1885,6 +1885,14 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 app.toggle_threads_scope();
                 return Action::None;
             }
+            // a row of the inbox is a mention or a dm that has been read: delete marks it
+            // read here and tells discord, so it stops being waiting news
+            KeyCode::Delete if kind == OverlayKind::Inbox => {
+                return match app.forget_inbox_row() {
+                    Some(id) => Action::Chore(janem_discord::Chore::Forget(id)),
+                    None => Action::None,
+                };
+            }
             KeyCode::Delete if kind == OverlayKind::Answers => {
                 let on = app.overlay.as_ref().map(|overlay| overlay.selected);
                 let row = on.and_then(|at| app.answers.get(at)).filter(|row| row.mention);
@@ -16507,6 +16515,38 @@ mod tests {
             "their card has none of your fields: {theirs:?}"
         );
         assert_eq!(title(&app), None, "and no halves to name");
+    }
+
+    /// delete in the inbox marks the row read: off the list here, and told to discord
+    #[test]
+    fn delete_in_the_inbox_marks_the_row_read_and_takes_it_off_the_list() {
+        let mut app = main_app();
+        // the ids discord sends are numbers, and the row carries the message's own
+        app.snapshot.inbox = vec![
+            inbox_row("1", "9001", "the first thing waiting"),
+            inbox_row("1", "9002", "the second thing waiting"),
+        ];
+        app.open_overlay(OverlayKind::Inbox);
+        let before = app.snapshot.inbox.len();
+        assert!(before > 1, "the inbox has rows: {before}");
+        let first = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.first())
+            .and_then(|item| item.description.clone())
+            .unwrap_or_default();
+        assert!(first.contains(':'), "the row says where it happened: {first:?}");
+        let said = handle_key(&mut app, key(KeyCode::Delete));
+        assert!(
+            matches!(said, Action::Chore(janem_discord::Chore::Forget(_))),
+            "discord is told the message was read: {said:?}"
+        );
+        assert_eq!(app.snapshot.inbox.len(), before - 1, "and the row is off the list");
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.items.len()),
+            Some(before - 1),
+            "the list on screen is one shorter"
+        );
     }
 
     /// a prompt opened from the card comes back to the card, on the row it was opened from

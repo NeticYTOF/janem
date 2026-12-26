@@ -16,6 +16,8 @@ pub struct Icons {
     pub forum_channel: &'static str,
     /// an announcement channel
     pub announcement_channel: &'static str,
+    /// a stage channel, where people listen rather than talk
+    pub stage_channel: &'static str,
     /// a thread
     pub thread: &'static str,
     /// unread dot
@@ -60,6 +62,8 @@ impl Icons {
             category: "\u{25be}",
             forum_channel: "\u{2261}",
             announcement_channel: "\u{25b6}",
+            // a stage: a ring rather than the note a voice channel carries
+            stage_channel: "\u{25c9}",
             thread: "\u{21b3}",
             unread: "\u{25cf}",
             online: "\u{25cf}",
@@ -88,6 +92,7 @@ impl Icons {
             category: "v",
             forum_channel: "=",
             announcement_channel: "!",
+            stage_channel: "o",
             thread: ">",
             unread: "*",
             online: "o",

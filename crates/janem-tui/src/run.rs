@@ -16517,6 +16517,27 @@ mod tests {
         assert_eq!(title(&app), None, "and no halves to name");
     }
 
+    /// a stage channel is marked as a stage rather than as a voice channel
+    #[test]
+    fn a_stage_channel_is_marked_as_one() {
+        let mut app = main_app();
+        let at = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| row.is_voice)
+            .expect("a voice channel to make a stage");
+        app.snapshot.channels[at].is_stage = true;
+        let stage = app.theme.icons.stage_channel;
+        let voice = app.theme.icons.voice_channel;
+        let frame = crate::dump_frame(&app, 80, 24);
+        assert!(frame.contains(stage), "the stage is marked as one: {frame}");
+        assert!(!frame.contains(voice), "and no longer as a voice channel: {frame}");
+        app.snapshot.channels[at].is_stage = false;
+        let frame = crate::dump_frame(&app, 80, 24);
+        assert!(frame.contains(voice), "a voice channel keeps its own mark: {frame}");
+    }
+
     /// an announcement channel is marked as one in the list
     #[test]
     fn an_announcement_channel_is_marked_as_one() {

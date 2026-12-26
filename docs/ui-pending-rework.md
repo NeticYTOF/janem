@@ -868,6 +868,53 @@ What is rough:
   the row does with words that do not fit beside it is the next section.
 
 
+## How a picture per row goes in the people list (planned, not built)
+
+Read out of the tree rather than guessed at, because the machine was too loaded to build. Every piece
+of it already exists; nothing new has to be invented, and the work is the row rather than the picture.
+
+WHERE THE PICTURE COMES FROM. `MemberRow` already carries `avatar: Option<String>`, the hash discord
+gave the account. `sharp::face_url("<id>/<hash>")` turns that and the id into
+`https://cdn.discordapp.com/avatars/<id>/<hash>.png?size=80` and answers nothing for anything that is
+not shaped like one, so a name with a slash in it cannot become a URL. `MessageRow` carries the same
+string as `face`, so a message's face and a member's face would be the same request for the same
+account.
+
+HOW IT IS CACHED. Three layers, all of them already there. `Sharp::small(url)` remembers, per URL,
+whether the picture is `Wanted`, `Here(path)` or `Gone`, and asks for a wanted one exactly once.
+`Sharp::ask()` hands out one wanted URL per tick and `Sharp::here(url, path)` records what came back.
+On disk it lives in the store's `media_dir()` under a filename made from the URL (`client::small`),
+written the first time and never again, and `Gone` means a face that is not to be had is not asked
+for a second time. `client::small` only ever asks `cdn.discordapp.com` and returns nothing for
+anything else, so a hostile URL cannot become a fetch.
+
+HOW IT IS DRAWN. A face is `FACE = (3, 2)`: three cells wide, two rows tall. `Sharp::face(url, tile)`
+gives back a number, and the number rides in the cells the way a picture's does - `Rendered::marked`
+puts it in each cell's underline colour as `Color::Rgb(high, low, row)` - so the sharp pass swaps the
+tile for the picture once it is on disk, without the row knowing when that happened. Until then the
+row draws what it draws today: the two letters on a coloured tile.
+
+WHAT HAPPENS WHEN IT IS MISSING. `face_url` answering nothing, `Sharp::on()` being off (tests), or
+`Small::Gone` all leave the letters. Nothing waits, nothing blanks, no row changes height because a
+fetch failed.
+
+WHAT IT COSTS. One small picture per visible member with a face, one at a time, 80 pixels square.
+Nothing is fetched for a row that is not drawn, because the mark is only made while drawing. A page
+of thirty people is thirty files in the same media directory faces and emoji already use.
+
+THE PART THAT IS A DECISION RATHER THAN CODE. A member row is one line today, and a face is two. Two
+lines per member halves how many fit in the pane, and the member list is already the tightest one
+there is - it has the "18 more, n loads them" row for exactly that reason. Three ways to go, and
+somebody has to pick: a member row two lines tall whenever the pane is at least, say, 24 columns and
+the picture is here; a one-line block of the picture's average colour for narrow panes, which needs a
+new one-row plate in `sharp`; or pictures only in the people list (the popup) and not in the member
+pane, which is the list that has room.
+
+THE TESTS THIS WOULD WANT. A member with a hash draws a block three cells wide and two rows tall, with
+the number in its cells, and a member with no hash draws the letters. `face_url` is asked for once and
+`Gone` stops the second ask. A frame at 80x24, 140x40 and 60x18 with a member who has a picture and
+one who does not, so the two heights can be looked at side by side.
+
 ## The mute row says whether the quiet is on (branch `work/agent-ui`, 2026-12-26)
 
 The row that opens the mute lengths read "mute for" whether or not the channel was muted, and the

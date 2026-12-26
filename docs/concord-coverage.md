@@ -140,7 +140,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | --- | --- | --- |
 | CHAN-001 | partial | `tui/ui/side.rs` channels draws categories that fold, and a forum's posts in their place. missing: threads as branches under their channel |
 | CHAN-002 | partial | `tui/ui/side.rs` glyph marks voice and forum channels. missing: marks for announcements, stages and groups |
-| CHAN-003 | partial | they are listed by name with who is around. missing: the pictures of the people |
+| CHAN-003 | partial | they are listed by name with who is around. missing: the pictures of the people - the shape of it is worked out in `ui-pending-rework.md`, "How a picture per row goes in the people list" |
 | CHAN-004 | implemented | `tui/ui/side.rs` channels keeps the category over what matches |
 | CHAN-005a | partial | `tui/run.rs` dispatch on Voice joins. missing: joining is not off for the call you are in, the same key leaves it |
 | CHAN-005b | implemented | `tui/run.rs` dispatch on Voice |

@@ -1176,3 +1176,25 @@ What is rough:
 - A list mixes the two placements, so two rows can be different heights for no reason a reader can
   see. Whether every preview should go under the name is a design call nobody has made.
 
+## A picture per person in the list of people
+
+landed on `work/agent-ui`. the list of people is two rows to a person when the pane is 18
+cells or wider: a three cell block on both rows with their first letter in it, the presence
+dot and then the name, and what they are doing on the second row beside the lower half of
+the block. under 18 cells it draws exactly as it did, one row and no block.
+
+the block is marked the way a message's face is marked - its six cells carry the picture's
+number in their underline colour - so the sharp pass puts the real avatar in once the frame
+is done. until then, and for anybody with no avatar, the letter stays. nothing waits, and no
+row changes height when a picture lands.
+
+the block has no ground of its own. a filled box round every person in a pane drawn on one
+ground reads as a column of boxes, and the test that says nothing is filled but the panels
+holds it to that.
+
+not verified on a screen. the release binary on this machine is older than the mute-until
+change and the machine is out of paging file (os error 1455 while linking the debug test
+binary), so nothing since 6e4f730 has been seen in a frame. the suite last ran 722 of 723,
+the one failure being the doing-line assertion this change then moved to three cells of
+indent; that rerun could not link.
+

@@ -12424,7 +12424,8 @@ mod tests {
         let landed = app.member_rows.borrow().clone();
         let (top, bottom) = landed[0].unwrap();
         assert_eq!((bottom - top, usize::from(bottom)), (1, at));
-        assert!(landed[1..].iter().flatten().all(|(top, bottom)| top == bottom), "{landed:?}");
+        // everybody is two rows now, because a picture is two rows tall
+        assert!(landed[1..].iter().flatten().all(|(top, bottom)| bottom - top == 1), "{landed:?}");
         // what they wrote is never taken for one of the card's own rows
         app.snapshot.members[0].doing = "dm\nplaying Rocket League".to_owned();
         app.open_overlay(OverlayKind::Profile);

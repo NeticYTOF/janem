@@ -1226,12 +1226,13 @@ mod tests {
             // these are screen rows, and the panes start under the line over them
             assert_eq!(channels, [1, 2, 3, 4, 5, 7, 8 + 2].map(|row| row + top + at.channels.y), "{width}x{height}");
 
-            // the people the same, with a heading and one row of air between two groups
+            // the people the same, but each of them is two rows now, since a picture is two rows
+            // tall, so a heading and its air add two more
             let people: Vec<u16> =
                 app.member_rows.borrow().iter().flatten().map(|(top, _)| *top).collect();
             if at.members.width > 0 {
                 assert_eq!(people[0], at.members.y + 2 + top, "{width}x{height}");
-                assert_eq!(people, [2, 5, 8, 11, 12, 15].map(|row| row + top + at.members.y), "{width}x{height}");
+                assert_eq!(people, [2, 6, 10, 14, 16, 20].map(|row| row + top + at.members.y), "{width}x{height} {people:?}");
             }
         }
     }

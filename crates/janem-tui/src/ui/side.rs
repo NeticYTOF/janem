@@ -776,7 +776,7 @@ fn presence_note(app: &App, width: usize) -> Option<&'static str> {
 }
 
 /// somebody in the list of people
-fn person_row<'a>(app: &App, member: &crate::app::MemberRow, width: usize) -> Row<'a> {
+fn person_row<'a>(app: &App, member: &crate::app::MemberRow, width: usize, face: bool) -> Row<'a> {
     let theme = &app.theme;
     let (dot, token) = presence(theme, &member.status);
     // a colour here is a role somebody was given. a made up one for everybody else would be a
@@ -797,18 +797,41 @@ fn person_row<'a>(app: &App, member: &crate::app::MemberRow, width: usize) -> Ro
     } else {
         Vec::new()
     };
-    Row {
-        left: vec![
-            Span::styled(format!("{dot} "), theme.style(token)),
-            Span::styled(
-                fit(&member.name, width.saturating_sub(2 + room_for(&right))),
-                Style::default().fg(color),
-            ),
-        ],
-        right,
-        key: member.id.clone(),
-        ..Row::default()
+    let mut left = Vec::new();
+    // a picture is three cells wide and two rows tall, so the top half of it goes on this
+    // row and the bottom half on the row under it, and the name starts after both
+    let mut taken = 0;
+    if face {
+        left.push(face_top(app, member));
+        taken = crate::sharp::FACE.0 as usize;
     }
+    left.push(Span::styled(format!("{dot} "), theme.style(token)));
+    left.push(Span::styled(
+        fit(&member.name, width.saturating_sub(2 + room_for(&right) + taken)),
+        Style::default().fg(color),
+    ));
+    Row { left, right, key: member.id.clone(), ..Row::default() }
+}
+
+
+
+/// the top of the block a person is drawn with: their first letter on a quiet ground, which
+/// the sharp pass swaps for the picture itself once it has come down
+fn face_top(app: &App, member: &crate::app::MemberRow) -> Span<'static> {
+    let letter = member
+        .name
+        .chars()
+        .next()
+        .map(|ch| ch.to_uppercase().to_string())
+        .unwrap_or_default();
+    // no ground of its own: the pane is one colour, and a box round every person would be
+    // a column of boxes. the picture brings its own when it lands
+    Span::styled(format!(" {letter} "), Style::default().fg(app.theme.color(Token::Muted)))
+}
+
+/// the row under it, which carries the lower half of the same block
+fn face_foot() -> Span<'static> {
+    Span::styled(" ".repeat(crate::sharp::FACE.0 as usize), Style::default())
 }
 
 /// the people in the server, under the highest role each of them has
@@ -836,6 +859,9 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect) {
     }
 
     let width = (inner.width as usize).saturating_sub(3);
+    // a pane narrow enough that a block would eat the name is drawn the way it was: a picture
+    // is worth two rows of people, and only where the name survives it
+    let faces = inner.width >= 18;
     // a big server has thousands of people in it and a pane has room for forty, so the list
     // is counted out first and only the rows that show are made
     let members = &app.snapshot.members;
@@ -865,8 +891,9 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect) {
             selected = Some(owners.len());
         }
         owners.push(Some(index));
-        // what they are doing goes on a row of its own under their name
-        if !members[index].doing.is_empty() {
+        // a picture is two rows tall, so everybody takes two rows when pictures are drawn,
+        // and what they are doing sits on the second one beside the lower half of it
+        if faces || !members[index].doing.is_empty() {
             owners.push(Some(index));
         }
     }
@@ -900,10 +927,22 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect) {
         .map(|row| match (owners[row], owners.get(row + 1).copied().flatten()) {
             (Some(index), _) if row > 0 && owners[row - 1] == Some(index) => {
                 let line = members[index].doing.lines().next().unwrap_or_default();
-                let words = Span::styled(format!("  {}", fit(line, width.saturating_sub(2))), theme.style(Token::Faint));
-                Row { left: vec![words], inert: true, veiled: come(row), ..Row::default() }
+                // the block is three cells wide, so the words start under it and lose only
+                // the cell the block took: a pane this narrow cannot spare three
+                let (lead, room) = if faces { (3, 3) } else { (2, 2) };
+                let words = Span::styled(
+                    format!("{}{}", " ".repeat(lead), fit(line, width.saturating_sub(room))),
+                    theme.style(Token::Faint),
+                );
+                let mut left = vec![words];
+                if faces {
+                    left.insert(0, face_foot());
+                }
+                Row { left, inert: true, veiled: come(row), ..Row::default() }
             }
-            (Some(index), _) => Row { veiled: come(row), ..person_row(app, &members[index], width) },
+            (Some(index), _) => {
+                Row { veiled: come(row), ..person_row(app, &members[index], width, faces) }
+            }
             // the row over somebody is their group's heading
             (None, Some(index)) => {
                 let (here, role) = group_of(index);
@@ -939,6 +978,32 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect) {
     let list = (&rows[..], first, owners.len());
     let offset = paint::long_list(buf, app, "members", inner, list, selected, focused, plane);
     let mut places = landed(&owners, shown, offset, inner);
+    // the picture itself. every cell of the block is marked with which picture it is and
+    // which row of it, and the sharp pass puts the pixels there once the frame is done. a
+    // person with no picture, or one that has not come down yet, keeps their letter
+    if faces {
+        let left = inner.x + 2;
+        for (index, place) in places.iter().enumerate() {
+            let Some((top, _)) = *place else { continue };
+            if top + crate::sharp::FACE.1 > inner.bottom() {
+                continue;
+            }
+            let member = &members[index];
+            let Some(url) = member.avatar.as_deref().and_then(crate::sharp::face_url) else {
+                continue;
+            };
+            let tile = buf[(left, top)].bg;
+            let Some(mark) = app.sharp.borrow_mut().face(url, tile) else { continue };
+            let [high, low] = mark.to_be_bytes();
+            for row in 0..crate::sharp::FACE.1 {
+                for x in left..left + crate::sharp::FACE.0 {
+                    let cell = &mut buf[(x, top + row)];
+                    cell.set_bg(tile);
+                    cell.underline_color = Color::Rgb(high, low, row as u8);
+                }
+            }
+        }
+    }
     // somebody who takes two rows is under the mouse on both
     for (item, pair) in owners.windows(2).enumerate().skip(offset).take((inner.height as usize).saturating_sub(1)) {
         if let (Some(owner), true) = (pair[0], pair[0] == pair[1])

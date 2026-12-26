@@ -93,7 +93,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | POPUP-018 | partial | your own card opens a prompt for each field. missing: the form with its server tab, pasting a picture, and signing out from it |
 | POPUP-019 | partial | the status is OverlayKind::Choice in the settings. missing: coming back to the profile after it |
 | POPUP-020 | implemented | OverlayKind::Reactions filters, picks and pins with ctrl+f, and 1-9 gives the reaction on that row (`run.rs` KeyCode::Char digit arm, `pick_reaction`); a digit past the end says the row is not there. `a_digit_gives_the_reaction_on_that_row` |
-| POPUP-021 | partial | a digit votes at once, `tui/run.rs`. missing: a list to tick several answers in before sending them |
+| POPUP-021 | partial | a digit votes at once, and on a poll that takes several a second digit adds a vote rather than replacing it (`discord/state.rs` `votes`), and a digit on the answer already picked takes it back; the line of an answer you picked says "- your vote" (`tui/adapter.rs`). missing: a list to tick several answers in and send them together |
 | POPUP-022 | implemented | `Ask::Reactors` lists them, enter opens the person, and putting their actions away puts the list back where it was (`App::back_to`) |
 | POPUP-023 | absent | OverlayKind::Debug shows facts and no log, which is a file, `discord/diary.rs` |
 | POPUP-024 | implemented | OverlayKind::Keymap |
@@ -105,7 +105,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | POPUP-030 | partial | OverlayKind::ThreadEdit renames and closes, `tui/run.rs` chores has the tags, the slow mode and the quiet time. missing: one form for all of it |
 | POPUP-031 | partial | OverlayKind::CallAudio turns somebody up and down. missing: muting them from it, that is a key in the channel list |
 | POPUP-032 | implemented | `tui/ui/talk.rs` notice takes no keys |
-| POPUP-033 | partial | OverlayKind::Downloads lists the files. missing: how far each one is, and it does take keys |
+| POPUP-033 | partial | OverlayKind::Downloads lists the files with where each one went, why it failed, or that it is still fetching, and enter opens the one under the cursor (`tui/app.rs` downloads, `pick_download`). missing: how far a fetch has got while it runs |
 | POPUP-034 | implemented | `tui/sharp.rs` Sharp::gather puts emoji pictures over the cells they were marked in |
 
 ## GUILD

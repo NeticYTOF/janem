@@ -721,3 +721,23 @@ What is rough:
 - Past nine there is no key, because a two-digit key in a list read with the letters around it is
   a guess about what the next press will do.
 
+
+## The coverage list checked against the code (branch `work/agent-ui`, 2026-12-26)
+
+Two rows of `docs/concord-coverage.md` were older than the code and would have sent a rework after
+something that is already there:
+
+- POPUP-021 said a digit votes at once and nothing else. On a poll that takes several answers a
+  second digit adds a vote instead of replacing the first (`janem-discord/src/state.rs`, `votes`),
+  a digit on an answer already picked takes that vote back, and the line of an answer you picked
+  ends "- your vote" (`janem-tui/src/adapter.rs`). What is still missing is only the tick-then-send
+  list.
+- POPUP-033 said the downloads list is a list of names. Each row says where the file went, why it
+  failed, or that it is still fetching, and enter opens the row under the cursor. What is missing
+  is how far a fetch has got while it is still running, which needs the fetch itself to report
+  progress rather than only its end.
+
+Rows that were checked and left alone: POPUP-025 (the caret moves in the line now, `Overlay::at`),
+POPUP-028 (an empty gif search is asked again with enter), POPUP-022 (a name picked out of a list
+goes back to it), GUILD-004g (the rows about somebody are numbered).
+

@@ -121,7 +121,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | GUILD-004d | partial | `Chore::ServerNews` sets the level discord keeps, and the list says which it is. missing: one row that turns it on and off |
 | GUILD-004e | partial | it asks first. missing: the name of the server |
 | GUILD-004f | partial | OverlayKind::Folders lists them all from one key. missing: it as a row of the folder's own actions |
-| GUILD-004g | absent | `tui/run.rs` chores gives its rows no keys or numbers |
+| GUILD-004g | implemented | `tui/app.rs` numbers the rows of the list about somebody, and the digit runs the row |
 | GUILD-005 | absent | the level is kept by discord and not in the config, `Chore::ServerNews` |
 | GUILD-006 | implemented | `discord/state.rs` Cache::to_read and `discord/rest.rs` ack_many |
 | GUILD-007 | partial | it asks first. missing: the name of the server |

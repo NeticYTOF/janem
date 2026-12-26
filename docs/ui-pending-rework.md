@@ -707,3 +707,17 @@ What is rough:
 - The words asked for again are the ones on the line, not the ones that failed: typing over them
   before pressing enter asks the new words, which is what the line is for.
 
+
+## The rows about somebody are one key each (branch `work/agent-ui`, 2026-12-26)
+
+The list that opens on somebody - message them, ignore them, block them - had no keys, so the only
+way to a row was to walk down it. Every row is numbered now, one to nine, and a yes or a no keeps
+its own letter. The digits already ran a row in that list; nothing was there to run.
+
+What is rough:
+
+- The numbers are positions in the list, not a fixed meaning: the row that is third is three
+  because it is third, and a person with fewer things about them has a shorter list.
+- Past nine there is no key, because a two-digit key in a list read with the letters around it is
+  a guess about what the next press will do.
+

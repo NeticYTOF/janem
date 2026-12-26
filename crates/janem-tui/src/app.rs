@@ -4771,9 +4771,15 @@ impl App {
                 kind,
                 self.chores
                     .iter()
-                    .map(|(words, _)| OverlayItem {
+                    .enumerate()
+                    .map(|(at, (words, _))| OverlayItem {
                         label: words.clone(),
-                        key: (words == "no").then(|| "n".to_owned()).or_else(|| words.starts_with("yes").then(|| "y".to_owned())),
+                        // a yes or a no keeps its own letter, and every other row is numbered,
+                        // so the row wanted is one key away instead of a walk down the list
+                        key: (words == "no")
+                            .then(|| "n".to_owned())
+                            .or_else(|| words.starts_with("yes").then(|| "y".to_owned()))
+                            .or_else(|| (at < 9).then(|| (at + 1).to_string())),
                         description: None,
                     })
                     .collect(),

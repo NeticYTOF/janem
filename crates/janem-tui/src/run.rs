@@ -12529,6 +12529,25 @@ mod tests {
     #[test]
     #[test]
     #[test]
+    #[test]
+    fn the_rows_about_somebody_are_one_key_each() {
+        let mut app = main_app();
+        let (id, name) = {
+            let member = &app.snapshot.members[0];
+            (janem_discord::UserId(member.id.parse().expect("an id")), member.name.clone())
+        };
+        open_person(&mut app, id, &name);
+        let overlay = app.overlay.as_ref().expect("the rows about them");
+        assert_eq!(overlay.kind, OverlayKind::RowActions);
+        assert!(overlay.items.len() > 2, "there should be several rows to pick from");
+        // every row has a key, and the numbers run down the list in order
+        let keys: Vec<Option<&str>> = overlay.items.iter().map(|item| item.key.as_deref()).collect();
+        assert_eq!(keys, [Some("1"), Some("2"), Some("3"), Some("4"), Some("5"), Some("6"), Some("7")][..keys.len()].to_vec(), "{keys:?}");
+        // and the number does what the row says rather than only saying it
+        let wanted = app.chores[1].1.clone();
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('2'))), wanted);
+    }
+
     fn an_empty_gif_search_is_asked_again_with_enter() {
         let mut app = main_app();
         app.snapshot.gifs.clear();

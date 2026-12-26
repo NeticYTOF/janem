@@ -318,6 +318,15 @@ fn main() -> anyhow::Result<()> {
                     },
                 ];
                 app.open_overlay(janem_tui::OverlayKind::Downloads);
+            } else if kind == "row-actions" {
+                // the rows about somebody, which a dump otherwise never has: what can be done
+                // about the first person in the list
+                app.chores = vec![
+                    ("message agneya".to_owned(), janem_tui::run::Action::None),
+                    ("ignore agneya".to_owned(), janem_tui::run::Action::None),
+                    ("block agneya".to_owned(), janem_tui::run::Action::None),
+                ];
+                app.open_overlay(janem_tui::OverlayKind::RowActions);
             } else if kind == "answers" {
                 // a dump has searched for nothing, so the list is given the people a "who
                 // reacted" would have found, which is the list a person is picked out of
@@ -2162,6 +2171,7 @@ fn overlay_kind(kind: &str) -> anyhow::Result<janem_tui::OverlayKind> {
     "colours" => janem_tui::OverlayKind::Colours,
     "people" => janem_tui::OverlayKind::People,
     "answers" => janem_tui::OverlayKind::Answers,
+    "row-actions" => janem_tui::OverlayKind::RowActions,
     "files" => janem_tui::OverlayKind::Files,
     "thread-edit" => janem_tui::OverlayKind::ThreadEdit,
     "downloads" => janem_tui::OverlayKind::Downloads,

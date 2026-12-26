@@ -86,7 +86,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | POPUP-011 | partial | leaving asks first. missing: the name of the group |
 | POPUP-012 | partial | deleting a thread asks first. missing: calling a post a post |
 | POPUP-013 | absent | the settings are one list and open directly |
-| POPUP-014 | partial | OverlayKind::Settings turns a row on enter and saves at once. missing: gauges moved with left and right |
+| POPUP-014 | partial | OverlayKind::Settings turns a row on enter and saves at once, and a row with levels moves with left and right: the pictures row steps auto, blocks, sixel, kitty and iterm2 and writes each step to the ui table (`app.rs` cycle_pictures, `run.rs`). missing: the other rows that are levels rather than on and off (status, cache, notifications) still open a list of their own |
 | POPUP-015 | absent | the talk key is changed in `keymap.toml` only |
 | POPUP-016 | partial | `tui/run.rs` viewer_key walks, opens, saves, plays and zooms. missing: a full screen toggle, z fits or looks closer |
 | POPUP-017 | implemented | `Ask::Person` answered by `discord/ask.rs` person_rows as a list that walks |

@@ -326,6 +326,17 @@ fn main() -> anyhow::Result<()> {
                     janem_tui::app::VoiceRow::new("8".into(), "orry".into(), true, false),
                 ];
                 app.open_overlay(janem_tui::OverlayKind::CallAudio);
+            } else if kind == "settings-images" {
+                // the pictures row is below the fold of the settings list, so the frame that
+                // shows it opens the list with the cursor already on it
+                app.open_overlay(janem_tui::OverlayKind::Settings);
+                let at = app
+                    .overlay
+                    .as_ref()
+                    .and_then(|overlay| overlay.items.iter().position(|item| item.label == "images"));
+                if let (Some(at), Some(overlay)) = (at, app.overlay.as_mut()) {
+                    overlay.selected = at;
+                }
             } else if kind == "profile-you" {
                 // your own card, which is the only one that offers to change your name
                 app.member_index = app

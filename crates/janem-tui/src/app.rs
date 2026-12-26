@@ -836,7 +836,17 @@ fn settings_items(app: &App) -> Vec<OverlayItem> {
         ),
         line("servers", app.snapshot.guilds.len().to_string()),
         line("channels here", app.snapshot.channels.iter().filter(|row| !row.is_category).count().to_string()),
-        line("images", crate::media::pictures_line(app.sharp.borrow().how())),
+        OverlayItem {
+            label: "images".to_owned(),
+            key: Some("enter".to_owned()),
+            // what is asked for, rather than what was resolved when the terminal was last
+            // asked: the row is the setting, and it has to say what the arrows just did. the
+            // key column is narrow, so the arrows are said here rather than cut to a letter
+            description: Some(format!(
+                "{} - left and right move it",
+                crate::media::pictures_line(crate::media::terminal(&app.images).0)
+            )),
+        },
     ];
     // the two that can be changed right here, with the value they have now
     items.push(OverlayItem {
@@ -3604,6 +3614,23 @@ impl App {
         if !self.save_setting("ui", name, if on { "on" } else { "off" }) {
             self.notice = Some(format!("{row} is changed for this run only"));
         }
+    }
+
+    /// how a picture is drawn is a row with levels rather than an on and off, so it moves a
+    /// step at a time and each step is written down: auto asks the terminal, and the rest say
+    /// what to draw with
+    pub fn cycle_pictures(&mut self, step: isize) -> String {
+        const MODES: [&str; 5] = ["auto", "blocks", "sixel", "kitty", "iterm2"];
+        let at = MODES.iter().position(|mode| *mode == self.images).unwrap_or(0) as isize;
+        let count = MODES.len() as isize;
+        let next = MODES[((at + step) % count + count) as usize % MODES.len()];
+        self.images = next.to_owned();
+        let (how, _) = crate::media::terminal(&self.images);
+        let said = crate::media::pictures_line(how);
+        if !self.save_setting("ui", "images", next) {
+            return format!("{said}, for this run only");
+        }
+        said
     }
 
     /// the servers' width is a row as well as a key: it cycles, and it is written down

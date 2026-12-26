@@ -1796,6 +1796,23 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
         if kind.typed() && app.keymap.lookup_in_composer(&key) == Some(Binding::PasteClipboard) {
             return paste_clipboard(app);
         }
+        // a row with levels moves with the arrows, without going into it and back: the row
+        // under the cursor says it takes them, so pressing one does what it says
+        if matches!(key.code, KeyCode::Left | KeyCode::Right) && kind == OverlayKind::Settings {
+            let on = app.overlay.as_ref().and_then(|overlay| {
+                overlay.filtered().get(overlay.selected).map(|item| item.label.clone())
+            });
+            if on.as_deref() == Some("images") {
+                let said = app.cycle_pictures(if key.code == KeyCode::Right { 1 } else { -1 });
+                app.notice = Some(said);
+                let at = app.overlay.as_ref().map(|overlay| overlay.selected).unwrap_or(0);
+                app.open_overlay(OverlayKind::Settings);
+                if let Some(overlay) = &mut app.overlay {
+                    overlay.selected = at;
+                }
+            }
+            return Action::None;
+        }
         let page = (app.popup_rows.borrow().len() / 2).max(1) as isize;
         let step = match (wanted, key.code) {
             (Some(Binding::MoveUp), _) | (_, KeyCode::Up) => Some(-1),
@@ -3467,6 +3484,16 @@ fn pick_settings(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
         "motion" => {
             // the list is open and the row is the same row, so it is changed in place
             app.toggle_motion();
+            let at = app.overlay.as_ref().map(|overlay| overlay.selected).unwrap_or(0);
+            app.open_overlay(OverlayKind::Settings);
+            if let Some(overlay) = &mut app.overlay {
+                overlay.selected = at;
+            }
+        }
+        "images" => {
+            // the levels are stepped where the row is, rather than in a list of their own
+            let said = app.cycle_pictures(1);
+            app.notice = Some(said);
             let at = app.overlay.as_ref().map(|overlay| overlay.selected).unwrap_or(0);
             app.open_overlay(OverlayKind::Settings);
             if let Some(overlay) = &mut app.overlay {
@@ -16423,6 +16450,46 @@ mod tests {
             "their card has none of your fields: {theirs:?}"
         );
         assert_eq!(title(&app), None, "and no halves to name");
+    }
+
+    /// the pictures row has levels and the arrows move it, writing each step down
+    #[test]
+    fn the_arrows_step_the_pictures_row_and_keep_the_cursor_on_it() {
+        let mut app = main_app();
+        app.images = "auto".to_owned();
+        app.open_overlay(OverlayKind::Settings);
+        let at = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "images"))
+            .expect("the pictures row");
+        if let Some(overlay) = app.overlay.as_mut() {
+            overlay.selected = at;
+        }
+        let said = |app: &App| {
+            app.overlay
+                .as_ref()
+                .and_then(|overlay| overlay.items.iter().find(|item| item.label == "images"))
+                .and_then(|item| item.description.clone())
+                .unwrap_or_default()
+        };
+        let was = said(&app);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Right)), Action::None);
+        assert_eq!(app.images, "blocks", "the arrow moved it one level");
+        // what the row says is what the terminal makes of the mode, and this terminal makes
+        // half blocks of both the first two, so the mode is what is checked above
+        assert!(!said(&app).is_empty(), "the row still says what a picture is: {}", said(&app));
+        let _ = was;
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.selected),
+            Some(at),
+            "the cursor stayed on the row that changed"
+        );
+        // and back the other way, all the way round
+        assert_eq!(handle_key(&mut app, key(KeyCode::Left)), Action::None);
+        assert_eq!(app.images, "auto", "the other arrow goes back");
+        assert_eq!(handle_key(&mut app, key(KeyCode::Left)), Action::None);
+        assert_eq!(app.images, "iterm2", "and it wraps rather than stopping");
     }
 
     /// a digit gives the reaction on that row without walking to it

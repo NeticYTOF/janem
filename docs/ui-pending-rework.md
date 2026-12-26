@@ -1234,3 +1234,16 @@ was the only confirm in the app that named nothing - blocking already said "bloc
 the name comes from the row that is selected, not from the action, because the action
 carries an id and the id is not what anybody calls the place.
 
+
+## The right button works on people too
+
+a right click on a message opened its list of actions and a right click on a person did
+nothing at all - the handler stepped over the member pane on purpose, because there was no
+menu to open there. there is one now: the same list enter opens on a person, reached without
+having to put the keys on them first.
+
+what a double click does has not changed. on a message it replies, which is what it was
+written to do, and the code says so where it happens. the coverage row now says that plainly
+instead of listing it as missing.
+
+

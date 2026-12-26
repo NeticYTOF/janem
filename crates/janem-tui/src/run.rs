@@ -4228,7 +4228,23 @@ fn mouse_event(app: &mut App, mouse: MouseEvent) -> Action {
                     app.message_index = found;
                 }
                 app.open_overlay(OverlayKind::Actions);
-            } else if pane != Pane::Members {
+            } else if pane == Pane::Members {
+                // a right click on a person is the menu for that person: the same list
+                // enter opens on them, without having to put the keys there first
+                let found = app.member_rows.borrow().iter().position(|span| {
+                    span.is_some_and(|(top, bottom)| mouse.row >= top && mouse.row <= bottom)
+                });
+                let Some(found) = found else { return Action::None };
+                app.member_index = found;
+                let (id, name) = match app.snapshot.members.get(found) {
+                    Some(member) => match member.id.parse::<u64>() {
+                        Ok(id) => (id, member.name.clone()),
+                        Err(_) => return Action::None,
+                    },
+                    None => return Action::None,
+                };
+                return open_person(app, janem_discord::UserId(id), &name);
+            } else {
                 // the rows are posts while a forum is open
                 let posts = pane == Pane::Channels && app.forum.is_some();
                 let rows = match pane {

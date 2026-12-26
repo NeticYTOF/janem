@@ -61,7 +61,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | SHELL-012a | implemented | a newer notice takes the place of the older, `tui/app.rs` `age_notices`, and it brings its own kind; the same words said again start their own clock too, which `App::say` marks. 6d65e23, dbc4719 |
 | SHELL-013 | absent | loading is drawn as bars that breathe, `tui/ui/talk.rs` |
 | SHELL-013a | absent | there is no such figure to keep still |
-| SHELL-014 | partial | `tui/run.rs` mouse_event picks on a click and opens the actions on a right click. missing: a double click that opens like enter, it replies, and a menu on people |
+| SHELL-014 | partial | `tui/run.rs` mouse_event picks on a click, opens the actions on a right click over a message, and a right click on a person opens that person's menu (which it did not before). a double click on a message replies to it, on purpose. missing: a double click that opens like enter instead of replying |
 | SHELL-015 | partial | one click opens a server or a channel, always. missing: the setting for it |
 | SHELL-016 | implemented | `tui/run.rs` key_press gives every key to the popup while there is one, OverlayKind::typed and OverlayKind::filters say what letters do |
 | SHELL-016a | implemented | `tui/app.rs` App has one overlay at a time |

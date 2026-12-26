@@ -372,10 +372,12 @@ pub fn snapshot(
                     .last_message_id
                     .map(|id| id.to_string())
                     .unwrap_or_default(),
+                // the whole of it: the row fits what it has room for, and a card cut here
+                // is a card that cannot show more of the words however wide it is
                 last_words: thread
                     .last_message_id
                     .and_then(|id| cache.message(thread.id, id))
-                    .map(|message| message.content.trim().chars().take(60).collect())
+                    .map(|message| message.content.trim().to_owned())
                     .unwrap_or_default(),
             })
             .collect(),

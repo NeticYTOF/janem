@@ -6118,7 +6118,7 @@ pub fn mock_snapshot() -> Snapshot {
                 parent_id: "c1".into(),
                 unread: true,
                 last: "900000000000000009".into(),
-                last_words: "the homelab box is back up".into(),
+                last_words: "the homelab box is back up, finally, moved to the other switch, and the fan is quieter than it was".into(),
             },
             ThreadRow {
                 id: "900000000000000002".into(),

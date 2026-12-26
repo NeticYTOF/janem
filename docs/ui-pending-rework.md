@@ -856,3 +856,17 @@ What is rough:
 - A test declared with an attribute other than `#[test]` is not counted, so a `#[tokio::test]`
   written above another test's `fn` line would still take its attribute silently.
 
+
+## The thread preview is not cut before the row sees it (branch `work/agent-ui`, 2026-12-26)
+
+The adapter cut the words of a thread's newest message at 60 characters before the row was built, so
+a card wider than that could not show more of them however much room it had. The row carries the
+whole sentence now and the card fits what it has room for.
+
+What is rough:
+
+- Nothing changed on the screen at 80x24 or 140x40, which is what taught the lesson: the card's own
+  fitting was the cut all along, so the cap only mattered for a card wider than 140 columns. The
+  next step is to say a preview that does not fit under the row, the way the card says a value that
+  does not fit beside its label, rather than fitting it to one line.
+

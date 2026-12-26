@@ -11845,6 +11845,7 @@ mod tests {
             Some("threads in hack club, unread first")
         );
         let glyph = app.theme.icons.thread;
+        let long = "the homelab box is back up, finally, moved to the other switch, and the fan is quieter than it was";
         let rows: Vec<(String, Option<String>)> = overlay
             .items
             .iter()
@@ -11858,7 +11859,7 @@ mod tests {
                 (
                     format!("{glyph} the homelab box"),
                     // and what was last said in it, so the row reads as a conversation
-                    Some("unread in #general  the homelab box is back up".to_owned())
+                    Some(format!("unread in #general  {long}"))
                 ),
                 (
                     format!("{glyph} fan noise"),
@@ -12649,6 +12650,23 @@ mod tests {
     /// below stops running without anything failing. this reads this file and fails when a
     /// function that looks like a test has nothing above it, so a lost attribute is a red
     /// suite rather than a quiet one
+    #[test]
+    fn a_thread_row_keeps_the_whole_of_what_was_last_said() {
+        let mut app = main_app();
+        let long = "the homelab box is back up, finally, moved to the other switch, and the fan is quieter than it was";
+        if let Some(thread) = app.snapshot.threads.first_mut() {
+            thread.last_words = long.to_owned();
+        }
+        app.open_overlay(OverlayKind::Threads);
+        let said = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.first())
+            .and_then(|item| item.description.clone())
+            .unwrap_or_default();
+        assert!(said.contains(long), "the row should carry all of it: {said:?}");
+    }
+
     #[test]
     fn a_found_list_only_says_where_its_own_search_looked() {
         let cache = janem_discord::CacheView::new(janem_discord::Cache::new());

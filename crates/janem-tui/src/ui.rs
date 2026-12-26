@@ -662,6 +662,9 @@ mod tests {
             where_now != was,
             "the hold let go when the pane was scrolled up: {where_now:?} was {was:?}"
         );
+        // the half page is guarded the same way in talk.rs, but not here: a half page only
+        // means anything for a message taller than the pane, and the fixture's last one is
+        // two lines
     }
 
     fn step(app: &crate::app::App, ms: f64) -> Buffer {

@@ -447,7 +447,13 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
         match memory.hold.clone() {
             // the window stays where it stood, even though that is now past the end of the
             // conversation: the rows the message gave back are the blank ones under it
-            Some((at, held_for)) if held_for == newest_id && memory.top.is_none() => {
+            // a half page into a message is the pane being scrolled as surely as a walk up the
+            // list is, so it lets the hold go too
+            Some((at, held_for))
+                if held_for == newest_id
+                    && memory.top.is_none()
+                    && app.reading_into.is_none() =>
+            {
                 Window { target: at, from: at, more: false }
             }
             // something landed: the gap closes on it

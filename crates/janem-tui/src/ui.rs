@@ -667,6 +667,35 @@ mod tests {
         // two lines
     }
 
+    /// a message taller than the pane is the only kind a half page means anything for, so
+    /// the guard that lets the hold go on a half page needs one
+    #[test]
+    fn a_half_page_into_a_tall_message_scrolls_while_the_gap_is_held_open() {
+        let mut app = App::new(crate::theme::Theme::default());
+        app.snapshot = crate::app::mock_snapshot();
+        app.screen = Screen::Main;
+        let mut tall = app.snapshot.messages.last().expect("a message").clone();
+        tall.id = "a-tall-one".to_owned();
+        tall.body = (1..=60).map(|n| format!("line {n} of a message taller than the pane")).collect::<Vec<_>>().join("\n");
+        app.snapshot.messages.push(tall);
+        app.message_index = app.snapshot.messages.len().saturating_sub(1);
+        app.motion.advance(0.0);
+        let _ = cells(&app, 80, 24);
+        // a message goes, so the rows it held are held open
+        let before = app.snapshot.messages.len().saturating_sub(2);
+        app.snapshot.messages.remove(before);
+        let held = words(&cells(&app, 80, 24));
+        // and a half page into the tall message still moves the pane
+        let reading = app.snapshot.messages.last().expect("a message").id.clone();
+        app.reading_into = Some((reading, 8));
+        let paged = words(&cells(&app, 80, 24));
+        eprintln!("held:\n{held}\nafter a half page:\n{paged}");
+        assert!(
+            paged != held,
+            "a half page into a tall message moved the pane even with the gap held open"
+        );
+    }
+
     fn step(app: &crate::app::App, ms: f64) -> Buffer {
         app.motion.advance(ms);
         cells(app, 140, 40)

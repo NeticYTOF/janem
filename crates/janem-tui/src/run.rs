@@ -7124,8 +7124,12 @@ fn ask_first(app: &mut App, what: &str, action: Action) {
     // nothing in particular, and a question with no name in it is the one people answer
     // without looking at
     let named = match &action {
-        Action::Chore(Chore::LeaveGuild(_)) => app.selected_guild().map(|row| row.name.clone()),
-        Action::Chore(Chore::Close(_)) => app.selected_channel().map(|row| row.name.clone()),
+        Action::Chore(janem_discord::Chore::LeaveGuild(_)) => {
+            app.selected_guild().map(|row| row.name.clone())
+        }
+        Action::Chore(janem_discord::Chore::Close(_)) => {
+            app.selected_channel().map(|row| row.name.clone())
+        }
         _ => None,
     };
     if let Some(overlay) = &mut app.overlay {

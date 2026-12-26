@@ -868,6 +868,22 @@ What is rough:
   the row does with words that do not fit beside it is the next section.
 
 
+## A thread's levels are a step of their own (branch `work/agent-ui`, 2026-12-26)
+
+"tell me everything here", "tell me mentions only" and "tell me nothing" were three flat rows of the
+list about a thread or a post. One row, "tell me when it moves", opens them now, with the level that
+holds marked "(now)", and escape goes back to the thread's own list. `about_here` is the one place
+that works out which thread or post the keys are on, and both the list and the step read it, so the
+second step cannot drift from the first.
+
+What is rough:
+
+- "tell me when it moves" is the same row over a thread and over a forum post, where "tell me when
+  this post moves" would read better. Nobody has decided whether a post should be called one.
+- The row says nothing on screen about the level that holds: the "(now)" is inside the step, so the
+  first list looks the same whatever the thread is set to. The server's rows have the same gap.
+
+
 ## The news levels are a step of their own (branch `work/agent-ui`, 2026-12-26)
 
 "notify me of everything", "mentions only" and "nothing" were three flat rows of the server's list.

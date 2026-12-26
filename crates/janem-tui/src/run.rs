@@ -6807,6 +6807,34 @@ fn mute_rows(app: &App) -> Vec<(String, Action)> {
     .collect()
 }
 
+/// the thread or post the keys are on, the way the list of rows finds it
+fn about_here(app: &App) -> Option<janem_discord::ChannelId> {
+    let about = match app.focus {
+        Pane::Messages => app.thread_open.as_ref().map(|(id, _)| id),
+        Pane::Channels if app.forum.is_some() => app.snapshot.posts.get(app.post_index).map(|post| &post.id),
+        _ => None,
+    };
+    about.and_then(|id| id.parse::<u64>().ok()).map(janem_discord::ChannelId)
+}
+
+/// the levels a thread can tell you about, the one that holds marked as it is
+fn thread_news_rows(app: &App) -> Vec<(String, Action)> {
+    use janem_discord::Chore;
+    let Some(thread) = about_here(app) else { return Vec::new() };
+    let held = app.standings.get(&thread.0).and_then(|now| now.level);
+    [
+        ("everything", 2u8),
+        ("mentions only", 4),
+        ("nothing", 8),
+    ]
+    .into_iter()
+    .map(|(words, flag)| {
+        let now = held.is_some_and(|level| 2u64 << level == u64::from(flag));
+        (if now { format!("{words} (now)") } else { words.to_owned() }, Action::Chore(Chore::ThreadNews(thread, flag)))
+    })
+    .collect()
+}
+
 /// the levels a server can tell you about, the one that holds marked as it is
 fn news_rows(app: &App) -> Vec<(String, Action)> {
     use janem_discord::{Chore, GuildId};
@@ -6914,18 +6942,12 @@ fn chores(app: &App) -> Vec<(String, Action)> {
     };
     // an open thread is what is being looked at, so it is what these are about, and so is the
     // post the cursor is on in a forum
-    let about = match app.focus {
-        Pane::Messages => app.thread_open.as_ref().map(|(id, _)| id),
-        Pane::Channels if app.forum.is_some() => app.snapshot.posts.get(app.post_index).map(|post| &post.id),
-        _ => None,
-    };
-    if let Some(thread) = about.and_then(|id| number(id)).map(ChannelId) {
+    if let Some(thread) = about_here(app) {
         // a post in a forum is a thread underneath, but it is a post to the person deleting it
         let post = app.forum.is_some();
+        // the levels are a step of their own, the way the server's are
+        out.push(("tell me when it moves".to_owned(), Action::None));
         for (words, chore) in [
-            ("tell me everything here", Chore::ThreadNews(thread, 2)),
-            ("tell me mentions only", Chore::ThreadNews(thread, 4)),
-            ("tell me nothing", Chore::ThreadNews(thread, 8)),
             ("follow this thread", Chore::Follow(thread, true)),
             ("stop following", Chore::Follow(thread, false)),
             ("close the thread", Chore::Archive(thread, true)),
@@ -7203,6 +7225,7 @@ fn pick_chore(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
     let second = match label.as_str() {
         "mute for" => Some((mute_rows(app), "mute for")),
         "notify me" => Some((news_rows(app), "notify me")),
+        "tell me when it moves" => Some((thread_news_rows(app), "tell me when it moves")),
         _ => None,
     };
     if let Some((rows, title)) = second {
@@ -12392,7 +12415,7 @@ mod tests {
         app.thread_open = Some(("22".to_owned(), "fans".to_owned()));
         app.standings.insert(22, Standing { followed: true, locked: true, level: Some(1), ..Standing::default() });
         let now = rows(&mut app);
-        for words in ["stop following", "close the thread", "unlock", "pin in the forum", "tell me mentions only (now)"] {
+        for words in ["stop following", "close the thread", "unlock", "pin in the forum", "tell me when it moves"] {
             assert!(has(&now, words), "{words}: {now:?}");
         }
         for words in ["follow this thread", "reopen the thread", "lock", "unpin from the forum"] {
@@ -12980,6 +13003,43 @@ mod tests {
         let many = rows(&app);
         assert!(many.iter().any(|row| row == "leave the group"), "{many:?}");
         assert!(!many.iter().any(|row| row == "close the dm"), "{many:?}");
+    }
+
+    #[test]
+    fn a_threads_levels_are_a_step_of_their_own() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.thread_open = Some(("22".to_owned(), "fans".to_owned()));
+        app.standings.insert(22, janem_discord::Standing { level: Some(1), ..janem_discord::Standing::default() });
+        open_chores(&mut app);
+        let rows: Vec<String> = app.chores.iter().map(|(words, _)| words.clone()).collect();
+        assert!(rows.iter().any(|row| row == "tell me when it moves"), "{rows:?}");
+        assert!(!rows.iter().any(|row| row == "tell me mentions only"), "the levels are not in the first list: {rows:?}");
+        // the row opens the levels, and the one that holds says so
+        let at = rows.iter().position(|row| row == "tell me when it moves").expect("the row");
+        let one = char::from(b'1' + u8::try_from(at).expect("a row near the top"));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char(one))), Action::None);
+        assert_eq!(
+            app.overlay.as_ref().and_then(|overlay| overlay.title.clone()).as_deref(),
+            Some("tell me when it moves")
+        );
+        let levels: Vec<String> = app.chores.iter().map(|(words, _)| words.clone()).collect();
+        assert!(levels.iter().any(|row| row == "mentions only (now)"), "{levels:?}");
+        // escape goes back to the thread's own list, with its own rows
+        handle_key(&mut app, key(KeyCode::Esc));
+        let overlay = app.overlay.as_ref().expect("the list it came from");
+        assert_eq!(overlay.kind, OverlayKind::RowActions);
+        assert!(app.chores.iter().any(|(words, _)| words == "close the thread"), "{:?}", app.chores);
+        // and a level picked is the level it says
+        let rows: Vec<String> = app.chores.iter().map(|(words, _)| words.clone()).collect();
+        let at = rows.iter().position(|row| row == "tell me when it moves").expect("the row");
+        let one = char::from(b'1' + u8::try_from(at).expect("a row near the top"));
+        handle_key(&mut app, key(KeyCode::Char(one)));
+        let levels: Vec<String> = app.chores.iter().map(|(words, _)| words.clone()).collect();
+        let everything = levels.iter().position(|row| row == "everything").expect("the row");
+        let two = char::from(b'1' + u8::try_from(everything).expect("a row near the top"));
+        let said = handle_key(&mut app, key(KeyCode::Char(two)));
+        assert!(matches!(said, Action::Chore(janem_discord::Chore::ThreadNews(_, 2))), "{said:?}");
     }
 
     #[test]

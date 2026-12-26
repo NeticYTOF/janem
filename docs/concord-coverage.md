@@ -155,7 +155,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | CHAN-005k | implemented | `Chore::Mute` behind one "mute for" row, the lengths as a step of their own: 15 minutes, 1, 3, 8 and 24 hours, until unmuted |
 | CHAN-005l | implemented | `tui/run.rs` chores with `Chore::ServerMute` |
 | CHAN-005m | implemented | `tui/run.rs` chores with `Chore::ServerDeafen` |
-| CHAN-005n | partial | `Chore::Move`, a row for each room. missing: the second step |
+| CHAN-005n | implemented | `Chore::Move` behind one "move <name>" row, the rooms as a step of their own, the room they are already in left out |
 | CHAN-005o | implemented | `Chore::Move` to nowhere |
 | CHAN-005p | implemented | the rows are left out without the permission, and the title says what they are about: the thread being read, the server, or the channel |
 | CHAN-006 | implemented | the same lengths as a server, 3 hours among them, behind the same one row |

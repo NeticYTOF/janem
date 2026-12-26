@@ -362,6 +362,23 @@ fn main() -> anyhow::Result<()> {
                 app.open_overlay(janem_tui::OverlayKind::Answers);
             } else if kind == "call-audio" {
                 // a call with two people in it, so the card has something to say
+                // a call is in a voice channel, and moving somebody needs the room's number,
+                // so the fixture gives its channels numbers rather than the mock's letters
+                let room = |id: &str, name: &str| janem_tui::app::ChannelRow {
+                    id: id.to_owned(),
+                    name: name.to_owned(),
+                    is_category: false,
+                    is_voice: true,
+                    is_forum: false,
+                    is_news: false,
+                    is_stage: false,
+                    unread: false,
+                    mentions: 0,
+                    slow_mode: 0,
+                    around: None,
+                };
+                app.snapshot.channels = vec![room("6", "lounge"), room("7", "study"), room("8", "the desk")];
+                app.channel_index = 0;
                 app.voice = app.snapshot.channels.first().map(|row| row.id.clone());
                 app.voice_members = vec![
                     janem_tui::app::VoiceRow::new("7".into(), "agneya".into(), false, false),

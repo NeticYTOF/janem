@@ -868,6 +868,35 @@ What is rough:
   the row does with words that do not fit beside it is the next section.
 
 
+## The rooms somebody can be moved to are a step of their own (branch `work/agent-ui`, 2026-12-26)
+
+The list about a call had a row for every room in the server - "move agneya to study", "move agneya to
+the desk" - so a server with six voice channels put six rows in the list before anything else. One
+row, "move agneya", opens the rooms now, and the room they are already in is left out. `move_rows`
+builds them from the person the keys are on, the same way `mute_rows` and `news_rows` do.
+
+The rows about somebody in a call are built before the channel's own number is asked for: they are
+about the person, not about the channel, and a channel whose id is not a number used to hide them.
+
+What is rough:
+
+- `disconnect agneya` is still its own row above "move agneya", which is right, but the two read as
+  a pair that could be one step with a "nowhere" in it.
+- The rooms list is every voice channel in the server, so a server with twenty of them is a long
+  step with no filter box. Nobody has asked for one yet.
+
+## The call card closes on the key it says it does (branch `work/agent-ui`, 2026-12-26)
+
+The card that shows how loud each person in a call is says "esc close" in its own hint, and escape
+did nothing: `call_audio_key` knew the volume, mute and leave keys and answered every other key with
+nothing, so the box stayed up over everything. It asks the keymap for the dismiss key first now, so
+escape closes it, and a rebound key closes it too.
+
+What is rough:
+
+- Nothing else in that card was checked against its hint. The hint is a line of text and no test
+  compares it to what the keys do.
+
 ## A thread's levels are a step of their own (branch `work/agent-ui`, 2026-12-26)
 
 "tell me everything here", "tell me mentions only" and "tell me nothing" were three flat rows of the

@@ -2648,6 +2648,12 @@ fn pick_overlay(app: &mut App, kind: OverlayKind) -> Action {
 
 /// the keys of the call's card: how loud the person under the cursor is
 fn call_audio_key(app: &mut App, key: &KeyEvent) -> Action {
+    // the card's own hint says escape closes it, and none of the keys below know about escape, so
+    // without this the box stays up over everything with no way to put it away
+    if app.keymap.lookup(key) == Some(Binding::Dismiss) {
+        app.close_overlay();
+        return Action::None;
+    }
     match app.keymap.lookup(key) {
         Some(Binding::VoiceLouder) => return call_audio_step(app, true),
         Some(Binding::VoiceQuieter) => return call_audio_step(app, false),
@@ -6817,6 +6823,26 @@ fn about_here(app: &App) -> Option<janem_discord::ChannelId> {
     about.and_then(|id| id.parse::<u64>().ok()).map(janem_discord::ChannelId)
 }
 
+/// the rooms somebody in the call can be moved to, about the person the keys are on
+fn move_rows(app: &App) -> Vec<(String, Action)> {
+    use janem_discord::{ChannelId, Chore, GuildId, UserId};
+    let Some(guild) = app.selected_guild().filter(|row| row.id != "dm").and_then(|row| row.id.parse::<u64>().ok()).map(GuildId) else {
+        return Vec::new();
+    };
+    let Some(member) = app.voice_members.get(app.voice_index) else { return Vec::new() };
+    let Some(user) = member.user_id.parse::<u64>().ok().map(UserId) else { return Vec::new() };
+    let here = app.selected_channel().map(|row| row.id.clone()).unwrap_or_default();
+    app.snapshot
+        .channels
+        .iter()
+        .filter(|other| other.is_voice && other.id != here)
+        .filter_map(|other| {
+            let to = other.id.parse::<u64>().ok().map(ChannelId)?;
+            Some((other.name.clone(), Action::Chore(Chore::Move(guild, user, Some(to)))))
+        })
+        .collect()
+}
+
 /// the levels a thread can tell you about, the one that holds marked as it is
 fn thread_news_rows(app: &App) -> Vec<(String, Action)> {
     use janem_discord::Chore;
@@ -7005,8 +7031,8 @@ fn chores(app: &App) -> Vec<(String, Action)> {
         return out;
     }
     let Some(row) = app.selected_channel() else { return out };
-    let Some(channel) = number(&row.id).map(ChannelId) else { return out };
-    // the people in the call you are in, when the keys are on it
+    // the people in the call you are in, when the keys are on it. this is about them rather than
+    // about the channel, so it comes before the channel's own number is asked for
     if let Some(guild) = server
         && app.voice.as_deref() == Some(row.id.as_str())
         && let Some(member) = app.voice_members.get(app.voice_index)
@@ -7024,13 +7050,12 @@ fn chores(app: &App) -> Vec<(String, Action)> {
         }
         if app.may(permission::MOVE) {
             out.push((format!("disconnect {name}"), Action::Chore(Chore::Move(guild, user, None))));
-            for other in app.snapshot.channels.iter().filter(|other| other.is_voice && other.id != row.id) {
-                if let Some(to) = number(&other.id).map(ChannelId) {
-                    out.push((format!("move {name} to {}", other.name), Action::Chore(Chore::Move(guild, user, Some(to)))));
-                }
-            }
+            // the rooms are a step of their own: a row for each of them pushed everything else
+            // off the list, and the person is the one the keys are on either way
+            out.push((format!("move {name}"), Action::None));
         }
     }
+    let Some(channel) = number(&row.id).map(ChannelId) else { return out };
     if !row.is_category {
         out.push(("mark as read".to_owned(), Action::Chore(Chore::Read(channel))));
         // there are none in a voice channel
@@ -7223,16 +7248,17 @@ fn pick_chore(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
     // "mute for" and "notify me" open their choices in the same box rather than putting them all
     // in the list, and escape goes back to the list they were picked out of
     let second = match label.as_str() {
-        "mute for" => Some((mute_rows(app), "mute for")),
-        "notify me" => Some((news_rows(app), "notify me")),
-        "tell me when it moves" => Some((thread_news_rows(app), "tell me when it moves")),
+        "mute for" => Some((mute_rows(app), "mute for".to_owned())),
+        "notify me" => Some((news_rows(app), "notify me".to_owned())),
+        "tell me when it moves" => Some((thread_news_rows(app), "tell me when it moves".to_owned())),
+        words if words.starts_with("move ") => Some((move_rows(app), words.to_owned())),
         _ => None,
     };
     if let Some((rows, title)) = second {
         app.chores = rows;
         app.open_overlay(OverlayKind::RowActions);
         if let Some(overlay) = &mut app.overlay {
-            overlay.title = Some(title.to_owned());
+            overlay.title = Some(title);
         }
         return Action::None;
     }
@@ -13003,6 +13029,68 @@ mod tests {
         let many = rows(&app);
         assert!(many.iter().any(|row| row == "leave the group"), "{many:?}");
         assert!(!many.iter().any(|row| row == "close the dm"), "{many:?}");
+    }
+
+    #[test]
+    fn the_call_card_closes_on_the_key_it_says_it_does() {
+        let mut app = main_app();
+        app.voice_members = vec![crate::app::VoiceRow::new("7".into(), "agneya".into(), false, false)];
+        app.open_overlay(OverlayKind::CallAudio);
+        let frame = crate::dump_frame(&app, 80, 24);
+        assert!(frame.contains("esc close"), "the card says escape closes it:\n{frame}");
+        handle_key(&mut app, key(KeyCode::Esc));
+        assert!(app.overlay.is_none(), "escape has to do what the card says");
+    }
+
+    #[test]
+    fn the_rooms_somebody_can_be_moved_to_are_a_step_of_their_own() {
+        let mut app = main_app();
+        app.guild_index = app.snapshot.guilds.iter().position(|row| row.id == "1").expect("a server row");
+        app.focus = Pane::Channels;
+        let room = |id: &str, name: &str| crate::app::ChannelRow {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            is_category: false,
+            is_voice: true,
+            is_forum: false,
+            is_news: false,
+            is_stage: false,
+            unread: false,
+            mentions: 0,
+            slow_mode: 0,
+            around: None,
+        };
+        app.snapshot.channels = vec![room("6", "lounge"), room("7", "study")];
+        app.channel_index = 0;
+        app.voice = Some("6".to_owned());
+        app.voice_members = vec![crate::app::VoiceRow {
+            hush: Default::default(),
+            user_id: "7".to_owned(),
+            name: "rohan".to_owned(),
+            muted: false,
+            deaf: false,
+            local_muted: false,
+            gain: 100,
+            speaking: true,
+            stream: false,
+            video: false,
+        }];
+        open_chores(&mut app);
+        let rows: Vec<String> = app.chores.iter().map(|(words, _)| words.clone()).collect();
+        assert!(rows.iter().any(|row| row == "move rohan"), "{rows:?}");
+        assert!(!rows.iter().any(|row| row.starts_with("move rohan to")), "the rooms are not in the first list: {rows:?}");
+        // the row opens the rooms, and a room picked is the move it says
+        let at = rows.iter().position(|row| row == "move rohan").expect("the row");
+        let one = char::from(b'1' + u8::try_from(at).expect("a row near the top"));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char(one))), Action::None);
+        assert_eq!(app.overlay.as_ref().and_then(|overlay| overlay.title.clone()).as_deref(), Some("move rohan"));
+        let rooms: Vec<String> = app.chores.iter().map(|(words, _)| words.clone()).collect();
+        assert_eq!(rooms, vec!["study".to_owned()], "{rooms:?}");
+        let said = handle_key(&mut app, key(KeyCode::Char('1')));
+        assert!(
+            matches!(said, Action::Chore(janem_discord::Chore::Move(_, _, Some(to))) if to.0 == 7),
+            "{said:?}"
+        );
     }
 
     #[test]

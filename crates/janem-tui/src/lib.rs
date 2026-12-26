@@ -36,7 +36,7 @@ pub use app::{
     Snapshot,
 };
 pub use keymap::{Binding, Key, Keymap, Loaded};
-pub use run::{Action, Live, Outcome, handle_key, handle_mouse, run, suggest};
+pub use run::{Action, Live, Outcome, handle_key, handle_mouse, open_person, run, suggest};
 pub use looks::Look;
 pub use theme::{Theme, Token};
 

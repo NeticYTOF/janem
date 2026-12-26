@@ -868,6 +868,23 @@ What is rough:
   the row does with words that do not fit beside it is the next section.
 
 
+## The rows about a person name the person (branch `work/agent-ui`, 2026-12-26)
+
+`open_person` builds the rows about somebody - message them, ignore them, block them - and titled the
+box "do what" like every other list. It names the person now: "do what to agneya". `open_person` is
+public and exported so a dump can open it the way the app does, and the dump's row-actions fixture
+used to write three person rows out by hand; it calls the real opener now, so a frame of that list is
+the list a person sees rather than a copy of it.
+
+What is rough:
+
+- The dump takes the first person in the member list, which in the demo snapshot is the account
+  holder, so its frame reads "do what to aarav". A person's own rows are a real list; they are just
+  a duller thing to look at than somebody else's.
+- The title is the person's name as the list found it, so a nickname and a username show as
+  whichever one the row carried.
+
+
 ## The do-what list says what it is about (branch `work/agent-ui`, 2026-12-26)
 
 The same rows mean different things over a server, a channel and a thread, and the box was titled
@@ -877,8 +894,7 @@ when the rail has the keys, or the channel. It reads "do what to sleepy" over a 
 
 What is rough:
 
-- The rows about a person still say "do what", because they come from `open_person` rather than
-  from here. They should name the person the same way.
+- The rows about a person name the person too, from `open_person`, which is the next section.
 - The title is one line and the hint sits beside it, so a long channel name pushes the hint onto a
   line of its own in a narrow card.
 

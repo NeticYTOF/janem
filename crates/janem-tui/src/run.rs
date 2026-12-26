@@ -7004,7 +7004,7 @@ fn ask_first(app: &mut App, what: &str, action: Action) {
 }
 
 /// what can be done about somebody, whichever list or message they were found in
-fn open_person(app: &mut App, id: janem_discord::UserId, name: &str) -> Action {
+pub fn open_person(app: &mut App, id: janem_discord::UserId, name: &str) -> Action {
     use janem_discord::{Ask, Chore, model::Relationship};
     let (kind, ignored) = app.snapshot.relations.get(&id.0).copied().unwrap_or_default();
     let guild = app.selected_guild().and_then(|row| row.id.parse().ok()).map(janem_discord::GuildId);
@@ -7039,6 +7039,11 @@ fn open_person(app: &mut App, id: janem_discord::UserId, name: &str) -> Action {
     let back = app.overlay.clone().filter(|overlay| overlay.kind != OverlayKind::RowActions);
     app.chores = out;
     app.open_overlay(OverlayKind::RowActions);
+    // the list is about the person it was opened on, and says so, the same way the list about
+    // a channel or a server does
+    if let Some(overlay) = &mut app.overlay {
+        overlay.title = Some(format!("do what to {name}"));
+    }
     app.back_to = back;
     Action::None
 }
@@ -12890,6 +12895,8 @@ mod tests {
         open_person(&mut app, id, &name);
         let overlay = app.overlay.as_ref().expect("the rows about them");
         assert_eq!(overlay.kind, OverlayKind::RowActions);
+        // and the list says who it is about rather than only what can be done
+        assert_eq!(overlay.title.as_deref(), Some(format!("do what to {name}").as_str()), "{:?}", overlay.title);
         assert!(overlay.items.len() > 2, "there should be several rows to pick from");
         // every row has a key, and the numbers run down the list in order
         let keys: Vec<Option<&str>> = overlay.items.iter().map(|item| item.key.as_deref()).collect();

@@ -319,14 +319,13 @@ fn main() -> anyhow::Result<()> {
                 ];
                 app.open_overlay(janem_tui::OverlayKind::Downloads);
             } else if kind == "row-actions" {
-                // the rows about somebody, which a dump otherwise never has: what can be done
-                // about the first person in the list
-                app.chores = vec![
-                    ("message agneya".to_owned(), janem_tui::run::Action::None),
-                    ("ignore agneya".to_owned(), janem_tui::run::Action::None),
-                    ("block agneya".to_owned(), janem_tui::run::Action::None),
-                ];
-                app.open_overlay(janem_tui::OverlayKind::RowActions);
+                // the rows about somebody, opened the way the app opens them rather than written
+                // out here, so the frame is the list a person actually sees
+                if let Some(member) = app.snapshot.members.first() {
+                    let id = member.id.parse().map(janem_discord::UserId).unwrap_or(janem_discord::UserId(0));
+                    let name = member.name.clone();
+                    janem_tui::open_person(&mut app, id, &name);
+                }
             } else if kind == "answers" {
                 // a dump has searched for nothing, so the list is given the people a "who
                 // reacted" would have found, which is the list a person is picked out of

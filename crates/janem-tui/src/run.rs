@@ -12906,6 +12906,26 @@ mod tests {
     }
 
     #[test]
+    fn a_list_longer_than_nine_says_what_the_numbers_are_for() {
+        let mut app = main_app();
+        // a conversation has the longest list of rows there is: mute, call and the rest
+        app.guild_index = app.snapshot.guilds.iter().position(|row| row.id == "dm").expect("the dms row on the rail");
+        app.snapshot.channels = vec![app.snapshot.dms[0].clone()];
+        app.channel_index = 0;
+        app.snapshot.party.clear();
+        open_chores(&mut app);
+        let overlay = app.overlay.as_ref().expect("the rows about the conversation");
+        assert!(overlay.items.len() > 9, "there should be more than nine rows, there are {}", overlay.items.len());
+        // the ninth is the last one with a number on it
+        assert!(overlay.items[8].key.is_some(), "{:?}", overlay.items[8].key);
+        assert!(overlay.items[9].key.is_none(), "{:?}", overlay.items[9].key);
+        // and the box says so rather than leaving those rows looking unpickable
+        let hint = overlay.hint.clone().unwrap_or_default();
+        assert!(hint.contains("1 to 9 pick"), "{hint:?}");
+        assert!(hint.contains("enter"), "the hint still has to say what enter does: {hint:?}");
+    }
+
+    #[test]
     fn an_empty_gif_search_is_asked_again_with_enter() {
         let mut app = main_app();
         app.snapshot.gifs.clear();

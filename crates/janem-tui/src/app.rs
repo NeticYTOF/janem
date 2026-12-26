@@ -4808,9 +4808,9 @@ impl App {
                 }
                 overlay
             }
-            OverlayKind::RowActions => Overlay::of(
-                kind,
-                self.chores
+            OverlayKind::RowActions => {
+                let items: Vec<OverlayItem> = self
+                    .chores
                     .iter()
                     .enumerate()
                     .map(|(at, (words, _))| OverlayItem {
@@ -4823,8 +4823,15 @@ impl App {
                             .or_else(|| (at < 9).then(|| (at + 1).to_string())),
                         description: None,
                     })
-                    .collect(),
-            ),
+                    .collect();
+                let mut overlay = Overlay::of(kind, items);
+                // the numbers stop at nine, so a longer list says what they are for rather than
+                // leaving its last rows looking like they cannot be picked
+                if overlay.items.len() > 9 {
+                    overlay.hint = Some(format!("1 to 9 pick   {}", kind.hint(&self.keymap)));
+                }
+                overlay
+            }
             OverlayKind::Files => {
                 // the box names the folder it is showing, because a list of names with no
                 // place attached to it is a list of names

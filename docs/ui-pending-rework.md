@@ -868,6 +868,20 @@ What is rough:
   the row does with words that do not fit beside it is the next section.
 
 
+## A list longer than nine says what its numbers are for (branch `work/agent-ui`, 2026-12-26)
+
+The row numbers in this list run one to nine, so the tenth row carried no number and looked like it
+could not be picked. The box says "1 to 9 pick" in front of what enter and escape do when the list
+is longer than nine, and says nothing extra when it is not.
+
+What is rough:
+
+- The tenth row is still picked by walking to it and pressing enter, which is one key more than the
+  rows above it. Two digits would fix it and would need a second keypress of its own.
+- The line is the widest this box draws: at 60 columns it takes the whole width under the title and
+  there is no room left for anything else to be said there.
+
+
 ## The mute lengths include three hours (branch `work/agent-ui`, 2026-12-26)
 
 The quieting rows went 15 minutes, an hour, 8 hours, a day, until unmuted. Three hours is in the
@@ -875,9 +889,9 @@ list now, between an hour and 8 hours, on the channel and on the server both.
 
 What is rough:
 
-- The list is ten rows on a conversation now, and the numbers beside them stop at nine, so the last
-  row is pickable with enter but says nothing about how. A list longer than nine wants either two
-  digits or the numbers dropped.
+- The list is ten rows on a conversation, and the numbers beside them stop at nine. A longer list
+  says so in its own line now, which is the next section; two digits would be better and are not
+  what it does.
 - There is still no submenu: discord puts the lengths behind one row and this spreads them out.
 
 

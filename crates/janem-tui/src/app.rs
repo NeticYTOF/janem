@@ -1139,14 +1139,14 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
         });
         if let Some(guild) = app.selected_guild().map(|guild| guild.id.clone()) {
             items.push(OverlayItem {
-                label: "change your nickname here".to_owned(),
+                label: "nickname".to_owned(),
                 key: Some("enter".to_owned()),
                 // the row changes this server's nickname, so it says what that is now rather
                 // than only what an empty answer does; the prompt's own line carries that
                 description: Some(member.nick.clone().unwrap_or_else(|| "the name on your account".to_owned())),
             });
             items.push(OverlayItem {
-                label: "change your pronouns here".to_owned(),
+                label: "pronouns".to_owned(),
                 key: Some("enter".to_owned()),
                 // what this server shows, once it has answered for this server; until then
                 // the row says what an empty answer does, as it did before the fetch existed
@@ -1184,7 +1184,7 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
     if member.id == app.snapshot.me_id {
         items.retain(|item| {
             let this_server =
-                item.label == "change your nickname here" || item.label == "change your pronouns here";
+                item.label == "nickname" || item.label == "pronouns";
             // the way out is not a field of either half, so it is on both
             item.label == "sign out" || this_server == app.card_here
         });

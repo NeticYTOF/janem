@@ -570,6 +570,9 @@ fn rows(
     };
     let widest =
         overlay.items.iter().map(|item| cell_width(&item.label)).max().unwrap_or(0) + swatch;
+    // the card's labels are the longest in any popup of its size, and one cut short reads as a
+    // different field, so its labels get the room they ask for before the value does
+    let widest = widest + usize::from(kind == OverlayKind::Profile) * 2;
     let place = matches!(kind, OverlayKind::Switcher | OverlayKind::Threads);
     // and the value keeps a floor of its own, so a list of long labels cannot squeeze what
     // a row has to say into a word or two

@@ -627,3 +627,22 @@ What is known about the fix, from four traced attempts:
   in the window or in the veil's remembered row. The work is saved as a patch, not committed.
 - The test is `a_message_deleted_out_of_the_middle_does_not_move_what_is_under_it` in
   `ui.rs`, ignored with that diagnosis.
+
+## The card's two halves
+
+Your own card (`OverlayKind::Profile`, built by `app.rs` `profile_items`) is a form with two
+halves: `app.card_here` is false for the account's own fields (bio, name, picture, pronouns)
+and true for the ones this server keeps (nickname, pronouns here). `tab` in `run.rs` asks the
+other half and keeps the cursor where it was; the box's title says which half is open and its
+hint says tab does it. Sign out is on both, because the way out is not a field of either.
+Somebody else's card is unchanged: one card, no halves, no title.
+
+The rows on the server half are named "nickname" and "pronouns" rather than "change your
+nickname here": the box already says which half it is, and the long name was being cut to
+"change your nicknam…" by the value column (`ui/popup.rs` `rows`), which is worse than a
+short name. That is why the card also asks `rows` for two extra columns of label room.
+
+Frames: `janem --dump-frame 80x24 --overlay profile-you` and the same with `--press tab`,
+at 80x24 and 140x40, both read. Still to do on this item (roadmap "next" 1 and 2): editing
+each field where it sits rather than through a prompt, a picture pasted into the card, and
+signing out from the card (which the row already does).

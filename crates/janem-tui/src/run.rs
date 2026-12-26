@@ -5783,12 +5783,12 @@ fn pick_profile(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
         app.rename_self_prompt(&current);
         return Action::None;
     }
-    if item.label == "change your pronouns here" {
+    if item.label == "pronouns" {
         app.close_overlay();
         app.guild_pronouns_prompt();
         return Action::None;
     }
-    if item.label == "change your nickname here" {
+    if item.label == "nickname" {
         app.close_overlay();
         app.nickname_prompt();
         return Action::None;
@@ -9603,8 +9603,8 @@ mod tests {
             .as_ref()
             .map(|overlay| overlay.items.iter().map(|item| item.label.clone()).collect())
             .unwrap_or_default();
-        assert!(labels.contains(&"change your nickname here".to_owned()), "{labels:?}");
-        let at = labels.iter().position(|label| label == "change your nickname here").unwrap_or(0);
+        assert!(labels.contains(&"nickname".to_owned()), "{labels:?}");
+        let at = labels.iter().position(|label| label == "nickname").unwrap_or(0);
         if let Some(overlay) = app.overlay.as_mut() {
             overlay.selected = at;
         }
@@ -9721,7 +9721,7 @@ mod tests {
         let said = |app: &App| {
             app.overlay
                 .as_ref()
-                .and_then(|overlay| overlay.items.iter().find(|item| item.label == "change your pronouns here"))
+                .and_then(|overlay| overlay.items.iter().find(|item| item.label == "pronouns"))
                 .and_then(|item| item.description.clone())
         };
         // nothing has been asked for yet, so the row says what an empty answer does
@@ -9768,8 +9768,8 @@ mod tests {
             .as_ref()
             .map(|overlay| overlay.items.iter().map(|item| item.label.clone()).collect())
             .unwrap_or_default();
-        assert!(labels.contains(&"change your pronouns here".to_owned()), "{labels:?}");
-        let at = labels.iter().position(|label| label == "change your pronouns here").unwrap_or(0);
+        assert!(labels.contains(&"pronouns".to_owned()), "{labels:?}");
+        let at = labels.iter().position(|label| label == "pronouns").unwrap_or(0);
         if let Some(overlay) = app.overlay.as_mut() {
             overlay.selected = at;
         }
@@ -10633,7 +10633,7 @@ mod tests {
         let said = |app: &App| {
             app.overlay
                 .as_ref()
-                .and_then(|overlay| overlay.items.iter().find(|item| item.label == "change your nickname here"))
+                .and_then(|overlay| overlay.items.iter().find(|item| item.label == "nickname"))
                 .and_then(|item| item.description.clone())
         };
         // the fixture account has a nickname, so it is taken off for the first half
@@ -16367,14 +16367,14 @@ mod tests {
             "the account's own fields are on the first half: {everywhere:?}"
         );
         assert!(
-            !everywhere.iter().any(|label| label == "change your nickname here"),
+            !everywhere.iter().any(|label| label == "nickname"),
             "the server's fields are not on the first half: {everywhere:?}"
         );
         assert_eq!(title(&app).as_deref(), Some("you, everywhere"), "the box says which half it is");
         handle_key(&mut app, key(KeyCode::Tab));
         let here = labels(&app);
         assert!(
-            here.iter().any(|label| label == "change your nickname here"),
+            here.iter().any(|label| label == "nickname"),
             "the server's own field is on the second half: {here:?}"
         );
         assert!(

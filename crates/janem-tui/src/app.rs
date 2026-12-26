@@ -2577,6 +2577,9 @@ pub struct App {
     /// what the server being read shows for you, and which server answered: an answer for
     /// another server is not this one's
     pub me_guild_pronouns: Option<(String, Option<String>)>,
+    /// the row of your own card a prompt was opened from, so the card comes back with the
+    /// cursor on it once the prompt is answered or left
+    pub card_return: Option<String>,
     /// which half of your own card is open: what is true everywhere, or what is true in
     /// this server. the server's half is not the account's, so they are not on the screen
     /// at the same time
@@ -2649,6 +2652,7 @@ impl App {
             screen: Screen::default(),
             overlay: None,
             card_here: false,
+            card_return: None,
             media: std::cell::RefCell::new(crate::media::ImageCache::new()),
             sharp: Default::default(),
             hush: Default::default(),
@@ -3616,6 +3620,22 @@ impl App {
         crate::adapter::use_24_hours(self.settings.clock24);
         if !self.save_setting("ui", name, if on { "on" } else { "off" }) {
             self.notice = Some(format!("{row} is changed for this run only"));
+        }
+    }
+
+    /// the card a prompt was opened from comes back, with the cursor on the row that was
+    /// being changed: changing one field should not leave the card to be found again
+    pub fn return_to_card(&mut self) {
+        let Some(label) = self.card_return.take() else {
+            return;
+        };
+        self.open_overlay(OverlayKind::Profile);
+        if let Some(overlay) = &mut self.overlay {
+            overlay.selected = overlay
+                .items
+                .iter()
+                .position(|item| item.label == label)
+                .unwrap_or(0);
         }
     }
 
@@ -4596,6 +4616,9 @@ impl App {
         // again after it builds its prompt, and a prompt closed without an answer leaves
         // nothing behind for the next one to act on
         self.renaming_thread = None;
+        // and it was not a prompt from the card either: the card sets that again after it
+        // opens one, so a prompt opened from anywhere else gives nothing back to the card
+        self.card_return = None;
         self.overlay = Some(match kind {
             OverlayKind::Links => {
                 // the rows are the links on the message under the cursor, in the order

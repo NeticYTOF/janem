@@ -1945,6 +1945,8 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 if !app.editing {
                     app.cancel_edit();
                 }
+                // a prompt left without an answer still gives the card back
+                app.return_to_card();
                 return Action::None;
             }
             _ if wanted == Some(Binding::PinEmoji) => {
@@ -3688,6 +3690,22 @@ fn again(app: &mut App, title: &str, typed: &str, reason: &str) {
 
 /// take the typed custom status and put it to work
 fn pick_prompt(app: &mut App, text: &str) -> Action {
+    let action = answer_prompt(app, text);
+    // a refused answer keeps the prompt up with the reason in its own line, so the card only
+    // comes back once the prompt is done with: a prompt about one field is not a reason to
+    // lose the card, and a refusal is not a reason to hide why
+    let still_asking = app
+        .overlay
+        .as_ref()
+        .is_some_and(|overlay| overlay.kind == OverlayKind::Prompt);
+    if !still_asking {
+        app.return_to_card();
+    }
+    action
+}
+
+/// what an answer to the open prompt does
+fn answer_prompt(app: &mut App, text: &str) -> Action {
     // a prompt about a server answers for the server it was opened in, not for whichever one
     // the rail has been moved to since
     let opened = app.prompt_guild.take();
@@ -5818,6 +5836,7 @@ fn pick_profile(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
     if item.label == "sign out" {
         return ask_to_sign_out(app, OverlayKind::Profile);
     }
+
     if item.label == "dm" {
         // the card is about one member, so the id comes from the selection rather
         // than from the row: nothing raw ends up on screen
@@ -5842,6 +5861,8 @@ fn pick_profile(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
     if item.label == "change your bio" {
         app.close_overlay();
         app.bio_prompt();
+        // the card comes back to this row once the prompt is done with
+        app.card_return = Some("change your bio".to_owned());
         return Action::None;
     }
     if item.label == "change your name" {
@@ -5855,26 +5876,36 @@ fn pick_profile(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
             .unwrap_or_default();
         app.close_overlay();
         app.rename_self_prompt(&current);
+        // the card comes back to this row once the prompt is done with
+        app.card_return = Some("change your name".to_owned());
         return Action::None;
     }
     if item.label == "pronouns" {
         app.close_overlay();
         app.guild_pronouns_prompt();
+        // the card comes back to this row once the prompt is done with
+        app.card_return = Some("pronouns".to_owned());
         return Action::None;
     }
     if item.label == "nickname" {
         app.close_overlay();
         app.nickname_prompt();
+        // the card comes back to this row once the prompt is done with
+        app.card_return = Some("nickname".to_owned());
         return Action::None;
     }
     if item.label == "change your pronouns" {
         app.close_overlay();
         app.pronouns_prompt();
+        // the card comes back to this row once the prompt is done with
+        app.card_return = Some("change your pronouns".to_owned());
         return Action::None;
     }
     if item.label == "change your picture" {
         app.close_overlay();
         app.avatar_prompt();
+        // the card comes back to this row once the prompt is done with
+        app.card_return = Some("change your picture".to_owned());
         return Action::None;
     }
     if item.label == "start a group dm" {
@@ -16476,6 +16507,59 @@ mod tests {
             "their card has none of your fields: {theirs:?}"
         );
         assert_eq!(title(&app), None, "and no halves to name");
+    }
+
+    /// a prompt opened from the card comes back to the card, on the row it was opened from
+    #[test]
+    fn a_prompt_from_the_card_gives_the_card_back_on_that_row() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        app.open_overlay(OverlayKind::Profile);
+        let at = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "change your bio"))
+            .expect("the bio row");
+        if let Some(overlay) = app.overlay.as_mut() {
+            overlay.selected = at;
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Prompt),
+            "the bio prompt is up"
+        );
+        // leaving it without an answer puts the card back, on the row it was opened from
+        handle_key(&mut app, key(KeyCode::Esc));
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Profile),
+            "the card is back"
+        );
+        let on = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.get(overlay.selected))
+            .map(|item| item.label.clone());
+        assert_eq!(on.as_deref(), Some("change your bio"), "with the cursor on that row");
+        // and an answer does the same
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.editing_bio, "the bio prompt is up again");
+        app.overlay.as_mut().unwrap().query = "a new bio".to_owned();
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Profile),
+            "the card comes back after the answer too"
+        );
+        assert!(!app.editing_bio, "and the prompt is no longer the one waiting");
     }
 
     /// a settings row that is a level moves with the arrows, in place

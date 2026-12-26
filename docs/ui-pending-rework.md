@@ -1254,3 +1254,34 @@ written to do, and the code says so where it happens. the coverage row now says 
 instead of listing it as missing.
 
 
+
+## A list over a form, without the form going away (planned, not built)
+
+Discord keeps the card on screen under the list you open from it: you pick a colour and the
+card is still there behind it when the list closes. janem does not. `App.overlay` is one
+slot, so opening a list from the profile card replaces the card, and the card comes back
+afterwards only because `App.card_return` remembers which row it was on and `return_to_card`
+reopens it. The form is gone while the list is up, and escape from the list closes to
+nothing rather than to the form.
+
+What is already there to build on:
+
+- `App::open_overlay` sets the one slot. `App::return_to_card` reopens `OverlayKind::Profile`
+  and puts the cursor back on `card_return`'s row, so the coming-back half works.
+- what is behind a popup is already dimmed by the frame: `sharp.rs` takes the paper and how
+  far a popup has dimmed the room, and `App` keeps how far (`app.rs` "how far a popup has
+  dimmed what is behind it, this frame"). So a form drawn under a list does not need a new
+  way of being quiet; it needs to be drawn.
+- the prompts that a form opens are one run of them: `app.rs` 2944 to 3102, the picture, the
+  pronouns, the nickname and the name, each `open_overlay(OverlayKind::Prompt)`.
+
+The shape that fits: an `under: Option<Box<Overlay>>` on `App`, set when a list is opened
+from a form and cleared when the list closes. The frame draws `under` first with the room
+dimmed, then the list over it. Escape pops back to `under` instead of closing to nothing,
+and picking a row pops back and applies the choice, which is what `return_to_card` does
+today with less on the screen.
+
+That is a change to the one-slot assumption, so it is worth doing when the machine can build
+and a frame can be looked at: three overlays in the app already assume they are alone.
+
+

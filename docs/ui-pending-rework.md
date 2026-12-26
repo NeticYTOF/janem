@@ -673,3 +673,22 @@ What is rough:
   is a background colour, so a plain `--dump-frame` shows where the letters landed rather than the
   block itself. `dump_frame_ansi` carries the colour.
 
+
+## A name picked out of a list goes back to it (branch `work/agent-ui`, 2026-12-26)
+
+Picking somebody out of a list opened their actions and forgot the list, so a name read out of
+"who reacted", or out of the people list, was the end of that list: putting the actions away went
+back to the message and the list had to be found again. `App::back_to` holds the list a person was
+picked out of. `open_person` puts it there, and `close_overlay` puts that list back on the row the
+keys were on when the actions are dismissed. Picking an action is a decision, so `pick_overlay`
+drops the memory first and the list does not come back over what the pick opened.
+
+What is rough:
+
+- The list comes back as it was rather than as it now is: somebody blocked from their own action row
+  is still listed where they were until the list is opened again.
+- One level only. A list opened from a card that was itself opened from a list remembers the one it
+  was opened from, not the whole way back.
+- The card a prompt was opened from has its own way back (`card_return`), which this does not touch,
+  so a prompt opened from a card still returns to the card rather than to a list behind it.
+

@@ -94,7 +94,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | POPUP-019 | partial | the status is OverlayKind::Choice in the settings. missing: coming back to the profile after it |
 | POPUP-020 | implemented | OverlayKind::Reactions filters, picks and pins with ctrl+f, and 1-9 gives the reaction on that row (`run.rs` KeyCode::Char digit arm, `pick_reaction`); a digit past the end says the row is not there. `a_digit_gives_the_reaction_on_that_row` |
 | POPUP-021 | partial | a digit votes at once, `tui/run.rs`. missing: a list to tick several answers in before sending them |
-| POPUP-022 | partial | `Ask::Reactors` lists them and enter opens the person. missing: going back to the list |
+| POPUP-022 | implemented | `Ask::Reactors` lists them, enter opens the person, and putting their actions away puts the list back where it was (`App::back_to`) |
 | POPUP-023 | absent | OverlayKind::Debug shows facts and no log, which is a file, `discord/diary.rs` |
 | POPUP-024 | implemented | OverlayKind::Keymap |
 | POPUP-025 | partial | OverlayKind::Switcher filters and picks, and the caret moves in the line with the arrows, home and end, and delete takes out what it is on (`Overlay::move_cursor`). missing: ctrl+c quits janem |

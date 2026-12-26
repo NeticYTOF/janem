@@ -2278,6 +2278,9 @@ pub struct App {
     pub screen: Screen,
     /// the overlay above it, when one is open
     pub overlay: Option<Overlay>,
+    /// the list somebody was picked out of, put back when what was opened about them is put
+    /// away: a name read out of "who reacted" should not lose the rest of them
+    pub back_to: Option<Overlay>,
     /// decoded images, kept between frames
     pub media: std::cell::RefCell<crate::media::ImageCache>,
     /// and the same as real pictures, where the terminal takes them
@@ -2710,6 +2713,7 @@ impl App {
             edit_target: None,
             screen: Screen::default(),
             overlay: None,
+            back_to: None,
             card_here: false,
             card_return: None,
             media: std::cell::RefCell::new(crate::media::ImageCache::new()),
@@ -4707,6 +4711,7 @@ impl App {
         // and it was not a prompt from the card either: the card sets that again after it
         // opens one, so a prompt opened from anywhere else gives nothing back to the card
         self.card_return = None;
+        self.back_to = None;
         self.overlay = Some(match kind {
             OverlayKind::Links => {
                 // the rows are the links on the message under the cursor, in the order
@@ -5248,7 +5253,13 @@ impl App {
 
     /// close whatever is on top
     pub fn close_overlay(&mut self) {
-        self.overlay = None;
+        // a list that somebody was picked out of comes back when what was opened about them is
+        // put away, and it comes back where it was: the row the keys were on is still the row
+        // they are on
+        let back = self.back_to.take().filter(|_| {
+            self.overlay.as_ref().is_some_and(|overlay| overlay.kind == OverlayKind::RowActions)
+        });
+        self.overlay = back;
         // a look that was only being tried on comes off with the list
         if let Some(look) = self.look_before.take() {
             self.theme.wear(look);

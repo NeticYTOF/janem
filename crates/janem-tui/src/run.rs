@@ -2505,6 +2505,11 @@ fn pick_overlay(app: &mut App, kind: OverlayKind) -> Action {
     if kind == OverlayKind::People {
         return pick_people(app);
     }
+    // a pick is a decision, so the list behind the actions is not put back over what the
+    // pick opened. the list itself is kept, because a pick that opens somebody's actions is
+    // the one case where it does come back
+    app.back_to = None;
+    let list = app.overlay.clone();
     let picked = app
         .overlay
         .as_ref()
@@ -2513,7 +2518,7 @@ fn pick_overlay(app: &mut App, kind: OverlayKind) -> Action {
     // with it
     let typed = app.overlay.as_ref().map(|overlay| overlay.query.clone()).unwrap_or_default();
     app.close_overlay();
-    match kind {
+    let action = match kind {
         OverlayKind::Actions => pick_message_action(app, picked.as_ref()),
         OverlayKind::RowActions => pick_chore(app, picked.as_ref()),
         OverlayKind::Answers => pick_answer(app, picked.as_ref()),
@@ -2548,7 +2553,15 @@ fn pick_overlay(app: &mut App, kind: OverlayKind) -> Action {
         OverlayKind::Gifs => gif_enter(app, picked.as_ref(), &typed),
         OverlayKind::Stickers => pick_sticker(app, picked.as_ref()),
         _ => Action::None,
+    };
+    // a pick that opened somebody's actions remembers the list they were read in, so putting
+    // the actions away goes back to it rather than to the message under it
+    if app.back_to.is_none()
+        && app.overlay.as_ref().is_some_and(|overlay| overlay.kind == OverlayKind::RowActions)
+    {
+        app.back_to = list;
     }
+    action
 }
 
 /// the keys of the call's card: how loud the person under the cursor is
@@ -6887,8 +6900,12 @@ fn open_person(app: &mut App, id: janem_discord::UserId, name: &str) -> Action {
         row(format!("block {name}"), Action::Chore(Chore::Block(id)));
     }
     app.chore_asked = None;
+    // where the person was read about is remembered, so putting their actions away goes back
+    // to the list they were found in rather than to the message under it
+    let back = app.overlay.clone().filter(|overlay| overlay.kind != OverlayKind::RowActions);
     app.chores = out;
     app.open_overlay(OverlayKind::RowActions);
+    app.back_to = back;
     Action::None
 }
 
@@ -12506,6 +12523,36 @@ mod tests {
 
     #[test]
     #[test]
+    #[test]
+    fn a_person_picked_out_of_a_list_goes_back_to_it() {
+        let mut app = main_app();
+        let (id, name) = {
+            let member = &app.snapshot.members[0];
+            (janem_discord::UserId(member.id.parse().expect("an id")), member.name.clone())
+        };
+        app.open_overlay(OverlayKind::People);
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = 1;
+        }
+        open_person(&mut app, id, &name);
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::RowActions));
+        // putting the actions away puts back the list they were picked out of, on its own row
+        handle_key(&mut app, key(KeyCode::Esc));
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| (overlay.kind, overlay.selected)),
+            Some((OverlayKind::People, 1)),
+            "the list should come back where it was"
+        );
+        // and picking an action is a decision: the list does not come back over what it opened
+        open_person(&mut app, id, &name);
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert_ne!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::People),
+            "the list should not come back over the action that was picked"
+        );
+    }
+
     fn a_filter_is_corrected_where_the_caret_is() {
         let mut app = main_app();
         app.open_overlay(OverlayKind::Switcher);

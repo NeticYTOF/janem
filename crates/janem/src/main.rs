@@ -318,6 +318,25 @@ fn main() -> anyhow::Result<()> {
                     },
                 ];
                 app.open_overlay(janem_tui::OverlayKind::Downloads);
+            } else if kind == "answers" {
+                // a dump has searched for nothing, so the list is given the people a "who
+                // reacted" would have found, which is the list a person is picked out of
+                app.answers = app
+                    .snapshot
+                    .members
+                    .iter()
+                    .take(3)
+                    .map(|member| janem_discord::Row {
+                        text: format!("{} put an emoji on it", member.name),
+                        person: member
+                            .id
+                            .parse()
+                            .ok()
+                            .map(|id| (janem_discord::UserId(id), member.name.clone())),
+                        ..Default::default()
+                    })
+                    .collect();
+                app.open_overlay(janem_tui::OverlayKind::Answers);
             } else if kind == "call-audio" {
                 // a call with two people in it, so the card has something to say
                 app.voice = app.snapshot.channels.first().map(|row| row.id.clone());
@@ -2142,6 +2161,7 @@ fn overlay_kind(kind: &str) -> anyhow::Result<janem_tui::OverlayKind> {
     "accounts" => janem_tui::OverlayKind::Accounts,
     "colours" => janem_tui::OverlayKind::Colours,
     "people" => janem_tui::OverlayKind::People,
+    "answers" => janem_tui::OverlayKind::Answers,
     "files" => janem_tui::OverlayKind::Files,
     "thread-edit" => janem_tui::OverlayKind::ThreadEdit,
     "downloads" => janem_tui::OverlayKind::Downloads,

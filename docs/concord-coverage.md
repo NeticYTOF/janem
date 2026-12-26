@@ -150,8 +150,8 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | CHAN-005f | partial | the pins are a popup, OverlayKind::Pins. missing: them as a conversation to scroll |
 | CHAN-005g | partial | OverlayKind::Threads lists a server's. missing: a view for one channel, only its closed ones are asked for alone |
 | CHAN-005h | partial | `Chore::Read`. missing: it is offered when nothing is unread too |
-| CHAN-005i | partial | `Chore::Close`. missing: a row of its own, it shares one with leaving a group |
-| CHAN-005j | partial | the same row, and it asks first. missing: a row of its own |
+| CHAN-005i | implemented | `Chore::Close`, one row that says which it is: more than one other person in the conversation reads "leave the group", otherwise "close the dm" |
+| CHAN-005j | implemented | the same row, and it asks first |
 | CHAN-005k | partial | `Chore::Mute` in the same flat list of lengths. missing: the submenu, and 3 hours |
 | CHAN-005l | implemented | `tui/run.rs` chores with `Chore::ServerMute` |
 | CHAN-005m | implemented | `tui/run.rs` chores with `Chore::ServerDeafen` |

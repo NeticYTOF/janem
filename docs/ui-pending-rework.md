@@ -868,6 +868,23 @@ What is rough:
   the row does with words that do not fit beside it is the next section.
 
 
+## A conversation row says whether it closes or leaves (branch `work/agent-ui`, 2026-12-26)
+
+Closing a direct message and leaving a group are one call to discord, so the row said "close the dm,
+or leave the group" and made the reader work out which applied. `chores` reads the party of the
+conversation being read now: more than one other person in it and the row says "leave the group",
+otherwise "close the dm". It still asks before it does it.
+
+What is rough:
+
+- The count is of the party, which is the recipients of the conversation, so a group of two people
+  and the account holder reads as a group and a one-to-one reads as a dm. A conversation discord
+  has told us nothing about reads as a dm.
+- The demo fixture for a dm listed the account holder among its recipients, which made the first
+  frame of this read "leave the group" about a one-to-one conversation. It lists only the other
+  person now.
+
+
 ## A preview that does not fit beside the row is said under it (branch `work/agent-ui`, 2026-12-26)
 
 `list_rows` in `ui/popup.rs` already knew how to say a value under its label, which the member card

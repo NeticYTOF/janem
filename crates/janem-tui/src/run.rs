@@ -6972,7 +6972,10 @@ fn chores(app: &App) -> Vec<(String, Action)> {
         } else if !app.snapshot.calls.contains(&row.id) && app.shut_out().is_none() {
             out.push((format!("call {}", row.name), Action::Call { channel }));
         }
-        out.push(("close the dm, or leave the group".to_owned(), Action::Chore(Chore::Close(channel))));
+        // closing a dm and leaving a group are the same call, so the row says which one it is:
+        // a conversation with more than one other person in it is a group
+        let words = if app.snapshot.party.len() > 1 { "leave the group" } else { "close the dm" };
+        out.push((words.to_owned(), Action::Chore(Chore::Close(channel))));
     }
     out
 }
@@ -12878,6 +12881,27 @@ mod tests {
         // and the number does what the row says rather than only saying it
         let wanted = app.chores[1].1.clone();
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('2'))), wanted);
+    }
+
+    #[test]
+    fn a_conversation_row_says_whether_it_closes_or_leaves() {
+        let mut app = main_app();
+        // stand on the conversations, with the one being read in the channel list
+        app.guild_index = app.snapshot.guilds.iter().position(|row| row.id == "dm").expect("the dms row on the rail");
+        let conversation = app.snapshot.dms[0].clone();
+        app.snapshot.channels = vec![conversation];
+        app.channel_index = 0;
+        app.snapshot.party.clear();
+        let rows = |app: &App| chores(app).into_iter().map(|(words, _)| words).collect::<Vec<_>>();
+        // one person on the other end is a dm, and the row says that is what it closes
+        let one = rows(&app);
+        assert!(one.iter().any(|row| row == "close the dm"), "{one:?}");
+        assert!(!one.iter().any(|row| row == "leave the group"), "{one:?}");
+        // more than one is a group, and the same call is named for what it does there
+        app.snapshot.party = app.snapshot.members.iter().take(2).cloned().collect();
+        let many = rows(&app);
+        assert!(many.iter().any(|row| row == "leave the group"), "{many:?}");
+        assert!(!many.iter().any(|row| row == "close the dm"), "{many:?}");
     }
 
     #[test]

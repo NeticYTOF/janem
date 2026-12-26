@@ -1940,7 +1940,9 @@ fn main_fixture(app: &mut App, name: &str) -> anyhow::Result<()> {
             room.channels = room.dms.clone();
             room.channel_name = "sleepy".to_owned();
             room.channel_topic = None;
-            room.party = room.members.iter().filter(|member| member.name == "sleepy" || member.name == "aarav").cloned().collect();
+            // a dm is with the other person: the account holder is not one of its recipients,
+            // and listing them here made a one-to-one conversation read as a group
+            room.party = room.members.iter().filter(|member| member.name == "sleepy").cloned().collect();
             room.members.clear();
             room.member_count = 0;
             room.threads.clear();

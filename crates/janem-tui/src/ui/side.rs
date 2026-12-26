@@ -398,6 +398,9 @@ pub(super) fn glyph(theme: &Theme, channel: &ChannelRow) -> &'static str {
         theme.icons.voice_channel
     } else if channel.is_forum {
         theme.icons.forum_channel
+    } else if channel.is_news {
+        // a channel the server posts in reads as one at a glance rather than only by name
+        theme.icons.announcement_channel
     } else {
         theme.icons.text_channel
     }
@@ -533,7 +536,7 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
         let people = dms && app.snapshot.dms.iter().any(|dm| dm.id == channel.id);
         // nearly everything is a place to talk, so only what is not says what it is, at the end
         // of its row where it leaves the names in one straight column
-        if right.is_empty() && (channel.is_voice || channel.is_forum) {
+        if right.is_empty() && (channel.is_voice || channel.is_forum || channel.is_news) {
             right.push(Span::styled(glyph(theme, channel), theme.style(Token::Faint)));
         }
         // and somebody who is around says so in the same place. who is not goes without: a

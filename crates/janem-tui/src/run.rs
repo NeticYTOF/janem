@@ -16517,6 +16517,25 @@ mod tests {
         assert_eq!(title(&app), None, "and no halves to name");
     }
 
+    /// an announcement channel is marked as one in the list
+    #[test]
+    fn an_announcement_channel_is_marked_as_one() {
+        let mut app = main_app();
+        let at = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| row.is_news)
+            .expect("an announcement channel in the list");
+        let mark = app.theme.icons.announcement_channel;
+        let frame = crate::dump_frame(&app, 80, 24);
+        assert!(frame.contains(mark), "the announcement channel is marked: {frame}");
+        // and with none in the list the mark is nowhere
+        app.snapshot.channels[at].is_news = false;
+        let frame = crate::dump_frame(&app, 80, 24);
+        assert!(!frame.contains(mark), "a plain channel keeps its own mark: {frame}");
+    }
+
     /// delete in the inbox marks the row read: off the list here, and told to discord
     #[test]
     fn delete_in_the_inbox_marks_the_row_read_and_takes_it_off_the_list() {

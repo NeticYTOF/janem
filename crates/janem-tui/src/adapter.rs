@@ -461,6 +461,8 @@ fn channel_row(cache: &janem_discord::Cache, channel: &Channel) -> ChannelRow {
         is_category: channel.is_category(),
         is_voice: channel.is_spoken(),
         is_forum: channel.is_forum(),
+        // an announcement channel is one the server posts in, not one people talk in
+        is_news: channel.kind == 5,
         unread: cache.is_unread(channel.id),
         slow_mode: channel.rate_limit_per_user.unwrap_or(0) as u64,
         around: person.and_then(|person| cache.around(person)),

@@ -47,7 +47,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | SHELL-007b | partial | `tui/run.rs` dispatch on Dismiss leaves a thread, then a forum, then goes back a pane. missing: the pins as a level of it, they are a popup |
 | SHELL-007c | partial | `tui/run.rs` dispatch opens a server, a channel or a person. missing: on a message it opens the menu rather than its thread or file |
 | SHELL-007d | implemented | `tui/run.rs` load_older and at_a_gap, from single steps and half pages |
-| SHELL-007e | partial | search on `/` and a channel filter on ctrl+f. missing: a search over the people and a filter over the servers |
+| SHELL-007e | partial | search on `/`, and tab on the box narrows it to the channel or widens it to the whole server, with the box saying which while it is on (`tui/run.rs` 1977). the inbox has the same tab for one server. missing: a search over the people |
 | SHELL-007f | partial | `tui/keymap.rs` Keymap::leader_step reaches the settings, the inbox and the switcher. hiding and showing a pane is `H` on its own pane, not a leader letter. missing: your own profile and a redraw |
 | SHELL-007g | implemented | v joins and leaves, s shares, ctrl+t opens the microphone, alt+m deafens and undeafens (`Command::SetDeaf`, kept in `ui.self_deaf`) |
 | SHELL-007h | absent | the settings are one list, `tui/app.rs` OverlayKind::Settings |

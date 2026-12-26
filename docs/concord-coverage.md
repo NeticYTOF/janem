@@ -1,4 +1,5 @@
 
+
 # coverage
 
 every row of the feature inventory, judged against the code of this repository by reading it.
@@ -65,7 +66,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | SHELL-016 | implemented | `tui/run.rs` key_press gives every key to the popup while there is one, OverlayKind::typed and OverlayKind::filters say what letters do |
 | SHELL-016a | implemented | `tui/app.rs` App has one overlay at a time |
 | SHELL-016b | partial | a form is a run of prompts and choices, each in place of the one before. missing: a list over a form that stays open under it |
-| SHELL-017 | partial | `tui/run.rs` overlay keys walk by row and by page. missing: keys for the first and last row, and scopes of their own in the keymap |
+| SHELL-017 | partial | `tui/run.rs` overlay keys walk by row, by page, and home and end reach the first and last row (the tests at 9385 and 17749 walk them). missing: scopes of their own in the keymap |
 | SHELL-018 | absent | the arrows are the fixed movement, ctrl+n and ctrl+p are other actions |
 | SHELL-019 | implemented | `tui/app.rs` overlay_for builds OverlayKind::Keymap out of the keymap in use |
 | SHELL-020 | implemented | `tui/keymap.rs` Keymap::leader_step narrows the window to what can still come |

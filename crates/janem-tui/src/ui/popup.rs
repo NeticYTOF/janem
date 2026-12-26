@@ -664,7 +664,13 @@ fn rows(
             } else {
                 Token::Faint
             };
-            right.push(Span::styled(fit(&description, room / 2), theme.style(token)));
+            // a thread's words are what the row is for, so one that does not fit beside the
+            // name is said under it whole rather than cut to a line and a half
+            if cell_width(&description) > room / 2 {
+                under = Some((description.clone(), token));
+            } else {
+                right.push(Span::styled(fit(&description, room / 2), theme.style(token)));
+            }
         }
         // enter picks the row under the cursor in every list there is, so only that row
         // says so. an account's key is its id, which is nobody's business
@@ -751,15 +757,16 @@ fn rows(
         });
         // a value that had more to say than its column allows says it under the label
         if let Some((said, token)) = under {
-            owners.push(None);
-            out.push(Row {
-                left: vec![
-                    Span::raw("  "),
-                    Span::styled(fit(&said, room.saturating_sub(2)), theme.style(token)),
-                ],
-                inert: true,
-                ..Row::default()
-            });
+            // the words go on under the row whole, over as many lines as they take and no
+            // more than three: a card four rows taller hides the way out of it
+            for line in wrap(&said, room.saturating_sub(2)).into_iter().take(3) {
+                owners.push(None);
+                out.push(Row {
+                    left: vec![Span::raw("  "), Span::styled(line, theme.style(token))],
+                    inert: true,
+                    ..Row::default()
+                });
+            }
         }
     }
     Listed { rows: out, owners, selected, cut, whole: whole_words }

@@ -816,8 +816,6 @@ carried stays, because the list is sorted by it and a snowflake sorts without a 
 
 What is rough:
 
-- The words are cut at 60 characters in the adapter, before the row knows how much room it has, so
-  a wide card still shows a shortened line rather than more of it.
 - A thread whose newest message is not in the cache says nothing, so a list read before the channel
   has been loaded reads as names again.
 
@@ -866,7 +864,22 @@ whole sentence now and the card fits what it has room for.
 What is rough:
 
 - Nothing changed on the screen at 80x24 or 140x40, which is what taught the lesson: the card's own
-  fitting was the cut all along, so the cap only mattered for a card wider than 140 columns. The
-  next step is to say a preview that does not fit under the row, the way the card says a value that
-  does not fit beside its label, rather than fitting it to one line.
+  fitting was the cut all along, so the cap only mattered for a card wider than 140 columns. What
+  the row does with words that do not fit beside it is the next section.
+
+
+## A preview that does not fit beside the row is said under it (branch `work/agent-ui`, 2026-12-26)
+
+`list_rows` in `ui/popup.rs` already knew how to say a value under its label, which the member card
+used for a long line. A thread row's preview goes the same way now when it is wider than half the
+card: the words are wrapped under the name over up to three lines rather than cut to one. At 60x18
+the whole sentence reads over four wrapped lines inside the card; at 80x24 over three; at 140x40 and
+200x50 over two. A preview that fits beside the name is still said there.
+
+What is rough:
+
+- Three lines is the cap. A preview longer than that in a narrow card still stops without the rest
+  of the sentence and without saying there is more.
+- A list mixes the two placements, so two rows can be different heights for no reason a reader can
+  see. Whether every preview should go under the name is a design call nobody has made.
 

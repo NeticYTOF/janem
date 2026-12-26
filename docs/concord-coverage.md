@@ -105,7 +105,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | POPUP-030 | partial | OverlayKind::ThreadEdit renames and closes, `tui/run.rs` chores has the tags, the slow mode and the quiet time. missing: one form for all of it |
 | POPUP-031 | partial | OverlayKind::CallAudio turns somebody up and down. missing: muting them from it, that is a key in the channel list |
 | POPUP-032 | implemented | `tui/ui/talk.rs` notice takes no keys |
-| POPUP-033 | partial | OverlayKind::Downloads lists the files with where each one went, why it failed, or that it is still fetching, and enter opens the one under the cursor (`tui/app.rs` downloads, `pick_download`). missing: how far a fetch has got while it runs |
+| POPUP-033 | partial | OverlayKind::Downloads lists the files with where each one went, why it failed, or that it is still fetching, enter opens the one under the cursor, and delete takes off the ones that are finished (`App::forget_finished_downloads`). missing: how far a fetch has got while it runs |
 | POPUP-034 | implemented | `tui/sharp.rs` Sharp::gather puts emoji pictures over the cells they were marked in |
 
 ## GUILD

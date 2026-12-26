@@ -1920,6 +1920,21 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
             }
             // a row of the inbox is a mention or a dm that has been read: delete marks it
             // read here and tells discord, so it stops being waiting news
+            // the downloads list only grows, so a key takes off the ones that are finished
+            KeyCode::Delete if kind == OverlayKind::Downloads => {
+                let gone = app.forget_finished_downloads();
+                app.notice = Some(match gone {
+                    0 => "nothing finished to clear".to_owned(),
+                    1 => "one finished download cleared".to_owned(),
+                    many => format!("{many} finished downloads cleared"),
+                });
+                let at = app.overlay.as_ref().map(|overlay| overlay.selected).unwrap_or(0);
+                app.open_overlay(OverlayKind::Downloads);
+                if let Some(overlay) = &mut app.overlay {
+                    overlay.selected = at.min(overlay.items.len().saturating_sub(1));
+                }
+                return Action::None;
+            }
             KeyCode::Delete if kind == OverlayKind::Inbox => {
                 return match app.forget_inbox_row() {
                     Some(id) => Action::Chore(janem_discord::Chore::Forget(id)),
@@ -12593,6 +12608,33 @@ mod tests {
     #[test]
     #[test]
     #[test]
+    #[test]
+    fn delete_clears_the_downloads_that_are_finished() {
+        let mut app = main_app();
+        app.downloads = vec![
+            crate::app::DownloadRow { name: "cron.log".to_owned(), state: crate::app::DownloadState::Fetching },
+            crate::app::DownloadRow {
+                name: "sample.png".to_owned(),
+                state: crate::app::DownloadState::Saved("/downloads/sample.png".to_owned()),
+            },
+            crate::app::DownloadRow {
+                name: "notes.zip".to_owned(),
+                state: crate::app::DownloadState::Failed("no room on the disk".to_owned()),
+            },
+        ];
+        app.open_overlay(OverlayKind::Downloads);
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.items.len()), Some(3));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Delete)), Action::None);
+        // the one still coming stays, because it is still news
+        let names: Vec<String> =
+            app.overlay.as_ref().map(|overlay| overlay.items.iter().map(|item| item.label.clone()).collect()).unwrap_or_default();
+        assert_eq!(names, ["cron.log"]);
+        assert_eq!(app.notice.as_deref(), Some("2 finished downloads cleared"));
+        // and with nothing left to clear it says so rather than doing nothing at all
+        assert_eq!(handle_key(&mut app, key(KeyCode::Delete)), Action::None);
+        assert_eq!(app.notice.as_deref(), Some("nothing finished to clear"));
+    }
+
     fn the_search_box_can_ask_the_whole_server() {
         let mut app = main_app();
         // the id a real account's channel has is a number, and the ask carries one: the mock's

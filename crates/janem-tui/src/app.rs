@@ -4939,7 +4939,8 @@ impl App {
                 ));
                 overlay
             }
-            OverlayKind::Downloads => Overlay::of(
+            OverlayKind::Downloads => {
+                let mut overlay = Overlay::of(
                 kind,
                 self.downloads
                     .iter()
@@ -4954,7 +4955,11 @@ impl App {
                         }),
                     })
                     .collect(),
-            ),
+                );
+                // the list only grows while janem is open, so the key that empties it says so
+                overlay.hint = Some("delete clears the ones that are done".to_owned());
+                overlay
+            }
             OverlayKind::ThreadEdit => Overlay::of(
                 kind,
                 vec![
@@ -5268,6 +5273,16 @@ impl App {
         if self.jump_to.take_if(|(_, wanted)| wanted == message).is_some() && read {
             self.wrong("that message is not there any more");
         }
+    }
+
+    /// take the fetches that are done off the list, and say how many went
+    ///
+    /// the list only grows while janem is open, and a row that is finished has said all it
+    /// is going to say. one still being fetched stays, because it is still news
+    pub fn forget_finished_downloads(&mut self) -> usize {
+        let before = self.downloads.len();
+        self.downloads.retain(|row| matches!(row.state, DownloadState::Fetching));
+        before - self.downloads.len()
     }
 
     /// close whatever is on top

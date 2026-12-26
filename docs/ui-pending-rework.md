@@ -763,3 +763,19 @@ What is rough:
 - The results of a server search land in the "found" list, not in the search box, so the box closes
   and the list opens over the channel that was being read.
 
+
+## The downloads list can be emptied of what is done (branch `work/agent-ui`, 2026-12-26)
+
+The list only grows while janem is open, and a row that is saved or failed has said all it is going
+to say. Delete takes those off, and says how many went. A row still being fetched stays, because it
+is still news. The box's line says what the key does, and with nothing finished to clear the notice
+says so rather than the key doing nothing at all.
+
+What is rough:
+
+- Delete is the same key that takes a mention off the inbox, so it means "off this list" in two
+  places with two different lifetimes: the inbox row is told to discord, a download row is only
+  forgotten here.
+- What was fetched is not deleted from the disk, only from the list. The path on the row is the only
+  way back to the file.
+

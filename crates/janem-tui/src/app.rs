@@ -1508,9 +1508,10 @@ impl OverlayKind {
         match self {
             Self::Confirm => format!("y deletes it   {close} keeps it"),
             Self::Looks => format!("{pick} keep it   {close} put it back"),
-            Self::Reactions => {
-                format!("{pick} pick   {} pin   {close} close", keymap.first_label(Binding::PinEmoji))
-            }
+            Self::Reactions => format!(
+                "{pick} pick   1-9 pick a row   {} pin   {close} close",
+                keymap.first_label(Binding::PinEmoji)
+            ),
             Self::Prompt => format!("{pick} saves   {close} cancels   empty clears it"),
             // a card that only reads has nothing to pick, so it does not offer a key
             // that would do nothing

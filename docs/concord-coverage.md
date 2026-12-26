@@ -92,7 +92,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | POPUP-017 | implemented | `Ask::Person` answered by `discord/ask.rs` person_rows as a list that walks |
 | POPUP-018 | partial | your own card opens a prompt for each field. missing: the form with its server tab, pasting a picture, and signing out from it |
 | POPUP-019 | partial | the status is OverlayKind::Choice in the settings. missing: coming back to the profile after it |
-| POPUP-020 | partial | OverlayKind::Reactions filters, picks and pins with ctrl+f. missing: picking by a digit |
+| POPUP-020 | implemented | OverlayKind::Reactions filters, picks and pins with ctrl+f, and 1-9 gives the reaction on that row (`run.rs` KeyCode::Char digit arm, `pick_reaction`); a digit past the end says the row is not there. `a_digit_gives_the_reaction_on_that_row` |
 | POPUP-021 | partial | a digit votes at once, `tui/run.rs`. missing: a list to tick several answers in before sending them |
 | POPUP-022 | partial | `Ask::Reactors` lists them and enter opens the person. missing: going back to the list |
 | POPUP-023 | absent | OverlayKind::Debug shows facts and no log, which is a file, `discord/diary.rs` |

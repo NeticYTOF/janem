@@ -1875,6 +1875,27 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
             // with the keys it says rather than with keys only the code knows. on a line that
             // is typed in, a letter the file gave to closing is a letter, so esc closes
             // there whatever the file says: a popup must never trap anybody
+            // a digit gives the reaction on that row without walking to it: the list is long
+            // and the one wanted is usually a few rows down, which is how the reference does it
+            KeyCode::Char(digit @ '1'..='9') if kind == OverlayKind::Reactions => {
+                let at = digit as usize - '1' as usize;
+                let row = app.overlay.as_ref().and_then(|overlay| {
+                    let rows = overlay.filtered();
+                    rows.get(at).map(|item| crate::app::OverlayItem {
+                        label: item.label.clone(),
+                        key: item.key.clone(),
+                        description: item.description.clone(),
+                    })
+                });
+                let Some(item) = row else {
+                    app.notice = Some("that row is not there".to_owned());
+                    return Action::None;
+                };
+                if let Some(overlay) = &mut app.overlay {
+                    overlay.selected = at;
+                }
+                return pick_reaction(app, Some(&item));
+            }
             _ if wanted == Some(Binding::Dismiss) || (typing && key.code == KeyCode::Esc) => {
                 app.forget_pending();
                 app.close_overlay();
@@ -16402,6 +16423,35 @@ mod tests {
             "their card has none of your fields: {theirs:?}"
         );
         assert_eq!(title(&app), None, "and no halves to name");
+    }
+
+    /// a digit gives the reaction on that row without walking to it
+    #[test]
+    fn a_digit_gives_the_reaction_on_that_row() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Reactions);
+        let rows: Vec<Option<String>> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|item| item.description.clone()).collect())
+            .unwrap_or_default();
+        let at = rows
+            .iter()
+            .position(|row| row.as_deref().is_some_and(|sent| sent != "custom"))
+            .expect("a row with a reaction to send");
+        assert!(at < 9, "the row is one a digit can reach: {at}");
+        let sent = rows[at].clone().unwrap_or_default();
+        let digit = char::from(b'1' + at as u8);
+        let said = handle_key(&mut app, key(KeyCode::Char(digit)));
+        assert_eq!(
+            said,
+            Action::React {
+                channel: app.reading_channel().unwrap_or_default(),
+                message: app.selected_message().map(|message| message.id.clone()).unwrap_or_default(),
+                emoji: sent,
+            },
+            "the digit gave the reaction on row {at}"
+        );
     }
 
     #[test]

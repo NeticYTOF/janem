@@ -77,9 +77,9 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | --- | --- | --- |
 | POPUP-001 | partial | OverlayKind::Actions walks, picks and has a key on each row. missing: dimmed rows, what does not apply is left out, and q to close |
 | POPUP-002 | implemented | `tui/run.rs` chores puts one row, "mute for", and that row opens the lengths in the same box (`mute_rows`, `pick_chore`) |
-| POPUP-003 | partial | `tui/run.rs` chores lists each room somebody can be moved to. missing: that list as a step of its own |
+| POPUP-003 | implemented | the rooms are a step of their own: picking a row that starts "move " opens the rooms where it was, and escape comes back to that list. 2a7a459 |
 | POPUP-004 | implemented | the mute lengths and the news levels are each one row that opens a step of its own (`mute_rows`, `news_rows`), and the level that holds says "(now)" |
-| POPUP-005 | partial | enter on a person opens the card straight away. missing: the menu, on a right click too |
+| POPUP-005 | implemented | enter opens the card (`tui/run.rs` 3239) and a right click opens the menu on the same person, so the two halves of what a person is are both reachable. e59628e |
 | POPUP-006 | implemented | OverlayKind::Links filters as you type and enter opens the browser |
 | POPUP-007 | partial | `tui/run.rs` ask_first offers it as a file, with y and n. missing: tab between two buttons, the answers are rows |
 | POPUP-008 | partial | OverlayKind::Confirm for a deletion, resting on no. missing: asking before a pin |

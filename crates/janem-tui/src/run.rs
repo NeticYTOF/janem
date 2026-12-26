@@ -2545,6 +2545,9 @@ fn pick_overlay(app: &mut App, kind: OverlayKind) -> Action {
     // the one case where it does come back
     app.back_to = None;
     let list = app.overlay.clone();
+    // the rows of the list being picked from, kept in case the pick opens a second list: going
+    // back to it has to put its own rows back with it
+    let rows_before = app.chores.clone();
     let picked = app
         .overlay
         .as_ref()
@@ -2638,6 +2641,7 @@ fn pick_overlay(app: &mut App, kind: OverlayKind) -> Action {
         && app.overlay.as_ref().is_some_and(|overlay| overlay.kind == OverlayKind::RowActions)
     {
         app.back_to = list;
+        app.back_chores = rows_before;
     }
     action
 }
@@ -12952,6 +12956,32 @@ mod tests {
         let many = rows(&app);
         assert!(many.iter().any(|row| row == "leave the group"), "{many:?}");
         assert!(!many.iter().any(|row| row == "close the dm"), "{many:?}");
+    }
+
+    #[test]
+    fn escape_from_a_second_list_goes_back_to_the_first() {
+        let mut app = main_app();
+        app.guild_index = app.snapshot.guilds.iter().position(|row| row.id == "dm").expect("the dms row on the rail");
+        app.snapshot.channels = vec![app.snapshot.dms[0].clone()];
+        app.channel_index = 0;
+        app.snapshot.party.clear();
+        open_chores(&mut app);
+        let rows: Vec<String> = app.chores.iter().map(|(words, _)| words.clone()).collect();
+        let at = rows.iter().position(|row| row == "mute for").expect("the row");
+        let one = char::from(b'1' + u8::try_from(at).expect("a row near the top"));
+        handle_key(&mut app, key(KeyCode::Char(one)));
+        assert_eq!(app.overlay.as_ref().and_then(|overlay| overlay.title.clone()).as_deref(), Some("mute for"));
+        // escape goes back a step rather than closing the whole box
+        handle_key(&mut app, key(KeyCode::Esc));
+        let overlay = app.overlay.as_ref().expect("the list it came from is back");
+        assert_eq!(overlay.kind, OverlayKind::RowActions);
+        assert_eq!(overlay.title.as_deref(), Some("do what to sleepy"));
+        // and its rows are its own again, so picking one picks what it says
+        let said = handle_key(&mut app, key(KeyCode::Char('1')));
+        assert!(
+            matches!(said, Action::Chore(janem_discord::Chore::Read(_))),
+            "the first row is mark as read, not one of the lengths: {said:?}"
+        );
     }
 
     #[test]

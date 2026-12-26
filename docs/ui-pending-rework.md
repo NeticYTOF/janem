@@ -868,6 +868,23 @@ What is rough:
   the row does with words that do not fit beside it is the next section.
 
 
+## Escape from a second list goes back a step (branch `work/agent-ui`, 2026-12-26)
+
+A second list opened from a row of the first one put itself away with escape like any other box, so
+the list it came from was lost and the row had to be walked to again. `close_overlay` already put
+back the list something was picked out of; what it did not put back was that list's own rows, so a
+list restored that way would have picked out of the second list's rows. `App::back_chores` holds them
+now, `pick_overlay` keeps them as it dispatches, and a restored list of rows gets its own back. This
+is the shape every second-step list takes: the mute lengths are the first, the news levels next.
+
+What is rough:
+
+- One step of history, not a stack. A list opened from a list opened from a list would come back to
+  the second one only.
+- The cursor comes back on the row that was picked, not where it was before: the row is the thing
+  the person was last looking at, which reads right here and would not in every list.
+
+
 ## The mute lengths are a step of their own (branch `work/agent-ui`, 2026-12-26)
 
 The do-what list carried six "mute for ..." rows and an "unmute", so seven of its rows were the same
@@ -878,8 +895,8 @@ channel otherwise - so the second step does not need to remember what the first 
 
 What is rough:
 
-- It is the same box twice rather than a menu beside a menu: escape from the lengths closes the whole
-  thing instead of going back to the list the row came from.
+- It is the same box twice rather than a menu beside a menu. Escape from the lengths goes back to the
+  list the row came from, which is the next section.
 - "unmute" is still offered when nothing is known about the channel, because `as_it_stands` leaves
   rows in when the standing is missing. That is the old rule and it reads oddly next to one row that
   always opens.

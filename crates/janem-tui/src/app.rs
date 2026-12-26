@@ -2295,6 +2295,9 @@ pub struct App {
     /// the list somebody was picked out of, put back when what was opened about them is put
     /// away: a name read out of "who reacted" should not lose the rest of them
     pub back_to: Option<Overlay>,
+    /// the rows that list held, because the rows of the one opened from it took their place:
+    /// a list put back with another list's rows in it picks the wrong thing
+    pub back_chores: Vec<(String, crate::run::Action)>,
     /// whether the search box asks the whole server rather than the channel being read. the
     /// channel is asked as the words are typed; the server is asked on enter
     pub search_all: bool,
@@ -2740,6 +2743,7 @@ impl App {
             screen: Screen::default(),
             overlay: None,
             back_to: None,
+            back_chores: Vec::new(),
             search_all: false,
             search_channel: None,
             answers_scope: None,
@@ -5344,6 +5348,11 @@ impl App {
         let back = self.back_to.take().filter(|_| {
             self.overlay.as_ref().is_some_and(|overlay| overlay.kind == OverlayKind::RowActions)
         });
+        // a list of rows that was put back needs its own rows back, or picking from it looks
+        // them up in the list that was opened from it
+        if back.as_ref().is_some_and(|overlay| overlay.kind == OverlayKind::RowActions) {
+            self.chores = std::mem::take(&mut self.back_chores);
+        }
         self.overlay = back;
         // a look that was only being tried on comes off with the list
         if let Some(look) = self.look_before.take() {

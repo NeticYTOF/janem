@@ -572,6 +572,9 @@ impl Live {
                     }
                 }
                 janem_discord::ClientEvent::Answer { rows } => {
+                    // the scope belongs to the ask that is answering: another question's rows
+                    // must not say they were found where they were not
+                    app.answers_scope = app.answers_wanted.take();
                     // asked for by hand, but not worth taking the box away from somebody
                     if app.editing {
                         app.notice = Some("the answer arrived while you were typing, ask again".to_owned());
@@ -2594,8 +2597,9 @@ fn pick_overlay(app: &mut App, kind: OverlayKind) -> Action {
                     Action::None
                 }
                 (true, Some(channel)) => {
-                    // the found list will say where it looked
-                    app.answers_scope = Some("this server".to_owned());
+                    // the found list will say where it looked, when this ask is the one
+                    // that comes back
+                    app.answers_wanted = Some("this server".to_owned());
                     Action::Ask(janem_discord::Ask::Search {
                         guild,
                         channel: janem_discord::ChannelId(channel),
@@ -12646,6 +12650,38 @@ mod tests {
     /// function that looks like a test has nothing above it, so a lost attribute is a red
     /// suite rather than a quiet one
     #[test]
+    fn a_found_list_only_says_where_its_own_search_looked() {
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (sender, events) = tokio::sync::mpsc::channel(8);
+        let mut live = Live::new(cache, events);
+        let mut app = main_app();
+        let rows = || {
+            vec![janem_discord::Row {
+                text: "agneya: the homelab box".to_owned(),
+                ..Default::default()
+            }]
+        };
+        // the search across the server went out, and its answer comes back
+        app.answers_wanted = Some("this server".to_owned());
+        sender.try_send(janem_discord::ClientEvent::Answer { rows: rows() }).unwrap();
+        live.pump(&mut app);
+        assert_eq!(app.answers_scope.as_deref(), Some("this server"));
+        assert_eq!(
+            app.overlay.as_ref().and_then(|overlay| overlay.title.clone()).as_deref(),
+            Some("found in this server")
+        );
+        // and a question asked after it does not inherit where the search looked
+        app.close_overlay();
+        sender.try_send(janem_discord::ClientEvent::Answer { rows: rows() }).unwrap();
+        live.pump(&mut app);
+        assert_eq!(app.answers_scope, None);
+        assert_ne!(
+            app.overlay.as_ref().and_then(|overlay| overlay.title.clone()).as_deref(),
+            Some("found in this server")
+        );
+    }
+
+    #[test]
     fn every_test_in_this_file_keeps_its_attribute() {
         let source = include_str!("run.rs");
         let lines: Vec<&str> = source.lines().collect();
@@ -12793,12 +12829,8 @@ mod tests {
             app.notice
         );
         assert!(app.overlay.is_none(), "the box closes as the question goes out");
-        // the found list says where the search looked
-        assert_eq!(app.answers_scope.as_deref(), Some("this server"));
-        app.answers = vec![janem_discord::Row { text: "agneya: the homelab box".to_owned(), ..Default::default() }];
-        app.open_overlay(OverlayKind::Answers);
-        let title = app.overlay.as_ref().and_then(|overlay| overlay.title.clone());
-        assert_eq!(title.as_deref(), Some("found in this server"));
+        // the scope rides with the ask, and the answer to it is what puts it on the list
+        assert_eq!(app.answers_wanted.as_deref(), Some("this server"));
         // a box opened again still asks the server, so it says so rather than the channel
         app.open_overlay(OverlayKind::Search);
         let title = app.overlay.as_ref().and_then(|overlay| overlay.title.clone());

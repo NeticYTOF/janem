@@ -2304,6 +2304,9 @@ pub struct App {
     /// where the search that filled the found list looked, when it was the whole server rather
     /// than the channel: a list of hits with no place attached reads as the channel it is over
     pub answers_scope: Option<String>,
+    /// the scope the next answer will have looked in, taken when the ask goes out and spent
+    /// when the answer arrives, so another question's rows do not inherit it
+    pub answers_wanted: Option<String>,
     /// decoded images, kept between frames
     pub media: std::cell::RefCell<crate::media::ImageCache>,
     /// and the same as real pictures, where the terminal takes them
@@ -2740,6 +2743,7 @@ impl App {
             search_all: false,
             search_channel: None,
             answers_scope: None,
+            answers_wanted: None,
             card_here: false,
             card_return: None,
             media: std::cell::RefCell::new(crate::media::ImageCache::new()),

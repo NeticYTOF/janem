@@ -1198,3 +1198,11 @@ binary), so nothing since 6e4f730 has been seen in a frame. the suite last ran 7
 the one failure being the doing-line assertion this change then moved to three cells of
 indent; that rerun could not link.
 
+### and the doing line gives way at a word
+
+in the same list, what somebody is doing is now cut at a word boundary rather than in the
+middle of one, and if the verb is all that fits the verb goes and the thing itself is shown:
+"playing Rocket League" in a ten cell pane is "Rocket...", not "playing..." and not
+"playing Rocket Le". a word cut in half reads as a fault in the drawing, and the verb on its
+own says nothing.
+

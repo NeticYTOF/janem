@@ -834,6 +834,43 @@ fn face_foot() -> Span<'static> {
     Span::styled(" ".repeat(crate::sharp::FACE.0 as usize), Style::default())
 }
 
+/// what somebody is doing, in whole words only. a word cut in half reads as a fault in the
+/// drawing, so the line gives way at a word and says there was more. and if the verb is all
+/// that fits, the verb goes: "playing" on its own says nothing, "Rocket League" says what
+fn activity(line: &str, width: usize) -> String {
+    if line.chars().count() <= width {
+        return line.to_owned();
+    }
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let mut said = String::new();
+    for word in &words {
+        let next = if said.is_empty() { (*word).to_owned() } else { format!("{said} {word}") };
+        if next.chars().count() + 1 > width {
+            break;
+        }
+        said = next;
+    }
+    // only the first word fit, and there is more behind it
+    if said == words.first().copied().unwrap_or_default() && words.len() > 1 {
+        let mut rest = String::new();
+        for word in words.iter().skip(1) {
+            let next = if rest.is_empty() { (*word).to_owned() } else { format!("{rest} {word}") };
+            if next.chars().count() + 1 > width {
+                break;
+            }
+            rest = next;
+        }
+        if !rest.is_empty() {
+            return format!("{rest}\u{2026}");
+        }
+    }
+    if said.is_empty() {
+        // one word longer than the whole pane: there is nothing to give way at
+        return fit(line, width).to_string();
+    }
+    format!("{said}\u{2026}")
+}
+
 /// the people in the server, under the highest role each of them has
 pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect) {
     let theme = &app.theme;
@@ -930,10 +967,9 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect) {
                 // the block is three cells wide, so the words start under it and lose only
                 // the cell the block took: a pane this narrow cannot spare three
                 let (lead, room) = if faces { (3, 3) } else { (2, 2) };
-                let words = Span::styled(
-                    format!("{}{}", " ".repeat(lead), fit(line, width.saturating_sub(room))),
-                    theme.style(Token::Faint),
-                );
+                let room = width.saturating_sub(room);
+                let said = if faces { activity(line, room) } else { fit(line, room).to_string() };
+                let words = Span::styled(format!("{}{said}", " ".repeat(lead)), theme.style(Token::Faint));
                 let mut left = vec![words];
                 if faces {
                     left.insert(0, face_foot());

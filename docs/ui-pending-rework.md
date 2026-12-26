@@ -868,6 +868,20 @@ What is rough:
   the row does with words that do not fit beside it is the next section.
 
 
+## The news levels are a step of their own (branch `work/agent-ui`, 2026-12-26)
+
+"notify me of everything", "mentions only" and "nothing" were three flat rows of the server's list.
+One row, "notify me", opens them now, and the level discord holds says "(now)" beside it. `news_rows`
+builds them, and escape goes back to the server's list the way it does from the mute lengths.
+
+What is rough:
+
+- The mute lengths do not say which one holds, and the news levels do. One of the two is the odd one
+  out and nobody has decided which.
+- The thread's own levels ("tell me everything here" and the rest) are still flat in the list the
+  thread's rows come from. They are the same shape and could take the same step.
+
+
 ## Escape from a second list goes back a step (branch `work/agent-ui`, 2026-12-26)
 
 A second list opened from a row of the first one put itself away with escape like any other box, so

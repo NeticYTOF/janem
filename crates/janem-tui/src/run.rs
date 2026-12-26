@@ -6807,6 +6807,26 @@ fn mute_rows(app: &App) -> Vec<(String, Action)> {
     .collect()
 }
 
+/// the levels a server can tell you about, the one that holds marked as it is
+fn news_rows(app: &App) -> Vec<(String, Action)> {
+    use janem_discord::{Chore, GuildId};
+    let Some(server) = app.selected_guild().filter(|row| row.id != "dm").and_then(|row| row.id.parse::<u64>().ok()).map(GuildId) else {
+        return Vec::new();
+    };
+    let held = app.standings.get(&server.0).and_then(|now| now.level);
+    [
+        ("everything", 0u8),
+        ("mentions only", 1),
+        ("nothing", 2),
+    ]
+    .into_iter()
+    .map(|(words, level)| {
+        let now = held == Some(level);
+        (if now { format!("{words} (now)") } else { words.to_owned() }, Action::Chore(Chore::ServerNews(server, level)))
+    })
+    .collect()
+}
+
 /// a row of that list, unless it is about making something what it is already. of a few that
 /// go together, the one that holds now says so
 fn as_it_stands(app: &App, words: String, action: Action) -> Option<(String, Action)> {
@@ -6957,9 +6977,8 @@ fn chores(app: &App) -> Vec<(String, Action)> {
         let Some(guild) = server else { return out };
         out.push(("mark the server read".to_owned(), Action::AckGuild { guild: guild.0.to_string() }));
         quieting(&mut out, Some(guild), None);
-        for (words, level) in [("notify me of everything", 0), ("notify me of mentions only", 1), ("notify me of nothing", 2)] {
-            out.push((words.to_owned(), Action::Chore(Chore::ServerNews(guild, level))));
-        }
+        // the levels are a step of their own, the way the mute lengths are
+        out.push(("notify me".to_owned(), Action::None));
         out.push(("leave the server".to_owned(), Action::Chore(Chore::LeaveGuild(guild))));
         return out;
     }
@@ -7179,13 +7198,18 @@ fn pick_chore(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
         }
         return action;
     }
-    // "mute for" opens the lengths in the same box rather than putting them all in the list
-    if label == "mute for" {
-        let rows = mute_rows(app);
+    // "mute for" and "notify me" open their choices in the same box rather than putting them all
+    // in the list, and escape goes back to the list they were picked out of
+    let second = match label.as_str() {
+        "mute for" => Some((mute_rows(app), "mute for")),
+        "notify me" => Some((news_rows(app), "notify me")),
+        _ => None,
+    };
+    if let Some((rows, title)) = second {
         app.chores = rows;
         app.open_overlay(OverlayKind::RowActions);
         if let Some(overlay) = &mut app.overlay {
-            overlay.title = Some("mute for".to_owned());
+            overlay.title = Some(title.to_owned());
         }
         return Action::None;
     }
@@ -12356,10 +12380,10 @@ mod tests {
         app.focus = Pane::Guilds;
         // nothing is known, so nothing is left out
         let all = rows(&mut app);
-        assert!(has(&all, "unmute") && has(&all, "mute for") && has(&all, "notify me of nothing"));
+        assert!(has(&all, "unmute") && has(&all, "mute for") && has(&all, "notify me"));
         app.standings.insert(10, Standing { level: Some(2), ..Standing::default() });
         let now = rows(&mut app);
-        assert!(!has(&now, "unmute") && has(&now, "mute for") && has(&now, "notify me of nothing (now)"), "{now:?}");
+        assert!(!has(&now, "unmute") && has(&now, "mute for") && has(&now, "notify me"), "{now:?}");
         app.standings.insert(10, Standing { muted: true, ..Standing::default() });
         let now = rows(&mut app);
         assert!(has(&now, "unmute") && has(&now, "mute for"), "{now:?}");
@@ -12956,6 +12980,30 @@ mod tests {
         let many = rows(&app);
         assert!(many.iter().any(|row| row == "leave the group"), "{many:?}");
         assert!(!many.iter().any(|row| row == "close the dm"), "{many:?}");
+    }
+
+    #[test]
+    fn the_news_levels_are_a_step_of_their_own() {
+        let mut app = main_app();
+        app.focus = Pane::Guilds;
+        app.guild_index = app.snapshot.guilds.iter().position(|row| row.id == "1").expect("a server row");
+        app.standings.insert(1, janem_discord::Standing { level: Some(2), ..janem_discord::Standing::default() });
+        open_chores(&mut app);
+        let rows: Vec<String> = app.chores.iter().map(|(words, _)| words.clone()).collect();
+        assert!(rows.iter().any(|row| row == "notify me"), "{rows:?}");
+        assert!(!rows.iter().any(|row| row == "notify me of nothing"), "the levels are not in the first list: {rows:?}");
+        // the row opens the levels, and the one that holds says so
+        let at = rows.iter().position(|row| row == "notify me").expect("the row");
+        let one = char::from(b'1' + u8::try_from(at).expect("a row near the top"));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char(one))), Action::None);
+        assert_eq!(app.overlay.as_ref().and_then(|overlay| overlay.title.clone()).as_deref(), Some("notify me"));
+        let levels: Vec<String> = app.chores.iter().map(|(words, _)| words.clone()).collect();
+        assert!(levels.iter().any(|row| row == "nothing (now)"), "{levels:?}");
+        // and a level picked is the level it says
+        let nothing = levels.iter().position(|row| row == "nothing (now)").expect("the row");
+        let two = char::from(b'1' + u8::try_from(nothing).expect("a row near the top"));
+        let said = handle_key(&mut app, key(KeyCode::Char(two)));
+        assert!(matches!(said, Action::Chore(janem_discord::Chore::ServerNews(_, 2))), "{said:?}");
     }
 
     #[test]

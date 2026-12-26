@@ -899,7 +899,7 @@ pub(super) fn empty_line(kind: OverlayKind) -> String {
         OverlayKind::Inbox => "nothing waiting: mentions and dms land here",
         OverlayKind::Pins => "nothing pinned in this channel",
         OverlayKind::Search => "nothing found yet, type to search this channel",
-        OverlayKind::Gifs => "no gifs came back, type to search",
+        OverlayKind::Gifs => "no gifs came back, enter tries again",
         OverlayKind::Stickers => "no stickers yet, they load in a moment",
         OverlayKind::Switcher => "no channels to go to yet",
         OverlayKind::Threads => "no threads here, M on a message starts one",

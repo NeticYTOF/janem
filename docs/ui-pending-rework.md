@@ -692,3 +692,18 @@ What is rough:
 - The card a prompt was opened from has its own way back (`card_return`), which this does not touch,
   so a prompt opened from a card still returns to the card rather than to a list behind it.
 
+
+## A gif search that came back with nothing can be asked again (branch `work/agent-ui`, 2026-12-26)
+
+`gif_enter` searched when the words were new and sent the gif under the cursor when they were not,
+so a search that came back empty, or that failed on the way home, left a picker with no rows where
+enter did nothing at all. Enter now asks the same question again in that case, and the picker says
+so under the list instead of the old "type to search".
+
+What is rough:
+
+- It is enter rather than a key of its own. A person who does not read the line under the list will
+  press esc and open the picker again, which also works and asks for what is trending instead.
+- The words asked for again are the ones on the line, not the ones that failed: typing over them
+  before pressing enter asks the new words, which is what the line is for.
+

@@ -3720,8 +3720,12 @@ fn gif_enter(app: &mut App, picked: Option<&crate::app::OverlayItem>, typed: &st
         app.gif_searched = Some(typed.to_owned());
         return Action::SearchGifs { query: typed.to_owned() };
     }
+    // nothing came back for these words, so there is no row to send: enter asks the same
+    // question again rather than doing nothing at all, which is what a search that failed
+    // on the way home leaves you with
     let Some(item) = picked else {
-        return Action::None;
+        app.notice = Some("looking again".to_owned());
+        return Action::SearchGifs { query: typed.to_owned() };
     };
     match item.description.clone() {
         Some(url) if url.starts_with("http") => Action::Send(url),
@@ -12524,6 +12528,27 @@ mod tests {
     #[test]
     #[test]
     #[test]
+    #[test]
+    fn an_empty_gif_search_is_asked_again_with_enter() {
+        let mut app = main_app();
+        app.snapshot.gifs.clear();
+        app.open_overlay(OverlayKind::Gifs);
+        app.gif_searched = Some("cat jam".to_owned());
+        if let Some(overlay) = &mut app.overlay {
+            overlay.query = "cat jam".to_owned();
+            overlay.items.clear();
+        }
+        // the picker says what enter will do, and it says it before the key is pressed
+        let frame = crate::dump_frame(&app, 140, 40);
+        assert!(frame.contains("enter tries again"), "the picker should say that enter tries again:\n{frame}");
+        // the same words came back with nothing, so enter asks again instead of doing nothing
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::SearchGifs { query: "cat jam".to_owned() }
+        );
+        assert_eq!(app.notice.as_deref(), Some("looking again"));
+    }
+
     fn a_person_picked_out_of_a_list_goes_back_to_it() {
         let mut app = main_app();
         let (id, name) = {

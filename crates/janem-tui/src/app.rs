@@ -1059,7 +1059,7 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
         OverlayItem {
             label: "start a group dm".to_owned(),
             key: Some("enter".to_owned()),
-            description: Some("pick people, then start it".to_owned()),
+            description: Some("pick people".to_owned()),
         },
         OverlayItem {
             label: "mention".to_owned(),
@@ -1070,13 +1070,13 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
         OverlayItem {
             label: "full profile".to_owned(),
             key: Some("enter".to_owned()),
-            description: Some("bio, servers you share, your note".to_owned()),
+            description: Some("bio and servers".to_owned()),
         },
         OverlayItem {
             label: "copy user id".to_owned(),
             key: Some("enter".to_owned()),
             // the id itself is not shown: it is long, and it is going to the clipboard
-            description: Some("for a report or a link".to_owned()),
+            description: Some("to report or link".to_owned()),
         },
     ]);
 

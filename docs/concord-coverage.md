@@ -97,7 +97,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | POPUP-022 | partial | `Ask::Reactors` lists them and enter opens the person. missing: going back to the list |
 | POPUP-023 | absent | OverlayKind::Debug shows facts and no log, which is a file, `discord/diary.rs` |
 | POPUP-024 | implemented | OverlayKind::Keymap |
-| POPUP-025 | partial | OverlayKind::Switcher filters and picks. missing: a cursor that moves in the words, and ctrl+c quits janem |
+| POPUP-025 | partial | OverlayKind::Switcher filters and picks, and the caret moves in the line with the arrows, home and end, and delete takes out what it is on (`Overlay::move_cursor`). missing: ctrl+c quits janem |
 | POPUP-026 | partial | OverlayKind::Inbox, where tab changes how much it covers. missing: a tab for what is unread, and marking read from it |
 | POPUP-027 | partial | OverlayKind::Search is one line that takes filters as words. missing: fields to tab between, and a cursor that moves in the line |
 | POPUP-028 | partial | `tui/run.rs` gif_enter searches and picks. missing: a retry key and the strip of titles |

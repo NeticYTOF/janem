@@ -2054,6 +2054,9 @@ pub struct Overlay {
     pub items: Vec<OverlayItem>,
     /// what has been typed into the filter
     pub query: String,
+    /// where the caret sits in the filter, counted in characters from the start. the end
+    /// is stored as no caret at all, the way the box keeps its own
+    pub at: Option<usize>,
     /// the selected row
     pub selected: usize,
     /// what the box says about its keys, when the kind's own wording is wrong for it: a
@@ -2068,7 +2071,58 @@ pub struct Overlay {
 impl Overlay {
     /// build an overlay of a kind with its rows already filled
     pub fn of(kind: OverlayKind, items: Vec<OverlayItem>) -> Self {
-        Self { kind, items, query: String::new(), selected: 0, title: None, hint: None, groups: Vec::new(), shown: usize::MAX }
+        Self { kind, items, query: String::new(), at: None, selected: 0, title: None, hint: None, groups: Vec::new(), shown: usize::MAX }
+    }
+
+    /// where the caret sits in what is typed, counted in characters from the start
+    pub fn cursor(&self) -> usize {
+        let end = self.query.chars().count();
+        self.at.map(|at| at.min(end)).unwrap_or(end)
+    }
+
+    /// put the caret somewhere; the end is stored as no caret at all
+    pub fn set_cursor(&mut self, at: usize) {
+        let end = self.query.chars().count();
+        self.at = if at >= end { None } else { Some(at) };
+    }
+
+    /// type where the caret is rather than always at the end
+    pub fn type_at_cursor(&mut self, text: &str) {
+        let at = self.cursor();
+        let byte = self.query.char_indices().nth(at).map_or(self.query.len(), |(byte, _)| byte);
+        self.query.insert_str(byte, text);
+        self.set_cursor(at + text.chars().count());
+    }
+
+    /// take out the character before the caret, and say whether there was one
+    pub fn erase_before(&mut self) -> bool {
+        let at = self.cursor();
+        if at == 0 {
+            return false;
+        }
+        let byte = |at: usize| self.query.char_indices().nth(at).map_or(self.query.len(), |(byte, _)| byte);
+        self.query.replace_range(byte(at - 1)..byte(at), "");
+        self.set_cursor(at - 1);
+        true
+    }
+
+    /// take out the character under the caret, which is what delete means
+    pub fn erase_at(&mut self) -> bool {
+        let at = self.cursor();
+        if at >= self.query.chars().count() {
+            return false;
+        }
+        let byte = |at: usize| self.query.char_indices().nth(at).map_or(self.query.len(), |(byte, _)| byte);
+        self.query.replace_range(byte(at)..byte(at + 1), "");
+        self.set_cursor(at);
+        true
+    }
+
+    /// move the caret by characters, stopping at both ends
+    pub fn move_cursor(&mut self, delta: isize) {
+        let end = self.query.chars().count();
+        let to = (self.cursor() as isize + delta).clamp(0, end as isize) as usize;
+        self.set_cursor(to);
     }
 
     /// the rows that match the filter, in order
@@ -2854,6 +2908,7 @@ impl App {
             // the line itself is the only thing to see, so there are no rows
             items: Vec::new(),
             query: current,
+            at: None,
             selected: 0,
             hint: None,
             groups: Vec::new(),

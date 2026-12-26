@@ -352,14 +352,20 @@ fn typing_line(page: &mut Buffer, theme: &Theme, overlay: &Overlay, card: Rect) 
     let (y, end) = (area.y + 1, area.right() - 1);
     // what is typed last is what is being typed, so a long line shows its end
     let mut query = overlay.query.as_str();
+    let mut dropped = 0;
     while cell_width(query) > area.width as usize - 7 {
         let mut rest = query.chars();
         rest.next();
         query = rest.as_str();
+        dropped += 1;
     }
     let words = theme.style(Token::Text);
     let at = paint::write(page, area.x + 3, y, end, &[Span::styled(query.to_owned(), words)]);
-    page[(at, y)].set_style(Style::default().bg(theme.color(Token::Accent)).fg(theme.paper()));
+    // the block sits where the caret is rather than always at the end of the line, so a
+    // correction in the middle of a word can be seen while it is made
+    let before: String = query.chars().take(overlay.cursor().saturating_sub(dropped)).collect();
+    let column = (area.x + 3 + cell_width(&before) as u16).min(end.saturating_sub(1));
+    page[(column, y)].set_style(Style::default().bg(theme.color(Token::Accent)).fg(theme.paper()));
     if overlay.query.is_empty() {
         let quiet = theme.style(Token::Faint).add_modifier(Modifier::ITALIC);
         paint::write(page, at + 1, y, end, &[Span::styled(fit(hint, (end - at).saturating_sub(2) as usize), quiet)]);

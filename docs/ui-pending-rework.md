@@ -646,3 +646,30 @@ Frames: `janem --dump-frame 80x24 --overlay profile-you` and the same with `--pr
 at 80x24 and 140x40, both read. Still to do on this item (roadmap "next" 1 and 2): editing
 each field where it sits rather than through a prompt, a picture pasted into the card, and
 signing out from the card (which the row already does).
+
+## The line in a popup is typed in, not only appended to (branch `work/agent-ui`, 2026-12-26)
+
+Every popup with a line in it took a letter at the end of what was there and took a backspace off
+the end, so a typo three words back was the whole line retyped. The caret is real now: `Overlay::at`
+holds where it sits in `Overlay::query`, counted in characters, with the end stored as no caret at
+all the way the composer keeps `composer_at`. `Overlay::type_at_cursor`, `erase_before`, `erase_at`
+and `move_cursor` do the editing.
+
+- The arrows, home and end walk the line in every popup that has one (`OverlayKind::filters`), and
+  delete takes out the character under the caret rather than the one behind it.
+- Home and end no longer jump the list to its first or last row in those popups. A card with no line
+  in it, a menu, and the action rows still do.
+- `ui/popup.rs` `typing_line` draws the block where the caret is instead of at the end of the text,
+  so a correction is visible while it is made. `a_filter_is_corrected_where_the_caret_is` covers it.
+
+What is rough:
+
+- A line longer than the card is still shown from its end: the leading characters are dropped, and a
+  caret sitting in the dropped part is drawn at the left edge rather than the line scrolling to keep
+  it in view.
+- The caret counts characters rather than what a character looks like, so an emoji in a filter takes
+  several presses to walk past, where the composer's own cursor walks it whole.
+- `--press` in a dump can reach the caret (`--press 'g e n r a l left left left e'`), but the block
+  is a background colour, so a plain `--dump-frame` shows where the letters landed rather than the
+  block itself. `dump_frame_ansi` carries the colour.
+

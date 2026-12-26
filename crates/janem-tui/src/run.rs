@@ -1839,6 +1839,25 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
             }
             return action;
         }
+        // the arrows walk what is typed rather than the list, so a correction three words
+        // back is three presses away instead of a retype
+        if kind.filters() {
+            match key.code {
+                KeyCode::Left => {
+                    if let Some(overlay) = &mut app.overlay {
+                        overlay.move_cursor(-1);
+                    }
+                    return Action::None;
+                }
+                KeyCode::Right => {
+                    if let Some(overlay) = &mut app.overlay {
+                        overlay.move_cursor(1);
+                    }
+                    return Action::None;
+                }
+                _ => {}
+            }
+        }
         let page = (app.popup_rows.borrow().len() / 2).max(1) as isize;
         let step = match (wanted, key.code) {
             (Some(Binding::MoveUp), _) | (_, KeyCode::Up) => Some(-1),
@@ -1855,6 +1874,20 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
         }
         // the ends of a long list are one key away rather than a page at a time
         match key.code {
+            // a line that can only be typed at its end is a line a typo is retyped in, so
+            // where there is a line the ends keys walk it and leave the list alone
+            KeyCode::Home if kind.filters() => {
+                if let Some(overlay) = &mut app.overlay {
+                    overlay.set_cursor(0);
+                }
+                return Action::None;
+            }
+            KeyCode::End if kind.filters() => {
+                if let Some(overlay) = &mut app.overlay {
+                    overlay.set_cursor(usize::MAX);
+                }
+                return Action::None;
+            }
             KeyCode::Home => {
                 if let Some(overlay) = &mut app.overlay {
                     overlay.select_first();
@@ -1966,7 +1999,14 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
             }
             KeyCode::Backspace if kind.filters() => {
                 if let Some(overlay) = &mut app.overlay {
-                    overlay.query.pop();
+                    overlay.erase_before();
+                    overlay.selected = 0;
+                }
+                return search_action(app);
+            }
+            KeyCode::Delete if kind.filters() => {
+                if let Some(overlay) = &mut app.overlay {
+                    overlay.erase_at();
                     overlay.selected = 0;
                 }
                 return search_action(app);
@@ -1978,7 +2018,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
         };
         if kind.filters() {
             if let Some(overlay) = &mut app.overlay {
-                overlay.query.push(letter);
+                overlay.type_at_cursor(&letter.to_string());
                 overlay.selected = 0;
             }
             return search_action(app);
@@ -12465,6 +12505,39 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn a_filter_is_corrected_where_the_caret_is() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Switcher);
+        let typed = |app: &crate::app::App| app.overlay.as_ref().map(|overlay| overlay.query.clone()).unwrap_or_default();
+        for letter in "genral".chars() {
+            handle_key(&mut app, key(KeyCode::Char(letter)));
+        }
+        assert_eq!(typed(&app), "genral");
+        // three back from the end is between the n and the r, so that is where the missing e goes
+        for _ in 0..3 {
+            handle_key(&mut app, key(KeyCode::Left));
+        }
+        handle_key(&mut app, key(KeyCode::Char('e')));
+        assert_eq!(typed(&app), "general");
+        // and backspace takes out the letter before the caret rather than the last one typed
+        handle_key(&mut app, key(KeyCode::Backspace));
+        assert_eq!(typed(&app), "genral");
+        // delete takes out the letter under the caret
+        handle_key(&mut app, key(KeyCode::Delete));
+        assert_eq!(typed(&app), "genal");
+        // the ends keys walk the line, and leave the list alone
+        handle_key(&mut app, key(KeyCode::Home));
+        handle_key(&mut app, key(KeyCode::Delete));
+        assert_eq!(typed(&app), "enal");
+        handle_key(&mut app, key(KeyCode::End));
+        handle_key(&mut app, key(KeyCode::Char('s')));
+        assert_eq!(typed(&app), "enals");
+        // the caret is where it is drawn, so the frame carries it
+        let frame = crate::dump_frame(&app, 80, 24);
+        assert!(frame.contains("enals"), "the line being typed is on the frame:\n{frame}");
+    }
+
     fn a_switcher_that_is_open_is_rebuilt_when_the_snapshot_changes() {
         let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
         let (sender, events) = tokio::sync::mpsc::channel(4);
@@ -16780,7 +16853,8 @@ mod tests {
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('q'))), Action::None);
         assert!(app.overlay.is_none(), "q should close the list");
 
-        app.open_overlay(OverlayKind::Settings);
+        // a card is a list with no line to type in, so the ends keys are the list's there
+        app.open_overlay(OverlayKind::Profile);
         let rows = app.overlay.as_ref().map(|overlay| overlay.filtered().len()).unwrap_or(0);
         handle_key(&mut app, key(KeyCode::End));
         assert_eq!(

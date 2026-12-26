@@ -836,3 +836,23 @@ What is rough:
 - The letters are matched against the name and not the place a row lives, so a thread is not found
   by the channel it hangs off unless the word is in its own name.
 
+
+## A test that loses its attribute is caught by the suite (branch `work/agent-ui`, 2026-12-26)
+
+Inserting a test above another test's `fn` line takes the `#[test]` that sat above it: the new test
+ends up with two attributes, the old one with none, and the old one stops running without anything
+failing. That happened eight times in one night of work here, and one of them was reported as landed
+while it was not running at all.
+
+`run::tests::every_test_in_this_file_keeps_its_attribute` reads `run.rs` with `include_str!` and
+fails when a function written as a test - no arguments, nothing given back, at the top of the tests
+module - has a blank line above it rather than an attribute. The suite count moved from 700 to 709
+when the eight came back and the guard arrived, which is the number that says they are running.
+
+What is rough:
+
+- The guard reads one file. The other crates' tests are not counted this way, and a sweep of the
+  whole tree is a PowerShell one-liner rather than something the suite does.
+- A test declared with an attribute other than `#[test]` is not counted, so a `#[tokio::test]`
+  written above another test's `fn` line would still take its attribute silently.
+

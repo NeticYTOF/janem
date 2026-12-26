@@ -12641,6 +12641,34 @@ mod tests {
     #[test]
     #[test]
     #[test]
+    /// a test inserted above another one takes the attribute that sat above it, and the one
+    /// below stops running without anything failing. this reads this file and fails when a
+    /// function that looks like a test has nothing above it, so a lost attribute is a red
+    /// suite rather than a quiet one
+    #[test]
+    fn every_test_in_this_file_keeps_its_attribute() {
+        let source = include_str!("run.rs");
+        let lines: Vec<&str> = source.lines().collect();
+        let mut loose: Vec<String> = Vec::new();
+        for (at, line) in lines.iter().enumerate() {
+            // a test is a function of no arguments that gives nothing back, written at the
+            // top of the tests module rather than inside one
+            let Some(name) = line.strip_prefix("    fn ").and_then(|rest| rest.strip_suffix("() {")) else {
+                continue;
+            };
+            // an attribute is above it when it is declared; a blank line means the attribute
+            // that was there was taken by the test before
+            if at == 0 || !lines[at - 1].trim().is_empty() {
+                continue;
+            }
+            loose.push(name.to_owned());
+        }
+        assert!(
+            loose.is_empty(),
+            "these look like tests with no #[test] above them: {loose:?}"
+        );
+    }
+
     #[test]
     fn the_call_card_can_mute_the_person_it_has_picked() {
         let mut app = main_app();
@@ -12886,6 +12914,7 @@ mod tests {
         assert!(frame.contains("enals"), "the line being typed is on the frame:\n{frame}");
     }
 
+    #[test]
     fn a_switcher_that_is_open_is_rebuilt_when_the_snapshot_changes() {
         let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
         let (sender, events) = tokio::sync::mpsc::channel(4);

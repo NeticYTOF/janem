@@ -103,7 +103,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | POPUP-028 | partial | `tui/run.rs` gif_enter searches and picks, and enter on a search that came back with nothing asks again rather than doing nothing (`gif_enter`). missing: the strip of titles |
 | POPUP-029 | partial | the composer takes the title on its first line and tab walks the tags, `tui/ui/write.rs` banner. missing: a form with fields for them |
 | POPUP-030 | partial | OverlayKind::ThreadEdit renames and closes, `tui/run.rs` chores has the tags, the slow mode and the quiet time. missing: one form for all of it |
-| POPUP-031 | partial | OverlayKind::CallAudio turns somebody up and down. missing: muting them from it, that is a key in the channel list |
+| POPUP-031 | implemented | OverlayKind::CallAudio turns somebody up and down and mutes or unmutes them (`Chore::ServerMute`), which is the same key the channel list uses |
 | POPUP-032 | implemented | `tui/ui/talk.rs` notice takes no keys |
 | POPUP-033 | partial | OverlayKind::Downloads lists the files with where each one went, why it failed, or that it is still fetching, enter opens the one under the cursor, and delete takes off the ones that are finished (`App::forget_finished_downloads`). missing: how far a fetch has got while it runs |
 | POPUP-034 | implemented | `tui/sharp.rs` Sharp::gather puts emoji pictures over the cells they were marked in |

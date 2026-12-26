@@ -1,4 +1,3 @@
-
 # UI pending rework: what was added since f944e65
 
 This is a brief for whoever reworks this interface next, not a spec for what it should
@@ -1016,3 +1015,222 @@ What is rough:
 
 
 ## Escape from a second list goes back a step (branch `work/agent-ui`, 2026-12-26)
+
+A second list opened from a row of the first one put itself away with escape like any other box, so
+the list it came from was lost and the row had to be walked to again. `close_overlay` already put
+back the list something was picked out of; what it did not put back was that list's own rows, so a
+list restored that way would have picked out of the second list's rows. `App::back_chores` holds them
+now, `pick_overlay` keeps them as it dispatches, and a restored list of rows gets its own back. This
+is the shape every second-step list takes: the mute lengths are the first, the news levels next.
+
+What is rough:
+
+- One step of history, not a stack. A list opened from a list opened from a list would come back to
+  the second one only.
+- The cursor comes back on the row that was picked, not where it was before: the row is the thing
+  the person was last looking at, which reads right here and would not in every list.
+
+
+## The mute lengths are a step of their own (branch `work/agent-ui`, 2026-12-26)
+
+The do-what list carried six "mute for ..." rows and an "unmute", so seven of its rows were the same
+decision at different lengths and everything else sat under them. One row, "mute for", opens the
+lengths in the same box now, titled "mute for": 15 minutes, 1, 3, 8 and 24 hours, until unmuted. The
+list is built by `mute_rows` about whatever the keys are on - the server when the rail has them, the
+channel otherwise - so the second step does not need to remember what the first one was about.
+
+What is rough:
+
+- It is the same box twice rather than a menu beside a menu. Escape from the lengths goes back to the
+  list the row came from, which is the next section.
+- "unmute" is still offered when nothing is known about the channel, because `as_it_stands` leaves
+  rows in when the standing is missing. That is the old rule and it reads oddly next to one row that
+  always opens.
+- The news levels ("notify me of everything", and the rest) are still flat in the list. POPUP-004
+  says so.
+
+
+## A post is called a post when it is deleted (branch `work/agent-ui`, 2026-12-26)
+
+A post in a forum is a thread underneath, and the do-what list called it one: "delete the thread"
+over something the person thinks of as a post. `chores` knows when the keys are on a post, and the
+row says "delete the post" there. The question that follows it says the same words, because it is
+built from the row.
+
+What is rough:
+
+- Only that row changed. "close the thread", "lock" and "pin in the forum" still say thread where a
+  reader might expect post, and nobody has decided which of those are wrong.
+- The list's title names the channel, which for a forum is the forum's own name only when the
+  channel list was read from discord. A dump of the forum fixture reads "do what to general",
+  because the fixture leaves the channel's name as it found it.
+
+
+## A shut post says so on its tile (branch `work/agent-ui`, 2026-12-26)
+
+A forum tile drew its title, its picture and its tags, and nothing said a post was locked or closed,
+so a post nobody could write in looked like any other. The tile's last row says "locked", "closed" or
+"closed and locked" before the tags now, in the quiet colour, with the tags cut to what the mark
+leaves. It reads `App::standings` by the post's id, the same map the do-what list reads.
+
+A pinned post says "pinned" the same way, and a post that is both says "pinned, locked".
+
+What is rough:
+
+- The marks and the tags share one row, so a narrow tile shows the marks and cuts the tags. The
+  marks are what stay because they are the thing a reader cannot find out any other way.
+- Two marks and a tag in a 60 column tile leaves room for very little tag: the row is cut at the
+  tile's edge rather than wrapped.
+- The dump's `--forum` fixture pins the first post and locks the second so a frame has both to
+  show; the snapshot itself carries no standings.
+
+
+## Four coverage rows were older than the code (branch `work/agent-ui`, 2026-12-26)
+
+Read against the source rather than taken on trust:
+
+- CHAN-005h said "mark as read" was only offered when something was unread. `chores` pushes it for
+  every channel that is not a category, and `as_it_stands` has no arm that takes it away.
+- GUILD-004c and CHAN-006 said three hours was missing from the mute lengths. It went in with the
+  rest of them earlier tonight, in the one closure both lists are built from.
+- POPUP-025 said ctrl+c did not quit janem while the switcher was open. `handle_key` answers it
+  before the box, the leader window or the chord is looked at, and a test holds it there.
+
+The coverage doc says what the code does now; nothing in this commit changes the program.
+
+
+## The rows about a person name the person (branch `work/agent-ui`, 2026-12-26)
+
+`open_person` builds the rows about somebody - message them, ignore them, block them - and titled the
+box "do what" like every other list. It names the person now: "do what to agneya". `open_person` is
+public and exported so a dump can open it the way the app does, and the dump's row-actions fixture
+used to write three person rows out by hand; it calls the real opener now, so a frame of that list is
+the list a person sees rather than a copy of it.
+
+What is rough:
+
+- The dump takes the first person in the member list, which in the demo snapshot is the account
+  holder, so its frame reads "do what to aarav". A person's own rows are a real list; they are just
+  a duller thing to look at than somebody else's.
+- The title is the person's name as the list found it, so a nickname and a username show as
+  whichever one the row carried.
+
+
+## The do-what list says what it is about (branch `work/agent-ui`, 2026-12-26)
+
+The same rows mean different things over a server, a channel and a thread, and the box was titled
+"do what" over all of them. `open_chores` names its subject now: the thread being read, or the server
+when the rail has the keys, or the channel. It reads "do what to sleepy" over a conversation and
+"do what to hack club" over the rail.
+
+What is rough:
+
+- The rows about a person name the person too, from `open_person`, which is the next section.
+- The title is one line and the hint sits beside it, so a long channel name pushes the hint onto a
+  line of its own in a narrow card.
+
+For whoever dumps frames: the demo snapshot's channel ids are letters ("c1"), and the channel rows
+are built from the numeric id, so a dump with the keys on a server channel says "there is nothing to
+do to this". The conversation state is the one to dump for those rows.
+
+
+## A list longer than nine says what its numbers are for (branch `work/agent-ui`, 2026-12-26)
+
+The row numbers in this list run one to nine, so the tenth row carried no number and looked like it
+could not be picked. The box says "1 to 9 pick" in front of what enter and escape do when the list
+is longer than nine, and says nothing extra when it is not.
+
+What is rough:
+
+- The tenth row is still picked by walking to it and pressing enter, which is one key more than the
+  rows above it. Two digits would fix it and would need a second keypress of its own.
+- The line is the widest this box draws: at 60 columns it takes the whole width under the title and
+  there is no room left for anything else to be said there.
+
+
+## The mute lengths include three hours (branch `work/agent-ui`, 2026-12-26)
+
+The quieting rows went 15 minutes, an hour, 8 hours, a day, until unmuted. Three hours is in the
+list now, between an hour and 8 hours, on the channel and on the server both.
+
+What is rough:
+
+- The list is ten rows on a conversation, and the numbers beside them stop at nine. A longer list
+  says so in its own line now, which is the next section; two digits would be better and are not
+  what it does.
+- There is still no submenu: discord puts the lengths behind one row and this spreads them out.
+
+
+## A conversation row says whether it closes or leaves (branch `work/agent-ui`, 2026-12-26)
+
+Closing a direct message and leaving a group are one call to discord, so the row said "close the dm,
+or leave the group" and made the reader work out which applied. `chores` reads the party of the
+conversation being read now: more than one other person in it and the row says "leave the group",
+otherwise "close the dm". It still asks before it does it.
+
+What is rough:
+
+- The count is of the party, which is the recipients of the conversation, so a group of two people
+  and the account holder reads as a group and a one-to-one reads as a dm. A conversation discord
+  has told us nothing about reads as a dm.
+- The demo fixture for a dm listed the account holder among its recipients, which made the first
+  frame of this read "leave the group" about a one-to-one conversation. It lists only the other
+  person now.
+
+
+## A preview that does not fit beside the row is said under it (branch `work/agent-ui`, 2026-12-26)
+
+`list_rows` in `ui/popup.rs` already knew how to say a value under its label, which the member card
+used for a long line. A thread row's preview goes the same way now when it is wider than half the
+card: the words are wrapped under the name over up to three lines rather than cut to one. At 60x18
+the whole sentence reads over four wrapped lines inside the card; at 80x24 over three; at 140x40 and
+200x50 over two. A preview that fits beside the name is still said there.
+
+What is rough:
+
+- Three lines is the cap. A preview longer than that in a narrow card still stops without the rest
+  of the sentence and without saying there is more.
+- A list mixes the two placements, so two rows can be different heights for no reason a reader can
+  see. Whether every preview should go under the name is a design call nobody has made.
+
+## A picture per person in the list of people
+
+landed on `work/agent-ui`. the list of people is two rows to a person when the pane is 18
+cells or wider: a three cell block on both rows with their first letter in it, the presence
+dot and then the name, and what they are doing on the second row beside the lower half of
+the block. under 18 cells it draws exactly as it did, one row and no block.
+
+the block is marked the way a message's face is marked - its six cells carry the picture's
+number in their underline colour - so the sharp pass puts the real avatar in once the frame
+is done. until then, and for anybody with no avatar, the letter stays. nothing waits, and no
+row changes height when a picture lands.
+
+the block has no ground of its own. a filled box round every person in a pane drawn on one
+ground reads as a column of boxes, and the test that says nothing is filled but the panels
+holds it to that.
+
+not verified on a screen. the release binary on this machine is older than the mute-until
+change and the machine is out of paging file (os error 1455 while linking the debug test
+binary), so nothing since 6e4f730 has been seen in a frame. the suite last ran 722 of 723,
+the one failure being the doing-line assertion this change then moved to three cells of
+indent; that rerun could not link.
+
+### and the doing line gives way at a word
+
+in the same list, what somebody is doing is now cut at a word boundary rather than in the
+middle of one, and if the verb is all that fits the verb goes and the thing itself is shown:
+"playing Rocket League" in a ten cell pane is "Rocket...", not "playing..." and not
+"playing Rocket Le". a word cut in half reads as a fault in the drawing, and the verb on its
+own says nothing.
+
+## The question says what it is about
+
+leaving a server, leaving a group and closing a dm all asked "leave the server?" with the
+name nowhere in it, and the two answers were "no" and "yes, leave the server". the question
+now carries the name of the thing: "leave the server Wintergarden?", "leave the group the
+homelab?". a question with no name in it is the one people answer without looking, and it
+was the only confirm in the app that named nothing - blocking already said "block wren".
+
+the name comes from the row that is selected, not from the action, because the action
+carries an id and the id is not what anybody calls the place.
+

@@ -84,7 +84,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | POPUP-009 | implemented | `tui/run.rs` ask_first |
 | POPUP-010 | partial | leaving asks first. missing: the name of the server in the question |
 | POPUP-011 | partial | leaving asks first. missing: the name of the group |
-| POPUP-012 | partial | deleting a thread asks first. missing: calling a post a post |
+| POPUP-012 | implemented | deleting a thread asks first, and the row says "delete the post" when what is under the keys is a post in a forum |
 | POPUP-013 | absent | the settings are one list and open directly |
 | POPUP-014 | implemented | OverlayKind::Settings turns a row on enter and saves at once, and every row with levels moves with left and right where it sits: pictures steps auto, blocks, sixel, kitty and iterm2 (`app.rs` cycle_pictures), and status, notifications and messages kept step through their own levels (`app.rs` step_choice), the cursor staying on the row. status still sends the presence to discord. `the_arrows_step_the_status_and_the_history_where_they_sit`, `the_arrows_step_the_pictures_row_and_keep_the_cursor_on_it` |
 | POPUP-015 | absent | the talk key is changed in `keymap.toml` only |

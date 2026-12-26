@@ -868,6 +868,22 @@ What is rough:
   the row does with words that do not fit beside it is the next section.
 
 
+## A post is called a post when it is deleted (branch `work/agent-ui`, 2026-12-26)
+
+A post in a forum is a thread underneath, and the do-what list called it one: "delete the thread"
+over something the person thinks of as a post. `chores` knows when the keys are on a post, and the
+row says "delete the post" there. The question that follows it says the same words, because it is
+built from the row.
+
+What is rough:
+
+- Only that row changed. "close the thread", "lock" and "pin in the forum" still say thread where a
+  reader might expect post, and nobody has decided which of those are wrong.
+- The list's title names the channel, which for a forum is the forum's own name only when the
+  channel list was read from discord. A dump of the forum fixture reads "do what to general",
+  because the fixture leaves the channel's name as it found it.
+
+
 ## A shut post says so on its tile (branch `work/agent-ui`, 2026-12-26)
 
 A forum tile drew its title, its picture and its tags, and nothing said a post was locked or closed,

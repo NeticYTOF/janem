@@ -6883,6 +6883,8 @@ fn chores(app: &App) -> Vec<(String, Action)> {
         _ => None,
     };
     if let Some(thread) = about.and_then(|id| number(id)).map(ChannelId) {
+        // a post in a forum is a thread underneath, but it is a post to the person deleting it
+        let post = app.forum.is_some();
         for (words, chore) in [
             ("tell me everything here", Chore::ThreadNews(thread, 2)),
             ("tell me mentions only", Chore::ThreadNews(thread, 4)),
@@ -6895,7 +6897,7 @@ fn chores(app: &App) -> Vec<(String, Action)> {
             ("unlock", Chore::Lock(thread, false)),
             ("pin in the forum", Chore::PinPost(thread, true)),
             ("unpin from the forum", Chore::PinPost(thread, false)),
-            ("delete the thread", Chore::DeleteThread(thread)),
+            (if post { "delete the post" } else { "delete the thread" }, Chore::DeleteThread(thread)),
             ("close after an hour of quiet", Chore::Quiet(thread, 60)),
             ("close after a day of quiet", Chore::Quiet(thread, 1440)),
             ("close after three days of quiet", Chore::Quiet(thread, 4320)),
@@ -12925,6 +12927,25 @@ mod tests {
         let many = rows(&app);
         assert!(many.iter().any(|row| row == "leave the group"), "{many:?}");
         assert!(!many.iter().any(|row| row == "close the dm"), "{many:?}");
+    }
+
+    #[test]
+    fn a_post_is_called_a_post_when_it_is_deleted() {
+        let mut app = main_app();
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        app.focus = Pane::Channels;
+        app.post_index = 0;
+        let rows = |app: &App| chores(app).into_iter().map(|(words, _)| words).collect::<Vec<_>>();
+        let said = rows(&app);
+        assert!(said.iter().any(|row| row == "delete the post"), "{said:?}");
+        assert!(!said.iter().any(|row| row == "delete the thread"), "{said:?}");
+        // a thread is still a thread
+        app.forum = None;
+        app.focus = Pane::Messages;
+        app.thread_open = Some((app.snapshot.threads[0].id.clone(), app.snapshot.threads[0].name.clone()));
+        let said = rows(&app);
+        assert!(said.iter().any(|row| row == "delete the thread"), "{said:?}");
+        assert!(!said.iter().any(|row| row == "delete the post"), "{said:?}");
     }
 
     #[test]

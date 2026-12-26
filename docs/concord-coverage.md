@@ -157,7 +157,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | CHAN-005m | implemented | `tui/run.rs` chores with `Chore::ServerDeafen` |
 | CHAN-005n | partial | `Chore::Move`, a row for each room. missing: the second step |
 | CHAN-005o | implemented | `Chore::Move` to nowhere |
-| CHAN-005p | partial | the rows are left out without the permission. missing: a title that says which kind of list it is |
+| CHAN-005p | implemented | the rows are left out without the permission, and the title says what they are about: the thread being read, the server, or the channel |
 | CHAN-006 | partial | the same lengths as a server. missing: 3 hours and the submenu |
 | CHAN-007 | implemented | `discord/chore.rs` request and `discord/state.rs` take_mute |
 | CHAN-008 | partial | both work and leaving asks first. missing: they are one row |

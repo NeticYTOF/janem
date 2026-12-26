@@ -6763,6 +6763,21 @@ fn open_chores(app: &mut App) -> Action {
         app.notice = Some("there is nothing to do to this".to_owned());
     } else {
         app.open_overlay(OverlayKind::RowActions);
+        // the same rows mean different things over a server, a channel and a thread, so the
+        // list says which of them it is about rather than leaving the reader to work it out
+        let about = app
+            .thread_open
+            .as_ref()
+            .map(|(_, name)| name.clone())
+            .or_else(|| match app.focus {
+                Pane::Guilds => app.selected_guild().map(|row| row.name.clone()),
+                _ => app.selected_channel().map(|row| row.name.clone()),
+            });
+        if let Some(about) = about
+            && let Some(overlay) = &mut app.overlay
+        {
+            overlay.title = Some(format!("do what to {about}"));
+        }
     }
     Action::None
 }
@@ -12903,6 +12918,26 @@ mod tests {
         let many = rows(&app);
         assert!(many.iter().any(|row| row == "leave the group"), "{many:?}");
         assert!(!many.iter().any(|row| row == "close the dm"), "{many:?}");
+    }
+
+    #[test]
+    fn the_list_of_rows_says_what_it_is_about() {
+        let mut app = main_app();
+        // over a conversation the rows are about that conversation, and the title names it
+        app.guild_index = app.snapshot.guilds.iter().position(|row| row.id == "dm").expect("the dms row on the rail");
+        app.snapshot.channels = vec![app.snapshot.dms[0].clone()];
+        app.channel_index = 0;
+        app.snapshot.party.clear();
+        open_chores(&mut app);
+        let title = app.overlay.as_ref().and_then(|overlay| overlay.title.clone()).unwrap_or_default();
+        assert_eq!(title, "do what to sleepy", "{title:?}");
+        // over a server they are about the server, not about whichever channel is under the keys
+        app.close_overlay();
+        app.focus = Pane::Guilds;
+        app.guild_index = app.snapshot.guilds.iter().position(|row| row.id == "1").expect("a server row");
+        open_chores(&mut app);
+        let title = app.overlay.as_ref().and_then(|overlay| overlay.title.clone()).unwrap_or_default();
+        assert_eq!(title, "do what to hack club", "{title:?}");
     }
 
     #[test]

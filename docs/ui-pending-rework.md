@@ -868,6 +868,25 @@ What is rough:
   the row does with words that do not fit beside it is the next section.
 
 
+## The do-what list says what it is about (branch `work/agent-ui`, 2026-12-26)
+
+The same rows mean different things over a server, a channel and a thread, and the box was titled
+"do what" over all of them. `open_chores` names its subject now: the thread being read, or the server
+when the rail has the keys, or the channel. It reads "do what to sleepy" over a conversation and
+"do what to hack club" over the rail.
+
+What is rough:
+
+- The rows about a person still say "do what", because they come from `open_person` rather than
+  from here. They should name the person the same way.
+- The title is one line and the hint sits beside it, so a long channel name pushes the hint onto a
+  line of its own in a narrow card.
+
+For whoever dumps frames: the demo snapshot's channel ids are letters ("c1"), and the channel rows
+are built from the numeric id, so a dump with the keys on a server channel says "there is nothing to
+do to this". The conversation state is the one to dump for those rows.
+
+
 ## A list longer than nine says what its numbers are for (branch `work/agent-ui`, 2026-12-26)
 
 The row numbers in this list run one to nine, so the tenth row carried no number and looked like it

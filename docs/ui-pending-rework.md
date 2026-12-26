@@ -885,7 +885,14 @@ What is rough:
   the row does with words that do not fit beside it is the next section.
 
 
-## How a picture per row goes in the people list (planned, not built)
+## How a picture per row goes in the people list
+
+Built in 7e4dae6 and b707dec: two rows to a person where the pane is 18 cells or wider, a
+three cell block with their first letter on both rows, the name after the dot, and what they
+are doing on the second row cut at a whole word. The first of the three ways below is the one
+that was taken - two line rows - and the letters stay where the pane is too narrow rather
+than the row folding back to one line. No frame has shown it: the build died twice and
+nothing since 6e4f730 has been seen on a screen.
 
 Read out of the tree rather than guessed at, because the machine was too loaded to build. Every piece
 of it already exists; nothing new has to be invented, and the work is the row rather than the picture.

@@ -1,3 +1,4 @@
+
 # coverage
 
 every row of the feature inventory, judged against the code of this repository by reading it.
@@ -82,8 +83,8 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | POPUP-007 | partial | `tui/run.rs` ask_first offers it as a file, with y and n. missing: tab between two buttons, the answers are rows |
 | POPUP-008 | partial | OverlayKind::Confirm for a deletion, resting on no. missing: asking before a pin |
 | POPUP-009 | implemented | `tui/run.rs` ask_first |
-| POPUP-010 | partial | leaving asks first. missing: the name of the server in the question |
-| POPUP-011 | partial | leaving asks first. missing: the name of the group |
+| POPUP-010 | implemented | leaving asks first, and `tui/run.rs` ask_first puts the name in the question: "leave the server Wintergarden?". 39b8927 |
+| POPUP-011 | implemented | the same question, with the group's name in it, from the selected row. 39b8927 |
 | POPUP-012 | implemented | deleting a thread asks first, and the row says "delete the post" when what is under the keys is a post in a forum |
 | POPUP-013 | absent | the settings are one list and open directly |
 | POPUP-014 | implemented | OverlayKind::Settings turns a row on enter and saves at once, and every row with levels moves with left and right where it sits: pictures steps auto, blocks, sixel, kitty and iterm2 (`app.rs` cycle_pictures), and status, notifications and messages kept step through their own levels (`app.rs` step_choice), the cursor staying on the row. status still sends the presence to discord. `the_arrows_step_the_status_and_the_history_where_they_sit`, `the_arrows_step_the_pictures_row_and_keep_the_cursor_on_it` |
@@ -140,7 +141,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | --- | --- | --- |
 | CHAN-001 | partial | `tui/ui/side.rs` channels draws categories that fold, and a forum's posts in their place. missing: threads as branches under their channel |
 | CHAN-002 | partial | `tui/ui/side.rs` glyph marks voice and forum channels. missing: marks for announcements, stages and groups |
-| CHAN-003 | partial | they are listed by name with who is around. missing: the pictures of the people - the shape of it is worked out in `ui-pending-rework.md`, "How a picture per row goes in the people list" |
+| CHAN-003 | partial | they are listed by name with who is around, and now two rows to a person: a three cell block with their first letter, the name after the dot, what they are doing on the second row cut at a whole word. the block is marked for the sharp pass, which puts the picture in when it lands. missing: no frame has shown the picture itself, or any of it at 80x24. 7e4dae6 b707dec |
 | CHAN-004 | implemented | `tui/ui/side.rs` channels keeps the category over what matches |
 | CHAN-005a | partial | `tui/run.rs` dispatch on Voice joins. missing: joining is not off for the call you are in, the same key leaves it |
 | CHAN-005b | implemented | `tui/run.rs` dispatch on Voice |

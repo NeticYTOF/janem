@@ -81,20 +81,24 @@ pub(super) fn grid(buf: &mut Buffer, app: &App, area: Rect) {
         for line in wrap(&post.title, room).into_iter().take(2) {
             put(&[Span::styled(fit(&line, room), title)], &mut y);
         }
-        // a post that is shut says so on the row the tags keep, because a tile has no room for
-        // a line of its own: locked is why it cannot be written in, closed is why it does not move
-        let shut = post
-            .id
-            .parse()
-            .ok()
-            .and_then(|id| app.standings.get(&id).copied())
-            .and_then(|now| match (now.closed, now.locked) {
-                (true, true) => Some("closed and locked"),
-                (true, false) => Some("closed"),
-                (false, true) => Some("locked"),
-                _ => None,
-            });
-        let last_row = shut.is_some() || !post.tags.is_empty();
+        // what a post is that its title cannot say goes on the row the tags keep, because a tile
+        // has no room for a line of its own: pinned is why it is at the top, locked is why it
+        // cannot be written in, closed is why it does not move
+        let marks = {
+            let now = post.id.parse().ok().and_then(|id| app.standings.get(&id).copied());
+            let mut words: Vec<&str> = Vec::new();
+            if now.is_some_and(|now| now.pinned) {
+                words.push("pinned");
+            }
+            match now.map(|now| (now.closed, now.locked)) {
+                Some((true, true)) => words.push("closed and locked"),
+                Some((true, false)) => words.push("closed"),
+                Some((false, true)) => words.push("locked"),
+                _ => {}
+            }
+            words.join(", ")
+        };
+        let last_row = !marks.is_empty() || !post.tags.is_empty();
         // the tag is how a post is found again, so it keeps the last row whatever the
         // words above it do
         let stop = inside.bottom() - u16::from(last_row);
@@ -142,8 +146,8 @@ pub(super) fn grid(buf: &mut Buffer, app: &App, area: Rect) {
         }
         if last_row {
             let mut spans: Vec<Span> = Vec::new();
-            if let Some(shut) = shut {
-                spans.push(Span::styled(shut.to_owned(), theme.style(Token::Muted)));
+            if !marks.is_empty() {
+                spans.push(Span::styled(marks.clone(), theme.style(Token::Muted)));
             }
             if !post.tags.is_empty() {
                 // the tag is cut to what the mark leaves, so a shut post still shows its tags

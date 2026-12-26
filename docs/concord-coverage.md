@@ -169,7 +169,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | CHAN-014 | implemented | `tui/ui/side.rs` call and channels |
 | CHAN-015 | partial | read, unread and a count of mentions, `tui/adapter.rs` channel_row. missing: the level for what is told without a mention |
 | CHAN-016 | implemented | `discord/state.rs` apply_unreads and apply_ack |
-| CHAN-017 | partial | `tui/ui/forum.rs` grid draws tiles with tags, the first picture, and "locked", "closed" or "closed and locked" on the row the tags keep, from `App::standings`. missing: the mark for a pinned post |
+| CHAN-017 | implemented | `tui/ui/forum.rs` grid draws tiles with tags, the first picture, and "pinned", "locked", "closed" or a pair of them on the row the tags keep, from `App::standings` |
 | CHAN-018 | partial | `tui/run.rs` dispatch on ForumFilter walks the tags one press at a time. missing: a row that shows them |
 | CHAN-019 | partial | an empty channel says so in the conversation and what bars writing is over the box, `tui/ui/write.rs` banner. missing: a state of its own for a conversation not begun yet |
 | CHAN-020 | partial | a draft and its suggestions stay with their channel. missing: there is no draft translation to stop, and a paste is not called off |

@@ -229,9 +229,14 @@ fn main() -> anyhow::Result<()> {
             app.forum = Some(("c3".to_owned(), name.clone()));
             app.snapshot.messages.clear();
             app.snapshot.channel_name = name.clone();
-            // the first post is shut, so the frame shows the mark a locked post carries beside
-            // its own tags
+            // one post is pinned and one is shut, so a frame shows both marks beside the tags of
+            // the post that carries one
             if let Some(post) = app.snapshot.posts.first()
+                && let Ok(id) = post.id.parse()
+            {
+                app.standings.insert(id, janem_discord::Standing { pinned: true, ..Default::default() });
+            }
+            if let Some(post) = app.snapshot.posts.get(1)
                 && let Ok(id) = post.id.parse()
             {
                 app.standings.insert(id, janem_discord::Standing { locked: true, ..Default::default() });

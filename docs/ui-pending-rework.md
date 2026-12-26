@@ -875,13 +875,16 @@ so a post nobody could write in looked like any other. The tile's last row says 
 "closed and locked" before the tags now, in the quiet colour, with the tags cut to what the mark
 leaves. It reads `App::standings` by the post's id, the same map the do-what list reads.
 
+A pinned post says "pinned" the same way, and a post that is both says "pinned, locked".
+
 What is rough:
 
-- A pinned post carries no mark yet, though the standing has the field for it.
-- The mark and the tags share one row, so a narrow tile shows the mark and cuts the tags. The mark
-  is the one that stays because it is the thing a reader cannot find out any other way.
-- The dump's `--forum` fixture marks the first post locked so a frame has something to show; the
-  snapshot itself carries no standings.
+- The marks and the tags share one row, so a narrow tile shows the marks and cuts the tags. The
+  marks are what stay because they are the thing a reader cannot find out any other way.
+- Two marks and a tag in a 60 column tile leaves room for very little tag: the row is cut at the
+  tile's edge rather than wrapped.
+- The dump's `--forum` fixture pins the first post and locks the second so a frame has both to
+  show; the snapshot itself carries no standings.
 
 
 ## Four coverage rows were older than the code (branch `work/agent-ui`, 2026-12-26)

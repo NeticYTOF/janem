@@ -12928,7 +12928,7 @@ mod tests {
     }
 
     #[test]
-    fn a_post_that_is_shut_says_so_on_its_tile() {
+    fn a_post_that_is_pinned_or_shut_says_so_on_its_tile() {
         let mut app = main_app();
         app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
         app.snapshot.messages.clear();
@@ -12936,10 +12936,18 @@ mod tests {
         app.standings.insert(post, janem_discord::Standing { locked: true, ..janem_discord::Standing::default() });
         let frame = crate::dump_frame(&app, 100, 30);
         assert!(frame.contains("locked"), "the tile should say the post is locked:\n{frame}");
-        // a post that is not shut says nothing about it, so the mark means something
+        // a pinned one says that too, and says both when it is both
+        app.standings.insert(post, janem_discord::Standing { pinned: true, ..janem_discord::Standing::default() });
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("pinned"), "the tile should say the post is pinned:\n{frame}");
+        app.standings.insert(post, janem_discord::Standing { pinned: true, locked: true, ..janem_discord::Standing::default() });
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("pinned, locked"), "a post that is both should say both:\n{frame}");
+        // a post that is neither says nothing about it, so the mark means something
         app.standings.clear();
         let frame = crate::dump_frame(&app, 100, 30);
         assert!(!frame.contains("locked"), "an open post should carry no mark:\n{frame}");
+        assert!(!frame.contains("pinned"), "an open post should carry no mark:\n{frame}");
     }
 
     #[test]

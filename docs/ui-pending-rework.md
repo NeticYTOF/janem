@@ -868,6 +868,25 @@ What is rough:
   the row does with words that do not fit beside it is the next section.
 
 
+## The mute lengths are a step of their own (branch `work/agent-ui`, 2026-12-26)
+
+The do-what list carried six "mute for ..." rows and an "unmute", so seven of its rows were the same
+decision at different lengths and everything else sat under them. One row, "mute for", opens the
+lengths in the same box now, titled "mute for": 15 minutes, 1, 3, 8 and 24 hours, until unmuted. The
+list is built by `mute_rows` about whatever the keys are on - the server when the rail has them, the
+channel otherwise - so the second step does not need to remember what the first one was about.
+
+What is rough:
+
+- It is the same box twice rather than a menu beside a menu: escape from the lengths closes the whole
+  thing instead of going back to the list the row came from.
+- "unmute" is still offered when nothing is known about the channel, because `as_it_stands` leaves
+  rows in when the standing is missing. That is the old rule and it reads oddly next to one row that
+  always opens.
+- The news levels ("notify me of everything", and the rest) are still flat in the list. POPUP-004
+  says so.
+
+
 ## A post is called a post when it is deleted (branch `work/agent-ui`, 2026-12-26)
 
 A post in a forum is a thread underneath, and the do-what list called it one: "delete the thread"

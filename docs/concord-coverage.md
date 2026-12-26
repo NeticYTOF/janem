@@ -74,9 +74,9 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | id | verdict | where, or what is missing |
 | --- | --- | --- |
 | POPUP-001 | partial | OverlayKind::Actions walks, picks and has a key on each row. missing: dimmed rows, what does not apply is left out, and q to close |
-| POPUP-002 | partial | `tui/run.rs` chores is one flat list with the mute lengths in it. missing: the submenu |
+| POPUP-002 | implemented | `tui/run.rs` chores puts one row, "mute for", and that row opens the lengths in the same box (`mute_rows`, `pick_chore`) |
 | POPUP-003 | partial | `tui/run.rs` chores lists each room somebody can be moved to. missing: that list as a step of its own |
-| POPUP-004 | partial | the same flat list, with the mute lengths and the news levels in it. missing: the submenus |
+| POPUP-004 | partial | the mute lengths are a step of their own now. missing: the news levels as a step of their own |
 | POPUP-005 | partial | enter on a person opens the card straight away. missing: the menu, on a right click too |
 | POPUP-006 | implemented | OverlayKind::Links filters as you type and enter opens the browser |
 | POPUP-007 | partial | `tui/run.rs` ask_first offers it as a file, with y and n. missing: tab between two buttons, the answers are rows |
@@ -116,7 +116,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | GUILD-002 | partial | OverlayKind::Folders names a folder. missing: its colour |
 | GUILD-003 | implemented | `discord/state.rs` Cache::guild_summaries |
 | GUILD-004a | partial | `Command::AckGuild` marks them in batches. missing: it is offered when nothing is unread too |
-| GUILD-004b | partial | `tui/run.rs` chores lists the lengths, and only the way back for one that is muted. missing: the submenu |
+| GUILD-004b | implemented | `tui/run.rs` chores: "mute for" opens the lengths, and "unmute" is offered for one that is muted |
 | GUILD-004c | implemented | 15 minutes, 1, 3, 8 and 24 hours, and until it is undone |
 | GUILD-004d | partial | `Chore::ServerNews` sets the level discord keeps, and the list says which it is. missing: one row that turns it on and off |
 | GUILD-004e | partial | it asks first. missing: the name of the server |
@@ -152,13 +152,13 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | CHAN-005h | implemented | `Chore::Read`, on every channel that is not a category, whether or not anything is unread: `chores` pushes it and `as_it_stands` keeps it |
 | CHAN-005i | implemented | `Chore::Close`, one row that says which it is: more than one other person in the conversation reads "leave the group", otherwise "close the dm" |
 | CHAN-005j | implemented | the same row, and it asks first |
-| CHAN-005k | partial | `Chore::Mute` in the same flat list of lengths, 15 minutes through a day and 3 hours among them. missing: the submenu |
+| CHAN-005k | implemented | `Chore::Mute` behind one "mute for" row, the lengths as a step of their own: 15 minutes, 1, 3, 8 and 24 hours, until unmuted |
 | CHAN-005l | implemented | `tui/run.rs` chores with `Chore::ServerMute` |
 | CHAN-005m | implemented | `tui/run.rs` chores with `Chore::ServerDeafen` |
 | CHAN-005n | partial | `Chore::Move`, a row for each room. missing: the second step |
 | CHAN-005o | implemented | `Chore::Move` to nowhere |
 | CHAN-005p | implemented | the rows are left out without the permission, and the title says what they are about: the thread being read, the server, or the channel |
-| CHAN-006 | partial | the same lengths as a server, 3 hours among them. missing: the submenu |
+| CHAN-006 | implemented | the same lengths as a server, 3 hours among them, behind the same one row |
 | CHAN-007 | implemented | `discord/chore.rs` request and `discord/state.rs` take_mute |
 | CHAN-008 | partial | both work and leaving asks first. missing: they are one row |
 | CHAN-009 | partial | only for somebody in a call, with the permission. missing: the second step |

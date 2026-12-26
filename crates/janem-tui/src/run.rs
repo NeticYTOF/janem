@@ -6782,6 +6782,27 @@ fn open_chores(app: &mut App) -> Action {
     Action::None
 }
 
+/// the lengths a server or a channel can be quieted for, about whatever the keys are on
+fn mute_rows(app: &App) -> Vec<(String, Action)> {
+    use janem_discord::{ChannelId, Chore, GuildId};
+    let server = app.selected_guild().filter(|row| row.id != "dm").and_then(|row| row.id.parse::<u64>().ok()).map(GuildId);
+    // a server is quieted whole; a channel is quieted inside the server it is in
+    let channel = (app.focus != Pane::Guilds)
+        .then(|| app.selected_channel().and_then(|row| row.id.parse::<u64>().ok()).map(ChannelId))
+        .flatten();
+    [
+        ("15 minutes", Some(15)),
+        ("1 hour", Some(60)),
+        ("3 hours", Some(180)),
+        ("8 hours", Some(480)),
+        ("24 hours", Some(1440)),
+        ("until unmuted", Some(0)),
+    ]
+    .into_iter()
+    .map(|(words, minutes)| (words.to_owned(), Action::Chore(Chore::Mute { guild: server, channel, minutes })))
+    .collect()
+}
+
 /// a row of that list, unless it is about making something what it is already. of a few that
 /// go together, the one that holds now says so
 fn as_it_stands(app: &App, words: String, action: Action) -> Option<(String, Action)> {
@@ -6862,18 +6883,10 @@ fn chores(app: &App) -> Vec<(String, Action)> {
     let number = |id: &str| id.parse::<u64>().ok();
     let mut out: Vec<(String, Action)> = Vec::new();
     let server = app.selected_guild().filter(|row| row.id != "dm").and_then(|row| number(&row.id)).map(GuildId);
+    // one row opens the lengths, because seven rows of them push everything else off the list
     let quieting = |out: &mut Vec<(String, Action)>, guild, channel| {
-        for (words, minutes) in [
-            ("mute for 15 minutes", Some(15)),
-            ("mute for 1 hour", Some(60)),
-            ("mute for 3 hours", Some(180)),
-            ("mute for 8 hours", Some(480)),
-            ("mute for 24 hours", Some(1440)),
-            ("mute until unmuted", Some(0)),
-            ("unmute", None),
-        ] {
-            out.push((words.to_owned(), Action::Chore(Chore::Mute { guild, channel, minutes })));
-        }
+        out.push(("mute for".to_owned(), Action::None));
+        out.push(("unmute".to_owned(), Action::Chore(Chore::Mute { guild, channel, minutes: None })));
     };
     // an open thread is what is being looked at, so it is what these are about, and so is the
     // post the cursor is on in a forum
@@ -7161,6 +7174,16 @@ fn pick_chore(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
             return Action::SendAttachment { paths: vec![file], content };
         }
         return action;
+    }
+    // "mute for" opens the lengths in the same box rather than putting them all in the list
+    if label == "mute for" {
+        let rows = mute_rows(app);
+        app.chores = rows;
+        app.open_overlay(OverlayKind::RowActions);
+        if let Some(overlay) = &mut app.overlay {
+            overlay.title = Some("mute for".to_owned());
+        }
+        return Action::None;
     }
     let Some(action) = app.chores.iter().find(|(words, _)| *words == label).map(|(_, action)| action.clone()) else {
         return Action::None;
@@ -10336,8 +10359,10 @@ mod tests {
             handle_key(app, key(KeyCode::Enter))
         };
         let _ = handle_key(&mut app, key(KeyCode::Char('.')));
+        // the lengths are a step of their own now
+        assert_eq!(pick(&mut app, "mute for"), Action::None);
         assert!(matches!(
-            pick(&mut app, "mute for 1 hour"),
+            pick(&mut app, "1 hour"),
             Action::Chore(janem_discord::Chore::Mute { minutes: Some(60), channel: None, .. })
         ));
         let _ = handle_key(&mut app, key(KeyCode::Char('.')));
@@ -12327,13 +12352,13 @@ mod tests {
         app.focus = Pane::Guilds;
         // nothing is known, so nothing is left out
         let all = rows(&mut app);
-        assert!(has(&all, "unmute") && has(&all, "mute for 1 hour") && has(&all, "notify me of nothing"));
+        assert!(has(&all, "unmute") && has(&all, "mute for") && has(&all, "notify me of nothing"));
         app.standings.insert(10, Standing { level: Some(2), ..Standing::default() });
         let now = rows(&mut app);
-        assert!(!has(&now, "unmute") && has(&now, "mute for 1 hour") && has(&now, "notify me of nothing (now)"), "{now:?}");
+        assert!(!has(&now, "unmute") && has(&now, "mute for") && has(&now, "notify me of nothing (now)"), "{now:?}");
         app.standings.insert(10, Standing { muted: true, ..Standing::default() });
         let now = rows(&mut app);
-        assert!(has(&now, "unmute") && !has(&now, "mute for 1 hour"), "{now:?}");
+        assert!(has(&now, "unmute") && has(&now, "mute for"), "{now:?}");
 
         app.focus = Pane::Messages;
         app.thread_open = Some(("22".to_owned(), "fans".to_owned()));
@@ -12930,6 +12955,36 @@ mod tests {
     }
 
     #[test]
+    fn the_mute_lengths_are_a_step_of_their_own() {
+        let mut app = main_app();
+        app.guild_index = app.snapshot.guilds.iter().position(|row| row.id == "dm").expect("the dms row on the rail");
+        app.snapshot.channels = vec![app.snapshot.dms[0].clone()];
+        app.channel_index = 0;
+        app.snapshot.party.clear();
+        open_chores(&mut app);
+        let rows: Vec<String> = app.chores.iter().map(|(words, _)| words.clone()).collect();
+        assert!(rows.iter().any(|row| row == "mute for"), "{rows:?}");
+        assert!(!rows.iter().any(|row| row.starts_with("mute for 1")), "the lengths are not in the first list: {rows:?}");
+        // the row opens the lengths rather than muting for one of them
+        let at = rows.iter().position(|row| row == "mute for").expect("the row");
+        let one = char::from(b'1' + u8::try_from(at).expect("a row near the top"));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char(one))), Action::None);
+        let overlay = app.overlay.as_ref().expect("the lengths");
+        assert_eq!(overlay.kind, OverlayKind::RowActions);
+        assert_eq!(overlay.title.as_deref(), Some("mute for"));
+        let lengths: Vec<String> = app.chores.iter().map(|(words, _)| words.clone()).collect();
+        assert!(lengths.iter().any(|row| row == "3 hours"), "{lengths:?}");
+        // and one of them is the mute it says it is
+        let hour = lengths.iter().position(|row| row == "1 hour").expect("an hour");
+        let two = char::from(b'1' + u8::try_from(hour).expect("a row near the top"));
+        let said = handle_key(&mut app, key(KeyCode::Char(two)));
+        assert!(
+            matches!(said, Action::Chore(janem_discord::Chore::Mute { minutes: Some(60), .. })),
+            "{said:?}"
+        );
+    }
+
+    #[test]
     fn a_post_is_called_a_post_when_it_is_deleted() {
         let mut app = main_app();
         app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
@@ -12994,13 +13049,12 @@ mod tests {
     #[test]
     fn a_list_longer_than_nine_says_what_the_numbers_are_for() {
         let mut app = main_app();
-        // a conversation has the longest list of rows there is: mute, call and the rest
-        app.guild_index = app.snapshot.guilds.iter().position(|row| row.id == "dm").expect("the dms row on the rail");
-        app.snapshot.channels = vec![app.snapshot.dms[0].clone()];
-        app.channel_index = 0;
-        app.snapshot.party.clear();
+        // a post in a forum has the longest list of rows there is: news, follow, tags and the rest
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        app.focus = Pane::Channels;
+        app.post_index = 0;
         open_chores(&mut app);
-        let overlay = app.overlay.as_ref().expect("the rows about the conversation");
+        let overlay = app.overlay.as_ref().expect("the rows about the post");
         assert!(overlay.items.len() > 9, "there should be more than nine rows, there are {}", overlay.items.len());
         // the ninth is the last one with a number on it
         assert!(overlay.items[8].key.is_some(), "{:?}", overlay.items[8].key);

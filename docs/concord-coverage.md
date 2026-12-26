@@ -97,7 +97,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | POPUP-022 | implemented | `Ask::Reactors` lists them, enter opens the person, and putting their actions away puts the list back where it was (`App::back_to`) |
 | POPUP-023 | absent | OverlayKind::Debug shows facts and no log, which is a file, `discord/diary.rs` |
 | POPUP-024 | implemented | OverlayKind::Keymap |
-| POPUP-025 | partial | OverlayKind::Switcher filters and picks, and the caret moves in the line with the arrows, home and end, and delete takes out what it is on (`Overlay::move_cursor`). missing: ctrl+c quits janem |
+| POPUP-025 | implemented | OverlayKind::Switcher filters and picks, the caret moves in the line with the arrows, home and end, delete takes out what it is on (`Overlay::move_cursor`), and ctrl+c quits janem from anywhere, a box being open included (`handle_key` returns before anything else looks at the key) |
 | POPUP-026 | partial | OverlayKind::Inbox, where tab changes how much it covers. missing: a tab for what is unread, and marking read from it |
 | POPUP-027 | partial | OverlayKind::Search is one line that takes filters as words, the caret moves in it (`Overlay::at`), and tab turns the box to the whole server, where enter asks it (`App::search_all`, `pick_overlay`), and the found list says where it looked (`App::answers_scope`). missing: separate fields to tab between |
 | POPUP-028 | partial | `tui/run.rs` gif_enter searches and picks, and enter on a search that came back with nothing asks again rather than doing nothing (`gif_enter`). missing: the strip of titles |
@@ -117,7 +117,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | GUILD-003 | implemented | `discord/state.rs` Cache::guild_summaries |
 | GUILD-004a | partial | `Command::AckGuild` marks them in batches. missing: it is offered when nothing is unread too |
 | GUILD-004b | partial | `tui/run.rs` chores lists the lengths, and only the way back for one that is muted. missing: the submenu |
-| GUILD-004c | partial | 15 minutes, 1, 8 and 24 hours, and until it is undone. missing: 3 hours |
+| GUILD-004c | implemented | 15 minutes, 1, 3, 8 and 24 hours, and until it is undone |
 | GUILD-004d | partial | `Chore::ServerNews` sets the level discord keeps, and the list says which it is. missing: one row that turns it on and off |
 | GUILD-004e | partial | it asks first. missing: the name of the server |
 | GUILD-004f | partial | OverlayKind::Folders lists them all from one key. missing: it as a row of the folder's own actions |
@@ -149,7 +149,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | CHAN-005e | implemented | OverlayKind::CallAudio |
 | CHAN-005f | partial | the pins are a popup, OverlayKind::Pins. missing: them as a conversation to scroll |
 | CHAN-005g | partial | OverlayKind::Threads lists a server's. missing: a view for one channel, only its closed ones are asked for alone |
-| CHAN-005h | partial | `Chore::Read`. missing: it is offered when nothing is unread too |
+| CHAN-005h | implemented | `Chore::Read`, on every channel that is not a category, whether or not anything is unread: `chores` pushes it and `as_it_stands` keeps it |
 | CHAN-005i | implemented | `Chore::Close`, one row that says which it is: more than one other person in the conversation reads "leave the group", otherwise "close the dm" |
 | CHAN-005j | implemented | the same row, and it asks first |
 | CHAN-005k | partial | `Chore::Mute` in the same flat list of lengths, 15 minutes through a day and 3 hours among them. missing: the submenu |
@@ -158,7 +158,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | CHAN-005n | partial | `Chore::Move`, a row for each room. missing: the second step |
 | CHAN-005o | implemented | `Chore::Move` to nowhere |
 | CHAN-005p | implemented | the rows are left out without the permission, and the title says what they are about: the thread being read, the server, or the channel |
-| CHAN-006 | partial | the same lengths as a server. missing: 3 hours and the submenu |
+| CHAN-006 | partial | the same lengths as a server, 3 hours among them. missing: the submenu |
 | CHAN-007 | implemented | `discord/chore.rs` request and `discord/state.rs` take_mute |
 | CHAN-008 | partial | both work and leaving asks first. missing: they are one row |
 | CHAN-009 | partial | only for somebody in a call, with the permission. missing: the second step |

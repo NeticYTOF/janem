@@ -868,6 +868,20 @@ What is rough:
   the row does with words that do not fit beside it is the next section.
 
 
+## Four coverage rows were older than the code (branch `work/agent-ui`, 2026-12-26)
+
+Read against the source rather than taken on trust:
+
+- CHAN-005h said "mark as read" was only offered when something was unread. `chores` pushes it for
+  every channel that is not a category, and `as_it_stands` has no arm that takes it away.
+- GUILD-004c and CHAN-006 said three hours was missing from the mute lengths. It went in with the
+  rest of them earlier tonight, in the one closure both lists are built from.
+- POPUP-025 said ctrl+c did not quit janem while the switcher was open. `handle_key` answers it
+  before the box, the leader window or the chord is looked at, and a test holds it there.
+
+The coverage doc says what the code does now; nothing in this commit changes the program.
+
+
 ## The rows about a person name the person (branch `work/agent-ui`, 2026-12-26)
 
 `open_person` builds the rows about somebody - message them, ignore them, block them - and titled the

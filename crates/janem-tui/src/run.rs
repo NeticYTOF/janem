@@ -7104,6 +7104,20 @@ fn chores(app: &App) -> Vec<(String, Action)> {
 fn ask_first(app: &mut App, what: &str, action: Action) {
     app.chores = vec![("no".to_owned(), Action::None), (format!("yes, {what}"), Action::None)];
     app.open_overlay(OverlayKind::RowActions);
+    // the question names the thing being left. "leave the server?" is a question about
+    // nothing in particular, and a question with no name in it is the one people answer
+    // without looking at
+    let named = match &action {
+        Action::Chore(Chore::LeaveGuild(_)) => app.selected_guild().map(|row| row.name.clone()),
+        Action::Chore(Chore::Close(_)) => app.selected_channel().map(|row| row.name.clone()),
+        _ => None,
+    };
+    if let Some(overlay) = &mut app.overlay {
+        overlay.title = Some(match named {
+            Some(name) => format!("{what} {name}?"),
+            None => format!("{what}?"),
+        });
+    }
     app.chore_asked = Some(action);
 }
 

@@ -1206,3 +1206,14 @@ middle of one, and if the verb is all that fits the verb goes and the thing itse
 "playing Rocket Le". a word cut in half reads as a fault in the drawing, and the verb on its
 own says nothing.
 
+## The question says what it is about
+
+leaving a server, leaving a group and closing a dm all asked "leave the server?" with the
+name nowhere in it, and the two answers were "no" and "yes, leave the server". the question
+now carries the name of the thing: "leave the server Wintergarden?", "leave the group the
+homelab?". a question with no name in it is the one people answer without looking, and it
+was the only confirm in the app that named nothing - blocking already said "block wren".
+
+the name comes from the row that is selected, not from the action, because the action
+carries an id and the id is not what anybody calls the place.
+

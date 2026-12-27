@@ -836,7 +836,17 @@ fn label(
     room: usize,
 ) -> Vec<Span<'static>> {
     let theme = &app.theme;
-    let plain = if here { theme.bold(Token::TextStrong) } else { theme.style(Token::Text) };
+    // a row that would change nothing is still in the list so the option can be read, and it is
+    // drawn faint whether the keys are on it or not, because it is not a thing that can be picked
+    let dim = overlay.kind == OverlayKind::RowActions
+        && app.dim_chores.iter().any(|words| words == &item.label);
+    let plain = if dim {
+        theme.style(Token::Faint)
+    } else if here {
+        theme.bold(Token::TextStrong)
+    } else {
+        theme.style(Token::Text)
+    };
     let words = fit(&item.label, room);
     match overlay.kind {
         // who said it in their own colour, then where, then the words

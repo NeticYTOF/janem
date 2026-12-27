@@ -75,7 +75,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 
 | id | verdict | where, or what is missing |
 | --- | --- | --- |
-| POPUP-001 | partial | OverlayKind::Actions walks, picks and has a key on each row, and q puts a list away rather than the client: a box that takes letters keeps them, and one that does not closes (`tui/run.rs` handle_key). tested by `q_puts_a_list_away_rather_than_the_client`. missing: dimmed rows, and what does not apply is left out |
+| POPUP-001 | implemented | OverlayKind::Actions walks, picks and has a key on each row, and q puts a list away rather than the client: a box that takes letters keeps them, and one that does not closes (`tui/run.rs` handle_key). a row that would change nothing is offered dimmed rather than dropped: `as_it_stands` marks it, the popup draws that label faint, and `pick_chore` refuses it with "that is what it already is", while a row that means nothing for the thing under the keys still never appears. tested by `q_puts_a_list_away_rather_than_the_client`, `a_row_that_would_change_nothing_is_offered_dimmed` and `a_dimmed_row_can_be_read_but_not_picked` |
 | POPUP-002 | implemented | `tui/run.rs` chores puts one row, "mute for", and that row opens the lengths in the same box (`mute_rows`, `pick_chore`) |
 | POPUP-003 | implemented | the rooms are a step of their own: picking a row that starts "move " opens the rooms where it was, and escape comes back to that list. 2a7a459 |
 | POPUP-004 | implemented | the mute lengths and the news levels are each one row that opens a step of its own (`mute_rows`, `news_rows`), and the level that holds says "(now)" |

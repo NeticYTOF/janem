@@ -7018,7 +7018,12 @@ fn pick_confirm(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
 /// the list of what can be done to the thing the keys are on
 fn open_chores(app: &mut App) -> Action {
     app.chore_asked = None;
-    app.chores = chores(app).into_iter().filter_map(|(words, action)| as_it_stands(app, words, action)).collect();
+    let rows: Vec<(String, Action, bool)> =
+        chores(app).into_iter().filter_map(|(words, action)| as_it_stands(app, words, action)).collect();
+    // the ones that would change nothing stay in the list and are marked, so the box can draw
+    // them faint and refuse them rather than pretending they were never there
+    app.dim_chores = rows.iter().filter(|(_, _, dim)| *dim).map(|(words, _, _)| words.clone()).collect();
+    app.chores = rows.into_iter().map(|(words, action, _)| (words, action)).collect();
     if app.chores.is_empty() {
         app.notice = Some("there is nothing to do to this".to_owned());
     } else {
@@ -7181,11 +7186,14 @@ fn news_rows(app: &App) -> Vec<(String, Action)> {
     .collect()
 }
 
-/// a row of that list, unless it is about making something what it is already. of a few that
-/// go together, the one that holds now says so
-fn as_it_stands(app: &App, words: String, action: Action) -> Option<(String, Action)> {
+/// a row of that list, and whether it is one that would change nothing right now.
+///
+/// a row about making something what it already is stays in the list, dimmed: a list that
+/// quietly drops it is shorter than the thing it describes, and hides that the option is
+/// there at all. `None` is for a row that is not this list's business
+fn as_it_stands(app: &App, words: String, action: Action) -> Option<(String, Action, bool)> {
     use janem_discord::Chore;
-    let Action::Chore(chore) = &action else { return Some((words, action)) };
+    let Action::Chore(chore) = &action else { return Some((words, action, false)) };
     let at = |id: u64| app.standings.get(&id);
     let (known, already) = match *chore {
         Chore::Mute { guild, channel, minutes } => {
@@ -7198,27 +7206,29 @@ fn as_it_stands(app: &App, words: String, action: Action) -> Option<(String, Act
         Chore::PinPost(id, on) => (at(id.0), at(id.0).is_some_and(|now| now.pinned == on)),
         Chore::Quiet(id, minutes) => {
             let now = at(id.0).is_some_and(|now| now.quiet == Some(minutes));
-            return Some((if now { format!("{words} (now)") } else { words }, action));
+            return Some((if now { format!("{words} (now)") } else { words }, action, now));
         }
         Chore::Pace(id, seconds) => {
             let now = at(id.0).is_some_and(|now| now.pace == seconds);
-            return Some((if now { format!("{words} (now)") } else { words }, action));
+            return Some((if now { format!("{words} (now)") } else { words }, action, now));
         }
         Chore::ChannelNews(_, id, level) => {
             let now = at(id.0).and_then(|now| now.level).is_some_and(|held| held == level);
-            return Some((if now { format!("{words} (now)") } else { words }, action));
+            return Some((if now { format!("{words} (now)") } else { words }, action, now));
         }
         Chore::ServerNews(id, level) => {
             let now = at(id.0).is_some_and(|now| now.level.map(u32::from) == Some(u32::from(level)));
-            return Some((if now { format!("{words} (now)") } else { words }, action));
+            return Some((if now { format!("{words} (now)") } else { words }, action, now));
         }
         Chore::ThreadNews(id, flag) => {
             let now = at(id.0).and_then(|now| now.level).is_some_and(|level| 2u64 << level == u64::from(flag));
-            return Some((if now { format!("{words} (now)") } else { words }, action));
+            return Some((if now { format!("{words} (now)") } else { words }, action, now));
         }
         _ => (None, false),
     };
-    (known.is_none() || !already).then_some((words, action))
+    // a row about something this account knows nothing about is not dimmed: it is a thing that
+    // can be done, it is just not done yet
+    Some((words, action, known.is_some() && already))
 }
 
 /// the tags of the open forum that this account may put on a post or take off
@@ -7262,7 +7272,7 @@ fn tag_chores(app: &App, thread: janem_discord::ChannelId) -> Vec<(String, Actio
 /// what can be done to the server, channel or thread under the keys, as the rows say it
 /// the menu the row-actions key opens: the chores of whatever is focused now, with the ones
 /// that would change nothing left out, which is what the key fills the list with
-pub(crate) fn menu_rows(app: &App) -> Vec<(String, Action)> {
+pub(crate) fn menu_rows(app: &App) -> Vec<(String, Action, bool)> {
     chores(app).into_iter().filter_map(|(words, action)| as_it_stands(app, words, action)).collect()
 }
 
@@ -7625,6 +7635,12 @@ fn pick_chore(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
             return Action::SendAttachment { paths: vec![file], content };
         }
         return action;
+    }
+    // a row that would change nothing says why rather than doing nothing at all: it is still
+    // in the list, so the option can be read, but it is not a thing that can be picked
+    if app.dim_chores.iter().any(|words| words == &label) {
+        app.notice = Some("that is what it already is".to_owned());
+        return Action::None;
     }
     // "mute for" and "notify me" open their choices in the same box rather than putting them all
     // in the list, and escape goes back to the list they were picked out of
@@ -13269,7 +13285,26 @@ mod tests {
     }
 
     #[test]
-    fn only_what_would_change_something_is_offered() {
+    fn a_dimmed_row_can_be_read_but_not_picked() {
+        use janem_discord::Standing;
+        let mut app = main_app();
+        app.snapshot.guilds[app.guild_index].id = "10".to_owned();
+        app.standings.insert(10, Standing { level: Some(2), ..Standing::default() });
+        app.focus = Pane::Guilds;
+        open_chores(&mut app);
+        let overlay = app.overlay.as_mut().expect("the list is up");
+        overlay.selected = overlay
+            .items
+            .iter()
+            .position(|item| item.label == "unmute")
+            .expect("the row is there to be read");
+        // picking it says why it does nothing, and the list stays so the next row can be picked
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(app.notice.as_deref(), Some("that is what it already is"));
+    }
+
+    #[test]
+    fn a_row_that_would_change_nothing_is_offered_dimmed() {
         use janem_discord::Standing;
         let mut app = main_app();
         app.snapshot.guilds[app.guild_index].id = "10".to_owned();
@@ -13285,7 +13320,10 @@ mod tests {
         assert!(has(&all, "unmute") && has(&all, "mute for") && has(&all, "notify me"), "{all:?}");
         app.standings.insert(10, Standing { level: Some(2), ..Standing::default() });
         let now = rows(&mut app);
-        assert!(!has(&now, "unmute") && has(&now, "mute for") && has(&now, "notify me"), "{now:?}");
+        // the row is still there, because a list that hides it says the option does not exist:
+        // it is marked as the one that would change nothing
+        assert!(has(&now, "unmute") && has(&now, "mute for") && has(&now, "notify me"), "{now:?}");
+        assert!(app.dim_chores.iter().any(|words| words == "unmute"), "{:?}", app.dim_chores);
         app.standings.insert(10, Standing { muted: true, ..Standing::default() });
         let now = rows(&mut app);
         // the row says the quiet is on, and the lengths do not pretend to know which one it was
@@ -13303,8 +13341,10 @@ mod tests {
         for words in ["stop following", "close the thread", "unlock", "pin in the forum", "tell me when it moves"] {
             assert!(has(&now, words), "{words}: {now:?}");
         }
+        // the ones about what is already so are still there to be read, marked as such
         for words in ["follow this thread", "reopen the thread", "lock", "unpin from the forum"] {
-            assert!(!has(&now, words), "{words}: {now:?}");
+            assert!(has(&now, words), "{words}: {now:?}");
+            assert!(app.dim_chores.iter().any(|said| said == words), "{words} should be dim: {:?}", app.dim_chores);
         }
         app.standings.insert(22, Standing { quiet: Some(1440), pace: 60, ..Standing::default() });
         let now = rows(&mut app);

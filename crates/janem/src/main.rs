@@ -475,6 +475,15 @@ fn main() -> anyhow::Result<()> {
                     // the same prompt the menu opens, so the frame is the one a person sees
                     app.rename_thread_prompt(&row.id, &row.name);
                 }
+            } else if kind == "form-list" {
+                // a list opened from a form: the form stays under it, and the list has to
+                // leave the form readable rather than showing stray corners at the edge
+                app.open_overlay(janem_tui::OverlayKind::Settings);
+                let form = app.overlay.take();
+                app.open_overlay(janem_tui::OverlayKind::Accounts);
+                // put aside after the list is up, because opening a list clears what was
+                // put aside: escape still comes back to the form
+                app.back_to = form;
             } else {
                 app.open_overlay(overlay_kind(kind)?);
             }

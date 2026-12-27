@@ -7122,6 +7122,45 @@ fn thread_news_rows(app: &App) -> Vec<(String, Action)> {
     .collect()
 }
 
+/// the levels one channel can tell you about, the one that holds marked as it is
+///
+/// a channel's own answer sits over its server's, so this is the list to open while the keys
+/// are on a channel rather than on the rail
+fn channel_news_rows(app: &App) -> Vec<(String, Action)> {
+    use janem_discord::{ChannelId, Chore, GuildId};
+    let Some(server) = app
+        .selected_guild()
+        .filter(|row| row.id != "dm")
+        .and_then(|row| row.id.parse::<u64>().ok())
+        .map(GuildId)
+    else {
+        return Vec::new();
+    };
+    let Some(channel) = app
+        .selected_channel()
+        .or_else(|| app.reading_channel().and_then(|id| app.snapshot.channels.iter().find(|row| row.id == id)))
+        .and_then(|row| row.id.parse::<u64>().ok())
+        .map(ChannelId)
+    else {
+        return Vec::new();
+    };
+    let held = app.standings.get(&channel.0).and_then(|now| now.level);
+    [
+        ("everything", 0u8),
+        ("mentions only", 1),
+        ("nothing", 2),
+    ]
+    .into_iter()
+    .map(|(words, level)| {
+        let now = held == Some(level);
+        (
+            if now { format!("{words} (now)") } else { words.to_owned() },
+            Action::Chore(Chore::ChannelNews(server, channel, level)),
+        )
+    })
+    .collect()
+}
+
 /// the levels a server can tell you about, the one that holds marked as it is
 fn news_rows(app: &App) -> Vec<(String, Action)> {
     use janem_discord::{Chore, GuildId};
@@ -7163,6 +7202,10 @@ fn as_it_stands(app: &App, words: String, action: Action) -> Option<(String, Act
         }
         Chore::Pace(id, seconds) => {
             let now = at(id.0).is_some_and(|now| now.pace == seconds);
+            return Some((if now { format!("{words} (now)") } else { words }, action));
+        }
+        Chore::ChannelNews(_, id, level) => {
+            let now = at(id.0).and_then(|now| now.level).is_some_and(|held| held == level);
             return Some((if now { format!("{words} (now)") } else { words }, action));
         }
         Chore::ServerNews(id, level) => {
@@ -7599,7 +7642,12 @@ fn pick_chore(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
     }
     let second = match label.as_str() {
         "mute for" => Some((mute_rows(app), "mute for".to_owned())),
-        "notify me" => Some((news_rows(app), "notify me".to_owned())),
+        // the levels are the server's while the keys are on the rail, and the channel's own
+        // once they are on a channel
+        "notify me" => Some(match app.focus {
+            Pane::Guilds => (news_rows(app), "notify me".to_owned()),
+            _ => (channel_news_rows(app), "notify me".to_owned()),
+        }),
         "tell me when it moves" => Some((thread_news_rows(app), "tell me when it moves".to_owned())),
         words if words.starts_with("move ") => Some((move_rows(app), words.to_owned())),
         _ => None,
@@ -10101,6 +10149,44 @@ mod tests {
         assert!(frame.contains("fetching  512 KB"), "{frame}");
         // and nothing claims a whole it was never told
         assert!(!frame.contains("512 KB of"), "{frame}");
+    }
+
+    #[test]
+    fn a_channel_can_be_told_what_to_tell_you_about() {
+        let mut app = main_app();
+        app.focus = Pane::Channels;
+        // the rail starts on the dms, so the test walks it to a server first
+        app.guild_index = app
+            .snapshot
+            .guilds
+            .iter()
+            .position(|row| row.id != "dm")
+            .expect("a server on the rail");
+        let channel = app.selected_channel().expect("a channel").id.clone();
+        let server = app.selected_guild().filter(|row| row.id != "dm").expect("a server").id.clone();
+        app.standings.insert(
+            channel.parse().expect("an id"),
+            janem_discord::Standing { level: Some(1), ..Default::default() },
+        );
+        // the list says which level holds now
+        let rows = channel_news_rows(&app);
+        let labels: Vec<String> = rows.iter().map(|(words, _)| words.clone()).collect();
+        assert!(labels.contains(&"mentions only (now)".to_owned()), "{labels:?}");
+        assert!(labels.contains(&"everything".to_owned()), "{labels:?}");
+        // and picking one asks discord to change that channel, not the whole server
+        let action = rows
+            .iter()
+            .find(|(words, _)| words == "everything")
+            .map(|(_, action)| action.clone())
+            .expect("a row");
+        assert!(
+            matches!(
+                &action,
+                Action::Chore(janem_discord::Chore::ChannelNews(guild, where_, 0))
+                    if guild.0.to_string() == server && where_.0.to_string() == channel
+            ),
+            "{action:?}"
+        );
     }
 
     #[test]

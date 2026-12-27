@@ -3508,6 +3508,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
             Action::None
         }
         Binding::OpenSelected => open_selected(app),
+        Binding::MuteChannel => open_mute_lengths(app),
         Binding::FollowThread => {
             let Some(thread) = about_here(app) else {
                 app.notice = Some("there is no thread under the keys to follow".to_owned());
@@ -7741,6 +7742,23 @@ fn pick_chore(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
     }
     app.notice = Some(format!("{label}: asked"));
     action
+}
+
+/// the lengths a hush can be, opened in the box the row list opens them in, so the key
+/// and the row end in the same place
+fn open_mute_lengths(app: &mut App) -> Action {
+    let rows = mute_rows(app);
+    if rows.is_empty() {
+        app.notice = Some("there is nothing here to hush".to_owned());
+        return Action::None;
+    }
+    app.chores = rows;
+    app.dim_chores.clear();
+    app.open_overlay(OverlayKind::RowActions);
+    if let Some(overlay) = &mut app.overlay {
+        overlay.title = Some("mute for".to_owned());
+    }
+    Action::None
 }
 
 /// what picking a row in the reactions overlay does
@@ -13350,6 +13368,22 @@ mod tests {
         // picking it says why it does nothing, and the list stays so the next row can be picked
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
         assert_eq!(app.notice.as_deref(), Some("that is what it already is"));
+    }
+
+    #[test]
+    fn x_opens_the_lengths_a_hush_can_be() {
+        let mut app = main_app();
+        app.focus = Pane::Channels;
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('x'))), Action::None);
+        let overlay = app.overlay.as_ref().expect("the lengths are up");
+        assert_eq!(overlay.kind, OverlayKind::RowActions);
+        assert_eq!(overlay.title.as_deref(), Some("mute for"));
+        let rows: Vec<&str> = overlay.items.iter().map(|item| item.label.as_str()).collect();
+        assert!(rows.iter().any(|row| row.contains("1 hour")), "{rows:?}");
+        // a row from the list can be picked straight away, the way it can from the other list
+        let overlay = app.overlay.as_mut().unwrap();
+        overlay.selected = overlay.items.iter().position(|item| item.label.contains("1 hour")).unwrap();
+        assert!(matches!(handle_key(&mut app, key(KeyCode::Enter)), Action::Chore(_)));
     }
 
     #[test]

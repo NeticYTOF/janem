@@ -94,6 +94,8 @@ pub enum Binding {
     Acknowledge,
     /// follow the thread under the keys, or stop following it
     FollowThread,
+    /// hush the server or channel under the keys for a while
+    MuteChannel,
     /// start a thread on the selected message
     ThreadNew,
     /// open the thread on the selected message
@@ -224,7 +226,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 86] = [
+    pub const ALL: [Binding; 87] = [
         Binding::RemoveLastAttachment,
         Binding::CopyChannelId,
         Binding::MoveDown,
@@ -256,6 +258,7 @@ impl Binding {
         Binding::Pins,
         Binding::Acknowledge,
         Binding::FollowThread,
+        Binding::MuteChannel,
         Binding::MembersMore,
         Binding::Compose,
         Binding::Search,
@@ -354,6 +357,7 @@ impl Binding {
             Binding::MembersMore => "members_more",
             Binding::Acknowledge => "acknowledge",
         Binding::FollowThread => "follow_thread",
+        Binding::MuteChannel => "mute_channel",
             Binding::ThreadNew => "thread_new",
             Binding::Threads => "threads",
             Binding::ThreadEdit => "thread_edit",
@@ -448,6 +452,7 @@ impl Binding {
             Binding::MembersMore => "load more members",
             Binding::Acknowledge => "mark this server read",
         Binding::FollowThread => "follow the thread under the keys, or stop following it",
+        Binding::MuteChannel => "hush the server or channel under the keys for a while",
             Binding::ThreadNew => "start a thread",
             Binding::Threads => "every active thread in this server",
             Binding::ThreadEdit => "rename the open thread, or archive it",
@@ -522,7 +527,8 @@ impl Binding {
             | Binding::JumpUnread
             | Binding::Newest
             | Binding::Fold
-            | Binding::CopyChannelId => "channel",
+            | Binding::CopyChannelId
+            | Binding::MuteChannel => "channel",
             Binding::Send
             | Binding::Newline
             | Binding::Complete
@@ -864,6 +870,9 @@ impl Keymap {
         set(Binding::Acknowledge, &[plain(KeyCode::Char('A'))]);
     // w for watch: it is the row that says "tell me when it moves", and b is already back
     set(Binding::FollowThread, &[plain(KeyCode::Char('w'))]);
+    // x, because every letter that means hush is spoken for: m is mute, h is half a page,
+    // b is back and z folds. the lengths open in the box the row list opens them in
+    set(Binding::MuteChannel, &[plain(KeyCode::Char('x'))]);
         set(Binding::MembersMore, &[plain(KeyCode::Char('n'))]);
         set(Binding::Compose, &[plain(KeyCode::Char('i'))]);
         // u for unread: the one letter left that a chat client would reach for

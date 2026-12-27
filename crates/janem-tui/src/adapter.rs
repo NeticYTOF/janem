@@ -368,6 +368,14 @@ pub fn snapshot(
                 unread: cache.is_unread(thread.id),
                 messages: thread.message_count,
                 people: thread.member_count,
+                // the reactions on that same message: the row already reads it for what it
+                // said, so what people made of it comes from the same place
+                reactions: thread
+                    .last_message_id
+                    .and_then(|id| cache.message(thread.id, id))
+                    .and_then(|message| message.reactions.as_ref())
+                    .map(|reactions| reactions.iter().map(|one| one.count).sum())
+                    .unwrap_or(0),
                 // a post carries the ids of its forum's tags, and the row says the names
                 tags: thread
                     .parent_id

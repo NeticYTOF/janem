@@ -12883,17 +12883,17 @@ mod tests {
                 (
                     format!("{glyph} the homelab box"),
                     // and what was last said in it, so the row reads as a conversation
-                    Some(format!("unread in #general, 14 messages, 3 people  {long}"))
+                    Some(format!("unread in #general, 14 messages, 3 people, 4 reactions. {long}"))
                 ),
                 (
                     format!("{glyph} fan noise"),
-                    Some("in #off-topic, 1 message, 1 person  the fan is quieter now".to_owned())
+                    Some("in #off-topic, 1 message, 1 person. the fan is quieter now".to_owned())
                 ),
                 (
                     // a post in a forum is a thread underneath, and the row says the tags
                     // the forum put on it by the names the forum gives them
                     format!("{glyph} how do i ship a card"),
-                    Some("in #showcase, 3 messages, 2 people, tagged [ship it]  a card from a bot".to_owned())
+                    Some("in #showcase, 3 messages, 2 people, tagged [ship it], 1 reaction. a card from a bot".to_owned())
                 ),
             ]
         );
@@ -13697,7 +13697,7 @@ mod tests {
         };
         assert!(
             said("the homelab box")
-                .starts_with("unread in #general, 14 messages, 3 people  the homelab box is back up"),
+                .starts_with("unread in #general, 14 messages, 3 people, 4 reactions. the homelab box is back up"),
             "{:?}",
             said("the homelab box")
         );
@@ -13705,19 +13705,20 @@ mod tests {
         assert!(said("fan noise").starts_with("in #off-topic, 1 message, 1 person"), "{:?}", said("fan noise"));
         // a post says the tags its forum put on it, by name
         assert!(
-            said("how do i ship a card").starts_with("in #showcase, 3 messages, 2 people, tagged [ship it]"),
+            said("how do i ship a card").starts_with("in #showcase, 3 messages, 2 people, tagged [ship it], 1 reaction"),
             "{:?}",
             said("how do i ship a card")
         );
         // a thread the server said nothing about says nothing, rather than saying zero
         app.snapshot.threads[0].messages = None;
         app.snapshot.threads[0].people = None;
+        app.snapshot.threads[0].reactions = 0;
         app.open_overlay(OverlayKind::Threads);
         let overlay = app.overlay.as_ref().unwrap();
         let bare = overlay.items.iter().find(|item| item.label.ends_with("the homelab box")).unwrap();
         assert_eq!(
             bare.description.as_deref(),
-            Some("unread in #general  the homelab box is back up, finally, moved to the other switch, and the fan is quieter than it was")
+            Some("unread in #general. the homelab box is back up, finally, moved to the other switch, and the fan is quieter than it was")
         );
     }
 
@@ -13738,6 +13739,7 @@ mod tests {
                     messages: None,
                     people: None,
                     tags: Vec::new(),
+                    reactions: 0,
                 })
                 .into();
             for id in ["31", "32"] {

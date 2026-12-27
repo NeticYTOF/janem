@@ -201,6 +201,8 @@ pub struct ThreadRow {
     pub people: Option<u32>,
     /// the tags the forum it was posted in puts on it, by name
     pub tags: Vec<String>,
+    /// how many reactions the newest message has, across every emoji
+    pub reactions: u32,
 }
 
 /// one file janem went and fetched, and where it stands
@@ -3686,6 +3688,12 @@ impl App {
             if !thread.tags.is_empty() {
                 said.push_str(&format!(", tagged [{}]", thread.tags.join(", ")));
             }
+            if thread.reactions > 0 {
+                said.push_str(&format!(", {} reaction{}", thread.reactions, if thread.reactions == 1 { "" } else { "s" }));
+            }
+            if !thread.last_words.is_empty() {
+                said.push_str(&format!(". {}", thread.last_words));
+            }
             OverlayItem {
                 label: format!("{} {}", self.theme.icons.thread, thread.name),
                 key: Some(format!("thread:{}", thread.id)),
@@ -5323,12 +5331,23 @@ impl App {
                             if !thread.tags.is_empty() {
                                 place.push_str(&format!(", tagged [{}]", thread.tags.join(", ")));
                             }
+                            // what people made of the newest message, when they made anything
+                            if thread.reactions > 0 {
+                                place.push_str(&format!(
+                                    ", {} reaction{}",
+                                    thread.reactions,
+                                    if thread.reactions == 1 { "" } else { "s" }
+                                ));
+                            }
                             // what was last said in it: a thread list is read to find the
                             // conversation that moved, and a name is not a conversation
+                            // a full stop between the facts and what was said, because two
+                            // spaces disappear when the row wraps and "1 reaction a card from a
+                            // bot" then reads as one sentence
                             if thread.last_words.is_empty() {
                                 place
                             } else {
-                                format!("{place}  {}", thread.last_words)
+                                format!("{place}. {}", thread.last_words)
                             }
                         }),
                     })
@@ -6483,6 +6502,7 @@ pub fn mock_snapshot() -> Snapshot {
                 messages: Some(14),
                 people: Some(3),
                 tags: Vec::new(),
+                reactions: 4,
             },
             ThreadRow {
                 id: "900000000000000002".into(),
@@ -6496,6 +6516,7 @@ pub fn mock_snapshot() -> Snapshot {
                 messages: Some(1),
                 people: Some(1),
                 tags: Vec::new(),
+                reactions: 0,
             },
             // a post in a forum is a thread underneath, and it carries the forum's tags
             ThreadRow {
@@ -6509,6 +6530,7 @@ pub fn mock_snapshot() -> Snapshot {
                 messages: Some(3),
                 people: Some(2),
                 tags: vec!["ship it".to_owned()],
+                reactions: 1,
             },
         ],
         inbox: vec![

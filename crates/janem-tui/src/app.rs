@@ -942,6 +942,15 @@ fn settings_items(app: &App) -> Vec<OverlayItem> {
             "off - everything is simply there".to_owned()
         }),
     });
+    // the key that talks in a call, taken here rather than only by editing the file
+    items.push(OverlayItem {
+        label: "talk key".to_owned(),
+        key: Some("enter".to_owned()),
+        description: Some(format!(
+            "{}, enter to press another",
+            app.keymap.keys_label(crate::keymap::Binding::PushToTalk)
+        )),
+    });
     for (label, on, when_on, when_off) in [
         ("24 hour time", app.settings.clock24, "on - 17:05", "off - 5:05 pm"),
         (
@@ -1021,7 +1030,7 @@ pub(crate) fn settings_group(label: &str) -> (u8, &'static str) {
         "one click opens" => (2, "messages"),
         "pictures" | "24 hour time" | "send typing" | "messages kept" => (2, "messages"),
         "notifications" | "noise filter" => (3, "sound and alerts"),
-        "keys" | "keymap problems" | "keymap problem" | "reload keys" => (4, "keys"),
+        "keys" | "keymap problems" | "keymap problem" | "reload keys" | "talk key" => (4, "keys"),
         _ => (5, "about"),
     }
 }
@@ -2430,6 +2439,8 @@ pub struct App {
     pub keymap: crate::keymap::Keymap,
     /// where the keymap file is, when there is one
     pub keymap_path: Option<std::path::PathBuf>,
+    /// whether the next key pressed is being taken as the one that talks in a call
+    pub capturing_key: bool,
     /// what was wrong with the keymap file, in words, for the settings screen
     pub keymap_warnings: Vec<String>,
     /// the settings that can be changed from the settings screen
@@ -2832,6 +2843,7 @@ impl App {
             group_picks: Vec::new(),
             keymap: crate::keymap::Keymap::defaults(),
             keymap_path: None,
+            capturing_key: false,
             keymap_warnings: Vec::new(),
             settings: Settings::default(),
             config_path: None,
@@ -4060,6 +4072,42 @@ impl App {
                     .to_owned(),
             ),
         }
+    }
+
+    /// the prompt that takes the next key pressed as the one that talks in a call
+    ///
+    /// the file is where the keys live, and it is the only place they were changed from
+    /// before this: asking for the key here writes it back there rather than keeping a
+    /// second answer for the length of one session
+    pub fn capture_talk_key(&mut self) {
+        self.capturing_key = true;
+        self.open_overlay(OverlayKind::Prompt);
+        if let Some(overlay) = &mut self.overlay {
+            overlay.title = Some("the talk key".to_owned());
+            overlay.hint = Some(format!(
+                "press the key you want   {} keeps the one there",
+                self.keymap.keys_label(crate::keymap::Binding::Dismiss)
+            ));
+            overlay.query = self.keymap.keys_label(crate::keymap::Binding::PushToTalk);
+        }
+    }
+
+    /// keep the key that was pressed for talking, in the file the keys are read from
+    pub fn set_talk_key(&mut self, key: crate::keymap::Key) {
+        self.capturing_key = false;
+        let label = key.label();
+        self.keymap.set(crate::keymap::Binding::PushToTalk, vec![key]);
+        match self.keymap_path.clone() {
+            Some(path) => match self.keymap.save(&path) {
+                Ok(()) => self.done(format!("talk is {label}")),
+                Err(error) => self.wrong(format!(
+                    "talk is {label} for now: could not write {}: {error}",
+                    path.display()
+                )),
+            },
+            None => self.wrong(format!("talk is {label} for now: there is no keymap file to keep it in")),
+        }
+        self.close_overlay();
     }
 
     /// read the keymap file again, after it has been edited

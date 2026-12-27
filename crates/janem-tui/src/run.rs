@@ -1545,6 +1545,24 @@ fn as_typed(mut key: KeyEvent) -> KeyEvent {
 
 pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
     let key = as_typed(key);
+    // the next key pressed after the talk key is asked for is the talk key, whatever else it
+    // would have done: nothing else can be reached until one is pressed or the asking is put
+    // away, or the key that changes it could change something else on the way
+    if app.capturing_key {
+        if app.keymap.lookup(&key) == Some(Binding::Dismiss) {
+            app.capturing_key = false;
+            app.close_overlay();
+            app.notice = Some("the talk key is unchanged".to_owned());
+        } else {
+            let held = crate::keymap::Key {
+                code: key.code,
+                ctrl: key.modifiers.contains(KeyModifiers::CONTROL),
+                alt: key.modifiers.contains(KeyModifiers::ALT),
+            };
+            app.set_talk_key(held);
+        }
+        return Action::None;
+    }
     // letting a key go is not doing something else
     let key = if repeats(app, &key) { KeyEvent::new(key.code, key.modifiers) } else { key };
     if key.kind == KeyEventKind::Press {
@@ -3673,6 +3691,7 @@ fn pick_settings(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
         return Action::None;
     };
     match item.label.as_str() {
+        "talk key" => app.capture_talk_key(),
         "reload keys" => {
             app.reload_keymap();
             app.open_overlay(OverlayKind::Settings);
@@ -8555,6 +8574,42 @@ mod tests {
         app.files_accepted("nonce-4");
         assert!(app.sending_files.is_empty());
         assert!(app.pending_files.is_empty(), "a send that landed is not put back");
+    }
+
+    #[test]
+    fn the_talk_key_can_be_pressed_in_the_settings() {
+        let mut app = main_app();
+        let dir = std::env::temp_dir().join(format!("janem-talk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a place to keep the keys");
+        app.keymap_path = Some(dir.join("keymap.toml"));
+        app.open_overlay(OverlayKind::Settings);
+        let at = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "talk key"))
+            .expect("the row");
+        app.overlay.as_mut().unwrap().selected = at;
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+
+        // the box asks for a key, and the key that is pressed is taken as the answer rather
+        // than doing whatever else it would have done
+        assert!(app.capturing_key);
+        assert_eq!(app.overlay.as_ref().and_then(|overlay| overlay.title.clone()).as_deref(), Some("the talk key"));
+        assert_eq!(handle_key(&mut app, key(KeyCode::F(5))), Action::None);
+        assert!(!app.capturing_key);
+        assert!(app.overlay.is_none(), "the box goes when it has its answer");
+        assert_eq!(app.keymap.keys_label(crate::keymap::Binding::PushToTalk), "f5");
+        let said = app.notice.clone().unwrap_or_default();
+        assert!(said.contains("f5"), "{said:?}");
+
+        // and it is written where the keys are read from, so the next run has it
+        let path = dir.join("keymap.toml");
+        let text = std::fs::read_to_string(&path).expect("the file the keys are kept in");
+        let again = crate::keymap::Keymap::load(&path);
+        assert!(again.warnings.is_empty(), "{:?}", again.warnings);
+        assert_eq!(again.keymap.keys_label(crate::keymap::Binding::PushToTalk), "f5", "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

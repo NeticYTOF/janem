@@ -1425,3 +1425,23 @@ apart, which reads as a border gone wrong. The form is only drawn now when the l
 beside it rather than a drawer across the pane, so a narrow terminal gets one clean box and a
 wide one gets the form under the list. Framed at 60x18, 80x24, 140x40 and 200x50.
 
+
+## The talk key is pressed in the app now, and GUILD-005 was already there
+
+POPUP-015 said the talk key could only be changed by editing `keymap.toml`. There is a `talk key`
+row in the settings now: it opens a box that says what the key is, takes the next key pressed as
+the answer, and writes the keys back to `keymap.toml` through `Keymap::save`. The file is still
+the one place the keys are kept; it is just no longer the only way to change one. Escape leaves
+it as it was. Nothing else can be reached while the box is asking, because the key that is
+pressed is taken before it can do anything else.
+
+GUILD-005 was already done and the row said absent. The level is discord's rather than the
+config's - `apply_quiet` and `take_level` read it back, `Chore::ServerNews` writes it, and
+"notify me" lists everything, mentions only and nothing with the one that holds marked "(now)".
+`the_news_levels_a_step_of_their_own` had been testing it all along.
+
+**Not done:** no frame of the asking box yet. The dump's press sequence to land on the row is
+not right - the settings list is longer than the box, and the row sits under "keys" near the
+bottom, so counting `j` presses by hand has twice landed on the wrong row. The test proves the
+behaviour; the picture is owed.
+

@@ -89,7 +89,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | POPUP-012 | implemented | deleting a thread asks first, and the row says "delete the post" when what is under the keys is a post in a forum |
 | POPUP-013 | absent | the settings are one list and open directly. the parts of it are named over their rows since f53dfc9, but there is no section list to move down |
 | POPUP-014 | implemented | OverlayKind::Settings turns a row on enter and saves at once, and every row with levels moves with left and right where it sits: pictures steps auto, blocks, sixel, kitty and iterm2 (`app.rs` cycle_pictures), and status, notifications and messages kept step through their own levels (`app.rs` step_choice), the cursor staying on the row. status still sends the presence to discord. `the_arrows_step_the_status_and_the_history_where_they_sit`, `the_arrows_step_the_pictures_row_and_keep_the_cursor_on_it` |
-| POPUP-015 | absent | the talk key is changed in `keymap.toml` only |
+| POPUP-015 | partial | the settings have a `talk key` row that takes the next key pressed and writes it back to `keymap.toml` through `Keymap::save`, so the key is changed in the app and the file stays the one place it is kept. tested by `the_talk_key_can_be_pressed_in_the_settings`. missing: a frame of the asking box, and the row only covers talk, not every binding |
 | POPUP-016 | partial | `tui/run.rs` viewer_key walks, opens, saves, plays and zooms. missing: a full screen toggle, z fits or looks closer |
 | POPUP-017 | implemented | `Ask::Person` answered by `discord/ask.rs` person_rows as a list that walks |
 | POPUP-018 | partial | your own card opens a prompt for each field. missing: the form with its server tab, pasting a picture, and signing out from it |
@@ -124,7 +124,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | GUILD-004e | partial | it asks first. missing: the name of the server |
 | GUILD-004f | partial | OverlayKind::Folders lists them all from one key. missing: it as a row of the folder's own actions |
 | GUILD-004g | implemented | `tui/app.rs` numbers the rows of the list about somebody, and the digit runs the row |
-| GUILD-005 | absent | the level is kept by discord and not in the config, `Chore::ServerNews` |
+| GUILD-005 | implemented | the level is discord's, not the config's: `discord/state.rs` apply_quiet and take_level read it back, `Chore::ServerNews` writes it, and "notify me" lists the three levels with the one that holds marked "(now)". tested by `the_news_levels_are_a_step_of_their_own` |
 | GUILD-006 | implemented | `discord/state.rs` Cache::to_read and `discord/rest.rs` ack_many |
 | GUILD-007 | partial | it asks first. missing: the name of the server |
 | GUILD-008 | partial | what does not apply is left out, or refused with a notice that says why. missing: the dimmed row |

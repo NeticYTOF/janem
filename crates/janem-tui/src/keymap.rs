@@ -970,6 +970,11 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
     }
 
     /// the keys that fire a binding, written the way the overlay shows them
+    /// write the keys back where they were read from, after one has been changed here
+    pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
+        std::fs::write(path, self.to_toml())
+    }
+
     pub fn keys_label(&self, binding: Binding) -> String {
         let labels: Vec<String> = self.keys(binding).iter().map(Key::label).collect();
         if labels.is_empty() {

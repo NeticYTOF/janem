@@ -32,6 +32,15 @@ not the code.
    - `SHELL-010` is done: a leader chord can begin with a key that is not a letter, because the
      leader window and the `[leader_chords]` reader both take a written key now instead of one
      character. the defaults table is still plain chars, so no help line moved.
+   - `SHELL-016b` the form under a list is now framable and the frame says what is wrong:
+     `--overlay form-list` puts the settings form aside and opens the accounts list over it. at
+     80x24 the list covers the pane and no corner of the form shows, which is right. at 140x40
+     the form is drawn under the list and both cards are 46 wide and one row apart, so the right
+     edge of the pane has three stacked bottom edges: the form's, the list's, and the pane's own
+     frame. the shape and place maths are in `ui/popup.rs` (the `back_to` guards at 59 and 106),
+     and the form is drawn from `ui.rs` 172 before the list. the `-1` that lifts the list off the
+     form's bottom is deliberate ("so the form shows on every side"), so the fix is in how the
+     form's outline is drawn under a box, not in that number.
    - `POPUP-033` is half done: the fetcher reports bytes (`rest.rs::download_to_with` pours them
      through `ClientEvent::AttachmentProgress`) and the row says how far it has got. what is not
      proven is a real multi-megabyte fetch from a live session, because the files this account

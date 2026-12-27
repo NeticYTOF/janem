@@ -7130,7 +7130,12 @@ fn chores(app: &App) -> Vec<(String, Action)> {
         }
         out.push(("recent mentions".to_owned(), Action::Ask(janem_discord::Ask::Mentions(None))));
         let Some(guild) = server else { return out };
-        out.push(("mark the server read".to_owned(), Action::AckGuild { guild: guild.0.to_string() }));
+        // a server with nothing unread has nothing to mark, so the row is not offered: a row
+        // that would do nothing is the same as one that is not there
+        let news = app.snapshot.guilds.iter().find(|row| row.id == guild.0.to_string()).is_some_and(|row| row.unread > 0);
+        if news {
+            out.push(("mark the server read".to_owned(), Action::AckGuild { guild: guild.0.to_string() }));
+        }
         quieting(&mut out, Some(guild), None);
         // the levels are a step of their own, the way the mute lengths are
         out.push(("notify me".to_owned(), Action::None));

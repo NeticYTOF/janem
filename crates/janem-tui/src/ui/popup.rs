@@ -51,6 +51,14 @@ struct Place {
 /// out, it goes over them as well, since nobody is reading that list with a popup up
 fn shape(app: &App, kind: OverlayKind, area: Rect) -> (u16, bool) {
     let pane = pane(app);
+    // a list opened from a form is a box over it rather than a drawer across it: the form
+    // stays visible round the edges, which is where the person came from and where dismissing
+    // goes back to
+    // only where there is room for both: a list narrowed to nothing over a form on a narrow
+    // terminal leaves stray corners of the form showing at the edges, which reads as a fault
+    if app.back_to.is_some() && pane.width >= 70 {
+        return (pane.width.min(46).max(30), false);
+    }
     if about_a_message(kind) && message_rows(app).is_some() {
         // a pane that is hardly wider than the card is covered from side to side, or the corner
         // of the box shows past the end of it
@@ -92,6 +100,14 @@ fn place(app: &App, kind: OverlayKind, wide: u16, tall: u16, drawer: bool) -> Pl
     };
     if drawer {
         return Place { card, drawer };
+    }
+    // a box over a form sits a little in from the edge of it, so the form shows on every side
+    // rather than the two of them sharing one outline
+    if app.back_to.is_some() && pane.width >= 70 {
+        // centred over the form rather than pushed to one edge, so what shows of the form is
+        // the same on both sides instead of one line down the edge that reads as a fault
+        card.x = pane.x + pane.width.saturating_sub(wide) / 2;
+        card.y = card.y.saturating_sub(1);
     }
     if kind == OverlayKind::Profile {
         card.x = regions.members.x.saturating_sub(wide);

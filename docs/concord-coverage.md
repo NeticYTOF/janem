@@ -65,7 +65,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | SHELL-015 | implemented | one click opens a server, a channel or a person, and a setting turns that off so a click only puts the cursor on the row: the second click or enter opens it. framed at 200x50 |
 | SHELL-016 | implemented | `tui/run.rs` key_press gives every key to the popup while there is one, OverlayKind::typed and OverlayKind::filters say what letters do |
 | SHELL-016a | implemented | `tui/app.rs` App has one overlay at a time |
-| SHELL-016b | partial | a form is a run of prompts and choices, each in place of the one before. missing: a list over a form that stays open under it |
+| SHELL-016b | partial | a form is a run of prompts and choices, each in place of the one before, and a list opened from the settings or the card leaves the form under it and comes back to it on escape (`App.back_to`). the form is now drawn under the list too, and reads at 140x40; at 80x24 the pane is too narrow for both and the list sits over it with the form's edge showing at the right, which still needs work |
 | SHELL-017 | partial | `tui/run.rs` overlay keys walk by row, by page, and home and end reach the first and last row (the tests at 9385 and 17749 walk them). missing: scopes of their own in the keymap |
 | SHELL-018 | absent | the arrows are the fixed movement, ctrl+n and ctrl+p are other actions |
 | SHELL-019 | implemented | `tui/app.rs` overlay_for builds OverlayKind::Keymap out of the keymap in use |

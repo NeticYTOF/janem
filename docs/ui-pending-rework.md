@@ -1396,3 +1396,23 @@ asking `standing()`, disagreed with the list beside it.
 Found by running `cargo test --workspace` for the first time since the examples broke: the
 discord crate had a failing test for it that nothing was running.
 
+
+## The form is drawn under the list, and the narrow case is not settled
+
+A list opened from the settings or the card already kept the form: `App.back_to` holds it, and
+`close_overlay` puts it back, so escape returns to the form. What it did not do was *show* it -
+the frame drew one overlay, the list, and the form was invisible until the list closed.
+
+Now the frame draws `back_to` first, dimmed a further step, then the list over it, and the list
+is a box over the form rather than a drawer across it, so the form shows round it. At 140x40
+that reads: the colour list in the middle, the settings rows still there below it.
+
+The pick had to change as well. `pick_overlay` closes the overlay before it dispatches, so by
+the time the settings row opened the colour list there was nothing left to keep; the form is
+now kept there, by the same rule `open_overlay` already used for a list opened without a pick.
+
+**Not settled:** at 80x24 the pane is too narrow for a list beside a form. The list sits over
+it, the form's edge shows down the right, and two stray border glyphs are left at the far right
+that I have not accounted for. The frame is in `fU80e.txt`. Whoever picks this up should either
+make the narrow case a plain drawer again or work out what is drawing at the right edge.
+

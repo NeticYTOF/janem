@@ -164,6 +164,13 @@ fn paint(buf: &mut Buffer, app: &App, area: Rect) {
             app.hush.set(0.5 * open);
             paint::veil(buf, area, theme.paper(), 0.5 * open);
         }
+        // a list opened from a form keeps the form on screen under it: the card or the
+        // settings are still there, a step dimmer, so it is plain which of the two the keys
+        // are in and where dismissing goes back to
+        if let Some(under) = &app.back_to {
+            popup::draw(buf, app, under, area);
+            paint::veil(buf, app.popup_area.get(), theme.paper(), 0.4);
+        }
         // the picture viewer is the one box that is not a list, so it draws itself
         if overlay.kind == crate::app::OverlayKind::Viewer {
             app.leaving.take();

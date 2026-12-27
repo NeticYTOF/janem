@@ -2643,8 +2643,20 @@ fn pick_overlay(app: &mut App, kind: OverlayKind) -> Action {
     if app.back_to.is_none()
         && app.overlay.as_ref().is_some_and(|overlay| overlay.kind == OverlayKind::RowActions)
     {
-        app.back_to = list;
+        app.back_to = list.clone();
         app.back_chores = rows_before;
+    }
+    // a form that a list was opened from stays under it: the list sits over the form rather
+    // than replacing it, and dismissing the list comes back to the form. the pick closes the
+    // form before it dispatches, so this is the only place left holding it
+    let from_form = list
+        .as_ref()
+        .is_some_and(|open| matches!(open.kind, OverlayKind::Settings | OverlayKind::Profile));
+    let opens_list = app.overlay.as_ref().is_some_and(|open| {
+        matches!(open.kind, OverlayKind::Colours | OverlayKind::Theme | OverlayKind::Choice | OverlayKind::Looks)
+    });
+    if from_form && opens_list && app.back_to.is_none() {
+        app.back_to = list.clone();
     }
     action
 }
@@ -8543,6 +8555,31 @@ mod tests {
         app.files_accepted("nonce-4");
         assert!(app.sending_files.is_empty());
         assert!(app.pending_files.is_empty(), "a send that landed is not put back");
+    }
+
+    #[test]
+    fn a_list_opened_from_the_settings_is_drawn_over_them() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Settings);
+        let at = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "single colours"))
+            .expect("the row that opens the colours");
+        app.overlay.as_mut().unwrap().selected = at;
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::Theme));
+        assert!(app.back_to.is_some(), "the settings stay under the list");
+
+        // both are on the screen at once, which is the whole of it: the list does not take
+        // the form away, it sits over it
+        let frame = crate::dump_frame(&app, 140, 40);
+        assert!(frame.contains("single colours"), "the list is up: {frame}");
+        assert!(frame.contains("notifications"), "the settings are under it: {frame}");
+
+        // and dismissing the list comes back to them rather than to nothing
+        handle_key(&mut app, key(KeyCode::Esc));
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::Settings));
     }
 
     #[test]

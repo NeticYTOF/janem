@@ -130,7 +130,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | GUILD-008 | partial | what does not apply is left out, or refused with a notice that says why. missing: the dimmed row |
 | GUILD-009 | implemented | `tui/app.rs` remember_channel and land, kept as `ui.last_channels` |
 | GUILD-010 | implemented | `tui/app.rs` remember_guild writes `ui.last_guild` when a channel is opened in a server, and restore_remembered_guild opens on it once when the list of servers arrives. tested, not framed: a dump does not run the refresh loop |
-| GUILD-011 | partial | folded categories are kept, `tui/app.rs` save_folds. missing: which folders are open, they start shut |
+| GUILD-011 | implemented | folded categories are kept (`tui/app.rs` save_folds) and so is which of the rail's folders are open (`save_open_folders` writes `ui.open-folders`, `bin/main.rs` reads it back and `tui/run.rs` applies it when the folders arrive), tested by `the_folders_left_open_are_written_down_for_the_next_start` |
 | GUILD-012 | implemented | `discord/state.rs` Cache::apply keeps a server that is only unavailable |
 | GUILD-013 | partial | the rules screen and the verification levels hold the composer, `discord/barred.rs` barred. missing: onboarding |
 | GUILD-014 | implemented | `discord/state.rs` apply_role and apply_emojis |

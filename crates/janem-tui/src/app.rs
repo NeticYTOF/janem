@@ -1692,6 +1692,9 @@ pub struct Settings {
     pub account: Option<String>,
     /// the categories of the channel list that are folded shut, by id
     pub folded: Vec<String>,
+    /// the rail's folders somebody left open, by id: every other one starts shut, the way a
+    /// drawer does, and this is what keeps the rail how it was left
+    pub open_folders: Vec<String>,
 }
 
 impl Default for Settings {
@@ -1712,6 +1715,7 @@ impl Default for Settings {
             accounts: Vec::new(),
             account: None,
             folded: Vec::new(),
+            open_folders: Vec::new(),
         }
     }
 }
@@ -5923,6 +5927,20 @@ fn newest_first(a: &str, b: &str) -> std::cmp::Ordering {
             .collect();
         let value = format!("[{}]", list.join(", "));
         self.save_setting("ui", "folded", &value);
+    }
+
+    /// write which of the rail's folders are open into the config, so the rail is how it was
+    /// left rather than every folder shut again
+    pub fn save_open_folders(&mut self) {
+        let list: Vec<String> = self
+            .folders
+            .iter()
+            .filter_map(|folder| folder.id.clone())
+            .filter(|id| !self.closed_folders.contains(id))
+            .map(|id| format!("\"{id}\""))
+            .collect();
+        let value = format!("[{}]", list.join(", "));
+        self.save_setting("ui", "open-folders", &value);
     }
 
     /// whether the cursor has no business on a row: a fold hides it, or it is the heading

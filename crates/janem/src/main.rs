@@ -649,6 +649,17 @@ fn run_tui(
                     .collect()
             })
             .unwrap_or_default(),
+        // the folders left open last time, from the same ui table
+        open_folders: config
+            .ui
+            .get("open-folders")
+            .and_then(|value| value.as_array())
+            .map(|list| {
+                list.iter()
+                    .filter_map(|value| Some(value.as_str()?.to_owned()))
+                    .collect()
+            })
+            .unwrap_or_default(),
         // filled in below, once the store has been read
         accounts: Vec::new(),
         account: None,

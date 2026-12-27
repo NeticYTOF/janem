@@ -710,7 +710,15 @@ impl Live {
                     let first = app.folders.is_empty();
                     app.folders = folder_rows(&folders);
                     if first {
-                        app.closed_folders = app.folders.iter().filter_map(|folder| folder.id.clone()).collect();
+                        // the ones left open last time stay open: a folder shut is a folder
+                        // somebody shut, and that is what the config remembers
+                        let open = &app.settings.open_folders;
+                        app.closed_folders = app
+                            .folders
+                            .iter()
+                            .filter_map(|folder| folder.id.clone())
+                            .filter(|id| !open.contains(id))
+                            .collect();
                     }
                     self.dirty = true;
                 }
@@ -5858,6 +5866,8 @@ fn toggle_folder(app: &mut App) -> Action {
         }
         None => app.closed_folders.push(id),
     }
+    // the rail is how it was left next time: what is open now is what is written down
+    app.save_open_folders();
     Action::None
 }
 
@@ -10802,6 +10812,46 @@ mod tests {
             pick(&mut app, "yes, leave the server"),
             Action::Chore(janem_discord::Chore::LeaveGuild(janem_discord::GuildId(1)))
         );
+    }
+
+    #[test]
+    fn the_folders_left_open_are_written_down_for_the_next_start() {
+        let mut app = main_app();
+        let path = std::env::temp_dir().join(format!("janem-open-folders-{}.toml", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        app.config_path = Some(path.clone());
+        let folders = || {
+            vec![
+                crate::app::FolderRow {
+                    id: Some("1".to_owned()),
+                    name: Some("work".to_owned()),
+                    color: None,
+                    guilds: vec!["1".to_owned()],
+                },
+                crate::app::FolderRow {
+                    id: Some("2".to_owned()),
+                    name: Some("play".to_owned()),
+                    color: None,
+                    guilds: vec!["2".to_owned()],
+                },
+            ]
+        };
+        app.folders = folders();
+        // they all start shut, so opening one is the thing worth writing down
+        app.closed_folders = vec!["1".to_owned(), "2".to_owned()];
+        app.guild_index = 1;
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('Z'))), Action::None);
+        assert_eq!(app.closed_folders, vec!["2".to_owned()]);
+        let written = janem_discord::Config::load(&path).expect("the config still loads");
+        let open: Vec<String> = written
+            .ui
+            .get("open-folders")
+            .and_then(|value| value.as_array())
+            .map(|list| list.iter().filter_map(|v| Some(v.as_str()?.to_owned())).collect())
+            .unwrap_or_default();
+        assert_eq!(open, vec!["1".to_owned()], "the folder that is open is the one written down");
+        // and it is the folder's own id, so the next start knows which one to open
+        assert!(app.settings.open_folders.is_empty(), "nothing is read back in this test");
     }
 
     #[test]

@@ -20,10 +20,21 @@ not the code.
    behaviour that already existed: `GUILD-004e`, `CHAN-005g`, `CHAN-005a`, `POPUP-019`, and the
    two server-action rows were done already and only wanted a test or a frame. take the next row
    the same way: open it, look at it, and write code only where something is really gone.
-3. what a frame still cannot reach: a group dm's mark, because `ChannelRow` carries no field
-   saying a dm is a group; a channel's action list when the fixture's channel id is not a number,
-   which is why the mock's #general is numbered now; and anything that only shows across a
-   restart, like the folds and the folders that are written down.
+3. what a frame still cannot reach: anything that only shows across a restart, like the folds
+   and the folders that are written down. the two fixture gaps that used to be here are closed:
+   the mock's #general carries a number for an id so a channel's action rows can be drawn, and
+   the dump has a group dm so its mark can be.
+4. the four rows left that are real work, with what each needs first:
+   - `SHELL-007e` a search over the people: `App::search_all` is a bool (this channel, or the
+     whole server), so a third scope means an enum, the title at `tui/app.rs` 5290, the tab arm
+     in `tui/run.rs`, and results built from `snapshot.members` rather than from a search ask.
+   - `POPUP-028` the strip of titles in the gif picker: there is no category concept to put in
+     a strip; the picker only has a query, so this one starts at the discord side.
+   - `SHELL-010` leader chords that begin with a key that is not a letter: the map is keyed by a
+     string already, but `DEFAULT_LEADER` is a table of chars, so this is a change to how a chord
+     is written down, not a new key.
+   - `POPUP-033` how far a fetch has got: the row says "still downloading" and nothing more,
+     because the fetcher reports no bytes; it starts in `janem-discord`, not in the popup.
 
 ## Every way to dump a frame
 

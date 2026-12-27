@@ -1971,7 +1971,6 @@ fn main_fixture(app: &mut App, name: &str) -> anyhow::Result<()> {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|since| since.as_millis() as i64 + 30 * 60 * 1000)
                 .unwrap_or_default();
-            room.standings.insert(300, janem_discord::Standing { muted: true, muted_until: Some(until), ..Default::default() });
             room.channels = room.dms.clone();
             room.channel_name = "sleepy".to_owned();
             room.channel_topic = None;
@@ -1981,6 +1980,9 @@ fn main_fixture(app: &mut App, name: &str) -> anyhow::Result<()> {
             room.members.clear();
             room.member_count = 0;
             room.threads.clear();
+            // the quiet lives on the app rather than on the snapshot, and the snapshot is
+            // borrowed above, so it goes in once the room is finished with
+            app.standings.insert(300, janem_discord::Standing { muted: true, muted_until: Some(until), ..Default::default() });
         }
         // a server somebody has just made: a channel, and nobody in it who has said anything
         "empty" => {

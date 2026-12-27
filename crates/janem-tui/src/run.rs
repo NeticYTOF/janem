@@ -12450,7 +12450,13 @@ mod tests {
         app.member_index = 0;
         let frame = crate::dump_frame(&app, 160, 40);
         let rows: Vec<&str> = frame.lines().collect();
-        let at = rows.iter().position(|line| line.contains("  playing Rock")).unwrap_or_else(|| panic!("{frame}"));
+        // the pane is narrow, so the verb is dropped and the thing itself is cut at a whole
+        // word: "Rocket..." rather than "playing..." or "playing Rocket Le..."
+        let at = rows
+            .iter()
+            .position(|line| line.contains("Rocket\u{2026}"))
+            .unwrap_or_else(|| panic!("{frame}"));
+        assert!(!frame.contains("playin"), "a word is never cut in half: {frame}");
         assert!(rows[at - 1].contains("● aarav"), "{frame}");
         // only the first thing has room in the list
         assert!(!frame.contains("watching"), "{frame}");

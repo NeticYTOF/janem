@@ -97,7 +97,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | POPUP-020 | implemented | OverlayKind::Reactions filters, picks and pins with ctrl+f, and 1-9 gives the reaction on that row (`run.rs` KeyCode::Char digit arm, `pick_reaction`); a digit past the end says the row is not there. `a_digit_gives_the_reaction_on_that_row` |
 | POPUP-021 | partial | a digit votes at once, and on a poll that takes several a second digit adds a vote rather than replacing it (`discord/state.rs` `votes`), and a digit on the answer already picked takes it back; the line of an answer you picked says "- your vote" (`tui/adapter.rs`). missing: a list to tick several answers in and send them together |
 | POPUP-022 | implemented | `Ask::Reactors` lists them, enter opens the person, and putting their actions away puts the list back where it was (`App::back_to`) |
-| POPUP-023 | absent | OverlayKind::Debug shows facts and no log, which is a file, `discord/diary.rs` |
+| POPUP-023 | implemented | OverlayKind::Debug shows the facts and then the last eight lines of the log, read once as the box opens: `tui/app.rs` log_lines, `discord/diary.rs` writes it when JANEM_LOG names a file. framed at 160x50 |
 | POPUP-024 | implemented | OverlayKind::Keymap |
 | POPUP-025 | implemented | OverlayKind::Switcher filters and picks, the caret moves in the line with the arrows, home and end, delete takes out what it is on (`Overlay::move_cursor`), and ctrl+c quits janem from anywhere, a box being open included (`handle_key` returns before anything else looks at the key) |
 | POPUP-026 | partial | OverlayKind::Inbox, where tab changes how much it covers. missing: a tab for what is unread, and marking read from it |

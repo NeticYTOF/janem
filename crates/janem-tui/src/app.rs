@@ -1369,6 +1369,41 @@ pub struct OverlayItem {
     pub description: Option<String>,
 }
 
+/// the last few lines of a log file, oldest first
+///
+/// a file that is not there, or that cannot be read, is no lines at all: the box says so
+/// rather than the interface failing to open
+fn log_lines(path: &std::path::Path, most: usize) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let lines: Vec<String> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(str::to_owned)
+        .collect();
+    lines[lines.len().saturating_sub(most)..].to_vec()
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::log_lines;
+
+    #[test]
+    fn the_log_is_read_from_the_end_and_a_missing_one_is_no_lines() {
+        let path = std::env::temp_dir().join(format!("janem-log-{}.txt", std::process::id()));
+        let body: String = (0..12).map(|at| format!("line {at}\n")).collect();
+        std::fs::write(&path, body).expect("a log to read");
+        let lines = log_lines(&path, 8);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(lines.len(), 8, "{lines:?}");
+        assert_eq!(lines.first().map(String::as_str), Some("line 4"));
+        assert_eq!(lines.last().map(String::as_str), Some("line 11"));
+        // a file that is not there is no lines rather than a failure
+        assert!(log_lines(std::path::Path::new("no such file"), 8).is_empty());
+    }
+}
+
 /// which overlay is up
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayKind {
@@ -5002,6 +5037,27 @@ impl App {
                 );
                 fact("version", env!("CARGO_PKG_VERSION").to_owned());
                 drop(fact);
+                // the log is a file, and this box is where somebody looks when something went
+                // wrong: its last few lines, read once as the box opens rather than per frame
+                match std::env::var_os("JANEM_LOG") {
+                    Some(path) => {
+                        let path = std::path::PathBuf::from(path);
+                        let lines = log_lines(&path, 8);
+                        if lines.is_empty() {
+                            let said = format!("{} is empty or could not be read", path.display());
+                            rows.push(OverlayItem { label: "log".to_owned(), key: None, description: Some(said) });
+                        } else {
+                            for line in lines {
+                                rows.push(OverlayItem { label: "log".to_owned(), key: None, description: Some(line) });
+                            }
+                        }
+                    }
+                    None => rows.push(OverlayItem {
+                        label: "log".to_owned(),
+                        key: None,
+                        description: Some("nothing is being written: JANEM_LOG names the file".to_owned()),
+                    }),
+                }
                 let mut overlay = Overlay::of(kind, rows);
                 // nothing here is picked, so the hint names the one key that does anything
                 overlay.hint = Some(format!(

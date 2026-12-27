@@ -1344,3 +1344,14 @@ is opened rather than the instant the rail is stepped through, which is what the
 memory already did, and it means stepping through servers without opening anything does not
 count as being in them.
 
+
+## The debug box shows the log
+
+The log is a file, written only when `JANEM_LOG` names one, and the box that says what janem
+thinks did not mention it. It does now: after the facts it lists the last eight lines, read
+once as the box opens rather than on every frame. With nothing being written it says so, and
+with a file that cannot be read it says that instead of failing to open.
+
+The lines are the ones `discord/diary.rs` already takes care to write plainly: nothing
+somebody said, no name, no long number.
+

@@ -7142,6 +7142,14 @@ fn chores(app: &App) -> Vec<(String, Action)> {
         if news {
             out.push(("mark the server read".to_owned(), Action::AckGuild { guild: guild.0.to_string() }));
         }
+        // one row that turns the server's news on and off, for the case that is nearly always
+        // the one wanted: everything when it is off, nothing when it is on. the levels
+        // themselves are rows of their own below it
+        let off = app.standings.get(&guild.0).and_then(|now| now.level) == Some(2);
+        out.push((
+            if off { "turn the server's news on".to_owned() } else { "turn the server's news off".to_owned() },
+            Action::Chore(Chore::ServerNews(guild, if off { 0 } else { 2 })),
+        ));
         quieting(&mut out, Some(guild), None);
         // the levels are a step of their own, the way the mute lengths are
         out.push(("notify me".to_owned(), Action::None));
@@ -17283,6 +17291,35 @@ mod tests {
             }
             other => panic!("expected an attachment, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn the_server_news_row_turns_it_on_and_off() {
+        let mut app = main_app();
+        app.focus = Pane::Guilds;
+        app.guild_index = 1;
+        let server = app.snapshot.guilds[1].id.parse::<u64>().expect("a server id");
+        fn row(app: &App) -> (String, Action) {
+            chores(app)
+                .into_iter()
+                .find(|(words, _)| words.contains("the server's news"))
+                .expect("the news row")
+        }
+        // nothing is known about the server's level, so the row offers to turn the news off
+        let (words, action) = row(&app);
+        assert_eq!(words, "turn the server's news off");
+        assert!(
+            matches!(action, Action::Chore(janem_discord::Chore::ServerNews(_, 2))),
+            "{action:?}"
+        );
+        // with the news already off, the same row turns it back on
+        app.standings.insert(server, janem_discord::Standing { level: Some(2), ..Default::default() });
+        let (words, action) = row(&app);
+        assert_eq!(words, "turn the server's news on");
+        assert!(
+            matches!(action, Action::Chore(janem_discord::Chore::ServerNews(_, 0))),
+            "{action:?}"
+        );
     }
 
     #[test]

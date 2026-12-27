@@ -129,7 +129,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | GUILD-007 | partial | it asks first. missing: the name of the server |
 | GUILD-008 | partial | what does not apply is left out, or refused with a notice that says why. missing: the dimmed row |
 | GUILD-009 | implemented | `tui/app.rs` remember_channel and land, kept as `ui.last_channels` |
-| GUILD-010 | absent | nothing keeps which server was open last |
+| GUILD-010 | implemented | `tui/app.rs` remember_guild writes `ui.last_guild` when a channel is opened in a server, and restore_remembered_guild opens on it once when the list of servers arrives. tested, not framed: a dump does not run the refresh loop |
 | GUILD-011 | partial | folded categories are kept, `tui/app.rs` save_folds. missing: which folders are open, they start shut |
 | GUILD-012 | implemented | `discord/state.rs` Cache::apply keeps a server that is only unavailable |
 | GUILD-013 | partial | the rules screen and the verification levels hold the composer, `discord/barred.rs` barred. missing: onboarding |

@@ -600,6 +600,7 @@ fn run_tui(
         activity: config.presence.activity.clone(),
         messages_per_channel: config.messages_per_channel,
         // which channel was last read in each server, straight out of the ui table
+        last_guild: ui_text(&config, "last_guild"),
         last_channels: config
             .ui
             .get("last_channels")

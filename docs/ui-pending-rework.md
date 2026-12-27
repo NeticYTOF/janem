@@ -1329,3 +1329,18 @@ without another timer: the first click picks, the second does what enter does th
 It is `settings.one_click`, true by default so nothing changes for anybody who does not go
 looking, and it is read from the config file as `one_click`.
 
+
+## It opens on the server you were in
+
+Nothing kept which server was open: every run started on the first one in the rail. Now
+`ui.last_guild` is written whenever a channel is opened in a server - the same moment the
+channel itself is remembered - and the first time the list of servers arrives, the app opens
+on the one that was saved. It is asked once and only once, so a server that is no longer in
+the list leaves the cursor where it was instead of dragging it back all run.
+
+Two things worth knowing. The restore lives in the refresh loop, so a frame dump never runs
+it: this one is held up by its test, not by a picture. And remembering happens when a channel
+is opened rather than the instant the rail is stepped through, which is what the channel
+memory already did, and it means stepping through servers without opening anything does not
+count as being in them.
+

@@ -899,6 +899,9 @@ impl Live {
             app.guild_index = at;
         }
         app.guild_index = app.guild_index.min(app.snapshot.guilds.len().saturating_sub(1));
+        // the server that was open when janem was last used is opened once, the first time
+        // the list of them is here
+        app.restore_remembered_guild();
         if moved && !app.snapshot.channels.is_empty() {
             // the list is another server's now, and the cursor was a place in the old one. what
             // was made for that place is made again before anybody sees it
@@ -5694,6 +5697,7 @@ fn go_to(app: &mut App, guild: &str, channel: &str) -> Action {
         app.pending_channel = Some(channel.to_owned());
     } else {
         app.unfold_row(at);
+        app.remember_guild();
         app.remember_channel(channel);
     }
     app.focus = if read { Pane::Messages } else { Pane::Channels };
@@ -6741,6 +6745,7 @@ fn pick_switcher(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
     }
     match found {
         Some(id) => {
+            app.remember_guild();
             app.remember_channel(&id);
             if let Some(at) = app.snapshot.channels.iter().position(|row| row.id == id) {
                 app.channel_index = at;
@@ -9463,6 +9468,25 @@ mod tests {
         handle_key(&mut app, key(KeyCode::Char('i')));
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('q'))), Action::None);
         assert_eq!(app.composer, "q");
+    }
+
+    #[test]
+    fn the_server_that_was_open_last_is_opened_again_once() {
+        let mut app = main_app();
+        let wanted = app.snapshot.guilds.get(2).map(|row| row.id.clone()).expect("a server");
+        app.settings.last_guild = Some(wanted.clone());
+        app.guild_restored = false;
+        app.guild_index = 0;
+        app.restore_remembered_guild();
+        assert_eq!(
+            app.selected_guild().map(|row| row.id.clone()),
+            Some(wanted),
+            "the server that was open last is open again"
+        );
+        // asked once: coming back to the room does not drag the cursor back to it
+        app.guild_index = 0;
+        app.restore_remembered_guild();
+        assert_eq!(app.guild_index, 0);
     }
 
     #[test]

@@ -1626,6 +1626,8 @@ pub struct Settings {
     pub messages_per_channel: usize,
     /// the channel last read in each server, so opening a server goes back to it
     pub last_channels: std::collections::BTreeMap<String, String>,
+    /// the server that was open when janem was last used, so it opens on it again
+    pub last_guild: Option<String>,
     /// whether a mention or a dm pops up on the desktop
     pub notifications: bool,
     /// whether the room is taken out of the microphone before it is sent
@@ -1655,6 +1657,7 @@ impl Default for Settings {
             activity: None,
             messages_per_channel: janem_discord::Config::default().messages_per_channel,
             last_channels: std::collections::BTreeMap::new(),
+        last_guild: None,
             notifications: true,
             noise_suppression: true,
             motion: true,
@@ -2639,6 +2642,8 @@ pub struct App {
     /// a click lands on is not the channel's own index
     pub channel_rows: std::cell::RefCell<Vec<Option<(u16, u16)>>>,
     /// the same for the member list, which draws an ONLINE and an OFFLINE heading
+    /// whether the server that was open last time has been asked for yet
+    pub guild_restored: bool,
     pub member_rows: std::cell::RefCell<Vec<Option<(u16, u16)>>>,
     /// where and when the last left click landed, so a second one close in time and
     /// place counts as a double click
@@ -2906,6 +2911,7 @@ impl App {
     visible_messages: std::cell::RefCell::new(Vec::new()),
     message_rows: std::cell::RefCell::new(Vec::new()),
     channel_rows: std::cell::RefCell::new(Vec::new()),
+    guild_restored: false,
     member_rows: std::cell::RefCell::new(Vec::new()),
     last_click: std::cell::RefCell::new(None),
     channel_width: std::cell::Cell::new(23),
@@ -5894,6 +5900,35 @@ fn newest_first(a: &str, b: &str) -> std::cmp::Ordering {
         if self.focus == Pane::Channels {
             self.skip_hidden(delta);
         }
+    }
+
+    /// open on the server that was open last time, once the list of them has arrived
+    ///
+    /// asked once and only once: a server that is not in the list any more leaves the cursor
+    /// where it was rather than keeping the question open for the rest of the run
+    pub fn restore_remembered_guild(&mut self) {
+        if self.guild_restored || self.snapshot.guilds.is_empty() {
+            return;
+        }
+        self.guild_restored = true;
+        let Some(wanted) = self.settings.last_guild.as_deref() else {
+            return;
+        };
+        if let Some(at) = self.snapshot.guilds.iter().position(|row| row.id == wanted) {
+            self.guild_index = at;
+        }
+    }
+
+    /// keep which server is open, so the next run opens on it
+    pub fn remember_guild(&mut self) {
+        let Some(guild) = self.selected_guild().map(|row| row.id.clone()) else {
+            return;
+        };
+        if self.settings.last_guild.as_deref() == Some(guild.as_str()) {
+            return;
+        }
+        self.settings.last_guild = Some(guild.clone());
+        self.save_setting("ui", "last_guild", &format!("\"{guild}\""));
     }
 
     /// remember the channel being read in this server, and write it to the config

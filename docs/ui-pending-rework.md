@@ -1446,6 +1446,13 @@ bottom, so counting `j` presses by hand has twice landed on the wrong row. The t
 behaviour; the picture is owed.
 
 
+## The talk key refuses a key that is taken
+
+Pressing a key that already does something as the talk key would leave both jobs on one key,
+and the second one silently - a talk key that also moves the list costs a conversation. It is
+refused now, with a notice that says so, and the key that was there stays. The test presses
+the key, checks the refusal and checks that the list still moves on the same key.
+
 ## The viewer was already full screen
 
 POPUP-016 asked for a full screen toggle. There is nothing to toggle: `draw_picture` is handed the

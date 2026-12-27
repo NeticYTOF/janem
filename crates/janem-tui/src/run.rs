@@ -8631,6 +8631,16 @@ mod tests {
         let said = app.notice.clone().unwrap_or_default();
         assert!(said.contains("f5"), "{said:?}");
 
+        // a key that already does something is refused rather than taken quietly: it would
+        // do both, and the talk key would move the list every time it was pressed
+        let before = app.keymap.keys_label(crate::keymap::Binding::PushToTalk);
+        app.capture_talk_key();
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('j'))), Action::None);
+        assert_eq!(app.keymap.keys_label(crate::keymap::Binding::PushToTalk), before, "a key that is taken is refused");
+        let said = app.notice.clone().unwrap_or_default();
+        assert!(said.contains("already does something else"), "{said:?}");
+        assert!(app.keymap.keys_label(crate::keymap::Binding::MoveDown).contains('j'), "and the list still moves");
+
         // and it is written where the keys are read from, so the next run has it
         let path = dir.join("keymap.toml");
         let text = std::fs::read_to_string(&path).expect("the file the keys are kept in");

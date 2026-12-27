@@ -4098,6 +4098,17 @@ impl App {
     pub fn set_talk_key(&mut self, key: crate::keymap::Key) {
         self.capturing_key = false;
         let label = key.label();
+        // a key that already does something would do both, and the second of them without
+        // saying so: a talk key that quietly moves the list as well costs a conversation
+        if let Some(already) = self
+            .keymap
+            .lookup(&key.pressed())
+            .filter(|binding| *binding != crate::keymap::Binding::PushToTalk)
+        {
+            self.close_overlay();
+            self.wrong(format!("{label} already does something else ({already:?}), so talk is unchanged"));
+            return;
+        }
         self.keymap.set(crate::keymap::Binding::PushToTalk, vec![key]);
         match self.keymap_path.clone() {
             Some(path) => match self.keymap.save(&path) {

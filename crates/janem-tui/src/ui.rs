@@ -2972,6 +2972,27 @@ mod tests {
     }
 
     #[test]
+    fn a_group_dm_says_it_is_one_where_a_person_shows_whether_they_are_around() {
+        let mut app = main_app();
+        let mut group = app.snapshot.dms[0].clone();
+        group.id = "900000000000000009".to_owned();
+        group.name = "agneya, orry".to_owned();
+        group.is_group = true;
+        // a group is nobody in particular, so there is no presence to show for it
+        group.around = None;
+        app.snapshot.dms.push(group);
+        app.snapshot.channels = app.snapshot.dms.clone();
+        app.guild_index = 0;
+        let rail = sidebar(&app);
+        let glyph = app.theme.icons.group_channel;
+        let row = row_with(&rail, "agneya, orry");
+        assert!(row.contains(glyph), "the group's own mark is not on its row: {row}");
+        // and a one to one dm is not marked as one
+        let person = row_with(&rail, "sleepy");
+        assert!(!person.contains(glyph), "{person}");
+    }
+
+    #[test]
     fn a_channel_row_marks_a_thread_under_it_that_is_unread() {
         let mut app = main_app();
         // a row has one mark, and the channel's own news would come before its threads'

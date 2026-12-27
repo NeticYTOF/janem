@@ -117,7 +117,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | GUILD-001 | implemented | `tui/ui/side.rs` rail, with folders that open and shut |
 | GUILD-002 | partial | OverlayKind::Folders names a folder. missing: its colour |
 | GUILD-003 | implemented | `discord/state.rs` Cache::guild_summaries |
-| GUILD-004a | partial | `Command::AckGuild` marks them in batches. missing: it is offered when nothing is unread too |
+| GUILD-004a | implemented | `Command::AckGuild` marks them in batches, and the row is offered only for a server that has news (`tui/run.rs` chores), tested by `a_server_with_nothing_unread_is_not_offered_a_mark` |
 | GUILD-004b | implemented | `tui/run.rs` chores: "mute for" opens the lengths, and "unmute" is offered for one that is muted |
 | GUILD-004c | implemented | 15 minutes, 1, 3, 8 and 24 hours, and until it is undone |
 | GUILD-004d | partial | `Chore::ServerNews` sets the level discord keeps, and the list says which it is. missing: one row that turns it on and off |

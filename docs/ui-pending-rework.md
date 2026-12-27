@@ -1298,3 +1298,20 @@ sit in the same place, so drawing the settings under the colours changes nothing
 see, and drawing it in the other cases - a list under a person's card - would put a list
 behind a card. the plan section above is still the plan for that half.
 
+
+### the settings list says which part you are in
+
+twenty six rows in one column with nothing to say where one part of them ends and the next
+begins. the rows were already sorted into groups - `settings_group` in `tui/app.rs` says which
+group each label is in and where that group comes - but nothing told the box where a group
+starts, so it drew one flat list.
+
+it says now. the settings overlay fills `Overlay::groups`, the same field the switcher uses
+for its "here" and "people" headings, and the box draws a name over the first row of each
+group: you, look, messages, sound and alerts, keys, about. nothing is added to the list of
+rows, so the keys never land on a heading and the count is still 26.
+
+the first attempt added heading rows to the list instead, and they all fell into "about",
+because `settings_group` has no case for them and sorts what it does not know to the end.
+that is what a frame is for: it built, it passed its tests, and it was wrong.
+

@@ -5167,7 +5167,22 @@ impl App {
                 }
                 overlay
             }
-            OverlayKind::Settings => Overlay::of(kind, settings_items(self)),
+            OverlayKind::Settings => {
+                // the rows are already sorted into groups; this says where each group starts
+                // so the box can put its name over it. nothing is added to the list itself, so
+                // the keys never land on a heading
+                let items = settings_items(self);
+                let mut groups: Vec<(usize, &'static str)> = Vec::new();
+                for (at, item) in items.iter().enumerate() {
+                    let (_, name) = settings_group(&item.label);
+                    if groups.last().map(|(_, last)| *last) != Some(name) {
+                        groups.push((at, name));
+                    }
+                }
+                let mut overlay = Overlay::of(kind, items);
+                overlay.groups = groups;
+                overlay
+            }
             OverlayKind::Accounts => Overlay::of(kind, account_items(self)),
             OverlayKind::Leader => Overlay::of(kind, leader_items(self)),
             OverlayKind::Streams => Overlay::of(kind, stream_items(self)),

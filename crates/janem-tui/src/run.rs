@@ -9446,6 +9446,27 @@ mod tests {
     }
 
     #[test]
+    fn the_settings_are_grouped_and_no_heading_is_a_row() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Settings);
+        let overlay = app.overlay.as_ref().expect("the settings are open");
+        let names: Vec<&str> = overlay.groups.iter().map(|(_, name)| *name).collect();
+        assert_eq!(
+            names,
+            ["you", "look", "messages", "sound and alerts", "keys", "about"],
+            "{names:?}"
+        );
+        // a heading is drawn over a row rather than being one, so the keys open on a thing
+        // that can be picked and no heading can ever be selected
+        assert!(overlay.items[overlay.selected].key.is_some(), "{:?}", overlay.items[overlay.selected]);
+        for (at, name) in &overlay.groups {
+            assert!(*at < overlay.items.len(), "the heading for {name} sits on a row");
+        }
+        let frame = crate::dump_frame(&app, 200, 50);
+        assert!(frame.contains("sound and alerts"), "{frame}");
+    }
+
+    #[test]
     fn a_list_opened_from_a_form_comes_back_to_the_form() {
         let mut app = main_app();
         app.open_overlay(OverlayKind::Settings);

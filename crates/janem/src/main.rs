@@ -267,17 +267,32 @@ fn main() -> anyhow::Result<()> {
         if cli.folders {
             // a dump has no account, so the frame is drawn with the folders a person
             // with two grouped servers and two loose ones would see
-            app.folders = vec![
+            // the ids come from the snapshot rather than being written out here, because a
+            // folder that names a server the account does not have groups nothing, and then
+            // the frame shows no folder at all
+            let ids: Vec<String> = app
+                .snapshot
+                .guilds
+                .iter()
+                .map(|row| row.id.clone())
+                .filter(|id| id != "dm")
+                .collect();
+            let mut folders = vec![
                 janem_tui::app::FolderRow { id: None, name: None, color: None, guilds: vec!["dm".to_owned()] },
                 janem_tui::app::FolderRow {
                     id: Some("1".to_owned()),
                     name: Some("work".to_owned()),
                     color: Some(3_447_003),
-                    guilds: vec!["1".to_owned(), "2".to_owned()],
+                    guilds: ids.iter().take(2).cloned().collect(),
                 },
-                janem_tui::app::FolderRow { id: None, name: None, color: None, guilds: vec!["3".to_owned()] },
-                janem_tui::app::FolderRow { id: None, name: None, color: None, guilds: vec!["4".to_owned()] },
             ];
+            folders.extend(ids.iter().skip(2).map(|id| janem_tui::app::FolderRow {
+                id: None,
+                name: None,
+                color: None,
+                guilds: vec![id.clone()],
+            }));
+            app.folders = folders;
             if !cli.open_folder {
                 app.closed_folders = vec!["1".to_owned()];
             }

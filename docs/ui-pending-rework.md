@@ -59,7 +59,8 @@ the card's own menu, as it always was. the frames are `--state ready --focus ser
 server's news off`. `--focus channels` is the same for a channel, and at 80x24 and 140x40 shows
 `mark as read`, `closed threads`, `mute for` and `unmute`: the fixture's #general carries a
 number for an id for that reason, because the channel rows are built from a channel id and "c1"
-is not one.
+is not one. `--folders` groups the servers the dump actually has, by their own ids, for the same
+reason: a folder that names a server the account does not have groups nothing and draws nothing.
 
 The overlays named `bio`, `name`, `picture`, `pronouns`, `nickname` and `prompt` open the prompts
 the card and the status row open, through the same code the key goes through, so a prompt can be

@@ -970,3 +970,37 @@ pub(super) fn empty_line(kind: OverlayKind, scope: crate::app::SearchScope) -> S
     }
     .to_owned()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_row_that_would_change_nothing_is_drawn_faint() {
+        // the dim is a colour, and a text frame prints characters only, so it is read here
+        // rather than claimed from a dump that cannot show it
+        let mut app = App::new(Theme::default());
+        app.dim_chores = vec!["unmute".to_owned()];
+        let overlay = Overlay::of(
+            OverlayKind::RowActions,
+            vec![
+                OverlayItem { label: "unmute".to_owned(), key: None, description: None },
+                OverlayItem { label: "mute for".to_owned(), key: None, description: None },
+            ],
+        );
+        let items: Vec<&OverlayItem> = overlay.items.iter().collect();
+        let listed = rows(&app, &overlay, &items, 40);
+        let colour = |at: usize| listed.rows[at].left.first().and_then(|span| span.style.fg);
+        assert_eq!(
+            colour(0),
+            app.theme.style(Token::Faint).fg,
+            "the row that would change nothing wears the faint colour"
+        );
+        assert_eq!(
+            colour(1),
+            app.theme.style(Token::Text).fg,
+            "and a row that would change something does not"
+        );
+    }
+}
+

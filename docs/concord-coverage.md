@@ -150,7 +150,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | CHAN-005d | partial | OverlayKind::Streams picks one and it plays inside janem. missing: mpv, and it as a row on the person |
 | CHAN-005e | implemented | OverlayKind::CallAudio |
 | CHAN-005f | partial | the pins are a popup, OverlayKind::Pins. missing: them as a conversation to scroll |
-| CHAN-005g | partial | OverlayKind::Threads lists a server's. missing: a view for one channel, only its closed ones are asked for alone |
+| CHAN-005g | implemented | OverlayKind::Threads lists a server's threads ("threads in hack club, unread first"), tab narrows it to the channel the rail is on ("threads in #general, tab for the server"), and the closed ones are asked for alone from the channel's own actions (`Ask::Archived`, the "closed threads" row); the 80x24 frames show both titles |
 | CHAN-005h | implemented | `Chore::Read`, on every channel that is not a category, whether or not anything is unread: `chores` pushes it and `as_it_stands` keeps it |
 | CHAN-005i | implemented | `Chore::Close`, one row that says which it is: more than one other person in the conversation reads "leave the group", otherwise "close the dm" |
 | CHAN-005j | implemented | the same row, and it asks first |

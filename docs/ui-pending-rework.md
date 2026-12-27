@@ -29,15 +29,14 @@ not the code.
    people are narrowed out of `snapshot.members` with nothing asked of discord):
    - `POPUP-028` the strip of titles in the gif picker: there is no category concept to put in
      a strip; the picker only has a query, so this one starts at the discord side.
-   - `SHELL-010` leader chords that begin with a key that is not a letter. the map is keyed by a
-     string already, and `Key::parse` and `Key::label` (`tui/keymap.rs` 695 and 663) already read
-     and write `ctrl+x`, so the two places that say no are: the leader window in `tui/run.rs`
-     1700, which takes only a plain `KeyCode::Char` with no ctrl or alt and answers anything else
-     with "that is not a leader key", and the `[leader_chords]` reader in `tui/keymap.rs` 1180,
-     which warns unless every element is one character. both want to take a written key instead.
-     the defaults table stays plain chars, so no default and no help line moves.
-   - `POPUP-033` how far a fetch has got: the row says "still downloading" and nothing more,
-     because the fetcher reports no bytes; it starts in `janem-discord`, not in the popup.
+   - `SHELL-010` is done: a leader chord can begin with a key that is not a letter, because the
+     leader window and the `[leader_chords]` reader both take a written key now instead of one
+     character. the defaults table is still plain chars, so no help line moved.
+   - `POPUP-033` is half done: the fetcher reports bytes (`rest.rs::download_to_with` pours them
+     through `ClientEvent::AttachmentProgress`) and the row says how far it has got. what is not
+     proven is a real multi-megabyte fetch from a live session, because the files this account
+     could reach were too small to show progress moving. the rest of that row is a live download,
+     not code.
 
 ## Every way to dump a frame
 
@@ -1539,4 +1538,54 @@ search box, a prompt, the gif picker) keeps the letter for what is being typed.
 
 This is the "q to close" half of POPUP-001. What is left of that row is the dimmed rows and
 leaving out what does not apply.
+
+
+## A faint row is two kinds, and says which
+
+POPUP-001 and GUILD-008 both wanted rows that cannot be picked to stay in the list, faint, rather
+than disappear. There are two reasons a row is faint and the notice now names which: "that is what
+it already is" for a row that would change nothing, and "only a moderator can do that to this
+thread" for a row the account may not use at all. `why_not` decides the second, asking only about
+the thread under the keys; `as_it_stands` carries the reason out of the row list, `App::dim_chores`
+holds the words and the reason together, and `pick_chore` gives that reason as the notice.
+
+A faint row is still reachable with the cursor, so it can be read before it is refused. The
+faintness is a colour, and a text frame prints characters only, so it is proven by tests that read
+the drawn cell and the reason (`a_dimmed_row_can_be_read_but_not_picked`,
+`a_row_the_account_may_not_use_is_offered_dimmed_with_the_reason`, and the style test in
+`ui/popup.rs`), not by a dump.
+
+
+## The thread list says how much, who, and what people made of it
+
+CHAN-012 wanted the tags, the reactions and both counts on a thread row. A thread channel carries
+`message_count` and `member_count`, which the model used to throw away; it keeps them now, and the
+row says them between where the thread lives and what was last said in it: "unread in #general, 14
+messages, 3 people, 4 reactions. the homelab box is back up, finally, moved to the other switch".
+A post in a forum also says its tags by name, resolved out of the forum's own tag list, in
+brackets: "tagged [ship it]". The reactions are the newest message's, summed across emoji, from the
+message the row already reads for its last words.
+
+Two things a frame taught here. The counts ran straight on into the last words when the row
+wrapped, because two spaces vanish at a wrap, so the facts now end in a full stop. And the tags
+needed brackets for the same reason: without them "tagged ship it a card from a bot" read as one
+tag.
+
+
+## Keys: w, x, and a chord, and what the letters cost
+
+Following the thread under the keys is `w` (the row that says "tell me when it moves"), hushing the
+server or channel is `x` (it opens the same lengths the row list opens), and closing the thread is
+`ctrl+x t`. Three things worth knowing before adding another key:
+
+1. the plain alphabet is full. m is mute, h is half a page, b is back, z folds, c is the composer.
+   the keymap refuses a duplicate loudly, which is how each of those was found.
+2. a leader letter is not a key of its own. `every_binding_has_a_default_key` wants a plain key or a
+   chord, so a binding that only lives in the leader window counts as unreachable.
+3. a chord needs naming twice: once in the `chords` table in `Keymap::defaults`, and once in the
+   chord dispatch in `run.rs`, which answers "has no chord yet" until it is given an arm.
+
+The keys overlay is a list you type into, so the frame that shows any of this is the overlay with
+the words typed: `--overlay keymap --press 'c l o s e'` shows "ctrl+x t  close the thread under the
+keys".
 

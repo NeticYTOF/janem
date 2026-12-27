@@ -1464,6 +1464,8 @@ pub enum OverlayKind {
     Answers,
     /// emoji to react with
     Reactions,
+    /// a poll's answers, to tick several and send them together
+    Poll,
     /// one member's card
     Profile,
     /// theme, keys, notifications, cache
@@ -1594,6 +1596,7 @@ impl OverlayKind {
             Self::MoveToFolder => "put this server in",
             Self::Streams => "sharing here",
             Self::CallAudio => "the call",
+            Self::Poll => "the poll",
         }
     }
 
@@ -2017,6 +2020,45 @@ pub fn playable(row: &MessageRow) -> Option<String> {
 ///
 /// built here rather than in the table so it can offer to go to the message this one
 /// answers, which only exists when it is a reply
+/// a poll's answers as rows that can be ticked, and a last row that sends the ticks
+fn poll_items(app: &App) -> Vec<OverlayItem> {
+    let Some(row) = app.selected_message() else {
+        return Vec::new();
+    };
+    let mut items: Vec<OverlayItem> = row
+        .poll_answers
+        .iter()
+        .map(|(id, text)| OverlayItem {
+            // the tick is the whole of the state, so it is drawn rather than described
+            label: format!(
+                "{} {text}",
+                if app.poll_ticks.contains(id) { "[x]" } else { "[ ]" }
+            ),
+            key: Some("space".to_owned()),
+            description: None,
+        })
+        .collect();
+    if items.is_empty() {
+        return vec![OverlayItem {
+            label: "this message has no poll".to_owned(),
+            key: None,
+            description: None,
+        }];
+    }
+    let count = app.poll_ticks.len();
+    items.push(OverlayItem {
+        // nothing ticked says so, rather than offering to send nothing
+        label: match count {
+            0 => "nothing ticked".to_owned(),
+            1 => "send 1 vote".to_owned(),
+            other => format!("send {other} votes"),
+        },
+        key: Some("enter".to_owned()),
+        description: None,
+    });
+    items
+}
+
 fn action_items(app: &App) -> Vec<OverlayItem> {
     use crate::keymap::Binding;
     use janem_discord::permission;
@@ -2044,6 +2086,11 @@ fn action_items(app: &App) -> Vec<OverlayItem> {
         item("copy message id".to_owned(), Some("I"), None),
         item("translate".to_owned(), Some("T"), None),
     ];
+    // a poll is answered by ticking answers in a list, which is where a poll with more
+    // than one answer to give needs somewhere to be ticked
+    if app.selected_message().is_some_and(|row| !row.poll_answers.is_empty()) {
+        items.push(item("vote on the poll".to_owned(), None, Some("tick one or several")));
+    }
     if let Some(row) = app.selected_message().filter(|row| row.hides()) {
         let (label, at) = if app.covers(row) { ("show what is hidden", 0) } else { ("hide it again", items.len()) };
         items.insert(at, item(label.to_owned(), None, None));
@@ -2783,6 +2830,8 @@ pub struct App {
     /// true while the servers' own edge is being dragged
     pub dragging_rail: std::cell::Cell<bool>,
     /// true when signing out has been asked for once and wants a second press
+    /// the answers ticked in a poll's list, by id, before they are sent
+    pub poll_ticks: Vec<u32>,
     pub confirm_signout: bool,
     /// the bio on this account's own profile, once the profile has been asked for: it is the
     /// only place the bio comes from, and the card says what it is
@@ -3035,6 +3084,7 @@ impl App {
     dragging: std::cell::Cell::new(false),
     dragging_members: std::cell::Cell::new(false),
     dragging_rail: std::cell::Cell::new(false),
+    poll_ticks: Vec::new(),
     confirm_signout: false,
     me_bio: None,
     me_pronouns: None,
@@ -5006,6 +5056,7 @@ impl App {
                 overlay.selected = usize::from(overlay.items.len() > 1);
                 overlay
             }
+            OverlayKind::Poll => Overlay::of(kind, poll_items(self)),
             OverlayKind::People => Overlay::of(kind, people_items(self)),
             OverlayKind::Actions => Overlay::of(kind, action_items(self)),
             OverlayKind::Answers => {
@@ -7417,6 +7468,8 @@ pub(crate) fn overlay_for(
         // the message actions are built in open_overlay, because they depend on the
         // message under the cursor
         OverlayKind::Actions => Vec::new(),
+        // and a poll's answers, because the ticks are the app's own record of them
+        OverlayKind::Poll => Vec::new(),
         // built in open_overlay, from what the keys are on
         OverlayKind::RowActions | OverlayKind::Answers => Vec::new(),
         // and who is sharing, because it reads the app's own call as well as the snapshot

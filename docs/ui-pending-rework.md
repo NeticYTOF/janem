@@ -1633,3 +1633,24 @@ The frame is the keys overlay typed into: `--overlay keymap --press 'c a r d'` r
     ctrl+x p    your own card, and...
 
 and the card it opens is `--overlay profile-you`, framed at 80x24 and 140x40.
+
+
+## A poll is ticked in a list (branch `work/agent-ui`, 2026-12-28)
+
+A poll that takes several answers had nowhere to tick them: the digits voted one at a time. The
+answers are a list of their own now, `OverlayKind::Poll`, opened from `vote on the poll` in the
+message's actions.
+
+space ticks the row under the cursor and the list stays up, because the ticks are the point and one
+press should not put it away. The tick is drawn on the row - `[x] ship it`, `[ ] ship it later` -
+rather than described, since the tick is the whole of the state. The last row counts what is ticked
+and says `send 2 votes`; sending it is one command per answer, because discord takes a vote on one
+answer at a time and a poll that takes several counts them all.
+
+Two things are decided in the code rather than on the screen. The list starts with nothing ticked,
+so an answer ticked for an earlier poll cannot ride along with this one. And the list built for a
+message with no poll says so, rather than offering an empty list to tick.
+
+The frame is `--overlay poll` at 80x24 and 140x40: the dump state carries no poll, so that branch
+gives the message under the cursor three answers and ticks two of them, which is what puts the rows
+and the count on the screen together.

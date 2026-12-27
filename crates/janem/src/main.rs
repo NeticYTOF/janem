@@ -461,6 +461,22 @@ fn main() -> anyhow::Result<()> {
                 app.me_bio = Some("the homelab box, mostly\na second line nobody sees".to_owned());
                 app.me_pronouns = Some("he/him".to_owned());
                 app.open_overlay(janem_tui::OverlayKind::Profile);
+            } else if kind == "poll" {
+                // the mock state carries no poll, so one is given to the message under the
+                // cursor: the list is what is being looked at, and an empty list would show
+                // neither the rows nor the ticks
+                if let Some(row) = app.snapshot.messages.get_mut(app.message_index)
+                    && row.poll_answers.is_empty()
+                {
+                    row.poll_answers = vec![
+                        (1, "ship it".to_owned()),
+                        (2, "ship it later".to_owned()),
+                        (3, "ship it and never speak of it".to_owned()),
+                    ];
+                }
+                // two ticked, so the ticks and the count on the last row are both on screen
+                app.poll_ticks = vec![1, 2];
+                app.open_overlay(janem_tui::OverlayKind::Poll);
             } else if kind == "thread-edit" {
                 // the thread's own card, which has nothing to say until a thread is open
                 let thread = app.snapshot.threads.first().cloned();
@@ -1390,6 +1406,31 @@ fn run_tui(
                 let _ = runtime_handle.block_on(sender.send(command));
                 None
             }
+            Action::VotePollMany { message, answers } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet, so the votes were not sent".to_owned());
+                };
+                let Some(channel) = app.composer_channel() else {
+                    return Some("the vote needs a channel".to_owned());
+                };
+                let (Ok(channel_id), Ok(message_id)) = (channel.parse::<u64>(), message.parse::<u64>())
+                else {
+                    return None;
+                };
+                // one command for each ticked answer: discord takes a vote on one answer at a
+                // time, and a poll that takes several counts them all
+                for answer in answers {
+                    let command = Command::VotePoll {
+                        nonce: nonce(),
+                        channel_id: janem_discord::ChannelId(channel_id),
+                        message_id: janem_discord::MessageId(message_id),
+                        answer,
+                    };
+                    let _ = runtime_handle.block_on(sender.send(command));
+                }
+                None
+            }
             Action::Talking { on } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {
@@ -2294,6 +2335,7 @@ fn overlay_kind(kind: &str) -> anyhow::Result<janem_tui::OverlayKind> {
     "colours" => janem_tui::OverlayKind::Colours,
     "people" => janem_tui::OverlayKind::People,
     "answers" => janem_tui::OverlayKind::Answers,
+    "poll" => janem_tui::OverlayKind::Poll,
     "row-actions" => janem_tui::OverlayKind::RowActions,
     "files" => janem_tui::OverlayKind::Files,
     "thread-edit" => janem_tui::OverlayKind::ThreadEdit,

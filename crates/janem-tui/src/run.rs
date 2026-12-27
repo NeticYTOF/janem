@@ -1317,6 +1317,13 @@ pub enum Action {
         /// which answer
         answer: u32,
     },
+    /// send the answers ticked in a poll's list, together
+    VotePollMany {
+        /// which message
+        message: String,
+        /// the answers, by id
+        answers: Vec<u32>,
+    },
     /// narrow a forum's post list to one tag, or clear the filter
     ForumFilter,
     /// pin the message under the cursor, or unpin it when it already is
@@ -2005,6 +2012,12 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 if let Some(overlay) = &mut app.overlay {
                     overlay.selected = at.min(overlay.items.len().saturating_sub(1));
                 }
+                return Action::None;
+            }
+            // a poll's list is ticked with space and the list stays up, because the ticks
+            // are the point and one press should not put it away
+            KeyCode::Char(' ') if kind == OverlayKind::Poll => {
+                tick_poll(app);
                 return Action::None;
             }
             KeyCode::Delete if kind == OverlayKind::Inbox => {
@@ -2702,6 +2715,7 @@ fn pick_overlay(app: &mut App, kind: OverlayKind) -> Action {
     app.close_overlay();
     let action = match kind {
         OverlayKind::Actions => pick_message_action(app, picked.as_ref()),
+        OverlayKind::Poll => pick_poll(app, picked.as_ref()),
         OverlayKind::RowActions => pick_chore(app, picked.as_ref()),
         OverlayKind::Answers => pick_answer(app, picked.as_ref()),
         OverlayKind::Switcher => pick_switcher(app, picked.as_ref()),
@@ -6595,6 +6609,54 @@ fn pick_pin(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
 }
 
 /// what picking a row in the message actions overlay does
+/// tick or untick the answer under the cursor in a poll's list, keeping the cursor where it
+/// was, because somebody ticking four answers does not want to find the list again
+fn tick_poll(app: &mut App) {
+    let Some(on) = app.overlay.as_ref().map(|overlay| overlay.selected) else {
+        return;
+    };
+    let Some(answer) = app
+        .selected_message()
+        .and_then(|row| row.poll_answers.get(on))
+        .map(|(id, _)| *id)
+    else {
+        return;
+    };
+    if let Some(at) = app.poll_ticks.iter().position(|tick| *tick == answer) {
+        app.poll_ticks.remove(at);
+    } else {
+        app.poll_ticks.push(answer);
+    }
+    app.open_overlay(OverlayKind::Poll);
+    if let Some(overlay) = &mut app.overlay {
+        overlay.selected = on.min(overlay.items.len().saturating_sub(1));
+    }
+}
+
+/// the poll's list: a row ticks, and the last row sends what is ticked
+fn pick_poll(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
+    let Some(item) = picked else {
+        return Action::None;
+    };
+    if !item.label.starts_with("send ") {
+        if item.label == "nothing ticked" || item.label == "this message has no poll" {
+            app.notice = Some("nothing is ticked yet".to_owned());
+            return Action::None;
+        }
+        tick_poll(app);
+        return Action::None;
+    }
+    let Some(message) = app.selected_message().map(|row| row.id.clone()) else {
+        return Action::None;
+    };
+    if app.poll_ticks.is_empty() {
+        app.notice = Some("nothing is ticked yet".to_owned());
+        return Action::None;
+    }
+    let answers = std::mem::take(&mut app.poll_ticks);
+    Action::VotePollMany { message, answers }
+}
+
 fn pick_message_action(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
     let Some(item) = picked else {
         return Action::None;
@@ -6623,6 +6685,13 @@ fn pick_message_action(app: &mut App, picked: Option<&crate::app::OverlayItem>) 
             Action::None
         }
         "open thread" => open_thread(app),
+        "vote on the poll" => {
+            // a list opened again starts with nothing ticked, so an old answer cannot ride
+            // along with this one
+            app.poll_ticks.clear();
+            app.open_overlay(OverlayKind::Poll);
+            Action::None
+        }
         "play it" => match app.selected_message().and_then(crate::app::playable) {
             Some(url) => Action::Play { url },
             None => Action::None,
@@ -16332,6 +16401,74 @@ mod tests {
         assert!(app.preview.is_none());
     }
 
+
+    #[test]
+    fn a_poll_is_ticked_in_a_list_and_sent_all_at_once() {
+        let mut app = main_app();
+        if let Some(row) = app.snapshot.messages.get_mut(0) {
+            row.poll_answers = vec![
+                (1, "yes".to_owned()),
+                (2, "no".to_owned()),
+                (3, "maybe".to_owned()),
+            ];
+        }
+        app.message_index = 0;
+        let message = app.snapshot.messages[0].id.clone();
+
+        // the menu that answers a message offers the list
+        app.open_overlay(OverlayKind::Actions);
+        let labels: Vec<String> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|item| item.label.clone()).collect())
+            .unwrap_or_default();
+        assert!(labels.contains(&"vote on the poll".to_owned()), "{labels:?}");
+        let at = labels.iter().position(|label| label == "vote on the poll").unwrap_or(0);
+        if let Some(overlay) = app.overlay.as_mut() {
+            overlay.selected = at;
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Poll),
+            "the answers are a list of their own"
+        );
+
+        // space ticks the row under the cursor, and the list stays up to tick another
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char(' '))), Action::None);
+        assert_eq!(app.poll_ticks, vec![1]);
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Poll),
+            "ticking one answer does not put the list away"
+        );
+        assert_eq!(handle_key(&mut app, key(KeyCode::Down)), Action::None);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char(' '))), Action::None);
+        assert_eq!(app.poll_ticks, vec![1, 2]);
+
+        let labels: Vec<String> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|item| item.label.clone()).collect())
+            .unwrap_or_default();
+        assert_eq!(labels[0], "[x] yes", "the first answer is ticked");
+        assert_eq!(labels[1], "[x] no", "so is the second");
+        assert_eq!(labels[2], "[ ] maybe", "and the third is not");
+        assert_eq!(labels.last().map(String::as_str), Some("send 2 votes"));
+
+        // the last row sends what is ticked, together
+        for _ in 0..2 {
+            let _ = handle_key(&mut app, key(KeyCode::Down));
+        }
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Action::VotePollMany { message: said, answers } => {
+                assert_eq!(said, message, "the poll under the cursor");
+                assert_eq!(answers, vec![1, 2], "both ticks, in the order they were made");
+            }
+            _ => panic!("the ticks should be sent together"),
+        }
+        assert!(app.poll_ticks.is_empty(), "the ticks go with the votes");
+    }
 
     #[test]
     fn a_number_votes_for_that_answer_of_the_poll() {

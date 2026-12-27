@@ -121,7 +121,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | GUILD-004b | implemented | `tui/run.rs` chores: "mute for" opens the lengths, and "unmute" is offered for one that is muted |
 | GUILD-004c | implemented | 15 minutes, 1, 3, 8 and 24 hours, and until it is undone |
 | GUILD-004d | implemented | `Chore::ServerNews` sets the level discord keeps, the list says which it is, and one row turns the news on and off: `tui/run.rs` chores offers "turn the server's news off" when it is on and on when it is off, tested by `the_server_news_row_turns_it_on_and_off` |
-| GUILD-004e | partial | it asks first. missing: the name of the server |
+| GUILD-004e | implemented | it asks first, and the question names the server being left (`tui/run.rs` ask_first: "leave the server <name>?"), asserted in `leaving_a_server_is_asked_twice_and_muting_it_once` |
 | GUILD-004f | partial | OverlayKind::Folders lists them all from one key. missing: it as a row of the folder's own actions |
 | GUILD-004g | implemented | `tui/app.rs` numbers the rows of the list about somebody, and the digit runs the row |
 | GUILD-005 | implemented | the level is discord's, not the config's: `discord/state.rs` apply_quiet and take_level read it back, `Chore::ServerNews` writes it, and "notify me" lists the three levels with the one that holds marked "(now)". tested by `the_news_levels_are_a_step_of_their_own` |

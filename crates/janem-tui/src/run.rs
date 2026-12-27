@@ -10786,6 +10786,14 @@ mod tests {
         ));
         let _ = handle_key(&mut app, key(KeyCode::Char('.')));
         assert_eq!(pick(&mut app, "leave the server"), Action::None);
+        // the question names the server, because "leave the server?" is the one people answer
+        // without looking at
+        let name = app.snapshot.guilds[1].name.clone();
+        assert_eq!(
+            app.overlay.as_ref().and_then(|overlay| overlay.title.clone()),
+            Some(format!("leave the server {name}?")),
+            "the question names the server being left"
+        );
         assert_eq!(pick(&mut app, "no"), Action::None);
         assert!(app.overlay.is_none());
         let _ = handle_key(&mut app, key(KeyCode::Char('.')));

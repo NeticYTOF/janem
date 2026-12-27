@@ -9446,6 +9446,20 @@ mod tests {
     }
 
     #[test]
+    fn a_list_opened_from_a_form_comes_back_to_the_form() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Settings);
+        app.open_overlay(OverlayKind::Colours);
+        let open = |app: &App| app.overlay.as_ref().map(|overlay| overlay.kind);
+        assert_eq!(open(&app), Some(OverlayKind::Colours));
+        // escape puts the list away and leaves the form somebody was in, not the room
+        handle_key(&mut app, key(KeyCode::Esc));
+        assert_eq!(open(&app), Some(OverlayKind::Settings), "the settings come back");
+        handle_key(&mut app, key(KeyCode::Esc));
+        assert_eq!(open(&app), None);
+    }
+
+    #[test]
     fn esc_closes_an_overlay_and_nothing_else() {
         let mut app = main_app();
         app.open_overlay(OverlayKind::Palette);

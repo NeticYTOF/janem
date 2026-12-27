@@ -1285,3 +1285,16 @@ That is a change to the one-slot assumption, so it is worth doing when the machi
 and a frame can be looked at: three overlays in the app already assume they are alone.
 
 
+
+### and a list opened from a form comes back to the form
+
+escape from the colours, the theme, a choice or the looks puts the list away and leaves the
+form somebody was in - the settings or the card - rather than closing to the room. it is the
+same `back_to` slot the person menu already used, opened up to the lists a form opens, and
+the row filter in `close_overlay` widened to match.
+
+what it is not: the form is not drawn behind the list. the two boxes are the same size and
+sit in the same place, so drawing the settings under the colours changes nothing anybody can
+see, and drawing it in the other cases - a list under a person's card - would put a list
+behind a card. the plan section above is still the plan for that half.
+

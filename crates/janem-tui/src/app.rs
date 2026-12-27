@@ -4753,6 +4753,21 @@ impl App {
         // opens one, so a prompt opened from anywhere else gives nothing back to the card
         self.card_return = None;
         self.back_to = None;
+        // a list opened from a form leaves the form under it, and escape comes back to the
+        // form rather than to nothing: a card or the settings are a place somebody was in,
+        // not something to lose because they opened a list from it
+        if self.overlay.as_ref().is_some_and(|open| {
+            matches!(open.kind, OverlayKind::Settings | OverlayKind::Profile)
+                && matches!(
+                    kind,
+                    OverlayKind::Colours
+                        | OverlayKind::Theme
+                        | OverlayKind::Choice
+                        | OverlayKind::Looks
+                )
+        }) {
+            self.back_to = self.overlay.take();
+        }
         self.overlay = Some(match kind {
             OverlayKind::Links => {
                 // the rows are the links on the message under the cursor, in the order
@@ -5346,7 +5361,16 @@ impl App {
         // put away, and it comes back where it was: the row the keys were on is still the row
         // they are on
         let back = self.back_to.take().filter(|_| {
-            self.overlay.as_ref().is_some_and(|overlay| overlay.kind == OverlayKind::RowActions)
+            self.overlay.as_ref().is_some_and(|overlay| {
+                matches!(
+                    overlay.kind,
+                    OverlayKind::RowActions
+                        | OverlayKind::Colours
+                        | OverlayKind::Theme
+                        | OverlayKind::Choice
+                        | OverlayKind::Looks
+                )
+            })
         });
         // a list of rows that was put back needs its own rows back, or picking from it looks
         // them up in the list that was opened from it

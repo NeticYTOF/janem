@@ -215,6 +215,9 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
     ('/', Binding::Search),
     ('?', Binding::Help),
     ('q', Binding::Quit),
+    // a redraw is worth a chord of its own: the key it has is two fingers on a keyboard that
+    // has a ctrl, and a screen that came out wrong is the one moment somebody is not typing
+    ('l', Binding::Redraw),
 ];
 
 impl Binding {
@@ -1568,6 +1571,15 @@ mod tests {
         assert!(!second.created);
         assert_eq!(second.keymap, Keymap::defaults());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[test]
+    fn the_leader_can_draw_the_screen_again() {
+        let keymap = Keymap::defaults();
+        assert_eq!(keymap.leader_step("l"), LeaderStep::Run(Binding::Redraw));
+        // and it is in the window, so somebody can find it without knowing it
+        assert!(keymap.leader().contains_key("l"));
     }
 
     #[test]

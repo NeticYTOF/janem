@@ -177,7 +177,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | CHAN-020 | partial | a draft and its suggestions stay with their channel. missing: there is no draft translation to stop, and a paste is not called off |
 | CHAN-021 | implemented | `discord/client.rs` run_loop on a second READY |
 | CHAN-022 | partial | `tui/app.rs` App::switcher over every server, and a name typed in letters that are apart is still found (`Overlay::found`), after every name that holds the word in one piece. missing: a search over servers with a star |
-| CHAN-023 | partial | backspace and enter work. missing: moving the cursor in the words, and ctrl+c closing only the popup |
+| CHAN-023 | implemented | backspace and enter work, the arrows walk what is typed rather than the list (the `kind.filters()` arm in `tui/run.rs` moves the caret), and ctrl+c puts a popup away rather than the client, quitting only when nothing is over the screen; tested by `ctrl_c_puts_a_popup_away_before_it_puts_the_client_away` |
 | CHAN-024 | implemented | `discord/state.rs` Cache::covering |
 | CHAN-025 | partial | what an account may not see is left out of the list, `discord/state.rs` look. a refusal that comes later is said. missing: listing them as closed |
 | CHAN-026 | implemented | `tui/app.rs` slow_mode_wait, counted down by `tui/ui/write.rs` banner |

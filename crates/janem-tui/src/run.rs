@@ -1643,6 +1643,12 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
 
     if ctrl && key.code == KeyCode::Char('c') {
+        // what is in front is a popup, so ctrl+c puts it away rather than the client: quitting
+        // is still one press when there is nothing over the screen
+        if app.overlay.is_some() {
+            app.close_overlay();
+            return Action::None;
+        }
         return Action::Quit;
     }
 
@@ -10920,6 +10926,17 @@ mod tests {
         }
         assert!(app.voice.is_none(), "the call is left");
         assert_eq!(app.voice_state, "left voice");
+    }
+
+    #[test]
+    fn ctrl_c_puts_a_popup_away_before_it_puts_the_client_away() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Settings);
+        let ctrl_c = || KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert_eq!(handle_key(&mut app, ctrl_c()), Action::None);
+        assert!(app.overlay.is_none(), "the popup is what is closed first");
+        // and with nothing over the screen it is the client that goes
+        assert_eq!(handle_key(&mut app, ctrl_c()), Action::Quit);
     }
 
     #[test]

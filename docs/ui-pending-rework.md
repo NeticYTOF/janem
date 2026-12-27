@@ -29,9 +29,13 @@ not the code.
    people are narrowed out of `snapshot.members` with nothing asked of discord):
    - `POPUP-028` the strip of titles in the gif picker: there is no category concept to put in
      a strip; the picker only has a query, so this one starts at the discord side.
-   - `SHELL-010` leader chords that begin with a key that is not a letter: the map is keyed by a
-     string already, but `DEFAULT_LEADER` is a table of chars, so this is a change to how a chord
-     is written down, not a new key.
+   - `SHELL-010` leader chords that begin with a key that is not a letter. the map is keyed by a
+     string already, and `Key::parse` and `Key::label` (`tui/keymap.rs` 695 and 663) already read
+     and write `ctrl+x`, so the two places that say no are: the leader window in `tui/run.rs`
+     1700, which takes only a plain `KeyCode::Char` with no ctrl or alt and answers anything else
+     with "that is not a leader key", and the `[leader_chords]` reader in `tui/keymap.rs` 1180,
+     which warns unless every element is one character. both want to take a written key instead.
+     the defaults table stays plain chars, so no default and no help line moves.
    - `POPUP-033` how far a fetch has got: the row says "still downloading" and nothing more,
      because the fetcher reports no bytes; it starts in `janem-discord`, not in the popup.
 

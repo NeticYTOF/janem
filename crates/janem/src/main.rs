@@ -1,4 +1,4 @@
-//! janem binary: reads the config, finds a session, starts the backend and hands
+﻿//! janem binary: reads the config, finds a session, starts the backend and hands
 //! the terminal to the ui.
 //!
 //! `janem tui --mock` runs the interface against mock state with no account and no
@@ -352,11 +352,15 @@ fn main() -> anyhow::Result<()> {
                 app.overlay = Some(overlay);
             } else if kind == "downloads" {
                 // a dump has fetched nothing, so the frame is drawn with one row in each
-                // of the three states a row can be in
+                // of the three states a row can be in, and the fetching one part way, so the
+                // frame shows what a count reads like as well as that there is one
                 app.downloads = vec![
                     janem_tui::app::DownloadRow {
                         name: "cron.log".to_owned(),
-                        state: janem_tui::app::DownloadState::Fetching,
+                        state: janem_tui::app::DownloadState::Fetching {
+                            got: 3_400_000,
+                            total: Some(9_200_000),
+                        },
                     },
                     janem_tui::app::DownloadRow {
                         name: "sample.png".to_owned(),

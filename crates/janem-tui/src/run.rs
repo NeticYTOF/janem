@@ -1,4 +1,4 @@
-//! The loop: raw mode, keys in, frames out.
+﻿//! The loop: raw mode, keys in, frames out.
 //!
 //! Key handling is a pure function ([`handle_key`]) so every binding can be tested
 //! without a terminal, and the loop itself only owns the terminal: alternate
@@ -675,7 +675,7 @@ impl Live {
                         if let Some(row) = app
                             .downloads
                             .iter_mut()
-                            .find(|row| row.name == name && row.state == crate::app::DownloadState::Fetching)
+                            .find(|row| row.name == name && matches!(row.state, crate::app::DownloadState::Fetching { .. }))
                         {
                             row.state = state;
                         }
@@ -719,6 +719,17 @@ impl Live {
                             .filter_map(|folder| folder.id.clone())
                             .filter(|id| !open.contains(id))
                             .collect();
+                    }
+                    self.dirty = true;
+                }
+                janem_discord::ClientEvent::AttachmentProgress { filename, got, total } => {
+                    // the row says how far the file has got. only a row that is still fetching
+                    // takes a count: one that has landed keeps the path it landed at
+                    if let Some(row) = app.downloads.iter_mut().find(|row| {
+                        row.name == filename
+                            && matches!(row.state, crate::app::DownloadState::Fetching { .. })
+                    }) {
+                        row.state = crate::app::DownloadState::Fetching { got, total };
                     }
                     self.dirty = true;
                 }
@@ -2909,7 +2920,7 @@ fn save_viewed_into(app: &mut App, file: crate::app::ViewFile, folder: &std::pat
         return Action::None;
     };
     app.notice = Some(format!("fetching {}", file.name));
-    app.downloads.push(DownloadRow { name: file.name.clone(), state: DownloadState::Fetching });
+    app.downloads.push(DownloadRow { name: file.name.clone(), state: DownloadState::Fetching { got: 0, total: None } });
     app.saving.push((url.clone(), file.name.clone()));
     Action::FetchAttachment { message_id: id, url, filename: file.name }
 }
@@ -5643,7 +5654,7 @@ fn download_failed(app: &mut App, url: &str, reason: &str) {
         if let Some(row) = app
             .downloads
             .iter_mut()
-            .find(|row| row.name == name && row.state == crate::app::DownloadState::Fetching)
+            .find(|row| row.name == name && matches!(row.state, crate::app::DownloadState::Fetching { .. }))
         {
             row.state = crate::app::DownloadState::Failed(reason.to_owned());
         }
@@ -6022,7 +6033,7 @@ fn pick_download(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
         .iter()
         .find(|download| download.name == row.label)
         .map(|download| match &download.state {
-            crate::app::DownloadState::Fetching => {
+            crate::app::DownloadState::Fetching { .. } => {
                 format!("{} has not come back yet", download.name)
             }
             crate::app::DownloadState::Saved(path) => path.clone(),
@@ -6647,7 +6658,7 @@ fn save_file(app: &mut App) -> Action {
     for (_, url, name) in &files {
         app.downloads.push(crate::app::DownloadRow {
             name: name.clone(),
-            state: crate::app::DownloadState::Fetching,
+            state: crate::app::DownloadState::Fetching { got: 0, total: None },
         });
         app.saving.push((url.clone(), name.clone()));
     }
@@ -10029,23 +10040,44 @@ mod tests {
     }
 
     #[test]
+    fn a_row_that_is_fetching_says_how_far_it_has_got() {
+        use crate::app::{DownloadRow, DownloadState};
+        let mut app = main_app();
+        app.downloads.push(DownloadRow {
+            name: "cron.log".to_owned(),
+            state: DownloadState::Fetching { got: 3_400_000, total: Some(9_200_000) },
+        });
+        app.open_overlay(OverlayKind::Downloads);
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("fetching  3.4 MB of 9.2 MB"), "{frame}");
+        // and one whose server never said how big it is still says what has come
+        app.downloads[0].state = DownloadState::Fetching { got: 512_000, total: None };
+        // the list is drawn when it opens, so it is opened again on the row as it is now
+        app.open_overlay(OverlayKind::Downloads);
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("fetching  512 KB"), "{frame}");
+        // and nothing claims a whole it was never told
+        assert!(!frame.contains("512 KB of"), "{frame}");
+    }
+
+    #[test]
     fn a_fetch_that_fails_turns_its_row_from_fetching_to_failed() {
         let mut app = main_app();
         app.downloads = vec![
             crate::app::DownloadRow {
                 name: "cron.log".to_owned(),
-                state: crate::app::DownloadState::Fetching,
+                state: crate::app::DownloadState::Fetching { got: 0, total: None },
             },
             crate::app::DownloadRow {
                 name: "other.png".to_owned(),
-                state: crate::app::DownloadState::Fetching,
+                state: crate::app::DownloadState::Fetching { got: 0, total: None },
             },
         ];
         app.saving.push(("https://cdn/cron.log".to_owned(), "cron.log".to_owned()));
 
         // a failure for another message leaves both alone
         download_failed(&mut app, "https://cdn/other.png", "not this one");
-        assert_eq!(app.downloads[0].state, crate::app::DownloadState::Fetching);
+        assert!(matches!(app.downloads[0].state, crate::app::DownloadState::Fetching { .. }));
         assert_eq!(app.saving.len(), 1);
 
         download_failed(&mut app, "https://cdn/cron.log", "the server said no");
@@ -10053,7 +10085,7 @@ mod tests {
             app.downloads[0].state,
             crate::app::DownloadState::Failed("the server said no".to_owned())
         );
-        assert_eq!(app.downloads[1].state, crate::app::DownloadState::Fetching);
+        assert!(matches!(app.downloads[1].state, crate::app::DownloadState::Fetching { .. }));
         assert!(app.saving.is_empty());
     }
 
@@ -10066,7 +10098,7 @@ mod tests {
         for name in ["one.log", "two.log"] {
             app.downloads.push(crate::app::DownloadRow {
                 name: name.to_owned(),
-                state: crate::app::DownloadState::Fetching,
+                state: crate::app::DownloadState::Fetching { got: 0, total: None },
             });
             app.saving.push((format!("https://cdn/{name}"), name.to_owned()));
         }
@@ -11415,7 +11447,7 @@ mod tests {
             },
             crate::app::DownloadRow {
                 name: "sample.png".to_owned(),
-                state: crate::app::DownloadState::Fetching,
+                state: crate::app::DownloadState::Fetching { got: 0, total: None },
             },
             crate::app::DownloadRow {
                 name: "notes.zip".to_owned(),
@@ -13567,7 +13599,7 @@ mod tests {
     fn delete_clears_the_downloads_that_are_finished() {
         let mut app = main_app();
         app.downloads = vec![
-            crate::app::DownloadRow { name: "cron.log".to_owned(), state: crate::app::DownloadState::Fetching },
+            crate::app::DownloadRow { name: "cron.log".to_owned(), state: crate::app::DownloadState::Fetching { got: 0, total: None } },
             crate::app::DownloadRow {
                 name: "sample.png".to_owned(),
                 state: crate::app::DownloadState::Saved("/downloads/sample.png".to_owned()),
@@ -16796,7 +16828,7 @@ mod tests {
             Some("not connected yet".to_owned())
         });
         assert_eq!(asked, ["one.log", "two.log", "three.log"]);
-        assert_eq!(app.downloads.iter().filter(|row| row.state == crate::app::DownloadState::Fetching).count(), 0);
+        assert_eq!(app.downloads.iter().filter(|row| matches!(row.state, crate::app::DownloadState::Fetching { .. })).count(), 0);
     }
 
     #[test]
@@ -18066,7 +18098,7 @@ mod tests {
         app.message_index = 0;
         app.snapshot.messages[0].attachment_urls = vec!["https://cdn/cron.log".to_owned()];
         let Action::FetchAttachment { url, .. } = save_file(&mut app) else { panic!("it is asked for") };
-        assert_eq!(app.downloads.last().map(|row| row.state.clone()), Some(crate::app::DownloadState::Fetching));
+        assert_eq!(app.downloads.last().map(|row| row.state.clone()), Some(crate::app::DownloadState::Fetching { got: 0, total: None }));
         not_asked(&mut app, Some(&url), "not connected yet");
         assert!(app.saving.is_empty());
         let state = app.downloads.last().map(|row| row.state.clone());

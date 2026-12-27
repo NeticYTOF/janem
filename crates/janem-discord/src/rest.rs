@@ -984,17 +984,37 @@ impl Rest {
     /// it is written beside where it goes and moved there once all of it came, so half a file
     /// is never taken for the whole one
     pub async fn download_to(&self, url: &str, path: &std::path::Path) -> Result<(), Error> {
+        self.download_to_with(url, path, |_, _| {}).await
+    }
+
+    /// the same fetch, saying how far it has got: the bytes so far, and the whole file when the
+    /// server said how big it is. the count is handed over as it comes rather than kept here,
+    /// because what to do with it is the caller's business and the row that shows it is not here
+    pub async fn download_to_with(
+        &self,
+        url: &str,
+        path: &std::path::Path,
+        report: impl FnMut(u64, Option<u64>),
+    ) -> Result<(), Error> {
         static ONE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let one = ONE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let beside = path.with_extension(format!("{}-{one}.part", std::process::id()));
-        let came = self.pour(url, &beside).await.and_then(|()| Ok(std::fs::rename(&beside, path)?));
+        let came = self
+            .pour(url, &beside, report)
+            .await
+            .and_then(|()| Ok(std::fs::rename(&beside, path)?));
         if came.is_err() {
             let _ = std::fs::remove_file(&beside);
         }
         came
     }
 
-    async fn pour(&self, url: &str, path: &std::path::Path) -> Result<(), Error> {
+    async fn pour(
+        &self,
+        url: &str,
+        path: &std::path::Path,
+        mut report: impl FnMut(u64, Option<u64>),
+    ) -> Result<(), Error> {
         use std::io::Write;
         // hours are fine while something is coming, and half a minute of nothing is not
         let quiet = |_| Error::Network("the file stopped coming".to_owned());
@@ -1005,10 +1025,17 @@ impl Rest {
             return Err(Error::from_http(response.status().as_u16(), ""));
         }
         let mut file = std::fs::File::create(path)?;
+        // the whole file when the server said, and nothing when it did not: a bar with no end
+        // is a lie, and a count with no end is just a count
+        let total = response.content_length();
+        let mut got = 0u64;
+        report(got, total);
         while let Some(piece) =
             tokio::time::timeout(patience(0), response.chunk()).await.map_err(quiet)?.map_err(broken)?
         {
             file.write_all(&piece)?;
+            got += piece.len() as u64;
+            report(got, total);
         }
         Ok(())
     }

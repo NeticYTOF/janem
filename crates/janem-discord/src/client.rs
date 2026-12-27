@@ -665,6 +665,15 @@ pub enum ClientEvent {
         /// the local path, ready to draw
         path: String,
     },
+    /// a file that is being kept has come a little further
+    AttachmentProgress {
+        /// the name the file is known by, which is the row that shows it
+        filename: String,
+        /// how many bytes are here now
+        got: u64,
+        /// how many there will be, when the server said
+        total: Option<u64>,
+    },
     /// a face or an emoji is on disk, or is not to be had
     SmallReady {
         /// the address it was asked for by
@@ -2907,7 +2916,19 @@ async fn handle_command(
             // a picture that is only drawn is not worth any amount of memory, and a file somebody
             // asked to keep is wanted whatever it weighs
             let came = if keep {
-                rest.download_to(&url, &path).await
+                // each piece as it lands, so the row can say how far it has got. a progress
+                // note that cannot be sent is dropped rather than waited on: the next one is
+                // a moment away and the file is the thing worth keeping
+                let progress = events.clone();
+                let said = filename.clone();
+                rest.download_to_with(&url, &path, move |got, total| {
+                    let _ = progress.try_send(ClientEvent::AttachmentProgress {
+                        filename: said.clone(),
+                        got,
+                        total,
+                    });
+                })
+                .await
             } else {
                 rest.download(&url).await.and_then(|bytes| Ok(std::fs::write(&path, &bytes)?))
             };

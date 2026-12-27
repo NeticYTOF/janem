@@ -1,4 +1,4 @@
-//! View state: everything the interface owns, and nothing the backend owns.
+﻿//! View state: everything the interface owns, and nothing the backend owns.
 //!
 //! The interface never reads a socket and never holds a second copy of discord
 //! state. It draws from a [`Snapshot`], which the backend adapter fills from the
@@ -206,15 +206,27 @@ pub struct DownloadRow {
 }
 
 /// how a fetch ended
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DownloadState {
-    /// asked for, and nothing has come back yet
-    #[default]
-    Fetching,
+    /// asked for, and this much of it has come; the whole file too, when the server said how
+    /// big it is
+    Fetching {
+        /// the bytes here now
+        got: u64,
+        /// the bytes there will be, when the server said
+        total: Option<u64>,
+    },
     /// on disk, at this path
     Saved(String),
     /// it did not land, and this is why
     Failed(String),
+}
+
+impl Default for DownloadState {
+    /// a row is fetching from the moment it is made, with nothing come yet
+    fn default() -> Self {
+        DownloadState::Fetching { got: 0, total: None }
+    }
 }
 
 /// one post in a forum, as the channel list draws it
@@ -5183,7 +5195,15 @@ impl App {
                         label: row.name.clone(),
                         key: None,
                         description: Some(match &row.state {
-                            DownloadState::Fetching => "fetching".to_owned(),
+                            DownloadState::Fetching { got, total } => {
+                // a count is only worth reading with a size on it, so it is said in the same
+                // words a file is said in elsewhere
+                let got = crate::adapter::human_size(*got).unwrap_or_else(|| format!("{got} bytes"));
+                match total.and_then(|total| crate::adapter::human_size(total)) {
+                    Some(total) => format!("fetching  {got} of {total}"),
+                    None => format!("fetching  {got}"),
+                }
+            }
                             DownloadState::Saved(path) => format!("saved  {path}"),
                             DownloadState::Failed(why) => format!("failed  {why}"),
                         }),
@@ -5566,7 +5586,7 @@ impl App {
     /// is going to say. one still being fetched stays, because it is still news
     pub fn forget_finished_downloads(&mut self) -> usize {
         let before = self.downloads.len();
-        self.downloads.retain(|row| matches!(row.state, DownloadState::Fetching));
+        self.downloads.retain(|row| matches!(row.state, DownloadState::Fetching { .. }));
         before - self.downloads.len()
     }
 

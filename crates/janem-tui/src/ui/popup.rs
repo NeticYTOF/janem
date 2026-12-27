@@ -204,7 +204,7 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
         let said = if overlay.query.is_empty()
             || matches!(kind, OverlayKind::Gifs | OverlayKind::Stickers)
         {
-            empty_line(kind)
+            empty_line(kind, app.search_scope)
         } else {
             format!("nothing matches {}", overlay.query)
         };
@@ -321,7 +321,7 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
         }
     }
     if field {
-        typing_line(&mut page, theme, overlay, sheet);
+        typing_line(&mut page, theme, overlay, sheet, app.search_scope);
     }
 
     // up out of the box, or out from the edge nearest what it is about, the words coming
@@ -344,7 +344,13 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
 }
 
 /// the line that is typed in: the foot of the card, edged in the colour of where the keys are
-fn typing_line(page: &mut Buffer, theme: &Theme, overlay: &Overlay, card: Rect) {
+fn typing_line(
+    page: &mut Buffer,
+    theme: &Theme,
+    overlay: &Overlay,
+    card: Rect,
+    scope: crate::app::SearchScope,
+) {
     let area = Rect { y: card.bottom() - 3, height: 3, ..card };
     paint::shelf(page, theme, card, area.y, theme.color(Token::Accent));
     let asked;
@@ -360,7 +366,12 @@ fn typing_line(page: &mut Buffer, theme: &Theme, overlay: &Overlay, card: Rect) 
         },
         // these two ask the server, so the line says what is being searched rather than
         // offering to filter what came back
-        OverlayKind::Search => "type to search this channel",
+        // the box looks at one channel, the whole server, or the people, and the line says
+        // which, so a box over the people does not offer to search a channel
+        OverlayKind::Search => match scope {
+            crate::app::SearchScope::People => "type a name",
+            _ => "type to search this channel",
+        },
         OverlayKind::Gifs => "type to find a gif",
         OverlayKind::Reactions => "type to find an emoji",
         _ => "type to filter",
@@ -922,10 +933,11 @@ fn label(
 }
 
 /// what an empty list says, so a screen with nothing in it is never a blank box
-pub(super) fn empty_line(kind: OverlayKind) -> String {
+pub(super) fn empty_line(kind: OverlayKind, scope: crate::app::SearchScope) -> String {
     match kind {
         OverlayKind::Inbox => "nothing waiting: mentions and dms land here",
         OverlayKind::Pins => "nothing pinned in this channel",
+        OverlayKind::Search if scope == crate::app::SearchScope::People => "nobody here by that name yet",
         OverlayKind::Search => "nothing found yet, type to search this channel",
         OverlayKind::Gifs => "no gifs came back, enter tries again",
         OverlayKind::Stickers => "no stickers yet, they load in a moment",

@@ -1440,7 +1440,7 @@ mod tests {
                 }
                 // the sentence wraps inside a narrow box, so the first two words are
                 // what can be looked for on one line
-                let said = empty_line(kind);
+                let said = empty_line(kind, app.search_scope);
                 let fragment: Vec<&str> = said.split_whitespace().take(2).collect();
                 let fragment = fragment.join(" ");
                 assert!(

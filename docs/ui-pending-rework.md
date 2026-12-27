@@ -24,10 +24,9 @@ not the code.
    and the folders that are written down. the two fixture gaps that used to be here are closed:
    the mock's #general carries a number for an id so a channel's action rows can be drawn, and
    the dump has a group dm so its mark can be.
-4. the four rows left that are real work, with what each needs first:
-   - `SHELL-007e` a search over the people: `App::search_all` is a bool (this channel, or the
-     whole server), so a third scope means an enum, the title at `tui/app.rs` 5290, the tab arm
-     in `tui/run.rs`, and results built from `snapshot.members` rather than from a search ask.
+4. the three rows left that are real work, with what each needs first (`SHELL-007e` is done:
+   `App::search_scope` is the enum, the box says which of the three it is looking at, and the
+   people are narrowed out of `snapshot.members` with nothing asked of discord):
    - `POPUP-028` the strip of titles in the gif picker: there is no category concept to put in
      a strip; the picker only has a query, so this one starts at the discord side.
    - `SHELL-010` leader chords that begin with a key that is not a letter: the map is keyed by a

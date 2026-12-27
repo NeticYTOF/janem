@@ -10900,6 +10900,18 @@ mod tests {
     }
 
     #[test]
+    fn a_list_opened_from_the_profile_comes_back_to_the_profile() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Profile);
+        app.choose(crate::app::Choice::Status);
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::Choice));
+        assert!(app.back_to.is_some(), "the card stays under the list");
+        // escape puts the card back rather than leaving nothing on the screen
+        handle_key(&mut app, key(KeyCode::Esc));
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::Profile));
+    }
+
+    #[test]
     fn the_voice_key_leaves_the_call_it_is_already_in() {
         let mut app = main_app();
         app.focus = Pane::Channels;

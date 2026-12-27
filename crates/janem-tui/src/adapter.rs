@@ -366,6 +366,8 @@ pub fn snapshot(
                     .unwrap_or_default(),
                 parent_id: thread.parent_id.map(|id| id.to_string()).unwrap_or_default(),
                 unread: cache.is_unread(thread.id),
+                messages: thread.message_count,
+                people: thread.member_count,
                 // the newest message in the thread, which is what the browser sorts by.
                 // a thread with no message yet has nothing to sort on
                 last: thread

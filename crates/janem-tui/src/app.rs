@@ -194,6 +194,11 @@ pub struct ThreadRow {
     /// what that message said, so the list reads as conversations rather than names. the id
     /// above is for sorting; this is for reading
     pub last_words: String,
+    /// how many messages it holds, when the server has said. a thread nobody has written in
+    /// says nothing rather than saying zero
+    pub messages: Option<u32>,
+    /// how many people are in it, when the server has said
+    pub people: Option<u32>,
 }
 
 /// one file janem went and fetched, and where it stands
@@ -3661,15 +3666,26 @@ impl App {
                 description: Some(if said.is_empty() { server.to_owned() } else { format!("{said}, {server}") }),
             }
         };
-        let thread_row = |thread: &ThreadRow| OverlayItem {
-            label: format!("{} {}", self.theme.icons.thread, thread.name),
-            key: Some(format!("thread:{}", thread.id)),
-            description: Some(match (thread.unread, thread.parent.is_empty()) {
+        let thread_row = |thread: &ThreadRow| {
+            let mut said = match (thread.unread, thread.parent.is_empty()) {
                 (true, false) => format!("unread in #{}", thread.parent),
                 (false, false) => format!("in #{}", thread.parent),
                 (true, true) => "unread".to_owned(),
                 (false, true) => "thread".to_owned(),
-            }),
+            };
+            // how much is in it and how many are in it, when the server has said: a row that
+            // says nothing about them is a row the server told nothing about
+            if let Some(many) = thread.messages {
+                said.push_str(&format!(", {many} message{}", if many == 1 { "" } else { "s" }));
+            }
+            if let Some(many) = thread.people {
+                said.push_str(&format!(", {many} {}", if many == 1 { "person" } else { "people" }));
+            }
+            OverlayItem {
+                label: format!("{} {}", self.theme.icons.thread, thread.name),
+                key: Some(format!("thread:{}", thread.id)),
+                description: Some(said),
+            }
         };
         let mut items: Vec<OverlayItem> = Vec::new();
         let mut groups = Vec::new();
@@ -5284,12 +5300,20 @@ impl App {
                         // two threads can have the same name, so the row knows which it is
                         key: Some(format!("thread:{}", thread.id)),
                         description: Some({
-                            let place = match (thread.unread, thread.parent.is_empty()) {
+                            let mut place = match (thread.unread, thread.parent.is_empty()) {
                                 (true, false) => format!("unread in #{}", thread.parent),
                                 (false, false) => format!("in #{}", thread.parent),
                                 (true, true) => "unread".to_owned(),
                                 (false, true) => "thread".to_owned(),
                             };
+                            // how much is in it and how many are in it, when the server has
+                            // said: a row that says nothing about them was told nothing
+                            if let Some(many) = thread.messages {
+                                place.push_str(&format!(", {many} message{}", if many == 1 { "" } else { "s" }));
+                            }
+                            if let Some(many) = thread.people {
+                                place.push_str(&format!(", {many} {}", if many == 1 { "person" } else { "people" }));
+                            }
                             // what was last said in it: a thread list is read to find the
                             // conversation that moved, and a name is not a conversation
                             if thread.last_words.is_empty() {
@@ -6447,6 +6471,8 @@ pub fn mock_snapshot() -> Snapshot {
                 unread: true,
                 last: "900000000000000009".into(),
                 last_words: "the homelab box is back up, finally, moved to the other switch, and the fan is quieter than it was".into(),
+                messages: Some(14),
+                people: Some(3),
             },
             ThreadRow {
                 id: "900000000000000002".into(),
@@ -6456,6 +6482,9 @@ pub fn mock_snapshot() -> Snapshot {
                 unread: false,
                 last: "900000000000000008".into(),
                 last_words: "the fan is quieter now".into(),
+                // one message from one person: the row says so in the singular
+                messages: Some(1),
+                people: Some(1),
             },
         ],
         inbox: vec![

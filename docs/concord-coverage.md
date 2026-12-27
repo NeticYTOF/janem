@@ -166,7 +166,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | CHAN-009 | partial | only for somebody in a call, with the permission. missing: the second step |
 | CHAN-010 | implemented | `tui/run.rs` chores asks App::holds for each permission |
 | CHAN-011 | implemented | `Command::FetchPins`, asked for when OverlayKind::Pins opens |
-| CHAN-012 | partial | OverlayKind::Threads says the name, the channel, whether it is unread, and what was last said in it (`ThreadRow::last_words`). missing: the tags, the reactions and both counts |
+| CHAN-012 | partial | OverlayKind::Threads says the name, the channel, whether it is unread, how many messages it holds and how many people are in it (the channel's own `message_count` and `member_count`, so a thread the server said nothing about says nothing rather than zero), and what was last said in it (`ThreadRow::last_words`). missing: the tags and the reactions |
 | CHAN-013 | implemented | `Ask::Archived`, page by page, private ones as well |
 | CHAN-014 | implemented | `tui/ui/side.rs` call and channels |
 | CHAN-015 | implemented | read, unread and a count of mentions in `tui/adapter.rs` `channel_row`, and the level a channel tells you about is a list of its own: with the keys on a channel, the row-actions' "notify me" opens that channel's levels (everything, mentions only, nothing) with the one that holds marked, and picking one changes that channel's override rather than the server's (`Chore::ChannelNews`, which writes `channel_overrides.<id>.message_notifications`). a channel's own answer sits over its server's, as a thread's sits over its channel's. tested by `a_channel_can_be_told_what_to_tell_you_about` |

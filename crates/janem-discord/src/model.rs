@@ -671,6 +671,12 @@ pub struct Channel {
     pub position: Option<i32>,
     #[serde(default)]
     pub parent_id: Option<ChannelId>,
+    /// how many messages a thread holds, as the server counts them
+    #[serde(default)]
+    pub message_count: Option<u32>,
+    /// how many people are in a thread
+    #[serde(default)]
+    pub member_count: Option<u32>,
     #[serde(default, deserialize_with = "each")]
     pub permission_overwrites: Vec<PermissionOverwrite>,
     #[serde(default)]

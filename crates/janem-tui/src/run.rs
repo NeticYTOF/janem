@@ -12883,11 +12883,11 @@ mod tests {
                 (
                     format!("{glyph} the homelab box"),
                     // and what was last said in it, so the row reads as a conversation
-                    Some(format!("unread in #general  {long}"))
+                    Some(format!("unread in #general, 14 messages, 3 people  {long}"))
                 ),
                 (
                     format!("{glyph} fan noise"),
-                    Some("in #off-topic  the fan is quieter now".to_owned())
+                    Some("in #off-topic, 1 message, 1 person  the fan is quieter now".to_owned())
                 ),
             ]
         );
@@ -13677,6 +13677,39 @@ mod tests {
     }
 
     #[test]
+    fn a_thread_row_says_how_much_is_in_it_and_how_many_are_in_it() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Threads);
+        let overlay = app.overlay.as_ref().expect("the list is up");
+        let said = |name: &str| {
+            overlay
+                .items
+                .iter()
+                .find(|item| item.label.ends_with(name))
+                .and_then(|item| item.description.clone())
+                .unwrap_or_else(|| panic!("{name} is not in the list: {:?}", overlay.items))
+        };
+        assert!(
+            said("the homelab box")
+                .starts_with("unread in #general, 14 messages, 3 people  the homelab box is back up"),
+            "{:?}",
+            said("the homelab box")
+        );
+        // one of each is said in the singular, not as "1 messages"
+        assert!(said("fan noise").starts_with("in #off-topic, 1 message, 1 person"), "{:?}", said("fan noise"));
+        // a thread the server said nothing about says nothing, rather than saying zero
+        app.snapshot.threads[0].messages = None;
+        app.snapshot.threads[0].people = None;
+        app.open_overlay(OverlayKind::Threads);
+        let overlay = app.overlay.as_ref().unwrap();
+        let bare = overlay.items.iter().find(|item| item.label.ends_with("the homelab box")).unwrap();
+        assert_eq!(
+            bare.description.as_deref(),
+            Some("unread in #general  the homelab box is back up, finally, moved to the other switch, and the fan is quieter than it was")
+        );
+    }
+
+    #[test]
     fn of_two_threads_with_one_name_the_one_picked_is_opened() {
         for kind in [OverlayKind::Threads, OverlayKind::Switcher] {
             let mut app = main_app();
@@ -13690,6 +13723,8 @@ mod tests {
                     unread: false,
                     last: id.to_owned(),
                     last_words: String::new(),
+                    messages: None,
+                    people: None,
                 })
                 .into();
             for id in ["31", "32"] {
@@ -14725,7 +14760,7 @@ mod tests {
             overlay
                 .items
                 .iter()
-                .any(|item| item.description.as_deref() == Some("unread in #general")),
+                .any(|item| item.description.as_deref().is_some_and(|said| said.starts_with("unread in #general"))),
             "{:?}",
             overlay.items.iter().map(|item| &item.description).collect::<Vec<_>>()
         );

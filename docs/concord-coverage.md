@@ -81,7 +81,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | POPUP-004 | implemented | the mute lengths and the news levels are each one row that opens a step of its own (`mute_rows`, `news_rows`), and the level that holds says "(now)" |
 | POPUP-005 | implemented | enter opens the card (`tui/run.rs` 3239) and a right click opens the menu on the same person, so the two halves of what a person is are both reachable. e59628e |
 | POPUP-006 | implemented | OverlayKind::Links filters as you type and enter opens the browser |
-| POPUP-007 | partial | `tui/run.rs` ask_first offers it as a file, with y and n. missing: tab between two buttons, the answers are rows |
+| POPUP-007 | implemented | `tui/run.rs` ask_first offers it as the list with two rows, "no" and "yes, <the thing>", with y and n on the rows, and tab moves between the two answers without a walk down the list (the arm is guarded on RowActions with `chore_asked` set, because that is when the list is the question); tested by `tab_moves_between_the_two_answers_of_a_question`, and the frames at 80x24 and 140x40 show the cursor on "yes, leave the server" after tab |
 | POPUP-008 | implemented | OverlayKind::Confirm for a deletion, resting on no, and pinning a message asks first through `ask_first` (`tui/run.rs`, the pin row): the question names what it is about, no is where the cursor starts, and unpinning puts it back without a question. tested by `the_pin_row_pins_and_the_same_row_unpins` |
 | POPUP-009 | implemented | `tui/run.rs` ask_first |
 | POPUP-010 | implemented | leaving asks first, and `tui/run.rs` ask_first puts the name in the question: "leave the server Wintergarden?". 39b8927 |

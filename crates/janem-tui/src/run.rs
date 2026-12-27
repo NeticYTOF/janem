@@ -2012,6 +2012,15 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 }
                 return Action::None;
             }
+            // tab moves between the two answers of a question waiting to be answered, rather
+            // than walking the list: there are only ever two, and the list is the question
+            KeyCode::Tab if kind == OverlayKind::RowActions && app.chore_asked.is_some() => {
+                if let Some(overlay) = &mut app.overlay {
+                    let rows = overlay.items.len().max(1);
+                    overlay.selected = (overlay.selected + 1) % rows;
+                }
+                return Action::None;
+            }
             KeyCode::Tab if kind == OverlayKind::Inbox => {
                 app.toggle_inbox_scope();
                 return Action::None;
@@ -10852,6 +10861,38 @@ mod tests {
         assert_eq!(open, vec!["1".to_owned()], "the folder that is open is the one written down");
         // and it is the folder's own id, so the next start knows which one to open
         assert!(app.settings.open_folders.is_empty(), "nothing is read back in this test");
+    }
+
+    #[test]
+    fn tab_moves_between_the_two_answers_of_a_question() {
+        let mut app = main_app();
+        app.focus = Pane::Guilds;
+        app.guild_index = 1;
+        let pick = |app: &mut App, label: &str| {
+            let overlay = app.overlay.as_mut().expect("the list is up");
+            overlay.selected = overlay.items.iter().position(|item| item.label == label).expect("the row");
+            handle_key(app, key(KeyCode::Enter))
+        };
+        let _ = handle_key(&mut app, key(KeyCode::Char('.')));
+        assert_eq!(pick(&mut app, "leave the server"), Action::None);
+        // the question is the list with two rows in it, not a box of its own
+        let labels: Vec<String> = app
+            .overlay
+            .as_ref()
+            .expect("the question")
+            .items
+            .iter()
+            .map(|item| item.label.clone())
+            .collect();
+        assert_eq!(labels.len(), 2, "{labels:?}");
+        assert_eq!(app.overlay.as_ref().expect("the question").selected, 0);
+        // tab puts the keys on the other answer without a walk down the list
+        assert_eq!(handle_key(&mut app, key(KeyCode::Tab)), Action::None);
+        assert_eq!(app.overlay.as_ref().expect("the question").selected, 1);
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::Chore(janem_discord::Chore::LeaveGuild(janem_discord::GuildId(1)))
+        );
     }
 
     #[test]

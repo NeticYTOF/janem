@@ -692,6 +692,17 @@ impl Key {
         out
     }
 
+    /// the press a person just made, written the way the file writes a key, so a chord can
+    /// begin with a key that is not a letter
+    pub fn written(event: &KeyEvent) -> String {
+        Key {
+            code: event.code,
+            ctrl: event.modifiers.contains(KeyModifiers::CONTROL),
+            alt: event.modifiers.contains(KeyModifiers::ALT),
+        }
+        .label()
+    }
+
     /// read a key the way a person writes one: `j`, `enter`, `ctrl+k`, `shift+a`
     pub fn parse(text: &str) -> Option<Self> {
         let text = text.trim();
@@ -1177,9 +1188,15 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
                     // and "g i" is two
                     let letters: Vec<&str> = key.split_whitespace().collect();
                     let chord = letters.join(" ");
-                    if letters.is_empty() || letters.iter().any(|letter| letter.chars().count() != 1) {
+                    // an element is a letter, or a key written the way a key is written, so a
+                    // chord can begin with ctrl+x or f2 and not only with a letter
+                    if letters.is_empty()
+                        || letters
+                            .iter()
+                            .any(|letter| letter.chars().count() != 1 && Key::parse(letter).is_none())
+                    {
                         warnings.push(format!(
-                            "leader_chords: {key} is not one letter or a chord like \"g i\""
+                            "leader_chords: {key} is not a key or a chord like \"g i\""
                         ));
                         continue;
                     }

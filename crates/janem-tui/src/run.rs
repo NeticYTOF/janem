@@ -1661,7 +1661,11 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
     // a key that opens a chord does nothing on its own: it waits for its letter, and the
     // press after it is read as the chord rather than as text in the box
     if app.chord.is_none() {
-        if let Some(prefix) = app.keymap.chord_prefix(&key) {
+        // the leader window takes the next key whatever else it would do, and a chord's first
+        // key is one of them: ctrl+x can start a leader chord as well as a chord
+        if !app.leader
+            && let Some(prefix) = app.keymap.chord_prefix(&key)
+        {
             app.notice = Some(format!("{prefix} then a letter, ? lists the keys"));
             app.chord = Some(prefix);
             return Action::None;
@@ -1727,12 +1731,15 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 typed.push(ch);
                 typed
             }
+            // a chord may begin with a key that is not a letter, so any other key is written
+            // the way the file writes one: ctrl+x, alt+g, f2
             _ => {
-                app.leader = false;
-                app.leader_typed.clear();
-                app.close_overlay();
-                app.notice = Some("that is not a leader key".to_owned());
-                return Action::None;
+                let mut typed = app.leader_typed.clone();
+                if !typed.is_empty() {
+                    typed.push(' ');
+                }
+                typed.push_str(&crate::keymap::Key::written(&key));
+                typed
             }
         };
         match app.keymap.leader_step(&chord) {
@@ -15314,6 +15321,27 @@ mod tests {
         assert!(written.contains("# my theme"), "the file keeps what was there: {written}");
         assert!(written.contains("accent = \"red\""), "and gains the colour: {written}");
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_leader_chord_can_begin_with_a_key_that_is_not_a_letter() {
+        let mut app = main_app();
+        app.keymap = crate::keymap::Keymap::from_toml("[leader_chords]\n\"ctrl+x g\" = \"voice\"\n").0;
+        // space opens the window
+        let _ = handle_key(&mut app, key(KeyCode::Char(' ')));
+        assert!(app.leader, "the leader window should be open");
+        // ctrl+x is not a letter and it starts a chord, so the window waits for the letter after it
+        let ctrl_x = crossterm::event::KeyEvent::new(
+            KeyCode::Char('x'),
+            crossterm::event::KeyModifiers::CONTROL,
+        );
+        let _ = handle_key(&mut app, ctrl_x);
+        assert!(app.leader, "a chord beginning with ctrl+x keeps the window open");
+        assert_eq!(app.leader_typed, "ctrl+x");
+        // and the letter after it runs the chord
+        let _ = handle_key(&mut app, key(KeyCode::Char('g')));
+        assert!(!app.leader, "the chord runs and the window closes");
+        assert_eq!(app.leader_typed, "");
     }
 
     #[test]

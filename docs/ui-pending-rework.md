@@ -9,20 +9,21 @@ there so a rework does not have to read the diff.
 
 ## what is owed, in the order it should be done
 
-nothing on this branch since `6e4f730` has been seen on a screen. the machine kills the
-janem bin crate at under about 3 GB free (no error line, twice), so every build since has
-died and the frames below are owed, not done. the whole dependency graph is warm in both
-`target\debug` and `target\release`, so the next build is one crate and one link.
+nothing is owed on the frame side: every change on this branch since `0345a19` has been read in
+a dump at 80x24 and 140x40, and the action lists at 60x18 and 200x50 as well. the machine kills
+the janem bin crate at under about 3 GB free, so a build that dies with no error line is that,
+not the code.
 
-1. build, then take the frames: 80x24, 140x40 and 60x18, `--state dms --focus channels --press '.'`.
-   - `6e4f730` the mute row says when the quiet ends: a row reading "mute for (until ...)".
-   - `7e4dae6` the people are two rows each with a three cell block and a letter.
-   - `b707dec` what somebody is doing ends on a whole word, not in the middle of one.
-   - `39b8927` the confirm names the server or the group: "leave the server Wintergarden?".
-2. the suite. the last full run was 722 of 723, and `b707dec`, `39b8927` and `6d7fa3c` have
-   not been compiled at all. if something does not compile it is one of those three.
-3. after that, the polish loop carries on from the coverage doc, oldest stale row first: five
-   rows tonight were already done in the code.
+1. the pile is `docs/concord-coverage.md`. a row it calls implemented carries either a test name
+   or the frame recipe that shows it, so the table can be checked rather than trusted.
+2. the table was written by reading code, and a fair number of its "missing" notes were about
+   behaviour that already existed: `GUILD-004e`, `CHAN-005g`, `CHAN-005a`, `POPUP-019`, and the
+   two server-action rows were done already and only wanted a test or a frame. take the next row
+   the same way: open it, look at it, and write code only where something is really gone.
+3. what a frame still cannot reach: a group dm's mark, because `ChannelRow` carries no field
+   saying a dm is a group; a channel's action list when the fixture's channel id is not a number,
+   which is why the mock's #general is numbered now; and anything that only shows across a
+   restart, like the folds and the folders that are written down.
 
 ## Every way to dump a frame
 

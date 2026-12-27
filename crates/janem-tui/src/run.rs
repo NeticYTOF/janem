@@ -10864,6 +10864,19 @@ mod tests {
     }
 
     #[test]
+    fn the_voice_key_leaves_the_call_it_is_already_in() {
+        let mut app = main_app();
+        app.focus = Pane::Channels;
+        app.voice = Some("900000000000000001".to_owned());
+        match handle_key(&mut app, key(KeyCode::Char('v'))) {
+            Action::JoinVoice { channel: None } => {}
+            other => panic!("expected the call to be left, got {other:?}"),
+        }
+        assert!(app.voice.is_none(), "the call is left");
+        assert_eq!(app.voice_state, "left voice");
+    }
+
+    #[test]
     fn tab_moves_between_the_two_answers_of_a_question() {
         let mut app = main_app();
         app.focus = Pane::Guilds;

@@ -144,7 +144,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | CHAN-002 | partial | `tui/ui/side.rs` glyph marks voice and forum channels. missing: marks for announcements, stages and groups |
 | CHAN-003 | partial | they are listed by name with who is around, and now two rows to a person: a three cell block with their first letter, the name after the dot, what they are doing on the second row cut at a whole word. the block is marked for the sharp pass, which puts the picture in when it lands. missing: no frame has shown the picture itself, or any of it at 80x24. 7e4dae6 b707dec |
 | CHAN-004 | implemented | `tui/ui/side.rs` channels keeps the category over what matches |
-| CHAN-005a | partial | `tui/run.rs` dispatch on Voice joins. missing: joining is not off for the call you are in, the same key leaves it |
+| CHAN-005a | implemented | `tui/run.rs` dispatch on Voice joins the voice channel under the cursor, and leaves the call when there already is one (one key, two directions), tested by `the_voice_key_leaves_the_call_it_is_already_in` |
 | CHAN-005b | implemented | `tui/run.rs` dispatch on Voice |
 | CHAN-005c | partial | `Command::ShareScreen` starts and stops it. missing: a choice of what to share |
 | CHAN-005d | partial | OverlayKind::Streams picks one and it plays inside janem. missing: mpv, and it as a row on the person |

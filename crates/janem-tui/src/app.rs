@@ -4941,6 +4941,13 @@ impl App {
                 overlay
             }
             OverlayKind::RowActions => {
+                // the key that opens this menu fills the list before it opens it, and so does
+                // every menu that sets its rows itself (the confirm, the mute lengths, the news
+                // levels). a list that is empty is one nobody filled: a dump, which has no key
+                // to press, so it is filled here for whatever pane is focused
+                if self.chores.is_empty() {
+                    self.chores = crate::run::menu_rows(self);
+                }
                 let items: Vec<OverlayItem> = self
                     .chores
                     .iter()

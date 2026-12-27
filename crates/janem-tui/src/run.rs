@@ -7056,6 +7056,12 @@ fn tag_chores(app: &App, thread: janem_discord::ChannelId) -> Vec<(String, Actio
 }
 
 /// what can be done to the server, channel or thread under the keys, as the rows say it
+/// the menu the row-actions key opens: the chores of whatever is focused now, with the ones
+/// that would change nothing left out, which is what the key fills the list with
+pub(crate) fn menu_rows(app: &App) -> Vec<(String, Action)> {
+    chores(app).into_iter().filter_map(|(words, action)| as_it_stands(app, words, action)).collect()
+}
+
 fn chores(app: &App) -> Vec<(String, Action)> {
     use janem_discord::{ChannelId, Chore, GuildId};
     let number = |id: &str| id.parse::<u64>().ok();

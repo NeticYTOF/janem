@@ -339,9 +339,14 @@ fn main() -> anyhow::Result<()> {
                 ];
                 app.open_overlay(janem_tui::OverlayKind::Downloads);
             } else if kind == "row-actions" {
-                // the rows about somebody, opened the way the app opens them rather than written
-                // out here, so the frame is the list a person actually sees
-                if let Some(member) = app.snapshot.members.first() {
+                // the rows about whatever is focused, opened the way the app opens them rather
+                // than written out here, so the frame is the list a person actually sees. a
+                // server or a channel builds its rows from the chores of the pane, which a dump
+                // has no key to fill, so the list is left empty for open_overlay to fill
+                if matches!(app.focus, janem_tui::app::Pane::Guilds | janem_tui::app::Pane::Channels) {
+                    app.chores.clear();
+                    app.open_overlay(janem_tui::OverlayKind::RowActions);
+                } else if let Some(member) = app.snapshot.members.first() {
                     let id = member.id.parse().map(janem_discord::UserId).unwrap_or(janem_discord::UserId(0));
                     let name = member.name.clone();
                     janem_tui::open_person(&mut app, id, &name);

@@ -51,10 +51,12 @@ this is the list to check anything against.
 | `--deafened` | the frame as a deafened account |
 | `--scenery`, `--look NAME` | the look's scene, and which look |
 
-`--overlay row-actions` draws `App::chores`, and only the key that opens the menu fills it, so a
-dump of it shows the card's own menu whatever `--focus` and `--guild` say. no server's or channel's
-action rows can be photographed until `open_overlay` fills `chores` for the focused pane, which is
-why GUILD-004a and GUILD-004d are test-proven only.
+`--overlay row-actions` with `--focus servers` or `--focus channels` draws that server's or that
+channel's action rows: the dumper leaves `App::chores` empty and `open_overlay` fills it for the
+focused pane, with the same list the key builds (`run::menu_rows`). with `--focus members` it is
+the card's own menu, as it always was. the frames are `--state ready --focus servers --guild 1
+--overlay row-actions`, and at 80x24 and 140x40 both show `mark the server read` and `turn the
+server's news off`.
 
 The overlays named `bio`, `name`, `picture`, `pronouns`, `nickname` and `prompt` open the prompts
 the card and the status row open, through the same code the key goes through, so a prompt can be

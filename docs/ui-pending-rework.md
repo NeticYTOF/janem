@@ -1446,6 +1446,13 @@ bottom, so counting `j` presses by hand has twice landed on the wrong row. The t
 behaviour; the picture is owed.
 
 
+## A pin asks first
+
+Pinning a message put it at the top of the channel for everybody in it and said so afterwards.
+It asks now: the row opens the same question the other destructive rows use, with no under the
+cursor and the action held until it is answered. Unpinning puts it back and still goes straight
+through, because undoing something does not need a question.
+
 ## The asking box, corrected
 
 The last paragraph here said the talk-key box did not survive a frame and that the tick was

@@ -6454,12 +6454,14 @@ fn pick_message_action(app: &mut App, picked: Option<&crate::app::OverlayItem>) 
             // the same row pins and unpins: which one it is comes from the message itself,
             // so nobody has to know a second key
             let pinned = app.selected_message().is_some_and(|row| row.pinned);
-            app.notice = Some(if pinned {
-                "unpinned".to_owned()
-            } else {
-                "pinned, shift+p lists the pins".to_owned()
-            });
-            Action::PinMessage { channel, message, pinned: !pinned }
+            if pinned {
+                app.notice = Some("unpinned".to_owned());
+                return Action::PinMessage { channel, message, pinned: false };
+            }
+            // pinning puts a message at the top of the channel for everybody in it, so it is
+            // asked about first; unpinning puts it back and needs no question
+            ask_first(app, "pin this message", Action::PinMessage { channel, message, pinned: true });
+            Action::None
         }
         // copying is the one thing a chat client is used for every day, so it goes to
         // the clipboard through the terminal rather than being a row that says it is not
@@ -14720,14 +14722,26 @@ mod tests {
         if let Some(overlay) = &mut app.overlay {
             overlay.selected = row;
         }
+        // pinning is asked about first, because it puts the message at the top of the channel
+        // for everybody in it
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::RowActions));
+        assert_eq!(app.overlay.as_ref().and_then(|overlay| overlay.title.clone()).as_deref(), Some("pin this message?"));
+        let yes = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label.starts_with("yes")))
+            .expect("the question has a yes");
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = yes;
+        }
         match handle_key(&mut app, key(KeyCode::Enter)) {
             Action::PinMessage { pinned, message, .. } => {
                 assert!(pinned, "an unpinned message is pinned");
                 assert_eq!(message, id);
             }
-            other => panic!("pin should ask discord to pin: {other:?}"),
+            other => panic!("yes should ask discord to pin: {other:?}"),
         }
-        assert!(app.notice.as_deref().unwrap_or_default().contains("pinned"));
 
         // once it is in the pin list, the same row takes it back out
         app.snapshot.messages[0].pinned = true;

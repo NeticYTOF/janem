@@ -50,7 +50,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | SHELL-007e | partial | search on `/`, and tab on the box narrows it to the channel or widens it to the whole server, with the box saying which while it is on (`tui/run.rs` 1977). the inbox has the same tab for one server. missing: a search over the people |
 | SHELL-007f | partial | `tui/keymap.rs` Keymap::leader_step reaches the settings, the inbox and the switcher. hiding and showing a pane is `H` on its own pane, not a leader letter. missing: your own profile and a redraw |
 | SHELL-007g | implemented | v joins and leaves, s shares, ctrl+t opens the microphone, alt+m deafens and undeafens (`Command::SetDeaf`, kept in `ui.self_deaf`) |
-| SHELL-007h | absent | the settings are one list, `tui/app.rs` OverlayKind::Settings |
+| SHELL-007h | absent | the settings are one list with headings over its parts - you, look, messages, sound and alerts, keys, about - rather than a dialog with a section list down one side, `tui/app.rs` OverlayKind::Settings and `settings_group`. f53dfc9 |
 | SHELL-007i | implemented | the settings are `,` and ctrl+n, the switcher ctrl+p, the command palette ctrl+k and the notifications ctrl+i (`tui/keymap.rs` defaults) |
 | SHELL-007j | partial | the message actions and marking a server read have keys of their own. missing: the rest of the server, channel and thread actions, which are only in their list |
 | SHELL-008 | implemented | `ctrl+l` (`Binding::Redraw`, `Action::Redraw`) clears the terminal, forgets the sharp cache and the worn rows, and draws from the state again. it is in the keymap file and in the palette like every other binding |
@@ -87,7 +87,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | POPUP-010 | implemented | leaving asks first, and `tui/run.rs` ask_first puts the name in the question: "leave the server Wintergarden?". 39b8927 |
 | POPUP-011 | implemented | the same question, with the group's name in it, from the selected row. 39b8927 |
 | POPUP-012 | implemented | deleting a thread asks first, and the row says "delete the post" when what is under the keys is a post in a forum |
-| POPUP-013 | absent | the settings are one list and open directly |
+| POPUP-013 | absent | the settings are one list and open directly. the parts of it are named over their rows since f53dfc9, but there is no section list to move down |
 | POPUP-014 | implemented | OverlayKind::Settings turns a row on enter and saves at once, and every row with levels moves with left and right where it sits: pictures steps auto, blocks, sixel, kitty and iterm2 (`app.rs` cycle_pictures), and status, notifications and messages kept step through their own levels (`app.rs` step_choice), the cursor staying on the row. status still sends the presence to discord. `the_arrows_step_the_status_and_the_history_where_they_sit`, `the_arrows_step_the_pictures_row_and_keep_the_cursor_on_it` |
 | POPUP-015 | absent | the talk key is changed in `keymap.toml` only |
 | POPUP-016 | partial | `tui/run.rs` viewer_key walks, opens, saves, plays and zooms. missing: a full screen toggle, z fits or looks closer |

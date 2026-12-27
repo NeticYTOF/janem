@@ -7422,6 +7422,11 @@ fn chores(app: &App) -> Vec<(String, Action)> {
         }
     }
     quieting(&mut out, server, Some(channel));
+    // a channel has an answer of its own, which sits over its server's, so its levels are a
+    // step of their own here the way the server's are on the rail
+    if server.is_some() {
+        out.push(("notify me".to_owned(), Action::None));
+    }
     if server.is_none() {
         if app.rung.contains(&row.id) {
             out.insert(0, ("decline the call".to_owned(), Action::Chore(Chore::Decline(channel))));

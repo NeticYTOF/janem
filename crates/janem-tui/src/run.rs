@@ -13939,6 +13939,40 @@ mod tests {
     }
 
     #[test]
+    fn enter_on_a_message_opens_its_thread_and_the_rest_keep_the_menu() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        let with = app
+            .snapshot
+            .messages
+            .iter()
+            .position(|message| message.thread_id.is_some())
+            .expect("a message that starts a thread");
+        let without = app
+            .snapshot
+            .messages
+            .iter()
+            .position(|message| message.thread_id.is_none())
+            .expect("a message with no thread");
+        // a message with nothing under it keeps the menu it always had
+        app.message_index = without;
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert!(
+            matches!(app.overlay.as_ref().map(|overlay| &overlay.kind), Some(OverlayKind::Actions)),
+            "a message with no thread opens the actions"
+        );
+        app.close_overlay();
+        // and one that starts a thread opens the thread, with no box left over it
+        app.message_index = with;
+        let id = app.snapshot.messages[with].thread_id.clone().expect("its thread");
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Action::OpenThread { id: got, .. } => assert_eq!(got, id),
+            other => panic!("expected the thread to open, got {other:?}"),
+        }
+        assert!(app.overlay.is_none(), "opening a thread leaves no box over it");
+    }
+
+    #[test]
     fn tab_narrows_the_thread_browser_to_the_channel_the_rail_is_on() {
         let mut app = main_app();
         app.guild_index = 1;

@@ -509,6 +509,15 @@ pub struct ChoiceSearch {
     pub shut: bool,
 }
 
+/// where the search box looks: the channel being read, the whole server, or the people in it
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SearchScope {
+    #[default]
+    Channel,
+    Server,
+    People,
+}
+
 /// everything the interface draws, in one plain struct
 #[derive(Debug, Clone, Default)]
 pub struct Snapshot {
@@ -2384,9 +2393,10 @@ pub struct App {
     /// the rows that list held, because the rows of the one opened from it took their place:
     /// a list put back with another list's rows in it picks the wrong thing
     pub back_chores: Vec<(String, crate::run::Action)>,
-    /// whether the search box asks the whole server rather than the channel being read. the
-    /// channel is asked as the words are typed; the server is asked on enter
-    pub search_all: bool,
+    /// where the search box looks: the channel being read, the whole server, or the people in
+    /// it. the channel is asked as the words are typed, the server on enter, and the people are
+    /// narrowed out of the member list with no ask at all
+    pub search_scope: SearchScope,
     /// the channel the search box was opened on, so a search sent to the whole server still
     /// knows where it was asked from after the box has closed
     pub search_channel: Option<String>,
@@ -2834,7 +2844,7 @@ impl App {
             overlay: None,
             back_to: None,
             back_chores: Vec::new(),
-            search_all: false,
+            search_scope: SearchScope::default(),
             search_channel: None,
             answers_scope: None,
             answers_wanted: None,
@@ -5287,15 +5297,31 @@ impl App {
                 // list of hits with no channel attached reads as the whole server. once the
                 // box has been turned to the whole server it says that, because a box opened
                 // again still asks the server and must not read as the channel
-                overlay.title = Some(if self.search_all {
-                    "search everywhere".to_owned()
-                } else if self.snapshot.channel_name.is_empty() {
-                    "search".to_owned()
-                } else {
-                    format!("search in #{}", self.snapshot.channel_name)
+                overlay.title = Some(match self.search_scope {
+                    SearchScope::Server => "search everywhere".to_owned(),
+                    SearchScope::People => "search the people".to_owned(),
+                    SearchScope::Channel if self.snapshot.channel_name.is_empty() => "search".to_owned(),
+                    SearchScope::Channel => format!("search in #{}", self.snapshot.channel_name),
                 });
-                if self.search_all {
-                    overlay.hint = Some("enter asks the whole server   tab this channel".to_owned());
+                if self.search_scope != SearchScope::Channel {
+                    overlay.hint = Some(match self.search_scope {
+                        SearchScope::Server => "enter asks the whole server   tab the people",
+                        _ => "the list narrows to the people here   tab this channel",
+                    }
+                    .to_owned());
+                }
+                // the people are already here, so the list is them and discord is not asked
+                if self.search_scope == SearchScope::People {
+                    overlay.items = self
+                        .snapshot
+                        .members
+                        .iter()
+                        .map(|member| OverlayItem {
+                            label: member.name.clone(),
+                            key: None,
+                            description: Some(member.id.clone()),
+                        })
+                        .collect();
                 }
                 overlay
             }

@@ -2034,17 +2034,57 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
             // the search box asks the channel as the words are typed. tab asks the whole
             // server instead, and says so on the box while it is on
             KeyCode::Tab if kind == OverlayKind::Search => {
-                app.search_all = !app.search_all;
+                use crate::app::SearchScope;
+                // the box looks at the channel it was opened on, then the whole server, then
+                // the people in it, and round again
+                app.search_scope = match app.search_scope {
+                    SearchScope::Channel => SearchScope::Server,
+                    SearchScope::Server => SearchScope::People,
+                    SearchScope::People => SearchScope::Channel,
+                };
                 // the box is closed by the time the ask goes out, so where it was opened is
                 // kept now, while there is still a channel to read it from
                 app.search_channel = app.reading_channel().or(app.search_channel.take());
+                let scope = app.search_scope;
+                let title = match scope {
+                    SearchScope::Server => "search everywhere".to_owned(),
+                    SearchScope::People => "search the people".to_owned(),
+                    SearchScope::Channel => format!("search in #{}", app.snapshot.channel_name),
+                };
+                let hint = match scope {
+                    SearchScope::Server => "enter asks the whole server   tab the people",
+                    SearchScope::People => "the list narrows to the people here   tab this channel",
+                    SearchScope::Channel => "the list narrows as you type   tab everywhere",
+                };
+                // the people are already here, so turning the box to them fills the list and
+                // asks discord nothing; turning it back puts the hits it had back
+                let rows: Vec<crate::app::OverlayItem> = match scope {
+                    SearchScope::People => app
+                        .snapshot
+                        .members
+                        .iter()
+                        .map(|member| crate::app::OverlayItem {
+                            label: member.name.clone(),
+                            key: None,
+                            description: Some(member.id.clone()),
+                        })
+                        .collect(),
+                    _ => app
+                        .snapshot
+                        .search_results
+                        .iter()
+                        .map(|(id, label)| crate::app::OverlayItem {
+                            label: label.clone(),
+                            key: None,
+                            description: Some(id.clone()),
+                        })
+                        .collect(),
+                };
                 if let Some(overlay) = &mut app.overlay {
-                    overlay.title = app.search_all.then(|| "search everywhere".to_owned());
-                    overlay.hint = Some(if app.search_all {
-                        "enter asks the whole server   tab this channel".to_owned()
-                    } else {
-                        "the list narrows as you type   tab everywhere".to_owned()
-                    });
+                    overlay.title = Some(title);
+                    overlay.hint = Some(hint.to_owned());
+                    overlay.items = rows;
+                    overlay.selected = 0;
                 }
                 return Action::None;
             }
@@ -2629,7 +2669,7 @@ fn pick_overlay(app: &mut App, kind: OverlayKind) -> Action {
         OverlayKind::Profile => pick_profile(app, picked.as_ref()),
         // the box asks one channel as the words are typed, and the whole server on enter
         // when tab has turned it to that: the ask is the same one /find makes
-        OverlayKind::Search if app.search_all => {
+        OverlayKind::Search if app.search_scope == crate::app::SearchScope::Server => {
             let words = typed.trim().to_owned();
             let channel = app
                 .search_channel
@@ -5366,26 +5406,47 @@ fn split_command(text: &str) -> Option<(String, Vec<String>)> {
 }
 
 /// ask the backend for results when the search box has enough in it
-fn search_action(app: &App) -> Action {
+fn search_action(app: &mut App) -> Action {
     let Some(overlay) = &app.overlay else {
         return Action::None;
     };
     if overlay.kind != OverlayKind::Search {
         return Action::None;
     }
-    // the whole server is asked on enter instead: a search across a server for every letter
-    // typed is a request per letter
-    if app.search_all {
+    let query = overlay.query.trim().to_owned();
+    // the people are narrowed here rather than asked of discord: the member list is in hand,
+    // and a name is a short thing to match
+    if app.search_scope == crate::app::SearchScope::People {
+        let needle = query.to_lowercase();
+        let rows: Vec<crate::app::OverlayItem> = app
+            .snapshot
+            .members
+            .iter()
+            .filter(|member| needle.is_empty() || member.name.to_lowercase().contains(&needle))
+            .map(|member| crate::app::OverlayItem {
+                label: member.name.clone(),
+                key: None,
+                description: Some(member.id.clone()),
+            })
+            .collect();
+        if let Some(overlay) = &mut app.overlay {
+            overlay.items = rows;
+            overlay.selected = 0;
+        }
         return Action::None;
     }
-    let query = overlay.query.trim();
+    // the whole server is asked on enter instead: a search across a server for every letter
+    // typed is a request per letter
+    if app.search_scope == crate::app::SearchScope::Server {
+        return Action::None;
+    }
     if query.chars().count() < 2 {
         return Action::None;
     }
     let Some(channel) = app.reading_channel() else {
         return Action::None;
     };
-    Action::Search { channel, query: query.to_owned() }
+    Action::Search { channel, query }
 }
 
 /// the row index of the pane with the focus, so a key that could not move can say so
@@ -6077,6 +6138,15 @@ fn pick_search(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Actio
     let Some(id) = item.description.clone() else {
         return Action::None;
     };
+    // a person picked out of the people search is opened rather than jumped to: what the row
+    // carries is their id, which is no message anywhere
+    if app.search_scope == crate::app::SearchScope::People {
+        let name = item.label.clone();
+        return match id.parse::<u64>() {
+            Ok(id) => open_person(app, janem_discord::UserId(id), &name),
+            Err(_) => Action::None,
+        };
+    }
     // a hit on screen is landed on now; a hit further back asks for the page around it
     // rather than refusing, because the list offered it and a row that cannot be gone
     // to is a row that should not have been offered
@@ -13527,11 +13597,11 @@ mod tests {
         for letter in "ups".chars() {
             handle_key(&mut app, key(KeyCode::Char(letter)));
         }
-        assert!(!app.search_all);
+        assert_eq!(app.search_scope, crate::app::SearchScope::Channel);
         assert!(matches!(handle_key(&mut app, key(KeyCode::Char('t'))), Action::Search { .. }));
         // tab turns it to the whole server, and then nothing is asked until enter
         assert_eq!(handle_key(&mut app, key(KeyCode::Tab)), Action::None);
-        assert!(app.search_all);
+        assert_eq!(app.search_scope, crate::app::SearchScope::Server);
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('a'))), Action::None);
         // the box says what it will ask before it asks it
         let frame = crate::dump_frame(&app, 80, 24);
@@ -13540,7 +13610,7 @@ mod tests {
         assert!(
             matches!(&asked, Action::Ask(janem_discord::Ask::Search { words, .. }) if words == "upsta"),
             "asked={asked:?} all={} kind={:?} notice={:?}",
-            app.search_all,
+            app.search_scope == crate::app::SearchScope::Server,
             app.overlay.as_ref().map(|overlay| overlay.kind),
             app.notice
         );
@@ -13551,12 +13621,45 @@ mod tests {
         app.open_overlay(OverlayKind::Search);
         let title = app.overlay.as_ref().and_then(|overlay| overlay.title.clone());
         assert_eq!(title.as_deref(), Some("search everywhere"));
-        // and turning it back says the channel again
+        // and turning it round the people and back says the channel again
         assert_eq!(handle_key(&mut app, key(KeyCode::Tab)), Action::None);
-        assert!(!app.search_all);
+        assert_eq!(app.search_scope, crate::app::SearchScope::People);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Tab)), Action::None);
+        assert_eq!(app.search_scope, crate::app::SearchScope::Channel);
         app.open_overlay(OverlayKind::Search);
         let title = app.overlay.as_ref().and_then(|overlay| overlay.title.clone());
         assert!(title.as_deref() != Some("search everywhere"), "{title:?}");
+    }
+
+    #[test]
+    fn the_search_box_can_be_turned_to_the_people() {
+        let mut app = main_app();
+        let name = app.snapshot.members[0].name.clone();
+        let first = name.chars().next().expect("a name has letters");
+        app.open_overlay(OverlayKind::Search);
+        // the channel, then the server, then the people
+        let _ = handle_key(&mut app, key(KeyCode::Tab));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Tab)), Action::None);
+        let overlay = app.overlay.as_ref().expect("the box is up");
+        assert_eq!(overlay.title.as_deref(), Some("search the people"));
+        assert!(overlay.items.iter().any(|item| item.label == name), "{:?}", overlay.items.len());
+        // typing narrows the list here rather than asking discord for anything
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char(first))), Action::None);
+        let needle = first.to_lowercase().to_string();
+        let overlay = app.overlay.as_ref().expect("the box is up");
+        assert!(
+            overlay.items.iter().all(|item| item.label.to_lowercase().contains(&needle)),
+            "{:?}",
+            overlay.items.iter().map(|item| item.label.clone()).collect::<Vec<_>>()
+        );
+        assert!(overlay.items.iter().any(|item| item.label == name), "the one typed is still there");
+        // and the one picked is opened rather than jumped to
+        let overlay = app.overlay.as_mut().expect("the box is up");
+        overlay.selected = overlay.items.iter().position(|item| item.label == name).expect("the row");
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        let opened = app.overlay.as_ref().expect("the rows about them");
+        assert_eq!(opened.kind, OverlayKind::RowActions);
+        assert_eq!(opened.title.as_deref(), Some(format!("do what to {name}").as_str()));
     }
 
     #[test]

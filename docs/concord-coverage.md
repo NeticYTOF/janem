@@ -62,7 +62,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | SHELL-013 | absent | loading is drawn as bars that breathe, `tui/ui/talk.rs` |
 | SHELL-013a | absent | there is no such figure to keep still |
 | SHELL-014 | partial | `tui/run.rs` mouse_event picks on a click, opens the actions on a right click over a message, and a right click on a person opens that person's menu (which it did not before). a double click on a message replies to it, on purpose. missing: a double click that opens like enter instead of replying |
-| SHELL-015 | partial | one click opens a server or a channel, always. missing: the setting for it |
+| SHELL-015 | implemented | one click opens a server, a channel or a person, and a setting turns that off so a click only puts the cursor on the row: the second click or enter opens it. framed at 200x50 |
 | SHELL-016 | implemented | `tui/run.rs` key_press gives every key to the popup while there is one, OverlayKind::typed and OverlayKind::filters say what letters do |
 | SHELL-016a | implemented | `tui/app.rs` App has one overlay at a time |
 | SHELL-016b | partial | a form is a run of prompts and choices, each in place of the one before. missing: a list over a form that stays open under it |

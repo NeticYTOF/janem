@@ -621,6 +621,7 @@ fn run_tui(
         // whether anything on screen moves
         motion: ui_flag(&config, "motion", true),
         clock24: ui_flag(&config, "clock24", false),
+        one_click: ui_flag(&config, "one_click", true),
         pictures: ui_flag(&config, "pictures", true),
         typing: ui_flag(&config, "typing", true),
         // the categories folded shut last time, from the same ui table

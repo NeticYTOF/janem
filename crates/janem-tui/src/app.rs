@@ -944,6 +944,12 @@ fn settings_items(app: &App) -> Vec<OverlayItem> {
     });
     for (label, on, when_on, when_off) in [
         ("24 hour time", app.settings.clock24, "on - 17:05", "off - 5:05 pm"),
+        (
+            "one click opens",
+            app.settings.one_click,
+            "on - a click goes in",
+            "off - a click only picks it",
+        ),
         ("pictures", app.settings.pictures, "on - drawn under the message", "off - named, and o opens them"),
         ("send typing", app.settings.typing, "on - others see the dots", "off - nobody is told"),
     ] {
@@ -1012,6 +1018,7 @@ pub(crate) fn settings_group(label: &str) -> (u8, &'static str) {
     match label {
         "account" | "status" | "custom status" | "sign out" => (0, "you"),
         "theme" | "scenery" | "motion" | "single colours" | "servers wide" => (1, "look"),
+        "one click opens" => (2, "messages"),
         "pictures" | "24 hour time" | "send typing" | "messages kept" => (2, "messages"),
         "notifications" | "noise filter" => (3, "sound and alerts"),
         "keys" | "keymap problems" | "keymap problem" | "reload keys" => (4, "keys"),
@@ -1627,6 +1634,8 @@ pub struct Settings {
     pub motion: bool,
     /// whether times are written out of twenty four
     pub clock24: bool,
+    /// whether one click opens a server or a channel, or only puts the cursor on it
+    pub one_click: bool,
     /// whether pictures are fetched and drawn in the conversation
     pub pictures: bool,
     /// whether others are told when something is being typed
@@ -1650,6 +1659,7 @@ impl Default for Settings {
             noise_suppression: true,
             motion: true,
             clock24: false,
+        one_click: true,
             pictures: true,
             typing: true,
             accounts: Vec::new(),
@@ -3705,6 +3715,7 @@ impl App {
     pub fn toggle_setting(&mut self, row: &str) {
         let (name, value) = match row {
             "24 hour time" => ("clock24", &mut self.settings.clock24),
+            "one click opens" => ("one_click", &mut self.settings.one_click),
             "pictures" => ("pictures", &mut self.settings.pictures),
             "send typing" => ("typing", &mut self.settings.typing),
             "servers wide" => {

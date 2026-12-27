@@ -1315,3 +1315,17 @@ the first attempt added heading rows to the list instead, and they all fell into
 because `settings_group` has no case for them and sorts what it does not know to the end.
 that is what a frame is for: it built, it passed its tests, and it was wrong.
 
+
+## One click opens, unless it is told not to
+
+a click on a server, a channel or a person opened it, always, and the coverage doc called
+that out as a setting Discord has and janem did not. There is one now, in the settings under
+"messages": with it on a click goes in, which is what janem always did; with it off the first
+click only puts the cursor on the row and the second click, or enter, opens it.
+
+The second click is the double click that already replies to a message, so the two fit
+without another timer: the first click picks, the second does what enter does there.
+
+It is `settings.one_click`, true by default so nothing changes for anybody who does not go
+looking, and it is read from the config file as `one_click`.
+

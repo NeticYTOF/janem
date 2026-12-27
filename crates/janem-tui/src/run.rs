@@ -3678,7 +3678,7 @@ fn pick_settings(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
             let on = app.toggle_noise();
             return Action::SetNoiseSuppression { on };
         }
-        row @ ("24 hour time" | "pictures" | "send typing") => {
+        row @ ("24 hour time" | "pictures" | "send typing" | "one click opens") => {
             let at = app.overlay.as_ref().map(|overlay| overlay.selected).unwrap_or(0);
             app.toggle_setting(row);
             app.open_overlay(OverlayKind::Settings);
@@ -4394,6 +4394,26 @@ fn mouse_event(app: &mut App, mouse: MouseEvent) -> Action {
             let Some(found) = clicked else {
                 return Action::None;
             };
+            // with one click opening off, a click only puts the cursor on the row: going in
+            // is the second click, or enter, which is what a hand that rests on the mouse
+            // expects of a list it is only looking through
+            if !app.settings.one_click {
+                let already = match pane {
+                    Pane::Guilds => app.guild_index == found,
+                    Pane::Channels => app.channel_index == found,
+                    Pane::Members => app.member_index == found,
+                    Pane::Messages => true,
+                };
+                if !already {
+                    match pane {
+                        Pane::Guilds => app.guild_index = found,
+                        Pane::Channels => app.channel_index = found,
+                        Pane::Members => app.member_index = found,
+                        Pane::Messages => {}
+                    }
+                    return Action::None;
+                }
+            }
             match pane {
                 Pane::Guilds => {
                     app.guild_index = found;
@@ -9443,6 +9463,36 @@ mod tests {
         handle_key(&mut app, key(KeyCode::Char('i')));
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('q'))), Action::None);
         assert_eq!(app.composer, "q");
+    }
+
+    #[test]
+    fn one_click_opening_is_a_setting_and_the_row_says_which_way_it_is() {
+        let mut app = main_app();
+        assert!(app.settings.one_click, "a click goes in until it is told not to");
+        app.open_overlay(OverlayKind::Settings);
+        let at = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "one click opens"))
+            .expect("the row");
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = at;
+        }
+        let said = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items[at].description.clone())
+            .unwrap_or_default();
+        assert!(said.contains("a click goes in"), "{said}");
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(!app.settings.one_click, "the row turned it off");
+        let said = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().find(|item| item.label == "one click opens"))
+            .and_then(|item| item.description.clone())
+            .unwrap_or_default();
+        assert!(said.contains("only picks it"), "{said}");
     }
 
     #[test]

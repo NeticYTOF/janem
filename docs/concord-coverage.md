@@ -173,7 +173,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | CHAN-016 | implemented | `discord/state.rs` apply_unreads and apply_ack |
 | CHAN-017 | implemented | `tui/ui/forum.rs` grid draws tiles with tags, the first picture, and "pinned", "locked", "closed" or a pair of them on the row the tags keep, from `App::standings` |
 | CHAN-018 | implemented | `tui/run.rs` `chores` gives the open forum's own tags a row each, "tag: all (now)" marks the unfiltered view, and `pick_chore` narrows the posts to the tag picked and puts the box away. the frame shows the rows at 80x24 and 140x40. tested by `a_forum_can_be_narrowed_to_a_tag_from_its_own_list` |
-| CHAN-019 | partial | an empty channel says so in the conversation and what bars writing is over the box, `tui/ui/write.rs` banner. missing: a state of its own for a conversation not begun yet |
+| CHAN-019 | implemented | an empty channel says so in the conversation, a dm nobody has written in says whose conversation it is (`tui/ui/talk.rs`: "the start of your conversation with ..."), and what bars writing is over the box, `tui/ui/write.rs` banner. `a_dm_nobody_has_written_in_says_whose_conversation_it_is` reads both lines out of a frame |
 | CHAN-020 | partial | a draft and its suggestions stay with their channel. missing: there is no draft translation to stop, and a paste is not called off |
 | CHAN-021 | implemented | `discord/client.rs` run_loop on a second READY |
 | CHAN-022 | partial | `tui/app.rs` App::switcher over every server, and a name typed in letters that are apart is still found (`Overlay::found`), after every name that holds the word in one piece. missing: a search over servers with a star |

@@ -917,10 +917,19 @@ fn nothing_said(buf: &mut Buffer, app: &App, area: Rect, column: Column) {
         }
         return;
     }
+    // a dm nobody has written in is not an empty channel: it is the start of something, and
+    // the line says whose conversation it is rather than asking for a message into the void
+    let said = match app.selected_guild() {
+        Some(guild) if guild.id == "dm" => app
+            .selected_channel()
+            .map(|row| format!("the start of your conversation with {}", row.name))
+            .unwrap_or_else(|| "no messages yet, say something".to_owned()),
+        _ => "no messages yet, say something".to_owned(),
+    };
     centre(
         buf,
         middle.saturating_sub(1),
-        &[Span::styled("no messages yet, say something", theme.style(Token::Muted))],
+        &[Span::styled(said, theme.style(Token::Muted))],
     );
     let key = app.keymap.keys_label(Binding::Compose);
     if middle < area.bottom() {

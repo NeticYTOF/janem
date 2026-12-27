@@ -13411,6 +13411,27 @@ mod tests {
     }
 
     #[test]
+    fn a_dm_nobody_has_written_in_says_whose_conversation_it_is() {
+        let mut app = main_app();
+        // the rail on the dms, and the one dm the fixture has
+        let at = app.snapshot.guilds.iter().position(|row| row.id == "dm").expect("the dms are on the rail");
+        app.guild_index = at;
+        // the fixture's channel list is the server's, so the dm the rail would show is put in
+        // its place, with nothing written in it yet
+        app.snapshot.channels = app.snapshot.dms.clone();
+        app.snapshot.messages = Vec::new();
+        app.channel_index = 0;
+        let frame = crate::dump_frame(&app, 120, 40);
+        assert!(frame.contains("the start of your conversation with"), "{frame}");
+        // a server's channel is not somebody's conversation, so the line is not there
+        let mut app = main_app();
+        app.guild_index = 0;
+        app.channel_index = 0;
+        let frame = crate::dump_frame(&app, 120, 40);
+        assert!(!frame.contains("the start of your conversation with"), "{frame}");
+    }
+
+    #[test]
     fn the_question_before_deleting_a_thread_names_it() {
         let mut app = main_app();
         app.focus = Pane::Messages;

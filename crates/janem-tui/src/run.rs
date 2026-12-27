@@ -3281,6 +3281,12 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
             // your own card says what your bio is, and that only comes from the profile
             let mine = app.focus == Pane::Members
                 && app.snapshot.members.get(app.member_index).is_some_and(|member| member.id == app.snapshot.me_id);
+            // enter on a message that has a thread opens the thread. the menu is still on the
+            // key that asks for the actions, so nothing is lost, and a message with no thread
+            // keeps the menu it had
+            if app.focus == Pane::Messages && app.selected_message().is_some_and(|message| message.thread_id.is_some()) {
+                return open_thread(app);
+            }
             app.open_overlay(match app.focus {
                 Pane::Messages => OverlayKind::Actions,
                 Pane::Members => OverlayKind::Profile,

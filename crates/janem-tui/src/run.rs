@@ -1548,6 +1548,17 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
     // the next key pressed after the talk key is asked for is the talk key, whatever else it
     // would have done: nothing else can be reached until one is pressed or the asking is put
     // away, or the key that changes it could change something else on the way
+    // q puts a list away rather than the client: a box that takes letters keeps them for what
+    // is being typed, and one that does not should not end the session on a stray key
+    if let Some(open) = &app.overlay
+        && !open.kind.typed()
+        && key.code == KeyCode::Char('q')
+        && !key.modifiers.contains(KeyModifiers::CONTROL)
+        && !key.modifiers.contains(KeyModifiers::ALT)
+    {
+        app.close_overlay();
+        return Action::None;
+    }
     if app.capturing_key {
         if app.keymap.lookup(&key) == Some(Binding::Dismiss) {
             app.capturing_key = false;
@@ -8574,6 +8585,21 @@ mod tests {
         app.files_accepted("nonce-4");
         assert!(app.sending_files.is_empty());
         assert!(app.pending_files.is_empty(), "a send that landed is not put back");
+    }
+
+    #[test]
+    fn q_puts_a_list_away_rather_than_the_client() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Actions);
+        // a list with nothing to type into closes on q, and the client stays up
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('q'))), Action::None);
+        assert!(app.overlay.is_none(), "the list is put away");
+
+        // a box that takes letters keeps them for what is being typed
+        app.open_overlay(OverlayKind::Search);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('q'))), Action::None);
+        let open = app.overlay.as_ref().expect("the search box is still up");
+        assert_eq!(open.query, "q", "the letter went into the box instead of closing it");
     }
 
     #[test]

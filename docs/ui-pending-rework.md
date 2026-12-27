@@ -1475,3 +1475,13 @@ Left alone: SHELL-013a still reads absent, with the note "there is no such figur
 still", which reads like a verdict rather than work. It should be judged against the inventory
 line before it is called either way.
 
+
+## q puts a list away
+
+`q` is the quit key, and it was quitting with a popup open too - a stray q over a list ended the
+session. A list that takes no letters now closes on q instead, and a box that takes them (the
+search box, a prompt, the gif picker) keeps the letter for what is being typed.
+
+This is the "q to close" half of POPUP-001. What is left of that row is the dimmed rows and
+leaving out what does not apply.
+

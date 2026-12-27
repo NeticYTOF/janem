@@ -75,7 +75,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 
 | id | verdict | where, or what is missing |
 | --- | --- | --- |
-| POPUP-001 | partial | OverlayKind::Actions walks, picks and has a key on each row. missing: dimmed rows, what does not apply is left out, and q to close |
+| POPUP-001 | partial | OverlayKind::Actions walks, picks and has a key on each row, and q puts a list away rather than the client: a box that takes letters keeps them, and one that does not closes (`tui/run.rs` handle_key). tested by `q_puts_a_list_away_rather_than_the_client`. missing: dimmed rows, and what does not apply is left out |
 | POPUP-002 | implemented | `tui/run.rs` chores puts one row, "mute for", and that row opens the lengths in the same box (`mute_rows`, `pick_chore`) |
 | POPUP-003 | implemented | the rooms are a step of their own: picking a row that starts "move " opens the rooms where it was, and escape comes back to that list. 2a7a459 |
 | POPUP-004 | implemented | the mute lengths and the news levels are each one row that opens a step of its own (`mute_rows`, `news_rows`), and the level that holds says "(now)" |

@@ -1445,3 +1445,17 @@ not right - the settings list is longer than the box, and the row sits under "ke
 bottom, so counting `j` presses by hand has twice landed on the wrong row. The test proves the
 behaviour; the picture is owed.
 
+
+## The asking box, corrected
+
+The last paragraph here said the talk-key box did not survive a frame and that the tick was
+closing it. That was wrong, and it was wrong because of how I read the dump: the box is drawn
+in the bottom rows of a 40-line frame and I was printing rows 15 to 30. The box was there the
+whole time. There is no tick problem and no owner flag needed.
+
+It reads, at 140x40: `the talk key   press a key   esc keeps it`, a line under it holding
+`ctrl+t`, and at 80x24 the same. The hint was one word too long for a narrow terminal - it read
+`press the key you want   esc keeps the one there` and the front of it was cut at 80 columns,
+leaving only the escape half, which reads as if escape were the only thing to do. It is
+`press a key   esc keeps it` now, and both sizes show all of it.
+

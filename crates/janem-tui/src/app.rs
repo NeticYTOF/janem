@@ -4084,8 +4084,10 @@ impl App {
         self.open_overlay(OverlayKind::Prompt);
         if let Some(overlay) = &mut self.overlay {
             overlay.title = Some("the talk key".to_owned());
+            // short enough to keep the instruction on a narrow terminal: the hint is cut
+            // from the front, and "press a key" is the half that has to survive
             overlay.hint = Some(format!(
-                "press the key you want   {} keeps the one there",
+                "press a key   {} keeps it",
                 self.keymap.keys_label(crate::keymap::Binding::Dismiss)
             ));
             overlay.query = self.keymap.keys_label(crate::keymap::Binding::PushToTalk);

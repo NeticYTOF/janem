@@ -1076,6 +1076,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_folder_marker_wears_the_colour_the_account_gave_it() {
+        // a colour is a colour: no text frame can show one, so it is read off the drawn cell
+        // rather than claimed from a dump that prints characters only
+        let mut app = App::new(Theme::default());
+        app.snapshot = crate::app::mock_snapshot();
+        app.enter_main();
+        // a folder holds a server, and the rail draws a folder around one it can find
+        let server = app
+            .snapshot
+            .guilds
+            .iter()
+            .position(|row| row.id != "dm")
+            .expect("a server on the rail");
+        app.folders = vec![crate::app::FolderRow {
+            id: Some("1".to_owned()),
+            name: Some("work".to_owned()),
+            color: Some(0xE01B24),
+            guilds: vec![server.to_string()],
+        }];
+        let area = Rect::new(0, 0, 30, 12);
+        let mut buf = Buffer::empty(area);
+        guilds(&mut buf, &app, area);
+        let wanted = paint::legible(
+            Color::Rgb(0xE0, 0x1B, 0x24),
+            app.theme.paper(),
+            app.theme.color(Token::TextStrong),
+        );
+        let seen = (0..area.height)
+            .flat_map(|y| (0..area.width).map(move |x| (x, y)))
+            .any(|(x, y)| buf[(x, y)].style().fg == Some(wanted));
+        assert!(seen, "the folder's marker should wear the colour the account gave it");
+    }
+
+
+    #[test]
     fn somebody_who_is_around_has_a_dot_and_nobody_else_does() {
         let mut app = App::new(Theme::default());
         app.snapshot = crate::app::mock_snapshot();

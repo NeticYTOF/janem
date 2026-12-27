@@ -1693,6 +1693,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
         return match app.keymap.chord(&prefix, letter) {
             Some(crate::keymap::Binding::RemoveLastAttachment) => take_last_file(app),
             Some(crate::keymap::Binding::CopyChannelId) => copy_channel_id(app),
+        Some(crate::keymap::Binding::CloseThread) => close_thread(app),
             Some(other) => {
                 app.notice = Some(format!("{} has no chord yet", other.name()));
                 Action::None
@@ -3509,6 +3510,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         }
         Binding::OpenSelected => open_selected(app),
         Binding::MuteChannel => open_mute_lengths(app),
+        Binding::CloseThread => close_thread(app),
         Binding::FollowThread => {
             let Some(thread) = about_here(app) else {
                 app.notice = Some("there is no thread under the keys to follow".to_owned());
@@ -7742,6 +7744,15 @@ fn pick_chore(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
     }
     app.notice = Some(format!("{label}: asked"));
     action
+}
+
+/// close the thread under the keys, said the same way whether a key or a chord asks
+fn close_thread(app: &mut App) -> Action {
+    let Some(thread) = about_here(app) else {
+        app.notice = Some("there is no thread under the keys to close".to_owned());
+        return Action::None;
+    };
+    Action::Chore(janem_discord::Chore::Archive(thread, true))
 }
 
 /// the lengths a hush can be, opened in the box the row list opens them in, so the key
@@ -13368,6 +13379,25 @@ mod tests {
         // picking it says why it does nothing, and the list stays so the next row can be picked
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
         assert_eq!(app.notice.as_deref(), Some("that is what it already is"));
+    }
+
+    #[test]
+    fn ctrl_x_then_t_closes_the_thread_under_the_keys() {
+        use janem_discord::{ChannelId, Chore};
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.thread_open = Some(("77".to_owned(), "a thread".to_owned()));
+        let ctrl_x = || KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
+        assert_eq!(handle_key(&mut app, ctrl_x()), Action::None);
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Char('t'))),
+            Action::Chore(Chore::Archive(ChannelId(77), true))
+        );
+        // with no thread under the keys it says so rather than closing nothing
+        app.thread_open = None;
+        assert_eq!(handle_key(&mut app, ctrl_x()), Action::None);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('t'))), Action::None);
+        assert_eq!(app.notice.as_deref(), Some("there is no thread under the keys to close"));
     }
 
     #[test]

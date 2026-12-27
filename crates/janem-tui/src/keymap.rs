@@ -96,6 +96,8 @@ pub enum Binding {
     FollowThread,
     /// hush the server or channel under the keys for a while
     MuteChannel,
+    /// close the thread under the keys
+    CloseThread,
     /// start a thread on the selected message
     ThreadNew,
     /// open the thread on the selected message
@@ -226,7 +228,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 87] = [
+    pub const ALL: [Binding; 88] = [
         Binding::RemoveLastAttachment,
         Binding::CopyChannelId,
         Binding::MoveDown,
@@ -259,6 +261,7 @@ impl Binding {
         Binding::Acknowledge,
         Binding::FollowThread,
         Binding::MuteChannel,
+        Binding::CloseThread,
         Binding::MembersMore,
         Binding::Compose,
         Binding::Search,
@@ -358,6 +361,7 @@ impl Binding {
             Binding::Acknowledge => "acknowledge",
         Binding::FollowThread => "follow_thread",
         Binding::MuteChannel => "mute_channel",
+        Binding::CloseThread => "close_thread",
             Binding::ThreadNew => "thread_new",
             Binding::Threads => "threads",
             Binding::ThreadEdit => "thread_edit",
@@ -453,6 +457,7 @@ impl Binding {
             Binding::Acknowledge => "mark this server read",
         Binding::FollowThread => "follow the thread under the keys, or stop following it",
         Binding::MuteChannel => "hush the server or channel under the keys for a while",
+        Binding::CloseThread => "close the thread under the keys",
             Binding::ThreadNew => "start a thread",
             Binding::Threads => "every active thread in this server",
             Binding::ThreadEdit => "rename the open thread, or archive it",
@@ -529,6 +534,7 @@ impl Binding {
             | Binding::Fold
             | Binding::CopyChannelId
             | Binding::MuteChannel => "channel",
+            Binding::CloseThread => "thread",
             Binding::Send
             | Binding::Newline
             | Binding::Complete
@@ -992,6 +998,9 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         let mut chords = BTreeMap::new();
         chords.insert(("ctrl+x".to_owned(), 'a'), Binding::RemoveLastAttachment);
         chords.insert(("ctrl+x".to_owned(), 'c'), Binding::CopyChannelId);
+        // no plain letter is left for closing a thread, so it is a chord, the way taking a
+        // file off a message is: ctrl+x a is that one and ctrl+x c copies the channel
+        chords.insert(("ctrl+x".to_owned(), 't'), Binding::CloseThread);
         Self { bindings, leader, chords }
     }
 

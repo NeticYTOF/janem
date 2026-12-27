@@ -41,6 +41,14 @@ not the code.
      and the form is drawn from `ui.rs` 172 before the list. the `-1` that lifts the list off the
      form's bottom is deliberate ("so the form shows on every side"), so the fix is in how the
      form's outline is drawn under a box, not in that number.
+     three attempts, so nobody repeats them: taking the lift away leaves two edges instead of
+     three, because the form's own bottom border then sits one row under the list's; blanking the
+     rows below the list's card (`paint::fill` over the strip, then the same veil) removes the
+     form's leftover content row but not the border, because the form's bottom border lands on the
+     pane's bottom frame and the frame and the "18 more (n)" hint are drawn after the popup, so
+     the tail comes back; and shortening the form's card by a row in `place()` changed nothing,
+     which means the form drawn under a box is not going through the `back_to` branch of `shape`
+     at all. read `popup::draw` from the top before trying a fourth thing.
    - `POPUP-033` is half done: the fetcher reports bytes (`rest.rs::download_to_with` pours them
      through `ClientEvent::AttachmentProgress`) and the row says how far it has got. what is not
      proven is a real multi-megabyte fetch from a live session, because the files this account

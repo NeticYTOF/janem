@@ -7167,6 +7167,15 @@ fn chores(app: &App) -> Vec<(String, Action)> {
         if news {
             out.push(("mark the server read".to_owned(), Action::AckGuild { guild: guild.0.to_string() }));
         }
+        // the folders the rail's servers are grouped in, when this one is in a folder: the key
+        // for them works from anywhere, but the server's own menu is where somebody looks
+        if app
+            .folders
+            .iter()
+            .any(|folder| folder.guilds.iter().any(|at| at == &guild.0.to_string()))
+        {
+            out.push(("folders".to_owned(), Action::None));
+        }
         // one row that turns the server's news on and off, for the case that is nearly always
         // the one wanted: everything when it is off, nothing when it is on. the levels
         // themselves are rows of their own below it
@@ -7416,6 +7425,12 @@ fn pick_chore(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
     }
     // "mute for" and "notify me" open their choices in the same box rather than putting them all
     // in the list, and escape goes back to the list they were picked out of
+    // the folders are a list of their own rather than a step of this one, so the row opens it
+    // the way the key does
+    if label == "folders" {
+        app.open_overlay(OverlayKind::Folders);
+        return Action::None;
+    }
     let second = match label.as_str() {
         "mute for" => Some((mute_rows(app), "mute for".to_owned())),
         "notify me" => Some((news_rows(app), "notify me".to_owned())),
@@ -10861,6 +10876,27 @@ mod tests {
         assert_eq!(open, vec!["1".to_owned()], "the folder that is open is the one written down");
         // and it is the folder's own id, so the next start knows which one to open
         assert!(app.settings.open_folders.is_empty(), "nothing is read back in this test");
+    }
+
+    #[test]
+    fn a_server_in_a_folder_offers_the_folders_and_the_row_opens_them() {
+        let mut app = main_app();
+        app.focus = Pane::Guilds;
+        app.guild_index = 1;
+        app.folders = vec![crate::app::FolderRow {
+            id: Some("1".to_owned()),
+            name: Some("work".to_owned()),
+            color: None,
+            guilds: vec![app.snapshot.guilds[1].id.clone()],
+        }];
+        let rows = chores(&app);
+        assert!(rows.iter().any(|(words, _)| words == "folders"), "{:?}", rows.iter().map(|(w, _)| w).collect::<Vec<_>>());
+        // and the row opens the folders rather than doing nothing
+        let _ = handle_key(&mut app, key(KeyCode::Char('.')));
+        let overlay = app.overlay.as_mut().expect("the list is up");
+        overlay.selected = overlay.items.iter().position(|item| item.label == "folders").expect("the row");
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::Folders));
     }
 
     #[test]

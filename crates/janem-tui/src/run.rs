@@ -13338,6 +13338,51 @@ mod tests {
     }
 
     #[test]
+    fn a_row_the_account_may_not_use_is_offered_dimmed_with_the_reason() {
+        use janem_discord::{permission, Standing};
+        let mut app = main_app();
+        app.snapshot.guilds[app.guild_index].id = "10".to_owned();
+        // a thread somebody else started, in a server where this account moderates nothing
+        app.focus = Pane::Messages;
+        app.thread_open = Some(("77".to_owned(), "a thread".to_owned()));
+        app.granted = Some(permission::VIEW | permission::CONNECT);
+        app.standings.insert(77, Standing::default());
+        open_chores(&mut app);
+        let words: Vec<String> = app.chores.iter().map(|(words, _)| words.clone()).collect();
+        // the row is there to be read: a list that drops it says the option does not exist
+        assert!(words.iter().any(|row| row == "lock"), "{words:?}");
+        let why = |app: &App, row: &str| {
+            app.dim_chores.iter().find(|(words, _)| words == row).map(|(_, why)| why.clone())
+        };
+        assert_eq!(
+            why(&app, "lock").as_deref(),
+            Some("only a moderator can do that to this thread"),
+            "{:?}",
+            app.dim_chores
+        );
+        // what anybody may do is not dimmed for the company it keeps
+        assert_eq!(why(&app, "follow this thread"), None, "{:?}", app.dim_chores);
+        // the other kind of faint row sits in the same list and gives its own reason: this
+        // account follows nothing here, so stopping is what it already is
+        assert_eq!(
+            why(&app, "stop following").as_deref(),
+            Some("that is what it already is"),
+            "{:?}",
+            app.dim_chores
+        );
+        // and picking it says which kind of faint row it is, rather than doing nothing at all
+        let overlay = app.overlay.as_mut().expect("the list is up");
+        overlay.selected = overlay.items.iter().position(|item| item.label == "lock").expect("the row is pickable-looking");
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(app.notice.as_deref(), Some("only a moderator can do that to this thread"));
+        // with the word that lets it moderate, the same row is an ordinary one
+        app.notice = None;
+        app.granted = Some(permission::VIEW | permission::CONNECT | permission::MANAGE_THREADS);
+        open_chores(&mut app);
+        assert_eq!(why(&app, "lock"), None, "{:?}", app.dim_chores);
+    }
+
+    #[test]
     fn a_row_that_would_change_nothing_is_offered_dimmed() {
         use janem_discord::Standing;
         let mut app = main_app();
@@ -13392,9 +13437,11 @@ mod tests {
         for words in ["unlock", "pin in the forum", "close after a week of quiet", "a minute between messages"] {
             assert!(!has(&now, words), "{words}: {now:?}");
         }
-        // somebody who looks after nothing here closes their own and no other
+        // somebody who looks after nothing here closes their own and no other: a row they may
+        // not use stays in the list to be read, faint, rather than being dropped
         app.granted = Some(janem_discord::permission::VIEW | janem_discord::permission::SEND);
         let closed = |mine, closed, locked| Standing { mine, closed, locked, ..Standing::default() };
+        let dim = |app: &App, words: &str| app.dim_chores.iter().any(|(said, _)| said == words);
         for (stands, words, offered) in [
             (closed(false, false, false), "close the thread", false),
             (closed(true, false, false), "close the thread", true),
@@ -13405,7 +13452,9 @@ mod tests {
         ] {
             app.standings.insert(22, stands);
             let now = rows(&mut app);
-            assert_eq!(has(&now, words), offered, "{words}, {stands:?}: {now:?}");
+            // the row is always there; `offered` says whether it can be picked or is faint
+            assert!(has(&now, words), "{words}, {stands:?}: {now:?}");
+            assert_eq!(!dim(&app, words), offered, "{words}, {stands:?}: {:?}", app.dim_chores);
         }
     }
 

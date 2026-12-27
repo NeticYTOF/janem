@@ -1446,6 +1446,13 @@ bottom, so counting `j` presses by hand has twice landed on the wrong row. The t
 behaviour; the picture is owed.
 
 
+## The key that closes a box cannot be taken away
+
+An empty list in `keymap.toml` turns an action off, which is right for anything except the key
+that closes a box: a file with `dismiss = []` left a client where a popup could not be put away.
+That one is put back, with a warning that says why, and a key that fires two bindings is still
+named in a warning rather than left to win quietly.
+
 ## The talk key refuses a key that is taken
 
 Pressing a key that already does something as the talk key would leave both jobs on one key,

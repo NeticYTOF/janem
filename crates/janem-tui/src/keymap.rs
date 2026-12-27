@@ -1232,6 +1232,13 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
             }
             keymap.set(binding, keys);
         }
+        // a box with no way out is a trap, so the key that closes one cannot be taken away
+        // with nothing put in its place: the file may move it, and where it lands is checked
+        // below, but it cannot leave it empty
+        if keymap.keys(Binding::Dismiss).is_empty() {
+            keymap.set(Binding::Dismiss, vec![Key { code: KeyCode::Esc, ctrl: false, alt: false }]);
+            warnings.push("dismiss had no key of its own, so esc is back: a box with no way out is a trap".to_owned());
+        }
         for (key, first, second) in keymap.conflicts() {
             warnings.push(format!(
                 "{} fires both {} and {}, so {} never runs",
@@ -1520,6 +1527,13 @@ mod tests {
     fn two_actions_on_one_key_is_reported() {
         let (_, warnings) = Keymap::from_toml("quit = [\"j\"]\n");
         assert!(warnings.iter().any(|warning| warning.contains("move_down")), "{warnings:?}");
+    }
+
+    #[test]
+    fn the_key_that_closes_a_box_cannot_be_taken_away() {
+        let (keymap, warnings) = Keymap::from_toml("dismiss = []\n");
+        assert!(warnings.iter().any(|warning| warning.contains("no way out")), "{warnings:?}");
+        assert_eq!(keymap.keys(Binding::Dismiss), vec![Key { code: KeyCode::Esc, ctrl: false, alt: false }], "esc is back");
     }
 
     #[test]

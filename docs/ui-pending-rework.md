@@ -1355,3 +1355,16 @@ with a file that cannot be read it says that instead of failing to open.
 The lines are the ones `discord/diary.rs` already takes care to write plainly: nothing
 somebody said, no name, no long number.
 
+
+## The bars that breathe were already there
+
+SHELL-013 said loading was not drawn. It is: `nothing_said` in `tui/ui/talk.rs` draws seven
+bars of uneven length, each a little out of step with the one above, breathing on
+`motion.breath`, whenever the connection is not ready and the channel has nothing in it. The
+row was written from the outside - nothing on a normal screen shows it, because the only
+state that draws it is a conversation that is empty *and* not connected.
+
+What was missing was a way to look at it, so there is one now: `--state loading` in the dump
+fixture empties the conversation and puts the connection back to reconnecting. Framed at
+80x24, the seven bars are there.
+

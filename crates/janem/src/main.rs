@@ -2007,6 +2007,16 @@ fn main_fixture(app: &mut App, name: &str) -> anyhow::Result<()> {
             *room = janem_tui::app::Snapshot { connection: Connection::Connecting, ..Default::default() };
         }
         "reconnecting" => room.connection = Connection::Reconnecting { resumable: false },
+        // a conversation nobody has said anything in yet, before the first page of it has
+        // arrived: the bars that breathe are drawn for this and nothing else shows it
+        "loading" => {
+            room.connection = Connection::Reconnecting { resumable: true };
+            room.messages.clear();
+            room.channels = room.dms.clone();
+            room.channel_name = "sleepy".to_owned();
+            room.members.clear();
+            room.member_count = 0;
+        }
         "offline" => {
             room.connection = Connection::Offline { reason: "the network went away and has not come back".to_owned() };
         }

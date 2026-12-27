@@ -6193,7 +6193,7 @@ pub fn mock_snapshot() -> Snapshot {
 
     let channels = vec![
         ChannelRow { id: "c0".into(), name: "TEXT CHANNELS".into(), is_category: true, is_voice: false, is_forum: false, is_news: false, is_stage: false, unread: false, mentions: 0, slow_mode: 0, around: None },
-        ChannelRow { id: "c1".into(), name: "general".into(), is_category: false, is_voice: false, is_forum: false, is_news: false, is_stage: false, unread: true, mentions: 0, slow_mode: 0, around: None },
+        ChannelRow { id: "900000000000000001".into(), name: "general".into(), is_category: false, is_voice: false, is_forum: false, is_news: false, is_stage: false, unread: true, mentions: 0, slow_mode: 0, around: None },
         ChannelRow { id: "c2".into(), name: "help".into(), is_category: false, is_voice: false, is_forum: false, is_news: false, is_stage: false, unread: true, mentions: 2, slow_mode: 0, around: None },
         ChannelRow { id: "c3".into(), name: "showcase".into(), is_category: false, is_voice: false, is_forum: true, is_news: false, is_stage: false, unread: false, mentions: 0, slow_mode: 0, around: None },
         ChannelRow { id: "c4".into(), name: "off-topic".into(), is_category: false, is_voice: false, is_forum: false, is_news: true, is_stage: false, unread: false, mentions: 0, slow_mode: 0, around: None },
@@ -6385,7 +6385,7 @@ pub fn mock_snapshot() -> Snapshot {
                 id: "900000000000000001".into(),
                 name: "the homelab box".into(),
                 parent: "general".into(),
-                parent_id: "c1".into(),
+                parent_id: "900000000000000001".into(),
                 unread: true,
                 last: "900000000000000009".into(),
                 last_words: "the homelab box is back up, finally, moved to the other switch, and the fan is quieter than it was".into(),

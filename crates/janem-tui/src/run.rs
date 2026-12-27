@@ -9466,7 +9466,7 @@ mod tests {
         fn in_a_thread() -> App {
             let mut app = main_app();
             app.focus = Pane::Messages;
-            app.thread_open = Some(("c1".to_owned(), "the homelab box".to_owned()));
+            app.thread_open = Some(("900000000000000001".to_owned(), "the homelab box".to_owned()));
             app
         }
         fn on_a_member() -> App {
@@ -9549,12 +9549,12 @@ mod tests {
         // move to another channel the way the rail does: the key picks the row, and
         // the loop asks for that channel's history
         app.focus = Pane::Channels;
-        app.loaded_channel = Some("c1".to_owned());
+        app.loaded_channel = Some("900000000000000001".to_owned());
         app.channel_index = 2;
         assert!(matches!(wanted_channel(&mut app), Action::SelectChannel(_)));
         assert_eq!(app.composer, "", "the new channel starts empty");
         assert_eq!(
-            app.drafts.get("c1").map(String::as_str),
+            app.drafts.get("900000000000000001").map(String::as_str),
             Some("half a thought"),
             "the words were kept"
         );
@@ -11265,7 +11265,7 @@ mod tests {
     #[test]
     fn the_thread_menu_renames_the_thread_that_is_open() {
         let mut app = main_app();
-        app.thread_open = Some(("c6".to_owned(), "c1".to_owned()));
+        app.thread_open = Some(("c6".to_owned(), "900000000000000001".to_owned()));
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('E'))), Action::None);
         let overlay = app.overlay.as_ref().expect("the thread menu is open");
         assert_eq!(overlay.kind, OverlayKind::ThreadEdit);
@@ -11748,7 +11748,7 @@ mod tests {
     #[test]
     fn a_prompt_closed_without_an_answer_does_not_rename_a_thread_later() {
         let mut app = main_app();
-        app.thread_open = Some(("c6".to_owned(), "c1".to_owned()));
+        app.thread_open = Some(("c6".to_owned(), "900000000000000001".to_owned()));
         let _ = handle_key(&mut app, key(KeyCode::Char('E')));
         let rename = app
             .overlay
@@ -11780,7 +11780,7 @@ mod tests {
     #[test]
     fn archiving_from_the_thread_menu_says_which_thread() {
         let mut app = main_app();
-        app.thread_open = Some(("c6".to_owned(), "c1".to_owned()));
+        app.thread_open = Some(("c6".to_owned(), "900000000000000001".to_owned()));
         let _ = handle_key(&mut app, key(KeyCode::Char('E')));
         let archive = app
             .overlay
@@ -14024,7 +14024,7 @@ mod tests {
         );
         // the list is the channel's, not the server's, and the click does not also land
         // on a message underneath
-        assert_eq!(app.threads_channel, Some("c1".to_owned()));
+        assert_eq!(app.threads_channel, Some("900000000000000001".to_owned()));
         let overlay = app.overlay.as_ref().expect("the thread list");
         assert_eq!(overlay.kind, OverlayKind::Threads);
         assert_eq!(
@@ -14093,7 +14093,7 @@ mod tests {
             .snapshot
             .channels
             .iter()
-            .position(|channel| channel.id == "c1")
+            .position(|channel| channel.id == "900000000000000001")
             .expect("the general channel");
         app.channel_index = at;
         app.open_overlay(OverlayKind::Threads);
@@ -15937,7 +15937,7 @@ mod tests {
     #[test]
     fn j_and_k_walk_the_channels_and_step_over_the_headings() {
         let mut app = main_app();
-        app.loaded_channel = Some("c1".to_owned());
+        app.loaded_channel = Some("900000000000000001".to_owned());
         app.focus = Pane::Channels;
         let on = |app: &App| app.selected_channel().map(|row| row.name.clone()).unwrap_or_default();
         // it starts on a channel, and the heading over it is not one
@@ -17741,7 +17741,7 @@ mod tests {
         };
         assert_eq!((std::fs::read_to_string(&paths[0]).unwrap(), content.as_str()), (long, ""));
         assert!(paths[0].ends_with("message.txt") && app.composer.is_empty());
-        app.sending_files = vec![("n".to_owned(), "c1".to_owned(), paths, content)];
+        app.sending_files = vec![("n".to_owned(), "900000000000000001".to_owned(), paths, content)];
         app.files_accepted("n");
         assert_eq!(left(), 0, "it stays behind after it is sent");
     }

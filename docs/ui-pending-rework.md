@@ -56,7 +56,10 @@ channel's action rows: the dumper leaves `App::chores` empty and `open_overlay` 
 focused pane, with the same list the key builds (`run::menu_rows`). with `--focus members` it is
 the card's own menu, as it always was. the frames are `--state ready --focus servers --guild 1
 --overlay row-actions`, and at 80x24 and 140x40 both show `mark the server read` and `turn the
-server's news off`.
+server's news off`. `--focus channels` is the same for a channel, and at 80x24 and 140x40 shows
+`mark as read`, `closed threads`, `mute for` and `unmute`: the fixture's #general carries a
+number for an id for that reason, because the channel rows are built from a channel id and "c1"
+is not one.
 
 The overlays named `bio`, `name`, `picture`, `pronouns`, `nickname` and `prompt` open the prompts
 the card and the status row open, through the same code the key goes through, so a prompt can be

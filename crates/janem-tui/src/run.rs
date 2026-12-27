@@ -2110,6 +2110,32 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
             // with the keys it says rather than with keys only the code knows. on a line that
             // is typed in, a letter the file gave to closing is a letter, so esc closes
             // there whatever the file says: a popup must never trap anybody
+            // marking read in the inbox is about the row under the cursor rather than a whole
+            // server: it acks that message's channel up to it and puts the list away, because a
+            // row that has been read has nothing left to do in a list of what is waiting
+            _ if kind == OverlayKind::Inbox && wanted == Some(Binding::Acknowledge) => {
+                let row = app.overlay.as_ref().and_then(|overlay| {
+                    overlay.filtered().get(overlay.selected).map(|item| crate::app::OverlayItem {
+                        label: item.label.clone(),
+                        key: item.key.clone(),
+                        description: item.description.clone(),
+                    })
+                });
+                let Some((channel, message)) = row
+                    .and_then(|item| item.description)
+                    .and_then(|said| {
+                        said.split_once(':').map(|(channel, message)| {
+                            (channel.to_owned(), message.to_owned())
+                        })
+                    })
+                else {
+                    return Action::None;
+                };
+                app.forget_inbox_row();
+                app.close_overlay();
+                app.notice = Some("marked read up to that one".to_owned());
+                return Action::Ack { channel, message };
+            }
             // a digit gives the reaction on that row without walking to it: the list is long
             // and the one wanted is usually a few rows down, which is how the reference does it
             KeyCode::Char(digit @ '1'..='9') if kind == OverlayKind::Reactions => {
@@ -10075,6 +10101,27 @@ mod tests {
         assert!(frame.contains("fetching  512 KB"), "{frame}");
         // and nothing claims a whole it was never told
         assert!(!frame.contains("512 KB of"), "{frame}");
+    }
+
+    #[test]
+    fn a_row_marked_read_in_the_inbox_acks_that_message_and_puts_the_list_away() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Inbox);
+        let row = app.overlay.as_ref().expect("the list is up").items[0].clone();
+        let (channel, message) = row
+            .description
+            .clone()
+            .expect("where it is")
+            .split_once(':')
+            .map(|(channel, message)| (channel.to_owned(), message.to_owned()))
+            .expect("a channel and a message");
+        // A is mark read, and in the inbox it is about the row under the cursor
+        let acked = handle_key(&mut app, key(KeyCode::Char('A')));
+        assert!(
+            matches!(&acked, Action::Ack { channel: where_, message: far } if where_ == &channel && far == &message),
+            "acked={acked:?}"
+        );
+        assert!(app.overlay.is_none(), "the list goes once the row is read");
     }
 
     #[test]

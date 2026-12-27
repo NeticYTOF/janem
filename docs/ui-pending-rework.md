@@ -1459,3 +1459,19 @@ It reads, at 140x40: `the talk key   press a key   esc keeps it`, a line under i
 leaving only the escape half, which reads as if escape were the only thing to do. It is
 `press a key   esc keeps it` now, and both sizes show all of it.
 
+
+## The arrows were already the movement
+
+SHELL-018 said the arrows were not the fixed movement and that ctrl+n and ctrl+p were not other
+actions. Both halves are the other way round in the code: `MoveDown` and `MoveUp` are on down
+and up in the defaults, and inside a line being typed in the arrows walk the suggestions, so
+they move wherever the keys are. ctrl+n opens the settings and ctrl+p the switcher, so neither
+is a second way to move.
+
+Three tests had been covering it: the two arrow tests in `run.rs`, and the keymap's own
+defaults test, which asserts down is `MoveDown`.
+
+Left alone: SHELL-013a still reads absent, with the note "there is no such figure to keep
+still", which reads like a verdict rather than work. It should be judged against the inventory
+line before it is called either way.
+

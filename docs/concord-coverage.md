@@ -67,7 +67,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | SHELL-016a | implemented | `tui/app.rs` App has one overlay at a time |
 | SHELL-016b | partial | a form is a run of prompts and choices, each in place of the one before, and a list opened from the settings or the card leaves the form under it and comes back to it on escape (`App.back_to`). the form is now drawn under the list too, and reads at 140x40; at 80x24 the pane is too narrow for both and the list sits over it with the form's edge showing at the right, which still needs work |
 | SHELL-017 | partial | `tui/run.rs` overlay keys walk by row, by page, and home and end reach the first and last row (the tests at 9385 and 17749 walk them). missing: scopes of their own in the keymap |
-| SHELL-018 | absent | the arrows are the fixed movement, ctrl+n and ctrl+p are other actions |
+| SHELL-018 | implemented | `tui/keymap.rs` defaults: `MoveDown` and `MoveUp` are on down and up, so the arrows move wherever the keys are, and `SuggestNext`/`SuggestPrev` keep them moving inside the line being typed in. ctrl+n is the settings and ctrl+p the switcher, so neither is a second way to move. tested by `the_arrows_step_the_status_and_the_history_where_they_sit`, `a_line_to_type_in_takes_every_letter_and_the_arrows_walk_the_list`, and the keymap's own `the_defaults_are_what_the_help_says` |
 | SHELL-019 | implemented | `tui/app.rs` overlay_for builds OverlayKind::Keymap out of the keymap in use |
 | SHELL-020 | implemented | `tui/keymap.rs` Keymap::leader_step narrows the window to what can still come |
 

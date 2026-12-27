@@ -115,7 +115,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | id | verdict | where, or what is missing |
 | --- | --- | --- |
 | GUILD-001 | implemented | `tui/ui/side.rs` rail, with folders that open and shut |
-| GUILD-002 | partial | OverlayKind::Folders names a folder. missing: its colour |
+| GUILD-002 | partial | OverlayKind::Folders names a folder, and the rail's folder marker wears the folder's own colour: `tui/ui/side.rs` 300 reads it off the folder row, `paint::legible` makes it readable on the paper, and the marker is styled with it. it stays partial for one reason only: a text frame cannot show a colour, so what is owed is a frame that can or a test that reads the drawn style. |
 | GUILD-003 | implemented | `discord/state.rs` Cache::guild_summaries |
 | GUILD-004a | implemented | `Command::AckGuild` marks them in batches, and the row is offered only for a server that has news (`tui/run.rs` chores), tested by `a_server_with_nothing_unread_is_not_offered_a_mark` |
 | GUILD-004b | implemented | `tui/run.rs` chores: "mute for" opens the lengths, and "unmute" is offered for one that is muted |

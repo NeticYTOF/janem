@@ -1552,6 +1552,9 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
     // is being typed, and one that does not should not end the session on a stray key
     if let Some(open) = &app.overlay
         && !open.kind.typed()
+        // the leader window takes the next key whatever else it would do, and q is a leader
+        // letter like any other: closing the window there would lose the chord being typed
+        && open.kind != OverlayKind::Leader
         && key.code == KeyCode::Char('q')
         && !key.modifiers.contains(KeyModifiers::CONTROL)
         && !key.modifiers.contains(KeyModifiers::ALT)

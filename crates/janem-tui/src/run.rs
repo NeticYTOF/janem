@@ -7018,11 +7018,11 @@ fn pick_confirm(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
 /// the list of what can be done to the thing the keys are on
 fn open_chores(app: &mut App) -> Action {
     app.chore_asked = None;
-    let rows: Vec<(String, Action, bool)> =
+    let rows: Vec<(String, Action, Option<String>)> =
         chores(app).into_iter().filter_map(|(words, action)| as_it_stands(app, words, action)).collect();
-    // the ones that would change nothing stay in the list and are marked, so the box can draw
-    // them faint and refuse them rather than pretending they were never there
-    app.dim_chores = rows.iter().filter(|(_, _, dim)| *dim).map(|(words, _, _)| words.clone()).collect();
+    // the ones that cannot be picked stay in the list and are marked with the reason, so the
+    // box can draw them faint and say why rather than pretending they were never there
+    app.dim_chores = rows.iter().filter_map(|(words, _, why)| why.clone().map(|why| (words.clone(), why))).collect();
     app.chores = rows.into_iter().map(|(words, action, _)| (words, action)).collect();
     if app.chores.is_empty() {
         app.notice = Some("there is nothing to do to this".to_owned());
@@ -7188,12 +7188,48 @@ fn news_rows(app: &App) -> Vec<(String, Action)> {
 
 /// a row of that list, and whether it is one that would change nothing right now.
 ///
+/// why this account may not do this to the thread under the keys, and what the list says when
+/// it may not. only the thread being looked at is asked about: every other chore is its own
+/// business, and a permission it does not need is not one to invent
+fn why_not(app: &App, chore: &janem_discord::Chore) -> Option<String> {
+    use janem_discord::Chore;
+    let thread = about_here(app)?;
+    let id = match chore {
+        Chore::Lock(id, _) | Chore::PinPost(id, _) | Chore::DeleteThread(id) | Chore::Pace(id, _) => id,
+        Chore::Archive(id, _) | Chore::Quiet(id, _) => id,
+        _ => return None,
+    };
+    if *id != thread {
+        return None;
+    }
+    let stands = app.standings.get(&thread.0).copied();
+    let locked = stands.is_some_and(|now| now.locked);
+    let moderator = app.may(janem_discord::permission::MANAGE_THREADS);
+    // whoever started it may close it, and anybody may open one that is not locked
+    let allowed = match chore {
+        Chore::Lock(..) | Chore::PinPost(..) | Chore::DeleteThread(_) | Chore::Pace(..) => moderator,
+        Chore::Archive(_, true) | Chore::Quiet(..) => moderator || stands.is_none_or(|now| now.mine),
+        Chore::Archive(_, false) => moderator || !locked,
+        _ => true,
+    };
+    (!allowed).then(|| match chore {
+        Chore::Archive(_, false) => "only a moderator can reopen a locked thread".to_owned(),
+        _ => "only a moderator can do that to this thread".to_owned(),
+    })
+}
+
 /// a row about making something what it already is stays in the list, dimmed: a list that
 /// quietly drops it is shorter than the thing it describes, and hides that the option is
 /// there at all. `None` is for a row that is not this list's business
-fn as_it_stands(app: &App, words: String, action: Action) -> Option<(String, Action, bool)> {
+fn as_it_stands(app: &App, words: String, action: Action) -> Option<(String, Action, Option<String>)> {
     use janem_discord::Chore;
-    let Action::Chore(chore) = &action else { return Some((words, action, false)) };
+    let Action::Chore(chore) = &action else { return Some((words, action, None)) };
+    // a row this account may not use at all is the same shape as one that would change
+    // nothing: the option is there, it is just not available, and a notice that names which
+    // of the two it is keeps the faint row from being a mystery
+    if let Some(why) = why_not(app, chore) {
+        return Some((words, action, Some(why)));
+    }
     let at = |id: u64| app.standings.get(&id);
     let (known, already) = match *chore {
         Chore::Mute { guild, channel, minutes } => {
@@ -7206,29 +7242,34 @@ fn as_it_stands(app: &App, words: String, action: Action) -> Option<(String, Act
         Chore::PinPost(id, on) => (at(id.0), at(id.0).is_some_and(|now| now.pinned == on)),
         Chore::Quiet(id, minutes) => {
             let now = at(id.0).is_some_and(|now| now.quiet == Some(minutes));
-            return Some((if now { format!("{words} (now)") } else { words }, action, now));
+            return Some((if now { format!("{words} (now)") } else { words }, action, already_now(now)));
         }
         Chore::Pace(id, seconds) => {
             let now = at(id.0).is_some_and(|now| now.pace == seconds);
-            return Some((if now { format!("{words} (now)") } else { words }, action, now));
+            return Some((if now { format!("{words} (now)") } else { words }, action, already_now(now)));
         }
         Chore::ChannelNews(_, id, level) => {
             let now = at(id.0).and_then(|now| now.level).is_some_and(|held| held == level);
-            return Some((if now { format!("{words} (now)") } else { words }, action, now));
+            return Some((if now { format!("{words} (now)") } else { words }, action, already_now(now)));
         }
         Chore::ServerNews(id, level) => {
             let now = at(id.0).is_some_and(|now| now.level.map(u32::from) == Some(u32::from(level)));
-            return Some((if now { format!("{words} (now)") } else { words }, action, now));
+            return Some((if now { format!("{words} (now)") } else { words }, action, already_now(now)));
         }
         Chore::ThreadNews(id, flag) => {
             let now = at(id.0).and_then(|now| now.level).is_some_and(|level| 2u64 << level == u64::from(flag));
-            return Some((if now { format!("{words} (now)") } else { words }, action, now));
+            return Some((if now { format!("{words} (now)") } else { words }, action, already_now(now)));
         }
         _ => (None, false),
     };
     // a row about something this account knows nothing about is not dimmed: it is a thing that
     // can be done, it is just not done yet
-    Some((words, action, known.is_some() && already))
+    Some((words, action, already_now(known.is_some() && already)))
+}
+
+/// the notice a faint row gives when what it offers is what already is
+fn already_now(now: bool) -> Option<String> {
+    now.then(|| "that is what it already is".to_owned())
 }
 
 /// the tags of the open forum that this account may put on a post or take off
@@ -7272,7 +7313,7 @@ fn tag_chores(app: &App, thread: janem_discord::ChannelId) -> Vec<(String, Actio
 /// what can be done to the server, channel or thread under the keys, as the rows say it
 /// the menu the row-actions key opens: the chores of whatever is focused now, with the ones
 /// that would change nothing left out, which is what the key fills the list with
-pub(crate) fn menu_rows(app: &App) -> Vec<(String, Action, bool)> {
+pub(crate) fn menu_rows(app: &App) -> Vec<(String, Action, Option<String>)> {
     chores(app).into_iter().filter_map(|(words, action)| as_it_stands(app, words, action)).collect()
 }
 
@@ -7339,19 +7380,12 @@ fn chores(app: &App) -> Vec<(String, Action)> {
             ("5 minutes between messages", Chore::Pace(thread, 300)),
             ("an hour between messages", Chore::Pace(thread, 3600)),
         ] {
-            let stands = app.standings.get(&thread.0).copied();
-            let (closed, locked) = stands.map_or((false, false), |now| (now.closed, now.locked));
-            let moderator = app.may(janem_discord::permission::MANAGE_THREADS);
-            // whoever started it may close it, and anybody may open one that is not locked
-            let allowed = match chore {
-                Chore::Lock(..) | Chore::PinPost(..) | Chore::DeleteThread(_) | Chore::Pace(..) => moderator,
-                Chore::Archive(_, true) | Chore::Quiet(..) => moderator || stands.is_none_or(|now| now.mine),
-                Chore::Archive(_, false) => moderator || !locked,
-                _ => true,
-            };
+            let closed = app.standings.get(&thread.0).is_some_and(|now| now.closed);
             // discord changes nothing about a closed one until it is opened again
             let shut = closed && matches!(chore, Chore::Lock(..) | Chore::PinPost(..) | Chore::Pace(..) | Chore::Quiet(..));
-            if allowed && !shut {
+            // a row this account may not use is not dropped here: it is offered faint with the
+            // reason instead, which `as_it_stands` asks `why_not` for
+            if !shut {
                 out.push((words.to_owned(), Action::Chore(chore)));
             }
         }
@@ -7638,8 +7672,8 @@ fn pick_chore(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
     }
     // a row that would change nothing says why rather than doing nothing at all: it is still
     // in the list, so the option can be read, but it is not a thing that can be picked
-    if app.dim_chores.iter().any(|words| words == &label) {
-        app.notice = Some("that is what it already is".to_owned());
+    if let Some((_, why)) = app.dim_chores.iter().find(|(words, _)| words == &label) {
+        app.notice = Some(why.clone());
         return Action::None;
     }
     // "mute for" and "notify me" open their choices in the same box rather than putting them all
@@ -13323,7 +13357,7 @@ mod tests {
         // the row is still there, because a list that hides it says the option does not exist:
         // it is marked as the one that would change nothing
         assert!(has(&now, "unmute") && has(&now, "mute for") && has(&now, "notify me"), "{now:?}");
-        assert!(app.dim_chores.iter().any(|words| words == "unmute"), "{:?}", app.dim_chores);
+        assert!(app.dim_chores.iter().any(|(words, _)| words == "unmute"), "{:?}", app.dim_chores);
         app.standings.insert(10, Standing { muted: true, ..Standing::default() });
         let now = rows(&mut app);
         // the row says the quiet is on, and the lengths do not pretend to know which one it was
@@ -13344,7 +13378,7 @@ mod tests {
         // the ones about what is already so are still there to be read, marked as such
         for words in ["follow this thread", "reopen the thread", "lock", "unpin from the forum"] {
             assert!(has(&now, words), "{words}: {now:?}");
-            assert!(app.dim_chores.iter().any(|said| said == words), "{words} should be dim: {:?}", app.dim_chores);
+            assert!(app.dim_chores.iter().any(|(said, _)| said == words), "{words} should be dim: {:?}", app.dim_chores);
         }
         app.standings.insert(22, Standing { quiet: Some(1440), pace: 60, ..Standing::default() });
         let now = rows(&mut app);

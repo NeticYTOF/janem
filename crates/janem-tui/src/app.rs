@@ -2408,7 +2408,7 @@ pub struct App {
     /// the rows of the list that are open that would change nothing right now, by the words
     /// they say: they are drawn faint and cannot be picked, because a row that quietly
     /// disappears is a list shorter than the thing it describes
-    pub dim_chores: Vec<String>,
+    pub dim_chores: Vec<(String, String)>,
     /// where the search box looks: the channel being read, the whole server, or the people in
     /// it. the channel is asked as the words are typed, the server on enter, and the people are
     /// narrowed out of the member list with no ask at all
@@ -5005,8 +5005,7 @@ impl App {
                     let rows = crate::run::menu_rows(self);
                     self.dim_chores = rows
                         .iter()
-                        .filter(|(_, _, dim)| *dim)
-                        .map(|(words, _, _)| words.clone())
+                        .filter_map(|(words, _, why)| why.clone().map(|why| (words.clone(), why)))
                         .collect();
                     self.chores = rows.into_iter().map(|(words, action, _)| (words, action)).collect();
                 }

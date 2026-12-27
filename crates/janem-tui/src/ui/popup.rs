@@ -839,7 +839,7 @@ fn label(
     // a row that would change nothing is still in the list so the option can be read, and it is
     // drawn faint whether the keys are on it or not, because it is not a thing that can be picked
     let dim = overlay.kind == OverlayKind::RowActions
-        && app.dim_chores.iter().any(|words| words == &item.label);
+        && app.dim_chores.iter().any(|(words, _)| words == &item.label);
     let plain = if dim {
         theme.style(Token::Faint)
     } else if here {
@@ -980,7 +980,7 @@ mod tests {
         // the dim is a colour, and a text frame prints characters only, so it is read here
         // rather than claimed from a dump that cannot show it
         let mut app = App::new(Theme::default());
-        app.dim_chores = vec!["unmute".to_owned()];
+        app.dim_chores = vec![("unmute".to_owned(), "that is what it already is".to_owned())];
         let overlay = Overlay::of(
             OverlayKind::RowActions,
             vec![

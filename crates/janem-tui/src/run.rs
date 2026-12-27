@@ -1694,6 +1694,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
             Some(crate::keymap::Binding::RemoveLastAttachment) => take_last_file(app),
             Some(crate::keymap::Binding::CopyChannelId) => copy_channel_id(app),
         Some(crate::keymap::Binding::CloseThread) => close_thread(app),
+            Some(crate::keymap::Binding::OwnProfile) => open_own_card(app),
             Some(other) => {
                 app.notice = Some(format!("{} has no chord yet", other.name()));
                 Action::None
@@ -3511,6 +3512,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         Binding::OpenSelected => open_selected(app),
         Binding::MuteChannel => open_mute_lengths(app),
         Binding::CloseThread => close_thread(app),
+        Binding::OwnProfile => open_own_card(app),
         Binding::FollowThread => {
             let Some(thread) = about_here(app) else {
                 app.notice = Some("there is no thread under the keys to follow".to_owned());
@@ -6274,6 +6276,27 @@ fn pick_files(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
 }
 
 /// the only thing on a member card that does something: mention them
+/// your own card, from the keys rather than from your row in the member list: it is the same
+/// card enter opens on yourself, so the cursor is put on you and the card is asked for the
+/// way that path asks for it
+fn open_own_card(app: &mut App) -> Action {
+    let me = app.snapshot.me_id.clone();
+    let Some(index) = app.snapshot.members.iter().position(|member| member.id == me) else {
+        // a server that has not said which member you are cannot show your card, and
+        // saying so is better than opening somebody else's
+        app.notice = Some("this server has not said which member you are".to_owned());
+        return Action::None;
+    };
+    app.member_index = index;
+    app.focus = Pane::Members;
+    // the account's own half of the card, not the half this server keeps for you
+    app.card_here = false;
+    app.open_overlay(OverlayKind::Profile);
+    Action::OwnProfile {
+        guild: app.selected_guild().map(|guild| guild.id.clone()),
+    }
+}
+
 fn pick_profile(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
     let Some(item) = picked else {
         return Action::None;
@@ -10608,6 +10631,39 @@ mod tests {
             notice.contains("this channel's id") || notice.contains(&id),
             "the sentence names what was copied: {notice}"
         );
+        assert!(app.chord.is_none(), "the prefix is spent");
+    }
+
+    #[test]
+    fn ctrl_x_then_p_opens_your_own_card_from_anywhere() {
+        let mut app = main_app();
+        // the account is one of the server's members, which is what the card reads
+        let me = app
+            .snapshot
+            .members
+            .last()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        app.focus = Pane::Channels;
+        let guild = app.selected_guild().map(|guild| guild.id.clone());
+        let _ = handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Char('p'))),
+            Action::OwnProfile { guild },
+            "the chord asks for your own profile, the way enter on your own row does"
+        );
+        let labels: Vec<String> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|item| item.label.clone()).collect())
+            .unwrap_or_default();
+        assert!(
+            labels.contains(&"change your bio".to_owned()),
+            "the card that opened is your own: {labels:?}"
+        );
+        assert_eq!(app.focus, Pane::Members, "the keys are on the member you are");
         assert!(app.chord.is_none(), "the prefix is spent");
     }
 

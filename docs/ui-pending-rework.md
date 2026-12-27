@@ -1611,3 +1611,25 @@ The keys overlay is a list you type into, so the frame that shows any of this is
 the words typed: `--overlay keymap --press 'c l o s e'` shows "ctrl+x t  close the thread under the
 keys".
 
+
+## Your own card has a chord of its own (branch `work/agent-ui`, 2026-12-28)
+
+Your card was reachable only from your own row in the member list. It is `ctrl+x p` now: a chord,
+because the plain alphabet is full. It opens the same card `enter` opens on yourself - the cursor is
+put on the member the account is, the keys move to the member list, and `Action::OwnProfile` asks for
+the profile the way that path asks for it, so the bio and the pronouns are there rather than empty.
+
+A server that has not said which member you are says so in the notice rather than opening somebody
+else's card. That is the one case a click cannot reach, because a click always has a row under it.
+
+Three places had to learn the binding, and the second one was found by a test rather than by me: the
+`chords` table in `Keymap::defaults`, the chord dispatch in `run.rs` (which answers "has no chord
+yet" without its arm), and the palette, where `the_palette_lists_every_action_the_keymap_offers`
+refused to pass until the row was there.
+
+The frame is the keys overlay typed into: `--overlay keymap --press 'c a r d'` reads
+
+    you
+    ctrl+x p    your own card, and...
+
+and the card it opens is `--overlay profile-you`, framed at 80x24 and 140x40.

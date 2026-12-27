@@ -7314,6 +7314,11 @@ pub(crate) const PALETTE: &[(&str, crate::keymap::Binding, &str)] = {
         ("follow the thread under the keys", Binding::FollowThread, "thread"),
         ("hush this for a while", Binding::MuteChannel, "channel"),
         ("close the thread under the keys", Binding::CloseThread, "thread"),
+        (
+            "your own card, and what it lets you change",
+            Binding::OwnProfile,
+            "you",
+        ),
         ("jump to the first message you have not read", Binding::JumpUnread, "channel"),
         ("jump to the newest message", Binding::Newest, "channel"),
         ("half a page up", Binding::HalfPageUp, "channel"),

@@ -114,6 +114,8 @@ fn busy(app: &mut App, dms: bool) {
             is_category: kind == "=",
             is_voice: kind == "~",
             is_forum: kind == "?",
+            is_news: false,
+            is_stage: false,
             unread: kind == "+" || kind == "@",
             mentions: if kind == "@" { 4 } else { 0 },
             slow_mode: 0,

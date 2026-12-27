@@ -1368,3 +1368,18 @@ What was missing was a way to look at it, so there is one now: `--state loading`
 fixture empties the conversation and puts the connection back to reconnecting. Framed at
 80x24, the seven bars are there.
 
+
+## Offline is a state, not an ending
+
+SHELL-006 said janem did not stay open and say it was offline. It does all of that already: the
+foot carries `offline: <reason>` in the danger colour, the conversation says
+`offline - nothing new will arrive`, the people list says `presence is old` rather than drawing
+stale dots as if they were live, and a send keeps the words in the box and says it is not
+connected. Framed at 80x24 from `--state offline`.
+
+What was genuinely missing was a test that the window keeps its contents and its keys when the
+connection goes, which is the first half of the row and the half a person would notice. It is
+there now, and it failed first on the wrong assertion: `j` in the message list does not move
+`message_index` in that fixture, so the test now checks that tab still moves the focus, which is
+what "not stuck" actually means.
+

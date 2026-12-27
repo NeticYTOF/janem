@@ -8546,6 +8546,28 @@ mod tests {
     }
 
     #[test]
+    fn a_connection_that_goes_leaves_the_window_open() {
+        let mut app = main_app();
+        let kept = app.snapshot.messages.len();
+        app.snapshot.connection = crate::app::Connection::Offline {
+            reason: "the socket closed".to_owned(),
+        };
+
+        // the window is still drawn, and it says why it cannot do anything. a client that
+        // closes on a dropped socket takes the words on screen with it
+        let frame = crate::dump_frame(&app, 80, 24);
+        assert!(frame.contains("offline: the socket closed"), "{frame}");
+        assert!(frame.contains("nothing new will arrive"), "{frame}");
+        assert_eq!(app.snapshot.messages.len(), kept, "nothing on screen is thrown away");
+
+        // and the keys still work, which is the difference between offline and stuck
+        app.focus = Pane::Messages;
+        let before = app.focus;
+        handle_key(&mut app, key(KeyCode::Tab));
+        assert_ne!(app.focus, before, "the panes still take the keys with no connection");
+    }
+
+    #[test]
     fn a_send_while_the_connection_is_down_keeps_the_words() {
         let mut app = main_app();
         app.snapshot.connection = crate::app::Connection::Offline {

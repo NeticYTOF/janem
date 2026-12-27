@@ -42,7 +42,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | SHELL-004 | implemented | `tui/run.rs` resize_pane on `<` and `>` and alt+h / alt+l, dragging any of the three edges, and the `servers wide` settings row |
 | SHELL-005 | implemented | `tui/ui/status.rs` says the name, the connection, the call and the keys; the version, the new-version notice and the deafened mark are on the header line (`tui/ui/head.rs`) |
 | SHELL-005a | implemented | `tui/ui/status.rs` draw fits the connection's reason to the room it has |
-| SHELL-006 | absent | janem stays open and says it is offline instead: `tui/ui/status.rs`, `tui/ui/side.rs` presence_note |
+| SHELL-006 | implemented | the window stays open with everything in it, and says why it cannot do anything: the foot reads `offline: <reason>` in the danger colour (`tui/ui/status.rs`), the conversation carries `offline - nothing new will arrive` (`tui/ui/talk.rs`), the people list says `presence is old` (`tui/ui/side.rs`), and a send keeps its words and says it is not connected. framed at 80x24 from `--state offline`; the window staying open is tested |
 | SHELL-007a | implemented | `tui/run.rs` dispatch asks first, with y and n as keys |
 | SHELL-007b | partial | `tui/run.rs` dispatch on Dismiss leaves a thread, then a forum, then goes back a pane. missing: the pins as a level of it, they are a popup |
 | SHELL-007c | partial | `tui/run.rs` dispatch opens a server, a channel or a person. missing: on a message it opens the menu rather than its thread or file |

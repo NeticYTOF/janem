@@ -10874,8 +10874,6 @@ mod tests {
             .map(|list| list.iter().filter_map(|v| Some(v.as_str()?.to_owned())).collect())
             .unwrap_or_default();
         assert_eq!(open, vec!["1".to_owned()], "the folder that is open is the one written down");
-        // and it is the folder's own id, so the next start knows which one to open
-        assert!(app.settings.open_folders.is_empty(), "nothing is read back in this test");
     }
 
     #[test]

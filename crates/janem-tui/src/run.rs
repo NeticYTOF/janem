@@ -2759,6 +2759,14 @@ fn pick_overlay(app: &mut App, kind: OverlayKind) -> Action {
         app.back_to = list.clone();
         app.back_chores = rows_before;
     }
+    // a pin picked out of the list lands on the message it names, and the list is a level of
+    // its own: putting the message away comes back to the pins rather than to the channel
+    if app.back_to.is_none()
+        && list.as_ref().is_some_and(|open| open.kind == OverlayKind::Pins)
+        && app.overlay.is_none()
+    {
+        app.back_to = list.clone();
+    }
     // a form that a list was opened from stays under it: the list sits over the form rather
     // than replacing it, and dismissing the list comes back to the form. the pick closes the
     // form before it dispatches, so this is the only place left holding it
@@ -3746,6 +3754,15 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
             Action::None
         }
         Binding::Dismiss => {
+            // a pin list is a level of its own: the message a pin jumped to goes back to the
+            // list it was picked from, the way a person's actions go back to the list they
+            // were read in
+            if app.overlay.is_none()
+                && let Some(back) = app.back_to.take().filter(|back| back.kind == OverlayKind::Pins)
+            {
+                app.overlay = Some(back);
+                return Action::None;
+            }
             if app.thread_open.take().is_some() {
                 // leaving a thread goes to the channel it hangs off rather than to
                 // whichever channel happened to be open when the thread was entered: a
@@ -10058,6 +10075,24 @@ mod tests {
         assert!(frame.contains("fetching  512 KB"), "{frame}");
         // and nothing claims a whole it was never told
         assert!(!frame.contains("512 KB of"), "{frame}");
+    }
+
+    #[test]
+    fn a_pin_jumped_to_goes_back_to_the_list_it_came_from() {
+        let mut app = main_app();
+        let id = app.snapshot.messages[0].id.clone();
+        app.snapshot.pins = vec![(id, "aarav: the box is back up".to_owned())];
+        app.open_overlay(OverlayKind::Pins);
+        let _ = handle_key(&mut app, key(KeyCode::Enter));
+        assert!(app.overlay.is_none(), "the list goes as the jump is made");
+        assert_eq!(app.focus, Pane::Messages);
+        // esc comes back to the pins rather than to the channel
+        assert_eq!(handle_key(&mut app, key(KeyCode::Esc)), Action::None);
+        let back = app.overlay.as_ref().expect("the pins are back");
+        assert_eq!(back.kind, OverlayKind::Pins);
+        // and esc again puts the list away rather than opening it over itself
+        let _ = handle_key(&mut app, key(KeyCode::Esc));
+        assert!(app.overlay.is_none(), "the second esc puts the list away");
     }
 
     #[test]

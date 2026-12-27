@@ -167,7 +167,11 @@ fn paint(buf: &mut Buffer, app: &App, area: Rect) {
         // a list opened from a form keeps the form on screen under it: the card or the
         // settings are still there, a step dimmer, so it is plain which of the two the keys
         // are in and where dismissing goes back to
-        if let Some(under) = &app.back_to {
+        // only when the list is a box beside the form: a list as wide as the pane covers the
+        // form exactly, and the two outlines on the same cells read as a border gone wrong
+        if let Some(under) = &app.back_to
+            && !popup::shape(app, overlay.kind, area).1
+        {
             popup::draw(buf, app, under, area);
             paint::veil(buf, app.popup_area.get(), theme.paper(), 0.4);
         }

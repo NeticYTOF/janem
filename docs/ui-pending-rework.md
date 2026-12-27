@@ -1416,3 +1416,12 @@ it, the form's edge shows down the right, and two stray border glyphs are left a
 that I have not accounted for. The frame is in `fU80e.txt`. Whoever picks this up should either
 make the narrow case a plain drawer again or work out what is drawing at the right edge.
 
+
+## The narrow case, settled
+
+The two glyphs at the right of the 80x24 frame were the form's outline drawn one column past
+the list's: both boxes were nearly the same size, so the frame showed two outlines a column
+apart, which reads as a border gone wrong. The form is only drawn now when the list is a box
+beside it rather than a drawer across the pane, so a narrow terminal gets one clean box and a
+wide one gets the form under the list. Framed at 60x18, 80x24, 140x40 and 200x50.
+

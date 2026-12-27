@@ -49,7 +49,7 @@ struct Place {
 ///
 /// the drawer is as wide as the conversation. where that is narrow because the people are
 /// out, it goes over them as well, since nobody is reading that list with a popup up
-fn shape(app: &App, kind: OverlayKind, area: Rect) -> (u16, bool) {
+pub(super) fn shape(app: &App, kind: OverlayKind, area: Rect) -> (u16, bool) {
     let pane = pane(app);
     // a list opened from a form is a box over it rather than a drawer across it: the form
     // stays visible round the edges, which is where the person came from and where dismissing

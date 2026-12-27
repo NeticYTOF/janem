@@ -631,6 +631,11 @@ fn rows(
             OverlayKind::Switcher if overlay.query.is_empty() => {
                 overlay.groups.iter().rev().find(|(at, _)| *at <= index).map(|(_, name)| (*name).to_owned())
             }
+            // the leader window is runs of rows too: what works on a message, what works on
+            // the channel, and so on, each said once over its own run
+            OverlayKind::Leader => {
+                overlay.groups.iter().rev().find(|(at, _)| *at <= index).map(|(_, name)| (*name).to_owned())
+            }
             _ => None,
         };
         if let Some(name) = heading

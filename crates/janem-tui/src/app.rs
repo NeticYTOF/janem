@@ -2057,19 +2057,15 @@ fn action_items(app: &App) -> Vec<OverlayItem> {
 /// nothing, and it shows the action's own key beside it for anyone who would rather
 /// press that
 fn leader_items(app: &App) -> Vec<OverlayItem> {
-    let typed = app.leader_typed.trim();
-    app.keymap
-        .leader()
-        .iter()
-        // while a chord is being typed the window narrows to the ones it could become
-        .filter(|(chord, _)| chord.starts_with(typed))
+    leader_rows(app)
+        .into_iter()
         .map(|(chord, binding)| OverlayItem {
             label: chord.clone(),
             // the chord is the label, so it is not repeated in the key column
             key: None,
-            description: Some(match app.keymap.keys(*binding).first() {
+            description: Some(match app.keymap.keys(binding).first() {
                 // the action's own key, when it is not the chord that just ran it
-                Some(key) if key.label() != *chord => {
+                Some(key) if key.label() != chord => {
                     format!("{} ({})", binding.label(), key.label())
                 }
                 Some(_) => binding.label().to_owned(),
@@ -2077,6 +2073,33 @@ fn leader_items(app: &App) -> Vec<OverlayItem> {
             }),
         })
         .collect()
+}
+
+/// the leader's chords in the order the window shows them: by where they work, then by chord,
+/// so the window is a few named runs of rows rather than one long alphabet
+fn leader_rows(app: &App) -> Vec<(String, crate::keymap::Binding)> {
+    let typed = app.leader_typed.trim();
+    let mut rows: Vec<(String, crate::keymap::Binding)> = app
+        .keymap
+        .leader()
+        .iter()
+        // while a chord is being typed the window narrows to the ones it could become
+        .filter(|(chord, _)| chord.starts_with(typed))
+        .map(|(chord, binding)| (chord.clone(), *binding))
+        .collect();
+    rows.sort_by(|a, b| a.1.group().cmp(b.1.group()).then(a.0.cmp(&b.0)));
+    rows
+}
+
+/// where each run of the leader window's rows works, for the headings over them
+fn leader_groups(app: &App) -> Vec<(usize, &'static str)> {
+    let mut groups: Vec<(usize, &'static str)> = Vec::new();
+    for (at, (_, binding)) in leader_rows(app).iter().enumerate() {
+        if groups.last().is_none_or(|(_, name)| *name != binding.group()) {
+            groups.push((at, binding.group()));
+        }
+    }
+    groups
 }
 
 /// the accounts janem holds a session for, the one in use marked, and a way to add one
@@ -5329,7 +5352,11 @@ impl App {
                 overlay
             }
             OverlayKind::Accounts => Overlay::of(kind, account_items(self)),
-            OverlayKind::Leader => Overlay::of(kind, leader_items(self)),
+            OverlayKind::Leader => {
+                let mut overlay = Overlay::of(kind, leader_items(self));
+                overlay.groups = leader_groups(self);
+                overlay
+            }
             OverlayKind::Streams => Overlay::of(kind, stream_items(self)),
             OverlayKind::CallAudio => Overlay::of(kind, call_items(self)),
             OverlayKind::Looks => {
@@ -6542,6 +6569,27 @@ mod tests {
         app.config_path = None;
         assert!(!app.save_setting("look", "name", "dusk"), "it said it was saved");
         assert_eq!(app.notice_kind, Notice::Wrong);
+    }
+
+    #[test]
+    fn the_leader_window_is_runs_of_rows_under_their_own_names() {
+        let mut app = App::new(Theme::default());
+        app.snapshot = mock_snapshot();
+        app.leader = true;
+        app.open_overlay(OverlayKind::Leader);
+        let overlay = app.overlay.as_ref().expect("the leader window");
+        let rows = leader_rows(&app);
+        assert_eq!(overlay.items.len(), rows.len(), "every chord has a row");
+        assert!(overlay.groups.len() > 1, "one long list is what this is not: {:?}", overlay.groups);
+        for (at, name) in &overlay.groups {
+            assert_eq!(rows[*at].1.group(), *name, "the heading at {at} names the run it starts");
+        }
+        // the rows run group by group, so no heading is said twice
+        let names: Vec<&str> = rows.iter().map(|(_, binding)| binding.group()).collect();
+        let mut sorted = names.clone();
+        sorted.sort_unstable();
+        assert_eq!(names, sorted, "the rows run group by group");
+        assert_eq!(overlay.items[0].label, rows[0].0, "the rows are the chords in that order");
     }
 
     #[test]

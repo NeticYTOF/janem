@@ -6894,10 +6894,15 @@ fn open_chores(app: &mut App) -> Action {
         app.open_overlay(OverlayKind::RowActions);
         // the same rows mean different things over a server, a channel and a thread, so the
         // list says which of them it is about rather than leaving the reader to work it out
+        // a forum is the channel the list is about when its posts are what is on screen, and
+        // its name is the one the pane is headed with, so the box says that rather than the
+        // channel the forum was opened from
         let about = app
-            .thread_open
+            .forum
             .as_ref()
+            .filter(|_| app.thread_open.is_none())
             .map(|(_, name)| name.clone())
+            .or_else(|| app.thread_open.as_ref().map(|(_, name)| name.clone()))
             .or_else(|| match app.focus {
                 Pane::Guilds => app.selected_guild().map(|row| row.name.clone()),
                 _ => app.selected_channel().map(|row| row.name.clone()),

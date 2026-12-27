@@ -1446,6 +1446,13 @@ bottom, so counting `j` presses by hand has twice landed on the wrong row. The t
 behaviour; the picture is owed.
 
 
+## The viewer was already full screen
+
+POPUP-016 asked for a full screen toggle. There is nothing to toggle: `draw_picture` is handed the
+frame's own area rather than the pane, so a picture already covers the window, with the status
+line left alone so the connection and the clock stay readable. Framed at 80x24 with
+`--overlay viewer`. z is the fit/zoom toggle and was already bound.
+
 ## A pin asks first
 
 Pinning a message put it at the top of the channel for everybody in it and said so afterwards.

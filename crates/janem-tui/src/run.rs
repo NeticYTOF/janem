@@ -17246,6 +17246,20 @@ mod tests {
     }
 
     #[test]
+    fn a_server_with_nothing_unread_is_not_offered_a_mark() {
+        let mut app = main_app();
+        app.focus = Pane::Guilds;
+        app.guild_index = 1;
+        for row in &mut app.snapshot.guilds {
+            row.unread = 0;
+        }
+        let offered = |app: &App| chores(app).iter().any(|(words, _)| words == "mark the server read");
+        assert!(!offered(&app), "a caught up server has nothing to mark, so the row is not there");
+        app.snapshot.guilds[1].unread = 3;
+        assert!(offered(&app), "news on the server brings the row back");
+    }
+
+    #[test]
     fn a_message_that_merely_starts_with_attach_still_sends_as_text() {
         assert!(split_attach("attached the log").is_none());
         assert!(split_attach("/attach").is_none());

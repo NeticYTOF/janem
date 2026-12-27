@@ -199,6 +199,8 @@ pub struct ThreadRow {
     pub messages: Option<u32>,
     /// how many people are in it, when the server has said
     pub people: Option<u32>,
+    /// the tags the forum it was posted in puts on it, by name
+    pub tags: Vec<String>,
 }
 
 /// one file janem went and fetched, and where it stands
@@ -3681,6 +3683,9 @@ impl App {
             if let Some(many) = thread.people {
                 said.push_str(&format!(", {many} {}", if many == 1 { "person" } else { "people" }));
             }
+            if !thread.tags.is_empty() {
+                said.push_str(&format!(", tagged [{}]", thread.tags.join(", ")));
+            }
             OverlayItem {
                 label: format!("{} {}", self.theme.icons.thread, thread.name),
                 key: Some(format!("thread:{}", thread.id)),
@@ -5314,6 +5319,10 @@ impl App {
                             if let Some(many) = thread.people {
                                 place.push_str(&format!(", {many} {}", if many == 1 { "person" } else { "people" }));
                             }
+                            // the tags the forum put on it, by the names the forum gives them
+                            if !thread.tags.is_empty() {
+                                place.push_str(&format!(", tagged [{}]", thread.tags.join(", ")));
+                            }
                             // what was last said in it: a thread list is read to find the
                             // conversation that moved, and a name is not a conversation
                             if thread.last_words.is_empty() {
@@ -6473,6 +6482,7 @@ pub fn mock_snapshot() -> Snapshot {
                 last_words: "the homelab box is back up, finally, moved to the other switch, and the fan is quieter than it was".into(),
                 messages: Some(14),
                 people: Some(3),
+                tags: Vec::new(),
             },
             ThreadRow {
                 id: "900000000000000002".into(),
@@ -6485,6 +6495,20 @@ pub fn mock_snapshot() -> Snapshot {
                 // one message from one person: the row says so in the singular
                 messages: Some(1),
                 people: Some(1),
+                tags: Vec::new(),
+            },
+            // a post in a forum is a thread underneath, and it carries the forum's tags
+            ThreadRow {
+                id: "900000000000000003".into(),
+                name: "how do i ship a card".into(),
+                parent: "showcase".into(),
+                parent_id: "c3".into(),
+                unread: false,
+                last: "900000000000000007".into(),
+                last_words: "a card from a bot".into(),
+                messages: Some(3),
+                people: Some(2),
+                tags: vec!["ship it".to_owned()],
             },
         ],
         inbox: vec![

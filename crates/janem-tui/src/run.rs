@@ -12889,6 +12889,12 @@ mod tests {
                     format!("{glyph} fan noise"),
                     Some("in #off-topic, 1 message, 1 person  the fan is quieter now".to_owned())
                 ),
+                (
+                    // a post in a forum is a thread underneath, and the row says the tags
+                    // the forum put on it by the names the forum gives them
+                    format!("{glyph} how do i ship a card"),
+                    Some("in #showcase, 3 messages, 2 people, tagged [ship it]  a card from a bot".to_owned())
+                ),
             ]
         );
     }
@@ -13697,6 +13703,12 @@ mod tests {
         );
         // one of each is said in the singular, not as "1 messages"
         assert!(said("fan noise").starts_with("in #off-topic, 1 message, 1 person"), "{:?}", said("fan noise"));
+        // a post says the tags its forum put on it, by name
+        assert!(
+            said("how do i ship a card").starts_with("in #showcase, 3 messages, 2 people, tagged [ship it]"),
+            "{:?}",
+            said("how do i ship a card")
+        );
         // a thread the server said nothing about says nothing, rather than saying zero
         app.snapshot.threads[0].messages = None;
         app.snapshot.threads[0].people = None;
@@ -13725,6 +13737,7 @@ mod tests {
                     last_words: String::new(),
                     messages: None,
                     people: None,
+                    tags: Vec::new(),
                 })
                 .into();
             for id in ["31", "32"] {
@@ -14474,7 +14487,7 @@ mod tests {
         app.guild_index = 1;
         app.open_overlay(OverlayKind::Threads);
         let shown = app.overlay.as_ref().map(|overlay| overlay.items.len()).unwrap_or(0);
-        assert_eq!(shown, 2, "the fixture's two threads");
+        assert_eq!(shown, 3, "the fixture's three threads");
 
         // the server answers with no active threads at all, and an event wakes the
         // snapshot: the list on screen follows rather than going stale behind it
@@ -14707,7 +14720,7 @@ mod tests {
         // tab again is the whole server, and the rows are still the server's order
         handle_key(&mut app, key(KeyCode::Tab));
         let overlay = app.overlay.as_ref().expect("the thread browser");
-        assert_eq!(overlay.items.len(), 2);
+        assert_eq!(overlay.items.len(), 3);
         assert_eq!(
             overlay.title.as_deref(),
             Some("threads in hack club, unread first")

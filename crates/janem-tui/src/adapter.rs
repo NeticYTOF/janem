@@ -368,6 +368,19 @@ pub fn snapshot(
                 unread: cache.is_unread(thread.id),
                 messages: thread.message_count,
                 people: thread.member_count,
+                // a post carries the ids of its forum's tags, and the row says the names
+                tags: thread
+                    .parent_id
+                    .and_then(|id| cache.channel(id))
+                    .map(|forum| {
+                        thread
+                            .applied_tags
+                            .iter()
+                            .filter_map(|tag| forum.available_tags.iter().find(|known| &known.id == tag))
+                            .map(|known| known.name.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default(),
                 // the newest message in the thread, which is what the browser sorts by.
                 // a thread with no message yet has nothing to sort on
                 last: thread

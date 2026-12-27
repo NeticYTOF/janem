@@ -7514,6 +7514,16 @@ fn ask_first(app: &mut App, what: &str, action: Action) {
         Action::Chore(janem_discord::Chore::Close(_)) => {
             app.selected_channel().map(|row| row.name.clone())
         }
+        // a thread being deleted is named too: the one open in the pane knows its own name,
+        // and the list knows the names of the rest
+        Action::Chore(janem_discord::Chore::DeleteThread(id)) => {
+            let id = id.to_string();
+            app.thread_open
+                .as_ref()
+                .filter(|(open, _)| *open == id)
+                .map(|(_, name)| name.clone())
+                .or_else(|| app.snapshot.threads.iter().find(|row| row.id == id).map(|row| row.name.clone()))
+        }
         _ => None,
     };
     if let Some(overlay) = &mut app.overlay {
@@ -13398,6 +13408,24 @@ mod tests {
         assert_eq!(handle_key(&mut app, ctrl_x()), Action::None);
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('t'))), Action::None);
         assert_eq!(app.notice.as_deref(), Some("there is no thread under the keys to close"));
+    }
+
+    #[test]
+    fn the_question_before_deleting_a_thread_names_it() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.thread_open = Some(("77".to_owned(), "the homelab box".to_owned()));
+        open_chores(&mut app);
+        // the list of what can be done to a thread is up; pick the one that deletes it
+        let overlay = app.overlay.as_mut().expect("the list is up");
+        overlay.selected = overlay
+            .items
+            .iter()
+            .position(|item| item.label.starts_with("delete"))
+            .expect("the row is there");
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        let asked = app.overlay.as_ref().expect("the question is up");
+        assert_eq!(asked.title.as_deref(), Some("delete the thread the homelab box?"));
     }
 
     #[test]

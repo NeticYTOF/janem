@@ -3508,6 +3508,15 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
             Action::None
         }
         Binding::OpenSelected => open_selected(app),
+        Binding::FollowThread => {
+            let Some(thread) = about_here(app) else {
+                app.notice = Some("there is no thread under the keys to follow".to_owned());
+                return Action::None;
+            };
+            // the same key does both, because a bell is a thing you ring and ring again
+            let followed = app.standings.get(&thread.0).is_some_and(|now| now.followed);
+            Action::Chore(janem_discord::Chore::Follow(thread, !followed))
+        }
         Binding::Acknowledge => {
             let guild = app.snapshot.guilds.get(app.guild_index).map(|row| row.id.clone());
             match guild {
@@ -13341,6 +13350,28 @@ mod tests {
         // picking it says why it does nothing, and the list stays so the next row can be picked
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
         assert_eq!(app.notice.as_deref(), Some("that is what it already is"));
+    }
+
+    #[test]
+    fn w_follows_the_thread_under_the_keys_and_w_again_stops_it() {
+        use janem_discord::{ChannelId, Chore, Standing};
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.thread_open = Some(("77".to_owned(), "a thread".to_owned()));
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Char('w'))),
+            Action::Chore(Chore::Follow(ChannelId(77), true))
+        );
+        // the same key stops it once the bell is rung
+        app.standings.insert(77, Standing { followed: true, ..Standing::default() });
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Char('w'))),
+            Action::Chore(Chore::Follow(ChannelId(77), false))
+        );
+        // with no thread under the keys it says so rather than following nothing
+        app.thread_open = None;
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('w'))), Action::None);
+        assert_eq!(app.notice.as_deref(), Some("there is no thread under the keys to follow"));
     }
 
     #[test]

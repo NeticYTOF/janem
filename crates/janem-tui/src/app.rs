@@ -7311,6 +7311,7 @@ pub(crate) const PALETTE: &[(&str, crate::keymap::Binding, &str)] = {
         ("how loud each person in the call is", Binding::CallAudio, "voice"),
         ("every thread in this server", Binding::Threads, "thread"),
         ("mark channel read", Binding::Acknowledge, "channel"),
+        ("follow the thread under the keys", Binding::FollowThread, "thread"),
         ("jump to the first message you have not read", Binding::JumpUnread, "channel"),
         ("jump to the newest message", Binding::Newest, "channel"),
         ("half a page up", Binding::HalfPageUp, "channel"),

@@ -92,6 +92,8 @@ pub enum Binding {
     MembersMore,
     /// mark this server read
     Acknowledge,
+    /// follow the thread under the keys, or stop following it
+    FollowThread,
     /// start a thread on the selected message
     ThreadNew,
     /// open the thread on the selected message
@@ -222,7 +224,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 85] = [
+    pub const ALL: [Binding; 86] = [
         Binding::RemoveLastAttachment,
         Binding::CopyChannelId,
         Binding::MoveDown,
@@ -253,6 +255,7 @@ impl Binding {
         Binding::MessageDelete,
         Binding::Pins,
         Binding::Acknowledge,
+        Binding::FollowThread,
         Binding::MembersMore,
         Binding::Compose,
         Binding::Search,
@@ -350,6 +353,7 @@ impl Binding {
         Binding::PreviewBig => "preview-big",
             Binding::MembersMore => "members_more",
             Binding::Acknowledge => "acknowledge",
+        Binding::FollowThread => "follow_thread",
             Binding::ThreadNew => "thread_new",
             Binding::Threads => "threads",
             Binding::ThreadEdit => "thread_edit",
@@ -443,6 +447,7 @@ impl Binding {
         Binding::PreviewBig => "make a watched screen share big, or small again",
             Binding::MembersMore => "load more members",
             Binding::Acknowledge => "mark this server read",
+        Binding::FollowThread => "follow the thread under the keys, or stop following it",
             Binding::ThreadNew => "start a thread",
             Binding::Threads => "every active thread in this server",
             Binding::ThreadEdit => "rename the open thread, or archive it",
@@ -507,6 +512,7 @@ impl Binding {
             | Binding::ThreadOpen
             | Binding::ThreadNew
             | Binding::ThreadEdit
+            | Binding::FollowThread
             | Binding::MessageReply
             | Binding::MessageEdit
             | Binding::MessageDelete
@@ -856,6 +862,8 @@ impl Keymap {
         set(Binding::MessageDelete, &[plain(KeyCode::Char('d'))]);
         set(Binding::Pins, &[plain(KeyCode::Char('P'))]);
         set(Binding::Acknowledge, &[plain(KeyCode::Char('A'))]);
+    // w for watch: it is the row that says "tell me when it moves", and b is already back
+    set(Binding::FollowThread, &[plain(KeyCode::Char('w'))]);
         set(Binding::MembersMore, &[plain(KeyCode::Char('n'))]);
         set(Binding::Compose, &[plain(KeyCode::Char('i'))]);
         // u for unread: the one letter left that a chat client would reach for

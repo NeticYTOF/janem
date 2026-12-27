@@ -80,6 +80,11 @@ struct Cli {
     #[arg(long, global = true)]
     focus: Option<String>,
 
+    /// which row of the rail the dumped screen is on, counting from nothing, so a server's or a
+    /// channel's actions can be drawn
+    #[arg(long, global = true, value_name = "ROW")]
+    guild: Option<usize>,
+
     /// draw what is asked for this many milliseconds after it happened, on its way in
     #[arg(long, global = true, value_name = "MS")]
     after: Option<f64>,
@@ -202,6 +207,9 @@ fn main() -> anyhow::Result<()> {
                 "members" => Pane::Members,
                 other => anyhow::bail!("there is no pane called {other}"),
             };
+        }
+        if let Some(at) = cli.guild {
+            app.guild_index = at;
         }
         // the screen before anything happened to it, long enough ago to have settled
         let passes = |app: &App, ms: f64| {

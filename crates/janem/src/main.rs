@@ -248,6 +248,12 @@ fn main() -> anyhow::Result<()> {
             app.forum = Some(("c3".to_owned(), name.clone()));
             app.snapshot.messages.clear();
             app.snapshot.channel_name = name.clone();
+            // a forum is narrowed by its tags, so the list has them to offer: the ones
+            // the posts wear and one that nothing wears yet
+            app.forum_tag_list = vec![
+                ("1".to_owned(), "art".to_owned()),
+                ("2".to_owned(), "help".to_owned()),
+            ];
             // one post is pinned and one is shut, so a frame shows both marks beside the tags of
             // the post that carries one
             if let Some(post) = app.snapshot.posts.first()

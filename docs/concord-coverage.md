@@ -172,7 +172,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | CHAN-015 | partial | read, unread and a count of mentions, `tui/adapter.rs` channel_row. missing: the level for what is told without a mention |
 | CHAN-016 | implemented | `discord/state.rs` apply_unreads and apply_ack |
 | CHAN-017 | implemented | `tui/ui/forum.rs` grid draws tiles with tags, the first picture, and "pinned", "locked", "closed" or a pair of them on the row the tags keep, from `App::standings` |
-| CHAN-018 | partial | `tui/run.rs` dispatch on ForumFilter walks the tags one press at a time. missing: a row that shows them |
+| CHAN-018 | implemented | `tui/run.rs` `chores` gives the open forum's own tags a row each, "tag: all (now)" marks the unfiltered view, and `pick_chore` narrows the posts to the tag picked and puts the box away. the frame shows the rows at 80x24 and 140x40. tested by `a_forum_can_be_narrowed_to_a_tag_from_its_own_list` |
 | CHAN-019 | partial | an empty channel says so in the conversation and what bars writing is over the box, `tui/ui/write.rs` banner. missing: a state of its own for a conversation not begun yet |
 | CHAN-020 | partial | a draft and its suggestions stay with their channel. missing: there is no draft translation to stop, and a paste is not called off |
 | CHAN-021 | implemented | `discord/client.rs` run_loop on a second READY |

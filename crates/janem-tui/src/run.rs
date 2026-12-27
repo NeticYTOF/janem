@@ -7091,6 +7091,19 @@ fn chores(app: &App) -> Vec<(String, Action)> {
     use janem_discord::{ChannelId, Chore, GuildId};
     let number = |id: &str| id.parse::<u64>().ok();
     let mut out: Vec<(String, Action)> = Vec::new();
+    // a forum's posts can be narrowed to one of its tags, and the rows say which one is on.
+    // they come before the thread's own actions, because they are about which posts are here
+    if app.forum.is_some() && !app.forum_tag_list.is_empty() {
+        let all = app.post_filter.is_none();
+        out.push((
+            if all { "tag: all (now)".to_owned() } else { "tag: all".to_owned() },
+            Action::None,
+        ));
+        for (id, name) in &app.forum_tag_list {
+            let now = app.post_filter.as_deref() == Some(id.as_str());
+            out.push((format!("tag: {name}{}", if now { " (now)" } else { "" }), Action::None));
+        }
+    }
     let server = app.selected_guild().filter(|row| row.id != "dm").and_then(|row| number(&row.id)).map(GuildId);
     // one row opens the lengths, because seven rows of them push everything else off the list
     let quieting = |out: &mut Vec<(String, Action)>, guild: Option<GuildId>, channel: Option<ChannelId>| {
@@ -7431,6 +7444,17 @@ fn pick_chore(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
     }
     // "mute for" and "notify me" open their choices in the same box rather than putting them all
     // in the list, and escape goes back to the list they were picked out of
+    // a tag row narrows the posts to that tag, and "tag: all" shows them all again
+    if let Some(name) = label.strip_prefix("tag: ") {
+        let name = name.trim_end_matches(" (now)");
+        app.post_filter = if name == "all" {
+            None
+        } else {
+            app.forum_tag_list.iter().find(|(_, tag)| tag == name).map(|(id, _)| id.clone())
+        };
+        app.close_overlay();
+        return Action::None;
+    }
     // the folders are a list of their own rather than a step of this one, so the row opens it
     // the way the key does
     if label == "folders" {
@@ -10926,6 +10950,24 @@ mod tests {
         }
         assert!(app.voice.is_none(), "the call is left");
         assert_eq!(app.voice_state, "left voice");
+    }
+
+    #[test]
+    fn a_forum_can_be_narrowed_to_a_tag_from_its_own_list() {
+        let mut app = main_app();
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        app.forum_tag_list = vec![("1".to_owned(), "art".to_owned()), ("2".to_owned(), "help".to_owned())];
+        app.focus = Pane::Messages;
+        let labels: Vec<String> = chores(&app).iter().map(|(words, _)| words.clone()).collect();
+        assert!(labels.contains(&"tag: all (now)".to_owned()), "{labels:?}");
+        assert!(labels.contains(&"tag: art".to_owned()), "{labels:?}");
+        // picking a tag narrows the posts to it and puts the box away
+        let _ = handle_key(&mut app, key(KeyCode::Char('.')));
+        let overlay = app.overlay.as_mut().expect("the list is up");
+        overlay.selected = overlay.items.iter().position(|item| item.label == "tag: art").expect("the row");
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(app.post_filter.as_deref(), Some("1"));
+        assert!(app.overlay.is_none(), "the box goes once a tag is picked");
     }
 
     #[test]

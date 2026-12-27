@@ -48,7 +48,12 @@ not the code.
      pane's bottom frame and the frame and the "18 more (n)" hint are drawn after the popup, so
      the tail comes back; and shortening the form's card by a row in `place()` changed nothing,
      which means the form drawn under a box is not going through the `back_to` branch of `shape`
-     at all. read `popup::draw` from the top before trying a fourth thing.
+     at all. a fourth attempt shortened the height that `draw` computes rather than the card
+     `place` returns, and the tail was still there, which settles it: the settings form drawn
+     under the box is full the width of the pane (its rows run to the right edge and the tail is
+     its bottom-right corner sitting on the pane's frame), so it is not going through the 46-wide
+     `back_to` branch of `shape` at all. read `popup::draw` from the top, and find what draws the
+     form full width before touching `shape` again.
    - `POPUP-033` is half done: the fetcher reports bytes (`rest.rs::download_to_with` pours them
      through `ClientEvent::AttachmentProgress`) and the row says how far it has got. what is not
      proven is a real multi-megabyte fetch from a live session, because the files this account

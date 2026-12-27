@@ -38,6 +38,7 @@ this is the list to check anything against.
 | `--state NAME` | `ready`, `dms`, `empty`, `loading`, `reconnecting`, `offline`, `long`, `busy` |
 | `--overlay NAME` | a popup over the screen; `--closing` with `--after` draws it on its way out |
 | `--focus servers\|channels\|messages\|members` | which pane the keys are in |
+| `--guild N` | which row of the rail the frame is on, counting from nothing, so a frame can be of one server's channels or actions rather than whichever row the state left the rail on |
 | `--after MS` | the frame that many milliseconds after whatever was asked for, on its way in |
 | `--press KEYS` | keys pressed before the frame, a space between one and the next |
 | `--notice said\|done\|wrong` | a card up, at rest, as if something had just happened, before any keys are pressed: with `--press esc` it is the card and then esc taking it away. any other words are the notice itself, for looking at a long one |
@@ -49,6 +50,11 @@ this is the list to check anything against.
 | `--latest VERSION` | the version-is-out notice, without a network |
 | `--deafened` | the frame as a deafened account |
 | `--scenery`, `--look NAME` | the look's scene, and which look |
+
+`--overlay row-actions` draws `App::chores`, and only the key that opens the menu fills it, so a
+dump of it shows the card's own menu whatever `--focus` and `--guild` say. no server's or channel's
+action rows can be photographed until `open_overlay` fills `chores` for the focused pane, which is
+why GUILD-004a and GUILD-004d are test-proven only.
 
 The overlays named `bio`, `name`, `picture`, `pronouns`, `nickname` and `prompt` open the prompts
 the card and the status row open, through the same code the key goes through, so a prompt can be

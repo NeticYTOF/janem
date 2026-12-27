@@ -141,7 +141,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | id | verdict | where, or what is missing |
 | --- | --- | --- |
 | CHAN-001 | partial | `tui/ui/side.rs` channels draws categories that fold, and a forum's posts in their place. missing: threads as branches under their channel |
-| CHAN-002 | partial | `tui/ui/side.rs` glyph marks voice and forum channels. missing: marks for announcements, stages and groups |
+| CHAN-002 | implemented | `tui/ui/side.rs` glyph marks voice, forum, announcement, stage and group channels, and a group dm shows its mark where a person's presence would be (the theme's `group_channel`, added in `tui/icons.rs`); the frames at 80x24 and 140x40 show `◈` beside a group dm |
 | CHAN-003 | partial | they are listed by name with who is around, and now two rows to a person: a three cell block with their first letter, the name after the dot, what they are doing on the second row cut at a whole word. the block is marked for the sharp pass, which puts the picture in when it lands. missing: no frame has shown the picture itself, or any of it at 80x24. 7e4dae6 b707dec |
 | CHAN-004 | implemented | `tui/ui/side.rs` channels keeps the category over what matches |
 | CHAN-005a | implemented | `tui/run.rs` dispatch on Voice joins the voice channel under the cursor, and leaves the call when there already is one (one key, two directions), tested by `the_voice_key_leaves_the_call_it_is_already_in` |

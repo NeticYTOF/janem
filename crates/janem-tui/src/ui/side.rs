@@ -402,6 +402,9 @@ pub(super) fn glyph(theme: &Theme, channel: &ChannelRow) -> &'static str {
         theme.icons.voice_channel
     } else if channel.is_forum {
         theme.icons.forum_channel
+    } else if channel.is_group {
+        // a dm with several people in it, which the name alone does not say
+        theme.icons.group_channel
     } else if channel.is_news {
         // a channel the server posts in reads as one at a glance rather than only by name
         theme.icons.announcement_channel
@@ -541,7 +544,12 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
         // nearly everything is a place to talk, so only what is not says what it is, at the end
         // of its row where it leaves the names in one straight column
         if right.is_empty()
-            && (channel.is_voice || channel.is_forum || channel.is_news || channel.is_stage)
+            && (channel.is_voice
+                || channel.is_forum
+                || channel.is_news
+                || channel.is_stage
+                // a group dm says so here too: it has no single person to be around
+                || channel.is_group)
         {
             right.push(Span::styled(glyph(theme, channel), theme.style(Token::Faint)));
         }

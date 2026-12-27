@@ -14,6 +14,8 @@ pub struct Icons {
     pub category: &'static str,
     /// a forum channel
     pub forum_channel: &'static str,
+    /// a dm with more than one person in it
+    pub group_channel: &'static str,
     /// an announcement channel
     pub announcement_channel: &'static str,
     /// a stage channel, where people listen rather than talk
@@ -61,6 +63,8 @@ impl Icons {
             voice_channel: "\u{266a}",
             category: "\u{25be}",
             forum_channel: "\u{2261}",
+            // a group: a diamond, because the ring is a stage and the arrow is a thread
+            group_channel: "\u{25c8}",
             announcement_channel: "\u{25b6}",
             // a stage: a ring rather than the note a voice channel carries
             stage_channel: "\u{25c9}",
@@ -91,6 +95,7 @@ impl Icons {
             voice_channel: "~",
             category: "v",
             forum_channel: "=",
+            group_channel: "@",
             announcement_channel: "!",
             stage_channel: "o",
             thread: ">",

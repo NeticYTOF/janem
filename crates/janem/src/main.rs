@@ -191,6 +191,17 @@ fn main() -> anyhow::Result<()> {
             app.screen = Screen::Login(login_fixture(&cli.login_state)?);
         } else {
             main_fixture(&mut app, &cli.state)?;
+        // one of the dms is a group, so a frame can show the mark that says so. it goes in
+        // both lists because the rail draws the dm list as the channel list when it is on dms
+        if let Some(mut group) = app.snapshot.dms.first().cloned() {
+            group.id = "900000000000000009".to_owned();
+            group.name = "agneya, orry, sleepy".to_owned();
+            group.is_group = true;
+            if app.snapshot.channels.iter().any(|row| row.id == app.snapshot.dms[0].id) {
+                app.snapshot.channels.push(group.clone());
+            }
+            app.snapshot.dms.push(group);
+        }
         }
         if cli.deafened {
             app.self_deaf.set(true);

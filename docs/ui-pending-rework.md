@@ -1383,3 +1383,16 @@ there now, and it failed first on the wrong assertion: `j` in the message list d
 `message_index` in that fixture, so the test now checks that tab still moves the focus, which is
 what "not stuck" actually means.
 
+
+## A mute with no end time read as no mute
+
+`standing()` keeps a mute as `Option<Option<DateTime>>`: the outer one is whether the channel is
+in the list at all, the inner one is when the quiet ends, and an inner `None` means until it is
+undone. It was read with `.copied().flatten()`, which collapses "muted until I say otherwise"
+into "not muted" - so the ordinary mute, the one with no timer, came back as `muted: false`
+while `is_unread` correctly kept the channel quiet. The row that shows a mute, and anything else
+asking `standing()`, disagreed with the list beside it.
+
+Found by running `cargo test --workspace` for the first time since the examples broke: the
+discord crate had a failing test for it that nothing was running.
+

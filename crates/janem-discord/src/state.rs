@@ -606,10 +606,17 @@ impl Cache {
         if row.is_none() && !self.guilds.iter().any(|guild| guild.id.0 == id) {
             return None;
         }
-        let quiet = self.muted.get(&id).copied().flatten().filter(|until| *until > chrono::Utc::now());
+        // a mute with no end time lasts until it is undone, so the inner None means quiet
+        // rather than the absence of it: flattening the two together made every mute made
+        // without an end look like no mute at all
+        let quiet = self.muted.get(&id).copied().and_then(|until| match until {
+            None => Some(None),
+            Some(at) if at > chrono::Utc::now() => Some(Some(at)),
+            Some(_) => None,
+        });
         Some(Standing {
             muted: quiet.is_some(),
-            muted_until: quiet.map(|until| until.timestamp_millis()),
+            muted_until: quiet.flatten().map(|until| until.timestamp_millis()),
             level: self.levels.get(&id).copied(),
             followed: self.followed.contains(&ChannelId(id)),
             locked: row.is_some_and(Channel::is_locked),

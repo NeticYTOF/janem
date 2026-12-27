@@ -161,6 +161,8 @@ pub struct ChannelRow {
     pub is_news: bool,
     /// a stage channel, where a few speak and everybody else listens
     pub is_stage: bool,
+    /// a dm with more than one person in it, so its name is a list of names rather than one
+    pub is_group: bool,
     /// unread
     pub unread: bool,
     /// mentions
@@ -6192,13 +6194,13 @@ pub fn mock_snapshot() -> Snapshot {
     ];
 
     let channels = vec![
-        ChannelRow { id: "c0".into(), name: "TEXT CHANNELS".into(), is_category: true, is_voice: false, is_forum: false, is_news: false, is_stage: false, unread: false, mentions: 0, slow_mode: 0, around: None },
-        ChannelRow { id: "900000000000000001".into(), name: "general".into(), is_category: false, is_voice: false, is_forum: false, is_news: false, is_stage: false, unread: true, mentions: 0, slow_mode: 0, around: None },
-        ChannelRow { id: "c2".into(), name: "help".into(), is_category: false, is_voice: false, is_forum: false, is_news: false, is_stage: false, unread: true, mentions: 2, slow_mode: 0, around: None },
-        ChannelRow { id: "c3".into(), name: "showcase".into(), is_category: false, is_voice: false, is_forum: true, is_news: false, is_stage: false, unread: false, mentions: 0, slow_mode: 0, around: None },
-        ChannelRow { id: "c4".into(), name: "off-topic".into(), is_category: false, is_voice: false, is_forum: false, is_news: true, is_stage: false, unread: false, mentions: 0, slow_mode: 0, around: None },
-        ChannelRow { id: "c5".into(), name: "VOICE".into(), is_category: true, is_voice: false, is_forum: false, is_news: false, is_stage: false, unread: false, mentions: 0, slow_mode: 0, around: None },
-        ChannelRow { id: "c6".into(), name: "lounge".into(), is_category: false, is_voice: true, is_forum: false, is_news: false, is_stage: true, unread: false, mentions: 0, slow_mode: 0, around: None },
+        ChannelRow { id: "c0".into(), name: "TEXT CHANNELS".into(), is_category: true, is_voice: false, is_forum: false, is_news: false, is_stage: false, is_group: false, unread: false, mentions: 0, slow_mode: 0, around: None },
+        ChannelRow { id: "900000000000000001".into(), name: "general".into(), is_category: false, is_voice: false, is_forum: false, is_news: false, is_stage: false, is_group: false, unread: true, mentions: 0, slow_mode: 0, around: None },
+        ChannelRow { id: "c2".into(), name: "help".into(), is_category: false, is_voice: false, is_forum: false, is_news: false, is_stage: false, is_group: false, unread: true, mentions: 2, slow_mode: 0, around: None },
+        ChannelRow { id: "c3".into(), name: "showcase".into(), is_category: false, is_voice: false, is_forum: true, is_news: false, is_stage: false, is_group: false, unread: false, mentions: 0, slow_mode: 0, around: None },
+        ChannelRow { id: "c4".into(), name: "off-topic".into(), is_category: false, is_voice: false, is_forum: false, is_news: true, is_stage: false, is_group: false, unread: false, mentions: 0, slow_mode: 0, around: None },
+        ChannelRow { id: "c5".into(), name: "VOICE".into(), is_category: true, is_voice: false, is_forum: false, is_news: false, is_stage: false, is_group: false, unread: false, mentions: 0, slow_mode: 0, around: None },
+        ChannelRow { id: "c6".into(), name: "lounge".into(), is_category: false, is_voice: true, is_forum: false, is_news: false, is_stage: true, is_group: false, unread: false, mentions: 0, slow_mode: 0, around: None },
     ];
 
     let messages = vec![
@@ -6374,7 +6376,7 @@ pub fn mock_snapshot() -> Snapshot {
             name: "sleepy".into(),
             is_category: false,
             is_voice: false,
-            is_forum: false, is_news: false, is_stage: false,
+            is_forum: false, is_news: false, is_stage: false, is_group: false,
             unread: true,
             mentions: 0,
             slow_mode: 0,

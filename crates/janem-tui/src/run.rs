@@ -13581,7 +13581,7 @@ mod tests {
             is_voice: true,
             is_forum: false,
             is_news: false,
-            is_stage: false,
+            is_stage: false, is_group: false,
             unread: false,
             mentions: 0,
             slow_mode: 0,

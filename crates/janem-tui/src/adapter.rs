@@ -471,6 +471,8 @@ fn channel_row(cache: &janem_discord::Cache, channel: &Channel) -> ChannelRow {
         // an announcement channel is one the server posts in, not one people talk in
         is_news: channel.kind == 5,
         is_stage: channel.kind == 13,
+        // a group dm is one with more than one person in it, and its name is the people
+        is_group: channel.kind == 3 || channel.recipients.as_ref().is_some_and(|people| people.len() > 1),
         unread: cache.is_unread(channel.id),
         slow_mode: channel.rate_limit_per_user.unwrap_or(0) as u64,
         around: person.and_then(|person| cache.around(person)),

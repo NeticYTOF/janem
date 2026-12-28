@@ -191,7 +191,7 @@ pub fn snapshot(
         }));
 
         // no guild means the dm rail is selected, and the channel list is the dms
-        let channels = match guild {
+        let mut channels: Vec<ChannelRow> = match guild {
             Some(guild_id) => cache
                 .channels(guild_id)
                 .into_iter()
@@ -201,6 +201,17 @@ pub fn snapshot(
                 .collect(),
             None => dms.iter().map(|channel| channel_row(cache, channel)).collect(),
         };
+
+        // a channel this account may not view is listed as shut rather than left out: leaving
+        // it out says the room is not there, and somebody then hunts for a room that is right there
+        if let Some(guild_id) = guild {
+            let shut = cache
+                .closed_channels(guild_id)
+                .into_iter()
+                .filter(|channel| !matches!(channel.kind, 10..=12))
+                .map(|channel| channel_row(cache, channel));
+            channels.extend(shut);
+        }
 
         // the emoji of the server being read, so a picker can offer what people here
         // actually use rather than only the unicode table
@@ -486,6 +497,7 @@ fn channel_row(cache: &janem_discord::Cache, channel: &Channel) -> ChannelRow {
         _ => None,
     };
     ChannelRow {
+        closed: cache.closed(channel.id),
         id: channel.id.to_string(),
         name: channel.display_name(),
         is_category: channel.is_category(),

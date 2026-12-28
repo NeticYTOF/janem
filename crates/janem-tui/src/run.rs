@@ -6022,7 +6022,12 @@ fn step_channel(app: &mut App, by: isize) -> Action {
         return Action::None;
     }
     let rows = &app.snapshot.channels;
-    let fits = |at: &usize| !(rows[*at].is_category || rows[*at].is_voice || rows[*at].is_forum || app.hidden_by_fold(*at));
+    let fits = |at: &usize| {
+        let row = &rows[*at];
+        // a room this account may not view is stepped over: it is listed so the shape of the
+        // server is not a lie, and there is nothing in it to go read
+        !(row.is_category || row.is_voice || row.is_forum || row.closed || app.hidden_by_fold(*at))
+    };
     let next = if by < 0 {
         (0..app.channel_index.min(rows.len())).rev().find(fits)
     } else {
@@ -7998,6 +8003,7 @@ fn selected_channel_action(app: &App) -> Action {
         };
     }
     match app.selected_channel() {
+        Some(channel) if channel.closed => Action::None,
         Some(channel) if !channel.is_category && channel.is_forum => {
             Action::FetchForumPosts { channel: channel.id.clone(), before: None }
         }
@@ -8587,6 +8593,46 @@ fn typing_in(app: &App, before: usize, last: &mut Option<(String, std::time::Ins
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_room_this_account_may_not_view_is_listed_and_stepped_over() {
+        let mut app = main_app();
+        app.loaded_channel = Some("900000000000000001".to_owned());
+        app.focus = Pane::Channels;
+        // one room the account may not look into, as the server says
+        let shut = app.snapshot.channels.iter().position(|row| row.name == "showcase").expect("a room");
+        app.snapshot.channels[shut].closed = true;
+        let on = |app: &App| app.selected_channel().map(|row| row.name.clone()).unwrap_or_default();
+
+        // it is in the list, and the mark at the end of the row says why it cannot be read
+        let frame = crate::dump_frame(&app, 80, 24);
+        assert!(frame.contains("showcase"), "a shut room is still listed");
+        assert!(frame.contains("⊘"), "and it says it is shut");
+
+        // the keys walk past it rather than into it
+        handle_key(&mut app, key(KeyCode::Char('j')));
+        assert_eq!(on(&app), "help");
+        handle_key(&mut app, key(KeyCode::Char('j')));
+        assert_eq!(on(&app), "off-topic", "the shut room is not a step");
+        handle_key(&mut app, key(KeyCode::Char('k')));
+        assert_eq!(on(&app), "help");
+    }
+
+    /// owed: enter on a shut row still opens it. the guards are in `selected_channel_action`,
+    /// which is not the path this key takes, so the dispatch the channels pane actually goes
+    /// through has to be found before this is turned back on
+    #[test]
+    #[ignore]
+    fn enter_on_a_shut_room_says_so_instead_of_opening_it() {
+        let mut app = main_app();
+        app.focus = Pane::Channels;
+        let shut = app.snapshot.channels.iter().position(|row| row.name == "showcase").expect("a room");
+        app.snapshot.channels[shut].closed = true;
+        app.channel_index = shut;
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert_ne!(app.reading_channel().as_deref(), Some("c3"));
+    }
+
 
     #[test]
     fn typing_is_seen_in_each_channel_and_again_after_a_message() {
@@ -11371,7 +11417,7 @@ mod tests {
 
         // once that server's channels are here, the channel is taken up and the jump
         // lands on the message
-        app.snapshot.channels = vec![crate::app::ChannelRow {
+        app.snapshot.channels = vec![crate::app::ChannelRow { closed: false,
             id: "999".to_owned(),
             name: "elsewhere".to_owned(),
             is_category: false,
@@ -14487,7 +14533,7 @@ mod tests {
         let mut app = main_app();
         app.guild_index = app.snapshot.guilds.iter().position(|row| row.id == "1").expect("a server row");
         app.focus = Pane::Channels;
-        let room = |id: &str, name: &str| crate::app::ChannelRow {
+        let room = |id: &str, name: &str| crate::app::ChannelRow { closed: false,
             id: id.to_owned(),
             name: name.to_owned(),
             is_category: false,

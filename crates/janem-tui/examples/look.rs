@@ -108,7 +108,7 @@ fn busy(app: &mut App, dms: bool) {
     app.closed_folders = vec!["f2".into(), "f3".into()];
     let row = |at: usize, name: &str| {
         let (kind, name) = name.split_at(1);
-        ChannelRow {
+        ChannelRow { closed: false,
             id: format!("b{at}"),
             name: name.into(),
             is_category: kind == "=",

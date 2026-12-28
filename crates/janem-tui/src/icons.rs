@@ -8,6 +8,8 @@ pub struct Icons {
     pub selection: &'static str,
     /// a text channel
     pub text_channel: &'static str,
+    /// a channel this account may not view: it is there, and shut
+    pub closed_channel: &'static str,
     /// a voice channel
     pub voice_channel: &'static str,
     /// a category header
@@ -59,6 +61,7 @@ impl Icons {
     pub const fn nerd() -> Self {
         Self {
             selection: "\u{258c} ",
+            closed_channel: "⊘",
             text_channel: "#",
             voice_channel: "\u{266a}",
             category: "\u{25be}",
@@ -91,6 +94,7 @@ impl Icons {
     pub const fn unicode() -> Self {
         Self {
             selection: "> ",
+            closed_channel: "⊘",
             text_channel: "#",
             voice_channel: "~",
             category: "v",

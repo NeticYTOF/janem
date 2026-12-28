@@ -394,7 +394,10 @@ fn waiting(app: &App, key: &str, threads: u32, mentions: u32, unread: bool) -> V
 
 /// what a channel is, in one cell
 pub(super) fn glyph(theme: &Theme, channel: &ChannelRow) -> &'static str {
-    if channel.is_stage {
+    if channel.closed {
+        // a room this account may not view: the mark says so before the name is read
+        theme.icons.closed_channel
+    } else if channel.is_stage {
         // a stage is a voice channel nobody may talk in: the mark says which it is before
         // the row is read
         theme.icons.stage_channel
@@ -549,7 +552,8 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
         // nearly everything is a place to talk, so only what is not says what it is, at the end
         // of its row where it leaves the names in one straight column
         if right.is_empty()
-            && (channel.is_voice
+            && (channel.closed
+                || channel.is_voice
                 || channel.is_forum
                 || channel.is_news
                 || channel.is_stage
@@ -572,7 +576,11 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
             f32::from(channel.unread || channel.mentions > 0),
             400.0,
         );
-        let color = if (here && focused) || open {
+        let color = if channel.closed {
+            // a room this account may not view: it is drawn, and drawn quiet, because there
+            // is nothing in it to go and read
+            theme.color(Token::Faint)
+        } else if (here && focused) || open {
             theme.color(Token::TextStrong)
         } else {
             paint::mix(theme.color(Token::Muted), theme.color(Token::Unread), loud)

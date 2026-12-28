@@ -413,7 +413,7 @@ fn main() -> anyhow::Result<()> {
                 // a call with two people in it, so the card has something to say
                 // a call is in a voice channel, and moving somebody needs the room's number,
                 // so the fixture gives its channels numbers rather than the mock's letters
-                let room = |id: &str, name: &str| janem_tui::app::ChannelRow {
+                let room = |id: &str, name: &str| janem_tui::app::ChannelRow { closed: false,
                     id: id.to_owned(),
                     name: name.to_owned(),
                     is_category: false,
@@ -2074,6 +2074,13 @@ fn main_fixture(app: &mut App, name: &str) -> anyhow::Result<()> {
     app.guild_index = 1;
     let room = &mut app.snapshot;
     match name {
+        // a server with one room in it the account may not look into: the room is in the list,
+        // drawn quiet, and the mark at the end of its row says why
+        "shut" => {
+            if let Some(at) = room.channels.iter().position(|row| row.name == "showcase") {
+                room.channels[at].closed = true;
+            }
+        }
         "ready" => {}
         "dms" => {
             app.guild_index = 0;

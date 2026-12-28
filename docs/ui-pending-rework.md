@@ -1996,7 +1996,11 @@ person the keys are on, reading the hush state the row reads, asking for `permis
 does, and saying which way it went. It says "the keys are on nobody in a call" when there is no one under
 the cursor, and "you cannot mute people here" when the permission is not held. Frames: `--overlay keymap
 --press 'm u t e'` at 80x24 and 140x40, where the row reads whole at 140 and is cut at 80 like the other
-long ones. Deafen and disconnect are the same shape and are not built yet.
+long ones. Deafening is the row beside it and the same shape: `ctrl+x e` (`run::server_deafen_under_keys`), asking
+for `permission::DEAFEN` and saying "deafening" or "undeafening", or "you cannot deafen people here" when
+the permission is not held. Frame: `--overlay keymap --press 'd e a f e n'` at 80x24 and 140x40, where the
+row reads "server deafen the person under the keys" whole at 140 and is cut at 80. Disconnect is the same
+shape and is not built yet.
 
 The three fields for the three questions are the one shape worth changing: they want to be one enum the
 day a fourth question is added.

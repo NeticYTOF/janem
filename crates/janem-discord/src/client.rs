@@ -3480,7 +3480,17 @@ mod tests {
             let (nonce, url, filename) = ("1".to_owned(), format!("{base}/{what}"), what.to_owned());
             bench.commands.send(Command::FetchAttachment { nonce, message_id: MessageId(5), url, filename, keep }).await.unwrap();
             let wait = std::time::Duration::from_secs(20);
-            tokio::time::timeout(wait, bench.events.recv()).await.expect("nothing came of it").unwrap()
+            // a file somebody asked to keep says how far it has got while it comes, so the
+            // answer is the first thing said about it that is not a progress note
+            loop {
+                let came = tokio::time::timeout(wait, bench.events.recv())
+                    .await
+                    .expect("nothing came of it")
+                    .unwrap();
+                if !matches!(came, ClientEvent::AttachmentProgress { .. }) {
+                    return came;
+                }
+            }
         };
         let drawn = fetch(false, "film.mp4").await;
         let kept = fetch(true, "film.mp4").await;

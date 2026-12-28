@@ -101,6 +101,8 @@ pub enum Binding {
     /// take the row under the cursor off the list it is in. a key of one overlay's own: it is
     /// read only while that overlay is open, so delete out in the lists is still free
     ForgetRow,
+    /// tick the answer under the cursor in a poll's list, without sending it
+    TickPoll,
     /// open your own card, the one that says what your name, bio and picture are
     OwnProfile,
     /// start a thread on the selected message
@@ -233,7 +235,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 90] = [
+    pub const ALL: [Binding; 91] = [
         Binding::RemoveLastAttachment,
         Binding::CopyChannelId,
         Binding::MoveDown,
@@ -268,6 +270,7 @@ impl Binding {
         Binding::MuteChannel,
         Binding::CloseThread,
         Binding::ForgetRow,
+        Binding::TickPoll,
         Binding::OwnProfile,
         Binding::MembersMore,
         Binding::Compose,
@@ -370,6 +373,7 @@ impl Binding {
         Binding::MuteChannel => "mute_channel",
         Binding::CloseThread => "close_thread",
         Binding::ForgetRow => "forget_row",
+        Binding::TickPoll => "tick_poll",
         Binding::OwnProfile => "own_profile",
             Binding::ThreadNew => "thread_new",
             Binding::Threads => "threads",
@@ -468,6 +472,7 @@ impl Binding {
         Binding::MuteChannel => "hush the server or channel under the keys for a while",
         Binding::CloseThread => "close the thread under the keys",
         Binding::ForgetRow => "take this row off the list",
+        Binding::TickPoll => "tick this answer, without sending it",
         Binding::OwnProfile => "your own card, and what it lets you change",
             Binding::ThreadNew => "start a thread",
             Binding::Threads => "every active thread in this server",
@@ -547,6 +552,7 @@ impl Binding {
             | Binding::MuteChannel => "channel",
             Binding::CloseThread => "thread",
             Binding::ForgetRow => "inbox",
+            Binding::TickPoll => "poll",
             // your card is not about the message, the channel or the thread under the
             // keys: it is about the account, so it is listed on its own
             Binding::OwnProfile => "you",
@@ -576,6 +582,7 @@ impl Binding {
     pub const fn scopes(self) -> &'static [&'static str] {
         match self {
             Binding::ForgetRow => &["inbox"],
+            Binding::TickPoll => &["poll"],
             _ => &[],
         }
     }
@@ -902,6 +909,8 @@ impl Keymap {
         set(Binding::Acknowledge, &[plain(KeyCode::Char('A'))]);
         // delete takes a row off the list it is in, which only the inbox has a use for
         set(Binding::ForgetRow, &[plain(KeyCode::Delete)]);
+        // space ticks an answer in a poll's list, which is the one place it means this
+        set(Binding::TickPoll, &[plain(KeyCode::Char(' '))]);
     // w for watch: it is the row that says "tell me when it moves", and b is already back
     set(Binding::FollowThread, &[plain(KeyCode::Char('w'))]);
     // x, because every letter that means hush is spoken for: m is mute, h is half a page,
@@ -1157,6 +1166,10 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
     fn lookup_where(&self, event: &KeyEvent, place: fn(Binding) -> bool) -> Option<Binding> {
         Binding::ALL
             .into_iter()
+            // a key that belongs to one overlay is read through that overlay's scope and
+            // nowhere else, so it must not answer for the shared key it shares: space in the
+            // poll's list ticks an answer, and space out in the lists opens the leader
+            .filter(|binding| binding.scopes().is_empty())
             .filter(|binding| place(*binding))
             .find(|binding| self.keys(*binding).iter().any(|key| key.matches(event)))
     }
@@ -1168,6 +1181,11 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
             for second in Binding::ALL.into_iter().skip(index + 1) {
                 // two keys only clash where both can be read: enter sending a message
                 // and enter opening a row are the same key in two different places
+                // a key with a scope is read only inside its overlay, and there it is asked
+                // before the shared table, so it does not clash with the key it shares
+                if !first.scopes().is_empty() || !second.scopes().is_empty() {
+                    continue;
+                }
                 if !((first.in_lists() && second.in_lists())
                     || (first.in_composer() && second.in_composer())
                     || (first.in_viewer() && second.in_viewer())

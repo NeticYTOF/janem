@@ -2016,7 +2016,11 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
             }
             // a poll's list is ticked with space and the list stays up, because the ticks
             // are the point and one press should not put it away
-            KeyCode::Char(' ') if kind == OverlayKind::Poll => {
+            _ if app
+                .keymap
+                .lookup_in_scope(&key, kind.scope())
+                .is_some_and(|binding| binding == crate::keymap::Binding::TickPoll) =>
+            {
                 tick_poll(app);
                 return Action::None;
             }
@@ -3535,6 +3539,13 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         Binding::OwnProfile => open_own_card(app),
         // a key of one overlay's own: out in the lists there is no row of the inbox to take
         // anything off, so it says where it does work
+        // a poll's list is the only place an answer is under the cursor, so out here the key
+        // says where it does work rather than ticking nothing
+        Binding::TickPoll => {
+            app.notice =
+                Some("that ticks an answer: the poll's list opens from the message's actions".to_owned());
+            Action::None
+        }
         Binding::ForgetRow => {
             app.notice = Some(format!(
                 "that takes a row off the inbox: {} opens it",
@@ -9937,6 +9948,12 @@ mod tests {
         // every key the keymap offers, which is the set that promises to do something
         let mut keys: Vec<(String, KeyEvent)> = Vec::new();
         for binding in crate::keymap::Binding::ALL {
+            // a key that belongs to one overlay is read only there, and none of the states
+            // below is an overlay: this walk is about the keys that promise something
+            // everywhere, and the scoped ones are walked by their own tests
+            if !binding.scopes().is_empty() {
+                continue;
+            }
             for binding_key in crate::keymap::Keymap::defaults().keys(binding) {
                 let mut modifiers = KeyModifiers::NONE;
                 if binding_key.ctrl {
@@ -16562,6 +16579,34 @@ mod tests {
         let mut app = main_app();
         app.open_overlay(OverlayKind::Palette);
         assert_eq!(handle_key(&mut app, key(KeyCode::Delete)), Action::None);
+    }
+
+    #[test]
+    fn the_polls_space_belongs_to_the_polls_list() {
+        let keymap = crate::keymap::Keymap::defaults();
+        let space = KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE);
+        assert_eq!(
+            keymap.lookup_in_scope(&space, "poll"),
+            Some(crate::keymap::Binding::TickPoll),
+            "the poll's list reads space"
+        );
+        assert_eq!(
+            keymap.lookup_in_scope(&space, "inbox"),
+            None,
+            "another list does not"
+        );
+        // and it is written under the poll's own table, with the other keys that belong to one
+        // overlay
+        let text = keymap.to_toml();
+        let at = text.find("[scope.poll]").expect("the poll's own table");
+        assert!(text[at..].contains("tick_poll"), "{text}");
+        // space is still the leader everywhere else, and the file does not call that a clash
+        assert_eq!(
+            keymap.lookup(&space),
+            Some(crate::keymap::Binding::Leader),
+            "space out in the lists"
+        );
+        assert!(keymap.conflicts().is_empty(), "{:?}", keymap.conflicts());
     }
 
     #[test]

@@ -1564,6 +1564,7 @@ impl OverlayKind {
     pub const fn scope(self) -> &'static str {
         match self {
             Self::Inbox => "inbox",
+            Self::Poll => "poll",
             _ => "",
         }
     }

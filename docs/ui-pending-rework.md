@@ -1769,3 +1769,27 @@ two places to keep in step.
 
 What is not done: the rest of the inline overlay keys - the poll list's space, the profile's tab - are
 still arms in the overlay's key match. They become scoped bindings the same way, one at a time.
+
+
+## The poll's space belongs to the poll's list (branch `work/agent-ui`, 2026-12-28)
+
+The second of the inline overlay keys to get a scope. Space ticks an answer in the poll's list and the
+list stays up, and everywhere else it is still the leader window - which is why it could not be a
+plain key: the plain alphabet and space are both spoken for.
+
+Three things had to move with it.
+
+1. `lookup` skips the bindings that have a scope. Without that, a scoped key answers for the shared
+   key it shares: `lookup(space)` found the poll's tick before the leader, and five leader tests said
+   so at once. A scoped key is read through its overlay's scope and nowhere else, and now the code
+   says exactly that.
+2. The file writes it under `[scope.poll]`, beside the inbox's delete, so both scoped keys are in one
+   place and neither appears among the keys that work everywhere.
+3. `conflicts()` no longer calls a scoped key a clash with the key it shares, because inside its
+   overlay the scoped one is asked first and outside it is not read at all.
+
+The test is `the_polls_space_belongs_to_the_polls_list`: the scope reads it, another overlay does not,
+the file writes it under the poll's table, space out in the lists is still the leader, and
+`conflicts()` is empty with the two of them on one key.
+
+What is left inline: the profile card's `tab`. It is next, and it needs the same treatment.

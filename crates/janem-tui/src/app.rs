@@ -7475,7 +7475,7 @@ pub(crate) const PALETTE: &[(&str, crate::keymap::Binding, &str)] = {
         ("server deafen the person under the keys", Binding::ServerDeafen, "channel"),
         ("disconnect the person under the keys from the call", Binding::Disconnect, "channel"),
         ("ring the call being read again", Binding::RingAgain, "channel"),
-        ("set how slowly the thread under the keys takes messages", Binding::ThreadPace, "thread"),
+        ("set how slowly the thread takes messages", Binding::ThreadPace, "thread"),
         ("take this row off the list", Binding::ForgetRow, "inbox"),
         ("ask the other half of your card", Binding::OtherHalf, "you"),
         (

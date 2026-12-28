@@ -2007,8 +2007,14 @@ it took out and "you cannot move people here" when the permission is not held. F
 Ringing a call again is a dm's row, so `ctrl+x g` (`run::ring_again`) rings the conversation being read and
 only while this account is in that call: a call nobody is in is one to start, not one to ring, and the line
 says "you are not in that call" otherwise. Frame: `--overlay keymap --press 'r i n g'` at 80x24 and 140x40.
+A thread's paces are the fourth kind of list key: `ctrl+x b` (`run::open_pace_lengths`) opens no wait
+through an hour in a box titled "slow mode", each row the chore for that many seconds. `b` and not `c`,
+because `ctrl+x c` already copies a channel's id - the keymap's own uniqueness test caught that on the first
+run. Frames: `--state ready --overlay pace-lengths` at 80x24 and 140x40, and `--overlay keymap --press
+'s l o w'` at both sizes.
+
 What is left in that list is pin in the forum, which needs a pinned flag on a post row that the rows do not
-carry yet, and the pace between messages.
+carry yet.
 
 The three fields for the three questions are the one shape worth changing: they want to be one enum the
 day a fourth question is added.

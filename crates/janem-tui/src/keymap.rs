@@ -526,7 +526,7 @@ impl Binding {
         Binding::ServerDeafen => "server deafen the person under the keys",
         Binding::Disconnect => "disconnect the person under the keys from the call",
         Binding::RingAgain => "ring the call being read again",
-        Binding::ThreadPace => "set how slowly the thread under the keys takes messages",
+        Binding::ThreadPace => "set how slowly the thread takes messages",
         Binding::ForgetRow => "take this row off the list",
         Binding::TickPoll => "tick this answer, without sending it",
         Binding::OtherHalf => "ask the other half of your card",

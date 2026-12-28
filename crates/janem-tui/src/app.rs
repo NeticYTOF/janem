@@ -7471,6 +7471,7 @@ pub(crate) const PALETTE: &[(&str, crate::keymap::Binding, &str)] = {
         ("turn the server's news off, or back on", Binding::ServerNews, "channel"),
         ("lock the thread under the keys, or open it again", Binding::LockThread, "thread"),
         ("pin the post under the keys in its forum, or take the pin off", Binding::PinPost, "thread"),
+        ("move the person under the keys in a call to another room", Binding::MoveToRoom, "channel"),
         ("delete the thread under the keys, after asking", Binding::DeleteThread, "thread"),
         ("close the thread after a quiet spell", Binding::QuietThread, "thread"),
         ("say how much of the server's news to get", Binding::ServerLevels, "channel"),

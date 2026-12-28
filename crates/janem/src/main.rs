@@ -459,6 +459,31 @@ fn main() -> anyhow::Result<()> {
                     janem_tui::app::VoiceRow::new("8".into(), "orry".into(), true, false),
                 ];
                 app.open_overlay(janem_tui::OverlayKind::CallAudio);
+            } else if kind == "move-rooms" {
+                // moving somebody to a room: a call to move them out of, and the list the chord
+                // opens over it, built by the chord's own function rather than written out here
+                let room = |id: &str, name: &str| janem_tui::app::ChannelRow { closed: false,
+                    id: id.to_owned(),
+                    name: name.to_owned(),
+                    is_category: false,
+                    is_voice: true,
+                    is_forum: false,
+                    is_news: false,
+                    is_stage: false, is_group: false,
+                    unread: false,
+                    mentions: 0,
+                    slow_mode: 0,
+                    around: None,
+                };
+                app.snapshot.channels = vec![room("6", "lounge"), room("7", "study"), room("8", "the desk")];
+                app.channel_index = 0;
+                app.focus = janem_tui::app::Pane::Channels;
+                app.voice = Some("6".to_owned());
+                app.voice_members = vec![
+                    janem_tui::app::VoiceRow::new("7".into(), "agneya".into(), false, false),
+                    janem_tui::app::VoiceRow::new("8".into(), "orry".into(), true, false),
+                ];
+                let _ = janem_tui::run::open_move_rooms(&mut app);
             } else if kind == "settings-images" {
                 // the pictures row is below the fold of the settings list, so the frame that
                 // shows it opens the list with the cursor already on it
@@ -2408,6 +2433,8 @@ fn overlay_kind(kind: &str) -> anyhow::Result<janem_tui::OverlayKind> {
     "move-to-folder" => janem_tui::OverlayKind::MoveToFolder,
     "streams" => janem_tui::OverlayKind::Streams,
     "call-audio" => janem_tui::OverlayKind::CallAudio,
+    // the rooms a person in a call can be moved to, drawn in the same box the row list uses
+    "move-rooms" => janem_tui::OverlayKind::RowActions,
         "confirm" => janem_tui::OverlayKind::Confirm,
         // the palette is a name of its own now: anything else is a misspelling, and a dump
         // that drew the palette for a name nobody checked is a frame that proves nothing

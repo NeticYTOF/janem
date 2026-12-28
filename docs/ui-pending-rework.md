@@ -2030,5 +2030,14 @@ the keys. `f` because the letters either side of it are spoken for and it is the
 does. Frame: `--overlay keymap --press 'p i n'` at 80x24 and 140x40, and the row says `ctrl+x f` beside
 "pin in the forum" the way every other row in that list now does.
 
+Moving a member between rooms was the last row with no key. The row was already there and already opened the
+rooms (`move <name>`), so `ctrl+x v` (`run::open_move_rooms`) opens the same box the row does, titled "move to",
+with the rooms that are not the one being read and nobody else's: the person is the one the keys are on in the
+call being read, the way the mute and disconnect rows read them. Out of a call it says "there is nobody in a
+call here to move" instead of opening an empty box. `v` because every letter that spells move is taken (m is a
+server mute, o the disconnect, e the deafen) and it is the one left of the word. Frames: `--overlay move-rooms`
+at 80x24 and 140x40, where the box reads "move to" over `study` and `the desk` with the call's own room left
+out, and `--overlay keymap --press 'm o v e'` at both sizes for the chord and its words.
+
 The three fields for the three questions are the one shape worth changing: they want to be one enum the
 day a fourth question is added.

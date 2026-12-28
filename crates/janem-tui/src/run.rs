@@ -1707,6 +1707,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
         Some(crate::keymap::Binding::ServerNews) => toggle_server_news(app),
         Some(crate::keymap::Binding::LockThread) => toggle_thread_lock(app),
         Some(crate::keymap::Binding::PinPost) => pin_post_under_keys(app),
+        Some(crate::keymap::Binding::MoveToRoom) => open_move_rooms(app),
         Some(crate::keymap::Binding::DeleteThread) => ask_to_delete_thread(app),
         Some(crate::keymap::Binding::QuietThread) => open_quiet_lengths(app),
         Some(crate::keymap::Binding::ServerLevels) => open_server_levels(app),
@@ -2823,6 +2824,23 @@ pub fn toggle_thread_lock(app: &mut App) -> Action {
     Action::Chore(janem_discord::Chore::Lock(thread, !locked))
 }
 
+/// the rooms a person in a call can be moved to, opened in the box the row list opens them in,
+/// the way the hush lengths are. the person is the one the keys are on in the call being read
+pub fn open_move_rooms(app: &mut App) -> Action {
+    let rows = move_rows(app);
+    if rows.is_empty() {
+        app.notice = Some("there is nobody in a call here to move".to_owned());
+        return Action::None;
+    }
+    app.chores = rows;
+    app.dim_chores.clear();
+    app.open_overlay(OverlayKind::RowActions);
+    if let Some(overlay) = &mut app.overlay {
+        overlay.title = Some("move to".to_owned());
+    }
+    Action::None
+}
+
 /// pin the post under the keys in its forum, or take the pin off. the pin sits on the post the
 /// cursor is on, so this is the row's own toggle and needs nothing but the keys
 pub fn pin_post_under_keys(app: &mut App) -> Action {
@@ -3747,6 +3765,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         Binding::ServerNews => toggle_server_news(app),
         Binding::LockThread => toggle_thread_lock(app),
         Binding::PinPost => pin_post_under_keys(app),
+        Binding::MoveToRoom => open_move_rooms(app),
         Binding::DeleteThread => ask_to_delete_thread(app),
         Binding::QuietThread => open_quiet_lengths(app),
         Binding::ServerLevels => open_server_levels(app),
@@ -14569,6 +14588,16 @@ mod tests {
         };
         assert_eq!(said("leave the server").as_deref(), Some("ctrl+x l"));
         assert_eq!(said("turn the server's news off").as_deref(), Some("ctrl+x n"));
+    }
+
+    #[test]
+    fn the_move_key_says_where_it_does_work_out_of_a_call() {
+        let mut app = main_app();
+        assert_eq!(app.keymap.chord("ctrl+x", 'v'), Some(crate::keymap::Binding::MoveToRoom));
+        // nobody is in a call in this fixture, so the key says so instead of opening an empty box
+        assert_eq!(open_move_rooms(&mut app), Action::None);
+        assert_eq!(app.notice.as_deref(), Some("there is nobody in a call here to move"));
+        assert!(app.overlay.is_none());
     }
 
     #[test]

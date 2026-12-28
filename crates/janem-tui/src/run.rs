@@ -7474,8 +7474,8 @@ fn pick_confirm(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
 /// the list of what can be done to the thing the keys are on
 fn open_chores(app: &mut App) -> Action {
     app.chore_asked = None;
-    let rows: Vec<(String, Action, Option<String>)> =
-        chores(app).into_iter().filter_map(|(words, action)| as_it_stands(app, words, action)).collect();
+    // the same rows the dump draws, so a key beside a row is beside it everywhere
+    let rows = menu_rows(app);
     // the ones that cannot be picked stay in the list and are marked with the reason, so the
     // box can draw them faint and say why rather than pretending they were never there
     app.dim_chores = rows.iter().filter_map(|(words, _, why)| why.clone().map(|why| (words.clone(), why))).collect();
@@ -7770,7 +7770,50 @@ fn tag_chores(app: &App, thread: janem_discord::ChannelId) -> Vec<(String, Actio
 /// the menu the row-actions key opens: the chores of whatever is focused now, with the ones
 /// that would change nothing left out, which is what the key fills the list with
 pub(crate) fn menu_rows(app: &App) -> Vec<(String, Action, Option<String>)> {
-    chores(app).into_iter().filter_map(|(words, action)| as_it_stands(app, words, action)).collect()
+    chores(app)
+        .into_iter()
+        .filter_map(|(words, action)| {
+            // a row says its key when it has one, so the list teaches the key to somebody who
+            // opened the list instead of making them look it up in the keys overlay
+            let words = match binding_for(&action) {
+                Some(binding) => {
+                    let key = app.keymap.keys_label(binding);
+                    if key.is_empty() { words } else { format!("{words}  {key}") }
+                }
+                None => words,
+            };
+            as_it_stands(app, words, action)
+        })
+        .collect()
+}
+
+/// the key a row's action has, when it has one. the rows are built from what can be done rather
+/// than from the keymap, so the two are joined here by the chore each one sends
+fn binding_for(action: &Action) -> Option<crate::keymap::Binding> {
+    use crate::keymap::Binding;
+    use janem_discord::{Ask, Chore};
+    let binding = match action {
+        Action::Chore(chore) => match chore {
+            Chore::Read(_) => Binding::ReadChannel,
+            Chore::Mute { .. } => Binding::MuteChannel,
+            Chore::ServerNews(..) => Binding::ServerNews,
+            Chore::LeaveGuild(_) => Binding::LeaveServer,
+            Chore::Follow(..) => Binding::FollowThread,
+            Chore::Archive(_, true) => Binding::CloseThread,
+            Chore::Lock(..) => Binding::LockThread,
+            Chore::Quiet(..) => Binding::QuietThread,
+            Chore::DeleteThread(_) => Binding::DeleteThread,
+            Chore::Pace(..) => Binding::ThreadPace,
+            Chore::ServerMute(..) => Binding::ServerMute,
+            Chore::ServerDeafen(..) => Binding::ServerDeafen,
+            Chore::Move(_, _, None) => Binding::Disconnect,
+            Chore::Ring(_) => Binding::RingAgain,
+            _ => return None,
+        },
+        Action::Ask(Ask::Archived(..)) => Binding::ArchivedThreads,
+        _ => return None,
+    };
+    Some(binding)
 }
 
 fn chores(app: &App) -> Vec<(String, Action)> {
@@ -14480,6 +14523,23 @@ mod tests {
             overlay.selected = 1;
         }
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::Chore(Chore::Pace(ChannelId(77), 10)));
+    }
+
+    #[test]
+    fn a_row_says_the_key_that_does_it() {
+        let mut app = main_app();
+        app.loaded_channel = Some("900000000000000001".to_owned());
+        app.focus = Pane::Messages;
+        open_chores(&mut app);
+        let words: Vec<String> = app.chores.iter().map(|(words, _)| words.clone()).collect();
+        assert!(
+            words.iter().any(|row| row == "mark as read  ctrl+x r"),
+            "the row that marks the channel read says its key: {words:?}"
+        );
+        assert!(
+            words.iter().any(|row| row == "closed threads  ctrl+x h"),
+            "and so does the row for the closed threads: {words:?}"
+        );
     }
 
     #[test]

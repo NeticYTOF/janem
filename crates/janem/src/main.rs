@@ -2101,7 +2101,7 @@ fn main_fixture(app: &mut App, name: &str) -> anyhow::Result<()> {
                 ],
             }];
             room.onboarding_owed = true;
-            app.open_overlay(janem_tui::OverlayKind::Onboarding);
+
         }
         // a server with one room in it the account may not look into: the room is in the list,
         // drawn quiet, and the mark at the end of its row says why

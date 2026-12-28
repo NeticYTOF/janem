@@ -3305,6 +3305,12 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
             Action::None
         }
         Binding::Compose => {
+            // a server that asks questions before it lets anybody write opens those instead of
+            // the box, which would only refuse what was typed into it
+            if app.snapshot.onboarding_owed {
+                app.open_overlay(OverlayKind::Onboarding);
+                return Action::None;
+            }
             app.editing = true;
             Action::None
         }
@@ -17335,6 +17341,16 @@ mod tests {
         app.channel_index = 1;
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('v'))), Action::None);
         assert!(app.notice.as_deref().unwrap_or("").contains("voice channel"));
+    }
+
+    #[test]
+    #[test]
+    fn a_server_that_owes_answers_opens_its_questions_instead_of_the_box() {
+        let mut app = main_app();
+        app.snapshot.onboarding_owed = true;
+        handle_key(&mut app, key(KeyCode::Char('i')));
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::Onboarding));
+        assert!(!app.editing, "the box did not open");
     }
 
     #[test]

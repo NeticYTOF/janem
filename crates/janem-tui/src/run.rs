@@ -8567,6 +8567,17 @@ fn binding_for(action: &Action) -> Option<crate::keymap::Binding> {
 pub(crate) fn key_beside(app: &App, action: &Action, words: &str) -> Option<String> {
     // two rows open a list rather than doing one thing, so their action says nothing and the
     // key that opens the same list is found by the row's own words
+    // the form's name row says the name the thread carries, so a field with no key of its own
+    // still says what it is set to
+    if words == "the name" {
+        let name = about_here(app)
+            .and_then(|thread| app.snapshot.threads.iter().find(|row| row.id == thread.0.to_string()))
+            .map(|row| row.name.clone())
+            .filter(|name| !name.is_empty());
+        if name.is_some() {
+            return name;
+        }
+    }
     let opening = match words {
         "mute for" => Some(Binding::MuteChannel),
         "tell me when it moves" => Some(Binding::ThreadNews),

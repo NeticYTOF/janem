@@ -460,8 +460,15 @@ fn main() -> anyhow::Result<()> {
                 ];
                 app.open_overlay(janem_tui::OverlayKind::CallAudio);
             } else if kind == "thread-form" {
-                // the thread form, opened the way the list opens it
-                app.thread_open = Some(("77".to_owned(), "the homelab box".to_owned()));
+                // the thread form, opened the way the list opens it. the form's values are read
+                // back out of the snapshot by the thread's id, so the dump opens the fixture's
+                // own thread: an id written out here is a row the snapshot does not have, and
+                // then the frame shows empty values that prove nothing
+                app.thread_open = app
+                    .snapshot
+                    .threads
+                    .first()
+                    .map(|row| (row.id.clone(), row.name.clone()));
                 app.focus = janem_tui::app::Pane::Messages;
                 app.chores.clear();
                 let _ = janem_tui::run::open_thread_form(&mut app);

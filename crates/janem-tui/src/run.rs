@@ -7866,18 +7866,36 @@ fn usable_tags(app: &App) -> Vec<(String, String)> {
     app.forum_tag_list.iter().filter(|(id, _)| any || !app.forum_tags_kept.contains(id)).cloned().collect()
 }
 
+/// the tags a post carries, by name, whether it was read in its forum's own list or opened as a
+/// thread of its own: the forum's list has the post, and a thread on its own has the snapshot's row
+fn tags_of(app: &App, thread: janem_discord::ChannelId) -> Option<Vec<String>> {
+    let id = thread.to_string();
+    if let Some(post) = app.all_posts.iter().find(|post| post.id == id) {
+        return Some(post.tags.clone());
+    }
+    app.snapshot.threads.iter().find(|row| row.id == id).map(|row| row.tags.clone())
+}
+
 /// a post's tags, each to be put on or taken off
 fn tag_chores(app: &App, thread: janem_discord::ChannelId) -> Vec<(String, Action)> {
     let stands = app.standings.get(&thread.0).copied().unwrap_or_default();
     let id = thread.to_string();
-    let Some(post) = app.all_posts.iter().find(|post| post.id == id) else { return Vec::new() };
-    if app.forum.is_none() || stands.closed || !(stands.mine || app.may(janem_discord::permission::MANAGE_THREADS)) {
+    let Some(carried) = tags_of(app, thread) else { return Vec::new() };
+    // the tag list in hand belongs to the forum that was opened, so a thread read on its own uses
+    // it only when the snapshot says the thread hangs off that same forum
+    let parent = app.snapshot.threads.iter().find(|row| row.id == id).map(|row| row.parent_id.clone());
+    let same_forum = match (&app.forum, &parent) {
+        (Some((forum, _)), Some(parent)) => forum == parent,
+        (Some(_), None) => true,
+        (None, _) => false,
+    };
+    if !same_forum || stands.closed || !(stands.mine || app.may(janem_discord::permission::MANAGE_THREADS)) {
         return Vec::new();
     }
     let worn: Vec<u64> = app
         .forum_tag_list
         .iter()
-        .filter(|(_, name)| post.tags.contains(name))
+        .filter(|(_, name)| carried.contains(name))
         .filter_map(|(id, _)| id.parse().ok())
         .collect();
     let row = |(id, name): (String, String)| {

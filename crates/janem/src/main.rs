@@ -459,6 +459,30 @@ fn main() -> anyhow::Result<()> {
                     janem_tui::app::VoiceRow::new("8".into(), "orry".into(), true, false),
                 ];
                 app.open_overlay(janem_tui::OverlayKind::CallAudio);
+            } else if kind == "thread-tags" {
+                // the tags a thread read on its own can still change: the forum's tag list is in
+                // hand and the thread hangs off that forum, but the forum's post list was never
+                // opened, so nothing but the snapshot knows what the thread carries
+                app.thread_open = app
+                    .snapshot
+                    .threads
+                    .iter()
+                    .find(|row| !row.tags.is_empty())
+                    .map(|row| (row.id.clone(), row.name.clone()));
+                app.all_posts.clear();
+                app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+                app.forum_tag_list = vec![
+                    ("1".to_owned(), "ship it".to_owned()),
+                    ("2".to_owned(), "help".to_owned()),
+                ];
+                if let Some((id, _)) = app.thread_open.clone() {
+                    if let Ok(id) = id.parse::<u64>() {
+                        app.standings.insert(id, janem_discord::Standing { mine: true, ..Default::default() });
+                    }
+                }
+                app.focus = janem_tui::app::Pane::Messages;
+                app.chores.clear();
+                let _ = janem_tui::run::open_thread_tags(&mut app);
             } else if kind == "thread-form" {
                 // the thread form, opened the way the list opens it. the form's values are read
                 // back out of the snapshot by the thread's id, so the dump opens the fixture's
@@ -2475,6 +2499,7 @@ fn overlay_kind(kind: &str) -> anyhow::Result<janem_tui::OverlayKind> {
     "thread-rows" => janem_tui::OverlayKind::RowActions,
     // the thread form, drawn in the same box
     "thread-form" => janem_tui::OverlayKind::RowActions,
+    "thread-tags" => janem_tui::OverlayKind::RowActions,
         "confirm" => janem_tui::OverlayKind::Confirm,
         // the palette is a name of its own now: anything else is a misspelling, and a dump
         // that drew the palette for a name nobody checked is a frame that proves nothing

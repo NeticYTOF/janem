@@ -8502,6 +8502,8 @@ fn binding_for(action: &Action) -> Option<crate::keymap::Binding> {
         },
         Action::Ask(Ask::Archived(..)) => Binding::ArchivedThreads,
         Action::Ask(Ask::Mentions(..)) => Binding::MentionsInbox,
+        // marking the server read is the acknowledge key's own action
+        Action::AckGuild { .. } => Binding::Acknowledge,
         _ => return None,
     };
     Some(binding)

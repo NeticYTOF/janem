@@ -8408,6 +8408,45 @@ pub fn open_pace_lengths(app: &mut App) -> Action {
     Action::None
 }
 
+/// the key a row's action has, when it has one. the rows are built from what can be done rather
+/// than from the keymap, so the two are joined here by the chore each one sends
+fn binding_for(action: &Action) -> Option<crate::keymap::Binding> {
+    use crate::keymap::Binding;
+    use janem_discord::{Ask, Chore};
+    let binding = match action {
+        Action::Chore(chore) => match chore {
+            Chore::Read(_) => Binding::ReadChannel,
+            Chore::Mute { .. } => Binding::MuteChannel,
+            Chore::ServerNews(..) => Binding::ServerNews,
+            Chore::LeaveGuild(_) => Binding::LeaveServer,
+            Chore::Follow(..) => Binding::FollowThread,
+            Chore::Archive(_, true) => Binding::CloseThread,
+            Chore::Lock(..) => Binding::LockThread,
+            Chore::Quiet(..) => Binding::QuietThread,
+            Chore::DeleteThread(_) => Binding::DeleteThread,
+            Chore::Pace(..) => Binding::ThreadPace,
+            Chore::ServerMute(..) => Binding::ServerMute,
+            Chore::ServerDeafen(..) => Binding::ServerDeafen,
+            Chore::Move(_, _, None) => Binding::Disconnect,
+            Chore::Ring(_) => Binding::RingAgain,
+            _ => return None,
+        },
+        Action::Ask(Ask::Archived(..)) => Binding::ArchivedThreads,
+        _ => return None,
+    };
+    Some(binding)
+}
+
+/// the key that does the same as a row, as the list draws it beside the row. it goes in the
+/// description column rather than into the row's words: the words are what the dim reasons and
+/// the tests match on, and a row that says its own key in its own words is a row nothing can
+/// look up
+pub(crate) fn key_beside(app: &App, action: &Action) -> Option<String> {
+    let binding = binding_for(action)?;
+    let key = app.keymap.keys_label(binding);
+    (!key.is_empty()).then(|| key.to_owned())
+}
+
 /// what picking a row in the reactions overlay does
 fn pick_reaction(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
     let Some(item) = picked else {
@@ -14480,6 +14519,41 @@ mod tests {
             overlay.selected = 1;
         }
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::Chore(Chore::Pace(ChannelId(77), 10)));
+    }
+
+    #[test]
+    fn a_row_says_the_key_that_does_it() {
+        let mut app = main_app();
+        app.loaded_channel = Some("900000000000000001".to_owned());
+        app.focus = Pane::Messages;
+        open_chores(&mut app);
+        let overlay = app.overlay.as_ref().expect("the list is open");
+        let said = |row: &str| {
+            overlay
+                .items
+                .iter()
+                .find(|item| item.label == row)
+                .and_then(|item| item.description.clone())
+        };
+        // the words stay the words, so the dim reasons and every other lookup still match
+        assert!(app.chores.iter().any(|(words, _)| words == "mark as read"), "{:?}", app.chores);
+        assert_eq!(said("mark as read").as_deref(), Some("ctrl+x r"));
+        // and a row with no key of its own has nothing in that column
+        assert_eq!(said("mute for"), None);
+        // a server's list says its keys the same way
+        app.guild_index = 1;
+        app.focus = Pane::Guilds;
+        open_chores(&mut app);
+        let overlay = app.overlay.as_ref().expect("the list is open");
+        let said = |row: &str| {
+            overlay
+                .items
+                .iter()
+                .find(|item| item.label == row)
+                .and_then(|item| item.description.clone())
+        };
+        assert_eq!(said("leave the server").as_deref(), Some("ctrl+x l"));
+        assert_eq!(said("turn the server's news off").as_deref(), Some("ctrl+x n"));
     }
 
     #[test]

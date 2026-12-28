@@ -5189,7 +5189,7 @@ impl App {
                     .chores
                     .iter()
                     .enumerate()
-                    .map(|(at, (words, _))| OverlayItem {
+                    .map(|(at, (words, action))| OverlayItem {
                         label: words.clone(),
                         // a yes or a no keeps its own letter, and every other row is numbered,
                         // so the row wanted is one key away instead of a walk down the list
@@ -5197,7 +5197,9 @@ impl App {
                             .then(|| "n".to_owned())
                             .or_else(|| words.starts_with("yes").then(|| "y".to_owned()))
                             .or_else(|| (at < 9).then(|| (at + 1).to_string())),
-                        description: None,
+                        // and the chord that does the same thing sits in the column beside it,
+                        // so the list teaches the key to somebody who opened the list
+                        description: crate::run::key_beside(self, action),
                     })
                     .collect();
                 let mut overlay = Overlay::of(kind, items);

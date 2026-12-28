@@ -2013,6 +2013,15 @@ because `ctrl+x c` already copies a channel's id - the keymap's own uniqueness t
 run. Frames: `--state ready --overlay pace-lengths` at 80x24 and 140x40, and `--overlay keymap --press
 's l o w'` at both sizes.
 
+The lists themselves now teach the key. Every row in a channel's, a server's or a thread's list that a key
+can stand for carries that key in the column beside its words (`run::key_beside`, which maps the row's own
+`Action` back to its `Binding` and draws that binding's chord), so the list is not only a menu: it says what
+to type next time. `--overlay row-actions` at 80x24 and 140x40 reads `mark as read  ctrl+x r`, `closed
+threads  ctrl+x h`, `unmute  x`, and leaves `mute for` and `notify me` blank because those open a list of
+their own rather than doing one thing. The key goes in the description column and not into the row's words,
+because the words are what the dim reasons and five of the tests match on; `run::tests::a_row_says_the_key_that_does_it`
+holds both halves, the channel's list and the server's.
+
 What is left in that list is pin in the forum, which needs a pinned flag on a post row that the rows do not
 carry yet.
 

@@ -2076,6 +2076,15 @@ decide what a picked row opens, so the two cannot drift apart. `reopen the threa
 `ctrl+x s` does, and on a channel they open the channel's own levels, which have no key yet. So the lookup
 reads the focus the way the opener does, and the row says `ctrl+x s` on the rail and nothing on a channel.
 
+`ctrl+x s` itself now follows the keys too: on the rail it opens the server's levels, in a channel that
+channel's own, which is the same choice the row makes, so the key and the row cannot disagree. Frames:
+`--overlay server-levels --focus servers` and `--overlay server-levels --focus channels` at 80x24 and 140x40,
+and `--overlay row-actions --focus channels` at 80x24 for `notify me  ctrl+x s`.
+
+The three level rows inside that box carry no key, and the frame is why: `ctrl+x n` turns the news off and back
+on, which is not the same as picking "mentions only", so a level row that named it would be naming a key that
+does something else. The channel's levels had no key to begin with.
+
 Frames: `--overlay thread-rows` at 80x24 and 140x40 for `tell me when it moves  ctrl+x i`, `--overlay
 row-actions` at 80x24 for `mute for  x` beside `mark as read  ctrl+x r`, `--overlay row-actions --focus
 servers` at 80x24 and 140x40 for `notify me  ctrl+x s` beside `leave the server  ctrl+x l`, `--overlay

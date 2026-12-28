@@ -8314,9 +8314,14 @@ pub fn open_quiet_lengths(app: &mut App) -> Action {
 /// the levels a server's news can be at, opened in the box the row list opens them in, the
 /// way the hush lengths are. the row that holds is marked, so the list says where it stands
 pub fn open_server_levels(app: &mut App) -> Action {
-    let rows = news_rows(app);
+    // the levels are the server's while the keys are on the rail and the channel's own once they
+    // are on a channel, which is the same choice the "notify me" row makes with the same words
+    let (rows, missing) = match app.focus {
+        Pane::Guilds => (news_rows(app), "there is no server under the keys"),
+        _ => (channel_news_rows(app), "there is no channel under the keys"),
+    };
     if rows.is_empty() {
-        app.notice = Some("there is no server under the keys".to_owned());
+        app.notice = Some(missing.to_owned());
         return Action::None;
     }
     app.chores = rows;
@@ -8475,7 +8480,8 @@ fn binding_for(action: &Action) -> Option<crate::keymap::Binding> {
             Chore::Read(_) => Binding::ReadChannel,
             // no key beside the mute rows: x opens the list of lengths, and neither "mute for"
             // nor "unmute" is that list
-            Chore::ServerNews(..) => Binding::ServerNews,
+            // no key beside a level: ctrl+x n turns the news off and back on, which is not
+            // the same as picking one of the three levels this list offers
             Chore::LeaveGuild(_) => Binding::LeaveServer,
             Chore::Follow(..) => Binding::FollowThread,
             Chore::Archive(_, true) => Binding::CloseThread,
@@ -8506,12 +8512,11 @@ pub(crate) fn key_beside(app: &App, action: &Action, words: &str) -> Option<Stri
     let opening = match words {
         "mute for" => Some(Binding::MuteChannel),
         "tell me when it moves" => Some(Binding::ThreadNews),
-        // the same row opens the server's levels while the keys are on the rail and the
-        // channel's own once they are on a channel, and only the server's have a key
-        "notify me" => match app.focus {
-            Pane::Guilds => Some(Binding::ServerLevels),
-            _ => None,
-        },
+        // the levels row and the levels key open the same list on the rail and in a channel
+        "notify me" => Some(Binding::ServerLevels),
+        // the row that turns the news off and back on is the key that does the same, and the
+        // three level rows inside that box are not: picking "mentions only" is not what it does
+        "turn the server's news off" | "turn the server's news on" => Some(Binding::ServerNews),
         _ => None,
     };
     let binding = match opening {
@@ -14424,6 +14429,9 @@ mod tests {
         use janem_discord::{Chore, GuildId};
         let mut app = main_app();
         app.guild_index = 1;
+        // the key follows the keys: on the rail it is the server's levels, on a channel that
+        // channel's, so this one puts the keys where the server is under them
+        app.focus = Pane::Guilds;
         let id = app.snapshot.guilds[1].id.clone();
         handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('s'))), Action::None, "the level is picked from the list");
@@ -14641,6 +14649,25 @@ mod tests {
         assert_eq!(open_move_rooms(&mut app), Action::None);
         assert_eq!(app.notice.as_deref(), Some("there is nobody in a call here to move"));
         assert!(app.overlay.is_none());
+    }
+
+    #[test]
+    fn the_levels_key_opens_the_levels_of_what_the_keys_are_on() {
+        use janem_discord::Chore;
+        let mut app = main_app();
+        app.guild_index = 1;
+        app.focus = Pane::Guilds;
+        assert_eq!(open_server_levels(&mut app), Action::None);
+        assert_eq!(app.overlay.as_ref().and_then(|overlay| overlay.title.clone()).as_deref(), Some("notify me"));
+        // on the rail the list is the server's own levels
+        assert!(matches!(app.chores.first().map(|(_, action)| action), Some(Action::Chore(Chore::ServerNews(..)))));
+        app.overlay = None;
+        // on a channel the same key opens that channel's levels instead
+        app.focus = Pane::Channels;
+        app.channel_index = 1;
+        app.loaded_channel = Some("900000000000000001".to_owned());
+        assert_eq!(open_server_levels(&mut app), Action::None);
+        assert!(matches!(app.chores.first().map(|(_, action)| action), Some(Action::Chore(Chore::ChannelNews(..)))));
     }
 
     #[test]

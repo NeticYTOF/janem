@@ -1708,6 +1708,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
         Some(crate::keymap::Binding::LockThread) => toggle_thread_lock(app),
         Some(crate::keymap::Binding::PinPost) => pin_post_under_keys(app),
         Some(crate::keymap::Binding::MoveToRoom) => open_move_rooms(app),
+        Some(crate::keymap::Binding::ThreadNews) => open_thread_news(app),
         Some(crate::keymap::Binding::DeleteThread) => ask_to_delete_thread(app),
         Some(crate::keymap::Binding::QuietThread) => open_quiet_lengths(app),
         Some(crate::keymap::Binding::ServerLevels) => open_server_levels(app),
@@ -2824,6 +2825,23 @@ pub fn toggle_thread_lock(app: &mut App) -> Action {
     Action::Chore(janem_discord::Chore::Lock(thread, !locked))
 }
 
+/// the news levels for the thread under the keys, opened in the box the row opens them in. the
+/// server's own levels are a key of their own, one level up
+pub fn open_thread_news(app: &mut App) -> Action {
+    let rows = thread_news_rows(app);
+    if rows.is_empty() {
+        app.notice = Some("there is no thread under the keys to tell you about".to_owned());
+        return Action::None;
+    }
+    app.chores = rows;
+    app.dim_chores.clear();
+    app.open_overlay(OverlayKind::RowActions);
+    if let Some(overlay) = &mut app.overlay {
+        overlay.title = Some("notify me".to_owned());
+    }
+    Action::None
+}
+
 /// the rooms a person in a call can be moved to, opened in the box the row list opens them in,
 /// the way the hush lengths are. the person is the one the keys are on in the call being read
 pub fn open_move_rooms(app: &mut App) -> Action {
@@ -3771,6 +3789,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         Binding::LockThread => toggle_thread_lock(app),
         Binding::PinPost => pin_post_under_keys(app),
         Binding::MoveToRoom => open_move_rooms(app),
+        Binding::ThreadNews => open_thread_news(app),
         Binding::DeleteThread => ask_to_delete_thread(app),
         Binding::QuietThread => open_quiet_lengths(app),
         Binding::ServerLevels => open_server_levels(app),
@@ -8481,8 +8500,18 @@ fn binding_for(action: &Action) -> Option<crate::keymap::Binding> {
 /// description column rather than into the row's words: the words are what the dim reasons and
 /// the tests match on, and a row that says its own key in its own words is a row nothing can
 /// look up
-pub(crate) fn key_beside(app: &App, action: &Action) -> Option<String> {
-    let binding = binding_for(action)?;
+pub(crate) fn key_beside(app: &App, action: &Action, words: &str) -> Option<String> {
+    // two rows open a list rather than doing one thing, so their action says nothing and the
+    // key that opens the same list is found by the row's own words
+    let opening = match words {
+        "mute for" => Some(Binding::MuteChannel),
+        "tell me when it moves" => Some(Binding::ThreadNews),
+        _ => None,
+    };
+    let binding = match opening {
+        Some(binding) => binding,
+        None => binding_for(action)?,
+    };
     let key = app.keymap.keys_label(binding);
     (!key.is_empty()).then(|| key.to_owned())
 }
@@ -14578,8 +14607,8 @@ mod tests {
         // the words stay the words, so the dim reasons and every other lookup still match
         assert!(app.chores.iter().any(|(words, _)| words == "mark as read"), "{:?}", app.chores);
         assert_eq!(said("mark as read").as_deref(), Some("ctrl+x r"));
-        // and a row with no key of its own has nothing in that column
-        assert_eq!(said("mute for"), None);
+        // a row that opens a list says the key that opens the same list
+        assert_eq!(said("mute for").as_deref(), Some("x"));
         // a server's list says its keys the same way
         app.guild_index = 1;
         app.focus = Pane::Guilds;
@@ -14621,7 +14650,7 @@ mod tests {
         assert_eq!(app.notice.as_deref(), Some("pinning the post"));
         // and the row that does the same thing says the key beside it
         let row = Action::Chore(Chore::PinPost(ChannelId(post), true));
-        assert_eq!(key_beside(&app, &row).as_deref(), Some("ctrl+x f"));
+        assert_eq!(key_beside(&app, &row, "pin in the forum").as_deref(), Some("ctrl+x f"));
     }
 
     #[test]

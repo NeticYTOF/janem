@@ -2064,6 +2064,21 @@ in the call. The rooms alone never said who was going. Frames: `--overlay move-r
 140x40, where the title reads whole at every one of them and the room rows keep their numbers at 60 (the hint
 line under the title is dropped at 60, which is what that box does with a short width).
 
+A thread's news levels have a key now: `ctrl+x i` (`run::open_thread_news`) opens the same "notify me" box
+the `tell me when it moves` row opens, one level down from the server's own `ctrl+x s`. `i` because the letters
+either side are taken and the news it opens is the server's `s` one level down.
+
+And the two rows that open a list rather than doing one thing now say the key that opens the same list:
+`tell me when it moves  ctrl+x i` and `mute for  x`. `key_beside` looks those two up by the row's words,
+because a row that opens a box has no action to map; it is the same word lookup the row list already uses to
+decide what a picked row opens, so the two cannot drift apart. `reopen the thread` stays blank, and so does the
+server's `notify me` for now: that one opens the server's levels and `ctrl+x s` is the key that does, which is
+the next row to give it.
+
+Frames: `--overlay thread-rows` at 80x24 and 140x40 for `tell me when it moves  ctrl+x i`, `--overlay
+row-actions` at 80x24 for `mute for  x` beside `mark as read  ctrl+x r`, and `--overlay keymap --press
+'n e w s'` at 140x40, where the row reads `ctrl+x i   the news levels for the thread under the keys` whole.
+
 The description column was also read at the two reflow sizes the action lists are read at: `--overlay
 thread-rows` at 60x18 and 200x50. At 60 the box is 38 cells wide, the words and the key both fit and no row
 runs into its neighbour; at 200 the column keeps its place with room to spare. Nothing needed changing for the

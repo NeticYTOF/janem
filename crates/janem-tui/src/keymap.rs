@@ -107,6 +107,8 @@ pub enum Binding {
     PinPost,
     /// move the person under the keys in a call to another room
     MoveToRoom,
+    /// the news levels for the thread under the keys
+    ThreadNews,
     DeleteThread,
     QuietThread,
     ServerLevels,
@@ -254,7 +256,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 107] = [
+    pub const ALL: [Binding; 108] = [
         Binding::RemoveLastAttachment,
         Binding::CopyChannelId,
         Binding::MoveDown,
@@ -295,6 +297,7 @@ impl Binding {
         Binding::LockThread,
         Binding::PinPost,
         Binding::MoveToRoom,
+        Binding::ThreadNews,
         Binding::DeleteThread,
         Binding::QuietThread,
         Binding::ServerLevels,
@@ -414,6 +417,7 @@ impl Binding {
         Binding::LockThread => "lock_thread",
         Binding::PinPost => "pin_post",
         Binding::MoveToRoom => "move_to_room",
+        Binding::ThreadNews => "thread_news",
         Binding::DeleteThread => "delete_thread",
         Binding::QuietThread => "quiet_thread",
         Binding::ServerLevels => "server_levels",
@@ -529,6 +533,7 @@ impl Binding {
         Binding::LockThread => "lock the thread, or open it again",
         Binding::PinPost => "pin the post in its forum, or unpin it",
         Binding::MoveToRoom => "move this person to another room",
+        Binding::ThreadNews => "the news levels for the thread under the keys",
         Binding::DeleteThread => "delete the thread, after asking",
         Binding::QuietThread => "close the thread after a quiet spell",
         Binding::ServerLevels => "say how much of the server's news to get",
@@ -621,6 +626,7 @@ impl Binding {
             Binding::LockThread => "thread",
         Binding::PinPost => "thread",
         Binding::MoveToRoom => "channel",
+        Binding::ThreadNews => "thread",
             Binding::DeleteThread => "thread",
             Binding::QuietThread => "thread",
             Binding::ServerLevels => "channel",
@@ -1167,6 +1173,9 @@ chords.insert(("ctrl+x".to_owned(), 'f'), Binding::PinPost);
 // v, because every letter that spells move is spoken for: m is a server mute, o is the
 // disconnect and e is a deafen, and v is the one left of the word
 chords.insert(("ctrl+x".to_owned(), 'v'), Binding::MoveToRoom);
+// i, for the row that says "tell me when it moves": the letters either side of it are taken and
+// the news it opens is what the server's own s does one level up
+chords.insert(("ctrl+x".to_owned(), 'i'), Binding::ThreadNews);
         Self { bindings, leader, chords }
     }
 

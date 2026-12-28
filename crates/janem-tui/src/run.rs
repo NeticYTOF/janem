@@ -1706,6 +1706,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
         Some(crate::keymap::Binding::LeaveServer) => ask_to_leave(app),
         Some(crate::keymap::Binding::ServerNews) => toggle_server_news(app),
         Some(crate::keymap::Binding::LockThread) => toggle_thread_lock(app),
+        Some(crate::keymap::Binding::PinPost) => pin_post_under_keys(app),
         Some(crate::keymap::Binding::DeleteThread) => ask_to_delete_thread(app),
         Some(crate::keymap::Binding::QuietThread) => open_quiet_lengths(app),
         Some(crate::keymap::Binding::ServerLevels) => open_server_levels(app),
@@ -2822,6 +2823,18 @@ pub fn toggle_thread_lock(app: &mut App) -> Action {
     Action::Chore(janem_discord::Chore::Lock(thread, !locked))
 }
 
+/// pin the post under the keys in its forum, or take the pin off. the pin sits on the post the
+/// cursor is on, so this is the row's own toggle and needs nothing but the keys
+pub fn pin_post_under_keys(app: &mut App) -> Action {
+    let Some(thread) = about_here(app) else {
+        app.notice = Some("open a thread first".to_owned());
+        return Action::None;
+    };
+    let pinned = app.standings.get(&thread.0).is_some_and(|now| now.pinned);
+    app.notice = Some(if pinned { "taking the pin off" } else { "pinning the post" }.to_owned());
+    Action::Chore(janem_discord::Chore::PinPost(thread, !pinned))
+}
+
 /// forget whatever question was open, so one put away with esc leaves nothing behind for
 /// the next answer to be read as. every opener calls this before it sets its own
 fn forget_questions(app: &mut App) {
@@ -3733,6 +3746,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         Binding::LeaveServer => ask_to_leave(app),
         Binding::ServerNews => toggle_server_news(app),
         Binding::LockThread => toggle_thread_lock(app),
+        Binding::PinPost => pin_post_under_keys(app),
         Binding::DeleteThread => ask_to_delete_thread(app),
         Binding::QuietThread => open_quiet_lengths(app),
         Binding::ServerLevels => open_server_levels(app),
@@ -8422,6 +8436,7 @@ fn binding_for(action: &Action) -> Option<crate::keymap::Binding> {
             Chore::Follow(..) => Binding::FollowThread,
             Chore::Archive(_, true) => Binding::CloseThread,
             Chore::Lock(..) => Binding::LockThread,
+            Chore::PinPost(..) => Binding::PinPost,
             Chore::Quiet(..) => Binding::QuietThread,
             Chore::DeleteThread(_) => Binding::DeleteThread,
             Chore::Pace(..) => Binding::ThreadPace,
@@ -14554,6 +14569,24 @@ mod tests {
         };
         assert_eq!(said("leave the server").as_deref(), Some("ctrl+x l"));
         assert_eq!(said("turn the server's news off").as_deref(), Some("ctrl+x n"));
+    }
+
+    #[test]
+    fn the_pin_key_pins_the_post_under_the_keys() {
+        use janem_discord::{ChannelId, Chore};
+        let mut app = main_app();
+        // the chord is ctrl+x f, and the keymap knows it under that name
+        assert_eq!(app.keymap.chord("ctrl+x", 'f'), Some(crate::keymap::Binding::PinPost));
+        app.focus = Pane::Channels;
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        app.post_index = 0;
+        let post: u64 = app.snapshot.posts.first().expect("a post in the fixture").id.parse().expect("a post id");
+        // a post with no pin on it gets one, and the line says which way it went
+        assert_eq!(pin_post_under_keys(&mut app), Action::Chore(Chore::PinPost(ChannelId(post), true)));
+        assert_eq!(app.notice.as_deref(), Some("pinning the post"));
+        // and the row that does the same thing says the key beside it
+        let row = Action::Chore(Chore::PinPost(ChannelId(post), true));
+        assert_eq!(key_beside(&app, &row).as_deref(), Some("ctrl+x f"));
     }
 
     #[test]

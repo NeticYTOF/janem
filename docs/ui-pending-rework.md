@@ -2022,8 +2022,13 @@ their own rather than doing one thing. The key goes in the description column an
 because the words are what the dim reasons and five of the tests match on; `run::tests::a_row_says_the_key_that_does_it`
 holds both halves, the channel's list and the server's.
 
-What is left in that list is pin in the forum, which needs a pinned flag on a post row that the rows do not
-carry yet.
+Pinning a post in its forum is the last of them, and it turned out to be a row that already existed with no key
+beside it: `Chore::PinPost` was in the list and in the client, and a post row already carried `pinned`, so
+`ctrl+x f` (`run::pin_post_under_keys`) is the whole of the work. It reads the pin the row reads and turns it
+over: "pinning the post", or "taking the pin off", and "open a thread first" out where there is no post under
+the keys. `f` because the letters either side of it are spoken for and it is the one left that says what it
+does. Frame: `--overlay keymap --press 'p i n'` at 80x24 and 140x40, and the row says `ctrl+x f` beside
+"pin in the forum" the way every other row in that list now does.
 
 The three fields for the three questions are the one shape worth changing: they want to be one enum the
 day a fourth question is added.

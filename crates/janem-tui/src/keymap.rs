@@ -103,6 +103,8 @@ pub enum Binding {
     LeaveServer,
     ServerNews,
     LockThread,
+    /// pin the post under the keys in the forum it is in, or take the pin off
+    PinPost,
     DeleteThread,
     QuietThread,
     ServerLevels,
@@ -250,7 +252,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 105] = [
+    pub const ALL: [Binding; 106] = [
         Binding::RemoveLastAttachment,
         Binding::CopyChannelId,
         Binding::MoveDown,
@@ -289,6 +291,7 @@ impl Binding {
         Binding::LeaveServer,
         Binding::ServerNews,
         Binding::LockThread,
+        Binding::PinPost,
         Binding::DeleteThread,
         Binding::QuietThread,
         Binding::ServerLevels,
@@ -406,6 +409,7 @@ impl Binding {
         Binding::LeaveServer => "leave_server",
         Binding::ServerNews => "server_news",
         Binding::LockThread => "lock_thread",
+        Binding::PinPost => "pin_post",
         Binding::DeleteThread => "delete_thread",
         Binding::QuietThread => "quiet_thread",
         Binding::ServerLevels => "server_levels",
@@ -519,6 +523,7 @@ impl Binding {
         Binding::LeaveServer => "leave the server under the keys, after asking",
         Binding::ServerNews => "turn the server's news off, or back on",
         Binding::LockThread => "lock the thread under the keys, or open it again",
+        Binding::PinPost => "pin the post under the keys in its forum, or take the pin off",
         Binding::DeleteThread => "delete the thread under the keys, after asking",
         Binding::QuietThread => "close the thread after a quiet spell",
         Binding::ServerLevels => "say how much of the server's news to get",
@@ -609,6 +614,7 @@ impl Binding {
             | Binding::MuteChannel => "channel",
             Binding::CloseThread => "thread",
             Binding::LockThread => "thread",
+        Binding::PinPost => "thread",
             Binding::DeleteThread => "thread",
             Binding::QuietThread => "thread",
             Binding::ServerLevels => "channel",
@@ -1149,6 +1155,9 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         // p opens the card of the person under the keys, and your own card has no plain
         // letter left either, so it is a chord the same way
         chords.insert(("ctrl+x".to_owned(), 'p'), Binding::OwnProfile);
+// f, for a pin that keeps a post at the top of its forum. the letters either side of it are
+// taken, and f is the one left that says what it does
+chords.insert(("ctrl+x".to_owned(), 'f'), Binding::PinPost);
         Self { bindings, leader, chords }
     }
 

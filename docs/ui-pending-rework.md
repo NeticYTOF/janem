@@ -1955,3 +1955,9 @@ the wording, the two rows, the keys on them and the line under the title.
 What this does not do: it does not treat a server this account owns differently (discord asks an owner to
 delete rather than leave, and this row is offered either way), and the cursor lands on `no` by position
 rather than by anything that would keep it there if the rows were ever reordered.
+
+The server's news has a key of the same kind: `ctrl+x n` sends `Chore::ServerNews` with the level the
+row in that list would send, which is off when the standing says only mentions and everything otherwise,
+and says in the status line which way it went. It is one key for both directions because the row it stands
+for is one row that says which way it stands. Frames: `--overlay keymap --press 'n e w s'` at 80x24 and
+140x40, where the row reads whole at 140 and is cut at 80 like every other long description in that list.

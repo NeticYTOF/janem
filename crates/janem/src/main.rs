@@ -459,6 +459,12 @@ fn main() -> anyhow::Result<()> {
                     janem_tui::app::VoiceRow::new("8".into(), "orry".into(), true, false),
                 ];
                 app.open_overlay(janem_tui::OverlayKind::CallAudio);
+            } else if kind == "thread-form" {
+                // the thread form, opened the way the list opens it
+                app.thread_open = Some(("77".to_owned(), "the homelab box".to_owned()));
+                app.focus = janem_tui::app::Pane::Messages;
+                app.chores.clear();
+                let _ = janem_tui::run::open_thread_form(&mut app);
             } else if kind == "thread-rows" {
                 // a thread's own list, opened the way the app opens it, so the frame is the list a
                 // person sees with the key each row stands for beside it
@@ -2444,6 +2450,8 @@ fn overlay_kind(kind: &str) -> anyhow::Result<janem_tui::OverlayKind> {
     "move-rooms" => janem_tui::OverlayKind::RowActions,
     // a thread's own row list, drawn in the same box
     "thread-rows" => janem_tui::OverlayKind::RowActions,
+    // the thread form, drawn in the same box
+    "thread-form" => janem_tui::OverlayKind::RowActions,
         "confirm" => janem_tui::OverlayKind::Confirm,
         // the palette is a name of its own now: anything else is a misspelling, and a dump
         // that drew the palette for a name nobody checked is a frame that proves nothing

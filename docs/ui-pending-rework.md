@@ -2119,7 +2119,7 @@ That is the standing rule from here, and it is not to be relitigated: a plain ke
 a chord's effect is test-proven until the dump can press one. Nobody claims a chord frame they do not have, and
 nobody spends another window teaching `--press` a chord.
 
-## POPUP-030: the thread form, scoped (next build)
+## POPUP-030: the thread form, first slice built
 
 The thread's four properties are each reached a different way today: the name through `OverlayKind::ThreadEdit`'s
 "rename", the tags through the forum's tag rows, the slow mode through `run::open_pace_lengths`, the quiet time
@@ -2141,6 +2141,18 @@ The shape it will take, so the next window builds rather than decides:
 
 The four rows say their current value in the description column, which is the same column the key beside a row
 uses, so a field with no key is a field with its value there instead.
+
+Built so far: the form itself and three of its four fields. `run::open_thread_form` opens a box titled "this
+thread" with `the name`, `the slow mode` and `the quiet time`, and `pick_chore` hands each of them to the same
+function the separate rows and keys use, so nothing is changed by a second path. `everything about this thread`
+is the first row of a thread's own list and opens the form, which is how it is reached without a key. Frames:
+`--overlay thread-form` at 80x24 and 140x40 for the box, `--overlay thread-rows` at 80x24 for the row that opens
+it.
+
+Still to come: the tags field (it needs the forum's tag rows to be reachable from a thread, and the rows are
+built for a post rather than for the thread under the keys), and the values in the description column. The name
+is the first value to put there, because the app already holds it; the slow mode and the quiet time want the
+standing to carry them, and it does not yet.
 
 Frames: `--overlay thread-rows` at 80x24 and 140x40 for `tell me when it moves  ctrl+x i`, `--overlay
 row-actions` at 80x24 for `mute for  x` beside `mark as read  ctrl+x r`, `--overlay row-actions --focus

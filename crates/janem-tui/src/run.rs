@@ -2847,6 +2847,27 @@ pub fn open_thread_news(app: &mut App) -> Action {
     Action::None
 }
 
+/// every property of the thread under the keys in one list, so there is one place to look: its
+/// name, its slow mode and its quiet time. picking a row hands off to the same step the separate
+/// rows and keys take, so the form is a way in rather than a second way to change anything
+pub fn open_thread_form(app: &mut App) -> Action {
+    if about_here(app).is_none() {
+        app.notice = Some("open a thread first".to_owned());
+        return Action::None;
+    }
+    app.chores = vec![
+        ("the name".to_owned(), Action::None),
+        ("the slow mode".to_owned(), Action::None),
+        ("the quiet time".to_owned(), Action::None),
+    ];
+    app.dim_chores.clear();
+    app.open_overlay(OverlayKind::RowActions);
+    if let Some(overlay) = &mut app.overlay {
+        overlay.title = Some("this thread".to_owned());
+    }
+    Action::None
+}
+
 /// the rooms a person in a call can be moved to, opened in the box the row list opens them in,
 /// the way the hush lengths are. the person is the one the keys are on in the call being read
 pub fn open_move_rooms(app: &mut App) -> Action {
@@ -7880,6 +7901,8 @@ fn chores(app: &App) -> Vec<(String, Action)> {
     if let Some(thread) = about_here(app) {
         // a post in a forum is a thread underneath, but it is a post to the person deleting it
         let post = app.forum.is_some();
+        // everything about the thread in one list, which is where the form is reached from
+        out.push(("everything about this thread".to_owned(), Action::None));
         // the levels are a step of their own, the way the server's are
         out.push(("tell me when it moves".to_owned(), Action::None));
         for (words, chore) in [
@@ -8226,6 +8249,28 @@ fn pick_chore(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
     if label == "folders" {
         app.open_overlay(OverlayKind::Folders);
         return Action::None;
+    }
+    // the thread form's rows are the same steps the separate rows and keys are, so they hand
+    // off to those rather than doing anything of their own
+    match label.as_str() {
+        "everything about this thread" => return open_thread_form(app),
+        "the name" => {
+            if let Some(thread) = about_here(app) {
+                let id = thread.0.to_string();
+                let name = app
+                    .snapshot
+                    .threads
+                    .iter()
+                    .find(|row| row.id == id)
+                    .map(|row| row.name.clone())
+                    .unwrap_or_default();
+                app.rename_thread_prompt(&id, &name);
+            }
+            return Action::None;
+        }
+        "the slow mode" => return open_pace_lengths(app),
+        "the quiet time" => return open_quiet_lengths(app),
+        _ => {}
     }
     let second = match label.as_str() {
         "mute for" => Some((mute_rows(app), "mute for".to_owned())),

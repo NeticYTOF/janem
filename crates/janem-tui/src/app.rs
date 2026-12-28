@@ -2667,6 +2667,9 @@ pub struct App {
     pub choosing_token: Option<crate::theme::Token>,
     /// the message a delete is waiting to be sure about, as (channel, message)
     pub confirming: Option<(String, String)>,
+    /// the server a leave is waiting to be sure about, as the server's id. not `leaving`,
+    /// which is already the call this account is on its way out of
+    pub leaving_server: Option<String>,
     /// which setting a list of values is choosing for
     pub choosing: Option<Choice>,
     /// the gif search the picker is showing, so typing a new one searches again
@@ -3050,6 +3053,7 @@ impl App {
             theme_path: None,
             choosing_token: None,
             confirming: None,
+        leaving_server: None,
             told: std::collections::HashSet::new(),
             rung: std::collections::HashSet::new(),
             callers: Vec::new(),

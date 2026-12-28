@@ -374,6 +374,10 @@ fn main() -> anyhow::Result<()> {
                     },
                 ];
                 app.open_overlay(janem_tui::OverlayKind::Downloads);
+            } else if kind == "leave-confirm" {
+                // leaving a server asks first, so the frame is the question itself, asked
+                // through the same function the chord calls rather than written out here
+                let _ = janem_tui::run::ask_to_leave(&mut app);
             } else if kind == "row-actions" {
                 // the rows about whatever is focused, opened the way the app opens them rather
                 // than written out here, so the frame is the list a person actually sees. a

@@ -1703,6 +1703,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
         Some(crate::keymap::Binding::CloseThread) => close_thread(app),
         Some(crate::keymap::Binding::ArchivedThreads) => archived_threads(app),
         Some(crate::keymap::Binding::ReadChannel) => read_channel(app),
+        Some(crate::keymap::Binding::LeaveServer) => ask_to_leave(app),
             Some(crate::keymap::Binding::OwnProfile) => open_own_card(app),
             Some(other) => {
                 app.notice = Some(format!("{} has no chord yet", other.name()));
@@ -2732,6 +2733,50 @@ fn archived_threads(app: &mut App) -> Action {
     Action::Ask(janem_discord::Ask::Archived(channel, None))
 }
 
+/// leave the server under the keys, which the chores list offered and no key reached. the
+/// list is where it was found, so the chord is the way to it; the question it asks is what
+/// keeps it from being a key somebody presses by accident, because leaving takes an
+/// invitation to undo
+pub fn ask_to_leave(app: &mut App) -> Action {
+    let Some((id, name)) = app
+        .selected_guild()
+        .filter(|row| row.id != "dm")
+        .map(|row| (row.id.clone(), row.name.clone()))
+    else {
+        app.notice = Some("there is no server under the keys".to_owned());
+        return Action::None;
+    };
+    if id.parse::<u64>().is_err() {
+        app.notice = Some("this is not a server".to_owned());
+        return Action::None;
+    }
+    // one question at a time: the delete's answer is dropped, because the row that says
+    // yes here is not the row that says yes there
+    app.confirming = None;
+    app.leaving_server = Some(id);
+    app.open_overlay(OverlayKind::Confirm);
+    if let Some(overlay) = &mut app.overlay {
+        // the confirmation is the one the delete uses, and its rows are the delete's unless
+        // they are replaced: leaving is not a delete, and its answer must not read like one
+        overlay.items = vec![
+            crate::app::OverlayItem {
+                label: "no, stay in it".to_owned(),
+                key: Some("n".to_owned()),
+                description: Some("nothing happens".to_owned()),
+            },
+            crate::app::OverlayItem {
+                label: "yes, leave it".to_owned(),
+                key: Some("y".to_owned()),
+                description: Some("you can only come back by invitation".to_owned()),
+            },
+        ];
+        overlay.selected = 0;
+        overlay.title = Some(format!("leave {name}"));
+    }
+    app.notice = Some(format!("leave {name}? y says yes, esc stays"));
+    Action::None
+}
+
 fn pick_overlay(app: &mut App, kind: OverlayKind) -> Action {
     // the people list is the one overlay where the pick adds a person instead of
     // closing, because picking several is the whole point of it
@@ -3604,6 +3649,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         Binding::CloseThread => close_thread(app),
         Binding::ArchivedThreads => archived_threads(app),
         Binding::ReadChannel => read_channel(app),
+        Binding::LeaveServer => ask_to_leave(app),
         Binding::OwnProfile => open_own_card(app),
         // a key of one overlay's own: out in the lists there is no row of the inbox to take
         // anything off, so it says where it does work
@@ -6353,6 +6399,9 @@ fn delete_selected(app: &mut App) -> Action {
     };
     // deleting cannot be taken back, so it asks first. the answer is held here, and
     // the confirmation runs the delete only when the row that says yes is picked
+    // the question that is open is this one, so a leave prompt put away with esc leaves
+    // nothing for the delete's answer to be read as
+    app.leaving_server = None;
     app.confirming = Some((channel, message));
     app.open_overlay(OverlayKind::Confirm);
     app.notice = Some("delete that message? y says yes, esc keeps it".to_owned());
@@ -7304,6 +7353,16 @@ fn pick_stream(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Actio
 
 /// what enter does in the delete confirmation
 fn pick_confirm(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
+    // leaving a server is its own question, and it is taken whether or not it is the one that
+    // was asked, so a question put away with esc leaves nothing behind for a later answer
+    if let Some(guild) = app.leaving_server.take() {
+        let yes = picked.is_some_and(|item| item.label.starts_with("yes"));
+        let leaving = guild.parse::<u64>().ok().map(janem_discord::GuildId);
+        return match (yes, leaving) {
+            (true, Some(guild)) => Action::Chore(janem_discord::Chore::LeaveGuild(guild)),
+            _ => Action::None,
+        };
+    }
     let Some((channel, message)) = app.confirming.take() else {
         return Action::None;
     };
@@ -17455,6 +17514,74 @@ mod tests {
             matches!(ran, Action::Ask(janem_discord::Ask::Archived(channel, None)) if channel == janem_discord::ChannelId(900000000000000001)),
             "the channel under the keys was asked for its closed threads: {ran:?}"
         );
+    }
+
+    #[test]
+    fn ctrl_x_then_l_asks_before_leaving_the_server() {
+        let mut app = main_app();
+        app.guild_index = 1;
+        // the prefix opens the chord and runs nothing by itself
+        let opened = handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert_eq!(opened, Action::None);
+        let asked = handle_key(&mut app, key(KeyCode::Char('l')));
+        assert_eq!(asked, Action::None, "nothing is left until the question is answered");
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::Confirm));
+        assert!(app.leaving_server.is_some(), "the server waits for the answer");
+        let rows: Vec<String> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|row| row.label.clone()).collect())
+            .unwrap_or_default();
+        assert!(rows.iter().any(|row| row.starts_with("yes")), "the question offers a yes: {rows:?}");
+        assert!(rows.iter().any(|row| row.starts_with("no")), "and a way to stay: {rows:?}");
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("leave "),
+            "the line says which server is being left: {:?}",
+            app.notice
+        );
+        // the row that says no leaves the server alone and puts the question away
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = 0;
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.leaving_server.is_none(), "the question is answered once");
+    }
+
+    #[test]
+    fn answering_yes_to_leaving_sends_the_leave_of_that_server() {
+        let mut app = main_app();
+        app.guild_index = 1;
+        let id = app.snapshot.guilds[1].id.clone();
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        handle_key(&mut app, key(KeyCode::Char('l')));
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = 1;
+        }
+        let ran = handle_key(&mut app, key(KeyCode::Enter));
+        assert!(
+            matches!(ran, Action::Chore(janem_discord::Chore::LeaveGuild(guild)) if guild.0.to_string() == id),
+            "the server that was asked about is the one left: {ran:?}"
+        );
+        assert!(app.leaving_server.is_none(), "the question is answered once");
+    }
+
+    #[test]
+    fn a_leave_question_put_away_leaves_the_delete_its_own_answer() {
+        let mut app = main_app();
+        app.snapshot.me = "aarav".into();
+        app.guild_index = 1;
+        app.message_index = 1;
+        // a leave question put away with esc leaves nothing behind for the delete's answer
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        handle_key(&mut app, key(KeyCode::Char('l')));
+        app.close_overlay();
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('d'))), Action::None);
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = 1;
+        }
+        let ran = handle_key(&mut app, key(KeyCode::Enter));
+        assert!(matches!(ran, Action::Delete { .. }), "the delete still deletes: {ran:?}");
+        assert!(app.leaving_server.is_none(), "the leave question is gone");
     }
 
     #[test]

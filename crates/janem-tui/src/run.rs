@@ -2767,11 +2767,14 @@ pub fn ask_to_leave(app: &mut App) -> Action {
             crate::app::OverlayItem {
                 label: "yes, leave it".to_owned(),
                 key: Some("y".to_owned()),
-                description: Some("you can only come back by invitation".to_owned()),
+                description: Some("needs an invitation".to_owned()),
             },
         ];
         overlay.selected = 0;
         overlay.title = Some(format!("leave {name}"));
+        // the box's own hint says what a yes does, and the confirmation's says it deletes:
+        // nothing here deletes anything, so it says what the keys do instead
+        overlay.hint = Some("y leaves it   esc stays".to_owned());
     }
     app.notice = Some(format!("leave {name}? y says yes, esc stays"));
     Action::None

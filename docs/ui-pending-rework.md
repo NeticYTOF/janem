@@ -1934,3 +1934,24 @@ and edits the server's configuration rather than recording what one member chose
 client does is grant the roles an option carries, opt into the channels it carries, and set the member's
 COMPLETED_ONBOARDING flag. Answering has to be built from those three, in that order, with the picker
 that chooses them.
+
+## Leaving a server: asked first, then sent (branch `work/agent-ui`, 2026-12-28)
+
+"leave the server" was a row in the row-actions list over a server and nothing else, so the only way to
+it was to open the list and walk down. It has a chord of its own now, `ctrl+x l` (`Binding::LeaveServer`,
+`run::ask_to_leave`). The chord works from any pane and leaves the server the rail is on, which is the
+server that list was about.
+
+It asks first, and the question is its own: the delete's confirmation with different words. The box is
+titled `leave <server>`, its hint says `y leaves it   esc stays`, and the two rows are `no, stay in it`
+(nothing happens) and `yes, leave it` (needs an invitation). Only the yes sends `Chore::LeaveGuild`. The
+question is held in `App::leaving_server`, and every answer takes it, so a leave prompt put away with esc
+cannot be read as the answer to a delete that opens later; the delete clears it in turn.
+
+Frames: `--state ready --overlay leave-confirm` at 80x24 and 140x40, and `--overlay keymap --press
+'l e a v e'` at 140x40 for the row in the keys list. A text frame cannot prove a colour; what it proves is
+the wording, the two rows, the keys on them and the line under the title.
+
+What this does not do: it does not treat a server this account owns differently (discord asks an owner to
+delete rather than leave, and this row is offered either way), and the cursor lands on `no` by position
+rather than by anything that would keep it there if the rows were ever reordered.

@@ -464,10 +464,14 @@ fn main() -> anyhow::Result<()> {
                 // back out of the snapshot by the thread's id, so the dump opens the fixture's
                 // own thread: an id written out here is a row the snapshot does not have, and
                 // then the frame shows empty values that prove nothing
+                // a thread that carries tags, so the frame has the tags row to show as well as
+                // the name: the fixture's own forum post is the one
                 app.thread_open = app
                     .snapshot
                     .threads
-                    .first()
+                    .iter()
+                    .find(|row| !row.tags.is_empty())
+                    .or_else(|| app.snapshot.threads.first())
                     .map(|row| (row.id.clone(), row.name.clone()));
                 // the slow mode and the quiet time are held on the app rather than in the
                 // snapshot, so a dump that shows them has to put them in, the way the dms state

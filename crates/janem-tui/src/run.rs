@@ -2850,20 +2850,65 @@ pub fn open_thread_news(app: &mut App) -> Action {
 /// every property of the thread under the keys in one list, so there is one place to look: its
 /// name, its slow mode and its quiet time. picking a row hands off to the same step the separate
 /// rows and keys take, so the form is a way in rather than a second way to change anything
+/// the thread under the keys, as the snapshot has it, for the values the form says
+fn thread_here(app: &App) -> Option<&crate::app::ThreadRow> {
+    let id = about_here(app)?.0.to_string();
+    app.snapshot.threads.iter().find(|row| row.id == id)
+}
+
+/// whether the thread under the keys was posted in a forum, which is the only place a thread
+/// carries tags at all
+fn in_a_forum(app: &App) -> bool {
+    thread_here(app).is_some_and(|row| {
+        !row.tags.is_empty()
+            || app
+                .snapshot
+                .channels
+                .iter()
+                .any(|channel| channel.id == row.parent_id && channel.is_forum)
+    })
+}
+
 pub fn open_thread_form(app: &mut App) -> Action {
     if about_here(app).is_none() {
         app.notice = Some("open a thread first".to_owned());
         return Action::None;
     }
-    app.chores = vec![
-        ("the name".to_owned(), Action::None),
-        ("the slow mode".to_owned(), Action::None),
-        ("the quiet time".to_owned(), Action::None),
-    ];
+    // a post in a forum carries the forum's tags and a thread anywhere else carries none, so the
+    // row is there exactly where there is something for it to say
+    let mut chores = vec![("the name".to_owned(), Action::None)];
+    if in_a_forum(app) {
+        chores.push(("the tags".to_owned(), Action::None));
+    }
+    chores.push(("the slow mode".to_owned(), Action::None));
+    chores.push(("the quiet time".to_owned(), Action::None));
+    app.chores = chores;
     app.dim_chores.clear();
     app.open_overlay(OverlayKind::RowActions);
     if let Some(overlay) = &mut app.overlay {
         overlay.title = Some("this thread".to_owned());
+    }
+    Action::None
+}
+
+/// the tags a post carries, each to be put on or taken off, in the box the row list opens them in.
+/// the rows are the forum's own, so this is the list the post's row opens; a thread read without
+/// its forum open has none to offer, and says so rather than opening an empty box
+pub fn open_thread_tags(app: &mut App) -> Action {
+    let Some(thread) = about_here(app) else {
+        app.notice = Some("open a thread first".to_owned());
+        return Action::None;
+    };
+    let rows = tag_chores(app, janem_discord::ChannelId(thread.0));
+    if rows.is_empty() {
+        app.notice = Some("the tags are changed from the forum the post was made in".to_owned());
+        return Action::None;
+    }
+    app.chores = rows;
+    app.dim_chores.clear();
+    app.open_overlay(OverlayKind::RowActions);
+    if let Some(overlay) = &mut app.overlay {
+        overlay.title = Some("the tags".to_owned());
     }
     Action::None
 }
@@ -8268,6 +8313,7 @@ fn pick_chore(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
             }
             return Action::None;
         }
+        "the tags" => return open_thread_tags(app),
         "the slow mode" => return open_pace_lengths(app),
         "the quiet time" => return open_quiet_lengths(app),
         _ => {}
@@ -8576,6 +8622,13 @@ pub(crate) fn key_beside(app: &App, action: &Action, words: &str) -> Option<Stri
             .filter(|name| !name.is_empty());
         if name.is_some() {
             return name;
+        }
+    }
+    // the tags are the snapshot's, by name, and a post in a forum is the only thread that has any
+    if words == "the tags" {
+        if let Some(row) = thread_here(app) {
+            let tags = row.tags.join(", ");
+            return Some(if tags.is_empty() { "none".to_owned() } else { tags });
         }
     }
     // the form's two settings are held on the app rather than in the snapshot, so they are read

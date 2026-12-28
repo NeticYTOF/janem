@@ -424,7 +424,9 @@ impl Cache {
     /// are known: a server nobody has asked about looks finished, rather than holding somebody at
     /// a screen with nothing on it
     pub fn owes_onboarding(&self, guild: GuildId) -> bool {
-        self.onboarding(guild).is_some()
+        // only a question the server insists on holds anybody: a server whose questions are all
+        // ones you may skip lets you write, and discord's own client does the same
+        self.onboarding(guild).is_some_and(|prompts| prompts.iter().any(|prompt| prompt.required))
             && self.own(guild).is_some_and(|own| own.flags & COMPLETED_ONBOARDING == 0)
     }
 

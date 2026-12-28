@@ -3041,6 +3041,19 @@ async fn handle_command(
         Command::FetchThreads { nonce, guild_id } => {
             // discord only lists a server's threads for bots. the ones this account is in come
             // with the server, and the rest as their channels are looked at
+            // opening a server is when its questions matter, so that is when it is asked what
+            // they are. a server nobody has asked about is owed nothing, which is why the ask
+            // has to come from somewhere. it goes before the threads answer, so whoever asked
+            // for the server gets both in the one hand
+            if cache.read(|cache| cache.onboarding(guild_id).is_none())
+                && let Ok(answer) = rest.onboarding(guild_id).await
+            {
+                cache
+                    .writer()
+                    .write()
+                    .expect("cache lock poisoned")
+                    .keep_onboarding(guild_id, &answer);
+            }
             let threads = cache.read(|cache| cache.threads(guild_id));
             let _ = events.send(ClientEvent::Threads { nonce, guild_id, threads }).await;
         }
@@ -3274,6 +3287,31 @@ pub fn channel_title(channel: &Channel) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[tokio::test]
+    async fn opening_a_server_asks_what_it_asks_people_when_they_join() {
+        let prompts = json!({ "prompts": [{ "id": "1", "title": "what do you do", "type": 0,
+            "required": true, "options": [{ "id": "10", "title": "make things" }] }] })
+            .to_string()
+            .leak();
+        let (base, _asked) = answering(Box::leak(Box::new([("GET /guilds/10/onboarding", &*prompts)]))).await;
+        let mut bench = bench_with(&base, None);
+        bench
+            .commands
+            .send(Command::FetchThreads { nonce: "t".into(), guild_id: GuildId(10) })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(came, ClientEvent::Threads { .. }));
+        // the ask is made before the threads answer is sent, so by the time that is in hand the
+        // questions are in the cache
+        let kept = bench.cache.read(|cache| cache.onboarding(GuildId(10)).map(<[_]>::len));
+        assert_eq!(kept, Some(1), "the questions the server asks");
+    }
+
     use super::*;
     use serde_json::json;
 

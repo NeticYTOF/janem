@@ -1704,6 +1704,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
         Some(crate::keymap::Binding::ArchivedThreads) => archived_threads(app),
         Some(crate::keymap::Binding::ReadChannel) => read_channel(app),
         Some(crate::keymap::Binding::LeaveServer) => ask_to_leave(app),
+        Some(crate::keymap::Binding::ServerNews) => toggle_server_news(app),
             Some(crate::keymap::Binding::OwnProfile) => open_own_card(app),
             Some(other) => {
                 app.notice = Some(format!("{} has no chord yet", other.name()));
@@ -2780,6 +2781,25 @@ pub fn ask_to_leave(app: &mut App) -> Action {
     Action::None
 }
 
+/// turn the server's news off, or back on: the row in its list says which way it stands, and
+/// this says the same thing in the status line, so a key pressed without the list open still
+/// reports what it did
+pub fn toggle_server_news(app: &mut App) -> Action {
+    let Some(id) = app.selected_guild().filter(|row| row.id != "dm").map(|row| row.id.clone()) else {
+        app.notice = Some("there is no server under the keys".to_owned());
+        return Action::None;
+    };
+    let Ok(guild) = id.parse::<u64>().map(janem_discord::GuildId) else {
+        app.notice = Some("this is not a server".to_owned());
+        return Action::None;
+    };
+    // off is the level discord calls only mentions, which is what the row calls news off
+    let off = app.standings.get(&guild.0).and_then(|now| now.level) == Some(2);
+    let level = if off { 0 } else { 2 };
+    app.notice = Some(if off { "turning the news for this server back on" } else { "turning the news for this server off" }.to_owned());
+    Action::Chore(janem_discord::Chore::ServerNews(guild, level))
+}
+
 fn pick_overlay(app: &mut App, kind: OverlayKind) -> Action {
     // the people list is the one overlay where the pick adds a person instead of
     // closing, because picking several is the whole point of it
@@ -3653,6 +3673,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         Binding::ArchivedThreads => archived_threads(app),
         Binding::ReadChannel => read_channel(app),
         Binding::LeaveServer => ask_to_leave(app),
+        Binding::ServerNews => toggle_server_news(app),
         Binding::OwnProfile => open_own_card(app),
         // a key of one overlay's own: out in the lists there is no row of the inbox to take
         // anything off, so it says where it does work
@@ -17585,6 +17606,25 @@ mod tests {
         let ran = handle_key(&mut app, key(KeyCode::Enter));
         assert!(matches!(ran, Action::Delete { .. }), "the delete still deletes: {ran:?}");
         assert!(app.leaving_server.is_none(), "the leave question is gone");
+    }
+
+    #[test]
+    fn ctrl_x_then_n_turns_the_servers_news_off_and_says_so() {
+        let mut app = main_app();
+        app.guild_index = 1;
+        let id = app.snapshot.guilds[1].id.clone();
+        // the prefix opens the chord and runs nothing by itself
+        assert_eq!(handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL)), Action::None);
+        let ran = handle_key(&mut app, key(KeyCode::Char('n')));
+        assert!(
+            matches!(ran, Action::Chore(janem_discord::Chore::ServerNews(guild, 2)) if guild.0.to_string() == id),
+            "the server under the keys has its news turned off: {ran:?}"
+        );
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("off"),
+            "the line says what the key did: {:?}",
+            app.notice
+        );
     }
 
     #[test]

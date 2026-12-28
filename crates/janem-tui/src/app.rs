@@ -7463,6 +7463,7 @@ pub(crate) const PALETTE: &[(&str, crate::keymap::Binding, &str)] = {
         ("the closed threads in this channel", Binding::ArchivedThreads, "channel"),
         ("mark this channel read", Binding::ReadChannel, "channel"),
         ("leave the server under the keys", Binding::LeaveServer, "channel"),
+        ("turn the server's news off, or back on", Binding::ServerNews, "channel"),
         ("take this row off the list", Binding::ForgetRow, "inbox"),
         ("ask the other half of your card", Binding::OtherHalf, "you"),
         (

@@ -101,6 +101,7 @@ pub enum Binding {
     ArchivedThreads,
     ReadChannel,
     LeaveServer,
+    ServerNews,
     /// take the row under the cursor off the list it is in. a key of one overlay's own: it is
     /// read only while that overlay is open, so delete out in the lists is still free
     ForgetRow,
@@ -240,7 +241,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 95] = [
+    pub const ALL: [Binding; 96] = [
         Binding::RemoveLastAttachment,
         Binding::CopyChannelId,
         Binding::MoveDown,
@@ -277,6 +278,7 @@ impl Binding {
         Binding::ArchivedThreads,
         Binding::ReadChannel,
         Binding::LeaveServer,
+        Binding::ServerNews,
         Binding::ForgetRow,
         Binding::TickPoll,
         Binding::OtherHalf,
@@ -384,6 +386,7 @@ impl Binding {
         Binding::ArchivedThreads => "archived_threads",
         Binding::ReadChannel => "read_channel",
         Binding::LeaveServer => "leave_server",
+        Binding::ServerNews => "server_news",
         Binding::ForgetRow => "forget_row",
         Binding::TickPoll => "tick_poll",
         Binding::OtherHalf => "other_half",
@@ -487,6 +490,7 @@ impl Binding {
         Binding::ArchivedThreads => "the closed threads in this channel",
         Binding::ReadChannel => "mark this channel read",
         Binding::LeaveServer => "leave the server under the keys, after asking",
+        Binding::ServerNews => "turn the server's news off, or back on",
         Binding::ForgetRow => "take this row off the list",
         Binding::TickPoll => "tick this answer, without sending it",
         Binding::OtherHalf => "ask the other half of your card",
@@ -571,6 +575,7 @@ impl Binding {
             Binding::ArchivedThreads => "channel",
             Binding::ReadChannel => "channel",
             Binding::LeaveServer => "channel",
+            Binding::ServerNews => "channel",
             Binding::ForgetRow => "inbox",
             Binding::TickPoll => "poll",
             Binding::OtherHalf => "you",
@@ -1067,6 +1072,9 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         // leaving a server is the one row in its list that pressing a key again cannot
         // take back, so it is a chord of its own, and it asks before it goes
         chords.insert(("ctrl+x".to_owned(), 'l'), Binding::LeaveServer);
+        // the server's news is one row that says which way it stands, so the key that
+        // stands for it says the same
+        chords.insert(("ctrl+x".to_owned(), 'n'), Binding::ServerNews);
         // p opens the card of the person under the keys, and your own card has no plain
         // letter left either, so it is a chord the same way
         chords.insert(("ctrl+x".to_owned(), 'p'), Binding::OwnProfile);

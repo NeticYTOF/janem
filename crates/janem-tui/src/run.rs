@@ -3159,6 +3159,29 @@ fn paste_clipboard(app: &mut App) -> Action {
     }
 }
 
+impl Action {
+    /// whether this is a write that is hard to undo, which is the class that asks before it
+    /// happens
+    ///
+    /// the class is named here once rather than listed at every place that has to ask, so a new
+    /// member of it is one line and no caller can forget it. what a member is: something that
+    /// cannot be taken back by pressing the same key again - leaving a server, closing or
+    /// deleting a thread, blocking somebody, taking somebody out of a call or moving them to
+    /// another room
+    pub fn asks_first(&self) -> bool {
+        matches!(
+            self,
+            Action::Chore(
+                janem_discord::Chore::LeaveGuild(_)
+                    | janem_discord::Chore::Close(_)
+                    | janem_discord::Chore::DeleteThread(_)
+                    | janem_discord::Chore::Block(_)
+                    | janem_discord::Chore::Move(..)
+            )
+        )
+    }
+}
+
 /// do what a binding asks for, on whatever screen is up
 ///
 /// every shared key arrives here, so the file, the key list and the palette all
@@ -7896,20 +7919,9 @@ fn pick_chore(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
         return Action::None;
     };
     let parting = matches!(action, Action::Chore(Chore::Unrelate(_))) && label.starts_with("remove ");
-    // a write that is hard to undo asks first, and a call is not special: disconnecting
-    // somebody or moving them to another room is the same rule as leaving a server
-    if parting
-        || matches!(
-            action,
-            Action::Chore(
-                Chore::LeaveGuild(_)
-                    | Chore::Close(_)
-                    | Chore::DeleteThread(_)
-                    | Chore::Block(_)
-                    | Chore::Move(..)
-            )
-        )
-    {
+    // a write that is hard to undo asks first, and the class it belongs to is named in one
+    // place rather than listed here: see `Action::asks_first`
+    if parting || action.asks_first() {
         ask_first(app, &label, action);
         return Action::None;
     }
@@ -16801,6 +16813,34 @@ mod tests {
             Action::Chore(move_it),
             "and yes is the action it was asking about"
         );
+    }
+
+    #[test]
+    fn the_class_of_writes_that_ask_first_is_named_once() {
+        use janem_discord::Chore;
+        let guild = janem_discord::GuildId(1);
+        let channel = janem_discord::ChannelId(2);
+        let user = janem_discord::UserId(3);
+        for (what, action) in [
+            ("leaving a server", Action::Chore(Chore::LeaveGuild(guild))),
+            ("closing a channel", Action::Chore(Chore::Close(channel))),
+            ("deleting a thread", Action::Chore(Chore::DeleteThread(channel))),
+            ("blocking somebody", Action::Chore(Chore::Block(user))),
+            ("taking somebody out of a call", Action::Chore(Chore::Move(guild, user, None))),
+            (
+                "moving somebody to a room",
+                Action::Chore(Chore::Move(guild, user, Some(channel))),
+            ),
+        ] {
+            assert!(action.asks_first(), "{what} is a write that cannot be taken back");
+        }
+        // and what can be taken back does not ask
+        for (what, action) in [
+            ("a mute", Action::Chore(Chore::Mute { guild: Some(guild), channel: None, minutes: None })),
+            ("a pin", Action::Chore(Chore::PinPost(channel, true))),
+        ] {
+            assert!(!action.asks_first(), "{what} can be taken back");
+        }
     }
 
     #[test]

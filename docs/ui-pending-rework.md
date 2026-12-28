@@ -1877,3 +1877,20 @@ question about nothing in particular.
 The test is `disconnecting_somebody_from_a_call_asks_first`: the row opens the question rather than
 sending anything, the question offers `yes, disconnect sleepy`, and yes is the action it was asking
 about.
+
+
+## The class of writes that ask first is named once (branch `work/agent-ui`, 2026-12-28)
+
+The confirm that stands in front of a hard-to-undo write was reached by a list in `pick_chore` naming
+each member: leaving a server, closing a channel, deleting a thread, blocking somebody, and - since
+`6569c02` - taking somebody out of a call or moving them to another room. Every new member meant
+editing that list, and a caller that forgot it sent the write straight out.
+
+The class is named once now, on the action itself: `Action::asks_first` says whether a write cannot be
+taken back by pressing the same key again, and `pick_chore` asks it instead of listing the members. A
+new member of the class is one line in that match and nothing else, which is his decision of
+2026-12-28: the class carried once, named for what it covers, rather than a row per member.
+
+The test is `the_class_of_writes_that_ask_first_is_named_once`: each member of the class says yes, and
+a mute and a pin - which can be taken back - say no. That second half is the part worth keeping, since
+a class that swallows everything is not a class.

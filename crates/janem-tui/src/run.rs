@@ -1701,6 +1701,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
             Some(crate::keymap::Binding::RemoveLastAttachment) => take_last_file(app),
             Some(crate::keymap::Binding::CopyChannelId) => copy_channel_id(app),
         Some(crate::keymap::Binding::CloseThread) => close_thread(app),
+        Some(crate::keymap::Binding::ArchivedThreads) => archived_threads(app),
             Some(crate::keymap::Binding::OwnProfile) => open_own_card(app),
             Some(other) => {
                 app.notice = Some(format!("{} has no chord yet", other.name()));
@@ -2703,6 +2704,20 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
 }
 
 /// pick the row under the cursor of the popup that is open
+/// the closed threads in the channel under the keys: a list of its own, which is where the
+/// chores row for it went
+fn archived_threads(app: &mut App) -> Action {
+    let Some(channel) = app
+        .reading_channel()
+        .and_then(|id| id.parse::<u64>().ok())
+        .map(janem_discord::ChannelId)
+    else {
+        app.notice = Some("open a channel first".to_owned());
+        return Action::None;
+    };
+    Action::Ask(janem_discord::Ask::Archived(channel, None))
+}
+
 fn pick_overlay(app: &mut App, kind: OverlayKind) -> Action {
     // the people list is the one overlay where the pick adds a person instead of
     // closing, because picking several is the whole point of it
@@ -3573,6 +3588,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         Binding::OpenSelected => open_selected(app),
         Binding::MuteChannel => open_mute_lengths(app),
         Binding::CloseThread => close_thread(app),
+        Binding::ArchivedThreads => archived_threads(app),
         Binding::OwnProfile => open_own_card(app),
         // a key of one overlay's own: out in the lists there is no row of the inbox to take
         // anything off, so it says where it does work
@@ -17398,6 +17414,21 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn the_closed_threads_are_a_chord_of_their_own() {
+        let mut app = main_app();
+        app.loaded_channel = Some("900000000000000001".to_owned());
+        app.focus = Pane::Messages;
+        // the prefix opens the chord and runs nothing by itself
+        let opened = handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert_eq!(opened, Action::None);
+        let ran = handle_key(&mut app, key(KeyCode::Char('h')));
+        assert!(
+            matches!(ran, Action::Ask(janem_discord::Ask::Archived(channel, None)) if channel == janem_discord::ChannelId(900000000000000001)),
+            "the channel under the keys was asked for its closed threads: {ran:?}"
+        );
+    }
+
     #[test]
     fn a_tick_on_a_question_is_kept_and_says_it_cannot_be_sent() {
         let mut app = main_app();

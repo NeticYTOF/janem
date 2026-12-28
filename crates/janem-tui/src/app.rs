@@ -7456,6 +7456,7 @@ pub(crate) const PALETTE: &[(&str, crate::keymap::Binding, &str)] = {
         ("follow the thread under the keys", Binding::FollowThread, "thread"),
         ("hush this for a while", Binding::MuteChannel, "channel"),
         ("close the thread under the keys", Binding::CloseThread, "thread"),
+        ("the closed threads in this channel", Binding::ArchivedThreads, "channel"),
         ("take this row off the list", Binding::ForgetRow, "inbox"),
         ("ask the other half of your card", Binding::OtherHalf, "you"),
         (

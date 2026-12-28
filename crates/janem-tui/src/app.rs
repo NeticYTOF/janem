@@ -1565,6 +1565,7 @@ impl OverlayKind {
         match self {
             Self::Inbox => "inbox",
             Self::Poll => "poll",
+            Self::Profile => "profile",
             _ => "",
         }
     }
@@ -7380,6 +7381,7 @@ pub(crate) const PALETTE: &[(&str, crate::keymap::Binding, &str)] = {
         ("hush this for a while", Binding::MuteChannel, "channel"),
         ("close the thread under the keys", Binding::CloseThread, "thread"),
         ("take this row off the list", Binding::ForgetRow, "inbox"),
+        ("ask the other half of your card", Binding::OtherHalf, "you"),
         (
             "your own card, and what it lets you change",
             Binding::OwnProfile,

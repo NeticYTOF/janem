@@ -2045,13 +2045,15 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
             }
             // your own card has two halves and tab is how the other one is asked for: the
             // fields of the account and the ones this server keeps are not the same fields
-            KeyCode::Tab
-                if kind == OverlayKind::Profile
-                    && app
-                        .snapshot
-                        .members
-                        .get(app.member_index)
-                        .is_some_and(|member| member.id == app.snapshot.me_id) =>
+            _ if app
+                .snapshot
+                .members
+                .get(app.member_index)
+                .is_some_and(|member| member.id == app.snapshot.me_id)
+                && app
+                    .keymap
+                    .lookup_in_scope(&key, kind.scope())
+                    .is_some_and(|binding| binding == crate::keymap::Binding::OtherHalf) =>
             {
                 app.card_here = !app.card_here;
                 let at = app.overlay.as_ref().map(|overlay| overlay.selected).unwrap_or(0);
@@ -3544,6 +3546,15 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         Binding::TickPoll => {
             app.notice =
                 Some("that ticks an answer: the poll's list opens from the message's actions".to_owned());
+            Action::None
+        }
+        // the two halves are halves of your own card, so out in the lists there is nothing for
+        // the key to ask
+        Binding::OtherHalf => {
+            app.notice = Some(format!(
+                "that asks the other half of your card: {} opens it",
+                app.keymap.first_label(Binding::OwnProfile)
+            ));
             Action::None
         }
         Binding::ForgetRow => {
@@ -16607,6 +16618,29 @@ mod tests {
             "space out in the lists"
         );
         assert!(keymap.conflicts().is_empty(), "{:?}", keymap.conflicts());
+    }
+
+    #[test]
+    fn the_cards_tab_belongs_to_your_own_card() {
+        let keymap = crate::keymap::Keymap::defaults();
+        let tab = KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE);
+        assert_eq!(
+            keymap.lookup_in_scope(&tab, "profile"),
+            Some(crate::keymap::Binding::OtherHalf),
+            "the card reads tab"
+        );
+        assert_eq!(keymap.lookup_in_scope(&tab, "poll"), None, "another overlay does not");
+        // tab is still the pane key out in the lists, and the file does not call that a clash
+        assert_eq!(
+            keymap.lookup(&tab),
+            Some(crate::keymap::Binding::PaneNext),
+            "tab out in the lists"
+        );
+        assert!(keymap.conflicts().is_empty(), "{:?}", keymap.conflicts());
+        // and the file writes it under the card's own table
+        let text = keymap.to_toml();
+        let at = text.find("[scope.profile]").expect("the card's own table");
+        assert!(text[at..].contains("other_half"), "{text}");
     }
 
     #[test]

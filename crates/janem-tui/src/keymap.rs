@@ -103,6 +103,8 @@ pub enum Binding {
     ForgetRow,
     /// tick the answer under the cursor in a poll's list, without sending it
     TickPoll,
+    /// ask the other half of your own card: the account's fields, or this server's
+    OtherHalf,
     /// open your own card, the one that says what your name, bio and picture are
     OwnProfile,
     /// start a thread on the selected message
@@ -235,7 +237,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 91] = [
+    pub const ALL: [Binding; 92] = [
         Binding::RemoveLastAttachment,
         Binding::CopyChannelId,
         Binding::MoveDown,
@@ -271,6 +273,7 @@ impl Binding {
         Binding::CloseThread,
         Binding::ForgetRow,
         Binding::TickPoll,
+        Binding::OtherHalf,
         Binding::OwnProfile,
         Binding::MembersMore,
         Binding::Compose,
@@ -374,6 +377,7 @@ impl Binding {
         Binding::CloseThread => "close_thread",
         Binding::ForgetRow => "forget_row",
         Binding::TickPoll => "tick_poll",
+        Binding::OtherHalf => "other_half",
         Binding::OwnProfile => "own_profile",
             Binding::ThreadNew => "thread_new",
             Binding::Threads => "threads",
@@ -473,6 +477,7 @@ impl Binding {
         Binding::CloseThread => "close the thread under the keys",
         Binding::ForgetRow => "take this row off the list",
         Binding::TickPoll => "tick this answer, without sending it",
+        Binding::OtherHalf => "ask the other half of your card",
         Binding::OwnProfile => "your own card, and what it lets you change",
             Binding::ThreadNew => "start a thread",
             Binding::Threads => "every active thread in this server",
@@ -553,6 +558,7 @@ impl Binding {
             Binding::CloseThread => "thread",
             Binding::ForgetRow => "inbox",
             Binding::TickPoll => "poll",
+            Binding::OtherHalf => "you",
             // your card is not about the message, the channel or the thread under the
             // keys: it is about the account, so it is listed on its own
             Binding::OwnProfile => "you",
@@ -583,6 +589,7 @@ impl Binding {
         match self {
             Binding::ForgetRow => &["inbox"],
             Binding::TickPoll => &["poll"],
+            Binding::OtherHalf => &["profile"],
             _ => &[],
         }
     }
@@ -911,6 +918,8 @@ impl Keymap {
         set(Binding::ForgetRow, &[plain(KeyCode::Delete)]);
         // space ticks an answer in a poll's list, which is the one place it means this
         set(Binding::TickPoll, &[plain(KeyCode::Char(' '))]);
+        // tab asks the other half of your own card, which is the one place it means this
+        set(Binding::OtherHalf, &[plain(KeyCode::Tab)]);
     // w for watch: it is the row that says "tell me when it moves", and b is already back
     set(Binding::FollowThread, &[plain(KeyCode::Char('w'))]);
     // x, because every letter that means hush is spoken for: m is mute, h is half a page,

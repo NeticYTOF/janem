@@ -1793,3 +1793,24 @@ the file writes it under the poll's table, space out in the lists is still the l
 `conflicts()` is empty with the two of them on one key.
 
 What is left inline: the profile card's `tab`. It is next, and it needs the same treatment.
+
+
+## The card's tab belongs to your own card (branch `work/agent-ui`, 2026-12-28)
+
+The last of the inline overlay keys to get a scope. Tab asks the other half of your own card - the
+account's fields, or the ones this server keeps for you - and out in the lists it is still the pane
+key, which is why it could not be a plain key.
+
+The "is this my card" test stays in the guard of the key arm rather than inside it, so somebody
+else's card keeps tab for the pane key it always was: only your own card reads the scoped one. That
+is the shape to copy for any scoped key whose meaning depends on what is on screen - the scope says
+where the key lives, the guard says when it applies.
+
+With this, no overlay key is read inline any more: the inbox's delete, the poll list's space and this
+one are bindings with scopes, listed by the keymap, moved by the file, and written under
+`[scope.inbox]`, `[scope.poll]` and `[scope.profile]`. The keys that stay inline are the ones that are
+not keys at all - a letter typed into a search box, a mouse row - and those belong where they are.
+
+The test is `the_cards_tab_belongs_to_your_own_card`: the card's scope reads it, another overlay does
+not, tab out in the lists is still the pane key, `conflicts()` is empty with the two of them on one
+key, and the file writes it under the card's table.

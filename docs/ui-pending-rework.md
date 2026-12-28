@@ -2161,8 +2161,19 @@ in for the thread it opens, the way the dms state puts in its quiet. `--overlay 
 and 140x40 reads `10 seconds` and `after a day` beside the two rows, with the row numbers still in the right
 column.
 
-Still to come: the tags field, which needs the forum's tag rows to be reachable from a thread; today they are
-built for a post rather than for the thread under the keys.
+The tags row is in too. It is there only for a post in a forum (`in_a_forum`: the thread carries tags, or the
+channel it hangs off is a forum), because a thread anywhere else has no tags for the row to say. Its value is
+the tags the thread carries, joined by commas, read out of the snapshot the way the name is; picking it opens
+the forum's own tag rows through `open_thread_tags`, the same "tag it X" / "take off the tag X" list a post's
+row opens, and says where the tags are changed when the thread is read without its forum open, rather than
+opening an empty box. The dump opens the fixture's forum post (`how do i ship a card`, carrying `ship it`) so
+the frame has the row: `--overlay thread-form` at 60x18, 80x24 and 140x40 reads all four rows, `the name`,
+`the tags`, `the slow mode`, `the quiet time`, with `ship it`, `10 seconds` and `after a day` beside them and
+the numbers 1 to 4 still in the right column.
+
+Still to come: nothing in POPUP-030's four fields. What is left is the tag rows themselves being reachable
+from a thread read on its own: `open_thread_tags` hands off to the list a post's row opens, and that list
+wants the forum open and the post in `app.all_posts`, which a thread read on its own does not guarantee.
 
 Frames: `--overlay thread-rows` at 80x24 and 140x40 for `tell me when it moves  ctrl+x i`, `--overlay
 row-actions` at 80x24 for `mute for  x` beside `mark as read  ctrl+x r`, `--overlay row-actions --focus

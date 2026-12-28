@@ -1709,6 +1709,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
         Some(crate::keymap::Binding::DeleteThread) => ask_to_delete_thread(app),
         Some(crate::keymap::Binding::QuietThread) => open_quiet_lengths(app),
         Some(crate::keymap::Binding::ServerLevels) => open_server_levels(app),
+        Some(crate::keymap::Binding::ServerMute) => server_mute_under_keys(app),
             Some(crate::keymap::Binding::OwnProfile) => open_own_card(app),
             Some(other) => {
                 app.notice = Some(format!("{} has no chord yet", other.name()));
@@ -3731,6 +3732,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         Binding::DeleteThread => ask_to_delete_thread(app),
         Binding::QuietThread => open_quiet_lengths(app),
         Binding::ServerLevels => open_server_levels(app),
+        Binding::ServerMute => server_mute_under_keys(app),
         Binding::OwnProfile => open_own_card(app),
         // a key of one overlay's own: out in the lists there is no row of the inbox to take
         // anything off, so it says where it does work
@@ -8259,6 +8261,37 @@ pub fn open_server_levels(app: &mut App) -> Action {
         overlay.title = Some("notify me".to_owned());
     }
     Action::None
+}
+
+/// server mute the person the keys are on in a call, or unmute them. the row in the call's
+/// list says which way it goes; this reads the same hush state and says the same thing in the
+/// status line, and it asks for the permission the row asks for
+pub fn server_mute_under_keys(app: &mut App) -> Action {
+    use janem_discord::permission;
+    let Some(guild) = app
+        .selected_guild()
+        .filter(|row| row.id != "dm")
+        .and_then(|row| row.id.parse::<u64>().ok())
+        .map(janem_discord::GuildId)
+    else {
+        app.notice = Some("there is no server under the keys".to_owned());
+        return Action::None;
+    };
+    let Some(member) = app.voice_members.get(app.voice_index) else {
+        app.notice = Some("the keys are on nobody in a call".to_owned());
+        return Action::None;
+    };
+    let Ok(user) = member.user_id.parse::<u64>().map(janem_discord::UserId) else {
+        app.notice = Some("that person has no id to mute".to_owned());
+        return Action::None;
+    };
+    if !app.may(permission::MUTE) {
+        app.notice = Some("you cannot mute people here".to_owned());
+        return Action::None;
+    }
+    let (name, on) = (member.name.clone(), !member.hush.mute);
+    app.notice = Some(format!("{} {name} for everyone", if on { "muting" } else { "unmuting" }));
+    Action::Chore(janem_discord::Chore::ServerMute(guild, user, on))
 }
 
 /// what picking a row in the reactions overlay does
@@ -14184,6 +14217,35 @@ mod tests {
             matches!(ran, Action::Chore(Chore::ServerNews(guild, _)) if guild == GuildId(id.parse().unwrap())),
             "the server under the keys gets the level: {ran:?}"
         );
+    }
+
+    #[test]
+    fn ctrl_x_then_m_server_mutes_the_person_under_the_keys() {
+        use janem_discord::{permission, Chore, GuildId, UserId};
+        let mut app = main_app();
+        app.guild_index = 1;
+        let id = app.snapshot.guilds[1].id.clone();
+        app.granted = Some(permission::VIEW | permission::CONNECT | permission::MUTE);
+        app.voice = Some("900000000000000001".to_owned());
+        app.voice_members = vec![crate::app::VoiceRow::new("5".to_owned(), "orry".to_owned(), false, false)];
+        app.voice_index = 0;
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        let ran = handle_key(&mut app, key(KeyCode::Char('m')));
+        assert!(
+            matches!(ran, Action::Chore(Chore::ServerMute(guild, user, true))
+                if guild == GuildId(id.parse().unwrap()) && user == UserId(5)),
+            "the person under the keys is muted for the server: {ran:?}"
+        );
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("muting"),
+            "the line says what it did: {:?}",
+            app.notice
+        );
+        // with nobody under the keys it says so rather than muting nobody
+        app.voice_members.clear();
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('m'))), Action::None);
+        assert_eq!(app.notice.as_deref(), Some("the keys are on nobody in a call"));
     }
 
     #[test]

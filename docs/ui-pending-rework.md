@@ -54,6 +54,17 @@ not the code.
      its bottom-right corner sitting on the pane's frame), so it is not going through the 46-wide
      `back_to` branch of `shape` at all. read `popup::draw` from the top, and find what draws the
      form full width before touching `shape` again.
+
+     done (184aa64), and the reading above was wrong about the width: both cards were 46 wide all
+     along. `popup::place` moves every box to the message under the cursor, and that branch ran even
+     when a form was put aside, so the accounts list landed at the message rather than on the form,
+     one row above the form's own bottom edge, which is what put three edges down the right of the
+     pane. the branch is now skipped when `app.back_to` is set (`popup.rs`, the `else if
+     app.back_to.is_none()` before `message_rows`), so the list takes the row the form's bottom edge
+     already has, covers it, and leaves two edges: its own and the pane's frame. the form still
+     shows on three sides. frames: `--overlay form-list` at 140x40 and 80x24 (80x24 unchanged, the
+     list covers the pane there). a trace of `place` was how this was found; it is gone from the
+     tree.
    - `POPUP-033` is half done: the fetcher reports bytes (`rest.rs::download_to_with` pours them
      through `ClientEvent::AttachmentProgress`) and the row says how far it has got. what is not
      proven is a real multi-megabyte fetch from a live session, because the files this account

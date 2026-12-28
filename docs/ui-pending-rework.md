@@ -2154,9 +2154,15 @@ all read `the name  the homelab box`. A dump that wants a value in that column h
 thread, because the form reads its values back out of the snapshot by the thread's id, and a dump that writes
 out an id the snapshot does not have draws an empty column that proves nothing.
 
-Still to come: the tags field (it needs the forum's tag rows to be reachable from a thread, and the rows are
-built for a post rather than for the thread under the keys), and the values for the slow mode and the quiet
-time, which want the standing to carry them and it does not yet.
+The slow mode and the quiet time say theirs too. `Standing` already carries `pace` (seconds) and `quiet`
+(minutes, `None` for never), so the form reads them out of `app.standings` by the thread's id and says them in
+the same column a key would sit in, in the words the two length lists offer. The dump puts a pace and a quiet
+in for the thread it opens, the way the dms state puts in its quiet. `--overlay thread-form` at 60x18, 80x24
+and 140x40 reads `10 seconds` and `after a day` beside the two rows, with the row numbers still in the right
+column.
+
+Still to come: the tags field, which needs the forum's tag rows to be reachable from a thread; today they are
+built for a post rather than for the thread under the keys.
 
 Frames: `--overlay thread-rows` at 80x24 and 140x40 for `tell me when it moves  ctrl+x i`, `--overlay
 row-actions` at 80x24 for `mute for  x` beside `mark as read  ctrl+x r`, `--overlay row-actions --focus

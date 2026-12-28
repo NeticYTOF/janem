@@ -1894,3 +1894,26 @@ new member of the class is one line in that match and nothing else, which is his
 The test is `the_class_of_writes_that_ask_first_is_named_once`: each member of the class says yes, and
 a mute and a pin - which can be taken back - say no. That second half is the part worth keeping, since
 a class that swallows everything is not a class.
+
+## A room the account may not view is listed, drawn quiet and stepped over (branch `work/agent-ui`, 2026-12-28)
+
+`discord/state.rs` has always known a channel the account may not look into: `look` puts it in a hidden
+set, and three places drop it - the channel list, the unread list and the read path. Dropping it is right
+for all three and wrong for the one place that draws the list, because a list that leaves a room out says
+it is not there, and somebody then hunts for a room that is right there.
+
+So the set can be asked about: `Cache::closed(id)` for one channel, `Cache::closed_channels(guild)` for a
+guild's, in the same position order `channels` lists the readable ones. The adapter carries that onto
+`ChannelRow.closed`, `ui/side.rs` draws the row in the faint colour with a `⊘` at the end of it, and
+`side::glyph` answers shut before it answers what kind of room it is, so the mark holds wherever a row is
+drawn, a search row included - the rule CHAN-022 settled for the star.
+
+The keys step over it: `step_channel`'s filter and `App::passed_over`, which is the mover j and k go
+through, so a shut room is never a step. Frame: `--state shut` marks the mock's showcase shut, and the dump
+at 80x24 and 140x40 shows it in the rail with the mark on its row, its thread branch still under it and the
+rest of the screen unchanged. A text frame cannot show the faint colour; that is in the code and in no dump.
+
+What is not done: enter on a shut row still opens it. The guard is written in `selected_channel_action` and
+that is not the path the key takes - `go_in` is not either - so the dispatch the channels pane really goes
+through has to be found before it can be turned on. The failure is written down as the ignored test
+`enter_on_a_shut_room_says_so_instead_of_opening_it` rather than only in a report.

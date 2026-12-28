@@ -1991,5 +1991,12 @@ Frames: `--state ready --overlay server-levels` at 80x24 and 140x40, where the b
 "mentions only", "nothing" with 1 to 3 beside them, and `--overlay keymap --press 'n e w s'` at both sizes,
 which shows `ctrl+x n` and `ctrl+x s` as the two rows about one thing.
 
+The call's own moderation row is the fifth: `ctrl+x m` (`run::server_mute_under_keys`) server mutes the
+person the keys are on, reading the hush state the row reads, asking for `permission::MUTE` the way the row
+does, and saying which way it went. It says "the keys are on nobody in a call" when there is no one under
+the cursor, and "you cannot mute people here" when the permission is not held. Frames: `--overlay keymap
+--press 'm u t e'` at 80x24 and 140x40, where the row reads whole at 140 and is cut at 80 like the other
+long ones. Deafen and disconnect are the same shape and are not built yet.
+
 The three fields for the three questions are the one shape worth changing: they want to be one enum the
 day a fourth question is added.

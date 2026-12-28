@@ -1708,6 +1708,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
         Some(crate::keymap::Binding::LockThread) => toggle_thread_lock(app),
         Some(crate::keymap::Binding::DeleteThread) => ask_to_delete_thread(app),
         Some(crate::keymap::Binding::QuietThread) => open_quiet_lengths(app),
+        Some(crate::keymap::Binding::ServerLevels) => open_server_levels(app),
             Some(crate::keymap::Binding::OwnProfile) => open_own_card(app),
             Some(other) => {
                 app.notice = Some(format!("{} has no chord yet", other.name()));
@@ -3729,6 +3730,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         Binding::LockThread => toggle_thread_lock(app),
         Binding::DeleteThread => ask_to_delete_thread(app),
         Binding::QuietThread => open_quiet_lengths(app),
+        Binding::ServerLevels => open_server_levels(app),
         Binding::OwnProfile => open_own_card(app),
         // a key of one overlay's own: out in the lists there is no row of the inbox to take
         // anything off, so it says where it does work
@@ -8238,6 +8240,23 @@ pub fn open_quiet_lengths(app: &mut App) -> Action {
     app.open_overlay(OverlayKind::RowActions);
     if let Some(overlay) = &mut app.overlay {
         overlay.title = Some("close after".to_owned());
+    }
+    Action::None
+}
+
+/// the levels a server's news can be at, opened in the box the row list opens them in, the
+/// way the hush lengths are. the row that holds is marked, so the list says where it stands
+pub fn open_server_levels(app: &mut App) -> Action {
+    let rows = news_rows(app);
+    if rows.is_empty() {
+        app.notice = Some("there is no server under the keys".to_owned());
+        return Action::None;
+    }
+    app.chores = rows;
+    app.dim_chores.clear();
+    app.open_overlay(OverlayKind::RowActions);
+    if let Some(overlay) = &mut app.overlay {
+        overlay.title = Some("notify me".to_owned());
     }
     Action::None
 }
@@ -14136,6 +14155,34 @@ mod tests {
             app.notice.as_deref().unwrap_or_default().contains("no thread"),
             "it says why: {:?}",
             app.notice
+        );
+    }
+
+    #[test]
+    fn ctrl_x_then_s_opens_the_servers_news_levels() {
+        use janem_discord::{Chore, GuildId};
+        let mut app = main_app();
+        app.guild_index = 1;
+        let id = app.snapshot.guilds[1].id.clone();
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('s'))), Action::None, "the level is picked from the list");
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::RowActions));
+        assert_eq!(app.overlay.as_ref().and_then(|overlay| overlay.title.clone()), Some("notify me".to_owned()));
+        let rows: Vec<String> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|row| row.label.clone()).collect())
+            .unwrap_or_default();
+        assert!(rows.len() >= 3, "the levels discord offers: {rows:?}");
+        assert!(rows.iter().any(|row| row.contains("mentions")), "one of them is mentions only: {rows:?}");
+        // the first row is a level, and picking it is that level for the server under the keys
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = 0;
+        }
+        let ran = handle_key(&mut app, key(KeyCode::Enter));
+        assert!(
+            matches!(ran, Action::Chore(Chore::ServerNews(guild, _)) if guild == GuildId(id.parse().unwrap())),
+            "the server under the keys gets the level: {ran:?}"
         );
     }
 

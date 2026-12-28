@@ -374,6 +374,9 @@ fn main() -> anyhow::Result<()> {
                     },
                 ];
                 app.open_overlay(janem_tui::OverlayKind::Downloads);
+            } else if kind == "server-levels" {
+                // the server's own news levels, opened the way the chord opens them
+                let _ = janem_tui::run::open_server_levels(&mut app);
             } else if kind == "quiet-lengths" {
                 // the thread's own lengths, opened the way the chord opens them, with a thread
                 // open because a dump has none

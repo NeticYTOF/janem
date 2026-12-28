@@ -7470,6 +7470,7 @@ pub(crate) const PALETTE: &[(&str, crate::keymap::Binding, &str)] = {
         ("lock the thread under the keys, or open it again", Binding::LockThread, "thread"),
         ("delete the thread under the keys, after asking", Binding::DeleteThread, "thread"),
         ("close the thread after a quiet spell", Binding::QuietThread, "thread"),
+        ("say how much of the server's news to get", Binding::ServerLevels, "channel"),
         ("take this row off the list", Binding::ForgetRow, "inbox"),
         ("ask the other half of your card", Binding::OtherHalf, "you"),
         (

@@ -105,6 +105,7 @@ pub enum Binding {
     LockThread,
     DeleteThread,
     QuietThread,
+    ServerLevels,
     /// take the row under the cursor off the list it is in. a key of one overlay's own: it is
     /// read only while that overlay is open, so delete out in the lists is still free
     ForgetRow,
@@ -244,7 +245,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 99] = [
+    pub const ALL: [Binding; 100] = [
         Binding::RemoveLastAttachment,
         Binding::CopyChannelId,
         Binding::MoveDown,
@@ -285,6 +286,7 @@ impl Binding {
         Binding::LockThread,
         Binding::DeleteThread,
         Binding::QuietThread,
+        Binding::ServerLevels,
         Binding::ForgetRow,
         Binding::TickPoll,
         Binding::OtherHalf,
@@ -396,6 +398,7 @@ impl Binding {
         Binding::LockThread => "lock_thread",
         Binding::DeleteThread => "delete_thread",
         Binding::QuietThread => "quiet_thread",
+        Binding::ServerLevels => "server_levels",
         Binding::ForgetRow => "forget_row",
         Binding::TickPoll => "tick_poll",
         Binding::OtherHalf => "other_half",
@@ -503,6 +506,7 @@ impl Binding {
         Binding::LockThread => "lock the thread under the keys, or open it again",
         Binding::DeleteThread => "delete the thread under the keys, after asking",
         Binding::QuietThread => "close the thread after a quiet spell",
+        Binding::ServerLevels => "say how much of the server's news to get",
         Binding::ForgetRow => "take this row off the list",
         Binding::TickPoll => "tick this answer, without sending it",
         Binding::OtherHalf => "ask the other half of your card",
@@ -587,6 +591,7 @@ impl Binding {
             Binding::LockThread => "thread",
             Binding::DeleteThread => "thread",
             Binding::QuietThread => "thread",
+            Binding::ServerLevels => "channel",
             Binding::ArchivedThreads => "channel",
             Binding::ReadChannel => "channel",
             Binding::LeaveServer => "channel",
@@ -1099,6 +1104,9 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         // the four "close after ... of quiet" rows are lengths, so the key opens them the
         // way the hush key opens its lengths
         chords.insert(("ctrl+x".to_owned(), 'q'), Binding::QuietThread);
+        // the news levels are a step of their own in the server's list, so the key opens
+        // them the way the hush key opens its lengths
+        chords.insert(("ctrl+x".to_owned(), 's'), Binding::ServerLevels);
         // p opens the card of the person under the keys, and your own card has no plain
         // letter left either, so it is a chord the same way
         chords.insert(("ctrl+x".to_owned(), 'p'), Binding::OwnProfile);

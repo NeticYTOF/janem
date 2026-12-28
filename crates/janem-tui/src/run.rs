@@ -1712,6 +1712,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
         Some(crate::keymap::Binding::ServerMute) => server_mute_under_keys(app),
         Some(crate::keymap::Binding::ServerDeafen) => server_deafen_under_keys(app),
         Some(crate::keymap::Binding::Disconnect) => disconnect_under_keys(app),
+        Some(crate::keymap::Binding::RingAgain) => ring_again(app),
             Some(crate::keymap::Binding::OwnProfile) => open_own_card(app),
             Some(other) => {
                 app.notice = Some(format!("{} has no chord yet", other.name()));
@@ -3737,6 +3738,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         Binding::ServerMute => server_mute_under_keys(app),
         Binding::ServerDeafen => server_deafen_under_keys(app),
         Binding::Disconnect => disconnect_under_keys(app),
+        Binding::RingAgain => ring_again(app),
         Binding::OwnProfile => open_own_card(app),
         // a key of one overlay's own: out in the lists there is no row of the inbox to take
         // anything off, so it says where it does work
@@ -8357,6 +8359,26 @@ pub fn disconnect_under_keys(app: &mut App) -> Action {
     }
     app.notice = Some(format!("taking {} out of the call", member.name));
     Action::Chore(janem_discord::Chore::Move(guild, user, None))
+}
+
+/// ring the call being read again. it is the dm's own row, and only while this account is in
+/// that call, because a call nobody is in is one to start rather than one to ring
+pub fn ring_again(app: &mut App) -> Action {
+    let Some(channel) = app
+        .reading_channel()
+        .or_else(|| app.selected_channel().map(|row| row.id.clone()))
+        .and_then(|id| id.parse::<u64>().ok())
+        .map(janem_discord::ChannelId)
+    else {
+        app.notice = Some("open the conversation whose call you are in".to_owned());
+        return Action::None;
+    };
+    if app.voice.as_deref() != Some(channel.0.to_string().as_str()) {
+        app.notice = Some("you are not in that call".to_owned());
+        return Action::None;
+    }
+    app.notice = Some("ringing them again".to_owned());
+    Action::Chore(janem_discord::Chore::Ring(channel))
 }
 
 /// what picking a row in the reactions overlay does
@@ -14385,6 +14407,28 @@ mod tests {
         handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('o'))), Action::None);
         assert_eq!(app.notice.as_deref(), Some("you cannot move people here"));
+    }
+
+    #[test]
+    fn ctrl_x_then_g_rings_the_call_being_read_again() {
+        use janem_discord::{ChannelId, Chore};
+        let mut app = main_app();
+        app.loaded_channel = Some("900000000000000001".to_owned());
+        app.focus = Pane::Messages;
+        app.voice = Some("900000000000000001".to_owned());
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        let ran = handle_key(&mut app, key(KeyCode::Char('g')));
+        assert_eq!(ran, Action::Chore(Chore::Ring(ChannelId(900000000000000001))));
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("ringing"),
+            "the line says what it did: {:?}",
+            app.notice
+        );
+        // a call this account is not in is one to start, not one to ring
+        app.voice = None;
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('g'))), Action::None);
+        assert_eq!(app.notice.as_deref(), Some("you are not in that call"));
     }
 
     #[test]

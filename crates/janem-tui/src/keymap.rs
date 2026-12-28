@@ -109,6 +109,7 @@ pub enum Binding {
     ServerMute,
     ServerDeafen,
     Disconnect,
+    RingAgain,
     /// take the row under the cursor off the list it is in. a key of one overlay's own: it is
     /// read only while that overlay is open, so delete out in the lists is still free
     ForgetRow,
@@ -248,7 +249,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 103] = [
+    pub const ALL: [Binding; 104] = [
         Binding::RemoveLastAttachment,
         Binding::CopyChannelId,
         Binding::MoveDown,
@@ -293,6 +294,7 @@ impl Binding {
         Binding::ServerMute,
         Binding::ServerDeafen,
         Binding::Disconnect,
+        Binding::RingAgain,
         Binding::ForgetRow,
         Binding::TickPoll,
         Binding::OtherHalf,
@@ -408,6 +410,7 @@ impl Binding {
         Binding::ServerMute => "server_mute",
         Binding::ServerDeafen => "server_deafen",
         Binding::Disconnect => "disconnect",
+        Binding::RingAgain => "ring_again",
         Binding::ForgetRow => "forget_row",
         Binding::TickPoll => "tick_poll",
         Binding::OtherHalf => "other_half",
@@ -519,6 +522,7 @@ impl Binding {
         Binding::ServerMute => "server mute the person under the keys in a call",
         Binding::ServerDeafen => "server deafen the person under the keys",
         Binding::Disconnect => "disconnect the person under the keys from the call",
+        Binding::RingAgain => "ring the call being read again",
         Binding::ForgetRow => "take this row off the list",
         Binding::TickPoll => "tick this answer, without sending it",
         Binding::OtherHalf => "ask the other half of your card",
@@ -607,6 +611,7 @@ impl Binding {
             Binding::ServerMute => "channel",
             Binding::ServerDeafen => "channel",
             Binding::Disconnect => "channel",
+            Binding::RingAgain => "channel",
             Binding::ArchivedThreads => "channel",
             Binding::ReadChannel => "channel",
             Binding::LeaveServer => "channel",
@@ -1130,6 +1135,9 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         // taking somebody out of a call is the third row beside those two, and it is the
         // one that goes only one way
         chords.insert(("ctrl+x".to_owned(), 'o'), Binding::Disconnect);
+        // ringing a call again is a dm's row and nothing else, and the call being read is
+        // what it rings
+        chords.insert(("ctrl+x".to_owned(), 'g'), Binding::RingAgain);
         // p opens the card of the person under the keys, and your own card has no plain
         // letter left either, so it is a chord the same way
         chords.insert(("ctrl+x".to_owned(), 'p'), Binding::OwnProfile);

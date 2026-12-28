@@ -7474,6 +7474,7 @@ pub(crate) const PALETTE: &[(&str, crate::keymap::Binding, &str)] = {
         ("server mute the person under the keys in a call", Binding::ServerMute, "channel"),
         ("server deafen the person under the keys", Binding::ServerDeafen, "channel"),
         ("disconnect the person under the keys from the call", Binding::Disconnect, "channel"),
+        ("ring the call being read again", Binding::RingAgain, "channel"),
         ("take this row off the list", Binding::ForgetRow, "inbox"),
         ("ask the other half of your card", Binding::OtherHalf, "you"),
         (

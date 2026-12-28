@@ -2074,6 +2074,35 @@ fn main_fixture(app: &mut App, name: &str) -> anyhow::Result<()> {
     app.guild_index = 1;
     let room = &mut app.snapshot;
     match name {
+        // a server that asks questions when somebody joins, and the screen it opens with
+        "questions" => {
+            room.onboarding = vec![janem_discord::Prompt {
+                id: "1".to_owned(),
+                title: "what do you do".to_owned(),
+                dropdown: false,
+                required: true,
+                options: vec![
+                    janem_discord::PromptOption {
+                        id: "10".to_owned(),
+                        title: "make things".to_owned(),
+                        description: None,
+                        emoji: None,
+                        roles: vec![],
+                        channels: vec![],
+                    },
+                    janem_discord::PromptOption {
+                        id: "11".to_owned(),
+                        title: "break things".to_owned(),
+                        description: Some("and put them back".to_owned()),
+                        emoji: None,
+                        roles: vec![],
+                        channels: vec![],
+                    },
+                ],
+            }];
+            room.onboarding_owed = true;
+            app.open_overlay(janem_tui::OverlayKind::Onboarding);
+        }
         // a server with one room in it the account may not look into: the room is in the list,
         // drawn quiet, and the mark at the end of its row says why
         "shut" => {
@@ -2343,6 +2372,7 @@ fn overlay_kind(kind: &str) -> anyhow::Result<janem_tui::OverlayKind> {
     "people" => janem_tui::OverlayKind::People,
     "answers" => janem_tui::OverlayKind::Answers,
     "poll" => janem_tui::OverlayKind::Poll,
+    "onboarding" => janem_tui::OverlayKind::Onboarding,
     "row-actions" => janem_tui::OverlayKind::RowActions,
     "files" => janem_tui::OverlayKind::Files,
     "thread-edit" => janem_tui::OverlayKind::ThreadEdit,

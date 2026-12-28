@@ -340,6 +340,11 @@ pub fn snapshot(
         };
 
         Snapshot {
+            onboarding: guild
+                .and_then(|guild| cache.onboarding(guild))
+                .map(<[_]>::to_vec)
+                .unwrap_or_default(),
+            onboarding_owed: guild.is_some_and(|guild| cache.owes_onboarding(guild)),
             connection: connection_of(connection),
             me: cache.me().map(|u| u.display_name().to_owned()).unwrap_or_default(),
             me_id: me.map(|id| id.to_string()).unwrap_or_default(),

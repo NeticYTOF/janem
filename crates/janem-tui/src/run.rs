@@ -2727,6 +2727,12 @@ fn pick_overlay(app: &mut App, kind: OverlayKind) -> Action {
     app.close_overlay();
     let action = match kind {
         OverlayKind::Actions => pick_message_action(app, picked.as_ref()),
+        // nothing answers a server's questions yet: the screen says what they are and the
+        // row says the answering is not built
+        OverlayKind::Onboarding => {
+            app.notice = Some("answering these is not built yet".to_owned());
+            Action::None
+        }
         OverlayKind::Poll => pick_poll(app, picked.as_ref()),
         OverlayKind::RowActions => pick_chore(app, picked.as_ref()),
         OverlayKind::Answers => pick_answer(app, picked.as_ref()),

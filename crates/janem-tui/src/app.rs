@@ -410,6 +410,32 @@ impl Autocomplete {
     }
 }
 
+/// the questions a server asks when somebody joins: one row for each, with the answers it
+/// offers under it. a question the server insists on says so, because that is the one holding
+/// the box shut
+fn onboarding_items(app: &App) -> Vec<OverlayItem> {
+    let mut rows = Vec::new();
+    for prompt in &app.snapshot.onboarding {
+        rows.push(OverlayItem {
+            label: format!(
+                "{}{}",
+                prompt.title,
+                if prompt.required { " (must answer)" } else { "" }
+            ),
+            key: None,
+            description: Some(if prompt.dropdown { "one of these".to_owned() } else { format!("{} answers", prompt.options.len()) }),
+        });
+        for option in &prompt.options {
+            rows.push(OverlayItem {
+                label: format!("   {}", option.title),
+                key: None,
+                description: option.description.clone(),
+            });
+        }
+    }
+    rows
+}
+
 /// the day a message belongs to, in the words a person thinks in
 ///
 /// today and yesterday are said as words, because that is how someone reading a
@@ -559,6 +585,10 @@ pub struct Snapshot {
     pub messages: Vec<MessageRow>,
     /// the messages something is missing right after, which is asked for on the way across
     pub gaps: Vec<String>,
+    /// the questions the server under the cursor asks when somebody joins
+    pub onboarding: Vec<janem_discord::Prompt>,
+    /// and whether one of them is still owed, which is what holds the box shut
+    pub onboarding_owed: bool,
     /// how much discord takes in one message here. it refuses more, so the box counts towards
     /// it and the send stops short of the refusal rather than finding out after
     pub limits: janem_discord::Limits,
@@ -1467,6 +1497,8 @@ pub enum OverlayKind {
     Answers,
     /// emoji to react with
     Reactions,
+    /// the questions a server asks when somebody joins
+    Onboarding,
     /// a poll's answers, to tick several and send them together
     Poll,
     /// one member's card
@@ -1582,6 +1614,7 @@ impl OverlayKind {
             Self::Links => "links",
             Self::Actions => "message",
             Self::RowActions => "do what",
+            Self::Onboarding => "questions",
             Self::Answers => "found",
             Self::Reactions => "react",
             Self::Profile => "member",
@@ -5078,6 +5111,7 @@ impl App {
                 overlay.selected = usize::from(overlay.items.len() > 1);
                 overlay
             }
+            OverlayKind::Onboarding => Overlay::of(kind, onboarding_items(self)),
             OverlayKind::Poll => Overlay::of(kind, poll_items(self)),
             OverlayKind::People => Overlay::of(kind, people_items(self)),
             OverlayKind::Actions => Overlay::of(kind, action_items(self)),
@@ -6532,6 +6566,8 @@ pub fn mock_snapshot() -> Snapshot {
 
     Snapshot {
         relations: Default::default(),
+        onboarding: Vec::new(),
+        onboarding_owed: false,
         connection: Connection::Ready,
         me: "aarav".into(),
         me_id: String::new(),
@@ -7493,6 +7529,7 @@ pub(crate) fn overlay_for(
         // message under the cursor
         OverlayKind::Actions => Vec::new(),
         // and a poll's answers, because the ticks are the app's own record of them
+        OverlayKind::Onboarding => Vec::new(),
         OverlayKind::Poll => Vec::new(),
         // built in open_overlay, from what the keys are on
         OverlayKind::RowActions | OverlayKind::Answers => Vec::new(),

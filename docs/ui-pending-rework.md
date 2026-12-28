@@ -2004,5 +2004,11 @@ asking for `permission::MOVE` and sending `Chore::Move(guild, user, None)`, with
 it took out and "you cannot move people here" when the permission is not held. Frame: `--overlay keymap
 --press 'd i s c o'` at 80x24 and 140x40.
 
+Ringing a call again is a dm's row, so `ctrl+x g` (`run::ring_again`) rings the conversation being read and
+only while this account is in that call: a call nobody is in is one to start, not one to ring, and the line
+says "you are not in that call" otherwise. Frame: `--overlay keymap --press 'r i n g'` at 80x24 and 140x40.
+What is left in that list is pin in the forum, which needs a pinned flag on a post row that the rows do not
+carry yet, and the pace between messages.
+
 The three fields for the three questions are the one shape worth changing: they want to be one enum the
 day a fourth question is added.

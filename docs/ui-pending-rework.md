@@ -2103,9 +2103,17 @@ read" and `ctrl+x t` leaves "closing the thread". They are the same shape as the
 
 Those two are the first changes on this branch that are not frame-proven, and the reason is worth writing down:
 `--press` splits its argument on spaces and maps each word to one key, so it cannot press a chord. `--press 'A'`
-works because `A` is one key; there is no spelling of `ctrl+x r` it understands. Both lines are proven by the
-code path and by the suite, not by a frame. The next thing to do on the dump side is teach `--press` a chord,
-so that every chord's line can be framed the way every plain key's line already is.
+works because `A` is one key; there is no spelling of `ctrl+x r` it understands. Both lines are proven by a test rather than a
+frame: `run::tests::a_chord_says_what_it_did` presses `ctrl+x` and then `r` the way a terminal reports them and
+holds both lines, the prefix's "ctrl+x then a letter, ? lists the keys" and the letter's "marking the channel
+read".
+
+The dump is the half that is missing, and the test is what shows it: the same two keys in the same order set the
+line in-process, so the chord mechanism is fine and `--press` is what fails to press one. `--press 'ctrl+x r'`
+draws a frame with no line at all, `--press 'ctrl+x'` on its own draws one with no "then a letter" either, and
+`--press 'ctrl+x+r'` is rejected outright with "there is no key called ctrl" because the plus is also how a
+modifier is spelled. Until that is fixed, a chord's on-screen result is proven by test and not by frame, and the
+rows say so.
 
 Frames: `--overlay thread-rows` at 80x24 and 140x40 for `tell me when it moves  ctrl+x i`, `--overlay
 row-actions` at 80x24 for `mute for  x` beside `mark as read  ctrl+x r`, `--overlay row-actions --focus

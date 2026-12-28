@@ -14667,6 +14667,18 @@ mod tests {
     }
 
     #[test]
+    fn a_chord_says_what_it_did() {
+        // the chord is pressed the way a terminal reports it: ctrl+x, then the letter
+        let mut app = main_app();
+        app.channel_index = 1;
+        app.loaded_channel = Some("900000000000000001".to_owned());
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert_eq!(app.notice.as_deref(), Some("ctrl+x then a letter, ? lists the keys"), "the prefix says it is waiting");
+        handle_key(&mut app, key(KeyCode::Char('r')));
+        assert_eq!(app.notice.as_deref(), Some("marking the channel read"), "the letter says what it did");
+    }
+
+    #[test]
     fn the_levels_key_opens_the_levels_of_what_the_keys_are_on() {
         use janem_discord::Chore;
         let mut app = main_app();

@@ -1696,3 +1696,28 @@ Three things were decided while drawing them.
 
 CHAN-001 stays partial: a branch cannot be opened yet. Making one openable means the cursor has to
 be able to sit on it, which is the step that was deliberately left out of this one.
+
+
+## A branch is not a step, and T is every thread (branch `work/agent-ui`, 2026-12-28)
+
+Two ways of getting from a channel to the threads hanging under it were tried and both were thrown
+away. They are written down so the next hand does not spend the same hours.
+
+1. **Stepping onto a branch with j and k.** Down from a channel was its first branch, and up from a
+   branch was the channel. Four tests said no at once: `somebody_who_is_writing_can_still_go_somewhere`
+   and `what_is_in_the_box_never_follows_into_another_channel` expect one press of j to reach the next
+   channel, and the mock has a thread under every text channel, so every walk became two presses.
+   `no_key_is_silent_in_any_state` caught the other half: a step that lands on a branch returns
+   nothing, and a key that does nothing silently is what that test exists to stop.
+2. **`T` narrowed to the channel under the keys in the channel list.**
+   `the_thread_browser_lists_every_thread_and_says_where_each_one_lives` says what the key means:
+   every thread in the server, from wherever it is pressed. Narrowing it by where the cursor happens
+   to be makes one key mean two things.
+
+What stays: the branches are drawn (`69b3fd4`), and the header's thread count still opens the list
+narrowed to the channel being read - a narrowed list belongs on a number that names one channel, not
+on a key that means all of them.
+
+What is still open on CHAN-001: a branch that opens its own thread. The shape that is left is a click
+on the branch, the way a click on a person sitting in a voice channel joins that call: the branches
+are rows, and a click is the thing that does not cost the keys their speed.

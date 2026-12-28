@@ -4638,6 +4638,22 @@ fn mouse_event(app: &mut App, mouse: MouseEvent) -> Action {
             {
                 return Action::SelectChannel(thread.id.clone());
             }
+            // the row that counts the threads past the third opens the channel's threads, the
+            // same list a click on the count in the header opens
+            if pane == Pane::Channels
+                && app.forum.is_none()
+                && let Some(at) = on(&app.more_rows)
+                && let Some(channel) = app.snapshot.channels.get(at)
+            {
+                app.threads_channel = Some(channel.id.clone());
+                app.open_overlay(OverlayKind::Threads);
+                return match app.snapshot.guilds.get(app.guild_index) {
+                    Some(guild) if guild.id != "dm" => Action::FetchThreads {
+                        guild: guild.id.clone(),
+                    },
+                    _ => Action::None,
+                };
+            }
             let clicked = match pane {
                 Pane::Guilds => on(&app.guild_rows),
                 Pane::Channels => on(&app.channel_rows),
@@ -16641,6 +16657,66 @@ mod tests {
         let text = keymap.to_toml();
         let at = text.find("[scope.profile]").expect("the card's own table");
         assert!(text[at..].contains("other_half"), "{text}");
+    }
+
+    #[test]
+    fn a_click_on_the_and_more_row_opens_that_channels_threads() {
+        let mut app = main_app();
+        // the mock opens on the dms, and the dm list has no branches: a server's list is where
+        // a thread hangs
+        app.guild_index = app
+            .snapshot
+            .guilds
+            .iter()
+            .position(|guild| guild.id != "dm")
+            .unwrap_or(0);
+        let channel = app
+            .snapshot
+            .channels
+            .iter()
+            .find(|row| !row.is_category && !row.is_voice && !row.is_forum)
+            .map(|row| row.id.clone())
+            .expect("a text channel near the top of the list");
+        // four threads, so the list draws three and counts the fourth
+        app.snapshot.threads.retain(|thread| thread.parent_id != channel);
+        for at in 0..4 {
+            app.snapshot.threads.push(crate::app::ThreadRow {
+                id: format!("t-more-{at}"),
+                name: format!("thread {at}"),
+                parent: "general".to_owned(),
+                parent_id: channel.clone(),
+                unread: false,
+                last: "9".to_owned(),
+                last_words: "it is back".to_owned(),
+                messages: Some(3),
+                people: Some(2),
+                tags: Vec::new(),
+                reactions: 0,
+            });
+        }
+        let _ = crate::dump_frame(&app, 80, 24);
+        let drawn = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| row.id == channel)
+            .expect("the channel's own row");
+        let (top, _) = app.more_rows.borrow()[drawn].expect("the and-more row is drawn");
+        let regions = app.regions.get();
+        let click = MouseEventKind::Down(MouseButton::Left);
+        match handle_mouse(&mut app, wheel(click, regions.channels.x + 4, top)) {
+            Action::FetchThreads { .. } => {}
+            _ => panic!("a click on the count should ask for the channel's threads"),
+        }
+        assert_eq!(
+            app.threads_channel,
+            Some(channel),
+            "the list is that channel's threads"
+        );
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Threads)
+        );
     }
 
     #[test]

@@ -1844,3 +1844,20 @@ the frame rests. That is a window of its own, and it is why the row is marked fo
 CHAN-005f is the same kind of thing and is written up where it belongs: the pins list is what the
 spec asks for (`ui-spec.md` 479), and reading pins as a conversation to scroll is an addition beyond
 it, so it is a feature to choose rather than a gap to close.
+
+
+## The count of the threads past the third opens them (branch `work/agent-ui`, 2026-12-28)
+
+A channel with more than three threads draws three branches and a row that says `and N more`. That row
+was inert, like the branches were before `e8d32ff`. A click on it now opens the channel's threads,
+narrowed to it - the same list a click on the count in the header opens, through the same
+`App.threads_channel`, and it asks the server for them the way that click does.
+
+It gets a table of its own, `App.more_rows`, built the way the branches' is, because the row is
+neither a channel nor a thread: it is a count, and a click on it asks a question about the channel it
+sits under. The click handler asks the branches, then the count, then the channels, so each row opens
+the thing it names rather than the thing above it.
+
+The test is `a_click_on_the_and_more_row_opens_that_channels_threads`: it gives a channel four
+threads, draws the frame, reads the row the table put the count on, clicks it, and checks that the
+list opened narrowed to that channel and that the server was asked for its threads.

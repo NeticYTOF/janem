@@ -2846,6 +2846,9 @@ pub struct App {
     /// where each thread branch was drawn, by its thread's index, so a click on a branch can
     /// open the thread it is. the rows are not the channels', so they have a table of their own
     pub thread_rows: std::cell::RefCell<Vec<Option<(u16, u16)>>>,
+    /// where each channel's "and N more" row was drawn, by the channel's index, so a click on
+    /// it opens that channel's threads
+    pub more_rows: std::cell::RefCell<Vec<Option<(u16, u16)>>>,
     pub confirm_signout: bool,
     /// the bio on this account's own profile, once the profile has been asked for: it is the
     /// only place the bio comes from, and the card says what it is
@@ -3100,6 +3103,7 @@ impl App {
     dragging_rail: std::cell::Cell::new(false),
     poll_ticks: Vec::new(),
     thread_rows: std::cell::RefCell::new(Vec::new()),
+    more_rows: std::cell::RefCell::new(Vec::new()),
     confirm_signout: false,
     me_bio: None,
     me_pronouns: None,

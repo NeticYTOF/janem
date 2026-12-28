@@ -452,6 +452,8 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
     // which thread each branch row is, by the row it was drawn on: a branch is a thing a click
     // can open, and it is not a channel, so it cannot go in the table above
     let mut branches_drawn: Vec<(usize, usize)> = Vec::new();
+    // and which channel each "and N more" row belongs to, by the row it was drawn on
+    let mut more_drawn: Vec<(usize, usize)> = Vec::new();
     let mut selected = None;
     let dms = app.selected_guild().is_some_and(|guild| guild.id == "dm");
     // a section that is opened comes down out of its heading, and a server's first one out of
@@ -626,6 +628,7 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
             // three is as many as a list can show without the channels losing their shape,
             // and the rest are counted rather than drawn
             if hanging.len() > 3 {
+                more_drawn.push((rows.len(), index));
                 rows.push(Row {
                     left: vec![Span::styled(
                         format!("    and {} more", hanging.len() - 3),
@@ -692,6 +695,17 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
         branches[thread] = Some((y, y));
     }
     *app.thread_rows.borrow_mut() = branches;
+    // the row that says how many threads are past the third is a thing to press: it opens the
+    // channel's threads, which is the list the count is short for
+    let mut more = vec![None; app.snapshot.channels.len()];
+    for (row, channel) in more_drawn {
+        if row < offset || row >= offset + inner.height as usize {
+            continue;
+        }
+        let y = inner.y + (row - offset) as u16;
+        more[channel] = Some((y, y));
+    }
+    *app.more_rows.borrow_mut() = more;
 }
 
 fn room_for(right: &[Span]) -> usize {

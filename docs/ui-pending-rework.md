@@ -1913,7 +1913,7 @@ through, so a shut room is never a step. Frame: `--state shut` marks the mock's 
 at 80x24 and 140x40 shows it in the rail with the mark on its row, its thread branch still under it and the
 rest of the screen unchanged. A text frame cannot show the faint colour; that is in the code and in no dump.
 
-What is not done: enter on a shut row still opens it. The guard is written in `selected_channel_action` and
-that is not the path the key takes - `go_in` is not either - so the dispatch the channels pane really goes
-through has to be found before it can be turned on. The failure is written down as the ignored test
-`enter_on_a_shut_room_says_so_instead_of_opening_it` rather than only in a report.
+Enter is refused too. `Binding::Open` dispatches to `go_in` for the channels pane, and `go_in` says
+"<name> is shut to this account" rather than opening an empty room; `selected_channel_action` refuses the same
+row for any other caller. The test is `enter_on_a_shut_room_says_so_instead_of_opening_it`, which holds the
+cursor on the shut row, presses enter, and checks the notice and that the room that was open stays open.

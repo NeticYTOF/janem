@@ -5924,6 +5924,12 @@ fn call_audio_step(app: &mut App, up: bool) -> Action {
 fn go_in(app: &mut App) -> Action {
     if app.forum.is_none() {
         let Some(row) = app.selected_channel() else { return Action::None };
+        // a room this account may not view is not gone into: there is nothing in it to read
+        if row.closed {
+            let name = row.name.clone();
+            app.notice = Some(format!("{name} is shut to this account"));
+            return Action::None;
+        }
         if row.is_category {
             app.toggle_fold();
             return Action::None;
@@ -8607,7 +8613,7 @@ mod tests {
         // it is in the list, and the mark at the end of the row says why it cannot be read
         let frame = crate::dump_frame(&app, 80, 24);
         assert!(frame.contains("showcase"), "a shut room is still listed");
-        assert!(frame.contains("⊘"), "and it says it is shut");
+        assert!(frame.contains(app.theme.icons.closed_channel), "and it says it is shut");
 
         // the keys walk past it rather than into it
         handle_key(&mut app, key(KeyCode::Char('j')));
@@ -8618,19 +8624,22 @@ mod tests {
         assert_eq!(on(&app), "help");
     }
 
-    /// owed: enter on a shut row still opens it. the guards are in `selected_channel_action`,
-    /// which is not the path this key takes, so the dispatch the channels pane actually goes
-    /// through has to be found before this is turned back on
+    /// enter on a shut room says why it will not open, rather than opening an empty room
+
+
     #[test]
-    #[ignore]
-    fn enter_on_a_shut_room_says_so_instead_of_opening_it() {
+
+    fn enter_on_a_shut_room_says_so_instead_of_opening_it()
+    {
         let mut app = main_app();
         app.focus = Pane::Channels;
         let shut = app.snapshot.channels.iter().position(|row| row.name == "showcase").expect("a room");
         app.snapshot.channels[shut].closed = true;
+        app.loaded_channel = Some("900000000000000001".to_owned());
         app.channel_index = shut;
         handle_key(&mut app, key(KeyCode::Enter));
-        assert_ne!(app.reading_channel().as_deref(), Some("c3"));
+        assert!(app.notice.as_deref().unwrap_or_default().contains("shut"));
+        assert_eq!(app.loaded_channel.as_deref(), Some("900000000000000001"), "and the room that was open stays open");
     }
 
 

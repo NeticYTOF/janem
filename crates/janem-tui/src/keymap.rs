@@ -108,6 +108,7 @@ pub enum Binding {
     ServerLevels,
     ServerMute,
     ServerDeafen,
+    Disconnect,
     /// take the row under the cursor off the list it is in. a key of one overlay's own: it is
     /// read only while that overlay is open, so delete out in the lists is still free
     ForgetRow,
@@ -247,7 +248,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 102] = [
+    pub const ALL: [Binding; 103] = [
         Binding::RemoveLastAttachment,
         Binding::CopyChannelId,
         Binding::MoveDown,
@@ -291,6 +292,7 @@ impl Binding {
         Binding::ServerLevels,
         Binding::ServerMute,
         Binding::ServerDeafen,
+        Binding::Disconnect,
         Binding::ForgetRow,
         Binding::TickPoll,
         Binding::OtherHalf,
@@ -405,6 +407,7 @@ impl Binding {
         Binding::ServerLevels => "server_levels",
         Binding::ServerMute => "server_mute",
         Binding::ServerDeafen => "server_deafen",
+        Binding::Disconnect => "disconnect",
         Binding::ForgetRow => "forget_row",
         Binding::TickPoll => "tick_poll",
         Binding::OtherHalf => "other_half",
@@ -515,6 +518,7 @@ impl Binding {
         Binding::ServerLevels => "say how much of the server's news to get",
         Binding::ServerMute => "server mute the person under the keys in a call",
         Binding::ServerDeafen => "server deafen the person under the keys",
+        Binding::Disconnect => "disconnect the person under the keys from the call",
         Binding::ForgetRow => "take this row off the list",
         Binding::TickPoll => "tick this answer, without sending it",
         Binding::OtherHalf => "ask the other half of your card",
@@ -602,6 +606,7 @@ impl Binding {
             Binding::ServerLevels => "channel",
             Binding::ServerMute => "channel",
             Binding::ServerDeafen => "channel",
+            Binding::Disconnect => "channel",
             Binding::ArchivedThreads => "channel",
             Binding::ReadChannel => "channel",
             Binding::LeaveServer => "channel",
@@ -1122,6 +1127,9 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         chords.insert(("ctrl+x".to_owned(), 'm'), Binding::ServerMute);
         // deafening is the row beside muting, and it goes both ways the same way
         chords.insert(("ctrl+x".to_owned(), 'e'), Binding::ServerDeafen);
+        // taking somebody out of a call is the third row beside those two, and it is the
+        // one that goes only one way
+        chords.insert(("ctrl+x".to_owned(), 'o'), Binding::Disconnect);
         // p opens the card of the person under the keys, and your own card has no plain
         // letter left either, so it is a chord the same way
         chords.insert(("ctrl+x".to_owned(), 'p'), Binding::OwnProfile);

@@ -1711,6 +1711,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
         Some(crate::keymap::Binding::ServerLevels) => open_server_levels(app),
         Some(crate::keymap::Binding::ServerMute) => server_mute_under_keys(app),
         Some(crate::keymap::Binding::ServerDeafen) => server_deafen_under_keys(app),
+        Some(crate::keymap::Binding::Disconnect) => disconnect_under_keys(app),
             Some(crate::keymap::Binding::OwnProfile) => open_own_card(app),
             Some(other) => {
                 app.notice = Some(format!("{} has no chord yet", other.name()));
@@ -3735,6 +3736,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         Binding::ServerLevels => open_server_levels(app),
         Binding::ServerMute => server_mute_under_keys(app),
         Binding::ServerDeafen => server_deafen_under_keys(app),
+        Binding::Disconnect => disconnect_under_keys(app),
         Binding::OwnProfile => open_own_card(app),
         // a key of one overlay's own: out in the lists there is no row of the inbox to take
         // anything off, so it says where it does work
@@ -8325,6 +8327,36 @@ pub fn server_deafen_under_keys(app: &mut App) -> Action {
     let (name, on) = (member.name.clone(), !member.hush.deaf);
     app.notice = Some(format!("{} {name} for everyone", if on { "deafening" } else { "undeafening" }));
     Action::Chore(janem_discord::Chore::ServerDeafen(guild, user, on))
+}
+
+/// take the person the keys are on out of the call. it goes one way only, so there is no
+/// state to read: the row says "disconnect <name>" and this says the same in the status line,
+/// and it asks for the permission the row asks for
+pub fn disconnect_under_keys(app: &mut App) -> Action {
+    use janem_discord::permission;
+    let Some(guild) = app
+        .selected_guild()
+        .filter(|row| row.id != "dm")
+        .and_then(|row| row.id.parse::<u64>().ok())
+        .map(janem_discord::GuildId)
+    else {
+        app.notice = Some("there is no server under the keys".to_owned());
+        return Action::None;
+    };
+    let Some(member) = app.voice_members.get(app.voice_index) else {
+        app.notice = Some("the keys are on nobody in a call".to_owned());
+        return Action::None;
+    };
+    let Ok(user) = member.user_id.parse::<u64>().map(janem_discord::UserId) else {
+        app.notice = Some("that person has no id to disconnect".to_owned());
+        return Action::None;
+    };
+    if !app.may(permission::MOVE) {
+        app.notice = Some("you cannot move people here".to_owned());
+        return Action::None;
+    }
+    app.notice = Some(format!("taking {} out of the call", member.name));
+    Action::Chore(janem_discord::Chore::Move(guild, user, None))
 }
 
 /// what picking a row in the reactions overlay does
@@ -14316,6 +14348,43 @@ mod tests {
         handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('e'))), Action::None);
         assert_eq!(app.notice.as_deref(), Some("you cannot deafen people here"));
+    }
+
+    #[test]
+    fn ctrl_x_then_o_disconnects_the_person_under_the_keys() {
+        use janem_discord::{permission, Chore, GuildId, UserId};
+        let mut app = main_app();
+        app.guild_index = 1;
+        let id = app.snapshot.guilds[1].id.clone();
+        app.granted = Some(permission::VIEW | permission::CONNECT | permission::MOVE);
+        app.voice = Some("900000000000000001".to_owned());
+        app.voice_members = vec![crate::app::VoiceRow::new("5".to_owned(), "orry".to_owned(), false, false)];
+        app.voice_index = 0;
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        let ran = handle_key(&mut app, key(KeyCode::Char('o')));
+        assert!(
+            matches!(ran, Action::Chore(Chore::Move(guild, user, None))
+                if guild == GuildId(id.parse().unwrap()) && user == UserId(5)),
+            "the person under the keys is taken out of the call: {ran:?}"
+        );
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("orry"),
+            "the line names who it moved: {:?}",
+            app.notice
+        );
+    }
+
+    #[test]
+    fn disconnecting_says_so_when_the_permission_is_not_held() {
+        use janem_discord::permission;
+        let mut app = main_app();
+        app.guild_index = 1;
+        app.granted = Some(permission::VIEW | permission::CONNECT);
+        app.voice_members = vec![crate::app::VoiceRow::new("5".to_owned(), "orry".to_owned(), false, false)];
+        app.voice_index = 0;
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('o'))), Action::None);
+        assert_eq!(app.notice.as_deref(), Some("you cannot move people here"));
     }
 
     #[test]

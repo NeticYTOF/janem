@@ -1705,6 +1705,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
         Some(crate::keymap::Binding::ReadChannel) => read_channel(app),
         Some(crate::keymap::Binding::LeaveServer) => ask_to_leave(app),
         Some(crate::keymap::Binding::ServerNews) => toggle_server_news(app),
+        Some(crate::keymap::Binding::LockThread) => toggle_thread_lock(app),
             Some(crate::keymap::Binding::OwnProfile) => open_own_card(app),
             Some(other) => {
                 app.notice = Some(format!("{} has no chord yet", other.name()));
@@ -2800,6 +2801,19 @@ pub fn toggle_server_news(app: &mut App) -> Action {
     Action::Chore(janem_discord::Chore::ServerNews(guild, level))
 }
 
+/// lock the thread under the keys, or open it again. the list offers lock and unlock as two
+/// rows for one state that goes both ways; this is the one key for it, and it says which way
+/// it went because the row it stands for is whichever of the two the state calls for
+pub fn toggle_thread_lock(app: &mut App) -> Action {
+    let Some(thread) = about_here(app) else {
+        app.notice = Some("open a thread first".to_owned());
+        return Action::None;
+    };
+    let locked = app.standings.get(&thread.0).is_some_and(|now| now.locked);
+    app.notice = Some(if locked { "opening the thread again" } else { "locking the thread" }.to_owned());
+    Action::Chore(janem_discord::Chore::Lock(thread, !locked))
+}
+
 fn pick_overlay(app: &mut App, kind: OverlayKind) -> Action {
     // the people list is the one overlay where the pick adds a person instead of
     // closing, because picking several is the whole point of it
@@ -3674,6 +3688,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         Binding::ReadChannel => read_channel(app),
         Binding::LeaveServer => ask_to_leave(app),
         Binding::ServerNews => toggle_server_news(app),
+        Binding::LockThread => toggle_thread_lock(app),
         Binding::OwnProfile => open_own_card(app),
         // a key of one overlay's own: out in the lists there is no row of the inbox to take
         // anything off, so it says where it does work
@@ -13939,6 +13954,32 @@ mod tests {
         app.thread_open = None;
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('w'))), Action::None);
         assert_eq!(app.notice.as_deref(), Some("there is no thread under the keys to follow"));
+    }
+
+    #[test]
+    fn ctrl_x_then_k_locks_the_thread_under_the_keys_and_opens_it_again() {
+        use janem_discord::{ChannelId, Chore, Standing};
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.thread_open = Some(("77".to_owned(), "a thread".to_owned()));
+        // the prefix opens the chord and runs nothing by itself
+        assert_eq!(handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL)), Action::None);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('k'))), Action::Chore(Chore::Lock(ChannelId(77), true)));
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("locking"),
+            "the line says which way it went: {:?}",
+            app.notice
+        );
+        // the same key opens it again once the thread says it is locked, and the chord is
+        // pressed again because a chord is the prefix and then the letter, every time
+        app.standings.insert(77, Standing { locked: true, ..Standing::default() });
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('k'))), Action::Chore(Chore::Lock(ChannelId(77), false)));
+        // with no thread under the keys it says so rather than locking nothing
+        app.thread_open = None;
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('k'))), Action::None);
+        assert_eq!(app.notice.as_deref(), Some("open a thread first"));
     }
 
     #[test]

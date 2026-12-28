@@ -7472,6 +7472,7 @@ pub(crate) const PALETTE: &[(&str, crate::keymap::Binding, &str)] = {
         ("close the thread after a quiet spell", Binding::QuietThread, "thread"),
         ("say how much of the server's news to get", Binding::ServerLevels, "channel"),
         ("server mute the person under the keys in a call", Binding::ServerMute, "channel"),
+        ("server deafen the person under the keys", Binding::ServerDeafen, "channel"),
         ("take this row off the list", Binding::ForgetRow, "inbox"),
         ("ask the other half of your card", Binding::OtherHalf, "you"),
         (

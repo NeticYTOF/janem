@@ -2149,10 +2149,14 @@ is the first row of a thread's own list and opens the form, which is how it is r
 `--overlay thread-form` at 80x24 and 140x40 for the box, `--overlay thread-rows` at 80x24 for the row that opens
 it.
 
+The name says its value in the description column: `--overlay thread-form` at 60x18, 80x24, 140x40 and 200x50
+all read `the name  the homelab box`. A dump that wants a value in that column has to open the fixture's own
+thread, because the form reads its values back out of the snapshot by the thread's id, and a dump that writes
+out an id the snapshot does not have draws an empty column that proves nothing.
+
 Still to come: the tags field (it needs the forum's tag rows to be reachable from a thread, and the rows are
-built for a post rather than for the thread under the keys), and the values in the description column. The name
-is the first value to put there, because the app already holds it; the slow mode and the quiet time want the
-standing to carry them, and it does not yet.
+built for a post rather than for the thread under the keys), and the values for the slow mode and the quiet
+time, which want the standing to carry them and it does not yet.
 
 Frames: `--overlay thread-rows` at 80x24 and 140x40 for `tell me when it moves  ctrl+x i`, `--overlay
 row-actions` at 80x24 for `mute for  x` beside `mark as read  ctrl+x r`, `--overlay row-actions --focus

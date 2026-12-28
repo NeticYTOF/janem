@@ -1961,3 +1961,9 @@ row in that list would send, which is off when the standing says only mentions a
 and says in the status line which way it went. It is one key for both directions because the row it stands
 for is one row that says which way it stands. Frames: `--overlay keymap --press 'n e w s'` at 80x24 and
 140x40, where the row reads whole at 140 and is cut at 80 like every other long description in that list.
+
+A thread's lock is the same shape and the opposite case: the list offered lock and unlock as two rows for
+one state, so `ctrl+x k` is one key for both (`run::toggle_thread_lock`). It reads the standing the rows
+read and sends `Chore::Lock(thread, !locked)`, saying which way it went in the status line, and says "open
+a thread first" when the keys are on no thread. Frame: `--overlay keymap --press 'l o c k'` at 80x24 and
+140x40.

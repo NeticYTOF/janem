@@ -112,7 +112,9 @@ fn place(app: &App, kind: OverlayKind, wide: u16, tall: u16, drawer: bool) -> Pl
     if kind == OverlayKind::Profile {
         card.x = regions.members.x.saturating_sub(wide);
         card.y = person_row(app).unwrap_or(card.y).saturating_sub(1).min(card.y);
-    } else if let Some(rows) = message_rows(app) {
+    } else if app.back_to.is_none()
+        && let Some(rows) = message_rows(app)
+    {
         // against the edge of the pane, which is as near the words of the message as it goes
         card.x = pane.x;
         card.y = if rows.bottom() + tall <= pane.bottom() {

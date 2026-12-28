@@ -1814,3 +1814,33 @@ not keys at all - a letter typed into a search box, a mouse row - and those belo
 The test is `the_cards_tab_belongs_to_your_own_card`: the card's scope reads it, another overlay does
 not, tab out in the lists is still the pane key, `conflicts()` is empty with the two of them on one
 key, and the file writes it under the card's table.
+
+
+## Four rows that cannot be started from their own note (branch `work/agent-ui`, 2026-12-28)
+
+These are the rows nobody should pick up cold. Each one looks small in `docs/concord-coverage.md` and
+is not, and the reason is in the spec or the code rather than in the note.
+
+**CHAN-022, "a search over servers with a star".** The spec's row for go-anywhere (`ui-spec.md` 254)
+describes searching channels and servers by name, and says the rows keep the rail's glyphs; it says
+nothing about a star, and nothing in `app.rs` mentions one. The requirement cannot be read out of the
+artifacts here, so it needs his words before it is work: what the star is (a favourite? the unread
+mark? a wildcard?) decides whether this is a filter, a glyph or a scope.
+
+**CHAN-008, "both work and leaving asks first. missing: they are one row".** Both halves work today;
+which two rows should become one is not in the spec, and the chores list builds its server section
+from `chores()` in `run.rs`, so a guess would rearrange a list he uses.
+
+**CHAN-009, "only for somebody in a call, with the permission. missing: the second step".** Same
+shape: the first step exists and the second is not described anywhere I can read. The spec's own line
+for a call is "a call takes enter twice" (`ui-spec.md` 204), which is a different thing.
+
+**CHAN-003, pictures in the people list.** Not ambiguous, just bigger than it reads: nothing fetches a
+member's avatar. `media.rs` can turn an image into half blocks that fit a width and a height
+(`media::half_blocks`, the pure part at 268), so the drawing is nearly free once the bytes are here -
+the work is fetching and caching one small picture per person, and the sharp pass that draws it when
+the frame rests. That is a window of its own, and it is why the row is marked for the sharp pass.
+
+CHAN-005f is the same kind of thing and is written up where it belongs: the pins list is what the
+spec asks for (`ui-spec.md` 479), and reading pins as a conversation to scroll is an addition beyond
+it, so it is a feature to choose rather than a gap to close.

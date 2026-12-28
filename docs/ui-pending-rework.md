@@ -1999,8 +1999,10 @@ the cursor, and "you cannot mute people here" when the permission is not held. F
 long ones. Deafening is the row beside it and the same shape: `ctrl+x e` (`run::server_deafen_under_keys`), asking
 for `permission::DEAFEN` and saying "deafening" or "undeafening", or "you cannot deafen people here" when
 the permission is not held. Frame: `--overlay keymap --press 'd e a f e n'` at 80x24 and 140x40, where the
-row reads "server deafen the person under the keys" whole at 140 and is cut at 80. Disconnect is the same
-shape and is not built yet.
+row reads "server deafen the person under the keys" whole at 140 and is cut at 80. Disconnect is the third and the only one that goes one way: `ctrl+x o` (`run::disconnect_under_keys`),
+asking for `permission::MOVE` and sending `Chore::Move(guild, user, None)`, with the status line naming who
+it took out and "you cannot move people here" when the permission is not held. Frame: `--overlay keymap
+--press 'd i s c o'` at 80x24 and 140x40.
 
 The three fields for the three questions are the one shape worth changing: they want to be one enum the
 day a fourth question is added.

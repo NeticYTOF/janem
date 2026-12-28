@@ -2092,6 +2092,12 @@ that is not already a chord. Frames: `--overlay row-actions --focus servers` at 
 mentions  ctrl+x u` beside `notify me  ctrl+x s`, and `--overlay keymap --press 'm e n t'` at 140x40 where the
 row reads `ctrl+x u   the mentions that came in while you were away` whole.
 
+The acknowledge row's key is plain `A`, and it now says so in the row list (`mark the server read   A`), and
+says what it did in the status line: pressing it clears the badges and leaves "marking the server read" behind,
+the way every other key that changes something says what it changed. Before this it cleared the badges in
+silence. Frames: `--overlay row-actions --focus servers` at 80x24 and 60x18 for the row, and `--state ready
+--press 'A'` at 80x24 and 140x40 for the line.
+
 Frames: `--overlay thread-rows` at 80x24 and 140x40 for `tell me when it moves  ctrl+x i`, `--overlay
 row-actions` at 80x24 for `mute for  x` beside `mark as read  ctrl+x r`, `--overlay row-actions --focus
 servers` at 80x24 and 140x40 for `notify me  ctrl+x s` beside `leave the server  ctrl+x l`, `--overlay

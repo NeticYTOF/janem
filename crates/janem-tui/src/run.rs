@@ -3850,6 +3850,9 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
                         row.unread = 0;
                         row.mentions = 0;
                     }
+                    // the badges go now and the line says so, the way every other key that
+                    // changes something says what it changed
+                    app.notice = Some("marking the server read".to_owned());
                     Action::AckGuild { guild }
                 }
                 _ => {

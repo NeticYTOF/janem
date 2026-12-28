@@ -1967,3 +1967,16 @@ one state, so `ctrl+x k` is one key for both (`run::toggle_thread_lock`). It rea
 read and sends `Chore::Lock(thread, !locked)`, saying which way it went in the status line, and says "open
 a thread first" when the keys are on no thread. Frame: `--overlay keymap --press 'l o c k'` at 80x24 and
 140x40.
+
+Deleting a thread is the second question, and the one that had to be built with care: `ctrl+x d`
+(`run::ask_to_delete_thread`) asks the same confirmation, titled `delete <the thread>`, with the yes
+sending `Chore::DeleteThread`. It is held in `App::deleting_thread`, and every opener now calls
+`forget_questions` first, so three questions - a message, a server, a thread - can never be read as each
+other's answer. Frames: `--state ready --overlay delete-thread-confirm` at 80x24 and 140x40, where the box
+reads "delete the homelab box", "y deletes it   esc keeps it", "no, keep it" and "yes, delete   it goes for
+everyone", and `--overlay keymap --press 'd e l e t e'` at 80x24 and 140x40 for the row.
+
+What is still a list and not a key: the news levels step, pin in the forum, the four "close after ... of
+quiet" rows, the pace between messages, and the call rows (server mute, deafen, disconnect, ring, decline).
+The three fields for the three questions are the one shape worth changing: they want to be one enum the
+day a fourth question is added.

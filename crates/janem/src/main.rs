@@ -375,7 +375,11 @@ fn main() -> anyhow::Result<()> {
                 ];
                 app.open_overlay(janem_tui::OverlayKind::Downloads);
             } else if kind == "delete-thread-confirm" {
-                // the thread's own delete question, asked through the function the chord calls
+                // the thread's own delete question, asked through the function the chord calls.
+                // a dump has no thread open, so one is opened the way the app opens it, and the
+                // question is asked about that
+                app.focus = janem_tui::app::Pane::Messages;
+                app.thread_open = Some(("77".to_owned(), "the homelab box".to_owned()));
                 let _ = janem_tui::run::ask_to_delete_thread(&mut app);
             } else if kind == "leave-confirm" {
                 // leaving a server asks first, so the frame is the question itself, asked

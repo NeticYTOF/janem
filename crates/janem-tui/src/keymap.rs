@@ -98,6 +98,9 @@ pub enum Binding {
     MuteChannel,
     /// close the thread under the keys
     CloseThread,
+    /// take the row under the cursor off the list it is in. a key of one overlay's own: it is
+    /// read only while that overlay is open, so delete out in the lists is still free
+    ForgetRow,
     /// open your own card, the one that says what your name, bio and picture are
     OwnProfile,
     /// start a thread on the selected message
@@ -230,7 +233,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 89] = [
+    pub const ALL: [Binding; 90] = [
         Binding::RemoveLastAttachment,
         Binding::CopyChannelId,
         Binding::MoveDown,
@@ -264,6 +267,7 @@ impl Binding {
         Binding::FollowThread,
         Binding::MuteChannel,
         Binding::CloseThread,
+        Binding::ForgetRow,
         Binding::OwnProfile,
         Binding::MembersMore,
         Binding::Compose,
@@ -365,6 +369,7 @@ impl Binding {
         Binding::FollowThread => "follow_thread",
         Binding::MuteChannel => "mute_channel",
         Binding::CloseThread => "close_thread",
+        Binding::ForgetRow => "forget_row",
         Binding::OwnProfile => "own_profile",
             Binding::ThreadNew => "thread_new",
             Binding::Threads => "threads",
@@ -462,6 +467,7 @@ impl Binding {
         Binding::FollowThread => "follow the thread under the keys, or stop following it",
         Binding::MuteChannel => "hush the server or channel under the keys for a while",
         Binding::CloseThread => "close the thread under the keys",
+        Binding::ForgetRow => "take this row off the list",
         Binding::OwnProfile => "your own card, and what it lets you change",
             Binding::ThreadNew => "start a thread",
             Binding::Threads => "every active thread in this server",
@@ -540,6 +546,7 @@ impl Binding {
             | Binding::CopyChannelId
             | Binding::MuteChannel => "channel",
             Binding::CloseThread => "thread",
+            Binding::ForgetRow => "inbox",
             // your card is not about the message, the channel or the thread under the
             // keys: it is about the account, so it is listed on its own
             Binding::OwnProfile => "you",
@@ -559,6 +566,17 @@ impl Binding {
             | Binding::ZoomOut
             | Binding::ZoomToggle => "viewer",
             _ => "any",
+        }
+    }
+
+    /// the overlays a binding belongs to, when it means nothing anywhere else
+    ///
+    /// a key with a scope is read only while that overlay is open, so the same key can do
+    /// another thing out in the lists, and the file writes it where it belongs
+    pub const fn scopes(self) -> &'static [&'static str] {
+        match self {
+            Binding::ForgetRow => &["inbox"],
+            _ => &[],
         }
     }
 
@@ -882,6 +900,8 @@ impl Keymap {
         set(Binding::MessageDelete, &[plain(KeyCode::Char('d'))]);
         set(Binding::Pins, &[plain(KeyCode::Char('P'))]);
         set(Binding::Acknowledge, &[plain(KeyCode::Char('A'))]);
+        // delete takes a row off the list it is in, which only the inbox has a use for
+        set(Binding::ForgetRow, &[plain(KeyCode::Delete)]);
     // w for watch: it is the row that says "tell me when it moves", and b is already back
     set(Binding::FollowThread, &[plain(KeyCode::Char('w'))]);
     // x, because every letter that means hush is spoken for: m is mute, h is half a page,
@@ -1113,6 +1133,17 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         self.lookup_where(event, Binding::in_emoji_picker)
     }
 
+    /// the binding this key fires inside one overlay, from the bindings that belong to it
+    pub fn lookup_in_scope(&self, event: &KeyEvent, scope: &str) -> Option<Binding> {
+        if scope.is_empty() {
+            return None;
+        }
+        Binding::ALL
+            .into_iter()
+            .filter(|binding| binding.scopes().contains(&scope))
+            .find(|binding| self.keys(*binding).iter().any(|key| key.matches(event)))
+    }
+
     /// the first key a binding has, for a hint with no room for the others
     pub fn first_label(&self, binding: Binding) -> String {
         self.keys(binding)
@@ -1268,6 +1299,50 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
                 keymap.leader = leader;
                 continue;
             }
+            // the keys that belong to one overlay: a table per overlay, a line per binding
+            if name == "scope" {
+                let Some(scopes) = value.as_table() else {
+                    warnings.push(
+                        "scope should be a table of tables, like [scope.inbox] then forget_row = [\"delete\"]"
+                            .to_owned(),
+                    );
+                    continue;
+                };
+                for (scope, entries) in scopes {
+                    let Some(entries) = entries.as_table() else {
+                        warnings.push(format!("scope.{scope} should be a table"));
+                        continue;
+                    };
+                    for (name, target) in entries {
+                        let Some(binding) = Binding::from_name(name) else {
+                            warnings.push(format!("scope.{scope}: no such binding: {name}"));
+                            continue;
+                        };
+                        if !binding.scopes().contains(&scope.as_str()) {
+                            warnings.push(format!(
+                                "scope.{scope}: {} does not belong to {scope}",
+                                binding.name()
+                            ));
+                            continue;
+                        }
+                        let Some(list) = target.as_array() else {
+                            warnings.push(format!("scope.{scope}: {name} should be a list of keys"));
+                            continue;
+                        };
+                        let mut keys = Vec::new();
+                        for entry in list {
+                            match entry.as_str().and_then(Key::parse) {
+                                Some(key) => keys.push(key),
+                                None => warnings.push(format!(
+                                    "scope.{scope}: {name} has a key that is not text, or not a key i know"
+                                )),
+                            }
+                        }
+                        keymap.set(binding, keys);
+                    }
+                }
+                continue;
+            }
             let Some(binding) = Binding::from_name(&name) else {
                 warnings.push(format!("no such binding: {name}"));
                 continue;
@@ -1327,6 +1402,11 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         );
         let mut group = "";
         for binding in Binding::ALL {
+            // a key that belongs to one overlay is written in that overlay's table below, not
+            // among the keys that work everywhere
+            if !binding.scopes().is_empty() {
+                continue;
+            }
             if binding.group() != group {
                 group = binding.group();
                 out.push_str(&format!("\n# {group}\n"));
@@ -1355,6 +1435,34 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         );
         for ((prefix, letter), binding) in &self.chords {
             out.push_str(&format!("\"{prefix} {letter}\" = \"{}\"\n", binding.name()));
+        }
+        // the keys that belong to one overlay, in that overlay's own table: a key that is only
+        // read with a list open would be a lie in the table above
+        let mut scopes: Vec<&str> = Binding::ALL
+            .iter()
+            .flat_map(|binding| binding.scopes().iter().copied())
+            .collect();
+        scopes.sort_unstable();
+        scopes.dedup();
+        if !scopes.is_empty() {
+            out.push_str(
+                "\n# keys that belong to one overlay, read only while it is open.\n\
+                 # [scope.inbox] then delete = [\"delete\"]\n",
+            );
+        }
+        for scope in scopes {
+            out.push_str(&format!("\n[scope.{scope}]\n"));
+            for binding in Binding::ALL
+                .iter()
+                .filter(|binding| binding.scopes().contains(&scope))
+            {
+                let keys: Vec<String> = self
+                    .keys(*binding)
+                    .iter()
+                    .map(|key| format!("\"{}\"", key.label()))
+                    .collect();
+                out.push_str(&format!("{} = [{}]\n", binding.name(), keys.join(", ")));
+            }
         }
         out
     }
@@ -1477,6 +1585,39 @@ mod tests {
 
     fn press_ctrl(ch: char) -> KeyEvent {
         KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL)
+    }
+
+    #[test]
+    fn a_key_that_belongs_to_one_overlay_is_read_only_there_and_written_there() {
+        let keymap = Keymap::defaults();
+        let delete = KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE);
+        assert_eq!(
+            keymap.lookup_in_scope(&delete, "inbox"),
+            Some(Binding::ForgetRow),
+            "the inbox reads delete"
+        );
+        assert_eq!(
+            keymap.lookup_in_scope(&delete, "palette"),
+            None,
+            "another overlay does not"
+        );
+        assert_eq!(keymap.lookup_in_scope(&delete, ""), None, "and no screen does");
+        // the file puts it in the overlay's own table, not among the keys that work everywhere
+        let text = keymap.to_toml();
+        assert_eq!(
+            text.matches("forget_row").count(),
+            1,
+            "written once, under its overlay: {text}"
+        );
+        let at = text.find("[scope.inbox]").expect("the overlay's own table");
+        assert!(text[at..].contains("forget_row"), "and under that heading");
+        let (back, warnings) = Keymap::from_toml(&text);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(
+            back.lookup_in_scope(&delete, "inbox"),
+            Some(Binding::ForgetRow),
+            "and it is read back"
+        );
     }
 
     #[test]

@@ -2020,7 +2020,13 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 tick_poll(app);
                 return Action::None;
             }
-            KeyCode::Delete if kind == OverlayKind::Inbox => {
+            // a key that belongs to this overlay is read from the overlay's own table, so the
+            // same key can mean something else out in the lists
+            _ if app
+                .keymap
+                .lookup_in_scope(&key, kind.scope())
+                .is_some_and(|binding| binding == crate::keymap::Binding::ForgetRow) =>
+            {
                 return match app.forget_inbox_row() {
                     Some(id) => Action::Chore(janem_discord::Chore::Forget(id)),
                     None => Action::None,
@@ -3527,6 +3533,15 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         Binding::MuteChannel => open_mute_lengths(app),
         Binding::CloseThread => close_thread(app),
         Binding::OwnProfile => open_own_card(app),
+        // a key of one overlay's own: out in the lists there is no row of the inbox to take
+        // anything off, so it says where it does work
+        Binding::ForgetRow => {
+            app.notice = Some(format!(
+                "that takes a row off the inbox: {} opens it",
+                app.keymap.first_label(Binding::Inbox)
+            ));
+            Action::None
+        }
         Binding::FollowThread => {
             let Some(thread) = about_here(app) else {
                 app.notice = Some("there is no thread under the keys to follow".to_owned());
@@ -16530,6 +16545,23 @@ mod tests {
             Action::SelectChannel(thread),
             "a click on the branch opens the thread it is"
         );
+    }
+
+    #[test]
+    fn delete_in_the_inbox_takes_the_row_off_the_list() {
+        let mut app = main_app();
+        app.snapshot.inbox = vec![inbox_row("c1", "9", "hello there")];
+        app.open_overlay(OverlayKind::Inbox);
+        match handle_key(&mut app, key(KeyCode::Delete)) {
+            Action::Chore(janem_discord::Chore::Forget(id)) => {
+                assert_eq!(id.0, 9, "the message the row was about");
+            }
+            _ => panic!("delete should take the row off the list"),
+        }
+        // and the same key in another list is nothing, because it belongs to the inbox
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Palette);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Delete)), Action::None);
     }
 
     #[test]

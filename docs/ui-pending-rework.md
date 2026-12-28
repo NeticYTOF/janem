@@ -1743,3 +1743,29 @@ one are written up above. A click is the gesture that costs the keys nothing.
 The test is `a_click_on_a_thread_branch_opens_that_thread`: it draws the frame, reads the row the
 table put the branch on, clicks it, and checks the action is that thread. There is no frame for the
 click itself; what the frame shows is the branch, which `69b3fd4` already framed at 80x24 and 140x40.
+
+
+## The keymap has scopes (branch `work/agent-ui`, 2026-12-28)
+
+An overlay's own keys were read inline in `run.rs`, with `if kind == OverlayKind::Inbox` in front of
+them, so the keymap could not list them and the file could not move them. They carry a scope now:
+`Binding::scopes()` names the overlays a binding belongs to, `OverlayKind::scope()` names the overlay,
+and `Keymap::lookup_in_scope` reads a key only while that overlay is open. The same key can mean
+something else out in the lists, which is what a scope is for.
+
+The first one is `ForgetRow`: delete in the inbox, which used to be an arm in the overlay's key
+match. It is a binding now, with `&["inbox"]` as its scope, a plain `Delete` for its key, and the
+dispatch it had before.
+
+Two things about the file. A scoped binding is written in its overlay's own table -
+`[scope.inbox]` then `forget_row = ["delete"]` - and not among the keys that work everywhere, because
+a key that only fires with a list open would be a lie in that table. `from_toml` reads that table back
+and refuses a binding filed under an overlay it does not belong to, so a typo is said out loud rather
+than silently doing nothing.
+
+The scope lives on the binding (`&'static [&'static str]`) rather than in a map inside the keymap,
+because which overlay a key belongs to is a property of the binding: a new scoped key is one line, not
+two places to keep in step.
+
+What is not done: the rest of the inline overlay keys - the poll list's space, the profile's tab - are
+still arms in the overlay's key match. They become scoped bindings the same way, one at a time.

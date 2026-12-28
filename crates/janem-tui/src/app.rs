@@ -1559,6 +1559,15 @@ impl OverlayKind {
             )
     }
 
+    /// the name this overlay's own keys are filed under, when it has any. an overlay with no
+    /// scope of its own reads no scoped keys
+    pub const fn scope(self) -> &'static str {
+        match self {
+            Self::Inbox => "inbox",
+            _ => "",
+        }
+    }
+
     /// the title drawn on the frame
     pub const fn title(self) -> &'static str {
         match self {
@@ -7369,6 +7378,7 @@ pub(crate) const PALETTE: &[(&str, crate::keymap::Binding, &str)] = {
         ("follow the thread under the keys", Binding::FollowThread, "thread"),
         ("hush this for a while", Binding::MuteChannel, "channel"),
         ("close the thread under the keys", Binding::CloseThread, "thread"),
+        ("take this row off the list", Binding::ForgetRow, "inbox"),
         (
             "your own card, and what it lets you change",
             Binding::OwnProfile,

@@ -1978,5 +1978,11 @@ everyone", and `--overlay keymap --press 'd e l e t e'` at 80x24 and 140x40 for 
 
 What is still a list and not a key: the news levels step, pin in the forum, the four "close after ... of
 quiet" rows, the pace between messages, and the call rows (server mute, deafen, disconnect, ring, decline).
+A thread's quiet lengths are the third kind of key: the four rows were durations, so `ctrl+x q`
+(`run::open_quiet_lengths`) opens them in the box the hush key opens its lengths in, titled "close after",
+with the four durations discord's own thread settings offer and the row's number as its key. Frames:
+`--state ready --overlay quiet-lengths` at 80x24 and 140x40, and `--overlay keymap --press 'q u i e t'` at
+both sizes.
+
 The three fields for the three questions are the one shape worth changing: they want to be one enum the
 day a fourth question is added.

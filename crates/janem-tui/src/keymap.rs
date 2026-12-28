@@ -502,7 +502,7 @@ impl Binding {
         Binding::ServerNews => "turn the server's news off, or back on",
         Binding::LockThread => "lock the thread under the keys, or open it again",
         Binding::DeleteThread => "delete the thread under the keys, after asking",
-        Binding::QuietThread => "close the thread under the keys after a quiet spell",
+        Binding::QuietThread => "close the thread after a quiet spell",
         Binding::ForgetRow => "take this row off the list",
         Binding::TickPoll => "tick this answer, without sending it",
         Binding::OtherHalf => "ask the other half of your card",

@@ -103,6 +103,7 @@ pub enum Binding {
     LeaveServer,
     ServerNews,
     LockThread,
+    DeleteThread,
     /// take the row under the cursor off the list it is in. a key of one overlay's own: it is
     /// read only while that overlay is open, so delete out in the lists is still free
     ForgetRow,
@@ -242,7 +243,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 97] = [
+    pub const ALL: [Binding; 98] = [
         Binding::RemoveLastAttachment,
         Binding::CopyChannelId,
         Binding::MoveDown,
@@ -281,6 +282,7 @@ impl Binding {
         Binding::LeaveServer,
         Binding::ServerNews,
         Binding::LockThread,
+        Binding::DeleteThread,
         Binding::ForgetRow,
         Binding::TickPoll,
         Binding::OtherHalf,
@@ -390,6 +392,7 @@ impl Binding {
         Binding::LeaveServer => "leave_server",
         Binding::ServerNews => "server_news",
         Binding::LockThread => "lock_thread",
+        Binding::DeleteThread => "delete_thread",
         Binding::ForgetRow => "forget_row",
         Binding::TickPoll => "tick_poll",
         Binding::OtherHalf => "other_half",
@@ -495,6 +498,7 @@ impl Binding {
         Binding::LeaveServer => "leave the server under the keys, after asking",
         Binding::ServerNews => "turn the server's news off, or back on",
         Binding::LockThread => "lock the thread under the keys, or open it again",
+        Binding::DeleteThread => "delete the thread under the keys, after asking",
         Binding::ForgetRow => "take this row off the list",
         Binding::TickPoll => "tick this answer, without sending it",
         Binding::OtherHalf => "ask the other half of your card",
@@ -577,6 +581,7 @@ impl Binding {
             | Binding::MuteChannel => "channel",
             Binding::CloseThread => "thread",
             Binding::LockThread => "thread",
+            Binding::DeleteThread => "thread",
             Binding::ArchivedThreads => "channel",
             Binding::ReadChannel => "channel",
             Binding::LeaveServer => "channel",
@@ -1083,6 +1088,9 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         // a locked thread is the one state a moderator changes from inside the thread, and
         // the list offered lock and unlock as two rows for one thing that goes both ways
         chords.insert(("ctrl+x".to_owned(), 'k'), Binding::LockThread);
+        // deleting a thread is the one row in a thread's list that cannot be taken back,
+        // so it asks first, the way leaving a server does
+        chords.insert(("ctrl+x".to_owned(), 'd'), Binding::DeleteThread);
         // p opens the card of the person under the keys, and your own card has no plain
         // letter left either, so it is a chord the same way
         chords.insert(("ctrl+x".to_owned(), 'p'), Binding::OwnProfile);

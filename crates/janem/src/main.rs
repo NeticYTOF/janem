@@ -374,6 +374,9 @@ fn main() -> anyhow::Result<()> {
                     },
                 ];
                 app.open_overlay(janem_tui::OverlayKind::Downloads);
+            } else if kind == "delete-thread-confirm" {
+                // the thread's own delete question, asked through the function the chord calls
+                let _ = janem_tui::run::ask_to_delete_thread(&mut app);
             } else if kind == "leave-confirm" {
                 // leaving a server asks first, so the frame is the question itself, asked
                 // through the same function the chord calls rather than written out here

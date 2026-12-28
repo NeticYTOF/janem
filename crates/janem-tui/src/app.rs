@@ -2670,6 +2670,8 @@ pub struct App {
     /// the server a leave is waiting to be sure about, as the server's id. not `leaving`,
     /// which is already the call this account is on its way out of
     pub leaving_server: Option<String>,
+    /// the thread a delete is waiting to be sure about, as the thread's id
+    pub deleting_thread: Option<String>,
     /// which setting a list of values is choosing for
     pub choosing: Option<Choice>,
     /// the gif search the picker is showing, so typing a new one searches again
@@ -3054,6 +3056,7 @@ impl App {
             choosing_token: None,
             confirming: None,
         leaving_server: None,
+        deleting_thread: None,
             told: std::collections::HashSet::new(),
             rung: std::collections::HashSet::new(),
             callers: Vec::new(),
@@ -7465,6 +7468,7 @@ pub(crate) const PALETTE: &[(&str, crate::keymap::Binding, &str)] = {
         ("leave the server under the keys", Binding::LeaveServer, "channel"),
         ("turn the server's news off, or back on", Binding::ServerNews, "channel"),
         ("lock the thread under the keys, or open it again", Binding::LockThread, "thread"),
+        ("delete the thread under the keys, after asking", Binding::DeleteThread, "thread"),
         ("take this row off the list", Binding::ForgetRow, "inbox"),
         ("ask the other half of your card", Binding::OtherHalf, "you"),
         (

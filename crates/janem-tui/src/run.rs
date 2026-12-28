@@ -1706,6 +1706,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
         Some(crate::keymap::Binding::LeaveServer) => ask_to_leave(app),
         Some(crate::keymap::Binding::ServerNews) => toggle_server_news(app),
         Some(crate::keymap::Binding::LockThread) => toggle_thread_lock(app),
+        Some(crate::keymap::Binding::DeleteThread) => ask_to_delete_thread(app),
             Some(crate::keymap::Binding::OwnProfile) => open_own_card(app),
             Some(other) => {
                 app.notice = Some(format!("{} has no chord yet", other.name()));
@@ -2752,9 +2753,9 @@ pub fn ask_to_leave(app: &mut App) -> Action {
         app.notice = Some("this is not a server".to_owned());
         return Action::None;
     }
-    // one question at a time: the delete's answer is dropped, because the row that says
-    // yes here is not the row that says yes there
-    app.confirming = None;
+    // one question at a time: another question's answer is dropped, because the row that
+    // says yes here is not the row that says yes there
+    forget_questions(app);
     app.leaving_server = Some(id);
     app.open_overlay(OverlayKind::Confirm);
     if let Some(overlay) = &mut app.overlay {
@@ -2812,6 +2813,42 @@ pub fn toggle_thread_lock(app: &mut App) -> Action {
     let locked = app.standings.get(&thread.0).is_some_and(|now| now.locked);
     app.notice = Some(if locked { "opening the thread again" } else { "locking the thread" }.to_owned());
     Action::Chore(janem_discord::Chore::Lock(thread, !locked))
+}
+
+/// forget whatever question was open, so one put away with esc leaves nothing behind for
+/// the next answer to be read as. every opener calls this before it sets its own
+fn forget_questions(app: &mut App) {
+    app.confirming = None;
+    app.leaving_server = None;
+    app.deleting_thread = None;
+}
+
+/// delete the thread under the keys, after asking. deleting cannot be taken back and the
+/// thread takes its posts with it, so it asks the way leaving a server does
+pub fn ask_to_delete_thread(app: &mut App) -> Action {
+    let Some(thread) = about_here(app) else {
+        app.notice = Some("open a thread first".to_owned());
+        return Action::None;
+    };
+    // the name is the thread's own when it is open, and the post's title when the keys are on
+    // a post in a forum, because that is what is being deleted
+    let name = app
+        .thread_open
+        .as_ref()
+        .filter(|(id, _)| id.parse::<u64>().ok() == Some(thread.0))
+        .map(|(_, name)| name.clone())
+        .or_else(|| app.snapshot.posts.get(app.post_index).map(|post| post.title.clone()))
+        .unwrap_or_else(|| "this thread".to_owned());
+    forget_questions(app);
+    app.deleting_thread = Some(thread.0.to_string());
+    app.open_overlay(OverlayKind::Confirm);
+    if let Some(overlay) = &mut app.overlay {
+        overlay.selected = 0;
+        overlay.title = Some(format!("delete {name}"));
+        overlay.hint = Some("y deletes it   esc keeps it".to_owned());
+    }
+    app.notice = Some(format!("delete {name}? y says yes, esc keeps it"));
+    Action::None
 }
 
 fn pick_overlay(app: &mut App, kind: OverlayKind) -> Action {
@@ -3689,6 +3726,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         Binding::LeaveServer => ask_to_leave(app),
         Binding::ServerNews => toggle_server_news(app),
         Binding::LockThread => toggle_thread_lock(app),
+        Binding::DeleteThread => ask_to_delete_thread(app),
         Binding::OwnProfile => open_own_card(app),
         // a key of one overlay's own: out in the lists there is no row of the inbox to take
         // anything off, so it says where it does work
@@ -6438,9 +6476,9 @@ fn delete_selected(app: &mut App) -> Action {
     };
     // deleting cannot be taken back, so it asks first. the answer is held here, and
     // the confirmation runs the delete only when the row that says yes is picked
-    // the question that is open is this one, so a leave prompt put away with esc leaves
-    // nothing for the delete's answer to be read as
-    app.leaving_server = None;
+    // the question that is open is this one, so a prompt put away with esc leaves nothing
+    // for this answer to be read as
+    forget_questions(app);
     app.confirming = Some((channel, message));
     app.open_overlay(OverlayKind::Confirm);
     app.notice = Some("delete that message? y says yes, esc keeps it".to_owned());
@@ -7394,6 +7432,14 @@ fn pick_stream(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Actio
 fn pick_confirm(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
     // leaving a server is its own question, and it is taken whether or not it is the one that
     // was asked, so a question put away with esc leaves nothing behind for a later answer
+    if let Some(thread) = app.deleting_thread.take() {
+        let yes = picked.is_some_and(|item| item.label.starts_with("yes"));
+        let deleting = thread.parse::<u64>().ok().map(janem_discord::ChannelId);
+        return match (yes, deleting) {
+            (true, Some(thread)) => Action::Chore(janem_discord::Chore::DeleteThread(thread)),
+            _ => Action::None,
+        };
+    }
     if let Some(guild) = app.leaving_server.take() {
         let yes = picked.is_some_and(|item| item.label.starts_with("yes"));
         let leaving = guild.parse::<u64>().ok().map(janem_discord::GuildId);
@@ -13980,6 +14026,49 @@ mod tests {
         handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('k'))), Action::None);
         assert_eq!(app.notice.as_deref(), Some("open a thread first"));
+    }
+
+    #[test]
+    fn ctrl_x_then_d_asks_before_deleting_the_thread() {
+        use janem_discord::{ChannelId, Chore};
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.thread_open = Some(("77".to_owned(), "a thread".to_owned()));
+        assert_eq!(handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL)), Action::None);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('d'))), Action::None, "nothing goes until it is answered");
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::Confirm));
+        assert_eq!(app.deleting_thread.as_deref(), Some("77"), "the thread waits for the answer");
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("delete a thread"),
+            "the line names what it would delete: {:?}",
+            app.notice
+        );
+        // the yes deletes that thread and nothing else
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = 1;
+        }
+        let ran = handle_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(ran, Action::Chore(Chore::DeleteThread(ChannelId(77))));
+        assert!(app.deleting_thread.is_none(), "the question is answered once");
+    }
+
+    #[test]
+    fn a_thread_question_put_away_leaves_the_message_question_its_own_answer() {
+        let mut app = main_app();
+        app.snapshot.me = "aarav".into();
+        app.focus = Pane::Messages;
+        app.message_index = 1;
+        app.thread_open = Some(("77".to_owned(), "a thread".to_owned()));
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        handle_key(&mut app, key(KeyCode::Char('d')));
+        app.close_overlay();
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('d'))), Action::None);
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = 1;
+        }
+        let ran = handle_key(&mut app, key(KeyCode::Enter));
+        assert!(matches!(ran, Action::Delete { .. }), "the message delete still deletes: {ran:?}");
+        assert!(app.deleting_thread.is_none(), "the thread question is gone");
     }
 
     #[test]

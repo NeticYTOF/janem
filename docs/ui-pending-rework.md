@@ -2119,6 +2119,29 @@ That is the standing rule from here, and it is not to be relitigated: a plain ke
 a chord's effect is test-proven until the dump can press one. Nobody claims a chord frame they do not have, and
 nobody spends another window teaching `--press` a chord.
 
+## POPUP-030: the thread form, scoped (next build)
+
+The thread's four properties are each reached a different way today: the name through `OverlayKind::ThreadEdit`'s
+"rename", the tags through the forum's tag rows, the slow mode through `run::open_pace_lengths`, the quiet time
+through `run::open_quiet_lengths`. POPUP-030 wants one form with a field for each, each in place of the one
+before.
+
+The shape it will take, so the next window builds rather than decides:
+
+- `run::open_thread_form(app)` needs an open thread and fills `app.chores` with four rows and a title "this
+  thread": `the name` with the thread's name beside it, `the tags` (only in a forum, with how many are worn
+  beside it), `the slow mode` with the pace beside it, `the quiet time` with the quiet beside it. It opens
+  `OverlayKind::RowActions` the way every other list does.
+- Picking a row is a match in `pick_chore` on those four labels: `the name` calls the same
+  `app.rename_thread_prompt` the ThreadEdit "rename" row calls, `the tags` fills the list with the tag rows the
+  forum's own rows use, `the slow mode` and `the quiet time` hand off to the two openers by name.
+- One row in the thread's list, `everything about this thread`, opens the form, so it is reachable from the list
+  a person already has open. No new key.
+- A dump name, `thread-form`, opens it the way the chord would, for the 80x24 and 140x40 frames.
+
+The four rows say their current value in the description column, which is the same column the key beside a row
+uses, so a field with no key is a field with its value there instead.
+
 Frames: `--overlay thread-rows` at 80x24 and 140x40 for `tell me when it moves  ctrl+x i`, `--overlay
 row-actions` at 80x24 for `mute for  x` beside `mark as read  ctrl+x r`, `--overlay row-actions --focus
 servers` at 80x24 and 140x40 for `notify me  ctrl+x s` beside `leave the server  ctrl+x l`, `--overlay

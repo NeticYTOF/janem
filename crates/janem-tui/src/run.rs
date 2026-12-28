@@ -8449,7 +8449,8 @@ fn binding_for(action: &Action) -> Option<crate::keymap::Binding> {
     let binding = match action {
         Action::Chore(chore) => match chore {
             Chore::Read(_) => Binding::ReadChannel,
-            Chore::Mute { .. } => Binding::MuteChannel,
+            // no key beside the mute rows: x opens the list of lengths, and neither "mute for"
+            // nor "unmute" is that list
             Chore::ServerNews(..) => Binding::ServerNews,
             Chore::LeaveGuild(_) => Binding::LeaveServer,
             Chore::Follow(..) => Binding::FollowThread,

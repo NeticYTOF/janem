@@ -2044,7 +2044,20 @@ has to say: "pin the post in its forum, or unpin it", "move this person to anoth
 open it again", "hush the server or channel under the keys". At 80x24 the column is half that wide and the long
 ones still end in an ellipsis, which is what a 80-column terminal does to a sentence, not a description that
 was left too long. Frames: `--overlay keymap` at 140x40, where page one of the list ends no row in an ellipsis,
-and `--overlay keymap --press 'm o v e'` at 140x40 for the row that was longest. Frames: `--overlay move-rooms`
+and `--overlay keymap --press 'm o v e'` at 140x40 for the row that was longest.
+
+A thread's own list is the one that shows the column at its best, and it can be framed now: `--overlay
+thread-rows` opens the list a thread's rows come from, and at 80x24 and 140x40 every row that a key can do says
+which key: `follow this thread  w`, `stop following  w`, `close the thread  ctrl+x t`, `lock  ctrl+x k`,
+`unlock  ctrl+x k`, `pin in the forum  ctrl+x f`, `unpin from the forum  ctrl+x f`, `delete the thread
+ctrl+x d`, the four quiet lengths `ctrl+x q`, the five paces `ctrl+x b`. `reopen the thread` and `tell me when
+it moves` are blank, and both are right to be: the first is a write of its own that no key does (the close key
+only closes), and the second is a step that opens the news levels.
+
+One correction came out of that frame. The `unmute` row had been drawing `x` beside it, because its chore is a
+hush and the hush binding is the one the mapping reached for, but `x` opens the list of lengths: it does not
+unmute anybody, and a row that says a key which does something else is worse than a row with a blank column.
+The hush rows have no key beside them now. Frames: `--overlay move-rooms`
 at 80x24 and 140x40, where the box reads "move to" over `study` and `the desk` with the call's own room left
 out, and `--overlay keymap --press 'm o v e'` at both sizes for the chord and its words.
 

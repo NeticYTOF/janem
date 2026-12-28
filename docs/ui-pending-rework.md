@@ -2098,6 +2098,15 @@ the way every other key that changes something says what it changed. Before this
 silence. Frames: `--overlay row-actions --focus servers` at 80x24 and 60x18 for the row, and `--state ready
 --press 'A'` at 80x24 and 140x40 for the line.
 
+Two more keys that changed something in silence now say what they did: `ctrl+x r` leaves "marking the channel
+read" and `ctrl+x t` leaves "closing the thread". They are the same shape as the acknowledge key's line.
+
+Those two are the first changes on this branch that are not frame-proven, and the reason is worth writing down:
+`--press` splits its argument on spaces and maps each word to one key, so it cannot press a chord. `--press 'A'`
+works because `A` is one key; there is no spelling of `ctrl+x r` it understands. Both lines are proven by the
+code path and by the suite, not by a frame. The next thing to do on the dump side is teach `--press` a chord,
+so that every chord's line can be framed the way every plain key's line already is.
+
 Frames: `--overlay thread-rows` at 80x24 and 140x40 for `tell me when it moves  ctrl+x i`, `--overlay
 row-actions` at 80x24 for `mute for  x` beside `mark as read  ctrl+x r`, `--overlay row-actions --focus
 servers` at 80x24 and 140x40 for `notify me  ctrl+x s` beside `leave the server  ctrl+x l`, `--overlay

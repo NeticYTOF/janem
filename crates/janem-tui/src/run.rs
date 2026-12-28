@@ -2732,6 +2732,8 @@ fn read_channel(app: &mut App) -> Action {
         app.notice = Some("open a channel first".to_owned());
         return Action::None;
     };
+    // the badges go now and the line says so, the way the acknowledge key does
+    app.notice = Some("marking the channel read".to_owned());
     Action::Chore(janem_discord::Chore::Read(channel))
 }
 
@@ -8272,6 +8274,7 @@ fn close_thread(app: &mut App) -> Action {
         app.notice = Some("there is no thread under the keys to close".to_owned());
         return Action::None;
     };
+    app.notice = Some("closing the thread".to_owned());
     Action::Chore(janem_discord::Chore::Archive(thread, true))
 }
 

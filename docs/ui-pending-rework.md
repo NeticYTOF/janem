@@ -2115,6 +2115,10 @@ draws a frame with no line at all, `--press 'ctrl+x'` on its own draws one with 
 modifier is spelled. Until that is fixed, a chord's on-screen result is proven by test and not by frame, and the
 rows say so.
 
+That is the standing rule from here, and it is not to be relitigated: a plain key's effect is frame-proven, and
+a chord's effect is test-proven until the dump can press one. Nobody claims a chord frame they do not have, and
+nobody spends another window teaching `--press` a chord.
+
 Frames: `--overlay thread-rows` at 80x24 and 140x40 for `tell me when it moves  ctrl+x i`, `--overlay
 row-actions` at 80x24 for `mute for  x` beside `mark as read  ctrl+x r`, `--overlay row-actions --focus
 servers` at 80x24 and 140x40 for `notify me  ctrl+x s` beside `leave the server  ctrl+x l`, `--overlay

@@ -2832,11 +2832,16 @@ pub fn open_move_rooms(app: &mut App) -> Action {
         app.notice = Some("there is nobody in a call here to move".to_owned());
         return Action::None;
     }
+    // the title says who is going, because the rooms alone do not say whose move this is
+    let who = app.voice_members.get(app.voice_index).map(|member| member.name.clone());
     app.chores = rows;
     app.dim_chores.clear();
     app.open_overlay(OverlayKind::RowActions);
     if let Some(overlay) = &mut app.overlay {
-        overlay.title = Some("move to".to_owned());
+        overlay.title = Some(match who {
+            Some(name) => format!("move {name} to"),
+            None => "move to".to_owned(),
+        });
     }
     Action::None
 }

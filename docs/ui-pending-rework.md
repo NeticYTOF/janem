@@ -2057,7 +2057,17 @@ only closes), and the second is a step that opens the news levels.
 One correction came out of that frame. The `unmute` row had been drawing `x` beside it, because its chore is a
 hush and the hush binding is the one the mapping reached for, but `x` opens the list of lengths: it does not
 unmute anybody, and a row that says a key which does something else is worse than a row with a blank column.
-The hush rows have no key beside them now. Frames: `--overlay move-rooms`
+The hush rows have no key beside them now.
+
+The move box now says whose move it is: `move agneya to`, not `move to`, taken from the person the keys are on
+in the call. The rooms alone never said who was going. Frames: `--overlay move-rooms` at 60x18, 80x24 and
+140x40, where the title reads whole at every one of them and the room rows keep their numbers at 60 (the hint
+line under the title is dropped at 60, which is what that box does with a short width).
+
+The description column was also read at the two reflow sizes the action lists are read at: `--overlay
+thread-rows` at 60x18 and 200x50. At 60 the box is 38 cells wide, the words and the key both fit and no row
+runs into its neighbour; at 200 the column keeps its place with room to spare. Nothing needed changing for the
+reflow. Frames: `--overlay move-rooms`
 at 80x24 and 140x40, where the box reads "move to" over `study` and `the desk` with the call's own room left
 out, and `--overlay keymap --press 'm o v e'` at both sizes for the chord and its words.
 

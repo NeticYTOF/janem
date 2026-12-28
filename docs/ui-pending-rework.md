@@ -1917,3 +1917,20 @@ Enter is refused too. `Binding::Open` dispatches to `go_in` for the channels pan
 "<name> is shut to this account" rather than opening an empty room; `selected_channel_action` refuses the same
 row for any other caller. The test is `enter_on_a_shut_room_says_so_instead_of_opening_it`, which holds the
 cursor on the shut row, presses enter, and checks the notice and that the room that was open stays open.
+
+## A server's questions: asked, drawn, and not yet answered (branch `work/agent-ui`, 2026-12-28)
+
+`GET /guilds/{id}/onboarding` is asked once per server, when the server is opened, and the answer goes
+into the cache (`Cache::keep_onboarding`, `onboarding`, `owes_onboarding`). Only a question the server
+insists on holds the box shut: a server whose questions may all be skipped never blocks a write.
+
+`OverlayKind::Onboarding` draws them - each question, with "(must answer)" when the server says so, and
+the answers under it. The compose key opens that screen instead of a box that could only refuse what was
+typed into it, which is where the frame is: `--state questions --press i` at 80x24 and 140x40.
+
+Answering is not built, and the reason is worth keeping: discord documents no endpoint for a member's
+answers. `PUT /guilds/{id}/onboarding` is Modify Guild Onboarding, needs MANAGE_GUILD and MANAGE_ROLES,
+and edits the server's configuration rather than recording what one member chose. What discord's own
+client does is grant the roles an option carries, opt into the channels it carries, and set the member's
+COMPLETED_ONBOARDING flag. Answering has to be built from those three, in that order, with the picker
+that chooses them.

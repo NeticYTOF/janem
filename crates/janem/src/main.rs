@@ -377,6 +377,11 @@ fn main() -> anyhow::Result<()> {
             } else if kind == "server-levels" {
                 // the server's own news levels, opened the way the chord opens them
                 let _ = janem_tui::run::open_server_levels(&mut app);
+            } else if kind == "pace-lengths" {
+                // the thread's own paces, opened the way the chord opens them
+                app.focus = janem_tui::app::Pane::Messages;
+                app.thread_open = Some(("77".to_owned(), "the homelab box".to_owned()));
+                let _ = janem_tui::run::open_pace_lengths(&mut app);
             } else if kind == "quiet-lengths" {
                 // the thread's own lengths, opened the way the chord opens them, with a thread
                 // open because a dump has none

@@ -1713,6 +1713,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
         Some(crate::keymap::Binding::ServerDeafen) => server_deafen_under_keys(app),
         Some(crate::keymap::Binding::Disconnect) => disconnect_under_keys(app),
         Some(crate::keymap::Binding::RingAgain) => ring_again(app),
+        Some(crate::keymap::Binding::ThreadPace) => open_pace_lengths(app),
             Some(crate::keymap::Binding::OwnProfile) => open_own_card(app),
             Some(other) => {
                 app.notice = Some(format!("{} has no chord yet", other.name()));
@@ -3739,6 +3740,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         Binding::ServerDeafen => server_deafen_under_keys(app),
         Binding::Disconnect => disconnect_under_keys(app),
         Binding::RingAgain => ring_again(app),
+        Binding::ThreadPace => open_pace_lengths(app),
         Binding::OwnProfile => open_own_card(app),
         // a key of one overlay's own: out in the lists there is no row of the inbox to take
         // anything off, so it says where it does work
@@ -8379,6 +8381,31 @@ pub fn ring_again(app: &mut App) -> Action {
     }
     app.notice = Some("ringing them again".to_owned());
     Action::Chore(janem_discord::Chore::Ring(channel))
+}
+
+/// the paces a thread can be told to take messages at, opened in the box the row list opens
+/// them in, the way the quiet lengths are
+pub fn open_pace_lengths(app: &mut App) -> Action {
+    let Some(thread) = about_here(app) else {
+        app.notice = Some("there is no thread under the keys to slow down".to_owned());
+        return Action::None;
+    };
+    app.chores = [
+        ("no wait between messages", 0u32),
+        ("10 seconds between messages", 10),
+        ("a minute between messages", 60),
+        ("5 minutes between messages", 300),
+        ("an hour between messages", 3600),
+    ]
+    .into_iter()
+    .map(|(words, seconds)| (words.to_owned(), Action::Chore(janem_discord::Chore::Pace(thread, seconds))))
+    .collect();
+    app.dim_chores.clear();
+    app.open_overlay(OverlayKind::RowActions);
+    if let Some(overlay) = &mut app.overlay {
+        overlay.title = Some("slow mode".to_owned());
+    }
+    Action::None
 }
 
 /// what picking a row in the reactions overlay does
@@ -14429,6 +14456,30 @@ mod tests {
         handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('g'))), Action::None);
         assert_eq!(app.notice.as_deref(), Some("you are not in that call"));
+    }
+
+    #[test]
+    fn ctrl_x_then_c_opens_the_five_paces_for_the_thread() {
+        use janem_discord::{ChannelId, Chore};
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.thread_open = Some(("77".to_owned(), "a thread".to_owned()));
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('b'))), Action::None, "the pace is picked from the list");
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::RowActions));
+        assert_eq!(app.overlay.as_ref().and_then(|overlay| overlay.title.clone()), Some("slow mode".to_owned()));
+        let rows: Vec<String> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|row| row.label.clone()).collect())
+            .unwrap_or_default();
+        assert_eq!(rows.len(), 5, "the five paces discord offers: {rows:?}");
+        assert!(rows[0].contains("no wait"), "the first is no wait at all: {rows:?}");
+        // the row picked is the chore for that many seconds
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = 1;
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::Chore(Chore::Pace(ChannelId(77), 10)));
     }
 
     #[test]

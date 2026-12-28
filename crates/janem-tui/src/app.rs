@@ -422,18 +422,47 @@ fn onboarding_items(app: &App) -> Vec<OverlayItem> {
                 prompt.title,
                 if prompt.required { " (must answer)" } else { "" }
             ),
-            key: None,
-            description: Some(if prompt.dropdown { "one of these".to_owned() } else { format!("{} answers", prompt.options.len()) }),
+            key: Some(format!("p:{}", prompt.id)),
+            description: Some(if prompt.dropdown { "one of these".to_owned() } else { "any of these".to_owned() }),
         });
         for option in &prompt.options {
+            let ticked = app
+                .onboarding_picks
+                .get(&prompt.id)
+                .is_some_and(|picked| picked.iter().any(|id| *id == option.id));
             rows.push(OverlayItem {
-                label: format!("   {}", option.title),
-                key: None,
-                description: option.description.clone(),
+                label: format!("{}{}", if ticked { "\u{2713} " } else { "  " }, option.title),
+                key: Some(format!("{}:{}", prompt.id, option.id)),
+                description: Some(gives(option)),
             });
         }
     }
+    // the answers are ticked here and cannot be sent: the last row says so rather than a key
+    // that looks like it sends and does nothing
+    rows.push(OverlayItem {
+        label: "send these answers".to_owned(),
+        key: Some("send".to_owned()),
+        description: Some("discord publishes no way to record them".to_owned()),
+    });
     rows
+}
+
+/// what taking an answer gives, in the words a person reads
+fn gives(option: &janem_discord::PromptOption) -> String {
+    let mut parts = Vec::new();
+    for (count, one, many) in [
+        (option.roles.len(), "role", "roles"),
+        (option.channels.len(), "channel", "channels"),
+    ] {
+        if count > 0 {
+            parts.push(format!("{count} {}", if count == 1 { one } else { many }));
+        }
+    }
+    if parts.is_empty() {
+        "gives nothing extra".to_owned()
+    } else {
+        format!("gives {}", parts.join(", "))
+    }
 }
 
 /// the day a message belongs to, in the words a person thinks in
@@ -2477,6 +2506,9 @@ pub struct App {
     pub guild_index: usize,
     /// selected channel
     pub channel_index: usize,
+    /// the answers ticked on a server's questions, by question: what would be sent if discord
+    /// published a way to send it
+    pub onboarding_picks: std::collections::HashMap<String, Vec<String>>,
     /// selected message
     pub message_index: usize,
     /// selected member
@@ -2961,6 +2993,7 @@ impl App {
             message_index: 0,
             member_index: 0,
             composer: String::new(),
+            onboarding_picks: std::collections::HashMap::new(),
             composer_at: None,
             notice: None,
         notice_kind: Notice::Said,

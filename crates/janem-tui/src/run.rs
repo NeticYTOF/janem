@@ -2727,12 +2727,7 @@ fn pick_overlay(app: &mut App, kind: OverlayKind) -> Action {
     app.close_overlay();
     let action = match kind {
         OverlayKind::Actions => pick_message_action(app, picked.as_ref()),
-        // nothing answers a server's questions yet: the screen says what they are and the
-        // row says the answering is not built
-        OverlayKind::Onboarding => {
-            app.notice = Some("answering these is not built yet".to_owned());
-            Action::None
-        }
+        OverlayKind::Onboarding => pick_onboarding(app, picked.as_ref()),
         OverlayKind::Poll => pick_poll(app, picked.as_ref()),
         OverlayKind::RowActions => pick_chore(app, picked.as_ref()),
         OverlayKind::Answers => pick_answer(app, picked.as_ref()),
@@ -6743,6 +6738,49 @@ fn tick_poll(app: &mut App) {
 }
 
 /// the poll's list: a row ticks, and the last row sends what is ticked
+/// tick an answer on a server's question, or say why the ticks cannot be sent
+fn pick_onboarding(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
+    let Some(item) = picked else { return Action::None };
+    let Some(key) = item.key.clone() else { return Action::None };
+    if key == "send" {
+        app.notice = Some(
+            "discord publishes no way to record these answers, so the ticks stay here".to_owned(),
+        );
+        return Action::None;
+    }
+    let Some((question, answer)) = key.split_once(':') else { return Action::None };
+    // a question's own row is a heading, not something to tick
+    if question == "p" {
+        return Action::None;
+    }
+    let one = app
+        .snapshot
+        .onboarding
+        .iter()
+        .find(|prompt| prompt.id == question)
+        .is_some_and(|prompt| prompt.dropdown);
+    let ticks = app.onboarding_picks.entry(question.to_owned()).or_default();
+    match ticks.iter().position(|id| id == answer) {
+        Some(at) => {
+            ticks.remove(at);
+        }
+        None => {
+            // a question that takes one answer takes the new one instead of the old
+            if one {
+                ticks.clear();
+            }
+            ticks.push(answer.to_owned());
+        }
+    }
+    // the rows are built again so the tick shows, and the cursor stays on the row it was on
+    let at = app.overlay.as_ref().map(|overlay| overlay.selected).unwrap_or(0);
+    app.open_overlay(OverlayKind::Onboarding);
+    if let Some(overlay) = &mut app.overlay {
+        overlay.selected = at;
+    }
+    Action::None
+}
+
 fn pick_poll(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
     let Some(item) = picked else {
         return Action::None;
@@ -17344,6 +17382,40 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn a_tick_on_a_question_is_kept_and_says_it_cannot_be_sent() {
+        let mut app = main_app();
+        app.snapshot.onboarding = vec![janem_discord::Prompt {
+            id: "1".into(),
+            title: "what do you do".into(),
+            dropdown: false,
+            required: true,
+            options: vec![
+                janem_discord::PromptOption { id: "10".into(), title: "make things".into(), ..Default::default() },
+                janem_discord::PromptOption { id: "11".into(), title: "break things".into(), ..Default::default() },
+            ],
+        }];
+        app.open_overlay(OverlayKind::Onboarding);
+        // the cursor starts on the question, and the answers are the rows under it
+        handle_key(&mut app, key(KeyCode::Char('j')));
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(
+            app.onboarding_picks.get("1").map(Vec::as_slice),
+            Some(["10".to_owned()].as_slice()),
+            "the first answer is ticked"
+        );
+        // the tick shows on the row it was made on
+        let frame = crate::dump_frame(&app, 80, 24);
+        assert!(frame.contains("\u{2713} make things"), "the row says it is ticked");
+        // and the row that would send them says why it cannot
+        for _ in 0..3 {
+            handle_key(&mut app, key(KeyCode::Char('j')));
+        }
+        handle_key(&mut app, key(KeyCode::Enter));
+        let said = app.notice.clone().unwrap_or_default();
+        assert!(said.contains("no way to record"), "the notice says why: {said}");
+    }
+
     #[test]
     fn a_server_that_owes_answers_opens_its_questions_instead_of_the_box() {
         let mut app = main_app();

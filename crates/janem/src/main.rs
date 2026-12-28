@@ -374,6 +374,12 @@ fn main() -> anyhow::Result<()> {
                     },
                 ];
                 app.open_overlay(janem_tui::OverlayKind::Downloads);
+            } else if kind == "quiet-lengths" {
+                // the thread's own lengths, opened the way the chord opens them, with a thread
+                // open because a dump has none
+                app.focus = janem_tui::app::Pane::Messages;
+                app.thread_open = Some(("77".to_owned(), "the homelab box".to_owned()));
+                let _ = janem_tui::run::open_quiet_lengths(&mut app);
             } else if kind == "delete-thread-confirm" {
                 // the thread's own delete question, asked through the function the chord calls.
                 // a dump has no thread open, so one is opened the way the app opens it, and the

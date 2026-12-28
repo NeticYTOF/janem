@@ -1707,6 +1707,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
         Some(crate::keymap::Binding::ServerNews) => toggle_server_news(app),
         Some(crate::keymap::Binding::LockThread) => toggle_thread_lock(app),
         Some(crate::keymap::Binding::DeleteThread) => ask_to_delete_thread(app),
+        Some(crate::keymap::Binding::QuietThread) => open_quiet_lengths(app),
             Some(crate::keymap::Binding::OwnProfile) => open_own_card(app),
             Some(other) => {
                 app.notice = Some(format!("{} has no chord yet", other.name()));
@@ -3727,6 +3728,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         Binding::ServerNews => toggle_server_news(app),
         Binding::LockThread => toggle_thread_lock(app),
         Binding::DeleteThread => ask_to_delete_thread(app),
+        Binding::QuietThread => open_quiet_lengths(app),
         Binding::OwnProfile => open_own_card(app),
         // a key of one overlay's own: out in the lists there is no row of the inbox to take
         // anything off, so it says where it does work
@@ -8210,6 +8212,32 @@ fn open_mute_lengths(app: &mut App) -> Action {
     app.open_overlay(OverlayKind::RowActions);
     if let Some(overlay) = &mut app.overlay {
         overlay.title = Some("mute for".to_owned());
+    }
+    Action::None
+}
+
+/// the lengths a thread can be told to close itself after, opened in the box the row list
+/// opens them in, the way the hush lengths are
+pub fn open_quiet_lengths(app: &mut App) -> Action {
+    let Some(thread) = about_here(app) else {
+        app.notice = Some("there is no thread under the keys to close after a quiet spell".to_owned());
+        return Action::None;
+    };
+    // discord's own four lengths, and nothing shorter: these are the durations a thread's own
+    // settings offer, so the list says what discord would say
+    app.chores = [
+        ("close after an hour of quiet", 60),
+        ("close after a day of quiet", 1440),
+        ("close after three days of quiet", 4320),
+        ("close after a week of quiet", 10080),
+    ]
+    .into_iter()
+    .map(|(words, minutes)| (words.to_owned(), Action::Chore(janem_discord::Chore::Quiet(thread, minutes))))
+    .collect();
+    app.dim_chores.clear();
+    app.open_overlay(OverlayKind::RowActions);
+    if let Some(overlay) = &mut app.overlay {
+        overlay.title = Some("close after".to_owned());
     }
     Action::None
 }
@@ -14069,6 +14097,46 @@ mod tests {
         let ran = handle_key(&mut app, key(KeyCode::Enter));
         assert!(matches!(ran, Action::Delete { .. }), "the message delete still deletes: {ran:?}");
         assert!(app.deleting_thread.is_none(), "the thread question is gone");
+    }
+
+    #[test]
+    fn ctrl_x_then_q_opens_the_four_quiet_lengths_for_the_thread() {
+        use janem_discord::{ChannelId, Chore};
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.thread_open = Some(("77".to_owned(), "a thread".to_owned()));
+        assert_eq!(handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL)), Action::None);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('q'))), Action::None, "the lengths are picked from the list");
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::RowActions));
+        assert_eq!(app.overlay.as_ref().and_then(|overlay| overlay.title.clone()), Some("close after".to_owned()));
+        let rows: Vec<String> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|row| row.label.clone()).collect())
+            .unwrap_or_default();
+        assert_eq!(rows.len(), 4, "the four lengths discord offers: {rows:?}");
+        assert!(rows[0].contains("an hour"), "the first is the shortest: {rows:?}");
+        assert!(rows[3].contains("a week"), "the last is the longest: {rows:?}");
+        // the first row is the hour, and picking it is the chore for that many minutes
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = 0;
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::Chore(Chore::Quiet(ChannelId(77), 60)));
+    }
+
+    #[test]
+    fn the_quiet_lengths_say_so_when_no_thread_is_under_the_keys() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.thread_open = None;
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('q'))), Action::None);
+        assert!(app.overlay.is_none(), "no list is opened over nothing");
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("no thread"),
+            "it says why: {:?}",
+            app.notice
+        );
     }
 
     #[test]

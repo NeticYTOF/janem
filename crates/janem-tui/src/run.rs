@@ -1702,6 +1702,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
             Some(crate::keymap::Binding::CopyChannelId) => copy_channel_id(app),
         Some(crate::keymap::Binding::CloseThread) => close_thread(app),
         Some(crate::keymap::Binding::ArchivedThreads) => archived_threads(app),
+        Some(crate::keymap::Binding::ReadChannel) => read_channel(app),
             Some(crate::keymap::Binding::OwnProfile) => open_own_card(app),
             Some(other) => {
                 app.notice = Some(format!("{} has no chord yet", other.name()));
@@ -2704,6 +2705,19 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
 }
 
 /// pick the row under the cursor of the popup that is open
+/// mark the channel under the keys read, which is the row the chores list had and nothing else
+fn read_channel(app: &mut App) -> Action {
+    let Some(channel) = app
+        .reading_channel()
+        .and_then(|id| id.parse::<u64>().ok())
+        .map(janem_discord::ChannelId)
+    else {
+        app.notice = Some("open a channel first".to_owned());
+        return Action::None;
+    };
+    Action::Chore(janem_discord::Chore::Read(channel))
+}
+
 /// the closed threads in the channel under the keys: a list of its own, which is where the
 /// chores row for it went
 fn archived_threads(app: &mut App) -> Action {
@@ -3589,6 +3603,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         Binding::MuteChannel => open_mute_lengths(app),
         Binding::CloseThread => close_thread(app),
         Binding::ArchivedThreads => archived_threads(app),
+        Binding::ReadChannel => read_channel(app),
         Binding::OwnProfile => open_own_card(app),
         // a key of one overlay's own: out in the lists there is no row of the inbox to take
         // anything off, so it says where it does work
@@ -17414,6 +17429,19 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn the_channel_under_the_keys_can_be_marked_read_by_its_own_chord() {
+        let mut app = main_app();
+        app.loaded_channel = Some("900000000000000001".to_owned());
+        app.focus = Pane::Messages;
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        let ran = handle_key(&mut app, key(KeyCode::Char('r')));
+        assert!(
+            matches!(ran, Action::Chore(janem_discord::Chore::Read(channel)) if channel == janem_discord::ChannelId(900000000000000001)),
+            "the channel under the keys is the one marked read: {ran:?}"
+        );
+    }
+
     #[test]
     fn the_closed_threads_are_a_chord_of_their_own() {
         let mut app = main_app();

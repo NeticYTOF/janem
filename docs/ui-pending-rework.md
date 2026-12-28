@@ -1861,3 +1861,19 @@ the thing it names rather than the thing above it.
 The test is `a_click_on_the_and_more_row_opens_that_channels_threads`: it gives a channel four
 threads, draws the frame, reads the row the table put the count on, clicks it, and checks that the
 list opened narrowed to that channel and that the server was asked for its threads.
+
+
+## A call's own write asks first (branch `work/agent-ui`, 2026-12-28)
+
+Disconnecting somebody from a call, and moving them to another room, went straight out. They are the
+same class as leaving a server or deleting a thread - a write that is hard to undo - so they ask first
+through `ask_first`, the confirm every one of those already used. His decision: a call is not special,
+the second step is the standard one.
+
+The question names what it is about without extra work: the row is already `disconnect <name>`, and
+`ask_first` builds its title from the row's words, so the box reads `disconnect sleepy?` rather than a
+question about nothing in particular.
+
+The test is `disconnecting_somebody_from_a_call_asks_first`: the row opens the question rather than
+sending anything, the question offers `yes, disconnect sleepy`, and yes is the action it was asking
+about.

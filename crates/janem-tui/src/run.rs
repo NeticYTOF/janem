@@ -7896,7 +7896,20 @@ fn pick_chore(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
         return Action::None;
     };
     let parting = matches!(action, Action::Chore(Chore::Unrelate(_))) && label.starts_with("remove ");
-    if parting || matches!(action, Action::Chore(Chore::LeaveGuild(_) | Chore::Close(_) | Chore::DeleteThread(_) | Chore::Block(_))) {
+    // a write that is hard to undo asks first, and a call is not special: disconnecting
+    // somebody or moving them to another room is the same rule as leaving a server
+    if parting
+        || matches!(
+            action,
+            Action::Chore(
+                Chore::LeaveGuild(_)
+                    | Chore::Close(_)
+                    | Chore::DeleteThread(_)
+                    | Chore::Block(_)
+                    | Chore::Move(..)
+            )
+        )
+    {
         ask_first(app, &label, action);
         return Action::None;
     }
@@ -14501,7 +14514,29 @@ mod tests {
         assert_eq!(app.overlay.as_ref().and_then(|overlay| overlay.title.clone()).as_deref(), Some("move rohan"));
         let rooms: Vec<String> = app.chores.iter().map(|(words, _)| words.clone()).collect();
         assert_eq!(rooms, vec!["study".to_owned()], "{rooms:?}");
-        let said = handle_key(&mut app, key(KeyCode::Char('1')));
+        // the move asks first, like every other write that is hard to undo, so the room picked
+        // is a question rather than the move
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Char('1'))),
+            Action::None,
+            "the question comes first"
+        );
+        let labels: Vec<String> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|item| item.label.clone()).collect())
+            .unwrap_or_default();
+        let yes = labels
+            .iter()
+            .find(|label| label.starts_with("yes,"))
+            .cloned()
+            .unwrap_or_else(|| panic!("a yes is offered: {labels:?}"));
+        let answer = crate::app::OverlayItem {
+            label: yes,
+            key: None,
+            description: None,
+        };
+        let said = pick_chore(&mut app, Some(&answer));
         assert!(
             matches!(said, Action::Chore(janem_discord::Chore::Move(_, _, Some(to))) if to.0 == 7),
             "{said:?}"
@@ -16716,6 +16751,55 @@ mod tests {
         assert_eq!(
             app.overlay.as_ref().map(|overlay| overlay.kind),
             Some(OverlayKind::Threads)
+        );
+    }
+
+    #[test]
+    fn disconnecting_somebody_from_a_call_asks_first() {
+        let mut app = main_app();
+        let move_it = janem_discord::Chore::Move(
+            janem_discord::GuildId(1),
+            janem_discord::UserId(2),
+            None,
+        );
+        app.chores = vec![(
+            "disconnect sleepy".to_owned(),
+            Action::Chore(move_it.clone()),
+        )];
+        let row = crate::app::OverlayItem {
+            label: "disconnect sleepy".to_owned(),
+            key: None,
+            description: None,
+        };
+        assert_eq!(
+            pick_chore(&mut app, Some(&row)),
+            Action::None,
+            "the question comes first"
+        );
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::RowActions)
+        );
+        let labels: Vec<String> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|item| item.label.clone()).collect())
+            .unwrap_or_default();
+        let yes = labels
+            .iter()
+            .find(|label| label.starts_with("yes,"))
+            .cloned()
+            .unwrap_or_else(|| panic!("a yes is offered: {labels:?}"));
+        assert!(yes.contains("disconnect sleepy"), "{yes}");
+        let answer = crate::app::OverlayItem {
+            label: yes,
+            key: None,
+            description: None,
+        };
+        assert_eq!(
+            pick_chore(&mut app, Some(&answer)),
+            Action::Chore(move_it),
+            "and yes is the action it was asking about"
         );
     }
 

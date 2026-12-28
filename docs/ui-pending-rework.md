@@ -1676,3 +1676,23 @@ on the line to correct. A first run of it asserted the notice instead and failed
 in the box by `again`, not in the notice, so the test was asking the wrong part of the screen.
 
 There is no frame for this: a dump cannot paste, so the proof is the test.
+
+
+## A channel's threads hang under it (branch `work/agent-ui`, 2026-12-28)
+
+A channel with threads said only that it had them, in the badge on its row: the count without the
+conversations. `ui/side.rs` `channel_list` draws the threads under their channel now, the way it
+already draws the people sitting in a voice channel under that one.
+
+Three things were decided while drawing them.
+
+1. They are branches, not rows the keys land on (`Row { inert: true }`, the same shape the air
+   between sections uses). The thread list is where a thread is picked from, and a branch that took
+   a step would make walking the channels slower for something nobody pointed the cursor at.
+2. Three at most, and `and N more` past that. A list of nine threads under one channel stops being a
+   list of channels.
+3. The unread colour is on the branch, so a thread that moved says so where it hangs rather than
+   only in the count above it.
+
+CHAN-001 stays partial: a branch cannot be opened yet. Making one openable means the cursor has to
+be able to sit on it, which is the step that was deliberately left out of this one.

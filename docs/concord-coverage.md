@@ -140,7 +140,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 
 | id | verdict | where, or what is missing |
 | --- | --- | --- |
-| CHAN-001 | partial | `tui/ui/side.rs` channels draws categories that fold, and a forum's posts in their place. missing: threads as branches under their channel |
+| CHAN-001 | partial | `tui/ui/side.rs` channels draws categories that fold, a forum's posts in their place, and a channel's active threads as branches under it: three of them, indented with the thread glyph, faint, in the unread colour when they are unread, and `and N more` past three (`channel_list`). they are branches and not rows the keys land on, because the thread list is where a thread is picked from. missing: a branch that opens its thread, which needs the cursor to be able to sit on one |
 | CHAN-002 | implemented | `tui/ui/side.rs` glyph marks voice, forum, announcement, stage and group channels, and a group dm shows its mark where a person's presence would be (the theme's `group_channel`, added in `tui/icons.rs`); the frames at 80x24 and 140x40 show `◈` beside a group dm |
 | CHAN-003 | partial | they are listed by name with who is around, and now two rows to a person: a three cell block with their first letter, the name after the dot, what they are doing on the second row cut at a whole word. the block is marked for the sharp pass, which puts the picture in when it lands. missing: no frame has shown the picture itself, or any of it at 80x24. 7e4dae6 b707dec |
 | CHAN-004 | implemented | `tui/ui/side.rs` channels keeps the category over what matches |

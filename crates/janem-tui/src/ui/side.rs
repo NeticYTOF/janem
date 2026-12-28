@@ -586,6 +586,50 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
         });
         owners.push(Some(index));
 
+        // the threads that hang off this channel, under it and indented, so a channel with
+        // something moving in it says what rather than only that there is something. they are
+        // branches rather than rows the keys land on: the thread list is where they are
+        // picked from, and a branch that stole a step would make walking the channels slower
+        if !channel.is_voice && !dms {
+            let hanging: Vec<&crate::app::ThreadRow> = app
+                .snapshot
+                .threads
+                .iter()
+                .filter(|thread| thread.parent_id == channel.id)
+                .collect();
+            for thread in hanging.iter().take(3) {
+                let tone = if thread.unread {
+                    theme.style(Token::Unread)
+                } else {
+                    theme.style(Token::Faint)
+                };
+                let mark = format!("  {} ", theme.icons.thread);
+                let room = width.saturating_sub(mark.chars().count());
+                rows.push(Row {
+                    left: vec![
+                        Span::styled(mark, theme.style(Token::Faint)),
+                        Span::styled(fit(&plain(&thread.name), room), tone),
+                    ],
+                    inert: true,
+                    ..Row::default()
+                });
+                owners.push(None);
+            }
+            // three is as many as a list can show without the channels losing their shape,
+            // and the rest are counted rather than drawn
+            if hanging.len() > 3 {
+                rows.push(Row {
+                    left: vec![Span::styled(
+                        format!("    and {} more", hanging.len() - 3),
+                        theme.style(Token::Faint),
+                    )],
+                    inert: true,
+                    ..Row::default()
+                });
+                owners.push(None);
+            }
+        }
+
         if channel.is_voice {
             let before = rows.len();
             if app.voice.as_deref() == Some(channel.id.as_str()) {

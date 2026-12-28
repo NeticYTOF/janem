@@ -8578,6 +8578,34 @@ pub(crate) fn key_beside(app: &App, action: &Action, words: &str) -> Option<Stri
             return name;
         }
     }
+    // the form's two settings are held on the app rather than in the snapshot, so they are read
+    // from there and said in the same column a key would sit in
+    if words == "the slow mode" || words == "the quiet time" {
+        let now = about_here(app).and_then(|thread| app.standings.get(&thread.0));
+        let said = match (words, now) {
+            ("the slow mode", Some(now)) => Some(match now.pace {
+                0 => "no wait".to_owned(),
+                10 => "10 seconds".to_owned(),
+                60 => "a minute".to_owned(),
+                300 => "5 minutes".to_owned(),
+                3600 => "an hour".to_owned(),
+                other => format!("{other} seconds"),
+            }),
+            // a thread that closes after no quiet spell at all is one that never closes by itself
+            ("the quiet time", Some(now)) => Some(match now.quiet {
+                None => "never".to_owned(),
+                Some(60) => "after an hour".to_owned(),
+                Some(1440) => "after a day".to_owned(),
+                Some(4320) => "after three days".to_owned(),
+                Some(10080) => "after a week".to_owned(),
+                Some(minutes) => format!("after {minutes} minutes"),
+            }),
+            _ => None,
+        };
+        if said.is_some() {
+            return said;
+        }
+    }
     let opening = match words {
         "mute for" => Some(Binding::MuteChannel),
         "tell me when it moves" => Some(Binding::ThreadNews),

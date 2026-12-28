@@ -469,6 +469,18 @@ fn main() -> anyhow::Result<()> {
                     .threads
                     .first()
                     .map(|row| (row.id.clone(), row.name.clone()));
+                // the slow mode and the quiet time are held on the app rather than in the
+                // snapshot, so a dump that shows them has to put them in, the way the dms state
+                // puts in its quiet. both values are ones the two lists offer
+                if let Some((id, _)) = app.thread_open.clone() {
+                    if let Ok(id) = id.parse::<u64>() {
+                        app.standings.insert(id, janem_discord::Standing {
+                            pace: 10,
+                            quiet: Some(1440),
+                            ..Default::default()
+                        });
+                    }
+                }
                 app.focus = janem_tui::app::Pane::Messages;
                 app.chores.clear();
                 let _ = janem_tui::run::open_thread_form(&mut app);

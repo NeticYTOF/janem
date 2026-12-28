@@ -132,7 +132,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | GUILD-010 | implemented | `tui/app.rs` remember_guild writes `ui.last_guild` when a channel is opened in a server, and restore_remembered_guild opens on it once when the list of servers arrives. tested, not framed: a dump does not run the refresh loop |
 | GUILD-011 | implemented | folded categories are kept (`tui/app.rs` save_folds) and so is which of the rail's folders are open (`save_open_folders` writes `ui.open-folders`, `bin/main.rs` reads it back and `tui/run.rs` applies it when the folders arrive), tested by `the_folders_left_open_are_written_down_for_the_next_start` |
 | GUILD-012 | implemented | `discord/state.rs` Cache::apply keeps a server that is only unavailable |
-| GUILD-013 | partial | the rules screen and the verification levels hold the composer, `discord/barred.rs` barred. missing: onboarding |
+| GUILD-013 | partial | the rules screen and the verification levels hold the composer, `discord/barred.rs` barred. onboarding starts on the state side: `Cache::keep_onboarding` reads what `GET /guilds/{id}/onboarding` answers with, `onboarding(guild)` gives the questions back, `owes_onboarding(guild)` is true only once they are known and unanswered, and `Barred::Onboarding` is the refusal that names them (test `a_server_that_asks_questions_is_owed_until_they_are_answered`). missing: nothing asks for the questions yet and nothing draws them |
 | GUILD-014 | implemented | `discord/state.rs` apply_role and apply_emojis |
 | GUILD-015 | implemented | `discord/state.rs` take_settings, apply_quiet and take_level |
 

@@ -18,8 +18,84 @@ use crate::error::Error;
 use crate::ids::{ChannelId, GuildId, MessageId, UserId};
 use crate::model::{PermissionOverwrite, Channel, Guild, Member, Message, ReadState, Relationship, User};
 
+/// one answer a server's onboarding offers: what it says, and what taking it gives
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PromptOption {
+    pub id: String,
+    pub title: String,
+    pub description: Option<String>,
+    /// the emoji it is drawn with, when it has one
+    pub emoji: Option<String>,
+    /// the roles it hands out, as ids
+    pub roles: Vec<u64>,
+    pub channels: Vec<ChannelId>,
+}
+
+impl PromptOption {
+    fn from_json(raw: &Value) -> Option<Self> {
+        let id = raw.get("id")?.as_str()?.to_owned();
+        Some(Self {
+            id,
+            title: raw.get("title").and_then(Value::as_str).unwrap_or_default().to_owned(),
+            description: raw.get("description").and_then(Value::as_str).map(str::to_owned),
+            emoji: raw.get("emoji").and_then(|emoji| emoji.get("name")).and_then(Value::as_str).map(str::to_owned),
+            roles: ids(raw.get("role_ids")),
+            channels: ids(raw.get("channel_ids")).into_iter().map(ChannelId).collect(),
+        })
+    }
+}
+
+/// one question a server asks when somebody joins
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Prompt {
+    pub id: String,
+    pub title: String,
+    /// a dropdown rather than a set of buttons
+    pub dropdown: bool,
+    pub required: bool,
+    pub options: Vec<PromptOption>,
+}
+
+impl Prompt {
+    /// one question, as `GET /guilds/{id}/onboarding` writes it. a question with nothing to pick
+    /// is nothing to answer, so it is dropped rather than drawn empty
+    fn from_json(raw: &Value) -> Option<Self> {
+        let id = raw.get("id")?.as_str()?.to_owned();
+        let options: Vec<PromptOption> = raw
+            .get("options")
+            .and_then(Value::as_array)
+            .map(|list| list.iter().filter_map(PromptOption::from_json).collect())
+            .unwrap_or_default();
+        if options.is_empty() {
+            return None;
+        }
+        Some(Self {
+            id,
+            title: raw.get("title").and_then(Value::as_str).unwrap_or_default().to_owned(),
+            dropdown: raw.get("type").and_then(Value::as_u64) == Some(1),
+            required: raw.get("required").and_then(Value::as_bool).unwrap_or(false),
+            options,
+        })
+    }
+}
+
+/// the ids in a list. discord writes a snowflake as a string in the places this reads and as a
+/// number in others, and an id that is neither is not an id
+fn ids(raw: Option<&Value>) -> Vec<u64> {
+    raw.and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|id| id.as_u64().or_else(|| id.as_str().and_then(|text| text.parse().ok())))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// how many messages one channel keeps in memory before the oldest are dropped
 pub const MESSAGES_PER_CHANNEL: usize = 200;
+
+/// the member flag discord sets once somebody has answered a server's questions
+const COMPLETED_ONBOARDING: u64 = 1 << 14;
 
 /// how many are kept of a channel nobody has opened lately: a couple of screens to show at
 /// once while discord is asked for its page again, and plenty for the inbox to look through
@@ -186,6 +262,8 @@ pub struct Cache {
     muted: HashMap<u64, Option<chrono::DateTime<chrono::Utc>>>,
     /// when this account joined each server, as the first id there could be from then
     joined: HashMap<GuildId, u64>,
+    /// the questions a server asks when somebody joins, once it has been asked what they are
+    onboarding: HashMap<GuildId, Vec<Prompt>>,
     messages: HashMap<ChannelId, VecDeque<Message>>,
     users: HashMap<UserId, User>,
     members: HashMap<GuildId, HashMap<UserId, Member>>,
@@ -336,6 +414,26 @@ impl Cache {
         self.guilds.iter().find(|g| g.id == id)
     }
 
+
+    /// the questions a server asks when somebody joins, once it has been asked what they are
+    pub fn onboarding(&self, guild: GuildId) -> Option<&[Prompt]> {
+        self.onboarding.get(&guild).map(Vec::as_slice).filter(|prompts| !prompts.is_empty())
+    }
+
+    /// whether this account still owes a server its answers. it is only owed once the questions
+    /// are known: a server nobody has asked about looks finished, rather than holding somebody at
+    /// a screen with nothing on it
+    pub fn owes_onboarding(&self, guild: GuildId) -> bool {
+        self.onboarding(guild).is_some()
+            && self.own(guild).is_some_and(|own| own.flags & COMPLETED_ONBOARDING == 0)
+    }
+
+    /// keep the questions a server asks, from what `GET /guilds/{id}/onboarding` answered
+    pub fn keep_onboarding(&mut self, guild: GuildId, payload: &Value) {
+        let Some(prompts) = payload.get("prompts").and_then(Value::as_array) else { return };
+        let read: Vec<Prompt> = prompts.iter().filter_map(Prompt::from_json).collect();
+        self.onboarding.insert(guild, read);
+    }
 
     /// whether this channel is one the account may not view
     ///
@@ -1374,6 +1472,11 @@ impl Cache {
         // the owner and the administrators are held by none of it
         if self.granted(guild, None) == Some(u64::MAX) {
             return None;
+        }
+        // the questions a server asks come before anything else it holds: discord refuses the
+        // write with the same answer, and this says which of the two it is
+        if self.owes_onboarding(guild) {
+            return Some(crate::Barred::Onboarding);
         }
         let made = ((self.me.as_ref()?.id.0 >> 22) + 1_420_070_400_000) / 1000;
         let (email, phone) = self.verified;
@@ -2530,6 +2633,28 @@ fn about_a_channel(marker: &Value, kind: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_server_that_asks_questions_is_owed_until_they_are_answered() {
+        let mut cache = ready(json!([server("10", json!([{ "id": "11", "type": 0 }]), json!([]))]));
+        let guild = GuildId(10);
+        // nothing is owed until the questions have been asked for: a server nobody has asked
+        // about must not hold anybody at a screen with nothing on it
+        assert!(!cache.owes_onboarding(guild));
+        cache.keep_onboarding(guild, &json!({ "prompts": [
+            { "id": "1", "title": "what do you do", "type": 0, "required": true, "options": [
+                { "id": "10", "title": "make things", "role_ids": ["31"], "channel_ids": ["11"] },
+                { "id": "11", "title": "break things" } ] },
+            { "id": "2", "title": "nothing to pick", "options": [] } ] }));
+        let prompts = cache.onboarding(guild).expect("the questions");
+        assert_eq!(prompts.len(), 1, "a question with nothing to pick is not a question");
+        assert!(prompts[0].required && !prompts[0].dropdown);
+        assert_eq!(prompts[0].options[0].roles, [31]);
+        assert_eq!(prompts[0].options[0].channels, [ChannelId(11)]);
+        assert!(cache.owes_onboarding(guild), "the member has not answered");
+        assert_eq!(cache.barred(guild, 1_000_000), Some(crate::Barred::Onboarding));
+    }
+
     use super::*;
     use serde_json::json;
 

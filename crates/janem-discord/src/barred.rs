@@ -16,6 +16,8 @@ const MEMBER: i64 = 10 * 60;
 pub enum Barred {
     /// the rules of the server are not accepted yet
     Rules,
+    /// the questions the server asks when somebody joins are not answered yet
+    Onboarding,
     Timeout(i64),
     Email,
     Phone,
@@ -29,7 +31,7 @@ impl Barred {
     pub fn until(self) -> Option<i64> {
         match self {
             Self::Timeout(at) | Self::NewAccount(at) | Self::NewMember(at) => Some(at),
-            Self::Rules | Self::Email | Self::Phone => None,
+            Self::Rules | Self::Onboarding | Self::Email | Self::Phone => None,
         }
     }
 
@@ -39,6 +41,7 @@ impl Barred {
         let left = self.until().map(|at| left(at - now)).unwrap_or_default();
         match self {
             Self::Rules => "accept this server's rules in discord to write here".to_owned(),
+            Self::Onboarding => "answer this server's questions in discord to write here".to_owned(),
             Self::Timeout(_) => format!("you are in a timeout here, {left} left"),
             Self::Email => "this server wants a verified email to write here".to_owned(),
             Self::Phone => "this server wants a verified phone to write here".to_owned(),

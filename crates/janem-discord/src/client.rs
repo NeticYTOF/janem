@@ -408,6 +408,13 @@ pub enum Command {
         /// where the ones that are there end, for the ones after them
         before: Option<String>,
     },
+    /// ask a server what it asks people when they join
+    FetchOnboarding {
+        /// correlation id
+        nonce: String,
+        /// which server
+        guild: GuildId,
+    },
     /// start a post in a forum
     CreateForumPost {
         /// correlation id
@@ -2883,6 +2890,19 @@ async fn handle_command(
                                 .unwrap_or_default(),
                         })
                         .await;
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::FetchOnboarding { nonce, guild } => {
+            match rest.onboarding(guild).await {
+                Ok(answer) => {
+                    cache
+                        .writer()
+                        .write()
+                        .expect("cache lock poisoned")
+                        .keep_onboarding(guild, &answer);
                     let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
                 }
                 Err(error) => fail(nonce, error).await,

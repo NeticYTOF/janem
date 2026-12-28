@@ -495,6 +495,13 @@ impl Rest {
             .map_err(|e| Error::Protocol(format!("channel: the answer was not a channel: {e}")))
     }
 
+    /// the questions a server asks when somebody joins, as discord writes them
+    pub async fn onboarding(&self, guild: GuildId) -> Result<Value, Error> {
+        let path = format!("/guilds/{guild}/onboarding");
+        self.request(Method::Get, Route::Guild, &path, Some(guild.0), None, None)
+            .await
+    }
+
     /// start a post in a forum
     ///
     /// a forum post is a thread with a title, and the first message is what the

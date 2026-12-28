@@ -8506,6 +8506,12 @@ pub(crate) fn key_beside(app: &App, action: &Action, words: &str) -> Option<Stri
     let opening = match words {
         "mute for" => Some(Binding::MuteChannel),
         "tell me when it moves" => Some(Binding::ThreadNews),
+        // the same row opens the server's levels while the keys are on the rail and the
+        // channel's own once they are on a channel, and only the server's have a key
+        "notify me" => match app.focus {
+            Pane::Guilds => Some(Binding::ServerLevels),
+            _ => None,
+        },
         _ => None,
     };
     let binding = match opening {
@@ -14623,6 +14629,8 @@ mod tests {
         };
         assert_eq!(said("leave the server").as_deref(), Some("ctrl+x l"));
         assert_eq!(said("turn the server's news off").as_deref(), Some("ctrl+x n"));
+        // the levels row opens the server's own levels here, and the key that opens them says so
+        assert_eq!(said("notify me").as_deref(), Some("ctrl+x s"));
     }
 
     #[test]

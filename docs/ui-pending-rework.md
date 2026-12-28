@@ -2071,13 +2071,16 @@ either side are taken and the news it opens is the server's `s` one level down.
 And the two rows that open a list rather than doing one thing now say the key that opens the same list:
 `tell me when it moves  ctrl+x i` and `mute for  x`. `key_beside` looks those two up by the row's words,
 because a row that opens a box has no action to map; it is the same word lookup the row list already uses to
-decide what a picked row opens, so the two cannot drift apart. `reopen the thread` stays blank, and so does the
-server's `notify me` for now: that one opens the server's levels and `ctrl+x s` is the key that does, which is
-the next row to give it.
+decide what a picked row opens, so the two cannot drift apart. `reopen the thread` stays blank, and so does the channel's
+`notify me`, because the same words open two different lists: on the rail they open the server's levels, which
+`ctrl+x s` does, and on a channel they open the channel's own levels, which have no key yet. So the lookup
+reads the focus the way the opener does, and the row says `ctrl+x s` on the rail and nothing on a channel.
 
 Frames: `--overlay thread-rows` at 80x24 and 140x40 for `tell me when it moves  ctrl+x i`, `--overlay
-row-actions` at 80x24 for `mute for  x` beside `mark as read  ctrl+x r`, and `--overlay keymap --press
-'n e w s'` at 140x40, where the row reads `ctrl+x i   the news levels for the thread under the keys` whole.
+row-actions` at 80x24 for `mute for  x` beside `mark as read  ctrl+x r`, `--overlay row-actions --focus
+servers` at 80x24 and 140x40 for `notify me  ctrl+x s` beside `leave the server  ctrl+x l`, `--overlay
+row-actions --focus channels` at 80x24 where the same row is blank, and `--overlay keymap --press 'n e w s'` at
+140x40, where the row reads `ctrl+x i   the news levels for the thread under the keys` whole.
 
 The description column was also read at the two reflow sizes the action lists are read at: `--overlay
 thread-rows` at 60x18 and 200x50. At 60 the box is 38 cells wide, the words and the key both fit and no row

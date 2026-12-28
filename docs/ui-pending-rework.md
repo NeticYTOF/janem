@@ -2171,9 +2171,16 @@ the frame has the row: `--overlay thread-form` at 60x18, 80x24 and 140x40 reads 
 `the tags`, `the slow mode`, `the quiet time`, with `ship it`, `10 seconds` and `after a day` beside them and
 the numbers 1 to 4 still in the right column.
 
-Still to come: nothing in POPUP-030's four fields. What is left is the tag rows themselves being reachable
-from a thread read on its own: `open_thread_tags` hands off to the list a post's row opens, and that list
-wants the forum open and the post in `app.all_posts`, which a thread read on its own does not guarantee.
+The tag rows are reachable from a thread read on its own too. What broke it was `tag_chores` reading the tags
+off `app.all_posts`, the forum's own post list, which a thread opened on its own never opened; the tags now
+come from `tags_of`, which takes the post when the forum's list has it and the snapshot's thread row when it
+does not. The tag list in hand belongs to the forum that was opened, so it is used only when the snapshot says
+the thread hangs off that same forum, and a thread whose forum is not in hand still gets the notice rather
+than another forum's tags. Frames: `--overlay thread-tags` at 80x24 and 140x40, where the forum's post list is
+emptied on purpose and the box reads `take off the tag ship it` / `tag it help` under the title `the tags`.
+
+POPUP-030 is done: one form, four fields, each with its value in the description column, reached from
+`everything about this thread` in the thread's own list, with no new key.
 
 Frames: `--overlay thread-rows` at 80x24 and 140x40 for `tell me when it moves  ctrl+x i`, `--overlay
 row-actions` at 80x24 for `mute for  x` beside `mark as read  ctrl+x r`, `--overlay row-actions --focus

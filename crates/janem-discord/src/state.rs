@@ -94,8 +94,10 @@ fn ids(raw: Option<&Value>) -> Vec<u64> {
 /// how many messages one channel keeps in memory before the oldest are dropped
 pub const MESSAGES_PER_CHANNEL: usize = 200;
 
-/// the member flag discord sets once somebody has answered a server's questions
-const COMPLETED_ONBOARDING: u64 = 1 << 14;
+/// the member flag discord sets once somebody has answered a server's questions. it is `1 << 1`
+/// in the guild resource's member flags table (read 2026-12-28), and it sat at `1 << 14` here for a
+/// day, which is a flag about something else entirely
+const COMPLETED_ONBOARDING: u64 = 1 << 1;
 
 /// how many are kept of a channel nobody has opened lately: a couple of screens to show at
 /// once while discord is asked for its page again, and plenty for the inbox to look through
@@ -2655,6 +2657,11 @@ mod tests {
         assert_eq!(prompts[0].options[0].channels, [ChannelId(11)]);
         assert!(cache.owes_onboarding(guild), "the member has not answered");
         assert_eq!(cache.barred(guild, 1_000_000), Some(crate::Barred::Onboarding));
+        // and the flag discord sets when they have is the one that lifts it
+        cache
+            .apply("GUILD_MEMBER_UPDATE", &json!({ "guild_id": "10", "user": { "id": "1", "username": "aarav" }, "flags": 2 }))
+            .unwrap();
+        assert!(!cache.owes_onboarding(guild), "answered, so nothing is owed");
     }
 
     use super::*;

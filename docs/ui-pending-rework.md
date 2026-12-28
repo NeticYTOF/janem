@@ -1984,5 +1984,12 @@ with the four durations discord's own thread settings offer and the row's number
 `--state ready --overlay quiet-lengths` at 80x24 and 140x40, and `--overlay keymap --press 'q u i e t'` at
 both sizes.
 
+The server's news levels are the fourth kind: the "notify me" step was a list, so `ctrl+x s`
+(`run::open_server_levels`) opens the rows the list already builds in a box titled "notify me", with the
+level that holds marked "(now)". `ctrl+x n` stays the one-key toggle and this is the list behind it.
+Frames: `--state ready --overlay server-levels` at 80x24 and 140x40, where the box reads "everything",
+"mentions only", "nothing" with 1 to 3 beside them, and `--overlay keymap --press 'n e w s'` at both sizes,
+which shows `ctrl+x n` and `ctrl+x s` as the two rows about one thing.
+
 The three fields for the three questions are the one shape worth changing: they want to be one enum the
 day a fourth question is added.

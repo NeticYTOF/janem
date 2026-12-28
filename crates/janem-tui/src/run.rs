@@ -1709,6 +1709,9 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
         Some(crate::keymap::Binding::PinPost) => pin_post_under_keys(app),
         Some(crate::keymap::Binding::MoveToRoom) => open_move_rooms(app),
         Some(crate::keymap::Binding::ThreadNews) => open_thread_news(app),
+        // the mentions list is a question the client answers, so the key hands it the same one
+        // the row hands it
+        Some(crate::keymap::Binding::MentionsInbox) => Action::Ask(janem_discord::Ask::Mentions(None)),
         Some(crate::keymap::Binding::DeleteThread) => ask_to_delete_thread(app),
         Some(crate::keymap::Binding::QuietThread) => open_quiet_lengths(app),
         Some(crate::keymap::Binding::ServerLevels) => open_server_levels(app),
@@ -3790,6 +3793,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         Binding::PinPost => pin_post_under_keys(app),
         Binding::MoveToRoom => open_move_rooms(app),
         Binding::ThreadNews => open_thread_news(app),
+        Binding::MentionsInbox => Action::Ask(janem_discord::Ask::Mentions(None)),
         Binding::DeleteThread => ask_to_delete_thread(app),
         Binding::QuietThread => open_quiet_lengths(app),
         Binding::ServerLevels => open_server_levels(app),
@@ -8497,6 +8501,7 @@ fn binding_for(action: &Action) -> Option<crate::keymap::Binding> {
             _ => return None,
         },
         Action::Ask(Ask::Archived(..)) => Binding::ArchivedThreads,
+        Action::Ask(Ask::Mentions(..)) => Binding::MentionsInbox,
         _ => return None,
     };
     Some(binding)
@@ -14639,6 +14644,8 @@ mod tests {
         assert_eq!(said("turn the server's news off").as_deref(), Some("ctrl+x n"));
         // the levels row opens the server's own levels here, and the key that opens them says so
         assert_eq!(said("notify me").as_deref(), Some("ctrl+x s"));
+        // the mentions row is a question the client answers, and the key that asks it says so
+        assert_eq!(said("recent mentions").as_deref(), Some("ctrl+x u"));
     }
 
     #[test]

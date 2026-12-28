@@ -109,6 +109,8 @@ pub enum Binding {
     MoveToRoom,
     /// the news levels for the thread under the keys
     ThreadNews,
+    /// the mentions that came in while nobody was looking
+    MentionsInbox,
     DeleteThread,
     QuietThread,
     ServerLevels,
@@ -256,7 +258,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 108] = [
+    pub const ALL: [Binding; 109] = [
         Binding::RemoveLastAttachment,
         Binding::CopyChannelId,
         Binding::MoveDown,
@@ -298,6 +300,7 @@ impl Binding {
         Binding::PinPost,
         Binding::MoveToRoom,
         Binding::ThreadNews,
+        Binding::MentionsInbox,
         Binding::DeleteThread,
         Binding::QuietThread,
         Binding::ServerLevels,
@@ -418,6 +421,7 @@ impl Binding {
         Binding::PinPost => "pin_post",
         Binding::MoveToRoom => "move_to_room",
         Binding::ThreadNews => "thread_news",
+        Binding::MentionsInbox => "mentions_inbox",
         Binding::DeleteThread => "delete_thread",
         Binding::QuietThread => "quiet_thread",
         Binding::ServerLevels => "server_levels",
@@ -534,6 +538,7 @@ impl Binding {
         Binding::PinPost => "pin the post in its forum, or unpin it",
         Binding::MoveToRoom => "move this person to another room",
         Binding::ThreadNews => "the news levels for the thread under the keys",
+        Binding::MentionsInbox => "the mentions that came in while you were away",
         Binding::DeleteThread => "delete the thread, after asking",
         Binding::QuietThread => "close the thread after a quiet spell",
         Binding::ServerLevels => "say how much of the server's news to get",
@@ -627,6 +632,7 @@ impl Binding {
         Binding::PinPost => "thread",
         Binding::MoveToRoom => "channel",
         Binding::ThreadNews => "thread",
+        Binding::MentionsInbox => "channel",
             Binding::DeleteThread => "thread",
             Binding::QuietThread => "thread",
             Binding::ServerLevels => "channel",
@@ -1176,6 +1182,9 @@ chords.insert(("ctrl+x".to_owned(), 'v'), Binding::MoveToRoom);
 // i, for the row that says "tell me when it moves": the letters either side of it are taken and
 // the news it opens is what the server's own s does one level up
 chords.insert(("ctrl+x".to_owned(), 'i'), Binding::ThreadNews);
+// u, for the row that says "recent mentions": every letter of the word is taken, and u is the
+// one left that is not already a chord
+chords.insert(("ctrl+x".to_owned(), 'u'), Binding::MentionsInbox);
         Self { bindings, leader, chords }
     }
 

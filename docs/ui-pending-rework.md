@@ -2085,6 +2085,13 @@ The three level rows inside that box carry no key, and the frame is why: `ctrl+x
 on, which is not the same as picking "mentions only", so a level row that named it would be naming a key that
 does something else. The channel's levels had no key to begin with.
 
+The last row in the server's list without a key was `recent mentions`, and it has one now: `ctrl+x u`
+(`Binding::MentionsInbox`) hands the client the same question the row hands it, `Ask::Mentions(None)`, so the key
+and the row cannot ask different things. `u` because every letter of the word is taken and it is the one left
+that is not already a chord. Frames: `--overlay row-actions --focus servers` at 80x24 and 140x40 for `recent
+mentions  ctrl+x u` beside `notify me  ctrl+x s`, and `--overlay keymap --press 'm e n t'` at 140x40 where the
+row reads `ctrl+x u   the mentions that came in while you were away` whole.
+
 Frames: `--overlay thread-rows` at 80x24 and 140x40 for `tell me when it moves  ctrl+x i`, `--overlay
 row-actions` at 80x24 for `mute for  x` beside `mark as read  ctrl+x r`, `--overlay row-actions --focus
 servers` at 80x24 and 140x40 for `notify me  ctrl+x s` beside `leave the server  ctrl+x l`, `--overlay

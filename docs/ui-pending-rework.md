@@ -2035,7 +2035,16 @@ rooms (`move <name>`), so `ctrl+x v` (`run::open_move_rooms`) opens the same box
 with the rooms that are not the one being read and nobody else's: the person is the one the keys are on in the
 call being read, the way the mute and disconnect rows read them. Out of a call it says "there is nobody in a
 call here to move" instead of opening an empty box. `v` because every letter that spells move is taken (m is a
-server mute, o the disconnect, e the deafen) and it is the one left of the word. Frames: `--overlay move-rooms`
+server mute, o the disconnect, e the deafen) and it is the one left of the word.
+
+Every row of the keys overlay now fits its words in the column at 140x40. Seventeen descriptions ran past the
+box and ended in an ellipsis, the longest of them the two rows added tonight ("pin the post under the keys in
+its forum, or take the pin off" is 61 cells in a column that holds about 44), so each was cut down to what it
+has to say: "pin the post in its forum, or unpin it", "move this person to another room", "lock the thread, or
+open it again", "hush the server or channel under the keys". At 80x24 the column is half that wide and the long
+ones still end in an ellipsis, which is what a 80-column terminal does to a sentence, not a description that
+was left too long. Frames: `--overlay keymap` at 140x40, where page one of the list ends no row in an ellipsis,
+and `--overlay keymap --press 'm o v e'` at 140x40 for the row that was longest. Frames: `--overlay move-rooms`
 at 80x24 and 140x40, where the box reads "move to" over `study` and `the desk` with the call's own room left
 out, and `--overlay keymap --press 'm o v e'` at both sizes for the chord and its words.
 

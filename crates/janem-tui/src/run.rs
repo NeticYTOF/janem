@@ -2727,7 +2727,12 @@ fn pick_overlay(app: &mut App, kind: OverlayKind) -> Action {
     app.close_overlay();
     let action = match kind {
         OverlayKind::Actions => pick_message_action(app, picked.as_ref()),
-        OverlayKind::Onboarding => pick_onboarding(app, picked.as_ref()),
+        // the overlay is closed by now, so the row it was on is read from the copy taken
+        // before it went
+        OverlayKind::Onboarding => {
+            let at = list.as_ref().map(|overlay| overlay.selected).unwrap_or(0);
+            pick_onboarding(app, at)
+        }
         OverlayKind::Poll => pick_poll(app, picked.as_ref()),
         OverlayKind::RowActions => pick_chore(app, picked.as_ref()),
         OverlayKind::Answers => pick_answer(app, picked.as_ref()),
@@ -6739,41 +6744,52 @@ fn tick_poll(app: &mut App) {
 
 /// the poll's list: a row ticks, and the last row sends what is ticked
 /// tick an answer on a server's question, or say why the ticks cannot be sent
-fn pick_onboarding(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
-    let Some(item) = picked else { return Action::None };
-    let Some(key) = item.key.clone() else { return Action::None };
-    if key == "send" {
+///
+/// the rows are the questions with their answers under them, in that order, so the row the cursor
+/// is on says which answer it is without the row carrying an id the overlay would then draw
+fn pick_onboarding(app: &mut App, at: usize) -> Action {
+    let mut rows: Vec<Option<(String, String)>> = Vec::new();
+    for prompt in &app.snapshot.onboarding {
+        rows.push(None);
+        for option in &prompt.options {
+            rows.push(Some((prompt.id.clone(), option.id.clone())));
+        }
+    }
+    let send = rows.len();
+    rows.push(None);
+    if at == send {
         app.notice = Some(
             "discord publishes no way to record these answers, so the ticks stay here".to_owned(),
         );
+        // the pick closed the list, and this one is not a pick that goes anywhere: the screen
+        // stays, with the cursor still on the row that said it
+        app.open_overlay(OverlayKind::Onboarding);
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = send;
+        }
         return Action::None;
     }
-    let Some((question, answer)) = key.split_once(':') else { return Action::None };
-    // a question's own row is a heading, not something to tick
-    if question == "p" {
-        return Action::None;
-    }
+    let Some(Some((question, answer))) = rows.get(at).cloned() else { return Action::None };
     let one = app
         .snapshot
         .onboarding
         .iter()
         .find(|prompt| prompt.id == question)
         .is_some_and(|prompt| prompt.dropdown);
-    let ticks = app.onboarding_picks.entry(question.to_owned()).or_default();
-    match ticks.iter().position(|id| id == answer) {
-        Some(at) => {
-            ticks.remove(at);
+    let ticks = app.onboarding_picks.entry(question).or_default();
+    match ticks.iter().position(|id| *id == answer) {
+        Some(found) => {
+            ticks.remove(found);
         }
         None => {
             // a question that takes one answer takes the new one instead of the old
             if one {
                 ticks.clear();
             }
-            ticks.push(answer.to_owned());
+            ticks.push(answer);
         }
     }
     // the rows are built again so the tick shows, and the cursor stays on the row it was on
-    let at = app.overlay.as_ref().map(|overlay| overlay.selected).unwrap_or(0);
     app.open_overlay(OverlayKind::Onboarding);
     if let Some(overlay) = &mut app.overlay {
         overlay.selected = at;
@@ -17396,8 +17412,14 @@ mod tests {
             ],
         }];
         app.open_overlay(OverlayKind::Onboarding);
-        // the cursor starts on the question, and the answers are the rows under it
+        // the answers are the rows under the question, so the row after it is the first answer
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.selected), Some(0));
         handle_key(&mut app, key(KeyCode::Char('j')));
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.selected),
+            Some(1),
+            "j walks the rows"
+        );
         handle_key(&mut app, key(KeyCode::Enter));
         assert_eq!(
             app.onboarding_picks.get("1").map(Vec::as_slice),

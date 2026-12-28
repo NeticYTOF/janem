@@ -422,7 +422,7 @@ fn onboarding_items(app: &App) -> Vec<OverlayItem> {
                 prompt.title,
                 if prompt.required { " (must answer)" } else { "" }
             ),
-            key: Some(format!("p:{}", prompt.id)),
+            key: None,
             description: Some(if prompt.dropdown { "one of these".to_owned() } else { "any of these".to_owned() }),
         });
         for option in &prompt.options {
@@ -432,7 +432,7 @@ fn onboarding_items(app: &App) -> Vec<OverlayItem> {
                 .is_some_and(|picked| picked.iter().any(|id| *id == option.id));
             rows.push(OverlayItem {
                 label: format!("{}{}", if ticked { "\u{2713} " } else { "  " }, option.title),
-                key: Some(format!("{}:{}", prompt.id, option.id)),
+                key: None,
                 description: Some(gives(option)),
             });
         }
@@ -441,7 +441,7 @@ fn onboarding_items(app: &App) -> Vec<OverlayItem> {
     // that looks like it sends and does nothing
     rows.push(OverlayItem {
         label: "send these answers".to_owned(),
-        key: Some("send".to_owned()),
+        key: None,
         description: Some("discord publishes no way to record them".to_owned()),
     });
     rows

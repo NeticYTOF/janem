@@ -1654,3 +1654,25 @@ message with no poll says so, rather than offering an empty list to tick.
 The frame is `--overlay poll` at 80x24 and 140x40: the dump state carries no poll, so that branch
 gives the message under the cursor three answers and ticks two of them, which is what puts the rows
 and the count on the screen together.
+
+
+## The card's picture prompt takes a pasted path (branch `work/agent-ui`, 2026-12-28)
+
+POPUP-018 was stale. Its three missing pieces were all there: the card is a form with two halves and
+`tab` asks the other one, `sign out` is a row of it, and the picture prompt takes a pasted path. What
+was missing was the proof, and the line that mattered is that a prompt is a box a paste lands on:
+`OverlayKind::filters` includes `Prompt`, so a paste puts the path on the prompt's line rather than
+dropping it, and the line break a copy leaves behind is taken off by `run.rs` `paste`.
+
+What cannot be pasted is the picture itself. The terminal clipboard carries text - `clipboard.rs` is
+osc 52 - so a picture reaches the card as the path to one, which is what the prompt answers with and
+what `App::avatar_data_uri` reads. That is a limit of the clipboard rather than a missing piece, and
+it is written into the row so nobody looks for it again.
+
+The test is `a_pasted_path_lands_on_the_picture_prompt_and_is_the_one_that_is_read`: it opens the
+prompt the card's `change your picture` opens, pastes a path that does not open, and checks that the
+path landed on the line without the line break, and that the prompt asks again with that path still
+on the line to correct. A first run of it asserted the notice instead and failed: the reason is drawn
+in the box by `again`, not in the notice, so the test was asking the wrong part of the screen.
+
+There is no frame for this: a dump cannot paste, so the proof is the test.

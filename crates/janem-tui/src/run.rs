@@ -17783,6 +17783,46 @@ mod tests {
     }
 
     #[test]
+    fn a_pasted_path_lands_on_the_picture_prompt_and_is_the_one_that_is_read() {
+        let mut app = main_app();
+        // the prompt the card's "change your picture" opens, with nothing typed into it
+        app.editing_avatar = true;
+        app.open_overlay(OverlayKind::Prompt);
+        let path = std::env::temp_dir().join("janem-pasted-picture-that-is-not-there.png");
+        let pasted = format!("{}\r\n", path.to_string_lossy());
+        assert_eq!(paste(&mut app, &pasted), Action::None);
+        let typed = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.query.clone())
+            .unwrap_or_default();
+        assert_eq!(
+            typed,
+            path.to_string_lossy(),
+            "the path lands on the line, without the line break the copy left behind"
+        );
+        // and that line is what the prompt answers with, so a path that does not open says so
+        // and leaves the prompt up to try another one
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Prompt),
+            "the prompt stays up for another path"
+        );
+        // the prompt asks again with the reason in the box, so the line it was given is still
+        // there to correct rather than lost
+        assert_eq!(
+            app.overlay
+                .as_ref()
+                .map(|overlay| overlay.query.clone())
+                .unwrap_or_default(),
+            path.to_string_lossy(),
+            "the path is still on the line to correct"
+        );
+        assert!(app.editing_avatar, "and it is still the picture it is asking for");
+    }
+
+    #[test]
     fn a_paste_goes_where_the_typing_is_and_never_sends_itself() {
         let mut app = main_app();
         assert_eq!(paste(&mut app, "one\r\ntwo"), Action::None);

@@ -1976,8 +1976,8 @@ other's answer. Frames: `--state ready --overlay delete-thread-confirm` at 80x24
 reads "delete the homelab box", "y deletes it   esc keeps it", "no, keep it" and "yes, delete   it goes for
 everyone", and `--overlay keymap --press 'd e l e t e'` at 80x24 and 140x40 for the row.
 
-What is still a list and not a key: the news levels step, pin in the forum, the four "close after ... of
-quiet" rows, the pace between messages, and the call rows (server mute, deafen, disconnect, ring, decline).
+What is still a list and not a key: pin in the forum, which needs a pinned flag on a post row that the rows
+do not carry, and moving a member between rooms, which is the "move <name>" step of the call's list.
 A thread's quiet lengths are the third kind of key: the four rows were durations, so `ctrl+x q`
 (`run::open_quiet_lengths`) opens them in the box the hush key opens its lengths in, titled "close after",
 with the four durations discord's own thread settings offer and the row's number as its key. Frames:

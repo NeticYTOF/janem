@@ -336,6 +336,28 @@ impl Cache {
         self.guilds.iter().find(|g| g.id == id)
     }
 
+
+    /// whether this channel is one the account may not view
+    ///
+    /// `channels` leaves these out, because a list of places to read is not the place to name
+    /// the ones that cannot be read. this is how the ones that were left out can be said to be
+    /// there and shut, which is a different thing from not being there
+    pub fn closed(&self, id: ChannelId) -> bool {
+        self.hidden.contains(&id)
+    }
+
+    /// the channels of a guild this account may not view, by position: exactly the ones
+    /// `channels` leaves out
+    pub fn closed_channels(&self, guild: GuildId) -> Vec<&Channel> {
+        let mut list: Vec<&Channel> = self
+            .channels
+            .values()
+            .filter(|c| c.guild_id == Some(guild) && !c.is_category() && self.hidden.contains(&c.id))
+            .collect();
+        list.sort_by_key(|c| (c.position.unwrap_or(0), c.id.0));
+        list
+    }
+
     /// a guild's channels, by position
     pub fn channels(&self, guild: GuildId) -> Vec<&Channel> {
         let mut list: Vec<&Channel> = self
@@ -3809,6 +3831,22 @@ mod tests {
         assert_eq!(cache.channels(GuildId(10)).len(), 1, "and now it does");
         cache.apply("GUILD_ROLE_UPDATE", &json!({ "guild_id": "10", "role": role("0") })).unwrap();
         assert!(cache.channels(GuildId(10)).is_empty());
+    }
+
+    #[test]
+    fn the_channels_a_role_closes_are_the_ones_listed_as_closed() {
+        let role = |can: &str| json!({ "id": "31", "name": "in", "permissions": can, "color": 0, "position": 1 });
+        let rooms = json!([{ "id": "11", "type": 0, "name": "general", "position": 2 },
+            { "id": "12", "type": 0, "name": "rules", "position": 1 }]);
+        let mut cache = ready(json!([server("10", rooms, json!([role("0")]))]));
+        // a channel that cannot be looked into is still known to be there, and is listed in the
+        // order it sits in, which is how the ones that can be read are listed
+        let closed: Vec<u64> = cache.closed_channels(GuildId(10)).iter().map(|c| c.id.0).collect();
+        assert_eq!(closed, [12, 11]);
+        assert!(cache.closed(ChannelId(11)) && !cache.closed(ChannelId(21)));
+        cache.apply("GUILD_ROLE_UPDATE", &json!({ "guild_id": "10", "role": role("1024") })).unwrap();
+        assert!(cache.closed_channels(GuildId(10)).is_empty(), "and nothing is shut now");
+        assert!(!cache.closed(ChannelId(11)));
     }
 
     #[test]

@@ -449,6 +449,9 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
     // which channel each row belongs to, so a click on somebody sitting in a call is a
     // click on the call
     let mut owners: Vec<Option<usize>> = Vec::new();
+    // which thread each branch row is, by the row it was drawn on: a branch is a thing a click
+    // can open, and it is not a channel, so it cannot go in the table above
+    let mut branches_drawn: Vec<(usize, usize)> = Vec::new();
     let mut selected = None;
     let dms = app.selected_guild().is_some_and(|guild| guild.id == "dm");
     // a section that is opened comes down out of its heading, and a server's first one out of
@@ -590,14 +593,17 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
         // something moving in it says what rather than only that there is something. they are
         // branches rather than rows the keys land on: the thread list is where they are
         // picked from, and a branch that stole a step would make walking the channels slower
+        // a dm has no threads hanging off it, and the dm list has no room for branches either:
+        // it is a list of people, and a row under one of them would read as another person
         if !channel.is_voice && !dms {
-            let hanging: Vec<&crate::app::ThreadRow> = app
+            let hanging: Vec<(usize, &crate::app::ThreadRow)> = app
                 .snapshot
                 .threads
                 .iter()
-                .filter(|thread| thread.parent_id == channel.id)
+                .enumerate()
+                .filter(|(_, thread)| thread.parent_id == channel.id)
                 .collect();
-            for thread in hanging.iter().take(3) {
+            for (at, thread) in hanging.iter().take(3) {
                 let tone = if thread.unread {
                     theme.style(Token::Unread)
                 } else {
@@ -605,6 +611,8 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
                 };
                 let mark = format!("  {} ", theme.icons.thread);
                 let room = width.saturating_sub(mark.chars().count());
+                // the row this branch is about to be drawn on, so a click on it opens the thread
+                branches_drawn.push((rows.len(), *at));
                 rows.push(Row {
                     left: vec![
                         Span::styled(mark, theme.style(Token::Faint)),
@@ -673,6 +681,17 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
     }
     let offset = paint::list(buf, app, "channels", inner, &rows, selected, focused, plane);
     *app.channel_rows.borrow_mut() = landed(&owners, app.snapshot.channels.len(), offset, inner);
+    // the branches, in the same shape, so a click lands on the thread under the pointer rather
+    // than on the channel it hangs off
+    let mut branches = vec![None; app.snapshot.threads.len()];
+    for (row, thread) in branches_drawn {
+        if row < offset || row >= offset + inner.height as usize {
+            continue;
+        }
+        let y = inner.y + (row - offset) as u16;
+        branches[thread] = Some((y, y));
+    }
+    *app.thread_rows.borrow_mut() = branches;
 }
 
 fn room_for(right: &[Span]) -> usize {

@@ -1721,3 +1721,25 @@ on a key that means all of them.
 What is still open on CHAN-001: a branch that opens its own thread. The shape that is left is a click
 on the branch, the way a click on a person sitting in a voice channel joins that call: the branches
 are rows, and a click is the thing that does not cost the keys their speed.
+
+
+## A branch opens its thread on a click (branch `work/agent-ui`, 2026-12-28)
+
+The branches were drawn and nothing could be done with them. A click on one opens the thread it is,
+the way a click on a forum's post reads the post and a click on somebody sitting in a voice channel
+joins that call: a thread is a channel of its own, so opening one is `Action::SelectChannel` with the
+thread's id.
+
+The branches get a table of their own, `App.thread_rows`, built in the same shape as
+`App.channel_rows`: a row is where the branch was drawn, and the click handler asks the branches
+first because a branch has no entry in the channels' table at all. That order is the whole of it - a
+branch row that fell through to the channel table would open the channel it hangs off, which is the
+wrong conversation by one level.
+
+The keys keep their speed. j still reaches the next channel in one press, which is what four tests
+said when stepping onto a branch with j and k was tried earlier tonight; that attempt and the `T`
+one are written up above. A click is the gesture that costs the keys nothing.
+
+The test is `a_click_on_a_thread_branch_opens_that_thread`: it draws the frame, reads the row the
+table put the branch on, clicks it, and checks the action is that thread. There is no frame for the
+click itself; what the frame shows is the branch, which `69b3fd4` already framed at 80x24 and 140x40.

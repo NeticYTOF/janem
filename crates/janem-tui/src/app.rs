@@ -2832,6 +2832,9 @@ pub struct App {
     /// true when signing out has been asked for once and wants a second press
     /// the answers ticked in a poll's list, by id, before they are sent
     pub poll_ticks: Vec<u32>,
+    /// where each thread branch was drawn, by its thread's index, so a click on a branch can
+    /// open the thread it is. the rows are not the channels', so they have a table of their own
+    pub thread_rows: std::cell::RefCell<Vec<Option<(u16, u16)>>>,
     pub confirm_signout: bool,
     /// the bio on this account's own profile, once the profile has been asked for: it is the
     /// only place the bio comes from, and the card says what it is
@@ -3085,6 +3088,7 @@ impl App {
     dragging_members: std::cell::Cell::new(false),
     dragging_rail: std::cell::Cell::new(false),
     poll_ticks: Vec::new(),
+    thread_rows: std::cell::RefCell::new(Vec::new()),
     confirm_signout: false,
     me_bio: None,
     me_pronouns: None,

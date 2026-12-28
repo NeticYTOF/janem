@@ -4591,6 +4591,16 @@ fn mouse_event(app: &mut App, mouse: MouseEvent) -> Action {
                     None => Action::None,
                 };
             }
+            // a click on a branch opens that thread, the way a click on a forum's post reads the
+            // post: a thread is a channel of its own, and a branch is the only row in the list
+            // that is not its channel
+            if pane == Pane::Channels
+                && app.forum.is_none()
+                && let Some(at) = on(&app.thread_rows)
+                && let Some(thread) = app.snapshot.threads.get(at)
+            {
+                return Action::SelectChannel(thread.id.clone());
+            }
             let clicked = match pane {
                 Pane::Guilds => on(&app.guild_rows),
                 Pane::Channels => on(&app.channel_rows),
@@ -16468,6 +16478,58 @@ mod tests {
             _ => panic!("the ticks should be sent together"),
         }
         assert!(app.poll_ticks.is_empty(), "the ticks go with the votes");
+    }
+
+    #[test]
+    fn a_click_on_a_thread_branch_opens_that_thread() {
+        let mut app = main_app();
+        // the mock opens on the dms, and the dm list has no branches in it: a server's list is
+        // where a thread hangs, so the test stands in one
+        app.guild_index = app
+            .snapshot
+            .guilds
+            .iter()
+            .position(|guild| guild.id != "dm")
+            .unwrap_or(0);
+        // a thread under the first channel the list draws, because the mock carries none
+        let channel = app
+            .snapshot
+            .channels
+            .iter()
+            .find(|row| !row.is_category && !row.is_voice && !row.is_forum)
+            .map(|row| row.id.clone())
+            .expect("a text channel near the top of the list");
+        app.snapshot.threads.retain(|thread| thread.parent_id != channel);
+        app.snapshot.threads.push(crate::app::ThreadRow {
+            id: "t-click".to_owned(),
+            name: "the homelab box".to_owned(),
+            parent: "general".to_owned(),
+            parent_id: channel,
+            unread: false,
+            last: "9".to_owned(),
+            last_words: "it is back".to_owned(),
+            messages: Some(3),
+            people: Some(2),
+            tags: Vec::new(),
+            reactions: 0,
+        });
+        let _ = crate::dump_frame(&app, 80, 24);
+        // a branch was drawn, and the table says which row it is on
+        let drawn = app
+            .thread_rows
+            .borrow()
+            .iter()
+            .position(|span| span.is_some())
+            .expect("a thread branch is drawn");
+        let thread = app.snapshot.threads[drawn].id.clone();
+        let (top, _) = app.thread_rows.borrow()[drawn].expect("the branch's row");
+        let regions = app.regions.get();
+        let click = MouseEventKind::Down(MouseButton::Left);
+        assert_eq!(
+            handle_mouse(&mut app, wheel(click, regions.channels.x + 4, top)),
+            Action::SelectChannel(thread),
+            "a click on the branch opens the thread it is"
+        );
     }
 
     #[test]

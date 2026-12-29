@@ -597,6 +597,29 @@ fn main() -> anyhow::Result<()> {
                 app.me_bio = Some("the homelab box, mostly\na second line nobody sees".to_owned());
                 app.me_pronouns = Some("he/him".to_owned());
                 app.open_overlay(janem_tui::OverlayKind::Profile);
+            } else if kind == "profile-nickname" {
+                // the nickname field being typed into where it sits, so the row can be looked
+                // at without a hand on the keys: the card is opened on the half this server
+                // keeps, the cursor is put on the nickname row, and the field is started
+                app.member_index = app
+                    .snapshot
+                    .members
+                    .iter()
+                    .position(|member| member.id == app.snapshot.me_id)
+                    .unwrap_or(0);
+                if let Some(member) = app.snapshot.members.get(app.member_index) {
+                    app.snapshot.me_id = member.id.clone();
+                }
+                app.card_here = true;
+                app.open_overlay(janem_tui::OverlayKind::Profile);
+                let at = app
+                    .overlay
+                    .as_ref()
+                    .and_then(|overlay| overlay.items.iter().position(|item| item.label == "nickname"));
+                if let (Some(at), Some(overlay)) = (at, app.overlay.as_mut()) {
+                    overlay.selected = at;
+                }
+                app.nickname_in_place();
             } else if kind == "poll" {
                 // the mock state carries no poll, so one is given to the message under the
                 // cursor: the list is what is being looked at, and an empty list would show

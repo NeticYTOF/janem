@@ -2941,6 +2941,9 @@ pub struct App {
     /// this server. the server's half is not the account's, so they are not on the screen
     /// at the same time
     pub card_here: bool,
+    /// the field of your own card being typed into where it sits, and the words so far: the
+    /// inventory's form edits a field in place rather than in a box of its own
+    pub card_edit: Option<String>,
     /// the person signed out, and this run ends so the sign-in screen can come up
     pub sign_out_now: bool,
     /// discord refused the session, and this run ends so the sign-in screen can come up
@@ -3017,6 +3020,7 @@ impl App {
             answers_scope: None,
             answers_wanted: None,
             card_here: false,
+        card_edit: None,
             card_return: None,
             media: std::cell::RefCell::new(crate::media::ImageCache::new()),
             sharp: Default::default(),
@@ -3301,6 +3305,23 @@ impl App {
     ///
     /// a nickname belongs to one server, so this prompt only exists while one is open;
     /// an empty answer clears it back to the name on the account
+    /// start typing the nickname where it sits on the card rather than in a box of its own
+    ///
+    /// the flags the prompt would set are set, so the answer goes out through the same
+    /// `answer_prompt` and the same checks; what is different is that no prompt is opened,
+    /// so the card stays where it is and the field is edited in the row it is drawn on
+    pub fn nickname_in_place(&mut self) {
+        self.editing_nickname = true;
+        self.prompt_guild = self.selected_guild().map(|row| row.id.clone());
+        self.card_edit = Some(
+            self.snapshot
+                .members
+                .get(self.member_index)
+                .and_then(|member| member.nick.clone())
+                .unwrap_or_default(),
+        );
+    }
+
     pub fn nickname_prompt(&mut self) {
         self.editing_nickname = true;
         self.prompt_guild = self.selected_guild().map(|row| row.id.clone());

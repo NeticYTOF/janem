@@ -1580,6 +1580,37 @@ fn as_typed(mut key: KeyEvent) -> KeyEvent {
 
 pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
     let key = as_typed(key);
+    // a field of your own card is typed into where it sits: letters go into it, enter sends
+    // it the way the prompt would, and esc puts the card back the way it was. this comes
+    // before everything else, because while a field is being typed into the card is not a
+    // list to walk any more
+    if app.card_edit.is_some()
+        && app.overlay.as_ref().is_some_and(|overlay| overlay.kind == OverlayKind::Profile)
+    {
+        match key.code {
+            KeyCode::Char(ch) if !ch.is_control() => {
+                if let Some(text) = app.card_edit.as_mut() {
+                    text.push(ch);
+                }
+            }
+            KeyCode::Backspace => {
+                if let Some(text) = app.card_edit.as_mut() {
+                    text.pop();
+                }
+            }
+            KeyCode::Enter => {
+                let text = app.card_edit.take().unwrap_or_default();
+                return pick_prompt(app, &text);
+            }
+            KeyCode::Esc => {
+                app.card_edit = None;
+                app.editing_nickname = false;
+                app.prompt_guild = None;
+            }
+            _ => {}
+        }
+        return Action::None;
+    }
     // the next key pressed after the talk key is asked for is the talk key, whatever else it
     // would have done: nothing else can be reached until one is pressed or the asking is put
     // away, or the key that changes it could change something else on the way
@@ -6818,8 +6849,9 @@ fn pick_profile(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
         return Action::None;
     }
     if item.label == "nickname" {
-        app.close_overlay();
-        app.nickname_prompt();
+        // the field is edited where it sits rather than in a box of its own, so the card
+        // stays open and the row it is on says what has been typed so far
+        app.nickname_in_place();
         // the card comes back to this row once the prompt is done with
         app.card_return = Some("nickname".to_owned());
         return Action::None;

@@ -836,6 +836,17 @@ fn rows(
             right.push(Span::styled(size.to_owned(), theme.style(Token::Muted)));
             named.label = name.to_owned();
         }
+        // a field of your own card being typed into where it sits says what is in it so far,
+        // with a caret where the next letter goes
+        if let Some(text) = app.card_edit.as_deref()
+            && kind == OverlayKind::Profile
+            && item.label == "nickname"
+        {
+            // the value column is read off `description`, which was taken from the item above,
+            // so both are set: the row says what has been typed and where the next letter goes
+            description = format!("{text}\u{258f}");
+            named.description = Some(description.clone());
+        }
         let item = &named;
         // a row that shows a value rather than a hint: on your own card the rows that
         // change a field say what that field is, and that is worth a line of its own when

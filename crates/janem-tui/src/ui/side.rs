@@ -1118,7 +1118,14 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect) {
                 continue;
             }
             let member = &members[index];
-            let Some(url) = member.avatar.as_deref().and_then(crate::sharp::face_url) else {
+            // a face is asked for by who it is and which picture it is, the same pair a
+            // message's face is built from, so the url a member and their own message ask for
+            // is one request for one account rather than two
+            let Some(url) = member
+                .avatar
+                .as_deref()
+                .and_then(|hash| crate::sharp::face_url(&format!("{}/{hash}", member.id)))
+            else {
                 continue;
             };
             let tile = buf[(left, top)].bg;
@@ -1230,6 +1237,31 @@ mod tests {
         assert_eq!(plain("\u{1f33f}"), "\u{1f33f}", "a name that is only a picture stays");
         assert_eq!(spoken("\u{2500}\u{2500} COMMUNITY \u{2500}\u{2500}"), "community");
         assert_eq!(spoken("Off Topic"), "Off Topic", "a name nobody shouted is left alone");
+    }
+
+    #[test]
+    fn a_person_with_a_picture_has_their_block_marked_for_it() {
+        let mut app = App::new(Theme::default());
+        app.snapshot = crate::app::mock_snapshot();
+        // a terminal that can take a picture is the only place a mark is worth making
+        app.sharp.borrow_mut().wear(crate::media::Protocol::Kitty, (8, 16));
+        app.sharp.borrow_mut().allow(true);
+        // one person has the hash discord gave their account, and the rest have none
+        app.snapshot.members[0].avatar = Some("a_12ab".to_owned());
+        let area = Rect::new(0, 0, 24, 14);
+        let mut buf = Buffer::empty(area);
+        members(&mut buf, &app, area);
+
+        let marked = buf
+            .content
+            .iter()
+            .filter(|cell| matches!(cell.underline_color, Color::Rgb(..)))
+            .count();
+        assert_eq!(
+            marked,
+            (crate::sharp::FACE.0 * crate::sharp::FACE.1) as usize,
+            "one block of marks, for the one person who has a picture"
+        );
     }
 
     #[test]

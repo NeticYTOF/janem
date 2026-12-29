@@ -67,6 +67,10 @@ struct Cli {
     #[arg(long, global = true, default_value_t = 0)]
     viewer_zoom: u8,
 
+    /// write a post in a forum named here, so the frame shows the box a post is written in
+    #[arg(long, global = true)]
+    posting: Option<String>,
+
     /// which overlay to dump above the screen
     #[arg(long, global = true)]
     overlay: Option<String>,
@@ -616,6 +620,22 @@ fn main() -> anyhow::Result<()> {
             // after the overlay is up, whichever way it went up: the fixture picture is
             // opened by the branch above rather than by open_overlay
             app.viewer_zoom = cli.viewer_zoom;
+        }
+        if let Some(forum) = &cli.posting {
+            // a post being written: the title on the box's first line, the post under it, and
+            // the tags the forum put on offer, which is the shape the row wants made into
+            // fields. it is set up here because no state fixture writes a post
+            app.forum = Some(("c3".to_owned(), forum.clone()));
+            // the forum a post is being written in is held by its id, which is what the banner
+            // looks the name up by, so a name put here would come out as "this forum"
+            app.posting = Some("c3".to_owned());
+            app.forum_tag_list = vec![
+                ("1".to_owned(), "ship it".to_owned()),
+                ("2".to_owned(), "help".to_owned()),
+            ];
+            app.post_tags = vec!["1".to_owned()];
+            app.composer = "the switch moved\n\nthe backup job runs again at four".to_owned();
+            app.editing = true;
         }
         app.channel_filter = cli.channel_filter.as_ref().map(|text| text.to_lowercase());
         if cli.after.is_some() {

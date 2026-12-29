@@ -799,6 +799,27 @@ fn rows(
         if here {
             selected = out.len();
         }
+        // a pin is a message, and a message is read wrapped rather than cut: its body takes as
+        // many rows as it needs, the rows after the first indented under it, and only the first
+        // is a row of the list, so the cursor lands on the pin rather than on its second line
+        if kind == OverlayKind::Pins {
+            let lines = wrap(&item.label, room.saturating_sub(2));
+            if lines.is_empty() {
+                out.push(Row { inert: true, ..Row::default() });
+                owners.push(None);
+            }
+            for (at, line) in lines.iter().enumerate() {
+                let text = if at == 0 { line.clone() } else { format!("  {line}") };
+                let token = if at == 0 { Token::Text } else { Token::Muted };
+                out.push(Row {
+                    left: vec![Span::styled(text, theme.style(token))],
+                    inert: at > 0,
+                    ..Row::default()
+                });
+                owners.push((at == 0).then_some(index));
+            }
+            continue;
+        }
 
         // a value with more to say than the column allows is said under the label instead
         let mut under: Option<(String, Token)> = None;

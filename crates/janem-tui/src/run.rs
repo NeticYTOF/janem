@@ -634,7 +634,7 @@ impl Live {
                     app.snapshot.pins = messages
                         .iter()
                         .map(|message| {
-                            hit_row(
+                            pin_row(
                                 message.author.display_name().to_string(),
                                 &crate::adapter::clock(&message.timestamp),
                                 &self.cache.read(|cache| crate::adapter::line_of(cache, message)),
@@ -6974,6 +6974,17 @@ fn pick_inbox(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
 /// one line for a list that shows a message: the author, a colon, and as much of the
 /// words as fits the narrowest box the list opens in, so the author's name cannot push
 /// the sentence out of the box and the sentence cannot push the author out
+/// a pin's row: who sent it and when, and the whole of what it said, because a pin is read as
+/// a message and the list wraps it rather than cutting it to one line
+fn pin_row(author: String, when: &str, content: &str, id: &str) -> (String, String) {
+    let line = if when.is_empty() {
+        format!("{author}: {content}")
+    } else {
+        format!("{when} {author}: {content}")
+    };
+    (id.to_owned(), line)
+}
+
 fn hit_row(author: String, when: &str, content: &str, id: &str) -> (String, String) {
     // a hit that came out of a message says when it was sent as well as who sent it, so a list
     // of them reads down as the conversation they came out of rather than as bare lines

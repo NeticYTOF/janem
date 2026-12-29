@@ -254,6 +254,25 @@ pub(super) fn composer(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
     if input.height == 0 {
         return;
     }
+    // a post is two fields in one box: the title on its first line and the post under the blank
+    // line after it. each says which it is at the end of its own row, where the words usually
+    // stop short, so the two are told apart without a cursor or a key of their own
+    if app.posting.is_some() && !app.composer.is_empty() {
+        let mark = |said: &str, y: u16, buf: &mut Buffer| {
+            let words = [Span::styled(format!(" {said} "), theme.style(Token::Faint))];
+            let wide = paint::width_of(&words) as u16;
+            if input.width > wide + 6 && y < input.bottom() {
+                paint::write(buf, input.right().saturating_sub(wide), y, input.right(), &words);
+            }
+        };
+        mark("title", input.y, buf);
+        // the post begins under the title and the blank line it is separated by, and a title
+        // long enough to wrap takes more than one row
+        let across = (input.width as usize).max(1);
+        let title = app.composer.split('\n').next().unwrap_or_default();
+        let rows = cell_width(title).div_ceil(across).max(1) as u16;
+        mark("post", input.y + rows + 1, buf);
+    }
     if app.composer.is_empty() {
         let key = app.keymap.keys_label(Binding::Compose);
         let (place, name) = match &app.thread_open {

@@ -691,6 +691,27 @@ fn main() -> anyhow::Result<()> {
                     overlay.selected = at;
                 }
                 app.pronouns_in_place("they/them");
+            } else if kind == "profile-picture" {
+                // the path to a new picture being typed where it sits: the card is opened on the
+                // account's own half, the cursor is put on the row, and the field starts empty
+                app.member_index = app
+                    .snapshot
+                    .members
+                    .iter()
+                    .position(|member| member.id == app.snapshot.me_id)
+                    .unwrap_or(0);
+                if let Some(member) = app.snapshot.members.get(app.member_index) {
+                    app.snapshot.me_id = member.id.clone();
+                }
+                app.open_overlay(janem_tui::OverlayKind::Profile);
+                let at = app
+                    .overlay
+                    .as_ref()
+                    .and_then(|overlay| overlay.items.iter().position(|item| item.label == "change your picture"));
+                if let (Some(at), Some(overlay)) = (at, app.overlay.as_mut()) {
+                    overlay.selected = at;
+                }
+                app.picture_in_place();
             } else if kind == "poll" {
                 // the mock state carries no poll, so one is given to the message under the
                 // cursor: the list is what is being looked at, and an empty list would show

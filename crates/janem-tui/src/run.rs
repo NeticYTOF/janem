@@ -1609,6 +1609,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 app.editing_nickname = false;
                 app.editing_bio = false;
                 app.editing_pronouns = false;
+                app.editing_avatar = false;
                 app.prompt_guild = None;
             }
             _ => {}
@@ -3233,6 +3234,9 @@ fn viewer_key(app: &mut App, key: &KeyEvent) -> Action {
             _ if sends => {
                 app.pending_avatar = None;
                 app.close_overlay();
+                // the picture was a step of the card, so the card comes back to the row it
+                // was asked from
+                app.return_to_card();
                 return match App::avatar_data_uri(&path) {
                     Ok(data_uri) => Action::EditAvatar { data_uri },
                     Err(reason) => {
@@ -3244,6 +3248,7 @@ fn viewer_key(app: &mut App, key: &KeyEvent) -> Action {
             Some(Binding::Dismiss) => {
                 app.pending_avatar = None;
                 app.close_overlay();
+                app.return_to_card();
                 return Action::None;
             }
             // looking closer is part of judging the picture; saving it, copying its link,
@@ -4531,7 +4536,13 @@ fn pick_prompt(app: &mut App, text: &str) -> Action {
         .overlay
         .as_ref()
         .is_some_and(|overlay| overlay.kind == OverlayKind::Prompt);
-    if !still_asking {
+    // a picture being looked at before it is sent is a step of its own: the card waits behind
+    // it rather than covering it, and the viewer's own keys put the card back
+    let looking = app
+        .overlay
+        .as_ref()
+        .is_some_and(|overlay| overlay.kind == OverlayKind::Viewer);
+    if !still_asking && !looking {
         app.return_to_card();
     }
     action
@@ -6910,9 +6921,18 @@ fn pick_profile(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
         return Action::None;
     }
     if item.label == "change your picture" {
-        app.close_overlay();
-        app.avatar_prompt();
-        // the card comes back to this row once the prompt is done with
+        // the path is typed where it sits, the way the other fields are: the pick has already
+        // closed the card, so it is put back up with the cursor on this row
+        app.open_overlay(OverlayKind::Profile);
+        let at = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "change your picture"));
+        if let (Some(at), Some(overlay)) = (at, app.overlay.as_mut()) {
+            overlay.selected = at;
+        }
+        app.picture_in_place();
+        // the card comes back to this row once the field is done with
         app.card_return = Some("change your picture".to_owned());
         return Action::None;
     }
@@ -21067,11 +21087,15 @@ mod tests {
         app.snapshot.me_id = me;
         app.member_index = 0;
         app.open_overlay(OverlayKind::Profile);
+        // the fields this server keeps are the other half of your own card, and one of them
+        // still opens a prompt
+        app.card_here = true;
+        app.open_overlay(OverlayKind::Profile);
         let at = app
             .overlay
             .as_ref()
-            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "change your picture"))
-            .expect("the picture row");
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "pronouns"))
+            .expect("the pronouns row");
         if let Some(overlay) = app.overlay.as_mut() {
             overlay.selected = at;
         }
@@ -21079,7 +21103,7 @@ mod tests {
         assert_eq!(
             app.overlay.as_ref().map(|overlay| overlay.kind),
             Some(OverlayKind::Prompt),
-            "the picture prompt is up"
+            "the server pronouns prompt is up"
         );
         // leaving it without an answer puts the card back, on the row it was opened from
         handle_key(&mut app, key(KeyCode::Esc));
@@ -21093,8 +21117,10 @@ mod tests {
             .as_ref()
             .and_then(|overlay| overlay.items.get(overlay.selected))
             .map(|item| item.label.clone());
-        assert_eq!(on.as_deref(), Some("change your picture"), "with the cursor on that row");
+        assert_eq!(on.as_deref(), Some("pronouns"), "with the cursor on that row");
         // and an answer to a field typed into the card does the same
+        app.card_here = false;
+        app.open_overlay(OverlayKind::Profile);
         let at = app
             .overlay
             .as_ref()

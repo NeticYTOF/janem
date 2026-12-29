@@ -181,3 +181,19 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | CHAN-024 | implemented | `discord/state.rs` Cache::covering |
 | CHAN-025 | implemented | a room the account may not view is listed, drawn quiet, stepped over and refused when opened. `Cache::closed(id)` and `Cache::closed_channels(guild)` (discord/state.rs) are the ones `channels` leaves out, in the same position order; the adapter carries `closed` onto `ChannelRow`; `ui/side.rs` draws the row faint with a `⊘` at the end, and `side::glyph` answers shut before it answers what kind of room it is; `step_channel`'s filter and `App::passed_over` step over it; `go_in` and `selected_channel_action` refuse to open one, saying "<name> is shut to this account". proven: frames `--state shut` at 80x24 and 140x40, and tests `a_room_this_account_may_not_view_is_listed_and_stepped_over` and `enter_on_a_shut_room_says_so_instead_of_opening_it`. the faint colour is not provable from a text frame |
 | CHAN-026 | implemented | `tui/app.rs` slow_mode_wait, counted down by `tui/ui/write.rs` banner |
+
+## where the pile stands (30 Dec)
+
+every row above carries either a test name or a frame recipe it can be checked against, and every
+row still marked partial says in its own note why it cannot have a frame:
+
+- `SHELL-007j` and `POPUP-033` - the effect is a chord's, or the count needs a live fetch. a dump
+  cannot press a chord or fetch a file, so tests carry both.
+- `CHAN-003` - the block is marked for the sharp pass and the id-and-hash pair is test-proven; the
+  picture itself needs a live session to be seen.
+- `CHAN-005c` - the choice of what to share starts in the share command, which takes one screen.
+- `CHAN-005d` - the stream needs mpv to play it.
+- `POPUP-013` and `SHELL-007h` - the settings parts column is his to choose: a card wide enough can
+  name the parts down one side, and whether it should is a taste question rather than a bug.
+- `POPUP-027` - a cursor between the search fields is his to choose, and tab is already taken.
+

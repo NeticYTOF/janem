@@ -490,8 +490,17 @@ night in db8e2b0; what is left below is the rest:
   (with the name beside it), `change your picture`, `change your pronouns`, `sign out` - and
   `--overlay profile-you --press 'tab'` draws the server half - `nickname` (with the nickname
   this server shows), `pronouns` (with what an empty answer does), `sign out`. What is still
-  a menu rather than a form is the editing itself: every row opens a prompt instead of being
-  typed into where it sits, and there is no `s` to save because nothing is held to save.
+  a menu rather than a form is the editing itself, and that part is now done: every field row
+  is typed into where it sits (`App::nickname_in_place`, `name_in_place`, `bio_in_place`,
+  `pronouns_in_place`, `picture_in_place`), enter saves the field, esc puts the card back and
+  leaves the value that was there. `j/k` walk the rows while nothing is being typed into.
+
+  `j/k` and `s` cannot also be commands *inside* a field: a bio with a `j`, a path with an `s`
+  and a name with a `k` all have to be typeable, so while a field is open every letter is a
+  letter and the only ways out are enter and esc. That is why the inventory's "j/k between
+  fields, s to save" reads as "j/k between fields when you are on the card, enter to save"
+  here. `a_field_keeps_its_letters_rather_than_reading_them_as_commands` and
+  `j_and_k_walk_the_cards_rows_when_nothing_is_being_typed_into` hold that down.
 - **The picture row takes a typed path, and shows the picture before it sends it** (since
   this list was written). A path that reads opens the viewer on the picture, and the viewer's
   own line says `esc keeps the one there   enter sends it`: enter is what sends it, esc sends

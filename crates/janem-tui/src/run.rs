@@ -11976,6 +11976,80 @@ mod tests {
         );
     }
 
+    /// the letters a field can hold are letters while it is being typed into: `j`, `k` and `s`
+    /// are not commands there, because a bio, a name and a path all need them
+    #[test]
+    fn a_field_keeps_its_letters_rather_than_reading_them_as_commands() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        app.open_overlay(OverlayKind::Profile);
+        let at = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "change your bio"))
+            .expect("the bio row");
+        if let Some(overlay) = app.overlay.as_mut() {
+            overlay.selected = at;
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        let so_far = app.card_edit.clone().unwrap_or_default().chars().count();
+        for _ in 0..so_far {
+            let _ = handle_key(&mut app, key(KeyCode::Backspace));
+        }
+        for ch in "jks".chars() {
+            let _ = handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert_eq!(app.card_edit.as_deref(), Some("jks"), "every letter went into the field");
+        // and nothing moved under it: the card is still up, on the row being typed into
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Profile),
+            "the card is still the card"
+        );
+        let on = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.get(overlay.selected))
+            .map(|item| item.label.clone());
+        assert_eq!(on.as_deref(), Some("change your bio"), "and the cursor is still on that row");
+    }
+
+    /// with nothing being typed into, `j` and `k` walk the card's rows
+    #[test]
+    fn j_and_k_walk_the_cards_rows_when_nothing_is_being_typed_into() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        app.open_overlay(OverlayKind::Profile);
+        let start = app.overlay.as_ref().map(|overlay| overlay.selected).unwrap_or(0);
+        let _ = handle_key(&mut app, key(KeyCode::Char('j')));
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.selected).unwrap_or(0),
+            start + 1,
+            "j goes down a row"
+        );
+        let _ = handle_key(&mut app, key(KeyCode::Char('k')));
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.selected).unwrap_or(0),
+            start,
+            "and k comes back up"
+        );
+        assert!(app.card_edit.is_none(), "nothing was being typed into");
+    }
+
     #[test]
     fn a_nickname_is_typed_into_the_card_and_esc_lets_go_of_it() {
         let mut app = main_app();

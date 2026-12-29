@@ -669,6 +669,28 @@ fn main() -> anyhow::Result<()> {
                     overlay.selected = at;
                 }
                 app.bio_in_place("homelab");
+            } else if kind == "profile-pronouns" {
+                // the pronouns being typed into where they sit: the card is opened on the
+                // account's own half, the cursor is put on the row, and the field starts there
+                app.member_index = app
+                    .snapshot
+                    .members
+                    .iter()
+                    .position(|member| member.id == app.snapshot.me_id)
+                    .unwrap_or(0);
+                if let Some(member) = app.snapshot.members.get(app.member_index) {
+                    app.snapshot.me_id = member.id.clone();
+                }
+                app.me_pronouns = Some("they/them".to_owned());
+                app.open_overlay(janem_tui::OverlayKind::Profile);
+                let at = app
+                    .overlay
+                    .as_ref()
+                    .and_then(|overlay| overlay.items.iter().position(|item| item.label == "change your pronouns"));
+                if let (Some(at), Some(overlay)) = (at, app.overlay.as_mut()) {
+                    overlay.selected = at;
+                }
+                app.pronouns_in_place("they/them");
             } else if kind == "poll" {
                 // the mock state carries no poll, so one is given to the message under the
                 // cursor: the list is what is being looked at, and an empty list would show

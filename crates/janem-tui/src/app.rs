@@ -3404,6 +3404,15 @@ impl App {
         self.card_edit = Some(current.to_owned());
     }
 
+    /// start typing the pronouns across discord where it sits on the card, the way the name is
+    /// typed into its row: the flag the prompt sets is set, so the answer goes out through the
+    /// same `answer_prompt`, and no prompt is opened
+    pub fn pronouns_in_place(&mut self, current: &str) {
+        self.editing_pronouns = true;
+        self.card_field = Some("change your pronouns".to_owned());
+        self.card_edit = Some(current.to_owned());
+    }
+
     pub fn rename_self_prompt(&mut self, current: &str) {
         self.renaming_self = true;
         self.open_overlay(OverlayKind::Prompt);

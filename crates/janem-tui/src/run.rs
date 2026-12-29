@@ -1608,6 +1608,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 app.card_field = None;
                 app.editing_nickname = false;
                 app.editing_bio = false;
+                app.editing_pronouns = false;
                 app.prompt_guild = None;
             }
             _ => {}
@@ -6891,9 +6892,20 @@ fn pick_profile(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
         return Action::None;
     }
     if item.label == "change your pronouns" {
-        app.close_overlay();
-        app.pronouns_prompt();
-        // the card comes back to this row once the prompt is done with
+        // the field is edited where it sits, the way the nickname, the name and the bio are:
+        // the pick has already closed the card, so it is put back up with the cursor on this row
+        app.open_overlay(OverlayKind::Profile);
+        let at = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "change your pronouns"));
+        if let (Some(at), Some(overlay)) = (at, app.overlay.as_mut()) {
+            overlay.selected = at;
+        }
+        // the field starts on the pronouns the card drew, and one that is not set starts empty
+        let current = app.me_pronouns.clone().unwrap_or_default();
+        app.pronouns_in_place(&current);
+        // the card comes back to this row once the field is done with
         app.card_return = Some("change your pronouns".to_owned());
         return Action::None;
     }
@@ -11912,7 +11924,18 @@ mod tests {
             overlay.selected = at;
         }
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
-        assert!(app.editing_pronouns, "the prompt is open for the pronouns");
+        assert!(app.editing_pronouns, "the pronouns are being typed into the card");
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Profile),
+            "no prompt is opened for the pronouns"
+        );
+        assert_eq!(app.card_field.as_deref(), Some("change your pronouns"));
+        // the field starts on the pronouns the account has, so it is cleared to type new ones
+        let so_far = app.card_edit.clone().unwrap_or_default().chars().count();
+        for _ in 0..so_far {
+            let _ = handle_key(&mut app, key(KeyCode::Backspace));
+        }
         for ch in "he/him".chars() {
             let _ = handle_key(&mut app, key(KeyCode::Char(ch)));
         }
@@ -11921,8 +11944,12 @@ mod tests {
             Action::EditPronouns { pronouns: "he/him".to_owned() }
         );
         assert!(!app.editing_pronouns);
-        // and an empty answer clears them, which is what discord does with a blank one
-        app.pronouns_prompt();
+        assert!(app.card_edit.is_none() && app.card_field.is_none(), "and the field is done with");
+        // and an empty field clears them, which is what discord does with a blank one
+        app.pronouns_in_place("he/him");
+        for _ in 0.."he/him".len() {
+            let _ = handle_key(&mut app, key(KeyCode::Backspace));
+        }
         assert_eq!(
             handle_key(&mut app, key(KeyCode::Enter)),
             Action::EditPronouns { pronouns: String::new() }
@@ -21043,8 +21070,8 @@ mod tests {
         let at = app
             .overlay
             .as_ref()
-            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "change your pronouns"))
-            .expect("the pronouns row");
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "change your picture"))
+            .expect("the picture row");
         if let Some(overlay) = app.overlay.as_mut() {
             overlay.selected = at;
         }
@@ -21052,7 +21079,7 @@ mod tests {
         assert_eq!(
             app.overlay.as_ref().map(|overlay| overlay.kind),
             Some(OverlayKind::Prompt),
-            "the pronouns prompt is up"
+            "the picture prompt is up"
         );
         // leaving it without an answer puts the card back, on the row it was opened from
         handle_key(&mut app, key(KeyCode::Esc));
@@ -21066,18 +21093,30 @@ mod tests {
             .as_ref()
             .and_then(|overlay| overlay.items.get(overlay.selected))
             .map(|item| item.label.clone());
-        assert_eq!(on.as_deref(), Some("change your pronouns"), "with the cursor on that row");
-        // and an answer does the same
+        assert_eq!(on.as_deref(), Some("change your picture"), "with the cursor on that row");
+        // and an answer to a field typed into the card does the same
+        let at = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "change your bio"))
+            .expect("the bio row");
+        if let Some(overlay) = app.overlay.as_mut() {
+            overlay.selected = at;
+        }
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
-        assert!(app.editing_pronouns, "the pronouns prompt is up again");
-        app.overlay.as_mut().unwrap().query = "they/them".to_owned();
-        handle_key(&mut app, key(KeyCode::Enter));
+        assert!(app.editing_bio, "the bio field is up");
+        app.card_edit = Some("a new bio".to_owned());
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::EditBio { bio: "a new bio".to_owned() },
+            "the field sends what was typed into it"
+        );
         assert_eq!(
             app.overlay.as_ref().map(|overlay| overlay.kind),
             Some(OverlayKind::Profile),
             "the card comes back after the answer too"
         );
-        assert!(!app.editing_pronouns, "and the prompt is no longer the one waiting");
+        assert!(!app.editing_bio, "and the field is no longer the one waiting");
     }
 
     /// a settings row that is a level moves with the arrows, in place

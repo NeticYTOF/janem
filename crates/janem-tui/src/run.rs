@@ -1903,6 +1903,15 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
         }
         // a row with levels moves with the arrows, without going into it and back: the row
         // under the cursor says it takes them, so pressing one does what it says
+        // the gif picker's strip walks with the arrows: right and left move along the kinds of
+        // gif, and what the box holds becomes what that kind holds
+        if matches!(key.code, KeyCode::Left | KeyCode::Right)
+            && kind == OverlayKind::Gifs
+            && !app.snapshot.gif_categories.is_empty()
+        {
+            let step = if key.code == KeyCode::Right { 1 } else { -1 };
+            return gif_along_strip(app, step);
+        }
         if matches!(key.code, KeyCode::Left | KeyCode::Right) && kind == OverlayKind::Settings {
             let step = if key.code == KeyCode::Right { 1 } else { -1 };
             let on = app.overlay.as_ref().and_then(|overlay| {
@@ -4416,6 +4425,27 @@ fn pick_sticker(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
 /// typing a new search and pressing enter searches; pressing enter on the search
 /// that is already showing sends the gif under the cursor. one key for both jobs,
 /// with no hidden mode.
+/// move along the gif picker's strip: what is trending first, then each kind the server
+/// offered, and the search follows the one now under the eye
+fn gif_along_strip(app: &mut App, step: isize) -> Action {
+    let kinds: Vec<String> = std::iter::once(String::new())
+        .chain(app.snapshot.gif_categories.iter().cloned())
+        .collect();
+    let now = app
+        .overlay
+        .as_ref()
+        .map(|overlay| overlay.query.trim().to_owned())
+        .unwrap_or_default();
+    let at = kinds.iter().position(|kind| kind.eq_ignore_ascii_case(&now)).unwrap_or(0) as isize;
+    let next = (at + step).rem_euclid(kinds.len() as isize) as usize;
+    let query = kinds[next].clone();
+    app.gif_searched = Some(query.clone());
+    if let Some(overlay) = &mut app.overlay {
+        overlay.query = query.clone();
+    }
+    Action::SearchGifs { query }
+}
+
 fn gif_enter(app: &mut App, picked: Option<&crate::app::OverlayItem>, typed: &str) -> Action {
     if app.gif_searched.as_deref() != Some(typed) {
         app.gif_searched = Some(typed.to_owned());
@@ -13408,6 +13438,30 @@ mod tests {
             app.notice.as_deref().unwrap_or("").contains("cleared"),
             "{:?}",
             app.notice
+        );
+    }
+
+    #[test]
+    fn the_gif_picker_says_what_kinds_it_can_show() {
+        let mut app = main_app();
+        app.snapshot.gif_categories = vec!["reactions".to_owned(), "good morning".to_owned()];
+        app.open_overlay(OverlayKind::Gifs);
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("trending"), "the strip is up: {frame}");
+        assert!(frame.contains("reactions"), "the kinds are named: {frame}");
+        // right walks the strip and the search follows the kind now under the eye
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Right)),
+            Action::SearchGifs { query: "reactions".to_owned() }
+        );
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Right)),
+            Action::SearchGifs { query: "good morning".to_owned() }
+        );
+        // and left comes back along it rather than starting over
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Left)),
+            Action::SearchGifs { query: "reactions".to_owned() }
         );
     }
 

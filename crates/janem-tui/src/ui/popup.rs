@@ -230,6 +230,11 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     // the top edge, the title, the keys, a row of air; then the list; then either the
     // line to type in with its edges or one row to end on
     let head = if short { 2 } else { 3 + u16::from(stacked) };
+    // the gif picker says what kinds of gif it can show on a row of its own above the gifs, so
+    // the list under it is what the kind now under the eye holds
+    let strip = (kind == OverlayKind::Gifs && !app.snapshot.gif_categories.is_empty())
+        .then(|| app.snapshot.gif_categories.clone());
+    let head = head + u16::from(strip.is_some());
     let foot = if field { 3 } else { 1 };
     // when something in the list does not fit its row, the row the cursor is on is said
     // whole under the list. the room for it is there for every row or for none, so the box
@@ -254,6 +259,36 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     paint::frame(&mut page, theme, sheet, edge);
     let (left, right) = (3, wide - 2);
 
+    // the strip: trending first, because an empty box is what is trending, then each kind the
+    // server offered, with the one being looked at said louder than the rest
+    if let Some(categories) = &strip {
+        let looked_at = overlay.query.trim();
+        let mut chips = Vec::new();
+        let mut used = 0;
+        let kinds = std::iter::once("trending").chain(categories.iter().map(String::as_str));
+        for (at, name) in kinds.enumerate() {
+            // a chip that does not fit is left out whole rather than cut, and the separator
+            // only goes in front of one that does, so a narrow box ends on a name
+            let piece = cell_width(name) + if at > 0 { 5 } else { 0 };
+            if used + piece > room {
+                break;
+            }
+            used += piece;
+            if at > 0 {
+                chips.push(Span::styled("  \u{b7}  ", theme.style(Token::Faint)));
+            }
+            let now = if at == 0 {
+                looked_at.is_empty()
+            } else {
+                looked_at.eq_ignore_ascii_case(name)
+            };
+            chips.push(Span::styled(
+                name.to_owned(),
+                if now { theme.bold(Token::TextStrong) } else { theme.style(Token::Muted) },
+            ));
+        }
+        paint::write(&mut page, left, head - 1, right, &chips);
+    }
     let list = Rect { x: 1, y: head, width: wide - 2, height: tall.saturating_sub(head + foot + said) };
     let keys_at = if stacked { left } else { right - hint_wide as u16 };
     let mut spans = Vec::new();

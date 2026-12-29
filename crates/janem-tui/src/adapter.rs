@@ -356,6 +356,7 @@ pub fn snapshot(
             pins: Vec::new(),
         stickers: Vec::new(),
         gifs: Vec::new(),
+        gif_categories: Vec::new(),
         commands: Vec::new(),
         posts: Vec::new(),
         // a thread hangs off a channel, and the header says which one

@@ -638,6 +638,8 @@ pub struct Snapshot {
     pub pins: Vec<(String, String)>,
     /// gifs for the picker, as (title, the url to send, how big it is)
     pub gifs: Vec<(String, String, String)>,
+    /// the categories the picker's strip offers, by name, in the order the server put them
+    pub gif_categories: Vec<String>,
     /// stickers for the picker, as (the line to show, the id to send)
     pub stickers: Vec<(String, String)>,
     /// the slash commands this channel offers, in the order discord lists them
@@ -6833,6 +6835,13 @@ pub fn mock_snapshot() -> Snapshot {
                 "https://media.tenor.com/def/ship.gif".into(),
                 "300x300".into(),
             ),
+        ],
+        // the strip a person picks a kind of gif from, in the order the server put them
+        gif_categories: vec![
+            "reactions".into(),
+            "good morning".into(),
+            "shipping it".into(),
+            "celebration".into(),
         ],
         members,
         typing: vec!["agneya is typing".into()],

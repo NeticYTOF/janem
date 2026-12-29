@@ -593,6 +593,13 @@ impl Live {
                     app.forget_mention(id);
                     self.dirty = true;
                 }
+                janem_discord::ClientEvent::GifCategories { categories } => {
+                    // the strip is the names only: the picture beside each one is what a
+                    // terminal would have to draw, and the name is what a search uses
+                    app.snapshot.gif_categories =
+                        categories.iter().map(|category| category.name.clone()).collect();
+                    self.dirty = true;
+                }
                 janem_discord::ClientEvent::Gifs { gifs, .. } => {
                     if app.overlay.as_ref().is_none_or(|overlay| overlay.kind != OverlayKind::Gifs) {
                         continue;

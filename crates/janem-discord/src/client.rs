@@ -3276,6 +3276,11 @@ async fn handle_command(
         Command::SearchGifs { nonce, query } => {
             let wanted = query.trim();
             let result = if wanted.is_empty() {
+                // the picker opens on what is trending, and the answer that carries the
+                // categories its strip offers is a different one, so both are asked for
+                if let Ok(categories) = rest.gif_categories().await {
+                    let _ = events.send(ClientEvent::GifCategories { categories }).await;
+                }
                 rest.gif_trending(48).await
             } else {
                 rest.gif_search(wanted, 48).await

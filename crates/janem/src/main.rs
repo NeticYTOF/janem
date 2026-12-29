@@ -563,6 +563,24 @@ fn main() -> anyhow::Result<()> {
                 if let (Some(at), Some(overlay)) = (at, app.overlay.as_mut()) {
                     overlay.selected = at;
                 }
+            } else if kind == "pins" {
+                // a channel's pins, so the list of them can be looked at without a live session.
+                // the lines are what the app builds from the messages, time and all
+                app.snapshot.pins = vec![
+                    (
+                        "900000000000000001".to_owned(),
+                        "9:41 pm agneya: the homelab box is back up, finally, moved to the other switch. uptime agrees, see https://example.com/uptime".to_owned(),
+                    ),
+                    (
+                        "900000000000000002".to_owned(),
+                        "9:44 pm aarav: nice. is orry alive".to_owned(),
+                    ),
+                    (
+                        "900000000000000003".to_owned(),
+                        "9:47 pm orry: the backup job was failing, i fixed it".to_owned(),
+                    ),
+                ];
+                app.open_overlay(janem_tui::OverlayKind::Pins);
             } else if kind == "profile-you" {
                 // your own card, which is the only one that offers to change your name
                 app.member_index = app

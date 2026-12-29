@@ -249,6 +249,7 @@ impl Live {
                         .map(|message| {
                             hit_row(
                                 message.author.display_name().to_string(),
+                                &crate::adapter::clock(&message.timestamp),
                                 &self.cache.read(|cache| crate::adapter::line_of(cache, message)),
                                 &message.id.to_string(),
                             )
@@ -635,6 +636,7 @@ impl Live {
                         .map(|message| {
                             hit_row(
                                 message.author.display_name().to_string(),
+                                &crate::adapter::clock(&message.timestamp),
                                 &self.cache.read(|cache| crate::adapter::line_of(cache, message)),
                                 &message.id.to_string(),
                             )
@@ -6972,8 +6974,14 @@ fn pick_inbox(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
 /// one line for a list that shows a message: the author, a colon, and as much of the
 /// words as fits the narrowest box the list opens in, so the author's name cannot push
 /// the sentence out of the box and the sentence cannot push the author out
-fn hit_row(author: String, content: &str, id: &str) -> (String, String) {
-    let prefix = format!("{author}: ");
+fn hit_row(author: String, when: &str, content: &str, id: &str) -> (String, String) {
+    // a hit that came out of a message says when it was sent as well as who sent it, so a list
+    // of them reads down as the conversation they came out of rather than as bare lines
+    let prefix = if when.is_empty() {
+        format!("{author}: ")
+    } else {
+        format!("{when} {author}: ")
+    };
     (
         id.to_owned(),
         crate::app::fit_words(&prefix, content, crate::app::ROW_ROOM),
@@ -16729,15 +16737,15 @@ mod tests {
 
     #[test]
     fn a_pin_row_fits_the_narrowest_box_the_list_opens_in() {
-        let (_, label) = hit_row("agneya".to_owned(), &"word ".repeat(60), "m1");
+        let (_, label) = hit_row("agneya".to_owned(), "", &"word ".repeat(60), "m1");
         assert!(label.chars().count() <= 58, "{label}");
         assert!(label.ends_with("..."), "{label}");
         // a long name takes its room from the sentence rather than pushing it out
-        let (_, long) = hit_row("a".repeat(40), &"word ".repeat(60), "m1");
+        let (_, long) = hit_row("a".repeat(40), "", &"word ".repeat(60), "m1");
         assert!(long.chars().count() <= 58, "{long}");
         assert!(long.starts_with(&"a".repeat(40)), "{long}");
         // a short one keeps every word
-        let (_, label) = hit_row("agneya".to_owned(), "the box is back up", "m1");
+        let (_, label) = hit_row("agneya".to_owned(), "9:41 pm", "the box is back up", "m1");
         assert!(!label.ends_with("..."), "{label}");
     }
 

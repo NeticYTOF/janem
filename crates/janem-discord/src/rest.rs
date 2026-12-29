@@ -94,6 +94,8 @@ pub enum Route {
     GifSearch,
     /// trending gifs, the same way
     GifTrending,
+    /// the categories the picker's strip offers, and a trending gif for each
+    GifCategories,
     /// the stickers one guild offers
     GuildStickers,
     /// the sticker packs discord ships
@@ -156,6 +158,7 @@ impl Route {
             Self::Interaction => "POST /interactions",
             Self::GifSearch => "GET /gifs/search",
             Self::GifTrending => "GET /gifs/trending-gifs",
+            Self::GifCategories => "GET /gifs/trending",
             Self::GuildStickers => "GET /guilds/{guild}/stickers",
             Self::StickerPacks => "GET /sticker-packs",
             Self::Relationships => "GET /users/@me/relationships",
@@ -741,6 +744,18 @@ impl Rest {
             .request(Method::Get, Route::GifTrending, &path, None, None, None)
             .await?;
         Ok(crate::gifs::parse_results(&body))
+    }
+
+    /// the categories the gif picker's strip offers
+    ///
+    /// discord's answer at `/gifs/trending` carries the categories and one trending gif for each,
+    /// which is the strip and its pictures in one call
+    pub async fn gif_categories(&self) -> Result<Vec<crate::gifs::GifCategory>, Error> {
+        let path = "/gifs/trending?provider=tenor&locale=en-US&media_format=gif";
+        let body: Value = self
+            .request(Method::Get, Route::GifCategories, path, None, None, None)
+            .await?;
+        Ok(crate::gifs::parse_categories(&body))
     }
 
     /// the account this token belongs to

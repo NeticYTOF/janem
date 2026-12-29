@@ -474,6 +474,8 @@ pub enum Command {
         /// what was typed after it
         args: Vec<String>,
     },
+    /// ask for the categories the gif picker's strip offers
+    FetchGifCategories,
     /// ask for gifs for what was typed, or what is trending when it is empty
     SearchGifs {
         /// correlation id
@@ -824,6 +826,11 @@ pub enum ClientEvent {
     Stickers {
         /// what came back, the guild's own first
         stickers: Vec<crate::model::Sticker>,
+    },
+    /// the gif picker's strip, with the gif that stands for each one
+    GifCategories {
+        /// what came back
+        categories: Vec<crate::gifs::GifCategory>,
     },
     /// gifs for the picker
     Gifs {
@@ -3259,6 +3266,11 @@ async fn handle_command(
                     let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
                 }
                 Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::FetchGifCategories => {
+            if let Ok(categories) = rest.gif_categories().await {
+                let _ = events.send(ClientEvent::GifCategories { categories }).await;
             }
         }
         Command::SearchGifs { nonce, query } => {

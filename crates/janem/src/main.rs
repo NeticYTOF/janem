@@ -71,6 +71,10 @@ struct Cli {
     #[arg(long, global = true)]
     posting: Option<String>,
 
+    /// the words already typed in the search box, so the frame shows what they were read as
+    #[arg(long, global = true)]
+    search: Option<String>,
+
     /// which overlay to dump above the screen
     #[arg(long, global = true)]
     overlay: Option<String>,
@@ -620,6 +624,13 @@ fn main() -> anyhow::Result<()> {
             // after the overlay is up, whichever way it went up: the fixture picture is
             // opened by the branch above rather than by open_overlay
             app.viewer_zoom = cli.viewer_zoom;
+        }
+        if let Some(words) = &cli.search {
+            // the search box's words are its filters, and a dump cannot type them: --press takes
+            // key names, not text, so they go in here
+            if let Some(overlay) = &mut app.overlay {
+                overlay.query = words.clone();
+            }
         }
         if let Some(forum) = &cli.posting {
             // a post being written: the title on the box's first line, the post under it, and

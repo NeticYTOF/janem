@@ -19,6 +19,24 @@ use crate::keymap::Binding;
 use crate::paint::{self, Row};
 use crate::theme::{Theme, Token};
 
+/// the fields a search's words were read as, by name and value
+///
+/// the box takes its filters as words - `in:general`, `from:agn`, `has:image` - so the fields
+/// are those words split at the colon, in the order they were typed. anything that is not one
+/// of the filters is the search itself and stays on the line
+fn search_fields(query: &str) -> Vec<(String, String)> {
+    const FIELDS: [&str; 6] = ["in", "from", "mentions", "has", "before", "after"];
+    query
+        .split_whitespace()
+        .filter_map(|word| {
+            let (name, value) = word.split_once(':')?;
+            let name = name.to_ascii_lowercase();
+            let known = FIELDS.contains(&name.as_str()) && !value.is_empty();
+            known.then(|| (name, value.to_owned()))
+        })
+        .collect()
+}
+
 /// whether the popup is about the message under the cursor
 fn about_a_message(kind: OverlayKind) -> bool {
     matches!(
@@ -234,7 +252,10 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     // the list under it is what the kind now under the eye holds
     let strip = (kind == OverlayKind::Gifs && !app.snapshot.gif_categories.is_empty())
         .then(|| app.snapshot.gif_categories.clone());
-    let head = head + u16::from(strip.is_some());
+    // the search box's words are read as fields, and the fields are said above the line they
+    // were typed on, so what "in:general from:agn" became is on screen rather than inferred
+    let fields = (kind == OverlayKind::Search).then(|| search_fields(&overlay.query)).filter(|fields| !fields.is_empty());
+    let head = head + u16::from(strip.is_some()) + u16::from(fields.is_some());
     let foot = if field { 3 } else { 1 };
     // when something in the list does not fit its row, the row the cursor is on is said
     // whole under the list. the room for it is there for every row or for none, so the box
@@ -286,6 +307,23 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
                 name.to_owned(),
                 if now { theme.bold(Token::TextStrong) } else { theme.style(Token::Muted) },
             ));
+        }
+        paint::write(&mut page, left, head - 1, right, &chips);
+    }
+    if let Some(fields) = &fields {
+        let mut chips = Vec::new();
+        let mut used = 0;
+        for (at, (name, value)) in fields.iter().enumerate() {
+            let piece = cell_width(name) + cell_width(value) + 7;
+            if used + piece > room {
+                break;
+            }
+            used += piece;
+            if at > 0 {
+                chips.push(Span::styled("  \u{b7}  ", theme.style(Token::Faint)));
+            }
+            chips.push(Span::styled(format!("{name}:"), theme.bold(Token::TextStrong)));
+            chips.push(Span::styled(format!(" {value}"), theme.style(Token::Muted)));
         }
         paint::write(&mut page, left, head - 1, right, &chips);
     }

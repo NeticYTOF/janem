@@ -6849,10 +6849,20 @@ fn pick_profile(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
         return Action::None;
     }
     if item.label == "nickname" {
-        // the field is edited where it sits rather than in a box of its own, so the card
-        // stays open and the row it is on says what has been typed so far
+        // the field is edited where it sits rather than in a box of its own. the pick has
+        // already closed the card by the time this runs - every pick closes what it was
+        // picked from - so the card is put back up with the cursor on this row, and then the
+        // field is started on it
+        app.open_overlay(OverlayKind::Profile);
+        let at = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "nickname"));
+        if let (Some(at), Some(overlay)) = (at, app.overlay.as_mut()) {
+            overlay.selected = at;
+        }
         app.nickname_in_place();
-        // the card comes back to this row once the prompt is done with
+        // the card comes back to this row once the field is done with
         app.card_return = Some("nickname".to_owned());
         return Action::None;
     }
@@ -11881,6 +11891,57 @@ mod tests {
     }
 
     #[test]
+    fn a_nickname_is_typed_into_the_card_and_esc_lets_go_of_it() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        app.card_here = true;
+        app.open_overlay(OverlayKind::Profile);
+        let at = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "nickname"))
+            .expect("the nickname row is on your own card's server half");
+        if let Some(overlay) = app.overlay.as_mut() {
+            overlay.selected = at;
+        }
+        let before = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items[at].description.clone())
+            .unwrap_or_default();
+
+        // enter on the row starts typing into it where it sits, and the card stays open
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert!(app.card_edit.is_some(), "the field is being typed into");
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Profile),
+            "no prompt is opened: the card is where the field is"
+        );
+        for ch in "xy".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert_eq!(app.card_edit.as_deref(), Some(format!("{before}xy").as_str()));
+
+        // esc puts the card back the way it was, and nothing is left set to answer later
+        handle_key(&mut app, key(KeyCode::Esc));
+        assert!(app.card_edit.is_none(), "esc lets go of the field");
+        assert!(!app.editing_nickname, "and nothing is left waiting for an answer");
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Profile),
+            "the card is still there to walk"
+        );
+    }
+
+    #[test]
     fn your_own_card_can_change_your_nickname_in_this_server() {
         let mut app = main_app();
         let me = app
@@ -11906,9 +11967,20 @@ mod tests {
             overlay.selected = at;
         }
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
-        assert!(app.editing_nickname, "the prompt is open for the nickname");
-        // the box starts on the nickname the fixture has, so it is cleared to type a new one
-        app.overlay.as_mut().unwrap().query.clear();
+        assert!(app.editing_nickname, "the field is being typed into");
+        // the field is the row itself, not a box: the card is still up and the words so far
+        // are in it, starting from the nickname this server has
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Profile),
+            "no prompt is opened for the nickname"
+        );
+        assert!(app.card_edit.is_some(), "the row is being typed into");
+        // the row starts on the nickname the fixture has, so it is cleared to type a new one
+        let so_far = app.card_edit.clone().unwrap_or_default().chars().count();
+        for _ in 0..so_far {
+            let _ = handle_key(&mut app, key(KeyCode::Backspace));
+        }
         for ch in "aarav".chars() {
             let _ = handle_key(&mut app, key(KeyCode::Char(ch)));
         }
@@ -11917,6 +11989,7 @@ mod tests {
             Action::Nickname { guild, nick: "aarav".to_owned() }
         );
         assert!(!app.editing_nickname);
+        assert!(app.card_edit.is_none(), "and the field is done with");
         // an empty answer puts the name on the account back
         app.nickname_prompt();
         app.overlay.as_mut().unwrap().query.clear();

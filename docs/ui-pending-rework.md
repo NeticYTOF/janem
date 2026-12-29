@@ -483,9 +483,15 @@ night in db8e2b0; what is left below is the rest:
 
 - **The card is a menu, not a form.** The inventory's shape is a profile popup with Global
   and Guild tabs where each field is edited in place, with `j/k` between fields and `s` to
-  save. What is here is one flat list of rows that each open a prompt. Six rows that all
-  look alike, four of them about pronouns or names, is a poor way to show that some of them
-  are about the account and some only about this server.
+  save. The two halves are here: tab switches between them (`app.card_here`, and the rows of
+  one are never on the screen with the rows of the other), so which rows are the account's
+  and which this server keeps for you is answered rather than left to be guessed.
+  `--overlay profile-you` draws the account half - `change your bio`, `change your name`
+  (with the name beside it), `change your picture`, `change your pronouns`, `sign out` - and
+  `--overlay profile-you --press 'tab'` draws the server half - `nickname` (with the nickname
+  this server shows), `pronouns` (with what an empty answer does), `sign out`. What is still
+  a menu rather than a form is the editing itself: every row opens a prompt instead of being
+  typed into where it sits, and there is no `s` to save because nothing is held to save.
 - **The picture row takes a typed path, and shows the picture before it sends it** (since
   this list was written). A path that reads opens the viewer on the picture, and the viewer's
   own line says `esc keeps the one there   enter sends it`: enter is what sends it, esc sends

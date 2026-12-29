@@ -10004,7 +10004,10 @@ mod tests {
         // the form away, it sits over it
         let frame = crate::dump_frame(&app, 140, 40);
         assert!(frame.contains("single colours"), "the list is up: {frame}");
-        assert!(frame.contains("notifications"), "the settings are under it: {frame}");
+        // the form's own title, which the list does not have: the list sits on the form's bottom
+        // edge and is as tall as its own list, so which of the form's rows show depends on the
+        // list, and the title is the one part of the form that is always above it
+        assert!(frame.contains("settings"), "the settings are under it: {frame}");
 
         // and dismissing the list comes back to them rather than to nothing
         handle_key(&mut app, key(KeyCode::Esc));

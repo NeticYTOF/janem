@@ -2944,6 +2944,8 @@ pub struct App {
     /// the field of your own card being typed into where it sits, and the words so far: the
     /// inventory's form edits a field in place rather than in a box of its own
     pub card_edit: Option<String>,
+    /// which row of the card that is: the label the field is drawn on
+    pub card_field: Option<String>,
     /// the person signed out, and this run ends so the sign-in screen can come up
     pub sign_out_now: bool,
     /// discord refused the session, and this run ends so the sign-in screen can come up
@@ -3021,6 +3023,7 @@ impl App {
             answers_wanted: None,
             card_here: false,
         card_edit: None,
+        card_field: None,
             card_return: None,
             media: std::cell::RefCell::new(crate::media::ImageCache::new()),
             sharp: Default::default(),
@@ -3313,6 +3316,7 @@ impl App {
     pub fn nickname_in_place(&mut self) {
         self.editing_nickname = true;
         self.prompt_guild = self.selected_guild().map(|row| row.id.clone());
+        self.card_field = Some("nickname".to_owned());
         self.card_edit = Some(
             self.snapshot
                 .members
@@ -3382,6 +3386,15 @@ impl App {
     }
 
     /// the prompt that changes the name discord shows for this account
+    /// start typing the name across discord where it sits on the card, the way the nickname
+    /// is typed into its row: the flag the prompt sets is set, so the answer goes out through
+    /// the same `answer_prompt`, and no prompt is opened
+    pub fn name_in_place(&mut self, current: &str) {
+        self.renaming_self = true;
+        self.card_field = Some("change your name".to_owned());
+        self.card_edit = Some(current.to_owned());
+    }
+
     pub fn rename_self_prompt(&mut self, current: &str) {
         self.renaming_self = true;
         self.open_overlay(OverlayKind::Prompt);

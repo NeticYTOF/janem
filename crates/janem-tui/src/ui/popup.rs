@@ -840,7 +840,7 @@ fn rows(
         // with a caret where the next letter goes
         if let Some(text) = app.card_edit.as_deref()
             && kind == OverlayKind::Profile
-            && item.label == "nickname"
+            && app.card_field.as_deref() == Some(item.label.as_str())
         {
             // the value column is read off `description`, which was taken from the item above,
             // so both are set: the row says what has been typed and where the next letter goes

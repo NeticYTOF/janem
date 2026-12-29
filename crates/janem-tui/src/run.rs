@@ -1600,10 +1600,12 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
             }
             KeyCode::Enter => {
                 let text = app.card_edit.take().unwrap_or_default();
+                app.card_field = None;
                 return pick_prompt(app, &text);
             }
             KeyCode::Esc => {
                 app.card_edit = None;
+                app.card_field = None;
                 app.editing_nickname = false;
                 app.prompt_guild = None;
             }
@@ -6835,8 +6837,17 @@ fn pick_profile(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
             .get(app.member_index)
             .map(|member| member.name.clone())
             .unwrap_or_default();
-        app.close_overlay();
-        app.rename_self_prompt(&current);
+        // the pick has already closed the card, so it is put back up with the cursor on this
+        // row and the field is started on it, the way the nickname's is
+        app.open_overlay(OverlayKind::Profile);
+        let at = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "change your name"));
+        if let (Some(at), Some(overlay)) = (at, app.overlay.as_mut()) {
+            overlay.selected = at;
+        }
+        app.name_in_place(&current);
         // the card comes back to this row once the prompt is done with
         app.card_return = Some("change your name".to_owned());
         return Action::None;
@@ -12184,9 +12195,19 @@ mod tests {
             overlay.selected = at;
         }
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
-        assert!(app.renaming_self, "the prompt is open for your own name");
-        // the box starts on the name the card drew, so it is cleared to type a new one
-        app.overlay.as_mut().unwrap().query.clear();
+        assert!(app.renaming_self, "the name is being typed into the card");
+        // the field is the row itself, and it starts on the name the card drew, so it is
+        // cleared to type a new one
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Profile),
+            "no prompt is opened for the name"
+        );
+        let so_far = app.card_edit.clone().unwrap_or_default().chars().count();
+        assert!(so_far > 0, "the field starts on the name the account has");
+        for _ in 0..so_far {
+            let _ = handle_key(&mut app, key(KeyCode::Backspace));
+        }
         for ch in "Aarav".chars() {
             let _ = handle_key(&mut app, key(KeyCode::Char(ch)));
         }
@@ -12195,6 +12216,7 @@ mod tests {
             Action::EditDisplayName { name: "Aarav".to_owned() }
         );
         assert!(!app.renaming_self);
+        assert!(app.card_edit.is_none() && app.card_field.is_none(), "and the field is done with");
     }
 
     #[test]

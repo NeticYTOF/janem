@@ -154,7 +154,7 @@ behaviour. nothing here was tried against discord itself: the verdicts are about
 | CHAN-005h | implemented | `Chore::Read`, on every channel that is not a category, whether or not anything is unread: `chores` pushes it and `as_it_stands` keeps it |
 | CHAN-005i | implemented | `Chore::Close`, one row that says which it is: more than one other person in the conversation reads "leave the group", otherwise "close the dm" |
 | CHAN-005j | implemented | the same row, and it asks first |
-| CHAN-005k | implemented | `Chore::Mute` behind one "mute for" row, the lengths as a step of their own: 15 minutes, 1, 3, 8 and 24 hours, until unmuted |
+| CHAN-005k | implemented | `Chore::Mute` behind one "mute for" row, the lengths as a step of their own: 15 minutes, 1, 3, 8 and 24 hours, until unmuted. frames: `--overlay row-actions --focus channels` at 80x24 draws the one row, `mute for  x`, among the channel's other rows (`closed threads  ctrl+x h`, `unmute`, `notify me  ctrl+x s`), and `--overlay row-actions --focus servers` draws the same row for a server (`mute for  x`, `unmute`, `notify me  ctrl+x s`, `leave the server  ctrl+x l`) |
 | CHAN-005l | implemented | `tui/run.rs` chores with `Chore::ServerMute` |
 | CHAN-005m | implemented | `tui/run.rs` chores with `Chore::ServerDeafen` |
 | CHAN-005n | implemented | `Chore::Move` behind one "move <name>" row, the rooms as a step of their own, the room they are already in left out |

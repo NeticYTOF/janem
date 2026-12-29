@@ -89,6 +89,27 @@ pub(super) fn shape(app: &App, kind: OverlayKind, area: Rect) -> (u16, bool) {
     (wide, true)
 }
 
+/// the parts of the settings, in the order they are read, and which one the cursor is in: a
+/// dialog names its parts down one side, and the rows to the right are where they lead
+fn settings_sections(overlay: &Overlay) -> Vec<(&'static str, bool)> {
+    let current = overlay
+        .items
+        .get(overlay.selected.min(overlay.items.len().saturating_sub(1)))
+        .map(|item| crate::app::settings_group(&item.label).0);
+    let mut parts: Vec<(u8, &'static str)> = Vec::new();
+    for item in &overlay.items {
+        let (order, name) = crate::app::settings_group(&item.label);
+        if !parts.iter().any(|(at, _)| *at == order) {
+            parts.push((order, name));
+        }
+    }
+    parts.sort_by_key(|(order, _)| *order);
+    parts
+        .into_iter()
+        .map(|(order, name)| (name, Some(order) == current))
+        .collect()
+}
+
 /// where the person under the cursor is on screen, when the people are
 fn person_row(app: &App) -> Option<u16> {
     let row = app.member_rows.borrow().get(app.member_index).copied().flatten()?;
@@ -215,9 +236,17 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     let tone = theme.color(Token::Overlay);
     let items = overlay.filtered();
     let (wide, drawer) = shape(app, kind, area);
-    let room = wide.saturating_sub(4) as usize;
+    // the settings are read as parts, so a dialog names its parts down one side instead of
+    // heading the rows they lead to, and the rows sit to the right of that column
+    let sections =
+        (kind == OverlayKind::Settings && wide >= 52).then(|| settings_sections(overlay));
+    let col = sections
+        .as_ref()
+        .map(|parts| parts.iter().map(|(name, _)| cell_width(name)).max().unwrap_or(0) + 3)
+        .unwrap_or(0) as u16;
+    let room = wide.saturating_sub(4 + col) as usize;
     let Listed { rows, owners, selected, cut, whole } =
-        rows(app, overlay, &items, room.saturating_sub(1));
+        rows(app, overlay, &items, room.saturating_sub(1), sections.is_some());
 
     // an empty list says why, and a prompt has nothing but a line to type in
     let empty = if rows.is_empty() && kind != OverlayKind::Prompt {
@@ -327,7 +356,32 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
         }
         paint::write(&mut page, left, head - 1, right, &chips);
     }
-    let list = Rect { x: 1, y: head, width: wide - 2, height: tall.saturating_sub(head + foot + said) };
+    let list = Rect {
+        x: 1 + col,
+        y: head,
+        width: wide - 2 - col,
+        height: tall.saturating_sub(head + foot + said),
+    };
+    // the parts down the left, the one the cursor is in said louder than the rest, and a line
+    // between them and the rows they lead to
+    if let Some(parts) = &sections {
+        for (at, (name, now)) in parts.iter().enumerate() {
+            let y = list.y + at as u16;
+            if y >= list.bottom() {
+                break;
+            }
+            let style = if *now {
+                theme.bold(Token::TextStrong)
+            } else {
+                theme.style(Token::Muted)
+            };
+            let words = [Span::styled((*name).to_owned(), style)];
+            paint::write(&mut page, 2, y, col - 1, &words);
+        }
+        for y in list.top()..list.bottom() {
+            page[(col - 1, y)].set_symbol("\u{2502}").set_fg(theme.color(Token::Faint));
+        }
+    }
     let keys_at = if stacked { left } else { right - hint_wide as u16 };
     let mut spans = Vec::new();
     for (index, part) in hint.split("   ").enumerate() {
@@ -660,6 +714,7 @@ fn rows(
     overlay: &Overlay,
     items: &[&OverlayItem],
     room: usize,
+    sectioned: bool,
 ) -> Listed {
     let theme = &app.theme;
     let kind = overlay.kind;
@@ -712,7 +767,11 @@ fn rows(
                 description = rest;
                 Some(name)
             }
-            OverlayKind::Settings => Some(crate::app::settings_group(&item.label).1.to_owned()),
+            // a wide enough card names the parts down its side, so heading each one again over its
+        // rows would say the same thing twice
+        OverlayKind::Settings if !sectioned => {
+            Some(crate::app::settings_group(&item.label).1.to_owned())
+        }
             _ if grouped => Some(std::mem::take(&mut description)),
             OverlayKind::Switcher if overlay.query.is_empty() => {
                 overlay.groups.iter().rev().find(|(at, _)| *at <= index).map(|(_, name)| (*name).to_owned())
@@ -1064,7 +1123,7 @@ mod tests {
             ],
         );
         let items: Vec<&OverlayItem> = overlay.items.iter().collect();
-        let listed = rows(&app, &overlay, &items, 40);
+        let listed = rows(&app, &overlay, &items, 40, false);
         let colour = |at: usize| listed.rows[at].left.first().and_then(|span| span.style.fg);
         assert_eq!(
             colour(0),

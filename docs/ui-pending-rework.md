@@ -2217,3 +2217,32 @@ out, and `--overlay keymap --press 'm o v e'` at both sizes for the chord and it
 
 The three fields for the three questions are the one shape worth changing: they want to be one enum the
 day a fourth question is added.
+
+
+## where the form is now (29 Dec, branch `work/agent-ui`)
+
+the card is being turned into a form whose fields are edited where they sit, rather than in a
+prompt of their own. the row buffer is `app.card_edit` and the row it belongs to is
+`app.card_field`; `ui/popup.rs` draws the buffer on the row whose label matches. keys: letters
+and backspace go into the field, enter sends it the way the prompt would, esc puts the card back.
+
+frame-proven on the branch:
+
+- `nickname` - typed into its row (`App::nickname_in_place`).
+- `change your name` - the same shape (`App::name_in_place`), starting on the name the account
+  has. `--overlay profile-name --press 'x y'` at 80x24 and 140x40 (74d4d1d).
+- `change your bio` - the same shape (`App::bio_in_place`), starting on the bio that is there,
+  and an empty field clears it. `--overlay profile-bio --press 'x y'` at 80x24 and 140x40
+  (daf8bba).
+
+written but not yet through the gate (this machine only compiles between 4am and 9am):
+
+- `change your pronouns` - `App::pronouns_in_place`, fixture `profile-pronouns`, the pronouns
+  test rewritten to the in-place shape, and
+  `a_prompt_from_the_card_gives_the_card_back_on_that_row` now proves its esc half on the
+  picture row and its answer half on the bio field, because the bio and the pronouns no longer
+  open a prompt at all.
+- `change your picture` - still a prompt (`App::avatar_prompt`) with its preview step. it goes
+  last because, once it is in place, the card has no plain prompt row left for that card-return
+  test to open.
+

@@ -3760,8 +3760,8 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
             // enter on a message that has a thread opens the thread. the menu is still on the
             // key that asks for the actions, so nothing is lost, and a message with no thread
             // keeps the menu it had
-            if app.focus == Pane::Messages && app.selected_message().is_some_and(|message| message.thread_id.is_some()) {
-                return open_thread(app);
+            if app.focus == Pane::Messages {
+                return open_message(app);
             }
             app.open_overlay(match app.focus {
                 Pane::Messages => OverlayKind::Actions,
@@ -4960,8 +4960,10 @@ fn mouse_event(app: &mut App, mouse: MouseEvent) -> Action {
                 {
                     app.message_index = found;
                 }
-                // two clicks in the same place, close together, mean the second thing a
-                // person expects a message to do: reply to it
+                // two clicks in the same place, close together, mean the second thing a person
+                // expects a message to do, which is what enter does: open it. replying has its
+                // own key, and a mouse that cannot help replying is a mouse that writes things
+                // nobody asked for
                 let now = std::time::Instant::now();
                 let mut last = app.last_click.borrow_mut();
                 let doubled = matches!(
@@ -4974,12 +4976,7 @@ fn mouse_event(app: &mut App, mouse: MouseEvent) -> Action {
                 *last = Some((now, mouse.column, mouse.row));
                 drop(last);
                 if doubled && !app.uncover() {
-                    if let Some(message) = app.snapshot.messages.get(app.message_index) {
-                        let to = (message.id.clone(), message.author.clone());
-                        app.notice = Some(format!("replying to {}", to.1));
-                        app.start_reply(to);
-                    }
-                    return Action::None;
+                    return open_message(app);
                 }
                 return selected_channel_action(app);
             }
@@ -6997,6 +6994,17 @@ fn hit_row(author: String, when: &str, content: &str, id: &str) -> (String, Stri
         id.to_owned(),
         crate::app::fit_words(&prefix, content, crate::app::ROW_ROOM),
     )
+}
+
+/// what enter on a message does: one that has a thread opens the thread, and one without keeps
+/// the menu the actions key asks for. the mouse asks the same question, so a double click and
+/// enter open the same thing rather than each having its own idea
+fn open_message(app: &mut App) -> Action {
+    if app.selected_message().is_some_and(|message| message.thread_id.is_some()) {
+        return open_thread(app);
+    }
+    app.open_overlay(OverlayKind::Actions);
+    Action::None
 }
 
 /// whether a pins list that just arrived is about the channel being read
@@ -16945,7 +16953,14 @@ mod tests {
 
 
     #[test]
-    fn a_double_click_on_a_message_starts_a_reply() {
+    fn a_double_click_on_a_message_opens_it_the_way_enter_does() {
+        // what enter does on that message, from an app nobody has clicked in
+        let mut keys = main_app();
+        let _ = crate::dump_frame(&keys, 100, 30);
+        keys.focus = Pane::Messages;
+        keys.message_index = 1;
+        let by_key = handle_key(&mut keys, key(KeyCode::Enter));
+
         let mut app = main_app();
         let _ = crate::dump_frame(&app, 100, 30);
         let rows = app.message_rows.borrow().clone();
@@ -16953,16 +16968,22 @@ mod tests {
         let (top, _) = rows[1];
         let at = click(regions.messages.x + 4, top);
 
-        // one click selects, and says nothing about replying
+        // one click selects, and opens nothing
         handle_mouse(&mut app, at);
         assert_eq!(app.message_index, 1);
-        assert!(app.reply_to.is_none());
+        assert!(app.overlay.is_none(), "one click opens nothing");
 
-        // the second one, in the same place and straight after, replies
-        handle_mouse(&mut app, at);
-        assert!(app.reply_to.is_some(), "a double click replies");
-        assert!(app.editing, "and the composer opens on it");
+        // the second one, in the same place and straight after, opens what the key opens
+        let by_mouse = handle_mouse(&mut app, at);
         assert_eq!(app.message_index, 1);
+        assert!(app.reply_to.is_none(), "a double click does not reply");
+        assert!(!app.editing, "and the composer stays shut");
+        assert_eq!(by_mouse, by_key, "the mouse and the key open the same thing");
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            keys.overlay.as_ref().map(|overlay| overlay.kind),
+            "and what is on screen is what the key puts there"
+        );
     }
 
     #[test]
@@ -19097,7 +19118,7 @@ mod tests {
     }
 
     #[test]
-    fn answering_somebody_lets_go_of_the_message_being_changed() {
+    fn a_double_click_opens_a_message_rather_than_answering_it_even_while_one_is_being_changed() {
         let mut app = main_app();
         app.focus = Pane::Messages;
         app.composer = "half a thought".to_owned();
@@ -19107,6 +19128,9 @@ mod tests {
         handle_key(&mut app, key(KeyCode::Char('e')));
         assert!(app.edit_target.is_some());
         assert_eq!(app.composer_cursor(), app.composer.chars().count(), "the cursor is at the end of the words");
+        // a double click on another message opens it the way enter does, even with a message
+        // being changed and the composer holding words: it does not answer it, because
+        // answering has a key of its own and a mouse that writes is a mouse nobody asked for
         let _ = crate::dump_frame(&app, 120, 40);
         let other = (0..app.message_rows.borrow().len()).find(|at| *at != mine).unwrap();
         let (top, _) = app.message_rows.borrow()[other];
@@ -19114,9 +19138,8 @@ mod tests {
         for _ in 0..2 {
             handle_mouse(&mut app, MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column, row: top, modifiers: KeyModifiers::NONE });
         }
-        assert_eq!(app.reply_to.as_ref().map(|(id, _)| id.clone()), Some(app.snapshot.messages[other].id.clone()));
-        assert_eq!(app.edit_target, None, "enter would change the old message");
-        assert_eq!(app.composer, "half a thought");
+        assert_eq!(app.message_index, other, "the click landed on the other message");
+        assert!(app.reply_to.is_none(), "a double click opens a message, it does not answer it");
     }
 
     #[test]

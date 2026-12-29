@@ -1607,6 +1607,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 app.card_edit = None;
                 app.card_field = None;
                 app.editing_nickname = false;
+                app.editing_bio = false;
                 app.prompt_guild = None;
             }
             _ => {}
@@ -6822,9 +6823,21 @@ fn pick_profile(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
         return who.map_or(Action::None, |(id, name)| open_person(app, id, &name));
     }
     if item.label == "change your bio" {
-        app.close_overlay();
-        app.bio_prompt();
-        // the card comes back to this row once the prompt is done with
+        // the field is edited where it sits, the way the nickname and the name are: the pick
+        // has already closed the card, so it is put back up with the cursor on this row
+        app.open_overlay(OverlayKind::Profile);
+        let at = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "change your bio"));
+        if let (Some(at), Some(overlay)) = (at, app.overlay.as_mut()) {
+            overlay.selected = at;
+        }
+        // the field starts on the bio the card drew, so it can be added to without typing the
+        // whole thing again, and a bio that is not set starts empty
+        let current = app.me_bio.clone().unwrap_or_default();
+        app.bio_in_place(&current);
+        // the card comes back to this row once the field is done with
         app.card_return = Some("change your bio".to_owned());
         return Action::None;
     }
@@ -11775,7 +11788,18 @@ mod tests {
             overlay.selected = at;
         }
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
-        assert!(app.editing_bio, "the prompt is open for the bio");
+        assert!(app.editing_bio, "the bio is being typed into the card");
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Profile),
+            "no prompt is opened for the bio"
+        );
+        assert_eq!(app.card_field.as_deref(), Some("change your bio"));
+        // the field starts on the bio the account has, so it is cleared to type a new one
+        let so_far = app.card_edit.clone().unwrap_or_default().chars().count();
+        for _ in 0..so_far {
+            let _ = handle_key(&mut app, key(KeyCode::Backspace));
+        }
         for ch in "homelab".chars() {
             let _ = handle_key(&mut app, key(KeyCode::Char(ch)));
         }
@@ -11784,8 +11808,12 @@ mod tests {
             Action::EditBio { bio: "homelab".to_owned() }
         );
         assert!(!app.editing_bio);
-        // and an empty line clears it, which is what discord does with a blank bio
-        app.bio_prompt();
+        assert!(app.card_edit.is_none() && app.card_field.is_none(), "and the field is done with");
+        // and an empty field clears it, which is what discord does with a blank bio
+        app.bio_in_place("homelab");
+        for _ in 0.."homelab".len() {
+            let _ = handle_key(&mut app, key(KeyCode::Backspace));
+        }
         assert_eq!(
             handle_key(&mut app, key(KeyCode::Enter)),
             Action::EditBio { bio: String::new() }
@@ -21015,8 +21043,8 @@ mod tests {
         let at = app
             .overlay
             .as_ref()
-            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "change your bio"))
-            .expect("the bio row");
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "change your pronouns"))
+            .expect("the pronouns row");
         if let Some(overlay) = app.overlay.as_mut() {
             overlay.selected = at;
         }
@@ -21024,7 +21052,7 @@ mod tests {
         assert_eq!(
             app.overlay.as_ref().map(|overlay| overlay.kind),
             Some(OverlayKind::Prompt),
-            "the bio prompt is up"
+            "the pronouns prompt is up"
         );
         // leaving it without an answer puts the card back, on the row it was opened from
         handle_key(&mut app, key(KeyCode::Esc));
@@ -21038,18 +21066,18 @@ mod tests {
             .as_ref()
             .and_then(|overlay| overlay.items.get(overlay.selected))
             .map(|item| item.label.clone());
-        assert_eq!(on.as_deref(), Some("change your bio"), "with the cursor on that row");
+        assert_eq!(on.as_deref(), Some("change your pronouns"), "with the cursor on that row");
         // and an answer does the same
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
-        assert!(app.editing_bio, "the bio prompt is up again");
-        app.overlay.as_mut().unwrap().query = "a new bio".to_owned();
+        assert!(app.editing_pronouns, "the pronouns prompt is up again");
+        app.overlay.as_mut().unwrap().query = "they/them".to_owned();
         handle_key(&mut app, key(KeyCode::Enter));
         assert_eq!(
             app.overlay.as_ref().map(|overlay| overlay.kind),
             Some(OverlayKind::Profile),
             "the card comes back after the answer too"
         );
-        assert!(!app.editing_bio, "and the prompt is no longer the one waiting");
+        assert!(!app.editing_pronouns, "and the prompt is no longer the one waiting");
     }
 
     /// a settings row that is a level moves with the arrows, in place

@@ -1240,6 +1240,21 @@ fn run_tui(
                     Err(err) => Some(format!("could not delete: {}", err.message())),
                 }
             }
+            Action::Playing { name } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                // discord's activity for a game is a type and a name, and nothing at all when
+                // the account has nothing to say it is playing
+                let command = Command::Playing(name.map(|name| {
+                    serde_json::json!({ "type": 0, "name": name })
+                }));
+                match runtime_handle.block_on(sender.send(command)) {
+                    Ok(()) => None,
+                    Err(err) => Some(format!("could not say what you are playing: {}", err.message())),
+                }
+            }
             Action::React { channel, message, emoji } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {

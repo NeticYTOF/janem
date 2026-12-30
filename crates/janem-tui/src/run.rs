@@ -1495,6 +1495,11 @@ pub enum Action {
         /// the name to save it under
         filename: String,
     },
+    /// say what the account is playing, or clear it
+    Playing {
+        /// what it is, or nothing to clear it
+        name: Option<String>,
+    },
     /// react to a message
     React {
         /// where
@@ -1610,6 +1615,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
                 app.editing_bio = false;
                 app.editing_pronouns = false;
                 app.editing_avatar = false;
+                app.editing_playing = false;
                 app.prompt_guild = None;
             }
             _ => {}
@@ -4301,6 +4307,7 @@ fn pick_settings(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
             app.open_overlay(OverlayKind::Settings);
         }
         "account" => app.open_overlay(OverlayKind::Accounts),
+        "playing" => app.playing_prompt(),
         "theme" => app.open_overlay(OverlayKind::Looks),
         "single colours" => app.open_overlay(OverlayKind::Theme),
         "scenery" => {
@@ -4664,6 +4671,18 @@ fn answer_prompt(app: &mut App, text: &str) -> Action {
             return Action::None;
         }
         return Action::Nickname { guild, nick };
+    }
+    // a prompt opened to say what you are playing answers that, and an empty line clears it
+    if std::mem::take(&mut app.editing_playing) {
+        let name = text.trim().to_owned();
+        if let Some(said) = too_long(&name, 64) {
+            app.editing_playing = true;
+            again(app, "what you are playing", text, &said);
+            return Action::None;
+        }
+        let name = (!name.is_empty()).then_some(name);
+        app.playing_now = name.clone();
+        return Action::Playing { name };
     }
     // a prompt opened to change your own pronouns answers that, and an empty line clears them
     if std::mem::take(&mut app.editing_pronouns) {
@@ -12098,6 +12117,35 @@ mod tests {
         let _ = handle_key(&mut app, chord);
         let _ = handle_key(&mut app, key(KeyCode::Char('y')));
         assert!(!app.settings_parts, "and the headings are back");
+    }
+
+    /// the settings row that says what the account is playing
+    #[test]
+    fn the_settings_say_what_the_account_is_playing() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Settings);
+        let at = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "playing"))
+            .expect("the playing row");
+        if let Some(overlay) = app.overlay.as_mut() {
+            overlay.selected = at;
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.editing_playing, "the prompt is open for it");
+        app.overlay.as_mut().unwrap().query = "concord".to_owned();
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::Playing { name: Some("concord".to_owned()) }
+        );
+        assert!(!app.editing_playing);
+        assert_eq!(app.playing_now.as_deref(), Some("concord"), "and the row says it now");
+        // an empty answer clears it, which is what discord does with a blank activity
+        app.playing_prompt();
+        app.overlay.as_mut().unwrap().query.clear();
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::Playing { name: None });
+        assert!(app.playing_now.is_none());
     }
 
     /// the header's phrase for a call: the room, and whether the screen is going out with it

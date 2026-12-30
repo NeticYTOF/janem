@@ -950,6 +950,16 @@ fn settings_items(app: &App) -> Vec<OverlayItem> {
                 crate::media::pictures_line(crate::media::terminal(&app.images).0)
             )),
         },
+        OverlayItem {
+            label: "playing".to_owned(),
+            key: Some("enter".to_owned()),
+            // what discord shows under the account's name, and nothing when it has said nothing
+            description: Some(
+                app.playing_now
+                    .clone()
+                    .unwrap_or_else(|| "nothing - enter says what you are playing".to_owned()),
+            ),
+        },
     ];
     // the two that can be changed right here, with the value they have now
     items.push(OverlayItem {
@@ -2983,6 +2993,10 @@ pub struct App {
     pub card_field: Option<String>,
     /// whether the settings name their parts down one side whatever the card's width
     pub settings_parts: bool,
+    /// what the account says it is playing, if it has said
+    pub playing_now: Option<String>,
+    /// whether the playing prompt is the one waiting for an answer
+    pub editing_playing: bool,
     /// the person signed out, and this run ends so the sign-in screen can come up
     pub sign_out_now: bool,
     /// discord refused the session, and this run ends so the sign-in screen can come up
@@ -3062,6 +3076,8 @@ impl App {
         card_edit: None,
         card_field: None,
         settings_parts: false,
+        playing_now: None,
+        editing_playing: false,
             card_return: None,
             media: std::cell::RefCell::new(crate::media::ImageCache::new()),
             sharp: Default::default(),
@@ -3395,6 +3411,20 @@ impl App {
         overlay.title = Some("your new picture".to_owned());
         overlay.hint = Some("enter sends it   esc keeps the one that is there".to_owned());
         self.overlay = Some(overlay);
+    }
+
+    /// the prompt that says what the account is playing, which is the line under its name
+    /// everywhere discord shows it
+    pub fn playing_prompt(&mut self) {
+        self.editing_playing = true;
+        // the box starts on what it says now, so a name can be changed without typing it again
+        let now = self.playing_now.clone().unwrap_or_default();
+        self.open_overlay(OverlayKind::Prompt);
+        if let Some(overlay) = &mut self.overlay {
+            overlay.title = Some("what you are playing".to_owned());
+            overlay.hint = Some("64 characters   empty clears it".to_owned());
+            overlay.query = now;
+        }
     }
 
     /// the prompt that changes the pronouns on this account's profile

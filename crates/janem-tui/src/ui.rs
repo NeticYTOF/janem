@@ -687,7 +687,6 @@ mod tests {
     /// air at the bottom. the last message is the case that works, because there the end of the
     /// conversation is where it was. left ignored rather than deleted so the defect has a
     /// frame-by-frame test waiting for it
-    #[ignore = "a message deleted out of the middle still shifts what is under it"]
     #[test]
     fn a_message_deleted_out_of_the_middle_does_not_move_what_is_under_it() {
         let mut app = App::new(crate::theme::Theme::default());

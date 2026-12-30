@@ -12107,6 +12107,22 @@ mod tests {
         assert!(said.ends_with("sharing"), "sharing is said too: {said}");
     }
 
+    /// an emoji in a typed line is one thing to walk over and one thing to take out
+    #[test]
+    fn an_emoji_in_a_typed_line_is_one_thing_to_walk_and_to_take_out() {
+        let mut overlay = Overlay::of(OverlayKind::Prompt, Vec::new());
+        overlay.type_at_cursor("ab\u{1f389}c");
+        assert_eq!(overlay.cursor(), 4, "the caret is at the end of what was typed");
+        overlay.move_cursor(-1);
+        assert_eq!(overlay.cursor(), 3, "one press walks the whole emoji");
+        overlay.move_cursor(-1);
+        assert_eq!(overlay.cursor(), 1, "and the next goes past it");
+        overlay.move_cursor(1);
+        assert_eq!(overlay.cursor(), 3, "and forward again, in one press");
+        assert!(overlay.erase_before());
+        assert_eq!(overlay.query, "abc", "backspace took the whole emoji and nothing else");
+    }
+
     #[test]
     fn a_nickname_is_typed_into_the_card_and_esc_lets_go_of_it() {
         let mut app = main_app();

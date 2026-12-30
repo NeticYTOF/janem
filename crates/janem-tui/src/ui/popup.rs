@@ -507,15 +507,22 @@ fn typing_line(
         _ => "type to filter",
     };
     let (y, end) = (area.y + 1, area.right() - 1);
-    // what is typed last is what is being typed, so a long line shows its end
-    let mut query = overlay.query.as_str();
+    // a line longer than the card scrolls so the caret stays in it. it used to always show
+    // the end, which drew a caret in the dropped part at the left edge with words beside it
+    // that were not the ones being edited
+    let room = (area.width as usize).saturating_sub(7);
+    let caret = overlay.cursor();
+    let chars: Vec<char> = overlay.query.chars().collect();
+    let width_between = |from: usize, to: usize| -> usize {
+        let piece: String = chars[from..to.min(chars.len())].iter().collect();
+        cell_width(&piece)
+    };
     let mut dropped = 0;
-    while cell_width(query) > area.width as usize - 7 {
-        let mut rest = query.chars();
-        rest.next();
-        query = rest.as_str();
+    while dropped < caret && width_between(dropped, caret + 1) > room {
         dropped += 1;
     }
+    let query: String = chars[dropped..].iter().collect();
+    let query = query.as_str();
     let words = theme.style(Token::Text);
     let at = paint::write(page, area.x + 3, y, end, &[Span::styled(query.to_owned(), words)]);
     // the block sits where the caret is rather than always at the end of the line, so a

@@ -2274,3 +2274,19 @@ written but not yet through the gate (this machine only compiles between 4am and
 
 none of it has been through a suite or a frame yet; the 4am window takes them in that order.
 
+
+## calls made on the night of 30 Dec, with the reason
+
+- **a value under the label or beside it**: mixed, as it is. a value that fits beside the name is
+  read faster there, and Discord's own member and thread rows do the same; only one that does not
+  fit goes under. two rows of different heights is the cost, and it is the smaller one.
+- **a forum post is called a post**: over a forum the row says "tell me when this post moves", over
+  a thread "tell me when it moves", which is how Discord's own menu words it. one word for both
+  would be tidier in janem and wrong about what the thing is.
+- **the tenth row keeps no number**: two digits would need a second keypress or a timeout, and
+  either one makes the first nine slower to reach than they are now. the box says "1 to 9 pick" and
+  the tenth row is walked to, which is one key more and never wrong.
+- **the settings parts column stays behind `ctrl+x y`**: a card wide enough already names its parts
+  down one side; the chord is how the other shapes are tried without resizing the terminal. if it
+  turns out to read better as the only shape, the chord's condition is one line in `ui/popup.rs`.
+

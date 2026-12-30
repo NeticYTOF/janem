@@ -2338,34 +2338,69 @@ impl Overlay {
         self.set_cursor(at + text.chars().count());
     }
 
-    /// take out the character before the caret, and say whether there was one
+    /// the whole thing at this index, as (where it starts, how many characters it takes): an
+    /// emoji and the marks on a letter are one thing to walk over and to take out, the way the
+    /// composer's own cursor walks them
+    fn whole_at(&self, at: usize) -> (usize, usize) {
+        use unicode_segmentation::UnicodeSegmentation;
+        let mut seen = 0;
+        for one in self.query.graphemes(true) {
+            let width = one.chars().count();
+            if seen + width > at {
+                return (seen, width);
+            }
+            seen += width;
+        }
+        (seen, 0)
+    }
+
+    /// take out the whole thing before the caret, and say whether there was one
     pub fn erase_before(&mut self) -> bool {
         let at = self.cursor();
         if at == 0 {
             return false;
         }
+        let (start, width) = self.whole_at(at);
+        let (start, end) = if width > 0 { (start, at) } else { (at - 1, at) };
         let byte = |at: usize| self.query.char_indices().nth(at).map_or(self.query.len(), |(byte, _)| byte);
-        self.query.replace_range(byte(at - 1)..byte(at), "");
-        self.set_cursor(at - 1);
+        self.query.replace_range(byte(start)..byte(end), "");
+        self.set_cursor(start);
         true
     }
 
-    /// take out the character under the caret, which is what delete means
+    /// take out the whole thing under the caret, which is what delete means
     pub fn erase_at(&mut self) -> bool {
         let at = self.cursor();
         if at >= self.query.chars().count() {
             return false;
         }
+        let (start, width) = self.whole_at(at);
+        let (start, end) = if width > 0 { (start, start + width) } else { (at, at + 1) };
         let byte = |at: usize| self.query.char_indices().nth(at).map_or(self.query.len(), |(byte, _)| byte);
-        self.query.replace_range(byte(at)..byte(at + 1), "");
-        self.set_cursor(at);
+        self.query.replace_range(byte(start)..byte(end), "");
+        self.set_cursor(start);
         true
     }
 
-    /// move the caret by characters, stopping at both ends
+    /// move the caret by whole things, stopping at both ends
     pub fn move_cursor(&mut self, delta: isize) {
         let end = self.query.chars().count();
-        let to = (self.cursor() as isize + delta).clamp(0, end as isize) as usize;
+        let now = self.cursor();
+        let to = if delta < 0 {
+            let (start, width) = self.whole_at(now);
+            if width > 0 && start < now {
+                // the caret is inside a thing, so it goes to where that thing starts
+                start
+            } else {
+                // the caret is on a boundary, so it goes to the start of the thing before
+                self.whole_at(now.saturating_sub(1)).0
+            }
+        } else if delta > 0 {
+            let (_, width) = self.whole_at(now);
+            (now + width.max(1)).min(end)
+        } else {
+            now
+        };
         self.set_cursor(to);
     }
 

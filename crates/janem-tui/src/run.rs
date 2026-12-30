@@ -12093,6 +12093,20 @@ mod tests {
         assert!(!app.settings_parts, "and the headings are back");
     }
 
+    /// the header's phrase for a call: the room, and whether the screen is going out with it
+    #[test]
+    fn the_header_says_which_call_the_account_is_in() {
+        let mut app = main_app();
+        assert_eq!(app.call_label(), None, "no call, nothing to say");
+        app.voice = Some("c6".to_owned());
+        let said = app.call_label().unwrap_or_default();
+        assert!(said.starts_with("in "), "a call says which room: {said}");
+        assert!(!said.contains("sharing"), "and nothing about a screen that is not going out");
+        app.sharing = true;
+        let said = app.call_label().unwrap_or_default();
+        assert!(said.ends_with("sharing"), "sharing is said too: {said}");
+    }
+
     #[test]
     fn a_nickname_is_typed_into_the_card_and_esc_lets_go_of_it() {
         let mut app = main_app();

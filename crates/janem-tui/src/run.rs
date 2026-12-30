@@ -8121,11 +8121,10 @@ fn chores(app: &App) -> Vec<(String, Action)> {
             _ => "mute for".to_owned(),
         };
         out.push((words.to_owned(), Action::None));
-        // Discord offers unmute only where something is muted, so it is offered here only when
-        // the standing says so: offering it with nothing known reads as a guess
-        if held.is_some_and(|now| now.muted) {
-            out.push(("unmute".to_owned(), Action::Chore(Chore::Mute { guild, channel, minutes: None })));
-        }
+        // the row stays even when nothing is known to be muted: a list in janem dims the row
+        // that would change nothing rather than hiding it, and that rule beats following
+        // Discord's own menu here, which offers unmute only on something muted
+        out.push(("unmute".to_owned(), Action::Chore(Chore::Mute { guild, channel, minutes: None })));
     };
     // an open thread is what is being looked at, so it is what these are about, and so is the
     // post the cursor is on in a forum

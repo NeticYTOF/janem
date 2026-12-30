@@ -2946,6 +2946,8 @@ pub struct App {
     pub card_edit: Option<String>,
     /// which row of the card that is: the label the field is drawn on
     pub card_field: Option<String>,
+    /// whether the settings name their parts down one side whatever the card's width
+    pub settings_parts: bool,
     /// the person signed out, and this run ends so the sign-in screen can come up
     pub sign_out_now: bool,
     /// discord refused the session, and this run ends so the sign-in screen can come up
@@ -3024,6 +3026,7 @@ impl App {
             card_here: false,
         card_edit: None,
         card_field: None,
+        settings_parts: false,
             card_return: None,
             media: std::cell::RefCell::new(crate::media::ImageCache::new()),
             sharp: Default::default(),
@@ -7510,6 +7513,11 @@ pub(crate) const PALETTE: &[(&str, crate::keymap::Binding, &str)] = {
         ("send a message", Binding::Compose, "compose"),
         ("write it in your editor", Binding::OpenInEditor, "compose"),
         ("paste what you copied", Binding::PasteClipboard, "compose"),
+        (
+            "the settings parts down one side, or the headings over the rows",
+            Binding::SettingsParts,
+            "settings",
+        ),
         ("empty the box without sending it", Binding::ClearInput, "compose"),
         (
             "take the last file off the message",

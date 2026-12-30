@@ -239,7 +239,8 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     // the settings are read as parts, so a dialog names its parts down one side instead of
     // heading the rows they lead to, and the rows sit to the right of that column
     let sections =
-        (kind == OverlayKind::Settings && wide >= 52).then(|| settings_sections(overlay));
+        (kind == OverlayKind::Settings && (wide >= 52 || app.settings_parts))
+            .then(|| settings_sections(overlay));
     let col = sections
         .as_ref()
         .map(|parts| parts.iter().map(|(name, _)| cell_width(name)).max().unwrap_or(0) + 3)

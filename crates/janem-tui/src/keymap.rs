@@ -21,6 +21,8 @@ pub enum Binding {
     Quit,
     /// start typing a message
     Compose,
+    /// the parts of the settings down one side, or the headings over their rows
+    SettingsParts,
     /// show the key list
     Help,
     /// open settings
@@ -258,7 +260,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 109] = [
+    pub const ALL: [Binding; 110] = [
         Binding::RemoveLastAttachment,
         Binding::CopyChannelId,
         Binding::MoveDown,
@@ -325,6 +327,7 @@ impl Binding {
         Binding::VoiceNext,
         Binding::VoicePrev,
         Binding::ShareScreen,
+    Binding::SettingsParts,
         Binding::Camera,
         Binding::NoiseFilter,
         Binding::AttachFile,
@@ -403,6 +406,7 @@ impl Binding {
         Binding::PaneNarrower => "pane-narrower",
         Binding::PaneHide => "pane-hide",
         Binding::ShareScreen => "share-screen",
+        Binding::SettingsParts => "settings-parts",
         Binding::Camera => "camera",
         Binding::NoiseFilter => "noise",
         Binding::AttachFile => "attach",
@@ -518,6 +522,7 @@ impl Binding {
         Binding::PaneHide => "hide this list, or bring it back",
         Binding::PaneNarrower => "narrow the list you are in",
         Binding::ShareScreen => "share your screen, or stop sharing",
+        Binding::SettingsParts => "the settings parts down one side, or the headings over the rows",
         Binding::Camera => "send your camera, or stop sending",
         Binding::NoiseFilter => "turn the room filter on or off in a call",
         Binding::AttachFile => "pick a file to send with the next message",
@@ -1133,6 +1138,11 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         let mut chords = BTreeMap::new();
         chords.insert(("ctrl+x".to_owned(), 'a'), Binding::RemoveLastAttachment);
         chords.insert(("ctrl+x".to_owned(), 'c'), Binding::CopyChannelId);
+        // the parts of the settings are a column once the card is wide enough, and a chord
+        // puts them down the side at any width, so the two shapes can be tried against each
+        // other without resizing the terminal. y, because every letter that would say what it
+        // does is taken by a row of its own and a layout choice has no row to speak for it
+        chords.insert(("ctrl+x".to_owned(), 'y'), Binding::SettingsParts);
         // no plain letter is left for closing a thread, so it is a chord, the way taking a
         // file off a message is: ctrl+x a is that one and ctrl+x c copies the channel
         chords.insert(("ctrl+x".to_owned(), 't'), Binding::CloseThread);

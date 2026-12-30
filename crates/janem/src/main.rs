@@ -742,6 +742,11 @@ fn main() -> anyhow::Result<()> {
                     // the same prompt the menu opens, so the frame is the one a person sees
                     app.rename_thread_prompt(&row.id, &row.name);
                 }
+            } else if kind == "settings-parts" {
+                // the settings with their parts down one side at a card too narrow for them,
+                // which is the shape the chord calls up
+                app.open_overlay(janem_tui::OverlayKind::Settings);
+                app.settings_parts = true;
             } else if kind == "form-list" {
                 // a list opened from a form: the form stays under it, and the list has to
                 // leave the form readable rather than showing stray corners at the edge

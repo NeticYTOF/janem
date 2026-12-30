@@ -1766,6 +1766,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
         Some(crate::keymap::Binding::RingAgain) => ring_again(app),
         Some(crate::keymap::Binding::ThreadPace) => open_pace_lengths(app),
             Some(crate::keymap::Binding::OwnProfile) => open_own_card(app),
+            Some(crate::keymap::Binding::SettingsParts) => toggle_settings_parts(app),
             Some(other) => {
                 app.notice = Some(format!("{} has no chord yet", other.name()));
                 Action::None
@@ -4035,6 +4036,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
             });
             Action::None
         }
+        Binding::SettingsParts => toggle_settings_parts(app),
         Binding::ShareScreen => {
             // s shares the screen into the call and stops it again. one key, two
             // directions, and the status line says which one just happened
@@ -8539,6 +8541,19 @@ fn pick_chore(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
     action
 }
 
+/// the parts of the settings down one side, or the headings over their rows: a card wide
+/// enough names its parts in a column, and this calls them down the side at any width so the
+/// two shapes can be judged against each other without resizing the terminal
+fn toggle_settings_parts(app: &mut App) -> Action {
+    app.settings_parts = !app.settings_parts;
+    app.notice = Some(if app.settings_parts {
+        "the settings parts are down one side".to_owned()
+    } else {
+        "the settings parts are headings again".to_owned()
+    });
+    Action::None
+}
+
 /// close the thread under the keys, said the same way whether a key or a chord asks
 fn close_thread(app: &mut App) -> Action {
     let Some(thread) = about_here(app) else {
@@ -12048,6 +12063,34 @@ mod tests {
             "and k comes back up"
         );
         assert!(app.card_edit.is_none(), "nothing was being typed into");
+    }
+
+    /// ctrl+x p calls the settings parts down one side at any width, and puts them back
+    #[test]
+    fn the_settings_parts_can_be_called_down_one_side_and_put_back() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Settings);
+        assert!(!app.settings_parts, "the settings start as headings over their rows");
+        let chord = crossterm::event::KeyEvent::new(
+            KeyCode::Char('x'),
+            crossterm::event::KeyModifiers::CONTROL,
+        );
+        assert_eq!(handle_key(&mut app, chord), Action::None);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('y'))), Action::None);
+        assert!(app.settings_parts, "the parts are down one side now");
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Settings),
+            "and the settings are still the thing that is open"
+        );
+        // the same chord puts the headings back
+        let chord = crossterm::event::KeyEvent::new(
+            KeyCode::Char('x'),
+            crossterm::event::KeyModifiers::CONTROL,
+        );
+        let _ = handle_key(&mut app, chord);
+        let _ = handle_key(&mut app, key(KeyCode::Char('y')));
+        assert!(!app.settings_parts, "and the headings are back");
     }
 
     #[test]

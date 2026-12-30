@@ -3481,6 +3481,21 @@ impl App {
         self.self_deaf.get()
     }
 
+    /// the call the account is in, in one phrase for the header: the room it is in, and
+    /// whether the screen is going out with it. the strip over the conversation says the same
+    /// thing at length and says how to leave; this is the one mark that says a call is on at
+    /// all, above everything else
+    pub fn call_label(&self) -> Option<String> {
+        let channel = self.voice.as_deref()?;
+        let room = channel_name(channel);
+        Some(match (room.trim().is_empty(), self.sharing) {
+            (true, true) => "in a call, sharing".to_owned(),
+            (true, false) => "in a call".to_owned(),
+            (false, true) => format!("in {room}, sharing"),
+            (false, false) => format!("in {room}"),
+        })
+    }
+
     /// remember being deafened in the file, so the next start comes up the same way
     pub fn deafened_set(&mut self, on: bool) {
         self.self_deaf.set(on);

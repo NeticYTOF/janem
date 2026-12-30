@@ -36,6 +36,15 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, area: Rect) {
         }
         right.push(Span::styled(format!("{} deafened", theme.icons.deafened), theme.style(Token::Warn)));
     }
+    // and the call the account is in, which is the other thing worth saying above the
+    // panes: the strip over the conversation says the room and how to leave it, and this
+    // says one is going at all
+    if let Some(call) = app.call_label() {
+        if !right.is_empty() {
+            right.push(Span::raw("  "));
+        }
+        right.push(Span::styled(call, theme.style(Token::Info)));
+    }
     let wide = paint::width_of(&right) as u16;
     let began = paint::width_of(&left) as u16;
     // a line with no room for both would run them together, and the name is the one that

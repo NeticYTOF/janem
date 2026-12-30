@@ -135,6 +135,10 @@ struct Cli {
     #[arg(long, global = true)]
     deafened: bool,
 
+    /// draw the dumped frame as an account in a call, for checking the header's mark
+    #[arg(long, global = true)]
+    in_call: bool,
+
     #[command(subcommand)]
     command: Option<Cmd>,
 }
@@ -213,6 +217,11 @@ fn main() -> anyhow::Result<()> {
         }
         if cli.deafened {
             app.self_deaf.set(true);
+        }
+        if cli.in_call {
+            // a call is on: the header says so, and the strip over the conversation says the
+            // room and how to leave it
+            app.voice = Some("c6".to_owned());
         }
         if let Some(version) = &cli.latest {
             app.latest = std::sync::Arc::new(std::sync::Mutex::new(Some(version.clone())));

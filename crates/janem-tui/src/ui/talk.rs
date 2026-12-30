@@ -38,6 +38,9 @@ pub struct Memory {
     laid: HashMap<String, (u64, Rc<Vec<Said>>)>,
     /// the screen rows each message was drawn on last frame
     rows: HashMap<String, (u16, u16)>,
+    /// where each message started in line space last frame, by its id: a message that goes
+    /// keeps the room it had where it stood, not at the end of the conversation
+    spots: HashMap<String, usize>,
     /// the lines of a message that has gone, and where they were, while they take to leave
     going: HashMap<String, ((u16, u16), Rc<Vec<Said>>)>,
     /// how many rows those lines are holding, kept from the frame the message went so the
@@ -292,6 +295,9 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
         }
         state.finish()
     };
+    // where each message stood last frame, so one that goes can hold its own place
+    let was_spots = std::mem::take(&mut app.talk.borrow_mut().spots);
+    let mut spots: HashMap<String, usize> = HashMap::with_capacity(app.snapshot.messages.len());
     let mut before_this = std::mem::take(&mut app.talk.borrow_mut().laid);
     let mut laid = HashMap::with_capacity(app.snapshot.messages.len());
     for (index, message) in app.snapshot.messages.iter().enumerate() {
@@ -365,9 +371,11 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
         pieces.extend((0..lines.len()).map(|line| Piece::Line(index, Rc::clone(&lines), line)));
         laid.insert(id, (from, lines));
         spans.push((start, pieces.len().saturating_sub(1)));
+        spots.insert(message.id.clone(), start);
     }
 
     app.talk.borrow_mut().laid = laid;
+    app.talk.borrow_mut().spots = spots;
 
     // a message that has gone is drawn for the moment it takes to leave: where it was, under
     // what is still there, veiled toward the paper, the way a row of a list is
@@ -403,22 +411,43 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
     // seen. the count comes from the frame the message went, and on that very frame from the
     // rows it had last frame, since `going` is only filled later in this one; the room comes
     // back on the frame after it has gone
-    let gone_now: usize = {
+    // the room a message that has gone leaves is held where it stood, not at the end of the
+    // conversation: held at the end, everything under a message taken out of the middle slid
+    // up into the gap and the air turned up at the bottom instead
+    {
         let memory = app.talk.borrow();
         let live: std::collections::HashSet<&str> =
             app.snapshot.messages.iter().map(|row| row.id.as_str()).collect();
-        memory
-            .rows
-            .iter()
-            .filter(|(id, _)| !live.contains(id.as_str()))
+        let mut placed: Vec<(usize, usize)> = Vec::new();
+        let mut at_end = 0usize;
+        for (id, spot) in &was_spots {
+            if live.contains(id.as_str()) {
+                continue;
+            }
             // one more than the rows: the air that separates it from the message above goes
             // with it, and without that the window scrolls back a row and everything below
             // slides down while the fade runs
-            .map(|(_, rows)| usize::from(rows.1.saturating_sub(rows.0)) + 2)
-            .sum()
-    };
-    let going_lines = app.talk.borrow().reserved.max(gone_now);
-    pieces.extend((0..going_lines).map(|_| Piece::Air));
+            let lines = match (memory.going.get(id), memory.rows.get(id)) {
+                (Some((_, lines)), _) => lines.len() + 1,
+                // the frame it went: its rows are only known from where they were drawn
+                (None, Some(rows)) => usize::from(rows.1.saturating_sub(rows.0)) + 2,
+                _ => continue,
+            };
+            if *spot <= pieces.len() {
+                placed.push((*spot, lines));
+            } else {
+                at_end += lines;
+            }
+        }
+        placed.sort_by_key(|(spot, _)| *spot);
+        // from the top down, so a place already counted for stays a place
+        for (spot, lines) in placed.into_iter().rev() {
+            for _ in 0..lines {
+                pieces.insert(spot, Piece::Air);
+            }
+        }
+        pieces.extend((0..at_end).map(|_| Piece::Air));
+    }
     let full = inner.height as usize;
     let lines = pieces.len();
     if inner.height >= 16

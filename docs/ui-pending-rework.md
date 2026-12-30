@@ -27,8 +27,11 @@ not the code.
 4. the three rows left that are real work, with what each needs first (`SHELL-007e` is done:
    `App::search_scope` is the enum, the box says which of the three it is looking at, and the
    people are narrowed out of `snapshot.members` with nothing asked of discord):
-   - `POPUP-028` the strip of titles in the gif picker: there is no category concept to put in
-     a strip; the picker only has a query, so this one starts at the discord side.
+   - `POPUP-028` the strip of titles in the gif picker is done: the categories come back from the
+     trending answer the picker already asks for (`SearchGifs` with an empty query fetches them and
+     sends `ClientEvent::GifCategories`), and `ui/popup.rs` draws them as a strip above the gifs.
+     `Command::FetchGifCategories` is the one piece that never ran, and it is redundant - the
+     trending fetch does the same work in the same breath (found 31 Dec).
    - `SHELL-010` is done: a leader chord can begin with a key that is not a letter, because the
      leader window and the `[leader_chords]` reader both take a written key now instead of one
      character. the defaults table is still plain chars, so no help line moved.

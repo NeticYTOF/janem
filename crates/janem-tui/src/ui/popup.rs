@@ -964,8 +964,14 @@ fn rows(
         // a value that had more to say than its column allows says it under the label
         if let Some((said, token)) = under {
             // the words go on under the row whole, over as many lines as they take and no
-            // more than three: a card four rows taller hides the way out of it
-            for line in wrap(&said, room.saturating_sub(2)).into_iter().take(3) {
+            // more than three: a card four rows taller hides the way out of it. a value that
+            // still has more to say ends its last line with an ellipsis rather than stopping
+            // mid-sentence as if that were the end of it
+            let wrapped = wrap(&said, room.saturating_sub(2));
+            let more = wrapped.len() > 3;
+            let last = wrapped.len().min(3);
+            for (at, line) in wrapped.into_iter().take(3).enumerate() {
+                let line = if more && at + 1 == last { format!("{line}\u{2026}") } else { line };
                 owners.push(None);
                 out.push(Row {
                     left: vec![Span::raw("  "), Span::styled(line, theme.style(token))],

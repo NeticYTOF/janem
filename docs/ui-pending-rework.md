@@ -2255,3 +2255,21 @@ written but not yet through the gate (this machine only compiles between 4am and
   last because, once it is in place, the card has no plain prompt row left for that card-return
   test to open.
 
+
+## written, waiting on the gate (30 Dec, branch `work/agent-ui`)
+
+- the header names the call the account is in: `App::call_label` says the room and whether the
+  screen is going out with it, `ui/head.rs` puts it at the far end beside the deafened mark, and
+  `--in-call` draws a dumped frame in that state.
+- a line longer than a typed card scrolls to keep the caret in it, instead of always showing its
+  end and drawing a caret in the dropped part at the left edge.
+- the caret in a typed line walks and erases a whole emoji rather than half of one, through
+  `Overlay::whole_at` and unicode-segmentation, the way the composer's cursor already did.
+- the room a deleted message leaves is held where it stood rather than at the end of the
+  conversation, so a message taken out of the middle no longer slides everything under it up.
+  `a_message_deleted_out_of_the_middle_does_not_move_what_is_under_it` is un-ignored and is the
+  proof.
+- `ctrl+x y` calls the settings parts down one side at any width and puts the headings back.
+
+none of it has been through a suite or a frame yet; the 4am window takes them in that order.
+

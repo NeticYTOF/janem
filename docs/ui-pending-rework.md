@@ -2280,9 +2280,10 @@ none of it has been through a suite or a frame yet; the 4am window takes them in
 - **a value under the label or beside it**: mixed, as it is. a value that fits beside the name is
   read faster there, and Discord's own member and thread rows do the same; only one that does not
   fit goes under. two rows of different heights is the cost, and it is the smaller one.
-- **a forum post is called a post**: over a forum the row says "tell me when this post moves", over
-  a thread "tell me when it moves", which is how Discord's own menu words it. one word for both
-  would be tidier in janem and wrong about what the thing is.
+- **a forum post is called "it", the same as a thread**: Discord's own menu says "this post" over a
+  post, and following it would need a second label - and every list looks a row up by its words, so a
+  second label is a second key in three places. consistency inside janem wins: one word, right about
+  the thread and vague about the post, recorded in the code where the row is built.
 - **the tenth row keeps no number**: two digits would need a second keypress or a timeout, and
   either one makes the first nine slower to reach than they are now. the box says "1 to 9 pick" and
   the tenth row is walked to, which is one key more and never wrong.

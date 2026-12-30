@@ -424,7 +424,15 @@ fn main() -> anyhow::Result<()> {
                 if matches!(app.focus, janem_tui::app::Pane::Guilds | janem_tui::app::Pane::Channels) {
                     app.chores.clear();
                     app.open_overlay(janem_tui::OverlayKind::RowActions);
-                } else if let Some(member) = app.snapshot.members.first() {
+                } else if let Some(member) = app
+                    .snapshot
+                    .members
+                    .iter()
+                    // somebody other than the account holder: a person's own rows are a real
+                    // list, but a duller thing to look at than somebody else's
+                    .find(|row| row.id != app.snapshot.me_id)
+                    .or_else(|| app.snapshot.members.first())
+                {
                     let id = member.id.parse().map(janem_discord::UserId).unwrap_or(janem_discord::UserId(0));
                     let name = member.name.clone();
                     janem_tui::open_person(&mut app, id, &name);

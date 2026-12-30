@@ -8131,7 +8131,14 @@ fn chores(app: &App) -> Vec<(String, Action)> {
         // everything about the thread in one list, which is where the form is reached from
         out.push(("everything about this thread".to_owned(), Action::None));
         // the levels are a step of their own, the way the server's are
-        out.push(("tell me when it moves".to_owned(), Action::None));
+        // a post in a forum is a post to the person reading it, so the row says so there. the
+        // same row over a thread says "it", which is what Discord's own menu says
+        let moves = if post {
+            "tell me when this post moves"
+        } else {
+            "tell me when it moves"
+        };
+        out.push((moves.to_owned(), Action::None));
         for (words, chore) in [
             ("follow this thread", Chore::Follow(thread, true)),
             ("stop following", Chore::Follow(thread, false)),
@@ -8508,7 +8515,9 @@ fn pick_chore(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
             Pane::Guilds => (news_rows(app), "notify me".to_owned()),
             _ => (channel_news_rows(app), "notify me".to_owned()),
         }),
-        "tell me when it moves" => Some((thread_news_rows(app), "tell me when it moves".to_owned())),
+        "tell me when it moves" | "tell me when this post moves" => {
+        Some((thread_news_rows(app), "tell me when it moves".to_owned()))
+    }
         words if words.starts_with("move ") => Some((move_rows(app), words.to_owned())),
         _ => None,
     };
@@ -8856,7 +8865,7 @@ pub(crate) fn key_beside(app: &App, action: &Action, words: &str) -> Option<Stri
     }
     let opening = match words {
         "mute for" => Some(Binding::MuteChannel),
-        "tell me when it moves" => Some(Binding::ThreadNews),
+        "tell me when it moves" | "tell me when this post moves" => Some(Binding::ThreadNews),
         // the levels row and the levels key open the same list on the rail and in a channel
         "notify me" => Some(Binding::ServerLevels),
         // the row that turns the news off and back on is the key that does the same, and the

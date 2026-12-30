@@ -12165,7 +12165,7 @@ mod tests {
     /// an emoji in a typed line is one thing to walk over and one thing to take out
     #[test]
     fn an_emoji_in_a_typed_line_is_one_thing_to_walk_and_to_take_out() {
-        let mut overlay = Overlay::of(OverlayKind::Prompt, Vec::new());
+        let mut overlay = crate::app::Overlay::of(OverlayKind::Prompt, Vec::new());
         overlay.type_at_cursor("ab\u{1f389}c");
         assert_eq!(overlay.cursor(), 4, "the caret is at the end of what was typed");
         overlay.move_cursor(-1);

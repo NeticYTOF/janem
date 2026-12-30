@@ -3552,7 +3552,13 @@ impl App {
     /// all, above everything else
     pub fn call_label(&self) -> Option<String> {
         let channel = self.voice.as_deref()?;
-        let room = channel_name(channel);
+        let room = self
+            .snapshot
+            .channels
+            .iter()
+            .find(|row| row.id == channel)
+            .map(|row| row.name.clone())
+            .unwrap_or_default();
         Some(match (room.trim().is_empty(), self.sharing) {
             (true, true) => "in a call, sharing".to_owned(),
             (true, false) => "in a call".to_owned(),

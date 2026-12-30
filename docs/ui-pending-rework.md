@@ -1130,8 +1130,9 @@ What is rough:
 - "unmute" is still offered when nothing is known about the channel, because `as_it_stands` leaves
   rows in when the standing is missing. That is the old rule and it reads oddly next to one row that
   always opens.
-- The news levels ("notify me of everything", and the rest) are still flat in the list. POPUP-004
-  says so.
+- The news levels are a step of their own now: `news_rows` builds "everything", "mentions only" and
+  "nothing" behind the one row, with the level that holds marked "(now)", and a test holds that the
+  first list does not carry them. This bullet said the opposite until 30 Dec.
 
 
 ## A post is called a post when it is deleted (branch `work/agent-ui`, 2026-12-26)

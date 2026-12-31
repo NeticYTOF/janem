@@ -2389,3 +2389,19 @@ list), which is the roughness already written down under "the downloads list can
 done". a scope of its own settles both at once - it can be moved off delete, and the file says so.
 done (9a686b2): `clear_finished` in `[scope.downloads]`, with
 `the_downloads_delete_belongs_to_the_downloads_list` holding the reading and the file's own table.
+
+
+## The lines that name a key read it from the file (31 Dec, branch `work/agent-ui`)
+
+six lines spelled tab out by hand: the card's "tab the other half", the inbox's "tab for everywhere" and
+"tab for one server", the thread list's "tab for the server", and the search box's two lines, which are
+written once in `app.rs` and once in `run.rs`. moving tab off narrowing, or off the card's other half,
+would have left a line telling somebody to press a key that does nothing there. each now asks the keymap
+for that binding's first key (`first_label`), so the line and the key cannot disagree, and with the
+defaults the words come out exactly as they were, which is why no frame moves. the test
+`the_line_that_names_the_narrowing_key_reads_it_from_the_file` moves narrowing to `ctrl+y` in the file
+and reads the inbox's own title back (0cb553c).
+
+still spelled out, and the same job when the key they name is next moved: the two pane notices that say
+"tab goes round to the first" (`run.rs`, `PaneNext`), the forum's "a post here needs a tag, tab picks
+one" (the composer's own key), and the line above the box that names the suggestion keys.

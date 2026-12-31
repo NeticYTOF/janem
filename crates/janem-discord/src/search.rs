@@ -187,6 +187,25 @@ mod tests {
     }
 
     #[test]
+    fn has_image_wants_a_picture_and_not_only_a_file() {
+        let query = Query::parse("has:image");
+        assert!(!query.matches(&msg_at("look", "2026-02-02T10:00:00+00:00")), "no file at all");
+        let with = |id: &str, name: &str, kind: &str| -> Message {
+            serde_json::from_value(serde_json::json!({
+                "id": id,
+                "channel_id": "2",
+                "author": { "id": "3", "username": "agneya" },
+                "content": "look",
+                "timestamp": "2026-02-02T10:00:00+00:00",
+                "attachments": [{ "id": "9", "filename": name, "content_type": kind }]
+            }))
+            .expect("a message with a file")
+        };
+        assert!(query.matches(&with("5", "a.png", "image/png")));
+        assert!(!query.matches(&with("6", "a.pdf", "application/pdf")), "a document is not a picture");
+    }
+
+    #[test]
     fn an_unknown_filter_is_searched_as_words() {
         let query = Query::parse("has:unicorn");
         assert!(query.has.is_empty());

@@ -871,9 +871,10 @@ says so rather than the key doing nothing at all.
 
 What is rough:
 
-- Delete is the same key that takes a mention off the inbox, so it means "off this list" in two
-  places with two different lifetimes: the inbox row is told to discord, a download row is only
-  forgotten here.
+- Delete was the same key that takes a mention off the inbox, so it meant "off this list" in two
+  places with two different lifetimes. it is fixed (9a686b2): this list's key is its own,
+  `clear_finished` under `[scope.downloads]`, so it can be moved off delete without touching the
+  inbox's, and the file says so. `the_downloads_delete_belongs_to_the_downloads_list` holds it.
 - What was fetched is not deleted from the disk, only from the list. The path on the row is the only
   way back to the file.
 
@@ -2386,3 +2387,5 @@ the one worth doing first is the downloads list's delete: it is the same key as 
 different lifetime behind it (the inbox row is told to discord, a download row is only taken off the
 list), which is the roughness already written down under "the downloads list can be emptied of what is
 done". a scope of its own settles both at once - it can be moved off delete, and the file says so.
+done (9a686b2): `clear_finished` in `[scope.downloads]`, with
+`the_downloads_delete_belongs_to_the_downloads_list` holding the reading and the file's own table.

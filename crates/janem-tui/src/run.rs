@@ -16608,6 +16608,38 @@ mod tests {
     }
 
     #[test]
+    fn a_line_longer_than_the_card_is_dropped_from_the_front_and_not_from_the_caret() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Switcher);
+        // four letters at a time, so a run of them is a run no fixture name can answer for
+        let line = "aaaabbbbccccddddeeeeffffgggghhhhiiiijjjjkkkkllllmmmmnnnnoooopppp";
+        for letter in line.chars() {
+            handle_key(&mut app, key(KeyCode::Char(letter)));
+        }
+        // the caret is at the end of a line the card has no room for, so the front of the
+        // line is what goes: the caret stays in view and the letters beside it are the ones
+        // being edited, rather than the end of the line with a block at the left edge
+        let frame = crate::dump_frame(&app, 80, 24);
+        assert!(
+            !frame.contains("aaaabbbbcccc"),
+            "a line too long for the card drops its front:\n{frame}"
+        );
+        assert!(
+            frame.contains("mmmmnnnnoooopppp"),
+            "the end of the line, where the caret is, is the part on the frame:\n{frame}"
+        );
+        // and walking the caret back to the front brings the front back with it
+        for _ in 0..line.chars().count() {
+            handle_key(&mut app, key(KeyCode::Left));
+        }
+        let frame = crate::dump_frame(&app, 80, 24);
+        assert!(
+            frame.contains("aaaabbbbcccc"),
+            "the front of the line is on the frame again when the caret is:\n{frame}"
+        );
+    }
+
+    #[test]
     fn a_switcher_that_is_open_is_rebuilt_when_the_snapshot_changes() {
         let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
         let (sender, events) = tokio::sync::mpsc::channel(4);

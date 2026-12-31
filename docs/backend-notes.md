@@ -623,3 +623,60 @@ wants a fresh identify clears the session first (`gateway.rs:489-492`,
 an unparseable frame is skipped rather than ending the connection (`gateway.rs:511-514`);
 and the voice control loop treats two unanswered beats as lost (`voice.rs:761`), which is
 the check the gateway has as a bool and the voice side as a count.
+## the rate limiter, read for what it does not hold
+
+read on 31 december after the two tests below were added. nothing changed.
+
+### what is held
+
+a bucket is parked by a 429 that is not global, and only that bucket is
+(`a_bucket_refusal_parks_that_bucket_and_not_everything`, `ratelimit.rs:375-390`); a global
+park ends and `global_wait` reads zero again (`a_global_wait_comes_back_to_zero_when_it_is_over`,
+`ratelimit.rs:392-400`); two routes that discord counts apart stay apart
+(`an_edit_or_a_delete_is_not_throttled_by_a_read`, `sending_a_message_is_not_throttled_by_reading_the_channel`);
+a slot reserved and wasted comes back (`refund_gives_a_slot_back`); and a bucket that refills
+is refilled once rather than for every waiter (`everybody_who_waited_does_not_go_at_once`).
+
+### `global_wait` has no caller outside its own tests
+
+`global_wait` (`ratelimit.rs:210-217`) is documented as "how long everything is parked, for
+the status line", and nothing calls it. searching every crate finds it in `ratelimit.rs` and
+nowhere else: not in `rest.rs`, not in `client.rs`, not in the tui. so a global park is
+invisible to the person waiting through it, and the accessor written to show it is dead code
+of the same kind as `ConnectionState::Offline`. one of the two has to give: either the status
+line reads it, or the comment stops promising a reader.
+
+### a 429 that lands on a bucket nobody has learned yet
+
+`refused` (`rest.rs:371-383`) parks the bucket before any header from that response has been
+read, because `absorb_headers` (`rest.rs:402-422`) is what teaches the limiter a route's
+bucket id, and on a route's first 429 there is no id to teach it. `penalise`
+(`ratelimit.rs:199-207`) then makes a bucket under the route key itself. when the retry
+succeeds and `absorb_headers` finally learns the real bucket id, `observe`
+(`ratelimit.rs:160-170`) maps the route to that id and makes a second bucket, and the parked
+one is never read again: `reserve` looks up `inner.routes` first (`ratelimit.rs:104`). the
+park is silently dropped, on the one path where dropping it is how an account gets limited
+harder. whether it happens in practice turns on the order `absorb_headers` and `refused` are
+called in for a 429 response, which is the next thing to read in `rest.rs`; the fix shape is
+to read the headers of a refused response before parking, or to key the park by route when no
+bucket is known and move it when one is.
+
+### what has no test at all
+
+- `absorb_headers` (`rest.rs:402-422`): the four header names, the float `reset-after`, and
+  the rule that a response carrying none of bucket, limit or remaining teaches nothing
+  (`rest.rs:419`). a misspelled header here costs a bucket that never fills up until the
+  account is refused, and nothing would say so.
+- `refused` (`rest.rs:371-383`): the slow mode branch that returns without parking anything
+  (`rest.rs:376-378`), and the one second default when a 429 body has no `retry_after`
+  (`rest.rs:374`; the parsing itself is tested in `error.rs` at
+  `retry_after_is_read_from_the_body` and `the_class_of_a_status_and_a_body`, but the
+  limiter side is not).
+- `turn` handing back a wait too long to sit through (`rest.rs:394-397`): that a ten minute
+  park becomes an error rather than a sleep is the difference between a client that says
+  "wait 10 minutes" and one that looks hung.
+- `observe` with only a `reset-after` and no bucket, limit or remaining: dropped whole by
+  `rest.rs:419`, which is either right or a lost bucket, and no test says which was meant.
+
+these four are written down rather than written, because a new test in `rest.rs` has to be
+compiled to be worth anything and the only compile tonight is the 04:00 gate.

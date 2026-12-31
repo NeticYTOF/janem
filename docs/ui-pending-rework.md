@@ -2456,6 +2456,9 @@ proof.
   not `Ready`. the `loading` dump state its frame recipe names is in `bin/main.rs`.
 - `POPUP-017` holds: `discord/ask.rs` has `person_rows` and the ask is answered as a list that walks.
 
+- `POPUP-016` holds: the viewer's `draw_picture` takes the whole frame and gives back only the status line, so
+  there is no full screen to toggle into, and `z` is `ZoomToggle`'s default with `viewer_key` walking the files,
+  saving, opening and copying the link.
 - `SHELL-015` holds: `one_click` is a settings field that starts on, `run.rs` consults it where a click on a row
   is turned into an open, `bin/main.rs` reads it from `[ui] one_click`, and `one_click_opening_is_a_setting_and_the_row_says_which_way_it_is`
   holds the setting and its row. the row named a frame and no test; it names the test now.

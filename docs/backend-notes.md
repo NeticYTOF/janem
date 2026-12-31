@@ -314,6 +314,24 @@ the pile is a list of features, so the parts that are plumbing have no row of th
   `a_stopped_attempt_is_never_heard_from_again`. the no-room-to-start sentence and `check_token`, which turns an
   auth failure into something a person can act on, have no test: one needs a machine to go wrong, the other a
   network.
+- `error.rs` - one error type for the whole backend, with a class the interface switches on instead of matching
+  strings: auth, permission, rate limit, network, protocol, internal. an http answer is mapped by its status, with
+  discord's own message and code kept beside the sentence rather than folded into it, because the code is what a
+  person quotes when they report the thing. a 429 carries the wait and whether it was global, and a body that is
+  not json is still an error with a sentence saying there was no message. `message()` is what may go on screen: no
+  token, no headers, and a rate limit said in seconds. four tests: `classes_map_from_status`,
+  `retry_after_is_read_from_the_body`, `a_refused_body_keeps_discords_message_and_code` and
+  `a_body_that_is_not_json_is_still_an_error_with_a_sentence`. the last of those pins a decision rather than a
+  fact: a 502 that is not json comes back as `Protocol`, which is recorded as an open question at the top of this
+  file and deliberately not changed.
+- `lib.rs` - the crate's public surface and its two numbers: `MAX_UPLOAD_BYTES` at 10 MiB and `MESSAGE_LIMIT` at
+  2000 characters, with `Limits` for what an account and a server actually allow. nitro takes the message to 4000
+  characters and the file to 500 MiB, the cheaper tiers to 50 MiB, a boosted server to 50 or 100 MiB, and any
+  `MAX_FILE_SIZE_<n>_MB` feature takes the largest of them. `size_words` says a size the way a person reads it:
+  kilobytes under a megabyte, so nothing reads as "0 mb", and one decimal above it, so a file just over a limit
+  does not read as a whole megabyte over. no tests in the file: `size_words` is held by
+  `a_file_that_weighs_too_much_is_named_with_its_size` in `rest.rs` ("2 kb" and "10.0 mb"), and `Limits` by
+  `how_much_a_message_takes_is_up_to_the_account_and_the_server` in `state.rs`.
 and the honest boundary of the voice work above: none of it touches a real microphone, speaker, camera or
 screen. the three ignored tests are the only ones that do, and they are ignored on purpose (see the top of this
 file).

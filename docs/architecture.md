@@ -66,9 +66,11 @@ replace it with the real one without guessing.
   one for the heartbeat, one for rest dispatch, one per long-lived subscription.
 - the interface runs a single loop on the main thread: poll input with a timeout,
   drain backend events, draw if anything changed.
-- the two talk over bounded channels in both directions. A full event channel
-  drops the oldest *low value* events (presence churn, typing) and never drops
-  message, ready or error events. The drop rule lives in the backend.
+- the two talk over bounded channels in both directions - 256 commands, 2048
+  events, 4096 signals - and the backend waits on them rather than dropping: a full
+  event channel holds the sender, so a message event cannot be lost behind a burst of typing.
+  The one place that does not wait is the gateway, which hands what it reads to an unbounded
+  line with a task in front of it, so a slow reader cannot stall the socket.
 
 Nothing in the interface blocks on the backend. Every operation that can take
 time has a visible pending state in `ui-spec.md`.

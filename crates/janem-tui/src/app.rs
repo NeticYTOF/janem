@@ -5417,17 +5417,20 @@ impl App {
                         key: (words == "no")
                             .then(|| "n".to_owned())
                             .or_else(|| words.starts_with("yes").then(|| "y".to_owned()))
-                            .or_else(|| (at < 9).then(|| (at + 1).to_string())),
+                            // 0 is the tenth, the key a poll's last answer already takes, so
+                            // the row after the ninth is one key away rather than a walk
+                            .or_else(|| (at < 9).then(|| (at + 1).to_string()))
+                            .or_else(|| (at == 9).then(|| "0".to_owned())),
                         // and the chord that does the same thing sits in the column beside it,
                         // so the list teaches the key to somebody who opened the list
                         description: crate::run::key_beside(self, action, words),
                     })
                     .collect();
                 let mut overlay = Overlay::of(kind, items);
-                // the numbers stop at nine, so a longer list says what they are for rather than
-                // leaving its last rows looking like they cannot be picked
+                // the numbers run one to nine and then nought for the tenth, so a longer list
+                // says what they are for rather than leaving its last row looking unpickable
                 if overlay.items.len() > 9 {
-                    overlay.hint = Some(format!("1 to 9 pick   {}", kind.hint(&self.keymap)));
+                    overlay.hint = Some(format!("1 to 9 pick, 0 the tenth   {}", kind.hint(&self.keymap)));
                 }
                 overlay
             }

@@ -2253,9 +2253,11 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 return Action::Ack { channel, message };
             }
             // a digit gives the reaction on that row without walking to it: the list is long
-            // and the one wanted is usually a few rows down, which is how the reference does it
-            KeyCode::Char(digit @ '1'..='9') if kind == OverlayKind::Reactions => {
-                let at = digit as usize - '1' as usize;
+            // and the one wanted is usually a few rows down, which is how the reference does it.
+            // nought is the tenth, the key a poll's last answer takes, so the tenth row is one
+            // key away like the nine above it
+            KeyCode::Char(digit @ '0'..='9') if kind == OverlayKind::Reactions => {
+                let at = if digit == '0' { 9 } else { digit as usize - '1' as usize };
                 let row = app.overlay.as_ref().and_then(|overlay| {
                     let rows = overlay.filtered();
                     rows.get(at).map(|item| crate::app::OverlayItem {
@@ -21542,6 +21544,42 @@ mod tests {
                 emoji: sent,
             },
             "the digit gave the reaction on row {at}"
+        );
+    }
+
+    #[test]
+    fn nought_gives_the_reaction_on_the_tenth_row() {
+        use janem_discord::permission;
+        let mut app = main_app();
+        app.granted = Some(permission::REACT);
+        // ten emoji from elsewhere, so the list is longer than the nine digits reach
+        app.far_emojis = (0..10)
+            .map(|at| {
+                let emoji = crate::app::EmojiRow {
+                    id: (100 + at).to_string(),
+                    name: format!("far{at}"),
+                    animated: false,
+                };
+                ((900 + at).to_string(), "elsewhere".to_owned(), emoji)
+            })
+            .collect();
+        app.open_overlay(OverlayKind::Reactions);
+        let rows: Vec<Option<String>> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|item| item.description.clone()).collect())
+            .unwrap_or_default();
+        assert!(rows.len() > 9, "the list is longer than the digits reach: {}", rows.len());
+        let tenth = rows[9].clone().expect("a reaction to send on the tenth row");
+        let said = handle_key(&mut app, key(KeyCode::Char('0')));
+        assert_eq!(
+            said,
+            Action::React {
+                channel: app.reading_channel().unwrap_or_default(),
+                message: app.selected_message().map(|message| message.id.clone()).unwrap_or_default(),
+                emoji: tenth,
+            },
+            "nought gave the reaction on the tenth row"
         );
     }
 

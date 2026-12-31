@@ -2438,3 +2438,20 @@ nobody can find. `the_news_levels_a_step_of_their_own` was a typo for the test t
 `the_news_levels_are_a_step_of_their_own`, and is corrected. the names this check could compare were
 the ones written in backticks, and beyond these two none of them came back missing; a test named
 without backticks was not checked.
+
+
+## Rows of the pile read against the code again (31 Dec, branch `work/agent-ui`)
+
+the pile's rule is that a row carries either a test name or a frame recipe, so each of these was opened
+and checked rather than trusted. nothing here was compiled or framed tonight, so this is reading, not
+proof.
+
+- `SHELL-012` (the notice card) was the one row with neither a test nor a frame recipe: it cited three
+  commits and nothing else. it has a test now (`a_notice_is_a_card_when_there_is_room_and_none_when_there
+  _is_not`, f466ecb) holding that the card is drawn where there is room and not drawn where there is not,
+  and the row says plainly that the card's width being its longest line plus two edges and two cells of
+  padding, and the words the one-line fallback keeps, are read in the code and not yet held.
+- `SHELL-013` (the bars that breathe) holds as written: `ui/talk.rs` `nothing_said` draws seven bars from
+  `[0.1, 0.62, 0.38, 0.0, 0.08, 0.5, 0.7]`, each lit by `motion.breath`, and only while the connection is
+  not `Ready`. the `loading` dump state its frame recipe names is in `bin/main.rs`.
+- `POPUP-017` holds: `discord/ask.rs` has `person_rows` and the ask is answered as a list that walks.

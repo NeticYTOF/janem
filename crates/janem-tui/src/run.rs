@@ -10557,6 +10557,27 @@ mod tests {
     }
 
     #[test]
+    fn a_draft_is_written_down_when_the_channel_changes() {
+        let mut app = main_app();
+        let path = std::env::temp_dir().join(format!("janem-switch-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        app.drafts_path = Some(path.clone());
+        // words in the box, then the channel changes: putting them away writes the file
+        let channel = app.reading_channel().expect("a channel to write in");
+        app.composer = "kept on the way out".to_owned();
+        app.stash_draft();
+        assert_eq!(app.drafts.get(&channel).map(String::as_str), Some("kept on the way out"));
+        let text = std::fs::read_to_string(&path).expect("the draft was written as it was put away");
+        assert!(text.contains("kept on the way out"), "{text}");
+        // and a restart reads that back without anybody having quit first
+        let mut again = main_app();
+        again.drafts_path = Some(path.clone());
+        again.load_drafts();
+        assert_eq!(again.drafts.get(&channel).map(String::as_str), Some("kept on the way out"));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
     fn copying_a_message_has_a_link_to_put_on_the_clipboard() {
         let mut app = main_app();
         app.channel_index = app

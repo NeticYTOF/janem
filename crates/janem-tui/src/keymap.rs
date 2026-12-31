@@ -696,7 +696,7 @@ impl Binding {
     /// another thing out in the lists, and the file writes it where it belongs
     pub const fn scopes(self) -> &'static [&'static str] {
         match self {
-            Binding::ForgetRow => &["inbox"],
+            Binding::ForgetRow => &["inbox", "answers"],
             Binding::TickPoll => &["poll"],
             Binding::OtherHalf => &["profile"],
             Binding::ClearFinished => &["downloads"],

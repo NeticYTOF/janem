@@ -2126,17 +2126,22 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
             }
             // a key that belongs to this overlay is read from the overlay's own table, so the
             // same key can mean something else out in the lists
-            _ if app
-                .keymap
-                .lookup_in_scope(&key, kind.scope())
-                .is_some_and(|binding| binding == crate::keymap::Binding::ForgetRow) =>
+            // the key belongs to two lists now - the inbox and the answers list - so the arm
+            // says which one it is reading rather than leaving that to the scope alone
+            _ if kind == OverlayKind::Inbox
+                && app
+                    .keymap
+                    .lookup_in_scope(&key, kind.scope())
+                    .is_some_and(|binding| binding == crate::keymap::Binding::ForgetRow) =>
             {
                 return match app.forget_inbox_row() {
                     Some(id) => Action::Chore(janem_discord::Chore::Forget(id)),
                     None => Action::None,
                 };
             }
-            KeyCode::Delete if kind == OverlayKind::Answers => {
+            // a row of the answers list is a mention too, and taking it off tells discord the
+            // same way the inbox's does, so it is the same key read in another list
+            _ if kind == OverlayKind::Answers && in_scope == Some(Binding::ForgetRow) => {
                 let on = app.overlay.as_ref().map(|overlay| overlay.selected);
                 let row = on.and_then(|at| app.answers.get(at)).filter(|row| row.mention);
                 let Some(id) = row.and_then(|row| row.message) else { return Action::None };
@@ -18642,6 +18647,24 @@ mod tests {
             !title.contains("tab"),
             "and it does not name the one it used to: {title}"
         );
+    }
+
+    #[test]
+    fn the_inboxs_delete_is_read_in_the_answers_list_too() {
+        let keymap = crate::keymap::Keymap::defaults();
+        let delete = KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE);
+        // one key, two lists: taking a row off the inbox and taking a mention off the answers
+        // list are the same act, so they are the same binding read in two scopes
+        assert_eq!(
+            keymap.lookup_in_scope(&delete, "answers"),
+            Some(crate::keymap::Binding::ForgetRow),
+            "the answers list reads the inbox's key"
+        );
+        assert_eq!(keymap.lookup(&delete), None, "and nothing out in the lists does");
+        assert!(keymap.conflicts().is_empty(), "{:?}", keymap.conflicts());
+        let text = keymap.to_toml();
+        let at = text.find("[scope.answers]").expect("the answers list has a table of its own");
+        assert!(text[at..].contains("forget_row"), "{text}");
     }
 
     #[test]

@@ -1197,9 +1197,11 @@ the list a person sees rather than a copy of it.
 
 What is rough:
 
-- The dump takes the first person in the member list, which in the demo snapshot is the account
-  holder, so its frame reads "do what to aarav". A person's own rows are a real list; they are just
-  a duller thing to look at than somebody else's.
+- ~~The dump takes the first person in the member list, which in the demo snapshot is the account
+  holder, so its frame reads "do what to aarav".~~ Fixed in d5a8da7: the fixture takes the first
+  person who is not the account holder, and falls back to the first one only when there is nobody
+  else. A person's own rows are a real list; they are just a duller thing to look at than somebody
+  else's, which is why the frame shows somebody else.
 - The title is the person's name as the list found it, so a nickname and a username show as
   whichever one the row carried.
 
@@ -1214,8 +1216,10 @@ when the rail has the keys, or the channel. It reads "do what to sleepy" over a 
 What is rough:
 
 - The rows about a person name the person too, from `open_person`, which is the next section.
-- The title is one line and the hint sits beside it, so a long channel name pushes the hint onto a
-  line of its own in a narrow card.
+- ~~The title is one line and the hint sits beside it, so a long channel name pushes the hint onto a
+  line of its own in a narrow card.~~ That is the design, not a leftover: `ui/popup.rs` shares the
+  row while the two fit and gives the keys one of their own when they do not (`stacked`), so the
+  narrow card is the case working rather than failing.
 
 For whoever dumps frames: the demo snapshot's channel ids are letters ("c1"), and the channel rows
 are built from the numeric id, so a dump with the keys on a server channel says "there is nothing to

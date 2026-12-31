@@ -18712,6 +18712,28 @@ mod tests {
     }
 
     #[test]
+    fn a_notice_is_a_card_when_there_is_room_and_none_when_there_is_not() {
+        let mut app = main_app();
+        app.wrong("that is not a thing you can do here");
+        // a window with room for a card: the card is drawn, the mouse is told where it went,
+        // and the words are on the frame
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(
+            app.regions.get().notice_card.is_some(),
+            "a card, at a size with room for one:\n{frame}"
+        );
+        assert!(frame.contains("not a thing you can do"), "the words are on the frame:\n{frame}");
+        // and a window with no room for one does not try to draw one over the conversation
+        let mut small = main_app();
+        small.wrong("that is not a thing you can do here");
+        let frame = crate::dump_frame(&small, 16, 5);
+        assert!(
+            small.regions.get().notice_card.is_none(),
+            "no room for a card, so none is drawn:\n{frame}"
+        );
+    }
+
+    #[test]
     fn a_click_on_the_and_more_row_opens_that_channels_threads() {
         let mut app = main_app();
         // the mock opens on the dms, and the dm list has no branches: a server's list is where

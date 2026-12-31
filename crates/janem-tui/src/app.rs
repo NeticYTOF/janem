@@ -7116,6 +7116,27 @@ mod tests {
     }
 
     #[test]
+    fn a_reaction_is_yours_only_when_the_row_says_so() {
+        let mut app = App::new(Theme::default());
+        app.snapshot = mock_snapshot();
+        let at = app.message_index;
+        app.snapshot.messages[at].reacted = vec![
+            (":cat:".to_owned(), "cat:5".to_owned()),
+            (":zebra:".to_owned(), "zebra:9".to_owned()),
+        ];
+        app.snapshot.messages[at].reactions_mine = vec![true, false];
+        let row = app.snapshot.messages[at].clone();
+        assert!(row.reacted_with("cat:5"), "the one the account made");
+        assert!(!row.reacted_with("zebra:9"), "and not the one somebody else made");
+        assert!(!row.reacted_with("cat"), "the label is not what is sent");
+        // a row with fewer flags than reactions is nobody's rather than everybody's
+        let mut short = row.clone();
+        short.reactions_mine = vec![true];
+        assert!(short.reacted_with("cat:5"));
+        assert!(!short.reacted_with("zebra:9"), "a missing flag is not a yes");
+    }
+
+    #[test]
     fn the_leader_window_is_runs_of_rows_under_their_own_names() {
         let mut app = App::new(Theme::default());
         app.snapshot = mock_snapshot();

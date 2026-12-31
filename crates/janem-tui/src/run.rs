@@ -21607,6 +21607,25 @@ mod tests {
     }
 
     #[test]
+    fn a_list_longer_than_nine_gives_its_tenth_row_nought() {
+        let mut app = main_app();
+        // a list of ten, which is longer than the nine digits reach
+        app.chores = (0..10).map(|at| (format!("row {at}"), Action::None)).collect();
+        app.open_overlay(OverlayKind::RowActions);
+        let keys: Vec<Option<String>> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|item| item.key.clone()).collect())
+            .unwrap_or_default();
+        assert_eq!(keys.len(), 10, "{keys:?}");
+        assert_eq!(keys[8], Some("9".to_owned()), "the ninth row is nine");
+        assert_eq!(keys[9], Some("0".to_owned()), "and the tenth is nought, so it is one key away");
+        // and the box says what the numbers are for, rather than leaving the tenth a mystery
+        let hint = app.overlay.as_ref().and_then(|overlay| overlay.hint.clone()).unwrap_or_default();
+        assert!(hint.contains("0 the tenth"), "{hint:?}");
+    }
+
+    #[test]
     fn the_profile_card_is_for_the_selected_member() {
         let mut app = main_app();
         // by name, because the member list is grouped by role and an index is not a

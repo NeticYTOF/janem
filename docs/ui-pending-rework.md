@@ -784,7 +784,15 @@ drops the memory first and the list does not come back over what the pick opened
 What is rough:
 
 - The list comes back as it was rather than as it now is: somebody blocked from their own action row
-  is still listed where they were until the list is opened again.
+  is still listed where they were until the list is opened again. read on 31 Dec, and it needs a live
+  check before anything is changed: a list built from the snapshot is rebuilt whenever the snapshot is
+  (`run.rs` 947-976, which covers the inbox, the thread list, the switcher and the pins, and keeps the
+  cursor and the typed filter), but the list put back by `close_overlay` is restored whole from
+  `back_to` and never rebuilt. the two lists a person is picked out of are the "who reacted" list, which
+  comes from `app.reactors`, and the people list, which comes from the snapshot's members, and neither
+  of those drops a blocked person today. whether either should - a person who did react did react, and
+  discord keeps a blocked person in a server's member list - is the part that needs a live look rather
+  than a guess, so the row is written down here instead of being changed blind.
 - One level only. A list opened from a card that was itself opened from a list remembers the one it
   was opened from, not the whole way back.
 - The card a prompt was opened from has its own way back (`card_return`), which this does not touch,

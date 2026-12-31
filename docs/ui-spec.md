@@ -491,6 +491,31 @@ the same way the line for what arrived since the last visit is drawn.
 | type it | `custom status` in settings | one line, starting with whatever the status is now | saves what is typed and sends it; an empty line clears it; `esc` cancels |
 | keys | `?` | every binding, grouped, drawn from the keymap file | nothing |
 
+### where a popup sits, and what is under it
+
+One slot, `App.overlay`. `popup::shape` decides two things about whatever is in it: how wide
+the card is, and whether it is a drawer across the pane or a box:
+
+- a list opened from a form is a box, `pane.width.min(46).max(30)`, and only where the pane is
+  at least 70 wide; narrower than that and a box over a form leaves its corners showing, so it
+  is a drawer instead;
+- a list about a message is 50 wide, or the whole pane when the pane is under 54;
+- a person's card is 50 wide when the pane is at least 54;
+- everything else is a drawer across the conversation, never across the whole window.
+
+`App.back_to` keeps the form a list was opened from, and `close_overlay` puts it back, so
+escape from a list opened out of the settings or the card goes back to the form rather than
+out to the room. The frame draws it first, veils it at 0.4 of the paper, and draws the list
+over it, so it is plain which of the two the keys are in and where dismissing goes back to.
+
+Only when the form is the card. The card is a box of its own size wherever it is drawn, so it
+sits under a list the way it looks; the settings are a drawer, laid out with its parts down
+one side, and giving that a list's box draws its own edges inside it, which reads as a border
+gone wrong rather than as a form behind a list (SHELL-016b). The room behind a popup is hushed
+by half, except behind the looks, where the room is the thing being looked at. The picture
+viewer is the one box that is not a list: it draws itself, and what it drew is kept as a page
+so closing it folds away the way a popup goes rather than cutting to the room.
+
 ## the composer, in detail
 
 - one line of input that grows to ten as the text wraps; the conversation shrinks,

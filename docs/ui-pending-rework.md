@@ -2456,6 +2456,9 @@ proof.
   not `Ready`. the `loading` dump state its frame recipe names is in `bin/main.rs`.
 - `POPUP-017` holds: `discord/ask.rs` has `person_rows` and the ask is answered as a list that walks.
 
+- `SHELL-015` holds: `one_click` is a settings field that starts on, `run.rs` consults it where a click on a row
+  is turned into an open, `bin/main.rs` reads it from `[ui] one_click`, and `one_click_opening_is_a_setting_and_the_row_says_which_way_it_is`
+  holds the setting and its row. the row named a frame and no test; it names the test now.
 - `POPUP-020` holds: the reactions list pins with `ctrl+f` (`PinEmoji`'s default in `keymap.rs`), a digit takes the
   reaction on that row through `pick_reaction`, a digit past the end says "that row is not there", and
   `a_digit_gives_the_reaction_on_that_row` is the test the row names.

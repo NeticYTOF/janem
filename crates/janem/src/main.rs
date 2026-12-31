@@ -1275,6 +1275,26 @@ fn run_tui(
                     Err(err) => Some(format!("could not react: {}", err.message())),
                 }
             }
+            Action::Unreact { channel, message, emoji } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                let (Ok(channel_id), Ok(message_id)) = (channel.parse::<u64>(), message.parse::<u64>())
+                else {
+                    return Some("that reaction cannot be taken off".to_owned());
+                };
+                let command = Command::RemoveReaction {
+                    nonce: nonce(),
+                    channel_id: janem_discord::ChannelId(channel_id),
+                    message_id: janem_discord::MessageId(message_id),
+                    emoji,
+                };
+                match runtime_handle.block_on(sender.send(command)) {
+                    Ok(()) => None,
+                    Err(err) => Some(format!("could not take the reaction off: {}", err.message())),
+                }
+            }
             Action::Ask(_) | Action::Nickname { .. } | Action::GuildPronouns { .. } | Action::Note { .. } => {
                 let (Some(sender), Some(runtime)) = (sender.as_ref(), runtime_handle.as_ref()) else {
                     return Some("not connected yet".to_owned());

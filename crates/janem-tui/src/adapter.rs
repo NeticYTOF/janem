@@ -577,6 +577,7 @@ fn fold_away(row: &mut MessageRow, why: &str) {
     row.reactions.clear();
     row.reacted.clear();
     row.reaction_ids.clear();
+    row.reactions_mine.clear();
     row.attachments.clear();
     row.attachment_urls.clear();
     row.poll_answers.clear();
@@ -608,6 +609,7 @@ fn message_row(message: &Message, me: Option<UserId>) -> MessageRow {
             .flatten()
             .map(|reaction| reaction.emoji.id.map(|id| id.to_string()))
             .collect(),
+        reactions_mine: message.reactions.iter().flatten().map(|reaction| reaction.me).collect(),
         id: message.id.to_string(),
         author: message.author.display_name().to_owned(),
         // what a webhook sends has an id that is nobody's

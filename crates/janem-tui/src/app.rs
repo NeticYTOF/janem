@@ -1,4 +1,4 @@
-﻿//! View state: everything the interface owns, and nothing the backend owns.
+//! View state: everything the interface owns, and nothing the backend owns.
 //!
 //! The interface never reads a socket and never holds a second copy of discord
 //! state. It draws from a [`Snapshot`], which the backend adapter fills from the
@@ -356,9 +356,21 @@ pub struct MessageRow {
     pub names: Vec<(String, String)>,
     /// the emoji of each reaction, when somebody made it: its id
     pub reaction_ids: Vec<Option<String>>,
+    /// which of them the signed-in account made, in the same order as `reacted`, so picking
+    /// one you already made takes it off instead of putting it on a second time
+    pub reactions_mine: Vec<bool>,
 }
 
 impl MessageRow {
+    /// did the account already react with this one, given as it is sent: `name:id` for a
+    /// custom emoji and the glyph for a unicode one
+    pub fn reacted_with(&self, emoji: &str) -> bool {
+        self.reacted
+            .iter()
+            .enumerate()
+            .any(|(at, (_, sent))| sent == emoji && self.reactions_mine.get(at).copied().unwrap_or(false))
+    }
+
     /// is there a spoiler in it: words, a card, or a picture
     pub fn hides(&self) -> bool {
         crate::markdown::hides(&self.body)
@@ -5745,7 +5757,22 @@ impl App {
                     let sent = item.description.as_deref();
                     self.may(janem_discord::permission::REACT) && !there.iter().any(|(_, code)| Some(code.as_str()) == sent)
                 });
-                overlay.items.splice(0..0, there.iter().map(|(shown, code)| row(format!("{shown}  on this message"), code.clone())));
+                overlay.items.splice(
+                    0..0,
+                    there.iter().enumerate().map(|(at, (shown, code))| {
+                        // one you made says so, because picking it takes it off rather than
+                        // putting it on a second time
+                        let mine = self.selected_message().is_some_and(|message| {
+                            message.reactions_mine.get(at).copied().unwrap_or(false)
+                        });
+                        let said = if mine {
+                            format!("{shown}  yours, on this message")
+                        } else {
+                            format!("{shown}  on this message")
+                        };
+                        row(said, code.clone())
+                    }),
+                );
                 // the pinned ones come first, in the order they were pinned
                 let place = |item: &OverlayItem| {
                     let sent = item.description.as_deref();
@@ -6635,6 +6662,7 @@ pub fn mock_snapshot() -> Snapshot {
             face: None,
             names: Vec::new(),
             reaction_ids: Vec::new(),
+            reactions_mine: Vec::new(),
             id: "m1".into(),
             author: "agneya".into(),
             mine: false,
@@ -6666,6 +6694,7 @@ pub fn mock_snapshot() -> Snapshot {
             face: None,
             names: Vec::new(),
             reaction_ids: Vec::new(),
+            reactions_mine: Vec::new(),
             id: "m2".into(),
             author: "aarav".into(),
             mine: true,
@@ -6697,6 +6726,7 @@ pub fn mock_snapshot() -> Snapshot {
             face: None,
             names: Vec::new(),
             reaction_ids: Vec::new(),
+            reactions_mine: Vec::new(),
             id: "m3".into(),
             author: "agneya".into(),
             mine: false,
@@ -6716,8 +6746,8 @@ pub fn mock_snapshot() -> Snapshot {
             reacted: Vec::new(),
             // an embed and a poll, so the frame shows what they look like
             extras: vec![
-                "▎ a card from a bot".into(),
-                "▎ the line under it".into(),
+                "? a card from a bot".into(),
+                "? the line under it".into(),
                 "poll: ship it or ship it later".into(),
                 "  1. ship it  4  \u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2591}\u{2591}  80%".into(),
                 "  2. later  1  \u{2588}\u{2588}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}  20%".into(),
@@ -6735,6 +6765,7 @@ pub fn mock_snapshot() -> Snapshot {
             face: None,
             names: Vec::new(),
             reaction_ids: Vec::new(),
+            reactions_mine: Vec::new(),
             id: "m4".into(),
             author: "aarav".into(),
             mine: true,

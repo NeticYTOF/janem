@@ -1509,6 +1509,15 @@ pub enum Action {
         /// the emoji, unicode or `name:id`
         emoji: String,
     },
+    /// take your own reaction off, which is what picking it again means
+    Unreact {
+        /// where
+        channel: String,
+        /// which
+        message: String,
+        /// the emoji, unicode or `name:id`
+        emoji: String,
+    },
 }
 
 /// apply one key press to the app and say whether the caller needs to do anything
@@ -8913,11 +8922,16 @@ fn pick_reaction(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
         }
         Some(emoji) => emoji.to_owned(),
     };
-    Action::React {
-        // in a thread that is the thread, and not the channel it is in
-        channel: app.reading_channel().unwrap_or_default(),
-        message: message.id.clone(),
-        emoji,
+    // picking one you already made takes it off: the row says which are yours, and a second
+    // press that put another one on would be the app arguing with its own screen
+    let already = message.reacted_with(&emoji);
+    // in a thread that is the thread, and not the channel it is in
+    let channel = app.reading_channel().unwrap_or_default();
+    let message = message.id.clone();
+    if already {
+        Action::Unreact { channel, message, emoji }
+    } else {
+        Action::React { channel, message, emoji }
     }
 }
 
@@ -14808,6 +14822,46 @@ mod tests {
         let message = app.snapshot.messages[at].id.clone();
         let did = handle_key(&mut app, key(KeyCode::Enter));
         assert_eq!(did, Action::React { channel: "22".into(), message, emoji: "cat:5".into() });
+    }
+
+    #[test]
+    fn picking_a_reaction_you_already_made_takes_it_off() {
+        use janem_discord::permission;
+        let mut app = main_app();
+        app.granted = Some(permission::VIEW);
+        app.focus = Pane::Messages;
+        // in a thread the reaction goes to the thread, which is where the message is read
+        app.thread_open = Some(("22".to_owned(), "fans".to_owned()));
+        let at = app.message_index;
+        let message = app.snapshot.messages[at].id.clone();
+        // two of them on the message: one the account made, one somebody else did
+        app.snapshot.messages[at].reacted =
+            vec![(":cat:".into(), "cat:5".into()), (":zebra:".into(), "zebra:9".into())];
+        app.snapshot.messages[at].reactions_mine = vec![true, false];
+
+        let pick = |app: &mut App, which: &str| {
+            app.open_overlay(OverlayKind::Reactions);
+            let row = app
+                .overlay
+                .as_ref()
+                .and_then(|overlay| overlay.items.iter().position(|item| item.label.contains(which)))
+                .expect("the row for it");
+            if let Some(overlay) = app.overlay.as_mut() {
+                overlay.selected = row;
+            }
+            handle_key(app, key(KeyCode::Enter))
+        };
+
+        // yours comes off, and it is the emoji as it is sent that goes with it
+        assert_eq!(
+            pick(&mut app, "cat"),
+            Action::Unreact { channel: "22".into(), message: message.clone(), emoji: "cat:5".into() }
+        );
+        // somebody else's is put on rather than taken off: it is not yours to take away
+        assert_eq!(
+            pick(&mut app, "zebra"),
+            Action::React { channel: "22".into(), message, emoji: "zebra:9".into() }
+        );
     }
 
     #[test]

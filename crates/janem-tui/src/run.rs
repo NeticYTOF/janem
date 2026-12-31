@@ -2078,11 +2078,15 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
             }
             _ => {}
         }
+        // the key that belongs to this overlay, if one does, is looked up once: an arm below
+        // asks for one by name rather than repeating the lookup, and a key with no scope
+        // answers nothing here
+        let in_scope = app.keymap.lookup_in_scope(&key, kind.scope());
         match key.code {
             // the inbox answers "what is waiting" for everywhere or for one server, and
             // the thread list answers it for the server or for one channel: tab asks the
             // other question in both
-            KeyCode::Tab if kind == OverlayKind::Threads => {
+            _ if kind == OverlayKind::Threads && in_scope == Some(Binding::Narrow) => {
                 app.toggle_threads_scope();
                 return Action::None;
             }
@@ -2168,13 +2172,13 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 }
                 return Action::None;
             }
-            KeyCode::Tab if kind == OverlayKind::Inbox => {
+            _ if kind == OverlayKind::Inbox && in_scope == Some(Binding::Narrow) => {
                 app.toggle_inbox_scope();
                 return Action::None;
             }
             // the search box asks the channel as the words are typed. tab asks the whole
             // server instead, and says so on the box while it is on
-            KeyCode::Tab if kind == OverlayKind::Search => {
+            _ if kind == OverlayKind::Search && in_scope == Some(Binding::Narrow) => {
                 use crate::app::SearchScope;
                 // the box looks at the channel it was opened on, then the whole server, then
                 // the people in it, and round again
@@ -3986,6 +3990,15 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
                 "that clears finished downloads: {} opens the list",
                 app.keymap.first_label(Binding::Downloads)
             ));
+            Action::None
+        }
+        // a list that holds two or three answers to its own question is the only place this
+        // key asks anything, so out here it says where it does work
+        Binding::Narrow => {
+            app.notice = Some(
+                "that asks the other question a list can answer: the thread list, the inbox and the search box"
+                    .to_owned(),
+            );
             Action::None
         }
         Binding::FollowThread => {
@@ -18561,6 +18574,45 @@ mod tests {
         let text = keymap.to_toml();
         let at = text.find("[scope.downloads]").expect("the downloads list's own table");
         assert!(text[at..].contains("clear_finished"), "{text}");
+    }
+
+    #[test]
+    fn tab_narrowing_belongs_to_the_lists_that_can_narrow() {
+        let keymap = crate::keymap::Keymap::defaults();
+        let tab = KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE);
+        // the three lists that hold two or three answers to their own question read tab,
+        // and the file keeps one key for all three
+        for scope in ["threads", "inbox", "search"] {
+            assert_eq!(
+                keymap.lookup_in_scope(&tab, scope),
+                Some(crate::keymap::Binding::Narrow),
+                "the {scope} list narrows on tab"
+            );
+        }
+        assert_eq!(
+            keymap.lookup_in_scope(&tab, "poll"),
+            None,
+            "a poll's list has one answer, so it does not narrow"
+        );
+        // tab is still the pane key out in the lists, and the file does not call that a clash
+        assert_eq!(
+            keymap.lookup(&tab),
+            Some(crate::keymap::Binding::PaneNext),
+            "tab out in the lists"
+        );
+        assert!(keymap.conflicts().is_empty(), "{:?}", keymap.conflicts());
+        // and it is written under each of the three lists' own tables
+        let text = keymap.to_toml();
+        for scope in ["threads", "inbox", "search"] {
+            let at = text
+                .find(&format!("[scope.{scope}]"))
+                .unwrap_or_else(|| panic!("{scope} has a table of its own:\n{text}"));
+            let end = text[at + 1..]
+                .find("\n[scope.")
+                .map(|next| at + 1 + next)
+                .unwrap_or(text.len());
+            assert!(text[at..end].contains("narrow"), "{scope}'s table:\n{}", &text[at..end]);
+        }
     }
 
     #[test]

@@ -131,6 +131,10 @@ pub enum Binding {
     /// take the finished rows off the downloads list. a key of that list's own, so delete
     /// out in the lists is still free, and the inbox's delete is a key of its own
     ClearFinished,
+    /// ask the other question a list can answer: the server or one channel in the thread
+    /// list, everywhere or one server in the inbox, and the channel, the server or the
+    /// people in the search box. a key of those lists' own
+    Narrow,
     /// open your own card, the one that says what your name, bio and picture are
     OwnProfile,
     /// start a thread on the selected message
@@ -263,7 +267,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 111] = [
+    pub const ALL: [Binding; 112] = [
         Binding::RemoveLastAttachment,
         Binding::CopyChannelId,
         Binding::MoveDown,
@@ -318,6 +322,7 @@ impl Binding {
         Binding::TickPoll,
         Binding::OtherHalf,
         Binding::ClearFinished,
+        Binding::Narrow,
         Binding::OwnProfile,
         Binding::MembersMore,
         Binding::Compose,
@@ -442,6 +447,7 @@ impl Binding {
         Binding::TickPoll => "tick_poll",
         Binding::OtherHalf => "other_half",
         Binding::ClearFinished => "clear_finished",
+        Binding::Narrow => "narrow",
         Binding::OwnProfile => "own_profile",
             Binding::ThreadNew => "thread_new",
             Binding::Threads => "threads",
@@ -561,6 +567,7 @@ impl Binding {
         Binding::TickPoll => "tick this answer, without sending it",
         Binding::OtherHalf => "ask the other half of your card",
         Binding::ClearFinished => "take the finished rows off the downloads list",
+        Binding::Narrow => "ask the other question this list can answer",
         Binding::OwnProfile => "your own card, and what it lets you change",
             Binding::ThreadNew => "start a thread",
             Binding::Threads => "every active thread in this server",
@@ -660,6 +667,7 @@ impl Binding {
             Binding::TickPoll => "poll",
             Binding::OtherHalf => "you",
             Binding::ClearFinished => "downloads",
+            Binding::Narrow => "list",
             // your card is not about the message, the channel or the thread under the
             // keys: it is about the account, so it is listed on its own
             Binding::OwnProfile => "you",
@@ -692,6 +700,7 @@ impl Binding {
             Binding::TickPoll => &["poll"],
             Binding::OtherHalf => &["profile"],
             Binding::ClearFinished => &["downloads"],
+            Binding::Narrow => &["threads", "inbox", "search"],
             _ => &[],
         }
     }
@@ -1026,6 +1035,9 @@ impl Keymap {
         // means this. the inbox's delete is a key of its own with a different lifetime
         // behind it - that row is told to discord, a download row is only taken off the list
         set(Binding::ClearFinished, &[plain(KeyCode::Delete)]);
+        // tab asks the other question a list can answer, which is the three lists that hold
+        // two or three answers to their own
+        set(Binding::Narrow, &[plain(KeyCode::Tab)]);
     // w for watch: it is the row that says "tell me when it moves", and b is already back
     set(Binding::FollowThread, &[plain(KeyCode::Char('w'))]);
     // x, because every letter that means hush is spoken for: m is mute, h is half a page,

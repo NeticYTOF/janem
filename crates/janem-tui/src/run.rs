@@ -12166,16 +12166,21 @@ mod tests {
     #[test]
     fn an_emoji_in_a_typed_line_is_one_thing_to_walk_and_to_take_out() {
         let mut overlay = crate::app::Overlay::of(OverlayKind::Prompt, Vec::new());
-        overlay.type_at_cursor("ab\u{1f389}c");
+        // a heart and the mark that makes it an emoji: two characters, one thing to walk over
+        overlay.type_at_cursor("a\u{2764}\u{fe0f}b");
         assert_eq!(overlay.cursor(), 4, "the caret is at the end of what was typed");
         overlay.move_cursor(-1);
-        assert_eq!(overlay.cursor(), 3, "one press walks the whole emoji");
+        assert_eq!(overlay.cursor(), 3, "one press steps back over the letter");
         overlay.move_cursor(-1);
-        assert_eq!(overlay.cursor(), 1, "and the next goes past it");
+        assert_eq!(overlay.cursor(), 1, "and one press walks the whole emoji, not half of it");
         overlay.move_cursor(1);
         assert_eq!(overlay.cursor(), 3, "and forward again, in one press");
         assert!(overlay.erase_before());
-        assert_eq!(overlay.query, "abc", "backspace took the whole emoji and nothing else");
+        assert_eq!(overlay.query, "ab", "backspace took the whole emoji and nothing else");
+        // a move longer than one thing is made of whole things too, so a key that means the
+        // start of the line lands on it rather than one thing short
+        overlay.move_cursor(-9);
+        assert_eq!(overlay.cursor(), 0, "the caret walks to the start and stops there");
     }
 
     #[test]

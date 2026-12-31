@@ -2371,7 +2371,14 @@ impl Overlay {
             return false;
         }
         let (start, width) = self.whole_at(at);
-        let (start, end) = if width > 0 { (start, at) } else { (at - 1, at) };
+        // inside a thing: take out the part of it before the caret. on a boundary: take out the
+        // whole thing that ends there, which is the thing before the caret
+        let (start, end) = if width > 0 && start < at {
+            (start, at)
+        } else {
+            let (before, width) = self.whole_at(at - 1);
+            (before, before + width.max(1))
+        };
         let byte = |at: usize| self.query.char_indices().nth(at).map_or(self.query.len(), |(byte, _)| byte);
         self.query.replace_range(byte(start)..byte(end), "");
         self.set_cursor(start);
@@ -2396,21 +2403,28 @@ impl Overlay {
     pub fn move_cursor(&mut self, delta: isize) {
         let end = self.query.chars().count();
         let now = self.cursor();
-        let to = if delta < 0 {
-            let (start, width) = self.whole_at(now);
-            if width > 0 && start < now {
-                // the caret is inside a thing, so it goes to where that thing starts
-                start
+        // a move of more than one thing is made one thing at a time, so a key that means the
+        // end of the line walks there whole by whole rather than stopping at the next thing
+        let mut to = now;
+        for _ in 0..delta.unsigned_abs() {
+            let step = if delta < 0 {
+                let (start, width) = self.whole_at(to);
+                if width > 0 && start < to {
+                    // the caret is inside a thing, so it goes to where that thing starts
+                    start
+                } else {
+                    // the caret is on a boundary, so it goes to the start of the thing before
+                    self.whole_at(to.saturating_sub(1)).0
+                }
             } else {
-                // the caret is on a boundary, so it goes to the start of the thing before
-                self.whole_at(now.saturating_sub(1)).0
+                let (_, width) = self.whole_at(to);
+                (to + width.max(1)).min(end)
+            };
+            if step == to {
+                break;
             }
-        } else if delta > 0 {
-            let (_, width) = self.whole_at(now);
-            (now + width.max(1)).min(end)
-        } else {
-            now
-        };
+            to = step;
+        }
         self.set_cursor(to);
     }
 

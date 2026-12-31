@@ -2542,7 +2542,10 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                         app.notice = Some(if title.is_empty() || body.is_empty() {
                             "a post needs a title line and the post under it".to_owned()
                         } else if untagged {
-                            "a post here needs a tag, tab picks one".to_owned()
+                            format!(
+                                "a post here needs a tag, {} picks one",
+                                app.keymap.first_label(Binding::Complete)
+                            )
                         } else {
                             format!("the title is {} characters and discord takes 100", title.chars().count())
                         });
@@ -3794,7 +3797,10 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         // key that goes round, and it is dealt with where the key is known
         Binding::PaneNext => {
             if app.focus == Pane::Members {
-                app.notice = Some("that is the last pane, tab goes round to the first".to_owned());
+                app.notice = Some(format!(
+                    "that is the last pane, {} goes round to the first",
+                    app.keymap.first_label(Binding::PaneNext)
+                ));
             } else {
                 app.focus_next(true);
             }
@@ -3802,7 +3808,10 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         }
         Binding::PanePrev => {
             if app.focus == Pane::Guilds {
-                app.notice = Some("that is the first pane, shift+tab goes round to the last".to_owned());
+                app.notice = Some(format!(
+                    "that is the first pane, {} goes round to the last",
+                    app.keymap.first_label(Binding::PanePrev)
+                ));
             } else {
                 app.focus_next(false);
             }

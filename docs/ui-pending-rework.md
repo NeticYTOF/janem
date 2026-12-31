@@ -1542,7 +1542,7 @@ pressed is taken before it can do anything else.
 GUILD-005 was already done and the row said absent. The level is discord's rather than the
 config's - `apply_quiet` and `take_level` read it back, `Chore::ServerNews` writes it, and
 "notify me" lists everything, mentions only and nothing with the one that holds marked "(now)".
-`the_news_levels_a_step_of_their_own` had been testing it all along.
+`the_news_levels_are_a_step_of_their_own` had been testing it all along.
 
 **Not done:** no frame of the asking box yet. The dump's press sequence to land on the row is
 not right - the settings list is longer than the box, and the row sits under "keys" near the
@@ -2426,3 +2426,15 @@ the last one on that list was already done before this reading, and the note tha
 do was mine and wrong: the line above the box that names the keys that take and walk a suggestion reads
 all three from the file (`ui/write.rs`, `Complete`, `SuggestNext` and `SuggestPrev`). so no line on the
 list spells a key out any more.
+
+
+## The tests the docs name, checked against the tree (31 Dec, branch `work/agent-ui`)
+
+a doc that says "tested by" is only worth what the name is worth, so every name in these files that
+reads like a test was looked up in the source. two were wrong. `the_defaults_are_what_the_help_says`,
+cited by `SHELL-018`, did not exist at all: it is written now (ccb98e1) and holds that every binding the
+file gives a key has a line in the key help naming that key, so a default cannot end up being a key
+nobody can find. `the_news_levels_a_step_of_their_own` was a typo for the test that is there,
+`the_news_levels_are_a_step_of_their_own`, and is corrected. the names this check could compare were
+the ones written in backticks, and beyond these two none of them came back missing; a test named
+without backticks was not checked.

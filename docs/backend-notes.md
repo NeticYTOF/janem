@@ -193,3 +193,58 @@ the pile is a list of features, so the parts that are plumbing have no row of th
 
 and the honest boundary of all of it: none of these touch a real microphone, speaker, camera or screen. the
 three ignored tests are the only ones that do, and they are ignored on purpose (see the top of this file).
+
+
+## the client and the store
+
+`rest.rs` and `store.rs` are named nowhere in `parity.md`, which is fair: one is the way every request goes out,
+the other is the history kept on disk, and neither is a feature. read on 31 Dec.
+
+- `rest.rs`, 2315 lines, 21 tests. the rate limiter is per route bucket and fed from discord's own headers
+  (`absorb_headers`); a wait short enough to sit through is sat through, and a longer one is handed back at once
+  (`turn`, ten seconds). a 429 is sent once more after the wait it named, because discord answers 429 without
+  running the request, and handed back after that (`worth_another_try`). slow mode, code 20016, is the channel's
+  refusal and not the bucket's; a search that is not ready, code 110000, is given its own seconds, capped at
+  five. neither of those two has a test. the rest is held by
+  `a_refused_request_is_tried_once_more_and_then_handed_back`, `a_message_refused_for_hours_is_handed_back_now`,
+  `a_file_told_to_wait_is_sent_after_the_wait`, `an_answer_that_broke_off_is_not_an_empty_one`,
+  `a_group_dm_call_has_its_own_bucket` and `route_keys_are_stable_strings`.
+- the same file is where a typed command becomes the shape discord reads: a number sent as a number, a yes or no
+  taken from the words people type, a choice sent by its value and not its name, a required option named before
+  discord is asked at all, a subcommand nested the way discord reads it, and a menu that needs one of its
+  subcommands named. held by `a_number_option_is_sent_as_a_number`,
+  `a_yes_or_no_option_takes_the_words_people_type`, `a_choice_is_sent_as_its_value_not_its_name`,
+  `a_required_option_with_no_word_is_named_before_discord_is_asked`,
+  `a_subcommand_is_sent_as_the_nested_option_discord_reads`, `a_menu_needs_one_of_its_subcommands_named` and
+  `the_rest_of_the_line_is_said_and_people_go_by_their_ids`.
+- and the parts that only matter under load: a file given the time its size needs
+  (`a_big_file_is_given_the_time_it_takes`), a file too heavy named with its size before anything is sent
+  (`a_file_that_weighs_too_much_is_named_with_its_size`), nothing pulled into memory for a download past
+  discord's own 25 MiB, and every query built through one escaper so a search term cannot become two parameters
+  (`a_search_term_is_escaped_so_it_cannot_become_two_parameters`, `a_query_keeps_its_words_and_escapes_the_rest`,
+  `a_unicode_emoji_is_percent_encoded`, `a_custom_emoji_keeps_its_colon`, `a_page_goes_one_way_and_says_which`).
+- what else the client reaches with no test among those 21: relationships and a friend request by name, a profile
+  for a user and for a guild, group DMs made, added to and left, a note on a person, a nickname and pronouns per
+  server, onboarding questions, a poll vote, stickers, and one plain GET. the rail's folders do have one,
+  `the_rail_folders_read_back_and_write_the_shape_discord_expects`. the rest are request shapes, and only a live
+  account proves a request shape.
+- `store.rs`, 496 lines, 11 tests. one append-only newline-delimited json file per channel under the cache
+  directory, no database, and deleting it costs history and nothing else, because the gateway refills the cache.
+  a write ends a line that was cut short before appending, so a crash loses at most the last line
+  (`a_line_that_was_cut_short_takes_nothing_with_it`); a file past 32 MiB is cut back to its newest 16 MiB
+  (`a_file_that_has_grown_too_long_is_cut_back_to_its_newest_end`); a page seen again is not written twice, and
+  an older page finds its place by id
+  (`a_page_seen_again_is_not_written_again_and_an_older_one_finds_its_place`,
+  `appending_the_same_message_twice_writes_one_line`); an edit or a deletion is a line of its own and is read back
+  that way (`what_was_edited_or_deleted_is_read_back_that_way`); and `recent` reads more lines than it was asked
+  for, because an older page can be written after newer messages, and then decides by id
+  (`recent_keeps_the_newest_and_drops_the_oldest`).
+- attachments live inside the store, capped at 512 MiB together: past that, the ones fetched longest ago go until
+  half is left, and only files with the store's own name shape are touched, because the folder can be wherever
+  the config says (`files_fetched_longest_ago_go_when_there_are_too_many`,
+  `the_media_directory_is_created_inside_the_store`). an unknown channel reads as empty rather than as an error
+  (`an_unknown_channel_is_empty_not_an_error`), and the store can list its channels and be cleared
+  (`the_store_lists_its_channels_and_can_be_cleared`).
+
+the boundary is the same one as everywhere above: none of this ran against discord. what these tests hold is the
+part that can be proved without a token, and the wrappers that only send a request are not that part.

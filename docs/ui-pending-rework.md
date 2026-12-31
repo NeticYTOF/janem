@@ -2456,6 +2456,10 @@ proof.
   not `Ready`. the `loading` dump state its frame recipe names is in `bin/main.rs`.
 - `POPUP-017` holds: `discord/ask.rs` has `person_rows` and the ask is answered as a list that walks.
 
+- `SHELL-014` holds, and this one was checked down to the tests rather than to their names: `run::open_message`
+  is what the enter arm and the double click both call, and `a_double_click_on_a_message_opens_it_the_way_enter_does`
+  compares the two by the action they return and by what is on screen, on the same message, from an app nobody
+  had clicked in - which is the only way that test means anything.
 one thing that reading turned up about the pile rather than in it: a fair number of rows point at a place
 by line number (`run.rs` 3239, `popup.rs` 59, and the tests "at 9385 and 17749"). those numbers were true
 when the row was written and drift with every commit - tonight's work moved several of them by forty lines

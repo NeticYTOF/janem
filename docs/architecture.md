@@ -132,9 +132,9 @@ The Discord session is stored in exactly one place: the platform's own store, wh
 Windows is the Credential Manager, under the service `janem`. The first account is the
 entry `discord-session`, and every account after it is `discord-session:<user id>`, one
 entry per account, which is what makes more than one account possible at all. There is
-no file store and no fallback - if the
-platform store refuses a write, sign-in fails with a message saying so and nothing
-is kept. The value is never printed, never logged, never returned in a command's
+no file store and no fallback - if the platform store refuses a write, sign-in fails
+with a message saying so and nothing is kept. The value is never printed, never
+logged, never returned in a command's
 output and never drawn: the type that carries it through sign-in has a
 hand-written `Debug` that prints `<session redacted>`, and the progress state the
 interface draws does not carry it at all. Verification is by use - the probe

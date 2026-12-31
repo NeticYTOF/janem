@@ -2455,3 +2455,9 @@ proof.
   `[0.1, 0.62, 0.38, 0.0, 0.08, 0.5, 0.7]`, each lit by `motion.breath`, and only while the connection is
   not `Ready`. the `loading` dump state its frame recipe names is in `bin/main.rs`.
 - `POPUP-017` holds: `discord/ask.rs` has `person_rows` and the ask is answered as a list that walks.
+
+one thing that reading turned up about the pile rather than in it: a fair number of rows point at a place
+by line number (`run.rs` 3239, `popup.rs` 59, and the tests "at 9385 and 17749"). those numbers were true
+when the row was written and drift with every commit - tonight's work moved several of them by forty lines
+- so a row that needs to point at a place should name the function or the test, which do not move. the
+numbers already there are left as they were written rather than chased, and no row should gain a new one.

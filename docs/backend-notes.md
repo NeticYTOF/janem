@@ -528,3 +528,98 @@ sequence set to the first packet that makes it, so playback starts at once, whic
 this file says above; `DEPTH` is the number of held packets at which a missing one is
 conceded rather than waited for. the comment is not changed here, because the tree was
 frozen for code tonight.
+## reading gateway.rs and stream.rs for a dead session, 31 december
+
+these were read for one class of bug: a connection that is dead but looks like a bad
+network, a reconnect that never offers a way out, and anything that can stall a reader.
+nothing was changed. the line numbers are the tree at `64cbf2a`.
+
+### after hello the gateway has no deadline
+
+`PATIENCE` (`gateway.rs:296`) covers the tcp connect and the hello and nothing else. after
+that the only thing that notices a dead socket is the heartbeat: `awaiting_ack` is set when
+a beat goes out (`gateway.rs:452`) and the next tick turns an unanswered one into a
+reconnect (`gateway.rs:441-447`). a socket that is gone but still accepts a write is
+therefore caught, at worst two heartbeat intervals late, and discord's interval is about
+41 s, so up to 82 s.
+
+what is not caught is a socket where the write itself blocks. every send on the socket is
+`write.send(...).await` with no timeout around it: the beat (`gateway.rs:448-451`), what the
+interface asked to say (`gateway.rs:464-467`), a pong (`gateway.rs:479-480`), the reply to a
+server heartbeat (`gateway.rs:526-530`). a half-open connection whose send buffer has filled
+parks the whole loop inside one of those awaits: no tick, no ack check, no
+`shutdown.changed()` (`gateway.rs:439`), and the status line goes on saying connected. it is
+the dead session the other two clients had, reached a different way. the shape that would
+close it is a timeout around each send, or a write half that cannot block the read half.
+
+### a reconnect with no way out, and a counter that hides it
+
+only a close code in `close_code_is_fatal` (`gateway.rs:131`) reaches `Outcome::Fatal`, and
+`AuthFailed` is the only thing that ends the gateway task (`gateway.rs:343-345`) and puts
+the sign-in screen up (run.rs:847 sets `app.refused`; main.rs:1101-1111 turns that into
+`Screen::Login`). so the sign-in path does exist and is wired. what does not reach it is a
+token that stops working without one of those codes in it: everything else reconnects.
+
+`tries` (`gateway.rs:290-293`) puts the attempt count back to 1 after any connection that
+lasted 60 seconds, and `backoff` (`gateway.rs:282-286`) then waits 2 s. a session that
+connects, identifies and dies at 61 s reconnects every ~63 s for as long as janem is open,
+at a wait that never grows, with no prompt and no ceiling on the number of tries. and
+because the tui starts its reconnect clock when it enters `Reconnecting` (run.rs:834-837)
+and every cycle passes through ready, the "reconnecting for Ns" on the status line restarts
+from zero each time: the one number that would show a person an hour-long outage resets
+every minute.
+
+`ConnectionState::Offline` (`client.rs:38`) is the state built for exactly this, and the
+client never makes it. the only constructions in the tree are fixtures and tests
+(main.rs:2503, film.rs:74, run.rs:10296). so the two lines written for it, "offline -
+nothing new will arrive" (talk.rs:1037) and "offline: {reason}" (status.rs:97), cannot be
+reached in a real run. this is the same shape as `raw`: a promise with nothing behind it.
+
+4003 and 4005 are not in the fatal list either. whether discord sends either to a client
+that always identifies first is a question this reading did not answer; if it does, it is
+the same loop.
+
+### a reader that stalls takes the client with it
+
+the gateway does not make the socket wait for the reader: signals go into an unbounded
+`waiting` line (`gateway.rs:311-312`) that a forwarding task drains into the client's
+4096-slot channel (`client.rs:1004`). that part is honest, and the comment saying the socket
+must not wait is true. what is missing is a limit on the line itself. when the ui stalls,
+which the comment names as a draft open in an editor, the client's loop blocks in
+`events.send(...).await` (2048 slots, `client.rs:1002`), the 4096 fill, and every dispatch
+after that queues in `waiting` with no cap and no drop policy. two consequences: memory
+grows with every message in every channel for as long as the stall lasts, and the loop
+cannot see `shutdown.changed()` (`client.rs:1174`) while it is parked in a send, so quitting
+waits for a reader that is not reading.
+
+### the share handshake has no deadline at all
+
+a voice join is wrapped in one deadline: `connect` (`voice.rs:376-395`) puts the whole
+handshake inside `HANDSHAKE_TIMEOUT`, 15 s (`voice.rs:362`), with the udp question keeping
+its own 5 s inside it (`voice.rs:455`). `stream::open` (`voice/stream.rs:281-329`) has
+neither: the connect has no timeout and the three `wait_for` calls (`stream.rs:287`,
+`stream.rs:301`, `stream.rs:329`) wait on frames that may never come, with only the udp step
+bounded at 5 s (`stream.rs:314`). a share pointed at a server that accepts the socket and
+then says nothing sits in `watch_share` (`client.rs:2181-2187`) for as long as the program
+runs, with no failure and nothing on screen. it does not stall the gateway, because the
+watch runs as its own task, so this one is a share that never starts rather than a client
+that stops.
+
+### the first heartbeat, which the voice side waits for and the gateway does not
+
+`tokio::time::interval`'s first tick is immediate. `control_loop` takes it before the loop
+starts, with a comment saying why (`voice.rs:722-724`). `run` does not (`gateway.rs:429`),
+so a heartbeat goes out with a null sequence right after identify and before ready, while
+the comment three lines down (`gateway.rs:433-435`) says nothing is said before the welcome.
+discord accepts a heartbeat before ready, so this is very likely harmless. it is written
+down because the two files disagree and a reader would take the comment as true.
+
+### what was read and held
+
+a fatal close returns before any resume is attempted (`gateway.rs:486-487`); a close that
+wants a fresh identify clears the session first (`gateway.rs:489-492`,
+`close_code_needs_fresh_identify` at `gateway.rs:136`); a refused resume arrives as
+`INVALID_SESSION` and clears the session before the next identify (`gateway.rs:538-546`);
+an unparseable frame is skipped rather than ending the connection (`gateway.rs:511-514`);
+and the voice control loop treats two unanswered beats as lost (`voice.rs:761`), which is
+the check the gateway has as a bool and the voice side as a count.

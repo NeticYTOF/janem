@@ -178,6 +178,44 @@ hello to somebody being heard. five tests, and which of them a build runs depend
 it is still not discord: the server is loopback and written to agree with the client, which is what makes it the
 right test for the handshake and no proof at all that discord agrees with it.
 
+and the three files under `voice/` those rows lean on without naming:
+
+- `voice/packet.rs` - the wire shape of one packet: a twelve-byte header (version two, payload type 120, the
+  sequence, the timestamp in samples at 48 kHz, the ssrc), the sealed opus frame with its sixteen-byte tag, and
+  the four bytes of the number it was sealed under, which is the first four bytes of the nonce with twenty zeros
+  behind them. the header goes out in the clear and is sealed against being changed, because it is the aad. one
+  mode is spoken, `aead_xchacha20_poly1305_rtpsize`, and any other is refused by name rather than guessed at.
+  opening cuts off what a packet may carry beside the sound: other streams mixed in, an extension, padding. a
+  build without the encryption refuses to seal or to open instead of sending anything in the clear. twelve tests,
+  six of which need `dave` and one of which needs its absence:
+  `the_header_is_twelve_bytes_with_the_numbers_where_discord_looks_for_them`,
+  `a_packet_says_which_stream_it_came_from`, `a_short_packet_is_refused_in_words`,
+  `another_mode_is_refused_by_name`, `the_sequencer_walks_forward_a_frame_at_a_time`,
+  `a_build_without_the_encryption_sends_nothing_in_the_clear`, `a_packet_is_sealed_the_way_discord_says` (built
+  from the cipher alone, the way another client would), `an_extension_and_padding_are_not_part_of_the_sound`,
+  `a_sealed_frame_opens_back_to_the_same_sound_and_the_same_numbers`,
+  `a_packet_sealed_with_another_key_will_not_open`, `a_changed_byte_breaks_the_packet` (in the header, in the
+  sound, and in the number behind it) and `a_key_of_the_wrong_length_is_refused_in_words`. `Sequencer::count` is
+  the one piece of the file with no test.
+- `voice/noise.rs` - the room taken out of the microphone: a steep two-stage high pass at 90 Hz, because one
+  stage is gentle enough to leave half a bus outside, then a gate that measures each block against the room's own
+  level, which it learns from what it hears, falling fast so a quieter room is believed and rising slowly so
+  speech never becomes the floor. it stays open for twelve blocks after the last loud one and ramps over five
+  milliseconds so it does not click, and off leaves the sound exactly as it came in. six tests:
+  `a_room_that_is_only_a_room_is_turned_down`, `a_voice_over_the_room_is_let_through`,
+  `the_room_is_learned_rather_than_assumed`, `the_gate_takes_a_few_samples_to_open_so_it_does_not_click`,
+  `off_leaves_the_sound_exactly_as_it_came_in` and `the_rumble_under_a_voice_goes_even_while_the_gate_is_open`.
+  its own comment is honest about the limit: it does not model noise, so a television talking in the next room
+  still gets through.
+- `voice/sender.rs` - the loop that makes a call audible one way, on a twenty-millisecond timer rather than a
+  stream, because discord wants a packet that often. blocks wait in a queue capped at a second, and when the
+  microphone falls behind the oldest goes, because late sound is worse than a gap. a shut microphone, or none at
+  all, still sends silence on every tick, after saying that nobody is talking, because discord ends a call that
+  sends sound before it has said whose it is. the room is taken out on the tick rather than in the capture
+  callback, so the setting can change between blocks. no tests in the file; what it does is held by
+  `somebody_without_a_microphone_stays_in_the_call` in `voice/pretend.rs`, which runs it with no microphone and
+  checks that silence arrives sealed and that the server was told whose it is.
+
 ## what the backend does that `parity.md` never mentions
 
 the pile is a list of features, so the parts that are plumbing have no row of their own. read on 31 Dec:

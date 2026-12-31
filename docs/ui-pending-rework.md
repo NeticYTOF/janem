@@ -2375,11 +2375,17 @@ into four groups. none of them is a letter typed into a box, and none of them is
   and end, delete and backspace. `keymap.rs`'s opening note says these stay fixed on purpose, "because
   changing them would break typing", and the four box keys that are in the file - send, newline, take a
   suggestion, walk one - are the four that do not move the cursor.
-- one overlay's own keys, hardcoded rather than scoped. two of them are moved now: delete in the
-  downloads list (`ClearFinished`, 9a686b2) and tab narrowing the thread list, the inbox and the search
-  box (`Narrow`, d88b4bb), which makes six keys with a scope of their own. what is left is delete on the
-  answers list, the digits that pick a numbered row in the reactions and answers lists, and tab between
-  the two answers of a question, which is the one key that walks a question rather than a list.
+- one overlay's own keys, hardcoded rather than scoped. three of them are moved now: delete in the
+  downloads list (`ClearFinished`, 9a686b2), tab narrowing the thread list, the inbox and the search box
+  (`Narrow`, d88b4bb), and delete in the answers list, which turned out to be the inbox's own key read
+  in a second list rather than a key of its own (`ForgetRow`, 50a3dd7). what is left is tab between the
+  two answers of a question, which walks a question rather than a list, and the digits.
+- the digits are not a key a file can name, and that is a decision rather than an omission: in the
+  reactions list a digit means "the row with this number", so its meaning is the number itself and not
+  an action that one binding could carry. the reference's own keymap has no numbered-row action either,
+  and the answers list has no digit of its own (a poll is voted on out in the conversation, which is a
+  number key on the message, not in a list). nothing is left to move here, and that is why it is written
+  down: so nobody goes looking for a binding to move.
 - the leader window's own esc and enter (`run.rs` 1805-1821), which are the window's keys rather than an
   action's.
 

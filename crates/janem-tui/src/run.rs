@@ -2088,8 +2088,15 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
             }
             // a row of the inbox is a mention or a dm that has been read: delete marks it
             // read here and tells discord, so it stops being waiting news
-            // the downloads list only grows, so a key takes off the ones that are finished
-            KeyCode::Delete if kind == OverlayKind::Downloads => {
+            // the downloads list only grows, so a key takes off the ones that are finished.
+            // it is that list's own key, read from [scope.downloads], rather than delete
+            // itself: the inbox's delete tells discord to forget a row and this one only
+            // takes a row off a list, so the two are separate keys and either can be moved
+            _ if app
+                .keymap
+                .lookup_in_scope(&key, kind.scope())
+                .is_some_and(|binding| binding == crate::keymap::Binding::ClearFinished) =>
+            {
                 let gone = app.forget_finished_downloads();
                 app.notice = Some(match gone {
                     0 => "nothing finished to clear".to_owned(),
@@ -3969,6 +3976,15 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
             app.notice = Some(format!(
                 "that takes a row off the inbox: {} opens it",
                 app.keymap.first_label(Binding::Inbox)
+            ));
+            Action::None
+        }
+        // a finished download is only under the cursor in the downloads list, so out here
+        // the key says where it does work
+        Binding::ClearFinished => {
+            app.notice = Some(format!(
+                "that clears finished downloads: {} opens the list",
+                app.keymap.first_label(Binding::Downloads)
             ));
             Action::None
         }
@@ -18519,6 +18535,32 @@ mod tests {
         let text = keymap.to_toml();
         let at = text.find("[scope.profile]").expect("the card's own table");
         assert!(text[at..].contains("other_half"), "{text}");
+    }
+
+    #[test]
+    fn the_downloads_delete_belongs_to_the_downloads_list() {
+        let keymap = crate::keymap::Keymap::defaults();
+        let delete = KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE);
+        // delete means one thing in the inbox and another in the downloads list: the inbox's
+        // row is told to discord and a download row is only taken off a list, so they are two
+        // keys that happen to be on the same button rather than one key with two lifetimes
+        assert_eq!(
+            keymap.lookup_in_scope(&delete, "downloads"),
+            Some(crate::keymap::Binding::ClearFinished),
+            "the downloads list reads delete"
+        );
+        assert_eq!(
+            keymap.lookup_in_scope(&delete, "inbox"),
+            Some(crate::keymap::Binding::ForgetRow),
+            "and the inbox reads its own"
+        );
+        assert_eq!(keymap.lookup(&delete), None, "delete out in the lists is nothing");
+        assert!(keymap.conflicts().is_empty(), "{:?}", keymap.conflicts());
+        // and the file writes it under the downloads list's own table, so it can be moved
+        // off delete without touching the inbox's
+        let text = keymap.to_toml();
+        let at = text.find("[scope.downloads]").expect("the downloads list's own table");
+        assert!(text[at..].contains("clear_finished"), "{text}");
     }
 
     #[test]

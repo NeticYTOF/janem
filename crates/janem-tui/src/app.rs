@@ -1654,6 +1654,7 @@ impl OverlayKind {
             Self::Inbox => "inbox",
             Self::Poll => "poll",
             Self::Profile => "profile",
+            Self::Downloads => "downloads",
             _ => "",
         }
     }

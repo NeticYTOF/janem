@@ -2456,6 +2456,9 @@ proof.
   not `Ready`. the `loading` dump state its frame recipe names is in `bin/main.rs`.
 - `POPUP-017` holds: `discord/ask.rs` has `person_rows` and the ask is answered as a list that walks.
 
+- `POPUP-020` holds: the reactions list pins with `ctrl+f` (`PinEmoji`'s default in `keymap.rs`), a digit takes the
+  reaction on that row through `pick_reaction`, a digit past the end says "that row is not there", and
+  `a_digit_gives_the_reaction_on_that_row` is the test the row names.
 - `SHELL-014` holds, and this one was checked down to the tests rather than to their names: `run::open_message`
   is what the enter arm and the double click both call, and `a_double_click_on_a_message_opens_it_the_way_enter_does`
   compares the two by the action they return and by what is on screen, on the same message, from an app nobody

@@ -146,9 +146,37 @@ them:
   `an_audio_packet_is_not_read_as_video`, `a_packet_too_short_to_hold_a_header_is_refused`,
   `the_playout_delay_extension_is_skipped`, `what_a_decoder_needs_first_stays_in_front_of_the_picture`.
 
-two rows are not called proven here, and it is the same reason both times: the tests are in files this
-pass did not open by name, `audio.rs` for picking a microphone and a speaker and `camera.rs`/`video.rs` for
-video calls. naming a test from a file nobody opened would be a guess.
+the two rows I first left unproven are proven too, once the files were opened: picking a microphone and a
+speaker is held by `voice/audio.rs` (`a_device_with_one_side_or_many_sounds_like_the_call`,
+`a_whole_block_is_one_block`, `a_small_chunk_waits_for_the_rest`,
+`a_big_chunk_becomes_several_blocks_and_keeps_the_rest`, `clearing_throws_away_the_partial_block`,
+`opus_turns_a_block_of_silence_into_a_small_frame`, `opus_turns_a_tone_into_a_frame_too`), and video calls
+by `voice/camera.rs` and `voice/video.rs` (`a_small_picture_keeps_its_own_size`,
+`a_big_picture_is_shrunk_to_the_width_we_send_and_keeps_its_shape`,
+`a_bright_picture_comes_out_bright_and_a_dark_one_dark`, `a_short_picture_and_an_empty_one_are_refused_in_words`,
+`the_video_header_carries_the_marker_bit_on_the_last_packet`, `a_small_frame_goes_as_one_packet`,
+`a_big_frame_is_split_into_fu_a_fragments_that_say_start_and_end`, `an_empty_frame_makes_no_packets`). they
+are under `voice/` rather than `src/`, which is why the first pass did not find them, and that is worth
+knowing about this file: a name that does not turn up may only be in a subdirectory.
+
+## what the backend does that `parity.md` never mentions
+
+the pile is a list of features, so the parts that are plumbing have no row of their own. read on 31 Dec:
+
+- `update.rs` - the version check: the version is the workspace's own, and a newer one is the one to say is
+  out. held by `the_version_is_the_one_the_workspace_carries` and `a_version_after_this_one_is_the_one_to_say_is_out`.
+- `diary.rs` - the log, and the promise that a message's own words never reach it: held by
+  `nothing_anybody_wrote_gets_into_a_line`, which is the test that matters most in this file.
+- `gifs.rs` - the tenor search and the trending strip: held by eight tests, including
+  `the_good_ones_come_through_in_order`, `an_item_with_no_url_is_dropped_rather_than_breaking_the_search`,
+  `the_strip_reads_the_categories_out_of_trending`, `a_body_with_no_results_is_an_empty_search_not_a_crash`.
+- `chore.rs` - the writes that ask first, and the ones that carry a time: held by
+  `a_block_is_a_relationship_of_its_own_kind`, `a_thread_closes_by_itself_and_goes_as_slowly_as_it_was_told_to`,
+  `a_mute_says_how_long_and_an_unmute_says_only_that`.
+- `playing.rs` - what the account says it is doing, which `parity.md` mentions only as "rich presence from
+  other programs, built, off unless `rich_presence = true`, unit tested only": the file has one test.
+- `barred.rs` and `ids.rs` were not opened far enough in this pass to say what holds them, and this file
+  does not guess.
 
 and the honest boundary of all of it: none of these touch a real microphone, speaker, camera or screen. the
 three ignored tests are the only ones that do, and they are ignored on purpose (see the top of this file).

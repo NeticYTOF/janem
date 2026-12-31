@@ -2359,3 +2359,30 @@ Now `MessageRow.reactions_mine` keeps the flag in the same order as the reaction
 whether the account made a given one, `pick_reaction` returns `Action::Unreact` for one of those and
 `Action::React` for anybody else's, and `main.rs` sends `Command::RemoveReaction` for it. The reactions list
 says which are yours ("yours, on this message"), so the row says what the key will do before it is pressed.
+
+
+## Which keys are not in the keymap file (31 Dec, branch `work/agent-ui`)
+
+read on 31 Dec to answer "every binding remappable" honestly. `run.rs` has 80 `KeyCode::` uses in the
+production half and 816 in the tests, and the production ones that fire without asking the keymap fall
+into four groups. none of them is a letter typed into a box, and none of them is a shared action.
+
+- the sign-in screen (`run.rs` 1548-1568): enter, esc, up, down, tab, backspace, `q`, `j`, `k` and the
+  digits, all read by `login_key`. the screen is up before there is a keymap in hand, so its keys
+  cannot come from a file the client has not read yet.
+- the box's own motion (`run.rs` 2702-2765): up and down move a line, left and right a character, home
+  and end, delete and backspace. `keymap.rs`'s opening note says these stay fixed on purpose, "because
+  changing them would break typing", and the four box keys that are in the file - send, newline, take a
+  suggestion, walk one - are the four that do not move the cursor.
+- one overlay's own keys, hardcoded rather than scoped: tab narrows the thread list, the inbox and the
+  search box, delete takes a row off the downloads list and a mention off the answers list, and a digit
+  picks a numbered row in the reactions and answers lists. `SHELL-017` gave three keys a scope of their
+  own (`ForgetRow`, `TickPoll`, `OtherHalf`), so the machinery is there and these have not been moved
+  onto it.
+- the leader window's own esc and enter (`run.rs` 1805-1821), which are the window's keys rather than an
+  action's.
+
+the one worth doing first is the downloads list's delete: it is the same key as the inbox's forget with a
+different lifetime behind it (the inbox row is told to discord, a download row is only taken off the
+list), which is the roughness already written down under "the downloads list can be emptied of what is
+done". a scope of its own settles both at once - it can be moved off delete, and the file says so.

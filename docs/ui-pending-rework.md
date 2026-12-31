@@ -758,14 +758,18 @@ and `move_cursor` do the editing.
 
 What is rough:
 
-- A line longer than the card is still shown from its end: the leading characters are dropped, and a
-  caret sitting in the dropped part is drawn at the left edge rather than the line scrolling to keep
-  it in view.
 - The caret counts characters rather than what a character looks like, so an emoji in a filter takes
   several presses to walk past, where the composer's own cursor walks it whole.
 - `--press` in a dump can reach the caret (`--press 'g e n r a l left left left e'`), but the block
   is a background colour, so a plain `--dump-frame` shows where the letters landed rather than the
   block itself. `dump_frame_ansi` carries the colour.
+
+
+A line longer than the card was one of the rough ones here and is not any more: `typing_line` used
+to show the end of the line and draw the caret in the dropped part at the left edge, and now it drops
+the front only as far as the caret needs, so the block is always among the letters being edited
+(`ui/popup.rs`, 9caa505, tested by
+`a_line_longer_than_the_card_is_dropped_from_the_front_and_not_from_the_caret`).
 
 
 ## A name picked out of a list goes back to it (branch `work/agent-ui`, 2026-12-26)

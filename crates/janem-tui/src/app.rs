@@ -7477,6 +7477,29 @@ mod tests {
     }
 
     #[test]
+    fn the_defaults_are_what_the_help_says() {
+        use crate::keymap::Binding;
+        let mut app = App::new(Theme::default());
+        app.snapshot = mock_snapshot();
+        app.enter_main();
+        app.open_overlay(OverlayKind::Keymap);
+        let rows = &app.overlay.as_ref().unwrap().items;
+        // every binding the file gives a key has a line in the key help, and the line names
+        // that key: a binding with a default that the help leaves out is a key nobody can
+        // find, and one the help names with another key is a line that lies
+        let missing: Vec<&str> = Binding::ALL
+            .iter()
+            .filter(|binding| !app.keymap.keys_label(**binding).is_empty())
+            .filter(|binding| {
+                let label = app.keymap.keys_label(**binding);
+                !rows.iter().any(|row| row.key.as_deref() == Some(label.as_str()))
+            })
+            .map(|binding| binding.label())
+            .collect();
+        assert!(missing.is_empty(), "not in the key help: {missing:?}");
+    }
+
+    #[test]
     fn the_palette_lists_every_action_the_keymap_offers() {
         use crate::keymap::Binding;
         let mut app = App::new(Theme::default());

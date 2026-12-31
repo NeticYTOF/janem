@@ -371,4 +371,32 @@ mod tests {
         limiter.refund("POST /channels/{id}/messages", Some(1));
         assert_eq!(limiter.reserve("POST /channels/{id}/messages", Some(1)).wait, Duration::ZERO);
     }
+
+    #[test]
+    fn a_bucket_refusal_parks_that_bucket_and_not_everything() {
+        let clock = TestClock::new();
+        let limiter = RateLimiter::with_clock(clock.clone());
+        let route = "POST /channels/{id}/messages";
+        limiter.observe(route, Some(1), Some("abc"), Some(5), Some(5), Some(Duration::from_secs(10)));
+        // a 429 that is not global empties its own bucket for the time discord named
+        limiter.penalise(route, Some(1), Duration::from_secs(4), false);
+        assert!(limiter.reserve(route, Some(1)).wait > Duration::from_secs(3));
+        // and leaves every other route where it was
+        assert_eq!(limiter.reserve("GET /users/@me", None).wait, Duration::ZERO);
+        assert_eq!(limiter.global_wait(), Duration::ZERO, "a bucket refusal is not a global one");
+        // once the wait it asked for has passed, the bucket is free again
+        clock.advance(Duration::from_secs(5));
+        assert_eq!(limiter.reserve(route, Some(1)).wait, Duration::ZERO);
+    }
+
+    #[test]
+    fn a_global_wait_comes_back_to_zero_when_it_is_over() {
+        let clock = TestClock::new();
+        let limiter = RateLimiter::with_clock(clock.clone());
+        limiter.penalise("GET /users/@me", None, Duration::from_secs(3), true);
+        assert!(limiter.global_wait() > Duration::from_secs(2));
+        clock.advance(Duration::from_secs(4));
+        assert_eq!(limiter.global_wait(), Duration::ZERO, "the park is over, so nothing is parked");
+        assert_eq!(limiter.reserve("GET /users/@me", None).wait, Duration::ZERO);
+    }
 }

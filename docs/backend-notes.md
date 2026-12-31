@@ -47,16 +47,25 @@ nothing turned up by name, it says so rather than leaving the row looking proven
 - resume instead of reconnect, sequence and session id: `resume_carries_the_sequence`,
   `coming_back_asks_for_the_same_version`, `a_dispatch_frame_keeps_name_sequence_and_body`.
 - close code table and backoff: `fatal_and_resumable_close_codes_are_separated`, `backoff_grows_then_caps`.
-  zombie socket detection: no test found by that name in this pass, so the row's third clause is unproven
-  by name and is not claimed here.
+  zombie socket detection: read on 31 Dec, and no test holds it. the decision is one `if` in the
+  connection loop (`gateway.rs`, the heartbeat arm of the select): a heartbeat still unacknowledged when
+  the next tick comes means the socket is dead, and the connection is reconnected, resumable if the
+  session says it can be. it cannot be reached without the loop, and the loop needs a socket, so the
+  clause is written down as code that is there rather than as behaviour a test proves. if it ever needs
+  a test, the decision wants lifting out of the loop into a function of its own first.
 - rest client with per route buckets, global limit, 429 parking: `a_known_bucket_runs_out_and_then_waits`,
   `a_global_limit_parks_every_route`, `buckets_are_separate_per_major_parameter`,
   `everybody_who_waited_does_not_go_at_once`, `refund_gives_a_slot_back`,
   `an_edit_or_a_delete_is_not_throttled_by_a_read`, `sending_a_message_is_not_throttled_by_reading_the_channel`.
 - typed error classes, no string matching: `classes_map_from_status`, `retry_after_is_read_from_the_body`,
   `a_refused_body_keeps_discords_message_and_code`, `a_body_that_is_not_json_is_still_an_error_with_a_sentence`.
-- cache folded from gateway events, ring buffer per channel: `state.rs` carries its own tests; this pass
-  did not open them by name, so the row is not called proven here.
+- cache folded from gateway events, ring buffer per channel: `state.rs` holds 137 tests and the row is
+  backed on both halves. the folding: `a_new_message_lands_in_the_channel`,
+  `a_thread_that_arrives_is_a_channel_with_a_parent`, `a_channel_that_is_deleted_takes_its_threads_with_it`,
+  `voice_states_are_kept_channel_by_channel_and_let_go_when_people_leave`,
+  `the_cache_separates_friends_from_requests_and_blocks`, `what_is_read_of_a_server_is_not_what_is_read_of_its_first_channel`,
+  and the rest of the `apply_*` family. the buffer: `the_ring_buffer_drops_the_oldest` and
+  `a_channel_nobody_reads_is_kept_short_and_one_being_read_is_not`.
 - local store, append only history per channel: `messages_round_trip_in_order`,
   `a_page_seen_again_is_not_written_again_and_an_older_one_finds_its_place`,
   `what_was_edited_or_deleted_is_read_back_that_way`, `a_file_that_has_grown_too_long_is_cut_back_to_its_newest_end`,

@@ -175,6 +175,23 @@ the pile is a list of features, so the parts that are plumbing have no row of th
   `a_mute_says_how_long_and_an_unmute_says_only_that`.
 - `playing.rs` - what the account says it is doing, which `parity.md` mentions only as "rich presence from
   other programs, built, off unless `rich_presence = true`, unit tested only": the file has one test.
+- `ask.rs` - the questions whose answer is a list to read, and the lines that list is made of: a translation,
+  who reacted to a message and the rest of them past the first page, somebody's profile with the note kept on
+  them, the recent mentions, the people list, a channel's closed threads, and discord's own search of a server
+  or of one dm. it also builds the search line out of what was typed: `from:`, `mentions:`, `in:`, `has:`,
+  `pinned:`, `before:` and `after:`, with a date turned into an id by the same epoch arithmetic `ids.rs` uses,
+  and a name nobody has coming back as a sentence instead of a query. five tests in the file:
+  `a_line_that_goes_to_a_message_names_who_it_names` (a mention becomes the name of whoever it is),
+  `whoever_waits_for_an_answer_is_first_among_the_friends` (the order the people list reads in: whoever is
+  waiting first, then friends by name, then those it is waiting for, then the ignored and the blocked),
+  `a_search_narrows_by_who_and_what_and_looks_for_the_rest`, `a_search_can_be_narrowed_to_a_day` (and a date
+  that is not a date stays a word) and `a_hit_is_a_line_that_knows_where_it_was_said`, which also holds a page
+  past the furthest one, discord still reading a server, and the line a reaction's people make. `person_rows`
+  and `thread_row` have no test of their own: they are lines built out of fields. the answering itself, which
+  turns each question into a request and reads the answer back, is held in `client.rs` by
+  `whoever_reacted_is_listed_past_the_first_hundred`, `closed_threads_and_mentions_go_on_past_the_first_page`,
+  `closed_private_threads_are_listed_with_the_others`, `a_search_takes_the_names_that_are_on_screen` and
+  `a_place_that_cannot_be_searched_yet_is_not_one_with_nothing_in_it`.
 - `barred.rs` - why nothing can be written in a server over and above its roles: the rules gate, onboarding
   not answered, a timeout, an unverified email or phone, an account too new, a member too new. discord answers
   all of them with the same refusal, so the reason is worked out here, where it can be said before anything is
@@ -191,8 +208,9 @@ the pile is a list of features, so the parts that are plumbing have no row of th
   `timestamp_matches_a_known_snowflake`. neither hands the deserializer a bare number, so the numeric form the
   module's own comment mentions is not what these two tests prove.
 
-and the honest boundary of all of it: none of these touch a real microphone, speaker, camera or screen. the
-three ignored tests are the only ones that do, and they are ignored on purpose (see the top of this file).
+and the honest boundary of the voice work above: none of it touches a real microphone, speaker, camera or
+screen. the three ignored tests are the only ones that do, and they are ignored on purpose (see the top of this
+file).
 
 
 ## the client and the store

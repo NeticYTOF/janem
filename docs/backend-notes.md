@@ -110,3 +110,45 @@ so the section is backed rather than merely written:
 the pile's own "not verified against a live account" stays true and stays written: every one of these is a
 unit test over the request and the body it builds, not a sign-in to discord. the one test that would need
 discord is the ignored `the_real_gateway_gives_a_code`.
+
+
+## the voice and screen share rows of `parity.md`
+
+read on 31 Dec. this part of the backend is the best covered of any: voice.rs 36 tests, dave.rs 14,
+receive.rs 14, stream.rs 10, watch.rs 10, share.rs and capture.rs more again. the rows, with what holds
+them:
+
+- voice channels, join and leave: `the_ticket_needs_all_three_parts_before_the_socket_opens`,
+  `the_server_update_is_read_for_its_endpoint_and_token`, `the_state_update_is_read_for_its_session`,
+  `a_hello_gives_the_heartbeat_interval`, `a_join_the_gateway_never_answers_is_given_up_on`,
+  `a_join_that_hangs_gives_up_instead_of_handshaking_for_ever`, `a_voice_state_names_the_person_and_the_channel`,
+  `a_voice_state_with_no_channel_is_somebody_leaving`, `the_ip_question_is_seventy_four_bytes_with_our_ssrc_in_it`,
+  `the_answer_is_read_back_as_an_address_and_a_port`.
+- encrypted calls (dave): `a_session_starts_and_is_not_ready_until_the_exchange_finishes`,
+  `the_exchange_is_read_off_the_wire_as_bytes`, `what_is_sent_back_is_the_step_and_then_its_bytes`,
+  `a_frame_about_something_else_is_not_an_encryption_step`, `an_unknown_proposal_operation_is_refused_by_number`,
+  `the_client_list_names_everyone_in_the_call`.
+- volume and mute per person: `a_muted_person_is_silence`, `the_gain_scales_and_never_wraps_around`,
+  `the_volume_keys_stop_at_the_ends`, `someone_leaving_takes_their_stream_and_their_volume_with_them`.
+- who is talking: `the_server_speaking_frame_names_who_is_on_a_stream`, `the_stream_to_person_map_follows_the_server`,
+  `the_server_speaking_message_is_where_the_stream_to_person_map_comes_from`.
+- the sound itself: `a_late_packet_still_plays_in_order`,
+  `a_packet_that_never_arrives_is_concealed_instead_of_holding_everything_up`,
+  `a_duplicate_packet_is_dropped_rather_than_played_twice`, `a_stream_that_falls_far_behind_jumps_to_what_arrived`,
+  `a_packet_of_noise_is_refused_rather_than_played`, `two_people_talking_at_once_are_heard_at_once`,
+  `a_frame_we_encoded_comes_back_as_sound`.
+- broadcast a screen share: `a_share_is_not_ready_until_both_answers_are_in`, `the_two_answers_fill_the_ticket`,
+  `the_share_socket_speaks_the_newest_version_and_has_keys_of_its_own`, `the_picture_gets_the_ssrc_above_the_audio_one`,
+  `the_protocol_selection_offers_opus_and_h264`, plus share.rs's `a_frame_goes_out_as_packets_that_open_back_to_its_units`
+  and `annex_b_splits_into_its_units_and_drops_the_start_codes`.
+- watch somebody's screen share: `a_picture_comes_out_of_the_decoder_at_its_own_size`,
+  `a_big_unit_comes_back_whole_from_its_fragments`, `a_fragment_without_its_start_is_dropped`,
+  `an_audio_packet_is_not_read_as_video`, `a_packet_too_short_to_hold_a_header_is_refused`,
+  `the_playout_delay_extension_is_skipped`, `what_a_decoder_needs_first_stays_in_front_of_the_picture`.
+
+two rows are not called proven here, and it is the same reason both times: the tests are in files this
+pass did not open by name, `audio.rs` for picking a microphone and a speaker and `camera.rs`/`video.rs` for
+video calls. naming a test from a file nobody opened would be a guess.
+
+and the honest boundary of all of it: none of these touch a real microphone, speaker, camera or screen. the
+three ignored tests are the only ones that do, and they are ignored on purpose (see the top of this file).

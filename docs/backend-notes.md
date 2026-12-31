@@ -385,6 +385,53 @@ the pile is a list of features, so the parts that are plumbing have no row of th
   holds only the reading of the two bodies: neither request shape has one, and neither has the sentence for a config
   with no url. the service is a `OnceLock`, so the first `use_service` wins and a config change later in the run
   never reaches it.
+- `client.rs`, 4924 lines, 51 tests, fourteen plain and thirty-seven async - one place that ties the gateway, the
+  rest client and the cache together, and the only thing the interface may hold. `Client::spawn` gives back a
+  `Handle` and an event receiver at once; commands go in through the handle, every state change comes back as a
+  `ClientEvent`, and the cache is readable through `CacheView` for anything that is not a change. `Command` alone
+  is about four hundred and fifty lines of variants and `ClientEvent` three hundred and fifty, which is the real
+  size of the contract the interface depends on. scope of this reading: the header, the two enums' extents and all
+  fifty-one test names, not every test body, so this names what holds what rather than retelling each one.
+  - the session and what the cache hears: `a_ready_dispatch_becomes_a_ready_event`,
+    `the_second_frame_of_a_big_account_starts_the_session_too`,
+    `a_session_that_starts_over_reads_the_open_channel_again`,
+    `what_only_the_cache_hears_still_reaches_the_screen`, `a_message_dispatch_carries_the_message`,
+    `an_uninteresting_dispatch_produces_no_event`, `a_status_changed_elsewhere_is_the_one_announced_next`,
+    `a_status_changed_elsewhere_keeps_the_words_that_go_with_it`,
+    `only_the_command_index_dispatch_names_a_server_to_ask_again` and
+    `only_a_dm_changing_asks_for_the_dm_list_again`.
+  - the history on disk: `the_history_on_disk_hears_of_edits_and_deletions`,
+    `the_last_thing_said_is_not_shown_once_it_was_deleted_while_nobody_was_here`,
+    `whoever_wrote_the_history_is_asked_about_once`, `a_file_somebody_asks_for_is_saved_however_big_it_is` and
+    `a_channel_whose_newest_message_was_deleted_can_be_read`.
+  - commands and the applications behind them: `a_command_that_comes_to_nothing_says_which_and_why`,
+    `the_commands_of_the_place_being_read_are_not_lost_to_another_server`, `commands_that_did_not_come_are_asked_for_again`,
+    `what_an_app_offers_is_asked_for_and_sent_as_what_it_stands_for` and
+    `opening_a_server_asks_what_it_asks_people_when_they_join`.
+  - saying and reading: `what_is_said_quickly_arrives_in_the_order_it_was_said`,
+    `a_channel_that_goes_fast_is_not_marked_read_once_for_every_message`,
+    `marking_a_server_read_says_so_channel_by_channel_and_here_as_well`,
+    `a_reaction_picked_twice_is_put_on_and_taken_off`, `what_is_turned_on_and_off_again_ends_up_off`,
+    `a_vote_is_sent_whole_and_counted_once`, `two_answers_to_a_poll_given_quickly_are_both_kept`,
+    `a_forum_lists_what_is_going_on_in_it_and_not_only_what_is_over` and
+    `every_page_of_the_pins_is_read_and_then_they_are_seen`.
+  - people, answers and the rest: `a_friend_request_is_said_unless_discord_says_not_to`,
+    `whoever_reacted_is_listed_past_the_first_hundred`, `closed_threads_and_mentions_go_on_past_the_first_page`,
+    `closed_private_threads_are_listed_with_the_others`, `a_search_takes_the_names_that_are_on_screen`,
+    `a_place_that_cannot_be_searched_yet_is_not_one_with_nothing_in_it` and
+    `a_slow_answer_does_not_hold_up_what_is_being_said`.
+  - calls and shares: `everybody_who_is_in_a_call_is_listed_and_not_only_who_comes_after`,
+    `the_next_call_is_connected_to_however_the_last_one_ended`,
+    `a_microphone_that_was_shut_stays_shut_from_one_call_to_the_next`,
+    `a_call_whose_connection_went_is_come_back_to_and_one_that_ended_is_not`,
+    `a_missing_device_costs_its_own_half_of_the_call`, `what_a_call_started_ends_with_it`,
+    `leaving_a_call_is_said_to_the_server_the_call_is_in`, `a_share_that_cannot_begin_does_not_end_the_call`,
+    `watching_a_share_is_asked_for_in_the_call_it_is_in`, `both_answers_are_needed_to_watch_and_only_those_about_it`,
+    `a_share_that_discord_ends_is_over_here_too` and `calling_somebody_rings_them_once_the_call_is_there`.
+  - and the three about a name on disk, from their own small module: `a_name_cannot_escape_the_directory`,
+    `an_empty_or_dotty_name_still_gets_one` and `a_normal_name_is_left_alone`.
+  what this does not say: that each `Command` variant has a test of its own, because they do not. the paths above
+  are the ones with a test behind them, and a variant with none is only as good as the reading of it.
 and the honest boundary of the voice work above: none of it touches a real microphone, speaker, camera or
 screen. the three ignored tests are the only ones that do, and they are ignored on purpose (see the top of this
 file).

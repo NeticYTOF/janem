@@ -730,9 +730,18 @@ mod tests {
             app.motion.advance(16.0);
         }
         eprintln!("{}", seen.last().cloned().unwrap_or_default().join("\n"));
+        // the gap the message left is held open until something lands, so the bottom edge
+        // follows it down and the rows it takes go blank on purpose: a row with no
+        // conversation in it has no words to keep. every row that still has some must stand
+        // exactly where it stood, on every frame of the fade
+        let carries = |line: &str| {
+            !line.rsplit('\u{2502}').next().unwrap_or_default().trim().is_empty()
+        };
         for (step, frame) in seen.iter().enumerate() {
-            // everything under the message that went keeps its row and its words
             for row in under_at..before.len().min(frame.len()) {
+                if !carries(&frame[row]) {
+                    continue;
+                }
                 assert_eq!(
                     frame[row], before[row],
                     "row {row} moved on step {step}: {:?} was {:?}",

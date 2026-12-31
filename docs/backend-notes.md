@@ -55,8 +55,10 @@ nothing turned up by name, it says so rather than leaving the row looking proven
   connection loop (`gateway.rs`, the heartbeat arm of the select): a heartbeat still unacknowledged when
   the next tick comes means the socket is dead, and the connection is reconnected, resumable if the
   session says it can be. it cannot be reached without the loop, and the loop needs a socket, so the
-  clause is written down as code that is there rather than as behaviour a test proves. if it ever needs
-  a test, the decision wants lifting out of the loop into a function of its own first.
+  clause is written down as code that is there rather than as behaviour a test proves. the flag is
+  `awaiting_ack`, set when a heartbeat goes out and cleared only by an ack, so the tick that finds it still set is
+  the tick that gives up on the socket. if it ever needs a test, the decision wants lifting out of the loop into a
+  function of its own first.
 - rest client with per route buckets, global limit, 429 parking: `a_known_bucket_runs_out_and_then_waits`,
   `a_global_limit_parks_every_route`, `buckets_are_separate_per_major_parameter`,
   `everybody_who_waited_does_not_go_at_once`, `refund_gives_a_slot_back`,
@@ -337,6 +339,28 @@ the pile is a list of features, so the parts that are plumbing have no row of th
   does not read as a whole megabyte over. no tests in the file: `size_words` is held by
   `a_file_that_weighs_too_much_is_named_with_its_size` in `rest.rs` ("2 kb" and "10.0 mb"), and `Limits` by
   `how_much_a_message_takes_is_up_to_the_account_and_the_server` in `state.rs`.
+- `gateway.rs`, 810 lines, 14 tests, eleven plain and three async - one websocket, owned by `run`, which does not
+  return until shutdown: connect, hello, identify or resume, read frames, answer heartbeats, dispatch, and on any
+  close decide between resuming and identifying fresh, reporting every decision as a `GatewaySignal` so the client
+  turns it into a connection state without knowing the protocol. a session is resumable only with both an id and a
+  sequence; a close code that is fatal ends in `AuthFailed`, and one that needs a fresh identify clears the session.
+  the wait between attempts is 1s, 2s, 4s and so on up to 30s, and a connection that lasted a minute puts the count
+  back to one, because discord ends connections now and then and the wait should not grow for as long as janem is
+  open. the connection itself is given twenty seconds to come up, so one that is neither made nor refused, as after
+  a laptop was asleep, is not waited for until the program is closed. intents are an explicit list, since what is
+  not asked for never arrives. nothing is said before the welcome, because discord hangs up on a client that speaks
+  first; the last presence is kept so a reconnect carries it; a ping is answered with a pong; a frame that cannot be
+  parsed is skipped with a warning rather than ending the connection; and every ack reports its latency. held by
+  `hello_parses_its_interval`, `a_dispatch_frame_keeps_name_sequence_and_body`,
+  `identify_asks_for_the_intents_we_need`, `a_status_goes_out_as_a_presence_frame`,
+  `a_status_with_no_activity_sends_no_activities`, `a_status_the_file_made_up_becomes_online`,
+  `coming_back_asks_for_the_same_version`, `resume_carries_the_sequence`,
+  `fatal_and_resumable_close_codes_are_separated`, `a_connection_that_held_starts_the_waiting_over`,
+  `backoff_grows_then_caps`, `a_session_that_is_over_is_not_begun_again_where_it_was_to_be_picked_up`,
+  `the_connection_is_kept_alive_while_nobody_is_reading_what_comes` and
+  `nothing_is_said_before_the_welcome_and_the_status_is_right_from_the_start`. three things are not named by any of
+  the 14: the zombie-socket clause above, `way_back` putting the query back on a resume url that came without one,
+  and the three lookups `look_at`, `find_people` and `who_are`, which are request shapes.
 - `model.rs` - the shapes discord sends, thirty-odd of them (user, member, role, emoji, reaction, attachment,
   channel with its forum tags, message, embed, poll, sticker, application command, presence, read state, guild,
   voice state, current user), each keeping the untouched json in `raw` so a field added tomorrow is not lost. the

@@ -89,6 +89,14 @@ not the code.
      could reach were too small to show progress moving. the rest of that row is a live download,
      not code.
 
+5. `global_wait` is a drawing decision, not a wiring one. a global 429 parks every request
+   until the time discord named, and nothing tells the person waiting: `RateLimiter::global_wait`
+   (`ratelimit.rs:210-217`) is documented "for the status line" and is called nowhere, and
+   `Rest::limiter` (`rest.rs:280-283`), which is how the client would reach it, is called
+   nowhere either. showing it means a place on the foot that says something is parked and for
+   how long, which is a frame and a layout, so it belongs with the events the backend does not
+   send yet rather than in the backend. the numbers are there for whoever draws it.
+
 ## Every way to dump a frame
 
 `janem --dump-frame WIDTHxHEIGHT` prints one frame of the interface and nothing else, and
@@ -1501,6 +1509,12 @@ connection goes, which is the first half of the row and the half a person would 
 there now, and it failed first on the wrong assertion: `j` in the message list does not move
 `message_index` in that fixture, so the test now checks that tab still moves the focus, which is
 what "not stuck" actually means.
+
+what is drawn here is reachable only from a fixture: `ConnectionState::Offline` (`client.rs:38`)
+is never constructed outside the tui's own fixtures and tests, so a real run goes on saying
+`reconnecting for Ns` and never reaches offline. that is the reconnect fix written up in
+`docs/backend-notes.md`, not a drawing one, and the two strings above are ready for the day it
+lands.
 
 
 ## A mute with no end time read as no mute

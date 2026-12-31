@@ -723,3 +723,26 @@ proves it compiles, and this is the first item after that gate.
    (`ratelimit.rs:210-217`).
 5. the gateway's first heartbeat going out before ready while its own comment says nothing
    does (`gateway.rs:429`, `:433-435` against `voice.rs:722-724`). comment or code, not both.
+## the 429 ordering, read on 31 december: the park lands on the right bucket
+
+the question was whether `refused` parks a bucket before `absorb_headers` has taught the
+limiter the route's bucket id. it does not. in both request paths the headers are read first
+and the refusal second: `rest.rs:326` then `rest.rs:333`, and `rest.rs:948` then
+`rest.rs:956`. so by the time `penalise` runs (`rest.rs:379`), `observe` has already mapped
+the route to the bucket id the 429 carried (`ratelimit.rs:160-170`), and the park lands on
+the real bucket rather than on a route-keyed copy. the bug as written up above is not real
+on either path.
+
+what is left of it is narrow and still worth a line. `absorb_headers` teaches nothing unless
+the response carries at least one of bucket, limit or remaining (`rest.rs:419`), so a 429
+with none of the three, which is what a proxy's 429 or a non-discord one looks like, leaves
+the route unlearned and `penalise` makes the route-keyed bucket (`ratelimit.rs:199-207`).
+the first successful answer for that route learns the real id, `reserve` looks the route up
+first (`ratelimit.rs:104`), and the park is orphaned. so the residual is: a 429 with no rate
+limit headers at all loses its park the next time that route answers. if it is ever worth
+closing, the shape is to carry a route-keyed park over when `observe` learns a real id for
+that route (`ratelimit.rs:160-170`), a few lines and a test.
+
+and the same shape as `global_wait`: `Rest::limiter` (`rest.rs:280-283`) is documented "so
+the client can report a global wait", and nothing calls it either. both halves of the global
+park, the accessor on the limiter and the way out of the rest client, exist and are unused.

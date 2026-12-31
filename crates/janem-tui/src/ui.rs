@@ -733,7 +733,12 @@ mod tests {
         // the gap the message left is held open until something lands, so the bottom edge
         // follows it down and the rows it takes go blank on purpose: a row with no
         // conversation in it has no words to keep. every row that still has some must stand
-        // exactly where it stood, on every frame of the fade
+        // exactly where it stood, on every frame of the fade.
+        //
+        // this is the case that catches a window easing mid-fade: the message that follows a
+        // deleted one can group with a different neighbour and gain or lose its air, and a day
+        // rule can move, so the piece count changes while the fade runs. the window is pinned
+        // for the whole leave because of this test
         let carries = |line: &str| {
             !line.rsplit('\u{2502}').next().unwrap_or_default().trim().is_empty()
         };

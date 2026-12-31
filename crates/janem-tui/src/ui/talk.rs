@@ -479,8 +479,15 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
 
     // when the room a message gave back comes back, the window does not take it up: it stays
     // where it stood and the empty rows wait under the conversation
+    // the window is pinned for the whole of a leave, not only on the frame the room comes
+    // back. the pieces under a message that has gone can change while it fades - the message
+    // that follows may group with a different one and gain or lose its air, a day rule may
+    // move - and a target recomputed from them would ease the conversation up under the
+    // reader's eyes, a row or two of jitter in the middle of a fade. the last-message case
+    // never showed it because nothing under it changes
+    let fading = !app.talk.borrow().going.is_empty();
     let released = app.talk.borrow().released;
-    if released > 0 {
+    if released > 0 || fading {
         // the anchor may be the message that has just gone, so the place it stood is taken
         // from where the window was drawn last frame rather than from the anchor
         let at = app.talk.borrow().stood;
@@ -870,16 +877,24 @@ fn settle(app: &App, spans: &[(usize, usize)], target: usize, bottom: usize, hei
     let mut at = target as f32;
     // where the window stood last frame, which is where it still stands while it eases
     let mut stood = None;
+    // a message on its way out pins the window where it stood: the pieces under it can change
+    // while it fades, so the target and the place the window is remembered against both move,
+    // and easing between them is a row of jitter in the middle of a fade
+    let mut pinned = None;
     if memory.channel == channel {
         if let Some((id, rel)) = &memory.anchor
             && let Some(index) = messages.iter().position(|row| &row.id == id)
         {
             let was = spans[index].0 as f32 - rel;
             stood = Some(was);
-            // a jump of many screens is shown as the last screen of itself
-            let far = height as f32 * 1.5;
-            let from = was.clamp(target as f32 - far, target as f32 + far);
-            at = app.motion.chase(from, target as f32, 45.0);
+            if memory.going.is_empty() {
+                // a jump of many screens is shown as the last screen of itself
+                let far = height as f32 * 1.5;
+                let from = was.clamp(target as f32 - far, target as f32 + far);
+                at = app.motion.chase(from, target as f32, 45.0);
+            } else {
+                pinned = Some(memory.stood as f32);
+            }
         }
         // a message sent from here comes back with a new id; that is not an arrival
         let known = messages.iter().rev().skip(1).any(|row| row.id == memory.newest);
@@ -898,7 +913,12 @@ fn settle(app: &App, spans: &[(usize, usize)], target: usize, bottom: usize, hei
     // frame of the slide: a message leaving at the bottom would otherwise drop the
     // conversation above it by every row it held in one frame
     let stood = stood.map(|was| was.clamp(0.0, bottom as f32 + height as f32)).unwrap_or(bottom as f32);
-    let at = at.clamp(0.0, stood.max(bottom as f32));
+    // pinned, the window is not clamped to a bottom that has moved under it: it stays exactly
+    // where it stood until the message has gone
+    let at = match pinned {
+        Some(at) => at,
+        None => at.clamp(0.0, stood.max(bottom as f32)),
+    };
     let anchor = app.message_index.min(messages.len().saturating_sub(1));
     memory.anchor =
         messages.get(anchor).map(|row| (row.id.clone(), spans[anchor].0 as f32 - at));

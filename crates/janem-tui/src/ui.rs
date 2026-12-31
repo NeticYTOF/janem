@@ -711,8 +711,16 @@ mod tests {
             .iter()
             .position(|line| line.contains(&going))
             .expect("the message is on screen before it goes");
-        // the rows the message itself takes, so what is compared is what is under it
-        let span = app.snapshot.messages[2].body.lines().count().max(1);
+        // what must not move is what was under it, so the comparison starts at the first row
+        // of the message that follows. a message drawn taller than its words - a reply with
+        // its quote, a picture, a vote - takes those rows itself, and they are its own to lose
+        let under = mark(&app, 3);
+        assert!(under.len() >= 6, "the message under it has words in it: {under:?}");
+        let under_at = before
+            .iter()
+            .position(|line| line.contains(&under))
+            .expect("the message under it is on screen before it goes");
+        assert!(under_at > at, "the message under it stands under it: {under_at:?} {at:?}");
         app.snapshot.messages.remove(2);
         let mut seen = Vec::new();
         for step in 0..24 {
@@ -724,7 +732,7 @@ mod tests {
         eprintln!("{}", seen.last().cloned().unwrap_or_default().join("\n"));
         for (step, frame) in seen.iter().enumerate() {
             // everything under the message that went keeps its row and its words
-            for row in (at + span)..before.len().min(frame.len()) {
+            for row in under_at..before.len().min(frame.len()) {
                 assert_eq!(
                     frame[row], before[row],
                     "row {row} moved on step {step}: {:?} was {:?}",

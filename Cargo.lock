@@ -2327,6 +2327,7 @@ dependencies = [
  "clap",
  "janem-discord",
  "janem-tui",
+ "serde_json",
  "tokio",
  "tracing",
  "tracing-subscriber",

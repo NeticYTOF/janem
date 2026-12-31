@@ -159,6 +159,25 @@ by `voice/camera.rs` and `voice/video.rs` (`a_small_picture_keeps_its_own_size`,
 are under `voice/` rather than `src/`, which is why the first pass did not find them, and that is worth
 knowing about this file: a name that does not turn up may only be in a subdirectory.
 
+and one thing the voice rows do not say about themselves: `voice/pretend.rs` is a voice server for the
+tests, which says what discord's says in the same order and the same bytes, over a loopback socket, with the
+encryption group set up on the server's side by openmls. it is the only place a call happens from the first
+hello to somebody being heard. five tests, and which of them a build runs depends on its features:
+
+- a build with no encryption is told which feature to turn on, when the server closes with 4017
+  (`a_build_that_cannot_encrypt_says_what_to_do_about_it`, and that one needs no encryption at all).
+- two people are let into a call and one hears the other, with nothing going out before everybody is ready and
+  never in the clear (`two_people_are_let_into_a_call_and_one_hears_the_other`).
+- somebody with no microphone stays in the call sending silence, and says whose sound it is first
+  (`somebody_without_a_microphone_stays_in_the_call`, needs `audio`).
+- somebody with no speaker still sees who is talking and then that they stopped
+  (`somebody_without_a_speaker_still_sees_who_is_talking`, needs `audio`).
+- a shared screen is opened by the one let in, light on the right and dark on the left, and the server ending
+  the share is heard (`a_screen_that_is_shared_is_seen_by_who_is_let_in`, needs `video`).
+
+it is still not discord: the server is loopback and written to agree with the client, which is what makes it the
+right test for the handshake and no proof at all that discord agrees with it.
+
 ## what the backend does that `parity.md` never mentions
 
 the pile is a list of features, so the parts that are plumbing have no row of their own. read on 31 Dec:

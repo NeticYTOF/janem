@@ -142,8 +142,10 @@ process boundary and there is no child process whose stdout could become a tool 
 
 ## the store
 
-On-disk caching is append-only NDJSON per channel plus a small index file per
-guild, written by the backend, no C dependencies and no database server. The
+On-disk caching is append-only NDJSON, one file per channel named by its id
+under `messages/`, written by the backend, no C dependencies and no database
+server. There is no index file: the channels the store has are the directory
+listing, which `Store::channels` reads. The
 cache is a convenience: if it is deleted the client still works, it just has no
 history to show before the gateway fills in. Nothing is ever read from the store
 that the gateway could contradict.

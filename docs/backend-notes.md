@@ -352,6 +352,15 @@ the pile is a list of features, so the parts that are plumbing have no row of th
   for the raw escape hatch does not assert it, since it checks that the message reads and that the unknown field is
   ignored, so nothing here proves `raw` keeps the original json; and `each`'s promise that one unreadable item costs
   only that item has no test of its own, though every list field goes through it.
+- `translate.rs` - putting a message into your language by a service named in `[translate]`, LibreTranslate or
+  DeepL, and sending nothing anywhere unless a url is configured and somebody asks: with no url the answer is a
+  sentence saying what to put in config.toml. DeepL is picked out by its url containing `deepl.com` and gets its own
+  auth header with the language uppercased; anything else is asked the LibreTranslate way, with the key in the body.
+  both answers are read from `translatedText` or `/translations/0/text`, a refused answer is a network error naming
+  the status, and a 200 with no words in it is "gave no words back". one test, `either_service_is_understood`, which
+  holds only the reading of the two bodies: neither request shape has one, and neither has the sentence for a config
+  with no url. the service is a `OnceLock`, so the first `use_service` wins and a config change later in the run
+  never reaches it.
 and the honest boundary of the voice work above: none of it touches a real microphone, speaker, camera or
 screen. the three ignored tests are the only ones that do, and they are ignored on purpose (see the top of this
 file).

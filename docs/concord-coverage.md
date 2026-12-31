@@ -197,3 +197,17 @@ row still marked partial says in its own note why it cannot have a frame:
   name the parts down one side, and whether it should is a taste question rather than a bug.
 - `POPUP-027` - a cursor between the search fields is his to choose, and tab is already taken.
 
+## Two commands left alone on purpose
+
+Both are handled by the client and sent by nothing. That is deliberate, and each says why:
+
+- `FetchGifCategories` - not a mount at all: `SearchGifs` with an empty query already asks for the
+  categories, and the client already answers with `ClientEvent::GifCategories` (`discord/client.rs`), which
+  `tui/ui/popup.rs` draws as a strip. POPUP-028's "there is no category concept" was wrong on both halves and
+  was corrected when this was found.
+- `FetchOnboarding` - handled in `discord/client.rs`, asked for by nothing, because there is no surface for a
+  server's joining questions to land on. The questions are already read when a server is opened
+  (`Cache::keep_onboarding`) and `OverlayKind::Onboarding` draws them, but what a member would answer cannot be
+  recorded: discord's api has no endpoint for it (GUILD-013 says which). Mounting the command would add a
+  second way to ask for what is already asked for.
+

@@ -1051,9 +1051,12 @@ fn run_tui(
     // where reading got to in each channel, kept beside the cache so a restart does not
     // forget it
     app.read_marks_path = config.cache_path().ok().map(|dir| dir.join("read-marks.json"));
+    // and the words left in a box, kept the same way, so a restart does not lose them
+    app.drafts_path = config.cache_path().ok().map(|dir| dir.join("drafts.json"));
     // the call is written down beside the read marks, for a stream overlay to read
     app.voice_overlay_path = config.cache_path().ok().map(|dir| dir.join("voice-state.json"));
     app.load_read_marks();
+    app.load_drafts();
     // the file picker opens where it was last used, when that folder is still there
     if let Some(folder) = ui_text(&config, "last_folder") {
         let path = std::path::PathBuf::from(folder);
@@ -2179,7 +2182,14 @@ fn run_tui(
         })?;
 
         match outcome {
-            janem_tui::Outcome::Quit => break,
+            janem_tui::Outcome::Quit => {
+                // the words in the box are work somebody did, so they go down before the
+                // window closes, and the backend is stopped rather than dropped: a socket
+                // left for the operating system to close is not a way out
+                app.keep_drafts();
+                leave(&mut handle, &mut runtime, &mut live);
+                break;
+            }
             janem_tui::Outcome::SignedIn(token) => {
                 // only now is there a session to swap to: the
                 // account in use has been up the whole time and goes before the new one starts
@@ -2484,16 +2494,6 @@ fn main_fixture(app: &mut App, name: &str) -> anyhow::Result<()> {
             *room = janem_tui::app::Snapshot { connection: Connection::Connecting, ..Default::default() };
         }
         "reconnecting" => room.connection = Connection::Reconnecting { resumable: false },
-        // a conversation nobody has said anything in yet, before the first page of it has
-        // arrived: the bars that breathe are drawn for this and nothing else shows it
-        "loading" => {
-            room.connection = Connection::Reconnecting { resumable: true };
-            room.messages.clear();
-            room.channels = room.dms.clone();
-            room.channel_name = "sleepy".to_owned();
-            room.members.clear();
-            room.member_count = 0;
-        }
         "offline" => {
             room.connection = Connection::Offline { reason: "the network went away and has not come back".to_owned() };
         }

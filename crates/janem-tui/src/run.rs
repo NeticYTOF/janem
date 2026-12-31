@@ -10526,6 +10526,33 @@ mod tests {
     }
 
     #[test]
+    fn a_draft_survives_a_restart() {
+        let mut app = main_app();
+        let path = std::env::temp_dir().join(format!("janem-drafts-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        app.drafts_path = Some(path.clone());
+        // the words in the box are a draft as much as one put away is
+        let channel = app.reading_channel().expect("a channel to write in");
+        app.composer = "half a thought".to_owned();
+        app.keep_drafts();
+        assert_eq!(app.drafts.get(&channel).map(String::as_str), Some("half a thought"));
+        let text = std::fs::read_to_string(&path).expect("the drafts were written");
+        assert!(text.contains("half a thought"), "{text}");
+
+        // a second app, as if janem had been started again, reads it back
+        let mut again = main_app();
+        again.drafts_path = Some(path.clone());
+        again.load_drafts();
+        assert_eq!(again.drafts.get(&channel).map(String::as_str), Some("half a thought"));
+
+        // an empty box is not a draft, so it does not bring one back
+        app.composer.clear();
+        app.keep_drafts();
+        assert_eq!(app.drafts.get(&channel), None);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
     fn copying_a_message_has_a_link_to_put_on_the_clipboard() {
         let mut app = main_app();
         app.channel_index = app

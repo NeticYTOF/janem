@@ -2905,6 +2905,9 @@ pub struct App {
     pub read_marks: std::collections::HashMap<String, String>,
     /// where those marks are kept between runs, when there is somewhere to keep them
     pub read_marks_path: Option<std::path::PathBuf>,
+    /// the words left in each channel's box, kept between runs: a half written message is
+    /// work somebody did, and losing it to a quit is not something a client gets to do
+    pub drafts_path: Option<std::path::PathBuf>,
     /// the folder the file picker is showing
     pub files_at: std::path::PathBuf,
     /// when the connection started reconnecting, so the status line can say how long
@@ -3237,6 +3240,7 @@ impl App {
     watch_paused: false,
     read_marks: std::collections::HashMap::new(),
     read_marks_path: None,
+    drafts_path: None,
     reconnecting_since: None,
     voice_sound: true,
     inbox_server: None,
@@ -3741,6 +3745,43 @@ impl App {
             .is_some_and(|mark| mark != &newest);
         if behind {
             self.remember_read_mark(&channel, &newest);
+        }
+    }
+
+    /// keep every draft where it will be found again, whole: a half written file would lose
+    /// all of them at once
+    pub fn keep_drafts(&mut self) {
+        let Some(path) = self.drafts_path.clone() else {
+            return;
+        };
+        // the box is where the words being typed now are, so it counts as a draft too, and an
+        // empty box is not one: a channel left blank has nothing to bring back
+        if let Some(channel) = self.composer_channel() {
+            let said = self.composer.clone();
+            if said.trim().is_empty() {
+                self.drafts.remove(&channel);
+            } else {
+                self.drafts.insert(channel, said);
+            }
+        }
+        let Ok(text) = serde_json::to_string(&self.drafts) else {
+            return;
+        };
+        if let Err(err) = std::fs::write(&path, text) {
+            self.wrong(format!("could not keep your drafts: {err}"));
+        }
+    }
+
+    /// read the drafts back, quietly: no file yet is the first run, not a problem
+    pub fn load_drafts(&mut self) {
+        let Some(path) = self.drafts_path.clone() else {
+            return;
+        };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return;
+        };
+        if let Ok(drafts) = serde_json::from_str(&text) {
+            self.drafts = drafts;
         }
     }
 

@@ -374,6 +374,26 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
         spots.insert(message.id.clone(), start);
     }
 
+    // a message on its way out keeps the place it stood on every frame of the fade, not only
+    // the one it went on: the room it held is put back at that place each frame, and a message
+    // with no place on the second frame gets no room at all, which drops everything above it
+    // by the rows it was holding
+    {
+        let live: std::collections::HashSet<&str> =
+            app.snapshot.messages.iter().map(|row| row.id.as_str()).collect();
+        let memory = app.talk.borrow();
+        for (id, spot) in &was_spots {
+            if live.contains(id.as_str()) || spots.contains_key(id) {
+                continue;
+            }
+            // it went on this frame, so it is still in the rows of the last one, or it is
+            // still taking its leave, so it is in `going`
+            if memory.going.contains_key(id) || memory.rows.contains_key(id) {
+                spots.insert(id.clone(), *spot);
+            }
+        }
+    }
+
     app.talk.borrow_mut().laid = laid;
     app.talk.borrow_mut().spots = spots;
 

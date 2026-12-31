@@ -2408,6 +2408,11 @@ defaults the words come out exactly as they were, which is why no frame moves. t
 `the_line_that_names_the_narrowing_key_reads_it_from_the_file` moves narrowing to `ctrl+y` in the file
 and reads the inbox's own title back (0cb553c).
 
-still spelled out, and the same job when the key they name is next moved: the two pane notices that say
-"tab goes round to the first" (`run.rs`, `PaneNext`), the forum's "a post here needs a tag, tab picks
-one" (the composer's own key), and the line above the box that names the suggestion keys.
+the last three are done as well (7519c13): the two pane notices that say "tab goes round to the first"
+(`PaneNext` and `PanePrev`, the second naming `shift+tab`) and the forum's "a post here needs a tag, tab
+picks one" (`Complete`, which is the key that walks a forum's tags while a post is being written). with
+the defaults every one of these lines reads exactly as it did before.
+
+one is still spelled out by hand and has not been read yet: the line above the box that names the keys
+that take and walk a suggestion. it names two bindings in one sentence, so it is the next of these to
+look at rather than the last.

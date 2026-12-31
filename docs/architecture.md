@@ -128,8 +128,11 @@ whenever the backend says that channel changed.
 
 ## where the session lives
 
-The Discord session is stored in exactly one place: the Windows Credential Manager
-entry `janem` / `discord-session`. There is no file store and no fallback - if the
+The Discord session is stored in exactly one place: the platform's own store, which on
+Windows is the Credential Manager, under the service `janem`. The first account is the
+entry `discord-session`, and every account after it is `discord-session:<user id>`, one
+entry per account, which is what makes more than one account possible at all. There is
+no file store and no fallback - if the
 platform store refuses a write, sign-in fails with a message saying so and nothing
 is kept. The value is never printed, never logged, never returned in a command's
 output and never drawn: the type that carries it through sign-in has a

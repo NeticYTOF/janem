@@ -1052,6 +1052,11 @@ fn run_tui(
     // forget it
     app.read_marks_path = config.cache_path().ok().map(|dir| dir.join("read-marks.json"));
     // and the words left in a box, kept the same way, so a restart does not lose them
+    //
+    // one file for whichever account is in use, which is right for one account and not yet
+    // right for two: switching accounts keeps them apart in memory (`App::set_aside`) but the
+    // file is written by whoever is in use when it is written. naming the file for the account
+    // fixes the start of a run, and it wants doing when a second account can be tried
     app.drafts_path = config.cache_path().ok().map(|dir| dir.join("drafts.json"));
     // the call is written down beside the read marks, for a stream overlay to read
     app.voice_overlay_path = config.cache_path().ok().map(|dir| dir.join("voice-state.json"));

@@ -1,5 +1,20 @@
 # UI pending rework: what was added since f944e65
 
+## status, 31 December
+
+the UI work described here is stopped, on his instruction. this file is meant to be handed to whoever picks the
+interface up next, so here is where it actually stands:
+
+- every UI commit described here is on branch `work/agent-ui`, which contains `main` and is 484 commits ahead
+  of it. none of it is in `main`. the sentence below about everything being committed and on `main` is out of
+  date: `main` is `8a1a138`, and what is on it is Opus's six passes (`ui/claude-pass-1` to `ui/claude-pass-6`,
+  newest `dc17117`, 24 December 09:55) and seven UI commits after them.
+- nothing has been built and no dump has been taken since the stop, so every frame claim below is as of the
+  stop and not as of the branch's head. dump again before trusting one.
+- the last UI changes were eight `wip:` commits: `9a686b2` (the downloads list's delete as a key of its own),
+  `d88b4bb`, `0cb553c`, `50a3dd7`, `b6d2286`, `ccb98e1`, `7519c13` and `f466ecb`. everything after them on the
+  branch is documentation and backend tests.
+
 This is a brief for whoever reworks this interface next, not a spec for what it should
 be. It describes the UI that was added on top of f944e65, exactly where it lives, what
 each key does, and what is rough about it. Everything here is committed and on `main`.

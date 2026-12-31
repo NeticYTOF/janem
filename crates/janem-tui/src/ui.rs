@@ -171,6 +171,11 @@ fn paint(buf: &mut Buffer, app: &App, area: Rect) {
         // form exactly, and the two outlines on the same cells read as a border gone wrong
         if let Some(under) = &app.back_to
             && !popup::shape(app, overlay.kind, area).1
+            // only the card, which is a box of its own size wherever it is drawn. the settings
+            // are a drawer, laid out as one with its parts down one side, so giving it a list's
+            // box draws its own edges beside the list's and the two outlines on the same cells
+            // read as a border gone wrong - which is the stray corners SHELL-016b is about
+            && under.kind == crate::app::OverlayKind::Profile
         {
             popup::draw(buf, app, under, area);
             paint::veil(buf, app.popup_area.get(), theme.paper(), 0.4);

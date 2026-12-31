@@ -2294,3 +2294,31 @@ none of it has been through a suite or a frame yet; the 4am window takes them in
   down one side; the chord is how the other shapes are tried without resizing the terminal. if it
   turns out to read better as the only shape, the chord's condition is one line in `ui/popup.rs`.
 
+
+## Where the gate stands, 31 Dec
+
+The suite could not link on this machine for most of the night: rustc-LLVM ran out of memory at the test
+binary's link (rustc exit 0xc0000409, STATUS_STACK_BUFFER_OVERRUN) after a clean type-check, with link.exe
+and with rust-lld alike. Plain `cargo build -p janem` linked fine the whole time; it is only the test
+binaries. The repo now carries the two flags that got it through once, in `.cargo/config.toml` for
+`cfg(windows)`: `-C prefer-dynamic -C debuginfo=0`, with the reason written above them.
+
+On a quiet box those flags linked it and the suite ran: **802 passed, 4 failed, 0 ignored**, in 2.99s. On a
+loaded box (other builds running) the same flags died the same way, so they lower the peak rather than
+remove the limit. The page file is 3000 initial / 6000 max, allocated 6000, peak 2660, on a 15.3 GB machine;
+raising it is the real fix, and one build at a time is what makes it fit today.
+
+The four red tests, all of them from that night's own work:
+
+- `ui::tests::a_message_deleted_out_of_the_middle_does_not_move_what_is_under_it` and
+  `ui::tests::a_message_that_is_leaving_does_not_move_the_one_above_it` - the room a deleted message leaves.
+  The air now goes in where the message stood (`Memory.spots`) instead of at the end, and the window drifts
+  a few rows while the fade runs. **Not fixed.**
+- `run::tests::a_filter_is_corrected_where_the_caret_is` and
+  `run::tests::an_emoji_in_a_typed_line_is_one_thing_to_walk_and_to_take_out` - the caret in a typed line.
+  Fixed in 7dd878b: a move longer than one thing is made of whole things, so a key that means the end of the
+  line lands on it, and backspace on a boundary takes out the whole thing that ends there instead of nothing.
+  **Not yet run.**
+
+Waiting on the gate, in the order they are queued: the frames for the call mark in the header, the settings
+parts column, the scrolled caret and the person list; then RemoveReaction, whose plan is written down.

@@ -2196,10 +2196,13 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                     SearchScope::People => "search the people".to_owned(),
                     SearchScope::Channel => format!("search in #{}", app.snapshot.channel_name),
                 };
+                let narrow = app.keymap.first_label(Binding::Narrow);
                 let hint = match scope {
-                    SearchScope::Server => "enter asks the whole server   tab the people",
-                    SearchScope::People => "the list narrows to the people here   tab this channel",
-                    SearchScope::Channel => "the list narrows as you type   tab everywhere",
+                    SearchScope::Server => format!("enter asks the whole server   {narrow} the people"),
+                    SearchScope::People => {
+                        format!("the list narrows to the people here   {narrow} this channel")
+                    }
+                    SearchScope::Channel => format!("the list narrows as you type   {narrow} everywhere"),
                 };
                 // the people are already here, so turning the box to them fills the list and
                 // asks discord nothing; turning it back puts the hits it had back
@@ -2227,7 +2230,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 };
                 if let Some(overlay) = &mut app.overlay {
                     overlay.title = Some(title);
-                    overlay.hint = Some(hint.to_owned());
+                    overlay.hint = Some(hint);
                     overlay.items = rows;
                     overlay.selected = 0;
                 }
@@ -18613,6 +18616,32 @@ mod tests {
                 .unwrap_or(text.len());
             assert!(text[at..end].contains("narrow"), "{scope}'s table:\n{}", &text[at..end]);
         }
+    }
+
+    #[test]
+    fn the_line_that_names_the_narrowing_key_reads_it_from_the_file() {
+        let mut app = main_app();
+        // a file that moved narrowing off tab: the inbox's own line names the key it reads
+        // now, because a line that spells out tab would send somebody to a key that does
+        // nothing there
+        let (moved, warnings) =
+            crate::keymap::Keymap::from_toml("[scope.inbox]\nnarrow = [\"ctrl+y\"]\n");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        app.keymap = moved;
+        app.open_overlay(OverlayKind::Inbox);
+        let title = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.title.clone())
+            .unwrap_or_default();
+        assert!(
+            title.contains("ctrl+y"),
+            "the inbox names the key it narrows on: {title}"
+        );
+        assert!(
+            !title.contains("tab"),
+            "and it does not name the one it used to: {title}"
+        );
     }
 
     #[test]

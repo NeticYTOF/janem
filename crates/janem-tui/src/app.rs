@@ -5376,8 +5376,9 @@ impl App {
                         "you, everywhere".to_owned()
                     });
                     overlay.hint = Some(format!(
-                        "{}   tab the other half",
-                        kind.hint(&self.keymap)
+                        "{}   {} the other half",
+                        kind.hint(&self.keymap),
+                        self.keymap.first_label(crate::keymap::Binding::OtherHalf)
                     ));
                 }
                 // the first row is who it is, and the cursor starts on the first thing that
@@ -5671,9 +5672,10 @@ impl App {
                         .retain(|item| item.key.as_deref() == Some(id.as_str()));
                     overlay.items = narrowed.items;
                 }
+                let narrow = self.keymap.first_label(crate::keymap::Binding::Narrow);
                 overlay.title = Some(match name {
-                    Some(name) => format!("inbox in {name}, tab for everywhere"),
-                    None => "inbox everywhere, tab for one server".to_owned(),
+                    Some(name) => format!("inbox in {name}, {narrow} for everywhere"),
+                    None => format!("inbox everywhere, {narrow} for one server"),
                 });
                 overlay
             }
@@ -5749,8 +5751,9 @@ impl App {
                         .find(|channel| channel.id == id)
                         .map(|channel| channel.name.clone())
                 });
+                let narrow = self.keymap.first_label(crate::keymap::Binding::Narrow);
                 overlay.title = Some(match (narrowed, self.snapshot.guilds.get(self.guild_index)) {
-                    (Some(name), _) => format!("threads in #{name}, tab for the server"),
+                    (Some(name), _) => format!("threads in #{name}, {narrow} for the server"),
                     (None, Some(guild)) if guild.id != "dm" => {
                         format!("threads in {}, unread first", guild.name)
                     }
@@ -5772,11 +5775,13 @@ impl App {
                     SearchScope::Channel => format!("search in #{}", self.snapshot.channel_name),
                 });
                 if self.search_scope != SearchScope::Channel {
+                    let narrow = self.keymap.first_label(crate::keymap::Binding::Narrow);
                     overlay.hint = Some(match self.search_scope {
-                        SearchScope::Server => "enter asks the whole server   tab the people",
-                        _ => "the list narrows to the people here   tab this channel",
-                    }
-                    .to_owned());
+                        SearchScope::Server => {
+                            format!("enter asks the whole server   {narrow} the people")
+                        }
+                        _ => format!("the list narrows to the people here   {narrow} this channel"),
+                    });
                 }
                 // the people are already here, so the list is them and discord is not asked
                 if self.search_scope == SearchScope::People {

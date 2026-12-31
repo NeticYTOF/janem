@@ -326,4 +326,16 @@ mod tests {
         assert_eq!(s.next(FRAME_SAMPLES), (1, 960));
         assert_eq!(s.next(FRAME_SAMPLES), (2, 1920));
     }
+
+    #[test]
+    fn the_seal_number_climbs_and_wraps_rather_than_repeating() {
+        let mut s = Sequencer::new();
+        // a fresh sender seals its first packet under one, not zero, so no packet is sealed
+        // twice under the same key
+        assert_eq!(s.count(), 1);
+        assert_eq!(s.count(), 2);
+        // and the end of the range goes back to the start rather than panicking or sticking
+        let mut spent = Sequencer { sealed: u32::MAX, ..Sequencer::new() };
+        assert_eq!(spent.count(), 0);
+    }
 }

@@ -1202,8 +1202,10 @@ What is rough:
   person who is not the account holder, and falls back to the first one only when there is nobody
   else. A person's own rows are a real list; they are just a duller thing to look at than somebody
   else's, which is why the frame shows somebody else.
-- The title is the person's name as the list found it, so a nickname and a username show as
-  whichever one the row carried.
+- The title shows what the row showed: a row carrying a nickname gives a card that says the nickname,
+  and a row carrying a username gives the username. That is the decision, not an accident - the card is
+  about the person as they appear in that list, and a name that changes between the row and the card is
+  the surprise.
 
 
 ## The do-what list says what it is about (branch `work/agent-ui`, 2026-12-26)
@@ -1251,7 +1253,10 @@ What is rough:
 
 - ~~The list is ten rows on a conversation, and the numbers beside them stop at nine.~~ The tenth row
   carries nought since c6b7a86, so all ten are one key away.
-- There is still no submenu: discord puts the lengths behind one row and this spreads them out.
+- There is no submenu, and that is the decision rather than a gap: discord puts the lengths behind one
+  row and janem spreads them out flat. Every menu in janem is flat, and one nested submenu would be the
+  only exception in the app; in a keyboard TUI the flat list is also fewer presses. Recorded here so it
+  does not come back as a bug.
 
 
 ## A conversation row says whether it closes or leaves (branch `work/agent-ui`, 2026-12-26)

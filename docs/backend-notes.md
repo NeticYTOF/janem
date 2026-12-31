@@ -332,6 +332,21 @@ the pile is a list of features, so the parts that are plumbing have no row of th
   does not read as a whole megabyte over. no tests in the file: `size_words` is held by
   `a_file_that_weighs_too_much_is_named_with_its_size` in `rest.rs` ("2 kb" and "10.0 mb"), and `Limits` by
   `how_much_a_message_takes_is_up_to_the_account_and_the_server` in `state.rs`.
+- `model.rs` - the shapes discord sends, thirty-odd of them (user, member, role, emoji, reaction, attachment,
+  channel with its forum tags, message, embed, poll, sticker, application command, presence, read state, guild,
+  voice state, current user), each keeping the untouched json in `raw` so a field added tomorrow is not lost. the
+  header promises every one reads leniently: unknown fields ignored, missing optional fields `None`, a malformed
+  required field a protocol error rather than a panic. lists go through `each`, which drops the one thing it cannot
+  read and keeps the rest, because a server is worth more than one odd emoji in it. nine tests in two modules:
+  `a_sticker_knows_its_line_and_its_picture`, `a_forum_offers_its_tags_and_a_post_carries_theirs` (where an id the
+  forum does not offer is dropped rather than shown as a number), `a_channel_with_no_tags_reads_as_activity_order`,
+  `a_message_parses_with_unknown_fields_kept_in_raw`, `a_custom_emoji_builds_reaction_text`,
+  `role_colour_converts_or_is_absent`, `a_search_answer_flattens_into_hits`,
+  `a_profile_carries_the_bio_the_colour_and_the_servers_you_share` and
+  `a_profile_with_nothing_but_a_user_still_reads`. two things worth knowing before trusting the list: the test named
+  for the raw escape hatch does not assert it, since it checks that the message reads and that the unknown field is
+  ignored, so nothing here proves `raw` keeps the original json; and `each`'s promise that one unreadable item costs
+  only that item has no test of its own, though every list field goes through it.
 and the honest boundary of the voice work above: none of it touches a real microphone, speaker, camera or
 screen. the three ignored tests are the only ones that do, and they are ignored on purpose (see the top of this
 file).

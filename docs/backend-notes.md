@@ -227,6 +227,19 @@ the pile is a list of features, so the parts that are plumbing have no row of th
   `timestamp_matches_a_known_snowflake`. neither hands the deserializer a bare number, so the numeric form the
   module's own comment mentions is not what these two tests prove.
 
+- `ratelimit.rs` - the limiter `rest.rs` asks before every request goes out. counters are per bucket, keyed by
+  the bucket id discord sends plus the major parameter, so a channel's bucket and a guild's never share, and the
+  route-to-bucket mapping is learned from responses. a slot is reserved before the request leaves, so two tasks
+  cannot both take the last one, and a slot wasted on a network error is handed back (`refund`). a bucket whose
+  end has passed is refilled once and given a new end a second out, so it is not full again for everybody who
+  asks before the first answer is back. a 429 empties its bucket until the time discord named, or, when it says
+  global, parks every route until then and keeps the later of two parks; `global_wait` is what the status line
+  reads. the clock is a trait so the tests move time by hand. eight tests: `an_unknown_route_goes_straight_through`,
+  `a_known_bucket_runs_out_and_then_waits`, `everybody_who_waited_does_not_go_at_once`,
+  `a_global_limit_parks_every_route`, `buckets_are_separate_per_major_parameter`,
+  `an_edit_or_a_delete_is_not_throttled_by_a_read`, `sending_a_message_is_not_throttled_by_reading_the_channel`
+  and `refund_gives_a_slot_back`. the per-bucket 429 has no test of its own, since every test that calls
+  `penalise` calls it global, and neither has `global_wait` coming back to zero.
 - `search.rs` - searching the messages janem already has, with no network at all: the cache, which is what the
   gateway has sent since the client started, and the store, which is everything it has ever seen, merged by id and
   read newest first with the body matched case-insensitively. the query is parsed by hand: `from:`, `has:image`,

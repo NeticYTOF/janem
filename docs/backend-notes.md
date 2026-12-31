@@ -35,3 +35,41 @@ what the schema says", which is not what a 502 means. The honest shape is a clas
 server's failure, but the classes are what the interface switches on, so adding one is an interface change
 and is not this file's to make. `a_body_that_is_not_json_is_still_an_error_with_a_sentence` holds the
 current mapping so it cannot move by accident, and says so in its comment.
+
+
+## the core rows of `parity.md`, and the test behind each
+
+read on 31 Dec against the code, one row at a time. a row is listed with the tests that hold it; where
+nothing turned up by name, it says so rather than leaving the row looking proven.
+
+- gateway connection, identify, heartbeat with ack tracking: `hello_parses_its_interval`,
+  `identify_asks_for_the_intents_we_need`, `a_connection_that_held_starts_the_waiting_over`.
+- resume instead of reconnect, sequence and session id: `resume_carries_the_sequence`,
+  `coming_back_asks_for_the_same_version`, `a_dispatch_frame_keeps_name_sequence_and_body`.
+- close code table and backoff: `fatal_and_resumable_close_codes_are_separated`, `backoff_grows_then_caps`.
+  zombie socket detection: no test found by that name in this pass, so the row's third clause is unproven
+  by name and is not claimed here.
+- rest client with per route buckets, global limit, 429 parking: `a_known_bucket_runs_out_and_then_waits`,
+  `a_global_limit_parks_every_route`, `buckets_are_separate_per_major_parameter`,
+  `everybody_who_waited_does_not_go_at_once`, `refund_gives_a_slot_back`,
+  `an_edit_or_a_delete_is_not_throttled_by_a_read`, `sending_a_message_is_not_throttled_by_reading_the_channel`.
+- typed error classes, no string matching: `classes_map_from_status`, `retry_after_is_read_from_the_body`,
+  `a_refused_body_keeps_discords_message_and_code`, `a_body_that_is_not_json_is_still_an_error_with_a_sentence`.
+- cache folded from gateway events, ring buffer per channel: `state.rs` carries its own tests; this pass
+  did not open them by name, so the row is not called proven here.
+- local store, append only history per channel: `messages_round_trip_in_order`,
+  `a_page_seen_again_is_not_written_again_and_an_older_one_finds_its_place`,
+  `what_was_edited_or_deleted_is_read_back_that_way`, `a_file_that_has_grown_too_long_is_cut_back_to_its_newest_end`,
+  `a_line_that_was_cut_short_takes_nothing_with_it`, `appending_the_same_message_twice_writes_one_line`,
+  `recent_keeps_the_newest_and_drops_the_oldest`, `files_fetched_longest_ago_go_when_there_are_too_many`,
+  `an_unknown_channel_is_empty_not_an_error`.
+- local message search with `from:`: `from_narrows_to_one_author`, `a_plain_query_matches_the_body_case_insensitively`,
+  `duplicates_from_cache_and_store_collapse`, `results_are_newest_first_and_limited`, `after_and_before_narrow_by_day`,
+  `has_link_looks_for_a_url`, `has_file_needs_an_attachment`, `an_unknown_filter_is_searched_as_words`.
+- config file with defaults for everything: `defaults_are_valid`, `a_partial_file_keeps_the_defaults`,
+  `a_patch_replaces_a_key_and_keeps_the_comments`, `a_patch_adds_a_key_the_section_did_not_have`,
+  `a_patch_makes_the_section_when_it_is_missing`, `a_value_with_quotes_and_slashes_survives_the_round_trip`,
+  `a_patch_writes_a_file_and_reads_back_as_a_config`.
+
+the theme and icon rows of that section are `crates/janem-tui`, so they are the interface's and not this
+file's.

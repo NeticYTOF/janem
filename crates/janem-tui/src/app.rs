@@ -3750,25 +3750,32 @@ impl App {
 
     /// keep every draft where it will be found again, whole: a half written file would lose
     /// all of them at once
+    ///
+    /// this writes what is put away, not what is in the box: the box belongs to the channel
+    /// being read, and `keep_the_box` puts it here first
     pub fn keep_drafts(&mut self) {
         let Some(path) = self.drafts_path.clone() else {
             return;
         };
-        // the box is where the words being typed now are, so it counts as a draft too, and an
-        // empty box is not one: a channel left blank has nothing to bring back
-        if let Some(channel) = self.composer_channel() {
-            let said = self.composer.clone();
-            if said.trim().is_empty() {
-                self.drafts.remove(&channel);
-            } else {
-                self.drafts.insert(channel, said);
-            }
-        }
         let Ok(text) = serde_json::to_string(&self.drafts) else {
             return;
         };
         if let Err(err) = std::fs::write(&path, text) {
             self.wrong(format!("could not keep your drafts: {err}"));
+        }
+    }
+
+    /// put the words in the box away as this channel's draft, or take the draft away when the
+    /// box is empty: a channel left blank has nothing to bring back
+    pub fn keep_the_box(&mut self) {
+        let Some(channel) = self.composer_channel() else {
+            return;
+        };
+        let said = self.composer.clone();
+        if said.trim().is_empty() {
+            self.drafts.remove(&channel);
+        } else {
+            self.drafts.insert(channel, said);
         }
     }
 
@@ -5161,6 +5168,8 @@ impl App {
             kept.push('\n');
         }
         kept.push_str(&words);
+        // written as it is kept, so a draft survives more than a clean quit
+        self.keep_drafts();
     }
 
     /// put the box's text away under the channel it was being written for
@@ -5199,6 +5208,7 @@ impl App {
         self.keep_words(channel, self.composer.clone());
         self.composer.clear();
         self.composer_at = None;
+        self.keep_drafts();
     }
 
     /// bring back what was being written for the channel being opened

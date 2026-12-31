@@ -2186,6 +2186,7 @@ fn run_tui(
                 // the words in the box are work somebody did, so they go down before the
                 // window closes, and the backend is stopped rather than dropped: a socket
                 // left for the operating system to close is not a way out
+                app.keep_the_box();
                 app.keep_drafts();
                 leave(&mut handle, &mut runtime, &mut live);
                 break;

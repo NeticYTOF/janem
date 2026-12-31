@@ -12,8 +12,9 @@ version of this file carried other numbers, counted from something else, and the
 disagree, the count here is the one to trust.
 
 every test name in this file was checked against the tree on 31 December, by pulling each backticked name out of it
-and looking for it in `crates/*/src`: 288 of them, every one a real test, none invented, and every module path the
-file names exists. the check is mechanical and can be run again the same way.
+and looking for it in `crates/*/src`: 293 of them, every one a real test, none invented, and every module path the
+file names exists. the check is mechanical and can be run again the same way, and it wants running again after any
+stretch that adds a test, since the number moves.
 
 ## the three tests that are ignored, and why each stays ignored
 
@@ -324,9 +325,11 @@ the pile is a list of features, so the parts that are plumbing have no row of th
   room to start one is told so on the next read. dropping the driver aborts the attempt and shuts the runtime down
   in the background, so a key being made never holds up quitting. held by
   `an_attempt_reports_as_it_goes_and_then_ends`, `an_attempt_that_breaks_says_so` and
-  `a_stopped_attempt_is_never_heard_from_again`. the no-room-to-start sentence and `check_token`, which turns an
-  auth failure into something a person can act on, have no test: one needs a machine to go wrong, the other a
-  network.
+  `a_stopped_attempt_is_never_heard_from_again`. two paths have no test. the no-room-to-start sentence needs a
+  machine that cannot start a runtime. `check_token` needs a server: it builds a `Rest` and asks discord whose token
+  it is, which is the one way to know a token is anybody's, so the honest test is `client.rs`'s bench - a local
+  server answering the route - and not a fake. left unwritten rather than faked on 31 Dec, and named here so the
+  next pass knows it is a gap and not an oversight.
 - `error.rs` - one error type for the whole backend, with a class the interface switches on instead of matching
   strings: auth, permission, rate limit, network, protocol, internal. an http answer is mapped by its status, with
   discord's own message and code kept beside the sentence rather than folded into it, because the code is what a

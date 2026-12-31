@@ -2330,4 +2330,18 @@ above. Before f15c326 the run could not compile at all - the bin's test target u
 never depended on it.
 
 Waiting on the gate, in the order they are queued: the frames for the call mark in the header, the settings
-parts column, the scrolled caret and the person list; then RemoveReaction, whose plan is written down.
+parts column, the scrolled caret and the person list; then RemoveReaction, which is written (1cd72a1) and has
+never been compiled.
+
+## RemoveReaction, and why it was dead
+
+`Command::RemoveReaction` was handled by the client and sent by nothing. Every pick in the reactions list was
+an `AddReaction`, so picking an emoji that was already there added it again - the app arguing with a screen
+that already said it was there. Discord has carried `Reaction.me` all along; the tui dropped it on the way in,
+because `MessageRow` kept the reactions as text and a count with no room for whose they were.
+
+Now `MessageRow.reactions_mine` keeps the flag in the same order as the reactions it draws, filled in
+`adapter::message_row` and cleared with the rest when a message's words are folded away. `reacted_with` answers
+whether the account made a given one, `pick_reaction` returns `Action::Unreact` for one of those and
+`Action::React` for anybody else's, and `main.rs` sends `Command::RemoveReaction` for it. The reactions list
+says which are yours ("yours, on this message"), so the row says what the key will do before it is pressed.

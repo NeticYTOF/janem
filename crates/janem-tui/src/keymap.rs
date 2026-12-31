@@ -1941,7 +1941,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn the_leader_can_draw_the_screen_again() {
         let keymap = Keymap::defaults();
         assert_eq!(keymap.leader_step("l"), LeaderStep::Run(Binding::Redraw));

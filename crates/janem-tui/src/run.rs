@@ -19035,7 +19035,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn the_channel_under_the_keys_can_be_marked_read_by_its_own_chord() {
         let mut app = main_app();
         app.loaded_channel = Some("900000000000000001".to_owned());

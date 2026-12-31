@@ -175,8 +175,21 @@ the pile is a list of features, so the parts that are plumbing have no row of th
   `a_mute_says_how_long_and_an_unmute_says_only_that`.
 - `playing.rs` - what the account says it is doing, which `parity.md` mentions only as "rich presence from
   other programs, built, off unless `rich_presence = true`, unit tested only": the file has one test.
-- `barred.rs` and `ids.rs` were not opened far enough in this pass to say what holds them, and this file
-  does not guess.
+- `barred.rs` - why nothing can be written in a server over and above its roles: the rules gate, onboarding
+  not answered, a timeout, an unverified email or phone, an account too new, a member too new. discord answers
+  all of them with the same refusal, so the reason is worked out here, where it can be said before anything is
+  typed away, with a sentence each and a time where one runs out. no tests in the file itself. the ladder is
+  walked by `what_a_server_wants_first_is_known_before_it_refuses` in `state.rs`: rules held only while the
+  server still asks for them, nothing held against an account for what discord did not say, a new member
+  waiting ten minutes unless they have a role, a timeout holding whoever has a role too and lifting at the
+  second it ends. onboarding is held by `a_server_that_asks_questions_is_owed_until_they_are_answered`. two
+  things no test reaches: an account younger than five minutes, because the ladder never goes through
+  verification level 2, and the hours and days `left` writes, because it is asserted once, at nine minutes.
+- `ids.rs` - nine snowflake newtypes from one macro (guild, channel, message, user, role, emoji, attachment,
+  application, webhook), so a channel id cannot be passed where a message id belongs, plus the deserializer
+  that takes an id as a string or as a number. held by `round_trips_through_json` and
+  `timestamp_matches_a_known_snowflake`. neither hands the deserializer a bare number, so the numeric form the
+  module's own comment mentions is not what these two tests prove.
 
 and the honest boundary of all of it: none of these touch a real microphone, speaker, camera or screen. the
 three ignored tests are the only ones that do, and they are ignored on purpose (see the top of this file).

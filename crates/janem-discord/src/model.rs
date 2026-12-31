@@ -1333,6 +1333,21 @@ mod tests {
         let plain = Role { color: 0, ..role };
         assert_eq!(plain.rgb(), None);
     }
+
+    #[test]
+    fn one_thing_in_a_list_that_cannot_be_read_costs_only_that_thing() {
+        // a server is worth more than one odd entry in it, which is the whole reason every
+        // list goes through `each` rather than failing the parse
+        let list: Each<Role> = serde_json::from_value(serde_json::json!([
+            { "id": "1", "name": "mod" },
+            { "id": "not an id", "name": "broken" },
+            { "id": "3", "name": "helper" }
+        ]))
+        .expect("the list reads");
+        assert_eq!(list.0.len(), 2, "the one that could not be read is the one that goes");
+        assert_eq!(list.0[0].name, "mod");
+        assert_eq!(list.0[1].name, "helper");
+    }
 }
 #[cfg(test)]
 mod profile_tests {

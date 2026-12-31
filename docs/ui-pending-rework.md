@@ -2413,6 +2413,7 @@ the last three are done as well (7519c13): the two pane notices that say "tab go
 picks one" (`Complete`, which is the key that walks a forum's tags while a post is being written). with
 the defaults every one of these lines reads exactly as it did before.
 
-one is still spelled out by hand and has not been read yet: the line above the box that names the keys
-that take and walk a suggestion. it names two bindings in one sentence, so it is the next of these to
-look at rather than the last.
+the last one on that list was already done before this reading, and the note that said it was still to
+do was mine and wrong: the line above the box that names the keys that take and walk a suggestion reads
+all three from the file (`ui/write.rs`, `Complete`, `SuggestNext` and `SuggestPrev`). so no line on the
+list spells a key out any more.

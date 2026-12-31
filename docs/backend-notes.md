@@ -197,7 +197,7 @@ and the three files under `voice/` those rows lean on without naming:
   behind them. the header goes out in the clear and is sealed against being changed, because it is the aad. one
   mode is spoken, `aead_xchacha20_poly1305_rtpsize`, and any other is refused by name rather than guessed at.
   opening cuts off what a packet may carry beside the sound: other streams mixed in, an extension, padding. a
-  build without the encryption refuses to seal or to open instead of sending anything in the clear. twelve tests,
+  build without the encryption refuses to seal or to open instead of sending anything in the clear. thirteen tests,
   six of which need `dave` and one of which needs its absence:
   `the_header_is_twelve_bytes_with_the_numbers_where_discord_looks_for_them`,
   `a_packet_says_which_stream_it_came_from`, `a_short_packet_is_refused_in_words`,
@@ -206,8 +206,8 @@ and the three files under `voice/` those rows lean on without naming:
   from the cipher alone, the way another client would), `an_extension_and_padding_are_not_part_of_the_sound`,
   `a_sealed_frame_opens_back_to_the_same_sound_and_the_same_numbers`,
   `a_packet_sealed_with_another_key_will_not_open`, `a_changed_byte_breaks_the_packet` (in the header, in the
-  sound, and in the number behind it) and `a_key_of_the_wrong_length_is_refused_in_words`. `Sequencer::count` is
-  the one piece of the file with no test.
+  sound, and in the number behind it) and `a_key_of_the_wrong_length_is_refused_in_words`. `Sequencer::count`, the number a packet is sealed under, is held by
+  `the_seal_number_climbs_and_wraps_rather_than_repeating`.
 - `voice/noise.rs` - the room taken out of the microphone: a steep two-stage high pass at 90 Hz, because one
   stage is gentle enough to leave half a bus outside, then a gate that measures each block against the room's own
   level, which it learns from what it hears, falling fast so a quieter room is believed and rising slowly so
@@ -297,23 +297,25 @@ the pile is a list of features, so the parts that are plumbing have no row of th
   end has passed is refilled once and given a new end a second out, so it is not full again for everybody who
   asks before the first answer is back. a 429 empties its bucket until the time discord named, or, when it says
   global, parks every route until then and keeps the later of two parks; `global_wait` is what the status line
-  reads. the clock is a trait so the tests move time by hand. eight tests: `an_unknown_route_goes_straight_through`,
+  reads. the clock is a trait so the tests move time by hand. ten tests: `an_unknown_route_goes_straight_through`,
   `a_known_bucket_runs_out_and_then_waits`, `everybody_who_waited_does_not_go_at_once`,
   `a_global_limit_parks_every_route`, `buckets_are_separate_per_major_parameter`,
   `an_edit_or_a_delete_is_not_throttled_by_a_read`, `sending_a_message_is_not_throttled_by_reading_the_channel`
-  and `refund_gives_a_slot_back`. the per-bucket 429 has no test of its own, since every test that calls
-  `penalise` calls it global, and neither has `global_wait` coming back to zero.
+  and `refund_gives_a_slot_back`. the two paths that had no test now do: the per-bucket 429, which every earlier test
+  called only as a global one, is `a_bucket_refusal_parks_that_bucket_and_not_everything`, and the wait coming back
+  to zero is `a_global_wait_comes_back_to_zero_when_it_is_over`.
 - `search.rs` - searching the messages janem already has, with no network at all: the cache, which is what the
   gateway has sent since the client started, and the store, which is everything it has ever seen, merged by id and
   read newest first with the body matched case-insensitively. the query is parsed by hand: `from:`, `has:image`,
   `has:file`, `has:link`, `after:` and `before:`, and anything else is looked for as words, so a half-typed filter
   never throws the query away. a date counts only when it looks like one, ten characters with a dash at four and
   seven, and a day is compared on the first ten characters of the message's iso timestamp, which is why nothing
-  has to be parsed to compare them. nine tests hold it: `a_date_filter_only_counts_when_it_is_a_date`,
+  has to be parsed to compare them. ten tests hold it: `a_date_filter_only_counts_when_it_is_a_date`,
   `after_and_before_narrow_by_day`, `has_link_looks_for_a_url`, `has_file_needs_an_attachment`,
   `an_unknown_filter_is_searched_as_words`, `a_plain_query_matches_the_body_case_insensitively`,
   `from_narrows_to_one_author`, `duplicates_from_cache_and_store_collapse` and `results_are_newest_first_and_limited`.
-  `has:image` is the one filter no test names. and the file's own comment is behind the code: it says discord's
+  `has:image` was the one filter no test named, and it has one now: `has_image_wants_a_picture_and_not_only_a_file`.
+  and the file's own comment is behind the code: it says discord's
   search endpoint "can come later", and it is already in `ask.rs` and `rest.rs`.
 - `login_driver.rs` - what runs a sign-in while the screen keeps being drawn: one attempt at a time, each on a
   single-worker runtime of its own, reporting as it goes and ending in one event. starting another, or stopping,
@@ -370,16 +372,19 @@ the pile is a list of features, so the parts that are plumbing have no row of th
   voice state, current user), each keeping the untouched json in `raw` so a field added tomorrow is not lost. the
   header promises every one reads leniently: unknown fields ignored, missing optional fields `None`, a malformed
   required field a protocol error rather than a panic. lists go through `each`, which drops the one thing it cannot
-  read and keeps the rest, because a server is worth more than one odd emoji in it. nine tests in two modules:
+  read and keeps the rest, because a server is worth more than one odd emoji in it. ten tests in two modules:
   `a_sticker_knows_its_line_and_its_picture`, `a_forum_offers_its_tags_and_a_post_carries_theirs` (where an id the
   forum does not offer is dropped rather than shown as a number), `a_channel_with_no_tags_reads_as_activity_order`,
   `a_message_parses_with_unknown_fields_kept_in_raw`, `a_custom_emoji_builds_reaction_text`,
   `role_colour_converts_or_is_absent`, `a_search_answer_flattens_into_hits`,
   `a_profile_carries_the_bio_the_colour_and_the_servers_you_share` and
-  `a_profile_with_nothing_but_a_user_still_reads`. two things worth knowing before trusting the list: the test named
-  for the raw escape hatch does not assert it, since it checks that the message reads and that the unknown field is
-  ignored, so nothing here proves `raw` keeps the original json; and `each`'s promise that one unreadable item costs
-  only that item has no test of its own, though every list field goes through it.
+  `a_profile_with_nothing_but_a_user_still_reads` and `one_thing_in_a_list_that_cannot_be_read_costs_only_that_thing`.
+  two things worth knowing before trusting the list. `raw` is dead: every struct declares it, the header above says
+  it keeps the original json so a field added tomorrow is not lost, and nothing in either crate ever fills it or
+  reads it - searching for `raw: Some(`, `.raw =` and `.raw` across both crates on 31 Dec found only the declarations.
+  so the test named for that escape hatch asserts the opposite of its name: it checks that the message reads and that
+  the unknown field is ignored. filling `raw` would be a change to every parse in the crate and is written down here
+  rather than made. and `each`'s promise, that one unreadable item costs only that item, now has a test.
 - `translate.rs` - putting a message into your language by a service named in `[translate]`, LibreTranslate or
   DeepL, and sending nothing anywhere unless a url is configured and somebody asks: with no url the answer is a
   sentence saying what to put in config.toml. DeepL is picked out by its url containing `deepl.com` and gets its own

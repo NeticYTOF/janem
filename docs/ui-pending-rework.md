@@ -2386,8 +2386,9 @@ into four groups. none of them is a letter typed into a box, and none of them is
 - one overlay's own keys, hardcoded rather than scoped. three of them are moved now: delete in the
   downloads list (`ClearFinished`, 9a686b2), tab narrowing the thread list, the inbox and the search box
   (`Narrow`, d88b4bb), and delete in the answers list, which turned out to be the inbox's own key read
-  in a second list rather than a key of its own (`ForgetRow`, 50a3dd7). what is left is tab between the
-  two answers of a question, which walks a question rather than a list, and the digits.
+  in a second list rather than a key of its own (`ForgetRow`, 50a3dd7), and tab between the two answers
+  of a question (`AnswerNext`, b6d2286), which walks a question rather than a list and now says so in the
+  file. what is left of that group is the digits, and the next note is about them.
 - the digits are not a key a file can name, and that is a decision rather than an omission: in the
   reactions list a digit means "the row with this number", so its meaning is the number itself and not
   an action that one binding could carry. the reference's own keymap has no numbered-row action either,

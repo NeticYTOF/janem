@@ -92,7 +92,7 @@ draws a snapshot and answers keys with an `Action` the binary carries out.
 | file | what it owns |
 | --- | --- |
 | `app.rs` | the state the screen is made of: `App`, `Snapshot`, the overlay kinds and the rows each one lists, the composer's cursor, drafts per channel, the selection in every pane. No drawing. |
-| `ui.rs`, `ui/` | every frame. `ui.rs` lays the screen out and holds the colour each person has; `side` is the rail, channels, posts and members, `talk` the conversation, `write` the composer, `popup` the overlays, and `forum`, `status`, `login` and `text` are what they say. Reads `App`, and only records in it where rows landed. |
+| `ui.rs`, `ui/` | every frame. `ui.rs` lays the screen out and holds the colour each person has; `side` is the rail, channels, posts and members, `talk` the conversation, `write` the composer, `popup` the overlays, and `forum`, `status`, `login`, `text`, `head` and `grid` are what their names say. Reads `App`, and only records in it where rows landed. |
 | `paint.rs` | what every pane is painted with: mixing and measuring colours, slabs, the dimming behind a popup, and the one list all the lists are. |
 | `motion.rs` | the clock and everything that moves by it. It stands still unless `run.rs` starts it. |
 | `run.rs` | keys to `Action`, and the state changes a key makes before the action goes out: what `esc` closes, what `enter` picks, what a click on a row means. The key sweep test lives here. |

@@ -7,6 +7,10 @@ and the parts of `crates/janem` that are not the screen.
 
 Nothing here is a frame matter, and nothing here claims a result nobody saw.
 
+a test count in this file is the number of `#[test]` and `#[tokio::test]` attributes in the file named. an earlier
+version of this file carried other numbers, counted from something else, and they were wrong: where the two
+disagree, the count here is the one to trust.
+
 ## the three tests that are ignored, and why each stays ignored
 
 - `voice/capture.rs` `a_real_screen_becomes_a_frame_that_encodes` - reads the real screen. What it adds
@@ -59,7 +63,7 @@ nothing turned up by name, it says so rather than leaving the row looking proven
   `an_edit_or_a_delete_is_not_throttled_by_a_read`, `sending_a_message_is_not_throttled_by_reading_the_channel`.
 - typed error classes, no string matching: `classes_map_from_status`, `retry_after_is_read_from_the_body`,
   `a_refused_body_keeps_discords_message_and_code`, `a_body_that_is_not_json_is_still_an_error_with_a_sentence`.
-- cache folded from gateway events, ring buffer per channel: `state.rs` holds 137 tests and the row is
+- cache folded from gateway events, ring buffer per channel: `state.rs` holds 63 tests and the row is
   backed on both halves. the folding: `a_new_message_lands_in_the_channel`,
   `a_thread_that_arrives_is_a_channel_with_a_parent`, `a_channel_that_is_deleted_takes_its_threads_with_it`,
   `voice_states_are_kept_channel_by_channel_and_let_go_when_people_leave`,
@@ -86,8 +90,8 @@ file's.
 
 ## the login rows of `parity.md`, and the tests behind them
 
-read on 31 Dec the same way. `auth.rs` 11 tests, `sign_in.rs` 45, `password_login.rs` 10, `qr_login.rs` 16,
-so the section is backed rather than merely written:
+read on 31 Dec the same way, counted per file: `auth.rs` 9 tests, `sign_in.rs` 19, `password_login.rs` 9, and
+`qr_login.rs` 7, six plain and one async, so the section is backed rather than merely written:
 
 - the session in the platform's secure store: `the_secure_store_round_trips_a_dummy_value`,
   `a_signed_in_page_returns_a_token`, `a_signed_out_page_returns_nothing`, `a_short_or_partial_value_is_not_a_session`.
@@ -114,8 +118,9 @@ discord is the ignored `the_real_gateway_gives_a_code`.
 
 ## the voice and screen share rows of `parity.md`
 
-read on 31 Dec. this part of the backend is the best covered of any: voice.rs 36 tests, dave.rs 14,
-receive.rs 14, stream.rs 10, watch.rs 10, share.rs and capture.rs more again. the rows, with what holds
+read on 31 Dec. this part of the backend is the best covered of any, counted the same way: voice.rs 32, 28 plain
+and four async, dave.rs 13, receive.rs 9, stream.rs 9, watch.rs 9, share.rs 7, capture.rs 8. the rows, with what
+holds
 them:
 
 - voice channels, join and leave: `the_ticket_needs_all_three_parts_before_the_socket_opens`,

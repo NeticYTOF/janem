@@ -502,3 +502,29 @@ the other is the history kept on disk, and neither is a feature. read on 31 Dec.
 
 the boundary is the same one as everywhere above: none of this ran against discord. what these tests hold is the
 part that can be proved without a token, and the wrappers that only send a request are not that part.
+## the voice figures in this file, checked against the constants
+
+every number this file gives for the jitter buffer, the microphone's gate and the frame
+clock was read against the code on 31 december. they agree:
+
+- the tick is 20 ms (`receive.rs:236`), a lone packet waits 80 ms for the one before it
+  (`PATIENCE`, `receive.rs:58`), and three packets in a row may be concealed with the
+  fourth jumping to what has arrived (`CONCEAL_LIMIT` 3, `receive.rs:61`).
+- the gate holds open twelve blocks and ramps over 240 samples (`HOLD`, `noise.rs:29`;
+  `RAMP`, `noise.rs:32`). a block is 20 ms on this side, so twelve of them is the quarter
+  of a second this file says, which is the code's own arithmetic too. the two high pass
+  stages sit at 90 hz (`noise.rs:34`).
+- a frame is 960 samples at 48 khz, which is 20 ms (`audio.rs:27`, `audio.rs:24`,
+  `packet.rs:30`). the sending loop ticks at 20 ms, holds 50 blocks and clears the
+  speaking flag 250 ms after the sound stops (`sender.rs:23`, `sender.rs:27`,
+  `sender.rs:30`), so "a quarter of a second" and "one second of sound" are both right.
+- the join deadlines are 15 s twice: `JOIN_TIMEOUT` for the gateway to name a voice server
+  and `HANDSHAKE_TIMEOUT` for the voice socket to come up (`voice.rs:368`, `voice.rs:362`).
+
+one comment in the code is stale, and it is worth knowing because it describes a shape the
+code does not have: `DEPTH` in `receive.rs:55-56` says "how many packets a stream holds
+before it starts playing". nothing reads it that way. a stream is made with its next
+sequence set to the first packet that makes it, so playback starts at once, which is what
+this file says above; `DEPTH` is the number of held packets at which a missing one is
+conceded rather than waited for. the comment is not changed here, because the tree was
+frozen for code tonight.

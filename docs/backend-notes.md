@@ -208,6 +208,28 @@ the pile is a list of features, so the parts that are plumbing have no row of th
   `timestamp_matches_a_known_snowflake`. neither hands the deserializer a bare number, so the numeric form the
   module's own comment mentions is not what these two tests prove.
 
+- `search.rs` - searching the messages janem already has, with no network at all: the cache, which is what the
+  gateway has sent since the client started, and the store, which is everything it has ever seen, merged by id and
+  read newest first with the body matched case-insensitively. the query is parsed by hand: `from:`, `has:image`,
+  `has:file`, `has:link`, `after:` and `before:`, and anything else is looked for as words, so a half-typed filter
+  never throws the query away. a date counts only when it looks like one, ten characters with a dash at four and
+  seven, and a day is compared on the first ten characters of the message's iso timestamp, which is why nothing
+  has to be parsed to compare them. nine tests hold it: `a_date_filter_only_counts_when_it_is_a_date`,
+  `after_and_before_narrow_by_day`, `has_link_looks_for_a_url`, `has_file_needs_an_attachment`,
+  `an_unknown_filter_is_searched_as_words`, `a_plain_query_matches_the_body_case_insensitively`,
+  `from_narrows_to_one_author`, `duplicates_from_cache_and_store_collapse` and `results_are_newest_first_and_limited`.
+  `has:image` is the one filter no test names. and the file's own comment is behind the code: it says discord's
+  search endpoint "can come later", and it is already in `ask.rs` and `rest.rs`.
+- `login_driver.rs` - what runs a sign-in while the screen keeps being drawn: one attempt at a time, each on a
+  single-worker runtime of its own, reporting as it goes and ending in one event. starting another, or stopping,
+  drops the one that was running and the line it was talking on, so an answer that comes late has nobody to come
+  to. an attempt that breaks comes back as "signing in stopped half way through, try again", and a machine with no
+  room to start one is told so on the next read. dropping the driver aborts the attempt and shuts the runtime down
+  in the background, so a key being made never holds up quitting. held by
+  `an_attempt_reports_as_it_goes_and_then_ends`, `an_attempt_that_breaks_says_so` and
+  `a_stopped_attempt_is_never_heard_from_again`. the no-room-to-start sentence and `check_token`, which turns an
+  auth failure into something a person can act on, have no test: one needs a machine to go wrong, the other a
+  network.
 and the honest boundary of the voice work above: none of it touches a real microphone, speaker, camera or
 screen. the three ignored tests are the only ones that do, and they are ignored on purpose (see the top of this
 file).

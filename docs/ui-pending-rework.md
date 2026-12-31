@@ -1234,8 +1234,10 @@ is longer than nine, and says nothing extra when it is not.
 
 What is rough:
 
-- The tenth row is still picked by walking to it and pressing enter, which is one key more than the
-  rows above it. Two digits would fix it and would need a second keypress of its own.
+- ~~The tenth row is still picked by walking to it and pressing enter, which is one key more than the
+  rows above it.~~ Fixed in c6b7a86: the tenth row carries nought, the key a poll's last answer already
+  takes, and the hint says "1 to 9 pick, 0 the tenth". Two digits would have needed a second keypress
+  of its own; this needed none.
 - The line is the widest this box draws: at 60 columns it takes the whole width under the title and
   there is no room left for anything else to be said there.
 
@@ -1247,9 +1249,8 @@ list now, between an hour and 8 hours, on the channel and on the server both.
 
 What is rough:
 
-- The list is ten rows on a conversation, and the numbers beside them stop at nine. A longer list
-  says so in its own line now, which is the next section; two digits would be better and are not
-  what it does.
+- ~~The list is ten rows on a conversation, and the numbers beside them stop at nine.~~ The tenth row
+  carries nought since c6b7a86, so all ten are one key away.
 - There is still no submenu: discord puts the lengths behind one row and this spreads them out.
 
 

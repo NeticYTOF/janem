@@ -265,6 +265,20 @@ the pile is a list of features, so the parts that are plumbing have no row of th
   `timestamp_matches_a_known_snowflake`. neither hands the deserializer a bare number, so the numeric form the
   module's own comment mentions is not what these two tests prove.
 
+- `config.rs` - one TOML file, every field optional, unknown keys ignored, and a missing file not an error, because
+  the defaults are valid. the backend reads the connection and cache settings; the `[ui]` table is parsed and never
+  looked into, because a colour is not the backend's business. writes go through `patch`, which is line surgery on
+  the file that is there rather than a rewrite, so a hand-edited config keeps its comments, its order and every
+  section the patch does not touch, and `toml_string` quotes a value so a status line holding a quote or a
+  backslash survives the round trip. `patch_text` is split out from the file work so the surgery is tested without
+  one. eleven tests: `a_voice_section_names_the_devices_a_call_should_use`,
+  `a_config_without_a_voice_section_uses_the_system_defaults`, `a_patch_replaces_a_key_and_keeps_the_comments`,
+  `a_patch_adds_a_key_the_section_did_not_have`, `a_patch_makes_the_section_when_it_is_missing`,
+  `a_top_level_key_is_written_above_the_first_section`, `a_value_with_quotes_and_slashes_survives_the_round_trip`,
+  `a_patch_writes_a_file_and_reads_back_as_a_config` (which also proves a second patch keeps the first),
+  `defaults_are_valid`, `a_partial_file_keeps_the_defaults` and `a_ui_section_is_kept_but_not_interpreted`.
+  `cache_path` and `default_path` have no test between them: one makes a directory under the platform's config
+  dir, the other asks the platform where that is.
 - `ratelimit.rs` - the limiter `rest.rs` asks before every request goes out. counters are per bucket, keyed by
   the bucket id discord sends plus the major parameter, so a channel's bucket and a guild's never share, and the
   route-to-bucket mapping is learned from responses. a slot is reserved before the request leaves, so two tasks

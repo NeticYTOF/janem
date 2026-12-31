@@ -82,3 +82,31 @@ nothing turned up by name, it says so rather than leaving the row looking proven
 
 the theme and icon rows of that section are `crates/janem-tui`, so they are the interface's and not this
 file's.
+
+
+## the login rows of `parity.md`, and the tests behind them
+
+read on 31 Dec the same way. `auth.rs` 11 tests, `sign_in.rs` 45, `password_login.rs` 10, `qr_login.rs` 16,
+so the section is backed rather than merely written:
+
+- the session in the platform's secure store: `the_secure_store_round_trips_a_dummy_value`,
+  `a_signed_in_page_returns_a_token`, `a_signed_out_page_returns_nothing`, `a_short_or_partial_value_is_not_a_session`.
+- multiple accounts: `the_account_list_keeps_one_row_per_account`, `a_broken_account_list_reads_as_empty`,
+  `an_account_gets_its_own_entry_and_the_first_keeps_the_plain_one`, `the_only_account_is_the_one_that_is_loaded`,
+  `with_two_accounts_or_none_nothing_is_guessed`.
+- signing in with a token: `a_pasted_token_is_checked_and_then_kept`, `a_token_that_is_not_one_is_never_sent`,
+  `a_token_discord_turned_down_stays_on_its_screen_with_the_reason`.
+- email and password: `a_right_password_is_a_session`, `a_wrong_password_asks_for_the_password_again_and_keeps_the_name`,
+  `half_a_password_form_is_never_sent`, `a_password_leaves_with_the_attempt_and_is_not_kept`,
+  `a_login_says_what_the_client_is`, `a_request_carries_the_fingerprint_when_there_is_one`,
+  `a_phone_number_is_sent_without_its_gaps`.
+- the second step, both ways: `a_code_from_the_app_ends_in_a_session`, `a_texted_code_is_asked_for_before_it_is_typed`,
+  `a_wrong_code_comes_back_to_the_same_step_for_both_methods`, `an_account_that_needs_seeing_to_says_what_and_where`.
+- the qr way in: `a_scanned_code_ends_in_a_session`, `a_code_that_ran_out_is_taken_down_until_the_next_one_comes`,
+  `a_phone_that_says_no_is_said_over_the_ways_in`.
+- and the two that matter most for what a login must never do: `nothing_typed_is_in_a_debug_line`,
+  `every_refusal_is_in_words_and_carries_nothing_out_of_the_body`, `a_secret_grows_without_losing_a_letter`.
+
+the pile's own "not verified against a live account" stays true and stays written: every one of these is a
+unit test over the request and the body it builds, not a sign-in to discord. the one test that would need
+discord is the ignored `the_real_gateway_gives_a_code`.

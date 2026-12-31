@@ -1,4 +1,4 @@
-//! View state: everything the interface owns, and nothing the backend owns.
+﻿//! View state: everything the interface owns, and nothing the backend owns.
 //!
 //! The interface never reads a socket and never holds a second copy of discord
 //! state. It draws from a [`Snapshot`], which the backend adapter fills from the
@@ -6746,8 +6746,8 @@ pub fn mock_snapshot() -> Snapshot {
             reacted: Vec::new(),
             // an embed and a poll, so the frame shows what they look like
             extras: vec![
-                "? a card from a bot".into(),
-                "? the line under it".into(),
+                "▎ a card from a bot".into(),
+                "▎ the line under it".into(),
                 "poll: ship it or ship it later".into(),
                 "  1. ship it  4  \u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2591}\u{2591}  80%".into(),
                 "  2. later  1  \u{2588}\u{2588}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}  20%".into(),

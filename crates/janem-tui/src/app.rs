@@ -1658,6 +1658,7 @@ impl OverlayKind {
             Self::Threads => "threads",
             Self::Search => "search",
             Self::Answers => "answers",
+            Self::RowActions => "rowactions",
             _ => "",
         }
     }

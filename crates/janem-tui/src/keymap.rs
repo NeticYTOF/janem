@@ -135,6 +135,9 @@ pub enum Binding {
     /// list, everywhere or one server in the inbox, and the channel, the server or the
     /// people in the search box. a key of those lists' own
     Narrow,
+    /// the other answer to a question waiting to be answered. a key of that list's own: the
+    /// two answers are the list, so tab walks them rather than the rows
+    AnswerNext,
     /// open your own card, the one that says what your name, bio and picture are
     OwnProfile,
     /// start a thread on the selected message
@@ -267,7 +270,7 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 112] = [
+    pub const ALL: [Binding; 113] = [
         Binding::RemoveLastAttachment,
         Binding::CopyChannelId,
         Binding::MoveDown,
@@ -323,6 +326,7 @@ impl Binding {
         Binding::OtherHalf,
         Binding::ClearFinished,
         Binding::Narrow,
+        Binding::AnswerNext,
         Binding::OwnProfile,
         Binding::MembersMore,
         Binding::Compose,
@@ -448,6 +452,7 @@ impl Binding {
         Binding::OtherHalf => "other_half",
         Binding::ClearFinished => "clear_finished",
         Binding::Narrow => "narrow",
+        Binding::AnswerNext => "answer_next",
         Binding::OwnProfile => "own_profile",
             Binding::ThreadNew => "thread_new",
             Binding::Threads => "threads",
@@ -568,6 +573,7 @@ impl Binding {
         Binding::OtherHalf => "ask the other half of your card",
         Binding::ClearFinished => "take the finished rows off the downloads list",
         Binding::Narrow => "ask the other question this list can answer",
+        Binding::AnswerNext => "the other answer to this question",
         Binding::OwnProfile => "your own card, and what it lets you change",
             Binding::ThreadNew => "start a thread",
             Binding::Threads => "every active thread in this server",
@@ -668,6 +674,7 @@ impl Binding {
             Binding::OtherHalf => "you",
             Binding::ClearFinished => "downloads",
             Binding::Narrow => "list",
+            Binding::AnswerNext => "list",
             // your card is not about the message, the channel or the thread under the
             // keys: it is about the account, so it is listed on its own
             Binding::OwnProfile => "you",
@@ -701,6 +708,7 @@ impl Binding {
             Binding::OtherHalf => &["profile"],
             Binding::ClearFinished => &["downloads"],
             Binding::Narrow => &["threads", "inbox", "search"],
+            Binding::AnswerNext => &["rowactions"],
             _ => &[],
         }
     }
@@ -1038,6 +1046,9 @@ impl Keymap {
         // tab asks the other question a list can answer, which is the three lists that hold
         // two or three answers to their own
         set(Binding::Narrow, &[plain(KeyCode::Tab)]);
+        // tab moves between the two answers of a question, which is the list rather than a walk
+        // down it: there are only ever two, and the list is the question
+        set(Binding::AnswerNext, &[plain(KeyCode::Tab)]);
     // w for watch: it is the row that says "tell me when it moves", and b is already back
     set(Binding::FollowThread, &[plain(KeyCode::Char('w'))]);
     // x, because every letter that means hush is spoken for: m is mute, h is half a page,

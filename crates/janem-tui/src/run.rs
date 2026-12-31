@@ -2170,7 +2170,10 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
             }
             // tab moves between the two answers of a question waiting to be answered, rather
             // than walking the list: there are only ever two, and the list is the question
-            KeyCode::Tab if kind == OverlayKind::RowActions && app.chore_asked.is_some() => {
+            _ if kind == OverlayKind::RowActions
+                && app.chore_asked.is_some()
+                && in_scope == Some(Binding::AnswerNext) =>
+            {
                 if let Some(overlay) = &mut app.overlay {
                     let rows = overlay.items.len().max(1);
                     overlay.selected = (overlay.selected + 1) % rows;
@@ -4011,6 +4014,13 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         }
         // a list that holds two or three answers to its own question is the only place this
         // key asks anything, so out here it says where it does work
+        Binding::AnswerNext => {
+            app.notice = Some(
+                "that walks the two answers of a question: it is the question's own key"
+                    .to_owned(),
+            );
+            Action::None
+        }
         Binding::Narrow => {
             app.notice = Some(
                 "that asks the other question a list can answer: the thread list, the inbox and the search box"
@@ -18674,6 +18684,31 @@ mod tests {
         let text = keymap.to_toml();
         let at = text.find("[scope.answers]").expect("the answers list has a table of its own");
         assert!(text[at..].contains("forget_row"), "{text}");
+    }
+
+    #[test]
+    fn the_questions_tab_belongs_to_the_question() {
+        let keymap = crate::keymap::Keymap::defaults();
+        let tab = KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE);
+        // the two answers of a question are the list rather than a walk down it, so the key
+        // that steps between them belongs to the question and not to the lists
+        assert_eq!(
+            keymap.lookup_in_scope(&tab, "rowactions"),
+            Some(crate::keymap::Binding::AnswerNext),
+            "the question's own list reads tab"
+        );
+        // and tab is still the pane key out in the lists, which the file does not call a clash
+        assert_eq!(
+            keymap.lookup(&tab),
+            Some(crate::keymap::Binding::PaneNext),
+            "tab out in the lists"
+        );
+        assert!(keymap.conflicts().is_empty(), "{:?}", keymap.conflicts());
+        let text = keymap.to_toml();
+        let at = text
+            .find("[scope.rowactions]")
+            .expect("the question has a table of its own");
+        assert!(text[at..].contains("answer_next"), "{text}");
     }
 
     #[test]

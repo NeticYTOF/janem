@@ -680,3 +680,46 @@ bucket is known and move it when one is.
 
 these four are written down rather than written, because a new test in `rest.rs` has to be
 compiled to be worth anything and the only compile tonight is the 04:00 gate.
+## two decisions taken on 31 december, and the fix list they belong to
+
+### `raw` comes out
+
+`model.rs:3` says every struct is a strict reading of what discord sends "plus a `raw` escape
+hatch". the hatch is not there. nine structs declare it (`model.rs:107`, `:256`, `:277`,
+`:307`, `:356`, `:638`, `:711`, `:875`, `:1166`), one place sets it to none (`model.rs:1330`),
+and no parse fills it and nothing reads it: searching every crate for a read of the field
+finds none. a promise in a header with nothing behind it is worse than no promise, because
+the next person reads it and relies on a field that will always be none.
+
+the decision is that it comes out: the nine declarations and the line that constructs it, and
+the header sentence with them. the alternative was to fill it for the few types where an
+unknown field actually costs a person something, and that is the right change on its own
+merits, but it means touching every parse in the crate hours before the only compile of the
+night, which is how a window gets spent debugging a change nobody asked for. so: remove now,
+and if an escape hatch is wanted later it comes back for the types that earn it, filled and
+with a test, rather than declared everywhere and filled nowhere.
+
+the change itself is not made tonight. the tree is frozen for code until the 04:00 gate
+proves it compiles, and this is the first item after that gate.
+
+### the fix list, in the order it should be done
+
+1. the half-open write on the gateway (`gateway.rs:448-451`, `:464-467`, `:479-480`,
+   `:526-530`). a send with no timeout parks the socket loop inside itself, so the ack check,
+   the tick and the shutdown check all stop while the status line says connected. this is the
+   one to do first: it is the only finding where the client looks healthy and is not.
+2. the reconnect, and `ConnectionState::Offline` with it (`gateway.rs:290-293`, `:282-286`,
+   `run.rs:834-837`, `client.rs:38`). a session that dies at 61 s reconnects every ~63 s
+   forever, at a wait that never grows, with the reconnect clock restarting every minute so
+   nobody sees the outage. `Offline` is unreachable today; it becomes reachable exactly when
+   the client can tell a dead session from a flapping network, which is the same change. no
+   drawing is involved: the state and the two lines written for it (talk.rs:1037,
+   status.rs:97) already exist.
+3. the share handshake deadline (`voice/stream.rs:281-329` against `voice.rs:376-395`).
+   a share that never starts should say so after 15 s like a voice join does, rather than
+   sit in `watch_share` for the life of the program.
+4. the rate limiter's unheld edges: a 429 parked on a bucket nobody has learned yet
+   (`rest.rs:371-383` against `rest.rs:402-422`), and `global_wait` having no caller
+   (`ratelimit.rs:210-217`).
+5. the gateway's first heartbeat going out before ready while its own comment says nothing
+   does (`gateway.rs:429`, `:433-435` against `voice.rs:722-724`). comment or code, not both.

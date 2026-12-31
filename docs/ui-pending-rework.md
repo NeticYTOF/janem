@@ -2375,11 +2375,11 @@ into four groups. none of them is a letter typed into a box, and none of them is
   and end, delete and backspace. `keymap.rs`'s opening note says these stay fixed on purpose, "because
   changing them would break typing", and the four box keys that are in the file - send, newline, take a
   suggestion, walk one - are the four that do not move the cursor.
-- one overlay's own keys, hardcoded rather than scoped: tab narrows the thread list, the inbox and the
-  search box, delete takes a row off the downloads list and a mention off the answers list, and a digit
-  picks a numbered row in the reactions and answers lists. `SHELL-017` gave three keys a scope of their
-  own (`ForgetRow`, `TickPoll`, `OtherHalf`), so the machinery is there and these have not been moved
-  onto it.
+- one overlay's own keys, hardcoded rather than scoped. two of them are moved now: delete in the
+  downloads list (`ClearFinished`, 9a686b2) and tab narrowing the thread list, the inbox and the search
+  box (`Narrow`, d88b4bb), which makes six keys with a scope of their own. what is left is delete on the
+  answers list, the digits that pick a numbered row in the reactions and answers lists, and tab between
+  the two answers of a question, which is the one key that walks a question rather than a list.
 - the leader window's own esc and enter (`run.rs` 1805-1821), which are the window's keys rather than an
   action's.
 

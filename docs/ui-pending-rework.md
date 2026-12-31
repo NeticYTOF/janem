@@ -2310,15 +2310,24 @@ raising it is the real fix, and one build at a time is what makes it fit today.
 
 The four red tests, all of them from that night's own work:
 
-- `ui::tests::a_message_deleted_out_of_the_middle_does_not_move_what_is_under_it` and
-  `ui::tests::a_message_that_is_leaving_does_not_move_the_one_above_it` - the room a deleted message leaves.
-  The air now goes in where the message stood (`Memory.spots`) instead of at the end, and the window drifts
-  a few rows while the fade runs. **Not fixed.**
 - `run::tests::a_filter_is_corrected_where_the_caret_is` and
   `run::tests::an_emoji_in_a_typed_line_is_one_thing_to_walk_and_to_take_out` - the caret in a typed line.
-  Fixed in 7dd878b: a move longer than one thing is made of whole things, so a key that means the end of the
-  line lands on it, and backspace on a boundary takes out the whole thing that ends there instead of nothing.
-  **Not yet run.**
+  Fixed in 7dd878b and **green by running them**: a move longer than one thing is made of whole things, so a
+  key that means the end of the line lands on it, and backspace on a boundary takes out the whole thing that
+  ends there instead of nothing.
+- `ui::tests::a_message_that_is_leaving_does_not_move_the_one_above_it` - the room a deleted message leaves.
+  Fixed in 09cde5d and **green by running it**: the place a message stood was only known on the frame it went,
+  so from the second frame of the fade no air went in and the conversation above dropped by the rows it held.
+- `ui::tests::a_message_deleted_out_of_the_middle_does_not_move_what_is_under_it` - the same room, taken out of
+  the middle. Two bugs of its own, both fixed and **waiting on the gate**: the test was measuring the deleted
+  message's own rows (a thirteen-row reply against one line of body, 7648c69), and the window eased a row or
+  two during the fade because the pieces under the message change while it fades (49086bd pins the window for
+  the whole of a leave).
+
+The first whole-workspace run this branch has ever had, on head 7648c69: **janem-tui 805 passed, 1 failed,
+0 ignored; janem 2 passed; janem-discord 327 passed, 1 ignored.** The one failure is the middle-delete test
+above. Before f15c326 the run could not compile at all - the bin's test target used `serde_json` and the crate
+never depended on it.
 
 Waiting on the gate, in the order they are queued: the frames for the call mark in the header, the settings
 parts column, the scrolled caret and the person list; then RemoveReaction, whose plan is written down.

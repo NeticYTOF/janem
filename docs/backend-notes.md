@@ -1135,17 +1135,26 @@ that dies.
 
 ## the batch the next window runs (1 Jan, written after the window closed)
 
-everything below is in the tree and nothing has been compiled. one command proves the lot, and it
-is the command that is known to link on this machine:
+everything below is in the tree and nothing has been compiled. the command that proves the lot is
+the **whole workspace**, not one crate:
 
 ```
-cargo test -p janem-discord
+cargo test --workspace
 ```
 
-what it should say, if nothing below is wrong: **344 passed, 0 failed, 1 ignored**. the crate was
-334 before this batch and ten tests were added: one for the stuck sink, three for the failure
-clock and the offline branch, one for the share deadline, one for the rate limiter carry-over, and
-four for the rest client. if the number is not 344, the difference is the first thing to read.
+**do not run `-p janem-discord` alone and call it green.** that crate is 354 tests and the workspace
+is **1,247** - `janem-tui/src/run.rs` alone holds 496, `ui.rs` 117, `app.rs` 26. two of the tests
+written on 1 january are in the interface crate (the clamp on the overlay highlight in `app.rs`, and
+`an_edit_that_is_dropped_says_so` in `run.rs`), so a green backend says nothing about either. a gate
+that covers half the code is worse than no gate, because it says green about code it never compiled.
+
+what it should say, if nothing below is wrong: **about 1,244 passed, 0 failed, 3 ignored**. the
+backend crate is 354 of those (344 before the 1 january batch, ten added: the stuck sink, three for
+the failure clock and the offline branch, the share deadline, the rate limiter carry-over, four for
+the rest client, plus the ones from that evening). the interface has never been run in a window at
+all. three tests are `#[ignore]`d and each says why: `qr_login.rs:375` talks to discord, and
+`voice/capture.rs:221` and `voice/share.rs:269` read the real screen and are run by hand. if the
+number is not that, the difference is the first thing to read.
 
 the commits, in the order they went in:
 

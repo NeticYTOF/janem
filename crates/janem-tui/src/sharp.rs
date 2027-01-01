@@ -883,6 +883,24 @@ mod tests {
         path.to_string_lossy().into_owned()
     }
 
+    /// a mark is numbered from one, because nought is what an absent mark looks like in a
+    /// cell's colour. a nought that ever got into the known map writes the first slot rather
+    /// than subtracting below it in the middle of a frame
+    #[test]
+    fn a_mark_number_of_nought_writes_the_first_slot() {
+        let mut sharp = Sharp::default();
+        sharp.wear(Protocol::Sixel, (10, 20));
+        let key: Known = ("someone".to_owned(), FACE, FACE, Some(Color::Red));
+        sharp.known.insert(key.clone(), 0);
+        sharp.marks.push(Mark::Face { url: "the old one".to_owned(), tile: Color::Red });
+        let number = sharp.number_of(key, Mark::Face { url: "the new one".to_owned(), tile: Color::Blue });
+        assert_eq!(number, Some(0), "a nought is given back as it was asked for");
+        assert!(
+            matches!(&sharp.marks[0], Mark::Face { url, .. } if url == "the new one"),
+            "and the first slot holds the mark that was asked for rather than the one before it"
+        );
+    }
+
     #[test]
     fn a_picture_sent_as_sixel_is_the_picture() {
         let path = file("whole", 300, 200);

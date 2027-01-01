@@ -2616,3 +2616,15 @@ The shape of the fix is to give `action_items` the same form as the chores: a ro
 reason, `dim_chores` filled for the Actions overlay the way it is for the row list (`app.rs:5443`),
 and the pick saying why rather than sending something that will be refused. Not written tonight,
 because it changes what the list does when it is picked rather than only what it draws.
+
+### and one hazard in the same card
+
+`profile_items` (`app.rs:1173`) puts the person's own display name in as the first row's label, in
+the same list as fixed labels - "dm", "start a group dm", "mention", "full profile", "copy user id",
+"friend, ignore or block", "change your bio" - and rows are resolved by their label. Somebody whose
+server nickname is "dm" gets two rows labelled "dm" on their own card. Today every action in that
+list is about that same person, so picking either does something reasonable; **it becomes a bug the
+day a row is added to that card that is about something else** - a "copy this channel's id", a
+"mute the server", anything. The file already knows the shape: the "now" rows at `app.rs:1199` are
+labelled "now" on purpose, with a comment saying a row's words are what a row does, and the doing
+line goes in the description.

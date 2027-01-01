@@ -2292,3 +2292,37 @@ every vector it walks empty first; and the picture pipeline's slices are in boun
 Not read yet, and all well covered by existing tests: markdown.rs (690 production lines, 24
 tests), theme.rs (470/9), keymap.rs (1,733/21), run.rs (9,585/498), app.rs (7,540/29), ui.rs
 (440/117), syntax.rs (172/4), motion.rs (238/5), scenery/mod.rs's settle (484/11 in the file).
+
+
+## A field that describes something else
+
+The rule this page keeps running into: a field in `App` that names something - a cursor, a
+selection, an index, an id - is true of the thing it was set from, and nothing keeps it true
+when that thing changes. Two ways it goes wrong, and where each is fixed.
+
+**A cursor into a list that the same pick also narrows.** `App::post_index` counts rows of
+`snapshot.posts`, and `snapshot.posts` is `all_posts` filtered by `post_filter` in
+`App::sift_posts` (`app.rs:5976`). The filter key (`run.rs:4095`) does three things in one
+place: set the filter, `sift_posts()`, and put the cursor at the top with `older_dry` reset.
+The tag row in the actions list (`run.rs:8575`) did only the first, so picking `tag: solved`
+from the list left every post on screen under a row that said "(now)", and left `post_index`
+counted against the wider list for the next page that was asked for. Fixed at `run.rs:8575` by
+doing the same three steps, with the comment saying why they belong together. A test states it:
+`a_tag_picked_from_the_list_narrows_the_posts` (`run.rs`), which is the only test that picks a
+tag row and asserts what the list shows afterwards.
+
+**A cursor that is an index rather than a name, where the list can change under it.** The
+place this is done right, for contrast: when the server speaks about a voice channel,
+`run.rs:376` takes the `user_id` of the row under the cursor *before* rebuilding
+`voice_members`, then finds that same person in the new list (`run.rs:412-413`), so the cursor
+stays on the person rather than on the row number. `App::naming_folder` is the other shape -
+an index into `folders` held across a prompt (`run.rs:6656`, spent at `run.rs:4691`) - and it
+is safe only because nothing reorders or deletes a folder while that prompt is open. If folder
+deletion ever becomes reachable from a prompt, that index has to become an id.
+
+**Checked and sound, so a later change does not have to redo it:** `voice_index` is clamped on
+every move and every handler that acts on a member uses `.get(...)` and bails
+(`run.rs:3947`, `3959`, `3967`); `viewer_at` is re-checked against `viewer_files()` on every
+step and `show_file` (`run.rs:3354`) refuses an index that is not there, saying which end it
+ran into; `channel_filter` and `post_filter` are strings the list is derived from each frame,
+so they cannot describe a list that no longer exists.

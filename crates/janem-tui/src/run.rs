@@ -8579,6 +8579,15 @@ fn pick_chore(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
         } else {
             app.forum_tag_list.iter().find(|(_, tag)| tag == name).map(|(id, _)| id.clone())
         };
+        // the filter is only words until the list is sifted, so a tag picked from this list
+        // has to do the same three steps the filter key does: narrow the posts, put the
+        // cursor at the top of what is left, and forget how far down the old list was asked
+        // for. without the first the row says "(now)" over a list that still shows every
+        // post, and without the other two the next page asked for narrows the list under a
+        // cursor that was counted against the wider one
+        app.sift_posts();
+        app.post_index = 0;
+        app.older_dry = (0, 0);
         app.close_overlay();
         return Action::None;
     }
@@ -20309,6 +20318,46 @@ mod tests {
         turn(&mut live, &mut app, moved());
         assert!(app.forum.is_none() && app.snapshot.posts.is_empty());
         assert_eq!(app.reading_channel().as_deref(), Some("11"));
+    }
+
+    /// a tag picked from the list narrows the posts the same way the key does, and the list
+    /// has to be sifted for it there and then: the row it was picked from says "(now)" over
+    /// the list, so a list that still shows every post is the screen disagreeing with itself
+    #[test]
+    fn a_tag_picked_from_the_list_narrows_the_posts() {
+        let mut app = App::new(Theme::default());
+        app.forum = Some(("12".to_owned(), "help".to_owned()));
+        app.forum_tag_list =
+            vec![("7".to_owned(), "solved".to_owned()), ("8".to_owned(), "ours".to_owned())];
+        let post = |id: u64, tags: &[&str]| crate::app::PostRow {
+            id: id.to_string(),
+            title: format!("post {id}"),
+            tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+        };
+        app.all_posts =
+            vec![post(1, &["solved"]), post(2, &[]), post(3, &["solved"]), post(4, &[])];
+        app.sift_posts();
+        assert_eq!(app.snapshot.posts.len(), 4, "the forum is open on every post");
+        app.post_index = 3;
+        app.older_dry = (3, 2);
+        let row = crate::app::OverlayItem {
+            label: "tag: solved (now)".to_owned(),
+            key: None,
+            description: None,
+        };
+        assert_eq!(pick_chore(&mut app, Some(&row)), Action::None);
+        assert_eq!(app.post_filter.as_deref(), Some("7"));
+        let shown: Vec<&str> = app.snapshot.posts.iter().map(|post| post.id.as_str()).collect();
+        assert_eq!(
+            shown,
+            ["1", "3"],
+            "the posts are narrowed when the row is picked, not on some later frame"
+        );
+        assert_eq!(
+            (app.post_index, app.older_dry),
+            (0, (0, 0)),
+            "and the cursor is at the top of what is left, not on the fourth row of four"
+        );
     }
 
     #[test]

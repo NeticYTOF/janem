@@ -2971,7 +2971,11 @@ async fn handle_command(
                 }
             };
             let path = directory.join(kept_name(message_id, &url, &filename));
-            if path.metadata().is_ok_and(|file| file.len() > 0) {
+            // the name is only there once the whole file has come, because it is written beside
+            // it and moved into place - so finding it is finding all of it, an empty file
+            // included. asking for a size above nought fetched every genuinely empty attachment
+            // again each time it was asked for
+            if path.metadata().is_ok_and(|file| file.is_file()) {
                 let path = path.to_string_lossy().into_owned();
                 let _ = events.send(ClientEvent::AttachmentReady { message_id, url, path }).await;
                 let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
@@ -3761,6 +3765,42 @@ mod tests {
         assert!(matches!(came, ClientEvent::AttachmentReady { .. }), "{came:?}");
         assert_eq!(left.len(), 1, "one file, and nothing half written beside it: {left:?}");
         assert!(!left[0].ends_with(".part"), "it is put in place under its own name: {left:?}");
+    }
+
+    #[tokio::test]
+    async fn a_file_that_is_already_there_is_not_fetched_again() {
+        let folder = std::env::temp_dir().join(format!("janem-kept-{}", std::process::id()));
+        let store = Store::open(&folder).unwrap();
+        // an empty attachment is a real attachment, and this one is already on disk under the
+        // name the fetch would give it
+        let url = "http://127.0.0.1:9/empty.txt".to_owned();
+        let directory = store.media_dir().unwrap();
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join(kept_name(MessageId(6), &url, "empty.txt"));
+        std::fs::write(&path, b"").unwrap();
+        let expected = path.to_string_lossy().into_owned();
+        let mut bench = bench_with("http://127.0.0.1:9", Some(store));
+        bench
+            .commands
+            .send(Command::FetchAttachment {
+                nonce: "1".to_owned(),
+                message_id: MessageId(6),
+                url,
+                filename: "empty.txt".to_owned(),
+                keep: false,
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(20), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&folder);
+        // nothing listens at that address, so a fetch would have come back as a failure
+        assert!(
+            matches!(&came, ClientEvent::AttachmentReady { path, .. } if path == &expected),
+            "{came:?}"
+        );
     }
 
     #[tokio::test]

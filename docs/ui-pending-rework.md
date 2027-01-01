@@ -65,8 +65,15 @@ already fixed on this branch.
 10. **The message actions list offers what the account cannot use** - "edit" and "delete" on somebody
     else's message are refused by discord after the press, and a pin row the account may not use
     disappears instead of explaining itself, where the row list keeps such a row faint with its
-    reason. `action_items` (`app.rs:2169`, `retain` at `app.rs:2205`). **Open** - fix: the same
-    `dim_chores` shape the chores already have.
+    reason. `action_items` (`app.rs:2169`, `retain` at `app.rs:2205`). **Open, and it is three
+    places rather than one.** The faint rows come from `dim_chores` (`app.rs:2635`), filled by
+    `menu_rows` (`run.rs:7868`) and drawn by `popup.rs:1021-1022` - and that drawing is guarded by
+    `overlay.kind == OverlayKind::RowActions`, so an `Actions` list cannot go faint even with the
+    reasons filled in. So: `action_items` keeps the pin row and gives every refused row a reason
+    ("only a moderator can pin here", "not yours to edit") instead of `retain`ing it away; the
+    builder at `app.rs:5418` fills `dim_chores` from those reasons the way `app.rs:5443` does for
+    the row list; and `popup.rs:1021` stops being about `RowActions` alone. Two of the three are
+    drawing, so the change is Opus's - the reason strings are the only part that is words.
 11. **A channel trimmed of its oldest messages leaves no marker above them** - scrolling up ends at
     the top of what is held and the load-older key does nothing, because a gap is anchored to a row
     on screen and this hole is above every row. `trim` (`state.rs:389`) and `keep_message`

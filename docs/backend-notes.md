@@ -1512,6 +1512,26 @@ and deletions, then the voice-member and dm-list checks. the one early `return` 
 in the cache and nothing told the screen; they now answer `Moved` like the other cache-only events
 (9e1c885, test `a_passive_update_says_the_screen_is_behind`).
 
+### half a file is not a file
+
+`FetchAttachment` decided a file was already there by `len() > 0`, and wrote what came straight to
+that name. a connection that went in the middle left a truncated file under the finished name, and
+every later attempt took it for a whole one - a picture drawn in half, or a file somebody asked to
+keep that is quietly not what was sent. what comes is now written to `<name>.part` and renamed into
+place only once all of it has come, and the `.part` is removed on failure (commit with this note).
+the existing `a_file_somebody_asks_for_is_saved_however_big_it_is` already asserts one file in the
+directory after a failed fetch and a good one; `a_file_that_comes_is_put_in_place_whole` is the
+named guard.
+
+### where a failure is swallowed, and where it is not
+
+`handle_command` is honest about failure: every remote call goes through `fail(nonce, error)`, which
+tells the interface which command failed and why. what is dropped on purpose is `let _ =
+events.send(...)` - the interface is gone, so nobody is there to read it - and `let _ =
+store.append(...)` / `store.append_page(...)`, where the file is a cache of what the cache already
+has. `FetchSmall` is the one silent one: a small picture that cannot be fetched comes back as no
+path and nothing says why, which is the right trade for an avatar.
+
 ### a bulk delete says one message and means many
 
 `MESSAGE_DELETE_BULK` reads `ids[0]` and sends a single `MessageDeleted`. the cache drops every one

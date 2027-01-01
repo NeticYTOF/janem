@@ -2503,3 +2503,38 @@ by line number (`run.rs` 3239, `popup.rs` 59, and the tests "at 9385 and 17749")
 when the row was written and drift with every commit - tonight's work moved several of them by forty lines
 - so a row that needs to point at a place should name the function or the test, which do not move. the
 numbers already there are left as they were written rather than chased, and no row should gain a new one.
+
+
+## Where the gate stands, 1 Jan
+
+Two runs, both one attempt, `CARGO_BUILD_JOBS=1` and `CARGO_PROFILE_DEV_DEBUG=0`, nothing else of
+ours running.
+
+**04:45, `cargo test --workspace`: failed at the link, exit 101.** Every crate compiled, the
+whole workspace, with no rustc error anywhere in the log. The janem bin's test target then died
+linking: rustc exit `0xc0000409`, `STATUS_STACK_BUFFER_OVERRUN`, on a command line ending
+`-C prefer-dynamic -C debuginfo=0` (its externs are main.rs's: ratatui, image, janem_discord,
+toml, tracing, tokio). There is no `test result:` line in that log, so nothing ran. Free memory
+at the start of that run: **1460 MB of 15677**, and nothing of ours running.
+
+**06:30, `cargo test -p janem-discord`: passed, exit 0.** The crate's own tests, one binary, no
+workspace and no bin test target:
+
+```
+test result: ok. 334 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 3.05s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+(the second is the doc-tests). Free memory at the start of that run: **1328 MB of 15677**, less
+than the run that failed.
+
+So the crate compiles, links and runs its 334 tests on 1.3 GB, and the workspace run dies at one
+link on 1.4 GB. That makes the failure a peak in a single link rather than the tree or a code
+error: the bin's test target is the one that pulls ratatui and image in, and it is the one that
+goes over. It is not an empty target that could be switched off for free either: `crates/janem/src/main.rs`
+holds one `#[cfg(test)]` module (main.rs:2820-2858) with two tests,
+`a_session_opens_from_a_thread_that_is_no_runtimes` and `a_client_starts_with_what_the_screen_says`,
+so `test = false` on that bin would cost those two.
+
+Still unproven after tonight: the `janem-tui` suite and the workspace as a whole. Nothing else
+ran, and no flag was changed between the two runs.

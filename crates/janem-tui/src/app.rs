@@ -8079,3 +8079,64 @@ mod keymap_filter_tests {
         assert!(overlay.selected < rows, "the cursor is past the end of what is drawn");
     }
 }
+
+#[cfg(test)]
+mod highlight_tests {
+    use super::{Overlay, OverlayItem, OverlayKind};
+
+    fn items(labels: &[&str]) -> Vec<OverlayItem> {
+        labels
+            .iter()
+            .map(|label| OverlayItem { label: (*label).to_owned(), key: None, description: None })
+            .collect()
+    }
+
+    /// every list is read through its filter, so it is the filtered length that bounds the
+    /// highlight rather than the number of rows the popup was built from
+    #[test]
+    fn the_highlight_is_inside_the_list_after_every_move_and_every_filter() {
+        // the invariant a shrunk list broke: the cursor stayed past the end, nothing was lit,
+        // and the key that would have used the row did nothing at all
+        let long = ["reply", "react", "copy the id", "edit", "delete", "pin", "a message"];
+        for labels in [&long[..], &long[..1], &[]] {
+            let mut overlay = Overlay::of(OverlayKind::Actions, items(labels));
+            for query in ["", "r", "re", "reply", "zzzz", "  "] {
+                overlay.query = query.to_owned();
+                overlay.clamp_selection();
+                let drawn = overlay.filtered().len();
+                assert!(drawn == 0 || overlay.selected < drawn, "{labels:?} {query:?}: after a clamp");
+                for delta in [-9isize, -1, 0, 1, 9] {
+                    overlay.move_selection(delta);
+                    let drawn = overlay.filtered().len();
+                    assert!(
+                        drawn == 0 || overlay.selected < drawn,
+                        "{labels:?} {query:?} {delta}: after a move"
+                    );
+                }
+                overlay.select_first();
+                let drawn = overlay.filtered().len();
+                assert!(drawn == 0 || overlay.selected < drawn, "{labels:?} {query:?}: after first");
+                overlay.select_last();
+                let drawn = overlay.filtered().len();
+                assert!(drawn == 0 || overlay.selected < drawn, "{labels:?} {query:?}: after last");
+            }
+        }
+    }
+
+    /// a filter that matches nothing is a list of no rows, and a cursor on a row that is not
+    /// there is the state the old clamp left behind
+    #[test]
+    fn a_filter_that_takes_every_row_away_leaves_the_highlight_on_nothing() {
+        let mut overlay = Overlay::of(OverlayKind::Actions, items(&["reply", "react"]));
+        overlay.select_last();
+        overlay.query = "nothing here matches this".to_owned();
+        overlay.clamp_selection();
+        assert_eq!(overlay.filtered().len(), 0, "the filter was meant to find nothing");
+        assert_eq!(overlay.selected, 0, "with nothing to be on, the highlight is the first row");
+        // and it stays there rather than walking off a list that has no rows
+        overlay.move_selection(1);
+        overlay.move_selection(-1);
+        overlay.select_last();
+        assert_eq!(overlay.selected, 0);
+    }
+}

@@ -2326,3 +2326,18 @@ every move and every handler that acts on a member uses `.get(...)` and bails
 step and `show_file` (`run.rs:3354`) refuses an index that is not there, saying which end it
 ran into; `channel_filter` and `post_filter` are strings the list is derived from each frame,
 so they cannot describe a list that no longer exists.
+
+
+## The window order, as it now stands
+
+Changed by main at 03:25, and it supersedes the order in the checklist above:
+
+1. the plain gate, unchanged, recorded on its own (`cargo test -p janem-tui --no-run`, then
+   `cargo test -p janem-tui`, `cargo test -p janem-discord`, the workspace gate)
+2. **the `scenery/mod.rs::settle` panic, with the build in hand** - a panic reachable by dragging
+   a window outranks a set of tests that have never compiled, and `settle` runs every frame, so a
+   size change is the normal case rather than a corner. Fix it as the shape at the end of
+   `docs/ui-pending-rework.md` says (clamps *and* the off-buffer test feeding `leaving`), and add
+   the test that resizes the pane under a home that is already placed.
+3. `cargo test -p janem-discord --features dave` as its own run
+4. items 15 and 9, behind all of the above

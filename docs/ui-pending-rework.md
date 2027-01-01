@@ -88,6 +88,12 @@ already fixed on this branch.
     (a6f0010): `Store::begins_here(channel)` (`store.rs:223`) is false when the file was cut back
     to its newest end, and the row on screen answers for both - if either the cache or the store
     says the top is gone, it is gone, and the marker goes above the oldest row.
+    Two facts that make the rest concrete. `Snapshot` already carries `gaps` for the channel
+    (filled at `adapter.rs:354` from `cache.gaps`), so the marker has a home: the top flag goes
+    beside it. And `Store::begins_here` **cannot** be called from `adapter::snapshot`, because the
+    store lives in the client and the adapter is handed only the cache - so the disk half has to
+    arrive some other way, either on the `HistoryPage` event or as a cache field the client sets
+    when it reads the store. That is a decision for the window, not for a blind edit.
 12. **A bulk delete says one message and means many** - a mod purging a hundred leaves ninety-nine
     rows on screen until the channel is asked for again. `MESSAGE_DELETE_BULK` in `client.rs`.
     **Fixed in 7f16e09**: a new `ClientEvent::MessagesDeleted { channel_id, message_ids }` carries

@@ -2248,3 +2248,47 @@ The general lesson, written down because I got it wrong twice tonight: a file's 
 nothing about how much of it is code, and `Get-Content | Measure` plus a grep for `#[test]`
 measure two different things. The number to rank by is production lines per test, and it has to
 be computed rather than estimated.
+
+## The sweep, closed: every drawing module read, and what it found
+
+One page, so nobody has to reconstruct it from twenty commits.
+
+Read in full, with the question "what value here came from a size, a count or an index that
+something else decided": write.rs, forum.rs, head.rs, status.rs, side.rs, login.rs, paint.rs,
+talk.rs, adapter.rs, ui/popup.rs (rows and typing_line included), sharp.rs, scenery/canvas.rs,
+scenery/scenes.rs, scenery/mod.rs, looks.rs, text.rs, keymap.rs, grid.rs, notify.rs, outside.rs.
+
+**Six that were real, and are fixed:**
+
+- `Canvas::new` with no cells reached `chunks_mut(0)` - a pane dragged to nothing, a panic
+  mid-frame. 1cd8831.
+- `scenes::paint` then indexed that empty canvas through `Canvas::once`, which divides by the row
+  width - the same fault one layer up. 7a5261f.
+- `long_list` subtracted `first` from the scroll offset, which held only because its one caller
+  recomputed the offset immediately before handing the page over. cf8b1f4.
+- popup's `rows()` asked `items.len() - 1` of a list that can be empty, and the viewer took
+  `hints.len() - 2` of a list that can be shorter than three. 5fed7da.
+- popup's viewer took `card.x + 2` off a card that can be narrower than four, before the check
+  that would have caught it. ea06401.
+- popup's `typing_line` put its shelf three rows above a card that can be shorter than three, and
+  its words one cell inside a card with no width. 3addf96.
+
+**Eleven more of the same shape, saturated where they were safe by luck:** seven in write.rs's
+box and its count margin (1327a41), three in talk.rs's conversation (bdea321), one in sharp.rs's
+mark numbering (0875cb5). Plus two in ui.rs that the interface owner asked for (111b128), and the
+channel cursor in app.rs left alone on an empty list rather than relying on a distant early
+return (05ef69b).
+
+**And the files that were careful already**, which is the majority and is worth recording as such:
+side.rs, login.rs, adapter.rs, forum/head/status, grid.rs, notify.rs, outside.rs, text.rs,
+keymap.rs, paint.rs's outline and frame, sharp.rs's `part()` clamp, and scenery/mod.rs's distance
+transform, which guards every one of its eight neighbour steps with the bound that makes it safe.
+
+Two things in the scenery worth knowing for any change there: `scenery/mod.rs` divides by
+`size.0` in three places (379, 405, 413), and is safe only because an area with no width makes
+every vector it walks empty first; and the picture pipeline's slices are in bounds only through
+`part()`'s clamp and the fact that `find()` sees nothing but runs of marks inside the frame.
+
+Not read yet, and all well covered by existing tests: markdown.rs (690 production lines, 24
+tests), theme.rs (470/9), keymap.rs (1,733/21), run.rs (9,585/498), app.rs (7,540/29), ui.rs
+(440/117), syntax.rs (172/4), motion.rs (238/5), scenery/mod.rs's settle (484/11 in the file).

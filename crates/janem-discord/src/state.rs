@@ -307,6 +307,9 @@ pub struct Cache {
     /// how big a file each server takes from anybody
     takes: HashMap<GuildId, u64>,
     max_messages: usize,
+    /// the channels whose oldest held message is not the first in the channel: something went
+    /// off the front to make room, so there is more above what is held
+    above: HashSet<ChannelId>,
     /// the channels that were opened last, the one being read at the end
     opened: VecDeque<ChannelId>,
     /// goes up for a server whenever its people, their roles or their statuses change
@@ -385,11 +388,17 @@ impl Cache {
 
     fn trim(&mut self, channel: ChannelId) {
         let room = self.room(channel);
+        let mut cut = false;
         if let Some(list) = self.messages.get_mut(&channel)
             && list.len() > room
         {
             list.drain(..list.len() - room);
             list.shrink_to_fit();
+            cut = true;
+        }
+        if cut {
+            // what is left is not the first of the channel, and nothing else would say so
+            self.above.insert(channel);
         }
     }
 
@@ -1079,6 +1088,7 @@ impl Cache {
         self.channels.remove(&id);
         self.messages.remove(&id);
         self.gaps.remove(&id);
+        self.above.remove(&id);
         self.ended.remove(&id);
         self.typing.remove(&id);
         self.read_state.remove(&id);
@@ -1132,6 +1142,7 @@ impl Cache {
         let reading = self.opened.back().copied();
         self.messages.retain(|channel, _| Some(*channel) == reading);
         self.gaps.retain(|channel, _| Some(*channel) == reading);
+        self.above.retain(|channel| Some(*channel) == reading);
         self.ended.clear();
         if let Some(guilds) = body.get("guilds").and_then(|v| v.as_array()) {
             // a server that was left in the meantime is not in the list
@@ -2223,6 +2234,11 @@ impl Cache {
         if matches!(at, Page::Newest(_)) {
             self.ended.insert(channel);
         }
+        // a page asked for before the oldest that comes back with nothing in it is the beginning
+        // of the channel: there is nothing above what is held, whatever was dropped before
+        if page.is_empty() && matches!(at, Page::Before(_)) {
+            self.above.remove(&channel);
+        }
         let ids: HashSet<MessageId> = page.iter().map(|message| message.id).collect();
         let latest = self.channels.get(&channel).and_then(|known| known.last_message_id);
         let list = self.messages.entry(channel).or_default();
@@ -2293,7 +2309,16 @@ impl Cache {
             gaps.insert(edge);
         } else {
             list.drain(..over);
+            // the oldest that is left is not the first of the channel any more
+            self.above.insert(channel);
         }
+    }
+
+    /// whether the oldest message held of a channel is the first in it. when it is not, something
+    /// went off the front to make room, and a reader must not present the oldest it has as the
+    /// start of the conversation: there is more above it to fetch
+    pub fn more_above(&self, channel: ChannelId) -> bool {
+        self.above.contains(&channel)
     }
 
     /// the messages held of a channel that something is missing after
@@ -3835,6 +3860,28 @@ mod tests {
         let list = cache.messages(ChannelId(200), 10);
         assert_eq!(list.len(), 2);
         assert_eq!(list[0].id, MessageId(3));
+    }
+
+    #[test]
+    fn a_channel_that_lost_its_top_says_there_is_more_above() {
+        let mut cache = Cache { max_messages: 2, ..Cache::new() };
+        cache.apply("MESSAGE_CREATE", &message_json(1, 200, "x")).unwrap();
+        assert!(!cache.more_above(ChannelId(200)), "nothing has gone off the front yet");
+        cache.apply("MESSAGE_CREATE", &message_json(2, 200, "x")).unwrap();
+        cache.apply("MESSAGE_CREATE", &message_json(3, 200, "x")).unwrap();
+        assert_eq!(cache.conversation(ChannelId(200)).next().map(|m| m.id), Some(MessageId(2)));
+        assert!(cache.more_above(ChannelId(200)), "the first of them went to make room");
+    }
+
+    #[test]
+    fn asking_above_the_oldest_and_finding_nothing_is_the_beginning() {
+        let mut cache = Cache { max_messages: 2, ..Cache::new() };
+        for id in 1..=3 {
+            cache.apply("MESSAGE_CREATE", &message_json(id, 200, "x")).unwrap();
+        }
+        assert!(cache.more_above(ChannelId(200)));
+        cache.keep_page(ChannelId(200), &[], Page::Before(MessageId(2)));
+        assert!(!cache.more_above(ChannelId(200)), "there is nothing above the oldest after all");
     }
 
     #[test]

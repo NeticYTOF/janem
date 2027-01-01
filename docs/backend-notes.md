@@ -2042,3 +2042,61 @@ commit. Nothing compiles before a window, so every test here is written and not 
    u16 layout values) and doc each for the interface owner unless it is arithmetic only.
 8. The small ones as one batch: plain.rs (65), emoji.rs (126), icons.rs (134), backdrop.rs
    (125), clipboard.rs (58). Read, and write a test wherever there is a pure function.
+
+## The real test counts, taken rather than assumed
+
+Counted with a match on `^[[:space:]]*#\[(tokio::)?test\]` over every file in crates/janem-tui/src,
+after write.rs, forum.rs, head.rs and status.rs were done. The next list above was written from
+memory and was wrong about four of its eight items; this table is the one to use.
+
+  lines | tests | file
+   1381 |    20 | adapter.rs
+   8081 |    26 | app.rs
+    125 |     4 | backdrop.rs
+     58 |     2 | clipboard.rs
+    126 |     5 | emoji.rs
+    134 |     1 | icons.rs
+   2001 |    21 | keymap.rs
+    373 |    13 | lib.rs
+    362 |     0 | looks.rs
+    990 |    24 | markdown.rs
+    694 |    13 | media.rs
+    304 |     5 | motion.rs
+    252 |     9 | notify.rs
+    345 |     6 | outside.rs
+    694 |     5 | paint.rs
+     65 |     1 | plain.rs
+  22875 |   498 | run.rs
+   1047 |     6 | sharp.rs
+    242 |     4 | syntax.rs
+    627 |     9 | theme.rs
+   3441 |   117 | ui.rs
+    443 |     0 | scenery/canvas.rs
+    718 |    11 | scenery/mod.rs
+   1483 |     0 | scenery/scenes.rs
+    201 |     1 | ui/forum.rs
+    262 |     4 | ui/grid.rs
+    108 |     1 | ui/head.rs
+    849 |    10 | ui/login.rs
+   1216 |     2 | ui/popup.rs
+   1341 |     7 | ui/side.rs
+    220 |     1 | ui/status.rs
+   1829 |     7 | ui/talk.rs
+    195 |     1 | ui/text.rs
+    515 |     2 | ui/write.rs
+
+Three files have no tests at all, and they are the whole of what is left: looks.rs (362),
+scenery/canvas.rs (443) and scenery/scenes.rs (1483). media.rs has thirteen and sharp.rs six,
+so the drawing modules the last list named are done or were never empty; the arithmetic in
+media.rs is already careful - every subtraction there is a min or a max(1) first (143, 270,
+282, 283) or a saturating_sub (291).
+
+So the list after this one is:
+
+1. looks.rs (362, 0 tests). A look is a recipe of colours; the arithmetic is mixing and the
+   rounding at the ends of it, and the file has never been run under a test.
+2. scenery/canvas.rs (443, 0). The pixel canvas behind the background scenes.
+3. scenery/scenes.rs (1483, 0). The scenes themselves: sizes, positions and the frame the
+   animation is on. The largest untested file in the crate after run.rs.
+4. sharp.rs (1047, 6 tests). Read what the six cover before adding; the picture pipeline is
+   the place a cell count can go wrong silently.

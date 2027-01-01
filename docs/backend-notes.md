@@ -1981,3 +1981,41 @@ channel's own notification level goes in `channel_overrides`, a thread's quiet a
 `auto_archive_duration` and `rate_limit_per_user` on the channel, a post's tags are strings, a pin
 is channel flag 2, a ring is `recipients: null`, and a block is a relationship of type 2. `Read` is
 the one that answers `None`, because reading is the client's own business and not a request.
+
+## the four small ones (read 2 january)
+
+**`update.rs`, 92 lines.** asks `raw.githubusercontent.com` for `main`'s `Cargo.toml`, once, in the
+background, six seconds at most, and reads the version under `[workspace.package]` - a crate's own
+`[package]` version and a `version =` line before any heading are both refused, and both are tested.
+one limit worth knowing: `parts()` wants three plain numbers, so a pre-release (`0.3.0-rc1`) parses
+as nothing and `newer` answers false. nobody is told about a release candidate, which is probably
+what was wanted.
+
+**`diary.rs`, 62 lines.** nothing is written unless `JANEM_LOG` names a file, and every line goes
+through `plain` first, which takes out everything inside double quotes (escaped quotes included) and
+every run of more than five digits. the test is the rule: `GET /channels/1180000000000000001 404`
+becomes `GET /channels/11800 404`, so five digits of a snowflake survive and the rest do not - a
+partial id, never a whole one, and never a token, a name or a message.
+
+**`translate.rs`, 50 lines.** off unless `[translate]` has a `url`; then it posts the text to
+LibreTranslate or DeepL, choosing by whether the url contains `deepl.com`, with the key in an
+`Authorization` header for one and in the body for the other. with no url configured it answers
+**`Ok`** with a sentence saying how to turn it on - which is deliberate and reads well on screen, but
+it means a caller cannot tell "here is your translation" from "here is how to configure one".
+
+**`playing.rs`, 152 lines, and one real finding.** it takes `\\.\pipe\discord-ipc-0` with
+`first_pipe_instance(true)`, so it cannot take the pipe discord's own client is holding - which is
+the whole "stays out of the way" promise, and it is kept. a client's `client_id` has to be all
+digits before it is put in a rest path, and the activity that goes on the wire is rebuilt from five
+named parts, so `secrets` and the rest of what an app sends are dropped rather than passed on.
+
+the finding: **one app going away clears another app's activity.** `talk` keeps `mine` per
+connection, but the thing it writes to is a `watch::Sender<Option<Value>>` shared by every
+connection (`playing.rs:68`, `playing.rs:100-102`), and the last writer wins. so with two apps
+connected - two games, a game and a music player - whichever disconnects sends `None` and the
+"playing" line goes even though the other one is still running and never said to stop. discord's own
+client keeps the most recent `SET_ACTIVITY` and clears only when that same client clears. the fix is
+small and self-contained: give each connection an id, keep the id of the one that last set an
+activity next to the watch channel, and only send `None` on disconnect when the departing
+connection is that one. not written tonight because it changes the signature `talk` and both
+`listen` functions pass, which is three places to get right without a build.

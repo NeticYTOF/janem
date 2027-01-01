@@ -1595,6 +1595,31 @@ says "this message has no poll" (`app.rs:2148`), and the action list says what t
 of offering nothing. that is the shape to keep - a reason at the kind when the list should never be
 empty, and the one backstop in the drawing for everything else.
 
+## voice.rs: the control plane (read 1 january)
+
+1,410 lines: the join payloads, the handshake and its deadlines, the ip discovery packet, the
+control loop, the DAVE key step, and `Callers` - the map from a stream id to a person, with the
+volume and the local mute this account has set for them.
+
+### a volume set for somebody is forgotten when they drop
+
+`Callers::left` (`voice.rs:986`) removes the person's stream mapping **and** their `Person`, which
+is the volume and the local mute. A test states that deliberately:
+`someone_leaving_takes_their_stream_and_their_volume_with_them` (`voice.rs:1375`). What that means
+inside a call: `Callers` is built once per join (`client.rs:1420`), so it outlives anybody else's
+reconnect, and a person who drops for a second - a network blip, a phone changing towers - comes
+back at 100% and unmuted, in the middle of a call where they had been turned down.
+
+not changed, because a test says it is meant. if it is not meant, the change is the `settings.remove`
+line in `left` and that test is the one to revisit; the stream mapping has to go either way.
+
+### the ip discovery answer is read as discord writes it
+
+74 bytes: type, length, ssrc, a 64-byte address, then the port. `parse_ip_discovery`
+(`voice.rs:343`) refuses anything shorter, cuts the address at its first zero byte, and refuses an
+empty address or a zero port, which is what a refused question comes back as. the packet it answers
+is built to the same shape (`voice.rs:334`).
+
 ### a bulk delete says one message and means many
 
 `MESSAGE_DELETE_BULK` reads `ids[0]` and sends a single `MessageDeleted`. the cache drops every one

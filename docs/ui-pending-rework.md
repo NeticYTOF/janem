@@ -1,5 +1,21 @@
 # UI pending rework: what was added since f944e65
 
+## what the gate runs, and what it does not
+
+`cargo test -p janem-discord` is 354 tests. The workspace is **1,247**: `janem-tui/src/run.rs` alone
+holds 496 of them, `ui.rs` 117, `app.rs` 26, and the rest are spread across the other files. So the
+gate the 4am window was going to run covers the backend and none of the interface.
+
+That matters tonight in particular: two of the tests written today are in the interface crate - the
+clamp on the overlay highlight (`app.rs`, `a_list_that_shrinks_under_a_typed_filter_keeps_the_cursor_on_a_row`)
+and the dropped edit (`run.rs`, `an_edit_that_is_dropped_says_so`) - so a green `-p janem-discord`
+says nothing about either of them. **The window should run the whole workspace** (`cargo test
+--workspace`), or at least `-p janem-discord -p janem-tui`.
+
+Three tests are `#[ignore]`d and each says why: `qr_login.rs:375` talks to discord, and
+`voice/capture.rs:221` and `voice/share.rs:269` read the real screen and are run by hand on the
+machine that has one. The "1 ignored" in the backend count is the qr one.
+
 ## everything found on 1 January, in the order a person would notice it
 
 The sections below are in the order the findings came; this is the same set ordered by what somebody

@@ -139,6 +139,7 @@ mod tests {
             // scene with an opinion
             let mut none = canvas((0, 0));
             paint(&mut none, &mut world, scene, 7.0);
+            assert_eq!(none.cell(0, 0, false, 1.0), None, "{scene:?} painted a pane with no cells");
         }
     }
 

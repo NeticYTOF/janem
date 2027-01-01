@@ -3042,3 +3042,41 @@ login.rs has the most bare subtractions in the crate - 326, 333, 347, 405, 483, 
 512, 515 - and it is drawn behind its own gate of thirty by ten, so the question is narrower:
 what a thirty-wide login screen does to `area.width - wide - 3` at 487, and whether the squeeze
 at 326 can ask for more rows than the screen has. That is the read after side.rs.
+
+## The two open questions in side.rs, settled, and login.rs at the gate
+
+Both were arithmetic I had not read enough to call. Neither is a bug.
+
+- side.rs:337, `area.right() - 1` in guilds(): guilds() returns at 248 when the width is zero,
+  the same way channels() does at 421. A rail with no width is a rail that is not drawn, so
+  nothing reaches the subtraction. Safe.
+- side.rs:310, `2 - paint::width_of(&left)`: the caret is `Option<char>` and the only values it
+  is ever given are the two folder arrows (182), one cell each, and in the initials branch it
+  is the only thing pushed into `left` (296 pushes nothing when short). So the width there is
+  nought or one and the subtraction cannot go under. Safe, and it is worth saying why: the
+  safety is a property of the two characters, not of the code around them.
+
+login.rs is safe at its gate, and every one of its ten subtractions has a reason:
+
+- 487, `area.width - wide - 3`: only in the beside case, and place() only returns a beside
+  place when `size.0 + 3 + BESIDE <= area.width` (453). The subtraction is the BESIDE the fit
+  check already reserved.
+- 496 and 497: `across` is `wide + 3 + beside` in the beside case, where beside is
+  `min(area.width - wide - 3, 40)`, so it lands inside the width; in the stacked case it is
+  `wide`, and the stacked fit check is `size.0 <= area.width`. The height is `high` plus
+  `under`, and the stacked check is `size.1 + 8 <= area.height` with under being exactly 8;
+  `above` is only added when named, which needs `area.height >= high + name_rows + 4` (490).
+- 326, `area.height - 2 - name_rows - gap * 2`: the login screen is drawn behind a gate of
+  thirty by ten (ui.rs:113), and at ten rows the sum is seven. It would go under only if the
+  gate were lowered to under three rows.
+- 333, 347, 483, 512, 515: 333 divides a width that is either `NAME_WIDTH` (only when the width
+  is `NAME_WIDTH + 6`) or `wide` (`min(50, width - 4)`); the rest subtract a constant from a
+  bottom that the gate keeps at ten rows.
+
+So: paint.rs clean, side.rs clean, login.rs clean. The three panics tonight were all in the
+scenery, and all three were the same thing - a canvas with no dots in it.
+
+The zero-cell pane is now asserted in the scenes test as well: after every one of the thirteen
+scenes paints a canvas with no cells, the canvas is still empty and still answers None for its
+one cell. That is the tripwire for a fourth caller of `share`: `share` still divides by the row
+width it is given, and the only thing keeping that safe is that nothing reaches it with a zero.

@@ -2,8 +2,15 @@
 
 ## four small backend things, for the first window after 4am
 
-found reading `state.rs` on 1 January, all in `crates/janem-discord/src/state.rs`. none of them is
-built or tested yet; each is one commit and one test.
+found reading `state.rs` on 1 January, all in `crates/janem-discord/src/state.rs`.
+
+**status, 1 January evening: three of the four are written and pushed, and none of it is built.**
+the channel that goes is `3f44077`; the session and the big server's member list are both in
+`ee3b030`, one commit by accident (the second commit had nothing left to take). that is three new
+tests and one existing test extended, so the batch the next window runs should be **349 passed, 0
+failed, 1 ignored**. the fourth, `granted`, is still only a shape: it is the one that could leave a
+channel wrongly visible or wrongly hidden, so it should be written with a build to hand rather than
+blind. the four bullets below are as they were.
 
 - **a call in a channel that is gone.** `leave` (`state.rs:2151`) and `drop_gone` (`state.rs:1309`)
   should call `lose` (`state.rs:1076`) per channel instead of removing a subset by hand, so `calls`

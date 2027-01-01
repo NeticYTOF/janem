@@ -2100,3 +2100,50 @@ So the list after this one is:
    animation is on. The largest untested file in the crate after run.rs.
 4. sharp.rs (1047, 6 tests). Read what the six cover before adding; the picture pipeline is
    the place a cell count can go wrong silently.
+
+## The 04:00 gate checklist
+
+Written at the end of the night's reading pass. Everything below is unrun: no line written
+tonight has been compiled, and no test added tonight has been executed. This is the order to
+do it in, so the window is mechanical.
+
+1. `git -C C:\Users\aarav\janem-agent status` - clean, on work/agent-ui, and note the head.
+   Nothing tonight should have touched `C:\Github Code etc v2\janem`.
+2. Free memory before a build. The machine has 15,677 MB and the 04:45 attempt died at exit 101
+   with `0xc0000409` at the janem bin test target link with 1,460 MB free. If it is that tight,
+   build the library targets first (`cargo test -p janem-tui --no-run`) rather than the bin.
+3. `CARGO_BUILD_JOBS=1`, one cargo at a time, as always. `cargo check` cannot work in this repo
+   (`.cargo/config.toml` passes `-C prefer-dynamic -C debuginfo=0`), so a build is the only
+   thing that says whether any of this compiles.
+4. `cargo test -p janem-tui`. This is the crate every change tonight is in. New tests to expect,
+   in the order they are most likely to be red:
+   - `the_conversation_in_a_narrow_pane_draws_and_does_not_fall_over` (talk.rs) - draws the
+     conversation at twenty columns and at four, which is the most code under test of anything
+     added tonight.
+   - `the_box_in_a_narrow_pane_draws_and_does_not_fall_over` (write.rs) and
+     `a_popup_in_a_narrow_window_draws_and_does_not_fall_over` (popup.rs) - both draw a pane
+     narrower than the screen gate allows.
+   - `every_scene_paints_a_pane_with_nothing_left_in_it` (scenes.rs) - thirteen scenes, three
+     canvas sizes each. The most likely of all to find something, since it is the first time
+     any of these scenes has run under a test.
+   - `a_page_of_a_list_that_starts_past_the_scroll_does_not_fall_over` (paint.rs) - a page
+     starting past the scroll, which used to be a subtraction below zero.
+   - `a_canvas_of_no_cells_is_a_pane_resized_to_nothing` and the five in looks.rs - pure, and
+     the least likely to be red.
+5. Then `cargo test -p janem-discord`, which passed 334 passed, 0 failed, 1 ignored at 06:30.
+6. Then the whole gate. Note the standing warning in these notes: a plain `cargo test` does not
+   compile six feature-gated voice files, so the workspace gate runs one ignored test, not
+   three, and 1,247 is an upper bound rather than a count.
+7. A red test from tonight is a finding, not a nuisance. Every one of them asserts that
+   something draws without panicking, or a claim the source file makes about itself (a colour is
+   readable on its paper, a pattern has a character, the same scene paints the same picture
+   twice). None of them asserts a picture, so none of them can be "fixed" by adjusting an
+   expectation to match what was drawn.
+8. After the gate: item 15 (`granted`, state.rs:1428 and 1495) and item 9 (the nickname
+   `ptr::eq` in `pick_profile`) are the two open items on the pending-rework list, and both need
+   a build to land.
+
+What tonight added, by file: write.rs 2 tests, forum.rs 1, head.rs 1, status.rs 1, looks.rs 5,
+scenery/canvas.rs 6, scenery/scenes.rs 3, paint.rs 1, talk.rs 1. What it fixed: three live
+panics (canvas of no cells, `chunks_mut(0)`, and `paint` indexing an empty canvas), one latent
+one (a list page starting past the scroll), and eleven saturations across the drawing modules.

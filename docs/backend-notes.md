@@ -749,6 +749,10 @@ park, the accessor on the limiter and the way out of the rest client, exist and 
 
 ## the patch for the half-open write, written out but not applied (1 Jan)
 
+**applied on 1 Jan before the window, so read the tree as the authority:** the deadline, the
+helper and all five sends are in at 012b0f4, and the test for a stuck sink at 14565a5. what
+follows is the patch as it was written before it was applied.
+
 the finding: every send on the gateway socket is `write.send(...).await` with no deadline, so a
 socket that is gone but has not errored parks the whole loop inside the send. no tick, no ack
 check, no `shutdown.changed()`, and the status line goes on saying connected. this is the exact
@@ -942,6 +946,10 @@ watching it fail to find `say_for`.
 that crate, so the patch is provable without the workspace link that dies.
 
 ## the rest of the fix list, written out but not applied (1 Jan, window closed)
+
+**applied on 1 Jan before the window, so read the tree as the authority:** item 2 at dd6bb17
+with its tests at 14565a5, item 3 at fd3f2d5, item 4 at ecaf540, item 5 at e690493. what follows
+is what was written before any of it was applied.
 
 the first item, the half-open write, is written out above. these are the four after it, in the
 order the list has them. nothing below is in the tree, and the one public interface change is

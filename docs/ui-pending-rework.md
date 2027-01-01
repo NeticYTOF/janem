@@ -3104,3 +3104,24 @@ are the parts with a rule to state. What the read added:
 
 Nothing else in the file can go under: `write` clamps its end to the buffer, `fill`, `tint` and
 `veil` go through `intersection`, and `outline` returns below two cells wide or tall.
+
+## side.rs read to the end: nothing to fix
+
+1,341 lines, seven tests, and the three classes the night's panics came from, checked one by one.
+
+Subtraction: every bare subtraction is either guarded (70 through `grid::title`, 987 and 1045
+inside a height test, 702 and 713 inside `row < offset || row >= offset + height`, 1058 after
+`row > 0`, 435 after the width test at 421, 337 after the width test at 248) or provably safe
+(310, the caret, which is one cell). Division: 49 is a float, 89 divides by `count.max(1)`, 832
+by three, 1054 by two on a row that came from a walk starting at `first`. Indexing: `edge()`
+walks `area.top()..area.bottom()` at a column inside the area, and the face tiles are guarded by
+`top + FACE.1 > inner.bottom()` before any cell is written, with `inner.width >= 18` covering
+the other axis.
+
+So the answer for side.rs is the least interesting one: it is careful already. Nothing changed
+in it tonight.
+
+What is left in the crate after this pass, by lines and tests: run.rs 22,875 and 498; app.rs
+8,081 and 26; ui.rs 3,441 and 117; keymap.rs 2,001 and 21; adapter.rs 1,381 and 20; talk.rs
+1,829 and 7; side.rs 1,341 and 7. The next read is talk.rs's drawing, which is the one file in
+the drawing set whose direct buffer indexing has not been checked.

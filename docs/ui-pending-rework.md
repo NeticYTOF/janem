@@ -1510,11 +1510,12 @@ there now, and it failed first on the wrong assertion: `j` in the message list d
 `message_index` in that fixture, so the test now checks that tab still moves the focus, which is
 what "not stuck" actually means.
 
-what is drawn here is reachable only from a fixture: `ConnectionState::Offline` (`client.rs:38`)
-is never constructed outside the tui's own fixtures and tests, so a real run goes on saying
-`reconnecting for Ns` and never reaches offline. that is the reconnect fix written up in
-`docs/backend-notes.md`, not a drawing one, and the two strings above are ready for the day it
-lands.
+the frame is from `--state offline`, and since 1 Jan that is a state a real run reaches:
+`ConnectionState::Offline` is set when no connection has got through for five minutes
+(`OFFLINE_AFTER` in `client.rs`, arriving on the gateway's `Disconnected` signal as
+`failing_for`, dd6bb17). the retrying does not stop when it says offline, and a connection that
+gets through puts it straight back to ready. so the two strings above and this frame are drawn
+from something a person can be in, and nothing on the drawing side had to change for it.
 
 
 ## A mute with no end time read as no mute

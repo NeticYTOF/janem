@@ -2341,3 +2341,26 @@ Changed by main at 03:25, and it supersedes the order in the checklist above:
    the test that resizes the pane under a home that is already placed.
 3. `cargo test -p janem-discord --features dave` as its own run
 4. items 15 and 9, behind all of the above
+
+
+## Five fixes with no tripwire, and where each test goes
+
+Checked by reading each commit's own diff for added `#[test]` lines rather than the message. The
+rest of tonight's fixes carry one; these do not.
+
+1. `5fed7da` - `ui/popup.rs`, `rows()` asking `items.len() - 1` of an empty list, and the viewer
+   taking `hints.len() - 2` of a short one. Test: an overlay with no items drawn through the same
+   frame dump as `a_popup_in_a_narrow_window_draws_and_does_not_fall_over` (`ui/popup.rs:1204`).
+2. `ea06401` - the viewer taking two off a card narrower than four. Test: a card of width 3 with
+   the viewer up, drawn and inspected for its title line.
+3. `3addf96` - `typing_line`'s shelf and its end-of-line. Test: a card of height 2 and width 2.
+4. `0875cb5` - `sharp.rs:275`, `marks[usize::from(*number).saturating_sub(1)]`. Test: a `Sharp`
+   that is `on()`, `known` holding a nought for one key, `number_of` with that key, asserting it
+   returns `Some(0)` and that `marks[0]` is the new mark rather than a panic. `marks` is non-empty
+   whenever a nought is in `known` (every insert pushes first), which is why index 0 is safe there
+   and why the test has to set both.
+5. `50a3258` - `adapter.rs`, an embed card's budget subtracting below zero. Test: an embed whose
+   fields and footer together want more than the card, asserting the last line is not lost.
+
+The four popup ones share one fixture; the sharp one is a number rather than a frame and is the
+cheapest. None of them has been run - the window is the first time.

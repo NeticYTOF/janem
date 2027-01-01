@@ -685,7 +685,9 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
                 // and one that has just come in arrives out of the page
                 let landed = app.motion.fired(&format!("landed:{}", message.id));
                 if landed < 1.0 {
-                    let words = Rect { x: inner.x + 1, width: inner.width - 1, ..line };
+                    // a pane one cell wide has no room to keep the mark on the left and a
+                    // word beside it, and it is the word that gives way
+                    let words = Rect { x: inner.x + 1, width: inner.width.saturating_sub(1), ..line };
                     let under = if tone == Color::Reset { theme.paper() } else { tone };
                     paint::veil(buf, words, under, 1.0 - landed);
                 }
@@ -710,11 +712,12 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
     if counted {
         let key = app.keymap.keys_label(Binding::Newest);
         let mut said = format!("{below} more below - {key} goes to the newest");
-        if cell_width(&said) + 1 > (inner.width - column.text) as usize {
+        if cell_width(&said) + 1 > (inner.width.saturating_sub(column.text)) as usize {
             // the count and the key are what the line is for
             said = format!("{below} more below - {key}");
         }
-        let y = inner.bottom() - 1;
+        // the last row of the pane, and a pane with no rows in it is a window being dragged
+        let y = inner.bottom().saturating_sub(1);
         let shown = app.motion.enter("below", 200.0);
         paint::write(
             buf,
@@ -1825,5 +1828,19 @@ mod tests {
         assert_eq!(new_since(&app, 2), "one new message from zoe");
         assert_eq!(new_since(&app, 1), "2 new since you were last here, zoe last");
         assert_eq!(new_since(&app, 3), "0 new since you were last here, zoe last", "nothing new is not one");
+    }
+
+    #[test]
+    fn the_conversation_in_a_narrow_pane_draws_and_does_not_fall_over() {
+        // twenty columns is under the gate the whole screen is drawn behind, and a message is
+        // drawn with a mark, two cells of gutter and the words in whatever is left of that
+        let mut app = App::new(Theme::default());
+        app.snapshot = crate::app::mock_snapshot();
+        let area = Rect::new(0, 0, 20, 10);
+        let mut buf = Buffer::empty(area);
+        messages(&mut buf, &app, area, Column::of(20));
+        // and a pane of one column, where every one of those cells has gone
+        messages(&mut buf, &app, Rect::new(0, 0, 4, 6), Column::of(4));
+        assert_eq!(buf.area, area, "the conversation is drawn inside the pane it was given");
     }
 }

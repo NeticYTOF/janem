@@ -3379,3 +3379,26 @@ Two sites, both found by the same question: what decides which row was picked?
 The general shape, for the next card anybody writes: a row that does something is identified by
 something the card put there for that purpose - a key, or a place - never by the words it shows,
 because half of those words came from discord.
+
+
+### `settle`, made mechanical
+
+Verified against the tree at `d205f9a`: **every one of the four reads takes its coordinates from
+the `cells` closure** (`scenery/mod.rs:289-292`), so clamping inside that closure fixes all four
+at once and nothing else in the function has to change shape.
+
+- `295` - `(y..y + h).all(|row| (row * columns + x..row * columns + x + w).all(...))`
+- `316-317` - `row * columns + x.saturating_sub(2)..row * columns + (x + w + 2).min(columns)`,
+  then `left[there].fill(false)`. With `x` clamped under `columns` the start can no longer pass
+  the end, which is the reversed-range panic.
+- `325` - `page[(y + h / 2) * columns + x + w / 2]`, inside the `inside` closure.
+- `336-337` - the same two lines again for a home that has just been placed.
+
+The clamp makes `x < columns` and `y < rows` always true, so every range built from them is well
+formed and inside the buffer. The `leaving` guard at `295` is still needed for the reason above:
+an off-buffer home has empty ranges, `.all()` on an empty range is `true`, and without the guard
+it would count as having room for ever.
+
+The test to write with it: place a home by calling `settle` at one size, then call it again with
+`size` and the two buffers cut to a smaller size, and assert it returns without panicking and
+that the home is marked leaving.

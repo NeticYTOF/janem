@@ -3304,7 +3304,10 @@ async fn handle_command(
         }
         Command::SendSticker { nonce, channel_id, sticker_id } => {
             match rest.send_sticker(channel_id, &sticker_id, &nonce).await {
-                Ok(()) => {
+                // the sticker call answers with the message it made, and nothing here wants
+                // it: the conversation is told by the gateway's own MESSAGE_CREATE, so this is
+                // fire and forget and the arm says so rather than binding what it drops
+                Ok(_) => {
                     // it went through, and whatever asked for it is told so
                     let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
                 }

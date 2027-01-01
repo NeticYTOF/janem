@@ -309,7 +309,10 @@ where
 {
     match tokio::time::timeout(patience, write.send(message)).await {
         Ok(Ok(())) => Ok(()),
-        Ok(Err(err)) => Err(Error::Network(err.to_string())),
+        // the debug form on purpose: the sink's error type is generic and has no Display bound,
+        // and a debug string on a network failure says more than a bound carried through every
+        // caller of this function would
+        Ok(Err(err)) => Err(Error::Network(format!("{err:?}"))),
         Err(_) => Err(Error::Network("the socket stopped taking writes".into())),
     }
 }

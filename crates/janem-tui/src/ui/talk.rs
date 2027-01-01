@@ -1706,3 +1706,57 @@ pub(super) fn call_strip(buf: &mut Buffer, app: &App, area: Rect) {
     }
     paint::write(buf, area.x, area.y, area.right(), &spans);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_floor_is_the_last_message_that_fits_whole_in_the_window() {
+        // three messages starting on lines 0, 5 and 12 of 20
+        let opens = [0, 5, 12];
+        let total = 20;
+        assert_eq!(floor(&opens, total, 20), 0, "everything fits, so the floor is the first message");
+        assert_eq!(floor(&opens, total, 15), 1, "the second fits and the third does not");
+        assert_eq!(floor(&opens, total, 8), 2);
+        assert_eq!(floor(&opens, total, 5), 2, "nothing fits whole, so it is the last message");
+        assert_eq!(floor(&[], 0, 5), 0, "no messages is no floor to find");
+    }
+
+    #[test]
+    fn half_a_page_walks_through_a_message_taller_than_the_window_first() {
+        // one message of ten lines in a window of six
+        let memory = Memory { height: 6, lengths: vec![10], ..Memory::default() };
+        assert_eq!(memory.half_page(0, None, false), (0, Some(2)), "up from nothing goes into it");
+        assert_eq!(memory.half_page(0, Some(0), true), (0, Some(3)), "and down from its start");
+        assert_eq!(
+            memory.half_page(0, Some(5), true),
+            (0, None),
+            "at its end there is nowhere down to go, and it does not leave the message"
+        );
+    }
+
+    #[test]
+    fn half_a_page_between_short_messages_moves_one_and_stops_at_the_ends() {
+        let memory = Memory { height: 6, lengths: vec![2, 2, 2], ..Memory::default() };
+        assert_eq!(memory.half_page(1, None, true), (2, None), "half a page down is the next message");
+        assert_eq!(memory.half_page(1, None, false), (0, None), "and up is the one before it");
+        assert_eq!(memory.half_page(2, None, true), (2, None), "the last message is the end");
+        assert_eq!(memory.half_page(0, None, false), (0, None), "and the first is the top");
+    }
+
+    #[test]
+    fn the_window_never_settles_past_the_end_of_the_conversation() {
+        let app = App::new(Theme::default());
+        // nothing has been drawn yet, so there is no message to remember the window against
+        let spans: Vec<(usize, usize)> = Vec::new();
+        assert_eq!(settle(&app, &spans, 5, 10, 4), 5, "a target inside the conversation is where it sits");
+        assert_eq!(settle(&app, &spans, 20, 10, 4), 10, "and one past the bottom is the bottom");
+    }
+
+    #[test]
+    fn a_message_with_nothing_above_it_is_never_grouped() {
+        let app = App::new(Theme::default());
+        assert!(!grouped(0, &app), "an empty conversation has nothing to group");
+    }
+}

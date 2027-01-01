@@ -1,5 +1,62 @@
 # UI pending rework: what was added since f944e65
 
+## everything found on 1 January, in the order a person would notice it
+
+The sections below are in the order the findings came; this is the same set ordered by what somebody
+using the app would hit first. Each line says what it looks like, where it is, and whether it is
+already fixed on this branch.
+
+1. **A file that came in half is kept as if it were whole** - a picture drawn in half, or a file
+   somebody asked to keep that is quietly not what was sent. `FetchAttachment` in `client.rs` wrote
+   what came straight to the finished name and decided a file was there by its size. **Fixed**
+   (438a5b4): what comes is written to `<name>.part` and renamed into place.
+2. **Leaving a channel throws away a half-typed edit without a word** - the correction is gone and
+   nothing said so, where the files picked for that channel do get a notice. `stash_draft` in
+   `app.rs`. **Fixed** (c0e458a): it says which of the two was dropped.
+3. **The highlight can point past the end of a list** - a list rebuilt under a typed filter leaves
+   no row highlighted and the press doing nothing. `selected` is read through `filtered()` but was
+   clamped against `items` in four places in `run.rs`. **Fixed** (9e78d27): `Overlay::clamp_selection`.
+4. **A vote or a sticker never answers its nonce** - anything waiting on it waits for ever.
+   `handle_command` in `client.rs`. **Fixed** (e25f91e).
+5. **A call keeps ringing in a channel that is gone** - a server left, or a channel deleted while
+   janem was shut. `leave` and `drop_gone` in `state.rs` removed a subset of what a channel holds.
+   **Fixed** (3f44077): both call `lose` per channel.
+6. **A volume set for somebody is forgotten when they blip** - they come back at 100% and unmuted in
+   the middle of a call they had been turned down in. `Callers::left` in `voice.rs`. **Fixed**
+   (7eceeec): the stream goes, the setting stays until the call ends.
+7. **A big server's member list changes and the screen is never told** - `PASSIVE_UPDATE_V1`/`V2`
+   reached the cache and nothing else. `apply_dispatch` in `client.rs`. **Fixed** (9e1c885).
+8. **The session goes stale** - slash-command completion and running one keep the session from
+   sign-in after discord replaces it. `state.rs`. **Fixed** (ee3b030).
+9. **A nickname that is an action makes the name row do it** - your own card's first row is your
+   name, and `pick_profile` (`run.rs:6898`) decides by label, "sign out" first (`run.rs:6902`). A
+   nickname of "sign out" signs you out; "dm" opens a direct message. The people list has the same
+   shape (`run.rs:7064`). **Open** - fix: carry the identity in the description, the way the inbox
+   does, and let the label be words.
+10. **The message actions list offers what the account cannot use** - "edit" and "delete" on somebody
+    else's message are refused by discord after the press, and a pin row the account may not use
+    disappears instead of explaining itself, where the row list keeps such a row faint with its
+    reason. `action_items` (`app.rs:2169`, `retain` at `app.rs:2205`). **Open** - fix: the same
+    `dim_chores` shape the chores already have.
+11. **A channel trimmed of its oldest messages leaves no marker above them** - scrolling up ends at
+    the top of what is held and the load-older key does nothing, because a gap is anchored to a row
+    on screen and this hole is above every row. `trim` (`state.rs:388`) and `keep_message`
+    (`state.rs:1846`). **Open** - a per-channel "what is held does not start at the beginning".
+12. **A bulk delete says one message and means many** - a mod purging a hundred leaves ninety-nine
+    rows on screen until the channel is asked for again. `MESSAGE_DELETE_BULK` in `client.rs`.
+    **Open** - an event carrying the ids and an arm in `run.rs`.
+13. **A card field takes a control chord as a letter** - ctrl+A puts an "a" in the bio, ctrl+Z a "z",
+    and there is no word-wise editing. `run.rs:1605` against the composer's `run.rs:1916`. **Open** -
+    gate on the modifiers being empty, then decide about word moves.
+14. **The loop drains the backend before it reads a key, with no bound** - a reconnect replaying a
+    backlog delays key handling until the queue is empty. `pump` (`run.rs:150`) called at
+    `run.rs:9320`. **Open, and not wrong today** - cap the drain per frame.
+15. **`granted` folds every channel's permissions on every role change** - the one place a big
+    server could stutter the interface. `state.rs:1428`, `look` at `state.rs:1495`. **Open, shape
+    only** - skip a role this account does not hold.
+16. **A new `ClientEvent` variant compiles without deciding what it does** - the pump ends
+    `_ => self.dirty = true` (`run.rs:779`). A note rather than a defect.
+
 ## small backend things, for the first window after 4am
 
 found reading `state.rs` on 1 January, all in `crates/janem-discord/src/state.rs`.

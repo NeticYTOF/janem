@@ -1748,6 +1748,27 @@ kind of thing that gets tidied away:
 - the password leaves with the attempt that uses it and is not kept (`a_password_leaves_with_the
   _attempt_and_is_not_kept`), and half a form is never sent (`half_a_password_form_is_never_sent`).
 
+### what it handles, and what it does not
+
+three ways in, and the whole of what the module can ask for is seven requests:
+
+- **a token**, pasted, checked before it is kept (`CheckToken`), and never sent if it is not the
+  shape of one.
+- **a password**, with the second factor: `CheckPassword`, then either a code from an app or a text
+  message (`SendSms`, `CodeSent`), then `CheckCode` with the method, the code and the ticket.
+- **a qr code**, drawn in the terminal and scanned with the phone: `FetchQr`, then scanned,
+  confirmed, cancelled, or expired with how many more are on the way (`QrExpired { again, of }`).
+
+what it does **not** handle, and says so rather than failing somewhere else:
+
+- **anything discord wants a browser for.** `LoginEvent::NeedsAction(Vec<String>)` is the account
+  "seen to" before it will let anybody in - a captcha, an email to confirm, a password it wants
+  changed. there is no request that acts on it: the list of `LoginRequest`s has no variant for
+  solving one, so the machine can show what is wanted and cannot do it. that is the right shape for
+  a terminal client, and it means a login that hits one is finished in a browser or not at all.
+- **backup codes.** the second factor is an app or a text message; a person whose only second factor
+  is a list of backup codes has no path here.
+
 no finding. three files in a row with nothing to change is a result worth saying plainly: rest.rs,
 model.rs, gateway.rs and this one are the parts of the backend that were built carefully and tested
 where the rules are.

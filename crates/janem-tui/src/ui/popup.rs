@@ -680,7 +680,11 @@ pub(super) fn draw_picture(buf: &mut Buffer, app: &App, overlay: &Overlay, area:
     }
     // whole keys give way from the middle, and the way out is the last to go
     while hints.len() > 1 && cell_width(&hints.join("  ")) + 4 > card.width as usize {
-        hints.remove(hints.len() - 2);
+        // the second to last hint goes first, and a list with fewer than three of them has
+        // no second to last to take
+        if hints.len() > 2 {
+            hints.remove(hints.len() - 2);
+        }
     }
     let hint = hints.join("  ");
     let from = card.right().saturating_sub(cell_width(&hint) as u16 + 2);
@@ -766,7 +770,9 @@ fn rows(
     let mut whole_words = String::new();
     let mut group = String::new();
     for (index, item) in items.iter().enumerate() {
-        let here = index == overlay.selected.min(items.len() - 1);
+        // a list with nothing in it has no last row, and the two other places in this file
+        // that ask the same question already say so with saturating_sub
+        let here = index == overlay.selected.min(items.len().saturating_sub(1));
         let mut description = item.description.clone().unwrap_or_default();
         // a long list that is about several things says which, under a heading each
         let heading = match kind {

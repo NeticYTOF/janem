@@ -298,14 +298,21 @@ fn tries(before: u32, lasted: Duration) -> u32 {
 async fn say<W>(write: &mut W, message: WsMessage) -> Result<(), Error>
 where
     W: futures_util::Sink<WsMessage> + Unpin,
+    <W as futures_util::Sink<WsMessage>>::Error: std::fmt::Debug,
 {
     say_for(write, message, SEND_PATIENCE).await
 }
 
 /// the same with the deadline handed in, so a test does not sit through ten seconds
+///
+/// the sink's error type is asked for its debug form and nothing else: it is generic, it has
+/// neither Display nor Debug by default, and a debug string on a network failure says more than
+/// carrying a Display bound through every caller would. every sink this is used with is
+/// tungstenite's, whose error has both
 async fn say_for<W>(write: &mut W, message: WsMessage, patience: Duration) -> Result<(), Error>
 where
     W: futures_util::Sink<WsMessage> + Unpin,
+    <W as futures_util::Sink<WsMessage>>::Error: std::fmt::Debug,
 {
     match tokio::time::timeout(patience, write.send(message)).await {
         Ok(Ok(())) => Ok(()),

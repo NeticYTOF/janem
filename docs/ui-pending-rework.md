@@ -3151,3 +3151,31 @@ honest description is defensive rather than a fix. The divisions are a constant,
 `count / total` in floating point, which is infinity rather than a panic.
 
 So adapter.rs is careful too, and the only change in it is one token.
+
+## app.rs, first pass: the index arithmetic
+
+8,081 lines and 26 tests, which is the worst tests-per-line in the crate (311 lines a test) and
+the file where the state that everything draws from lives. The read so far is the arithmetic
+that picks a row, because that is the family the highlight bug came from - the cursor clamped
+against the row count rather than the filtered list.
+
+What is already careful:
+
+- every `len() - 1` in the production code is `saturating_sub` (2546, 2563, 4285, 5271, 5300),
+  and the two bare ones (7484, 7603) are in tests.
+- `focus_next` (6707-6716) does `(current + order.len() - 1) % order.len()`, and `order` is the
+  four-pane array literal in the same function, so the length is a constant and cannot be zero.
+- 5300, `(on - usize::from(on > at))`, only subtracts when `on` is greater than `at`, so it
+  cannot go under.
+- the index fields are `usize` and every assignment I found either comes from a `position()`
+  that has already failed to `None` (6693-6699) or from a `saturating_sub` of a length.
+
+What is not settled, and is the shape of the next pass: whether each assignment keeps the index
+inside the list it points into. `self.message_index = index` (3837) and `self.channel_index = at`
+(6020, 6038, 6441, 6454, 6547, 6681, 6699) take a number from a caller that has filtered, folded
+or re-ordered a list, and the invariant is that the number is still in range afterwards. Reading
+twenty-six functions to check that by eye is the wrong tool: the right one is a property test -
+build the mock snapshot, drive every movement and every filter change, and assert after each
+that the index is inside the list it names, including the empty list, the one-row list and the
+list that shrank under the cursor. That is the next pass on this file and it needs a build to
+be worth writing.

@@ -2619,15 +2619,27 @@ because it changes what the list does when it is picked rather than only what it
 
 ### and one hazard in the same card
 
-`profile_items` (`app.rs:1173`) puts the person's own display name in as the first row's label, in
-the same list as fixed labels - "dm", "start a group dm", "mention", "full profile", "copy user id",
-"friend, ignore or block", "change your bio" - and rows are resolved by their label. Somebody whose
-server nickname is "dm" gets two rows labelled "dm" on their own card. Today every action in that
-list is about that same person, so picking either does something reasonable; **it becomes a bug the
-day a row is added to that card that is about something else** - a "copy this channel's id", a
-"mute the server", anything. The file already knows the shape: the "now" rows at `app.rs:1199` are
-labelled "now" on purpose, with a comment saying a row's words are what a row does, and the doing
-line goes in the description.
+**this is a live bug, not a hazard.** `profile_items` (`app.rs:1173`) puts the person's own display
+name in as the first row's label, in the same list as the fixed labels - "dm", "start a group dm",
+"mention", "full profile", "copy user id", "friend, ignore or block", "change your bio", "change
+your name", "nickname", "pronouns", and "sign out" (`app.rs:1318`) - and `pick_profile`
+(`run.rs:6898`) decides what to do by comparing `item.label` to those words, "sign out" first of
+all (`run.rs:6902`).
+
+so a nickname that is one of those words makes the name row do that thing. your own nickname in a
+server where somebody else has Manage Nicknames can be set to "sign out": your card's first row is
+then your name, labelled "sign out", and enter on it signs you out. a member nicknamed "dm" gets a
+card whose first row opens a direct message instead of doing nothing. it is not destructive - the
+worst is being signed out, and the sign-in is a screen away - but it is the wrong row doing an
+action, which is the class of thing this file has been careful about everywhere else.
+
+the shape of the fix: the row that carries a person's name should not also be a word that runs
+something. either the name row carries no action and the picks compare against a key that is not
+the label (the way the inbox carries `channel:message` in the description), or the labels are made
+unambiguous by marking them (`app.rs:1148` already has a notion of which row is "you"). the file
+knows the pattern it is missing: the "now" rows at `app.rs:1199` are labelled "now" on purpose,
+with a comment saying a row's words are what a row does, and the doing line goes in the
+description.
 
 ## A card field takes a control chord as a letter (found 1 January, not fixed)
 

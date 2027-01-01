@@ -1603,7 +1603,12 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
         && app.overlay.as_ref().is_some_and(|overlay| overlay.kind == OverlayKind::Profile)
     {
         match key.code {
-            KeyCode::Char(ch) if !ch.is_control() => {
+            // a chord is not a letter: ctrl+a used to put an "a" in the field. shift is not
+            // touched, because a capital and a shifted mark are how they are typed
+            KeyCode::Char(ch)
+                if !ch.is_control()
+                    && !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
                 if let Some(text) = app.card_edit.as_mut() {
                     text.push(ch);
                 }
@@ -21961,6 +21966,20 @@ mod tests {
         );
         assert_eq!(pick_profile(&mut app, Some(&item)), Action::SignOut);
         assert!(!app.confirm_signout);
+    }
+
+    #[test]
+    fn a_control_chord_does_not_put_its_letter_in_a_card_field() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Profile);
+        app.card_edit = Some(String::new());
+        for chord in ['a', 'z', 'v'] {
+            handle_key(&mut app, KeyEvent::new(KeyCode::Char(chord), KeyModifiers::CONTROL));
+        }
+        assert_eq!(app.card_edit.as_deref(), Some(""), "a chord is not a letter");
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('B'), KeyModifiers::SHIFT));
+        assert_eq!(app.card_edit.as_deref(), Some("aB"), "a plain letter and a capital both go in");
     }
 
     #[test]

@@ -2633,6 +2633,9 @@ card whose first row opens a direct message instead of doing nothing. it is not 
 worst is being signed out, and the sign-in is a screen away - but it is the wrong row doing an
 action, which is the class of thing this file has been careful about everywhere else.
 
+it is in the people list too: `pick_people` (`run.rs:7064`) asks whether the picked row's label is
+"start the group dm" before it treats the row as a person, and that list's rows are names as well.
+
 the shape of the fix: the row that carries a person's name should not also be a word that runs
 something. either the name row carries no action and the picks compare against a key that is not
 the label (the way the inbox carries `channel:message` in the description), or the labels are made

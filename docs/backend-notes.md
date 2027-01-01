@@ -1638,6 +1638,32 @@ same, and what the packet decides is only which address and port to send to.
 empty address or a zero port, which is what a refused question comes back as. the packet it answers
 is built to the same shape (`voice.rs:334`).
 
+## rest.rs: the one place a 429 is handled (read 1 january)
+
+2,384 lines, and the reason it is one file is in its own first line: every call goes through
+`Rest::request` (`rest.rs:289`), which reserves a slot from the limiter, sends, reads discord's rate
+limit headers back into it, and maps a failure onto `Error`. nothing else in the backend talks http,
+so there is exactly one place where a 429 can be handled, and that is what makes it readable.
+
+the rules it keeps, in the order they matter:
+
+- a refusal that named a wait is sat through by the next turn, and a wait too long to sit through is
+  handed back at once rather than holding a screen for an hour (`turn`, `rest.rs:388`, `HELD` = 10s).
+- a 429 is retried once after the wait it named, and no more (`worth_another_try`, `rest.rs:217`).
+  discord answers 429 without running the request, so a retry cannot double anything up.
+- a channel's slow mode is not a bucket: it is refused back to the person without penalising the
+  limiter (`is_slow_mode`, `rest.rs:227`), because it is about one person's messages in one place.
+- a place nobody has searched for a while answers 110000 with a `retry_after`, and that is waited
+  out up to four times, capped at five seconds a try, then said plainly
+  (`not_ready`, `rest.rs:234`).
+- an upload is refused from the files' own sizes before any of them is read into memory
+  (`rest.rs:901`), and the request's patience is scaled to the total size rather than fixed.
+
+one inconsistency, left alone: a send that fails is refunded to the limiter (`rest.rs:944`) and a
+body that fails to read after the headers arrived is not (`rest.rs:952`). that is arguably right -
+the second one did run on discord's side - but it is the sort of pair somebody will "tidy" one day
+without noticing which half was meant.
+
 ### a bulk delete says one message and means many
 
 `MESSAGE_DELETE_BULK` reads `ids[0]` and sends a single `MessageDeleted`. the cache drops every one

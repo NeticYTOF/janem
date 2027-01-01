@@ -157,12 +157,18 @@ impl<C: Clock> RateLimiter<C> {
         let now = self.clock.now();
         let route_key = Self::route_key(route, major);
         let mut inner = self.inner.lock().expect("rate limiter lock");
+        let mut carried = None;
         let bucket_key = match bucket_id {
             Some(id) => {
                 let key = match major {
                     Some(m) => format!("{id}:{m}"),
                     None => id.to_owned(),
                 };
+                // a park made before this route had a bucket of its own belongs to the bucket it
+                // has now, so it moves rather than sitting where nothing will read it
+                if key != route_key {
+                    carried = inner.buckets.remove(&route_key).filter(|stale| stale.reset_at > now);
+                }
                 inner.routes.insert(route_key, key.clone());
                 key
             }
@@ -181,6 +187,12 @@ impl<C: Clock> RateLimiter<C> {
         }
         if let Some(after) = reset_after {
             entry.reset_at = now + after;
+        }
+        // and a park that moved here wins over what the headers just said, because a refusal is
+        // newer news than a count
+        if let Some(stale) = carried {
+            entry.reset_at = entry.reset_at.max(stale.reset_at);
+            entry.remaining = 0;
         }
     }
 
@@ -370,6 +382,24 @@ mod tests {
         assert!(limiter.reserve("POST /channels/{id}/messages", Some(1)).wait > Duration::ZERO);
         limiter.refund("POST /channels/{id}/messages", Some(1));
         assert_eq!(limiter.reserve("POST /channels/{id}/messages", Some(1)).wait, Duration::ZERO);
+    }
+
+    #[test]
+    fn a_park_made_before_the_bucket_was_known_moves_to_the_bucket_when_it_is() {
+        let clock = TestClock::new();
+        let limiter = RateLimiter::with_clock(clock.clone());
+        let route = "POST /channels/{id}/messages";
+        // a 429 that carried no bucket header: the park lands under the route key
+        limiter.penalise(route, Some(1), Duration::from_secs(10), false);
+        assert!(limiter.reserve(route, Some(1)).wait > Duration::ZERO);
+        // the next answer teaches the real bucket, and the park goes with it
+        limiter.observe(route, Some(1), Some("abc"), Some(5), Some(5), Some(Duration::from_secs(1)));
+        assert!(
+            limiter.reserve(route, Some(1)).wait > Duration::from_secs(5),
+            "the park has to move to the bucket it belongs to"
+        );
+        clock.advance(Duration::from_secs(11));
+        assert_eq!(limiter.reserve(route, Some(1)).wait, Duration::ZERO, "and end when the park does");
     }
 
     #[test]

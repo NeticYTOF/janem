@@ -8139,4 +8139,50 @@ mod highlight_tests {
         overlay.select_last();
         assert_eq!(overlay.selected, 0);
     }
+
+    /// the same invariant one level up, where the panes read from: a cursor in a pane has to be
+    /// on a row that is drawn, in every pane, after any move
+    #[test]
+    fn the_cursor_in_every_pane_stays_inside_its_list() {
+        for pane in [Pane::Guilds, Pane::Channels, Pane::Messages, Pane::Members] {
+            let mut app = App::new(crate::Theme::default());
+            app.snapshot = crate::app::mock_snapshot();
+            app.enter_main();
+            app.focus = pane;
+            let index = |app: &App| match pane {
+                Pane::Guilds => app.guild_index,
+                Pane::Channels => app.channel_index,
+                Pane::Messages => app.message_index,
+                Pane::Members => app.member_index,
+            };
+            let len = |app: &App| match pane {
+                Pane::Guilds => app.snapshot.guilds.len(),
+                Pane::Channels => app.snapshot.channels.len(),
+                Pane::Messages => app.snapshot.messages.len(),
+                Pane::Members => app.snapshot.members.len(),
+            };
+            // a folded category hides the rows inside it and the keys step over them after the
+            // clamp, so what is checked is where the cursor ended up rather than the clamp
+            for delta in [1isize, 1, 1, 1, 1, -1, -1, -7, 7, 0, 40, -40] {
+                app.move_selection(delta);
+                assert!(
+                    len(&app) == 0 || index(&app) < len(&app),
+                    "{pane:?} after {delta}: {} of {}",
+                    index(&app),
+                    len(&app)
+                );
+            }
+            // and the same walk with nothing in the list at all
+            match pane {
+                Pane::Guilds => app.snapshot.guilds.clear(),
+                Pane::Channels => app.snapshot.channels.clear(),
+                Pane::Messages => app.snapshot.messages.clear(),
+                Pane::Members => app.snapshot.members.clear(),
+            }
+            for delta in [1isize, -1, 5] {
+                app.move_selection(delta);
+                assert!(len(&app) == 0 || index(&app) < len(&app), "{pane:?} on an empty list");
+            }
+        }
+    }
 }

@@ -3179,3 +3179,25 @@ build the mock snapshot, drive every movement and every filter change, and asser
 that the index is inside the list it names, including the empty list, the one-row list and the
 list that shrank under the cursor. That is the next pass on this file and it needs a build to
 be worth writing.
+
+## The highlight invariant, as a property: 6a4fa2a and 090264c
+
+The bug that was fixed earlier tonight in words - "the highlight was clamped against the row
+count rather than the filtered list, so a shrunk list left the cursor past the end" - is one
+instance of an invariant, and the invariant is now a test at both levels.
+
+`Overlay` (app.rs, impl at 2344): three list lengths by six filters, and after each filter a
+clamp, five moves in both directions, first and last. Every time: the highlight is below the
+filtered length, or the list has no rows. The old test at 8069 checks one clamp on one shrink;
+this checks the state after every way the list or the cursor can change. A second test takes the
+cursor to the last row, filters everything away, and asserts the highlight lands on row nought
+and stays there through moves and a `select_last`.
+
+`App` (impl at 3092): the same walk for all four panes, twelve moves each including both ends
+and a zero, then the same walk on a list with nothing in it. What is asserted is where the
+cursor ended up, not that the clamp ran - which matters because `move_selection` clamps first
+and then calls `skip_hidden` to step over folded rows, so a clamp that ran is not the same thing
+as a cursor that is in range.
+
+Both are the class of fault that survives a green build: nothing panics, nothing fails to
+compile, and the symptom only appears when a person shrinks a window or types into a filter.

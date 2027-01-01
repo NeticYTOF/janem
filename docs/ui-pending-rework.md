@@ -2633,6 +2633,27 @@ card whose first row opens a direct message instead of doing nothing. it is not 
 worst is being signed out, and the sign-in is a screen away - but it is the wrong row doing an
 action, which is the class of thing this file has been careful about everywhere else.
 
+## The loop drains the backend before it reads a key (found 1 January, not changed)
+
+The interface's loop is not a `select!`: there is none anywhere in `janem-tui`. It is a poll loop in
+`run.rs` - `event::poll` (`run.rs:9181`), then `live.pump(app)` (`run.rs:9320`), then a second poll
+that asks whether anything is worth hurrying for (`run.rs:9425`), then the wait for a key
+(`run.rs:9464`) and `event::read` (`run.rs:9470`).
+
+So when a key and a client event are ready at the same moment, **the events go first**: everything
+the backend has queued is folded in before the key is read. `pump` drains with
+`while let Ok(event) = self.events.try_recv()` (`run.rs:150`), which never blocks and never yields, so
+the key is delayed by however long the queue takes and never lost. A burst is already gathered up
+rather than drawn - `GATHER` is 300 ms and the non-conversation changes only set `stale` - so a busy
+server does not redraw per event.
+
+What to watch for, and it is not wrong today: that drain has **no bound per frame**. The channel is
+unbounded and the only producer is the backend, so in practice it empties quickly; but a reconnect
+replaying a large backlog, or a server flooding events faster than a frame takes, delays key handling
+until the queue is empty. The shape of a cap is one line - stop pumping after N events and let the
+next frame take the rest - and it would want a test that a key still arrives after a thousand events
+queued at once.
+
 a note for whoever adds a `ClientEvent` variant: the event pump in `run.rs` ends with `_ => self.dirty = true`
 (`run.rs:779`). most events need only a redraw, because the cache already has the change, so that is the
 right default - but it means a new variant compiles without anybody deciding what it should do. if the

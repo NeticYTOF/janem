@@ -2416,6 +2416,9 @@ fn apply_dispatch(cache: &CacheView, name: &str, body: &Value) -> Option<ClientE
         | "USER_UPDATE" | "USER_GUILD_SETTINGS_UPDATE" | "NOTIFICATION_SETTINGS_UPDATE"
         | "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" | "RELATIONSHIP_REMOVE"
         | "CHANNEL_RECIPIENT_ADD" | "CHANNEL_RECIPIENT_REMOVE" => Some(ClientEvent::Moved),
+        // what a big server sends instead of its member list: who is around in it has changed,
+        // and that is only in the cache as well
+        "PASSIVE_UPDATE_V1" | "PASSIVE_UPDATE_V2" => Some(ClientEvent::Moved),
         _ => None,
     })
 }
@@ -3343,6 +3346,16 @@ mod tests {
 
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_passive_update_says_the_screen_is_behind() {
+        let cache = CacheView::new(Cache::new());
+        let body = json!({ "guild_id": "10", "ops": [{ "op": "SYNC", "range": [0, 99], "items": [] }] });
+        assert!(
+            matches!(apply_dispatch(&cache, "PASSIVE_UPDATE_V2", &body), Some(ClientEvent::Moved)),
+            "who is around in a big server changed, and only the cache knows"
+        );
+    }
 
     #[test]
     fn a_ready_dispatch_becomes_a_ready_event() {

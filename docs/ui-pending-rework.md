@@ -32,6 +32,12 @@ blind. the four bullets below are as they were.
   socket thread. skip it when the role that changed is not one this account holds and its
   permissions did not change. proves it: only that the hidden set is unchanged after such a role
   change - the saving itself needs instrumentation nobody has, so that test is a guard, not a proof.
+- **a bulk delete says one message and means many.** `MESSAGE_DELETE_BULK` in `client.rs`'s
+  `apply_dispatch` reads `ids[0]` and sends one `MessageDeleted`, so a mod purging a hundred
+  messages leaves ninety-nine rows on screen until the channel is asked for again. the cache drops
+  them all (`apply_delete_bulk`); only the interface is told about one. proves it: a new event
+  carrying the ids and an arm for it in `run.rs`, so it is a build-window change, not a blind one.
+  the fifth item, and the only one here that touches the interface.
 
 ## status, 31 December
 

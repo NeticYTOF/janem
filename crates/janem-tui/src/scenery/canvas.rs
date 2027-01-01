@@ -86,6 +86,11 @@ impl Canvas {
     /// `open` is how clear of words each cell is, nought to one
     pub fn new(cells: (usize, usize), paper: Rgb, open: &[f32]) -> Self {
         let (columns, rows) = cells;
+        // a pane resized to nothing is a canvas with no dots on it, not a chunk of no width,
+        // which is a panic in the middle of a frame
+        if columns == 0 || rows == 0 {
+            return Self { w: 0.0, h: 0.0, paper, dots: Vec::new(), within: (0, 0, 0, 0), veil: Vec::new() };
+        }
         let (w, h) = (columns * 2, rows * 4);
         let mut veil = vec![0.0; w * h];
         share(&mut veil, w, 40_000, |first, veil| {
@@ -327,6 +332,9 @@ impl Canvas {
     /// the paper showing through, and nothing at all is a cell with nothing painted on it
     pub fn cell(&self, column: usize, row: usize, coarse: bool, shown: f32) -> Option<Cell> {
         let w = self.w as usize;
+        if w == 0 {
+            return None;
+        }
         let mut dots = [self.paper; 8];
         for (at, dot) in dots.iter_mut().enumerate() {
             let from = (row * 4 + at / 2) * w + column * 2 + at % 2;
@@ -440,4 +448,117 @@ pub(super) fn block(bits: u8) -> char {
     }
     let skipped = (0..16).filter(|n| quarters(*n) < bits).count() + ODD.iter().filter(|(known, _)| *known < bits).count();
     char::from_u32(0x1cd00 + u32::from(bits) - skipped as u32).unwrap_or(' ')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paper() -> Rgb {
+        rgb(0xfbf3e0)
+    }
+
+    #[test]
+    fn a_colour_is_three_bytes_out_of_a_number_and_back_into_them() {
+        assert_eq!(rgb(0x1f6785), [0x1f as f32 / 255.0, 0x67 as f32 / 255.0, 0x85 as f32 / 255.0]);
+        assert_eq!(bytes(rgb(0x1f6785)), [0x1f, 0x67, 0x85]);
+        // a colour off the end of its range is the end of it, not a number that wraps round
+        assert_eq!(bytes([-1.0, 0.5, 2.0]), [0, 128, 255]);
+        assert_eq!(bytes([0.0, 1.0, 0.0]), [0, 255, 0]);
+    }
+
+    #[test]
+    fn a_mix_is_the_two_colours_and_nothing_else() {
+        let (a, b) = ([0.0, 0.0, 0.0], [1.0, 0.5, 0.25]);
+        assert_eq!(mix(a, b, 0.0), a);
+        assert_eq!(mix(a, b, 1.0), b);
+        assert_eq!(mix(a, b, 0.5), [0.5, 0.25, 0.125]);
+        // a share off the end of its range is the end of it
+        assert_eq!(mix(a, b, -2.0), a);
+        assert_eq!(mix(a, b, 9.0), b);
+    }
+
+    #[test]
+    fn the_noise_stays_between_nothing_and_everything() {
+        // the weights in cloud add up to one, so its top is one and not more: a weight that
+        // is changed without the others is a scene brighter than white
+        for x in 0..40 {
+            for y in 0..40 {
+                let (x, y) = (x as f32 * 0.37 - 7.0, y as f32 * 0.41 - 3.0);
+                let said = noise(x, y);
+                assert!((0.0..=1.0).contains(&said), "noise({x}, {y}) is {said}");
+                let said = cloud(x, y);
+                assert!((0.0..=1.0).contains(&said), "cloud({x}, {y}) is {said}");
+                let said = chance(x as usize, y as usize);
+                assert!((0.0..=1.0).contains(&said), "chance is {said}");
+            }
+        }
+        // and the same place is the same number every time, which is what makes a scene
+        // still while it is being drawn again
+        assert_eq!(chance(12, 34), chance(12, 34));
+        assert_ne!(chance(12, 34), chance(34, 12));
+        assert_eq!(noise(3.25, 8.5), noise(3.25, 8.5));
+    }
+
+    #[test]
+    fn every_pattern_of_eight_dots_is_a_character() {
+        // the character is found by counting past the ones the block skips, so a pattern that
+        // lands nowhere would be a blank cell in the middle of a picture: the fallback is a
+        // space, and no pattern but the empty one may take it
+        assert_eq!(block(0), ' ');
+        let mut drawn: Vec<char> = Vec::new();
+        for bits in 1..=255u8 {
+            let said = block(bits);
+            assert_ne!(said, ' ', "the pattern {bits:#010b} has no character");
+            drawn.push(said);
+        }
+        // the ten that are characters of their own are all different from each other
+        let mut odd: Vec<char> = (1..=255u8).map(block).collect();
+        odd.sort_unstable();
+        odd.dedup();
+        assert!(odd.len() > 200, "the characters are shared between patterns: {} of 255", odd.len());
+        // and the sixteen quarter blocks are the ones written down
+        assert_eq!(block(0b0000_0000), ' ');
+        assert_eq!(block(0b1111_1111), '\u{2588}');
+        assert_eq!(block(0b0000_0101), '\u{2598}');
+    }
+
+    #[test]
+    fn two_cells_that_would_look_the_same_are_told_apart_by_nothing() {
+        let one = Cell { bits: 0b1010_1010, ink: [10, 20, 30], ground: Some([200, 190, 180]) };
+        let near = Cell { bits: 0b1010_1010, ink: [12, 18, 33], ground: Some([203, 187, 177]) };
+        let far = Cell { bits: 0b1010_1010, ink: [60, 20, 30], ground: Some([200, 190, 180]) };
+        assert!(one.like(&near), "a cell within three of another is the same cell");
+        assert!(!one.like(&far), "a cell forty off is not");
+        assert!(!one.like(&Cell { ground: None, ..one }), "the paper showing through is a difference");
+        assert!(Cell { ground: None, ..one }.like(&Cell { ground: None, ..one }));
+    }
+
+    #[test]
+    fn a_canvas_with_nothing_on_it_draws_nothing() {
+        let open = vec![1.0; 4 * 3];
+        let mut canvas = Canvas::new((4, 3), paper(), &open);
+        assert_eq!((canvas.w, canvas.h), (8.0, 12.0));
+        // every dot is the paper, so the terminal is left to draw the paper
+        assert_eq!(canvas.cell(0, 0, false, 1.0), None);
+        assert_eq!(canvas.cell(3, 2, true, 1.0), None);
+        // a dot laid on it is a cell with something in it
+        canvas.dot(1, 1, rgb(0x1f4fa8), 1.0);
+        let painted = canvas.cell(0, 0, false, 1.0).expect("the dot is in this cell");
+        assert_ne!(painted.bits, 0, "the cell has ink in it and says it has none");
+        // and a dot outside the canvas is not painted and does not fall over
+        canvas.dot(-1, 0, rgb(0xffffff), 1.0);
+        canvas.dot(8, 0, rgb(0xffffff), 1.0);
+        canvas.dot(0, 12, rgb(0xffffff), 1.0);
+    }
+
+    #[test]
+    fn a_canvas_of_no_cells_is_a_pane_resized_to_nothing() {
+        // a window dragged to nothing is not a reason to panic in the middle of a frame
+        let canvas = Canvas::new((0, 0), paper(), &[]);
+        assert_eq!((canvas.w, canvas.h), (0.0, 0.0));
+        assert_eq!(canvas.cell(0, 0, false, 1.0), None);
+        assert_eq!(Canvas::new((0, 5), paper(), &[]).cell(0, 0, false, 1.0), None);
+        assert_eq!(Canvas::new((5, 0), paper(), &[]).cell(0, 0, false, 1.0), None);
+    }
 }

@@ -776,6 +776,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_socket_that_will_not_take_a_write_ends_the_connection_instead_of_hanging() {
+        /// a sink that is never ready: what a half-open connection's send buffer looks like
+        struct Stuck;
+        impl futures_util::Sink<WsMessage> for Stuck {
+            type Error = tokio_tungstenite::tungstenite::Error;
+            fn poll_ready(
+                self: std::pin::Pin<&mut Self>,
+                _: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<Result<(), Self::Error>> {
+                std::task::Poll::Pending
+            }
+            fn start_send(self: std::pin::Pin<&mut Self>, _: WsMessage) -> Result<(), Self::Error> {
+                unreachable!("nothing is ever ready to take one")
+            }
+            fn poll_flush(
+                self: std::pin::Pin<&mut Self>,
+                _: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<Result<(), Self::Error>> {
+                std::task::Poll::Pending
+            }
+            fn poll_close(
+                self: std::pin::Pin<&mut Self>,
+                _: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<Result<(), Self::Error>> {
+                std::task::Poll::Pending
+            }
+        }
+        let mut stuck = Stuck;
+        let said = say_for(&mut stuck, WsMessage::Text("{}".into()), Duration::from_millis(20)).await;
+        match said {
+            Err(Error::Network(why)) => assert!(why.contains("stopped taking writes"), "{why}"),
+            other => panic!("a stuck socket has to end the wait, and it gave {other:?}"),
+        }
+    }
+
+    #[tokio::test]
     async fn a_run_that_never_reaches_a_welcome_says_how_long_it_has_been_failing() {
         // a listener that takes the connection and drops it before a hello, so nothing is ever
         // identified and the failure clock never stops

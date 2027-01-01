@@ -3201,3 +3201,26 @@ as a cursor that is in range.
 
 Both are the class of fault that survives a green build: nothing panics, nothing fails to
 compile, and the symptom only appears when a person shrinks a window or types into a filter.
+
+## app.rs: the channel index, and the one that can be nought on an empty list
+
+Five assignments, and the question each one had to answer is whether the number is inside
+`snapshot.channels` when it lands:
+
+- 6020 (`open_thread_by_id`), 6038 (`settle_jump`), 6441 and 6454 (the fold toggle): every one
+  comes from `channels.iter().position(...)`, so it is an index into that list by construction.
+- 6681 (`restore_remembered_channel` and its neighbours): a chain of `position()`s ending
+  `.unwrap_or(0)`. This is the only one that can set the cursor to nought on a list with nothing
+  in it, which is what a server with no channels you can see looks like for a frame. Its only
+  consumer is `unfold_row(0)`, and `unfold_row` returns early when `section_of(index)` gives
+  nothing - so the empty list is safe by one `Option` rather than by the assignment. Worth
+  knowing that is where the safety lives.
+
+`skip_hidden` (6529-6549), which is the one that runs *after* the clamp: it returns on an empty
+list, walks while the row is passed over with both ends checked, falls back to walking the other
+way when the walk runs off, and only assigns when the result is in range. It also subtracts in
+`isize` rather than `usize`, so the fallback cannot go under.
+
+So the App's indices are all either `position()` results or guarded consumers. The invariant is
+still worth the property test that now exists, because the *next* assignment added is the one
+nobody will check by hand.

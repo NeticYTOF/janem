@@ -1711,6 +1711,32 @@ the rules worth knowing, and they are all right:
   connection that held for a minute starts the count again (`tries`, `gateway.rs:293`), so a session
   left open all day does not end up waiting half a minute after each of discord's own restarts.
 
+## sign_in.rs: the way in (read 1 january)
+
+967 lines and the most careful file in the backend. It is one state machine: `SignIn` is what the
+login screen draws, `SignIn::on` is the only thing that changes it, everything that can happen is a
+`LoginEvent` and everything it wants done comes back as a `LoginRequest`. Nothing in it opens a
+connection, so every path and every failure is a list of events, which is why its tests can walk a
+whole login without a socket.
+
+what is typed is a `Secret` (`sign_in.rs:21`), and the care is worth writing down because it is the
+kind of thing that gets tidied away:
+
+- it is `Zeroizing`, so it is wiped when it is let go of, and its `Debug` prints `<n characters>`
+  (`sign_in.rs:74`) rather than the words - a secret cannot reach a log line or a diary entry by
+  being formatted.
+- `push` (`sign_in.rs:38`) moves the string to a roomier buffer by hand when it grows, because a
+  `String` that reallocates leaves its old self in memory and a secret that is "wiped" can still be
+  in the heap it left behind.
+- a paste is filtered of control characters before it goes in (`sign_in.rs:388`), so the line break
+  every paste ends with cannot end up inside a token or a password.
+- the password leaves with the attempt that uses it and is not kept (`a_password_leaves_with_the
+  _attempt_and_is_not_kept`), and half a form is never sent (`half_a_password_form_is_never_sent`).
+
+no finding. three files in a row with nothing to change is a result worth saying plainly: rest.rs,
+model.rs, gateway.rs and this one are the parts of the backend that were built carefully and tested
+where the rules are.
+
 ### a bulk delete says one message and means many
 
 `MESSAGE_DELETE_BULK` reads `ids[0]` and sends a single `MessageDeleted`. the cache drops every one

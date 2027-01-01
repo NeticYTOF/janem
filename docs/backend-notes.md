@@ -1156,6 +1156,12 @@ all. three tests are `#[ignore]`d and each says why: `qr_login.rs:375` talks to 
 `voice/capture.rs:221` and `voice/share.rs:269` read the real screen and are run by hand. if the
 number is not that, the difference is the first thing to read.
 
+one place to look first if the interface suite is red rather than the backend: `9e78d27` changed
+four rebuilds in `run.rs` from `overlay.selected = at.min(overlay.items.len() - 1)` to
+`overlay.selected = at; overlay.clamp_selection()`, which clamps against `filtered()` instead of
+`items`. that is the right rule, but it is a different number when a filter is typed, so any test
+that asserts where the cursor landed after a rebuild is the first thing to read.
+
 the commits, in the order they went in:
 
 - `012b0f4` every send on the gateway socket has a deadline (`SEND_PATIENCE`, `say`/`say_for`),

@@ -1148,13 +1148,22 @@ written on 1 january are in the interface crate (the clamp on the overlay highli
 `an_edit_that_is_dropped_says_so` in `run.rs`), so a green backend says nothing about either. a gate
 that covers half the code is worse than no gate, because it says green about code it never compiled.
 
-what it should say, if nothing below is wrong: **about 1,244 passed, 0 failed, 3 ignored**. the
+what it should say, if nothing below is wrong: **about 1,244 passed, 0 failed, and one ignored**. the
 backend crate is 354 of those (344 before the 1 january batch, ten added: the stuck sink, three for
 the failure clock and the offline branch, the share deadline, the rate limiter carry-over, four for
 the rest client, plus the ones from that evening). the interface has never been run in a window at
-all. three tests are `#[ignore]`d and each says why: `qr_login.rs:375` talks to discord, and
-`voice/capture.rs:221` and `voice/share.rs:269` read the real screen and are run by hand. if the
-number is not that, the difference is the first thing to read.
+all.
+
+**one ignored, not three, and the total is not 1,247 either.** `janem-discord` has
+`default = ["keychain"]`, so `audio`, `video`, `camera` and `dave` are off, and a plain
+`cargo test --workspace` does not compile `voice/capture.rs`, `voice/share.rs`, `voice/camera.rs`,
+`voice/audio.rs`, `voice/receive.rs` or `voice/sender.rs`. the only ignored test left in the gate is
+`qr_login.rs:375`, which talks to discord; `voice/capture.rs:221` and `voice/share.rs:269` read the
+real screen and are run by hand, but they are not in this run at all. 1,247 is a count of `#[test]`
+and `#[tokio::test]` attributes in the source, every feature-gated file included, so it is an upper
+bound rather than a number to check the gate against. **write down what the gate prints.** a suite
+that reports fewer tests than this file expects is telling the truth about what it compiled, and the
+first thing to read is which files it left out.
 
 one place to look first if the interface suite is red rather than the backend: `9e78d27` changed
 four rebuilds in `run.rs` from `overlay.selected = at.min(overlay.items.len() - 1)` to

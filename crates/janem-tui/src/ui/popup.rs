@@ -571,7 +571,11 @@ pub(super) fn draw_picture(buf: &mut Buffer, app: &App, overlay: &Overlay, area:
     }
     let place = place.join("  ");
     let end = card.right().saturating_sub(2);
-    let title_room = ((end - card.x - 2) as usize).saturating_sub(cell_width(&place) + 2);
+    // the room is the card's own width less its two edges and two cells of inset. the check
+    // on the inner rect comes after this line, so the width is taken as it is rather than
+    // assumed to be more than four
+    let across = end.saturating_sub(card.x).saturating_sub(2);
+    let title_room = (across as usize).saturating_sub(cell_width(&place) + 2);
     let heading = [
         Span::styled(fit(&title, title_room), theme.bold(Token::TextStrong)),
         Span::styled(format!("  {place}"), theme.style(Token::Faint)),
@@ -580,7 +584,7 @@ pub(super) fn draw_picture(buf: &mut Buffer, app: &App, overlay: &Overlay, area:
     // the pane a notice is usually said in is under the picture, so it is said here
     if let Some(said) = &app.notice {
         let line = [Span::styled(
-            fit(said, (end - card.x - 2) as usize),
+            fit(said, across as usize),
             theme.style(Token::Accent),
         )];
         paint::write(buf, card.x + 2, card.y + 1, end, &line);

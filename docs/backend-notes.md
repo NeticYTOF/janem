@@ -733,15 +733,18 @@ the route to the bucket id the 429 carried (`ratelimit.rs:160-170`), and the par
 the real bucket rather than on a route-keyed copy. the bug as written up above is not real
 on either path.
 
-what is left of it is narrow and still worth a line. `absorb_headers` teaches nothing unless
-the response carries at least one of bucket, limit or remaining (`rest.rs:419`), so a 429
-with none of the three, which is what a proxy's 429 or a non-discord one looks like, leaves
-the route unlearned and `penalise` makes the route-keyed bucket (`ratelimit.rs:199-207`).
-the first successful answer for that route learns the real id, `reserve` looks the route up
-first (`ratelimit.rs:104`), and the park is orphaned. so the residual is: a 429 with no rate
-limit headers at all loses its park the next time that route answers. if it is ever worth
-closing, the shape is to carry a route-keyed park over when `observe` learns a real id for
-that route (`ratelimit.rs:160-170`), a few lines and a test.
+what was left of it is now closed. `absorb_headers` teaches nothing unless the response carries
+at least one of bucket, limit or remaining (`rest.rs:419`), so a 429 with none of the three -
+which is what a proxy's 429 or a non-discord one looks like - leaves the route unlearned and
+`penalise` makes the route-keyed bucket (`ratelimit.rs:199-207`). the first successful answer
+for that route then learns the real id, and the park used to be orphaned there. **it is
+carried now**: `observe` takes the route-keyed bucket off the map when the id it is given is
+not the route's own key (`ratelimit.rs:167-171`), and when that park is still running it wins
+over the headers just read - `reset_at` the later of the two, `remaining` zero
+(`ratelimit.rs:191-196`), because a refusal is newer news than a count. the test is
+`a_park_made_before_the_bucket_was_known_moves_to_the_bucket_when_it_is` (`ratelimit.rs:388`).
+re-read on 2 january against the code rather than the write-up, and the write-up was a day
+behind.
 
 and the same shape as `global_wait`: `Rest::limiter` (`rest.rs:280-283`) is documented "so
 the client can report a global wait", and nothing calls it either. both halves of the global

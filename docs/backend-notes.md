@@ -1897,3 +1897,35 @@ back and deletes it. it uses an account name no real session can have and never 
 read, so it cannot leak anything, but it does mean the suite is not hermetic: it touches the
 credential store, and a crash between the write and the delete would leave one entry behind under
 `janem-test-nobody`.
+
+## `login_driver.rs` - one attempt at a time (read 2 january)
+
+169 lines, no finding. it owns the tokio runtime the sign-in attempts run on, keeps at most one
+attempt, and guarantees three things: `start` aborts whatever was running before it starts
+something else; every attempt ends in an event, because the task sends its last answer before it
+drops the sender; and an attempt that *breaks* still ends in one - the disconnected branch waits on
+the task and turns an error into `Refused("signing in stopped half way through, try again")`
+(`login_driver.rs:53-60`). `Drop` shuts the runtime down in the background rather than waiting,
+because a key being made cannot be interrupted and nobody should wait for one to quit. the three
+tests are exactly those three rules.
+
+## `search.rs` - what a query means, and what the comment says it means (read 2 january)
+
+247 lines. it searches the cache and the store together, merges by id, sorts newest first (ids are
+snowflakes, so id order is time order) and truncates. the filters are `from:`, `has:image|file|link`,
+`after:yyyy-mm-dd`, `before:yyyy-mm-dd`, and anything unrecognised becomes search words, so a
+half-typed filter never throws the query away - all of that is tested.
+
+**one mismatch, and it is a decision rather than a bug.** the module comment says "plain words match
+anywhere" (`search.rs:30`), but `parse` joins every plain word into one needle separated by single
+spaces and `matches` does one substring test on it (`search.rs:66-69`, `search.rs:113`). so a search
+for `hello world` only finds a message where those two words are adjacent and in that order: not
+"world, hello", not "hello there world". discord's own search is all-words, which is what most people
+mean by a search. the fix is small - keep a `Vec<String>` of words instead of one joined needle and
+ask that every word is somewhere in the body - but it makes results longer and that is a list on
+screen, so it waits for whoever wants that answer rather than being changed at midnight without a
+build.
+
+**one gap, smaller.** `has:link` looks for `http://` or `https://` in the message body
+(`search.rs:103`), so a message whose only link arrived as an embed - a bot's card, a link discord
+unfurled - does not count as having a link. the embeds are on the message and could be asked.

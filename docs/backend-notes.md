@@ -1317,3 +1317,29 @@ if it turns out there is no such import and no handler, then the three are the s
 past what the cache holds, and `ReadStateUpdated` is the unread mark. none of them is ours to wire,
 since the drawing side is Opus's, so they go on the handover list with the global park and the tag
 names.
+
+## the next window, in one page (1 Jan)
+
+1. **prove the batch.** `cargo test -p janem-discord` and nothing else first. it should print
+   **344 passed, 0 failed, 1 ignored**. if it does not compile, the likeliest places are the `Sink`
+   bound on `say` (`gateway.rs`) and the hand written `Stuck` sink in its test; if the count is not
+   344, the difference is the first thing to read. the full list of what is in the batch is in "the
+   batch the next window runs" above.
+2. **if it is green, four deletions.** `channel_title` (`client.rs:3312-3315`), `to_string_id`
+   (`ids.rs:32-36`), `shared_server_count` (`model.rs:153-158`) and `invalid_session`
+   (`auth.rs:241-244`), one commit, with the three tests that hold them going in the same commit.
+   the verdicts and reasons are in "the five quiet `pub fn`s" above.
+3. **then the voice control loop** (`df985d9`): five unbounded sends, and the beat check that would
+   catch a dead socket is starved by any one of them. patch shape written, test shape written.
+4. **then the stalled reader** (`0f4cbe2`): a cap on `waiting` and the policy decided - the person's
+   own message, a mention, anything to do with a call, and the open channel survive; the rest is
+   dropped, counted, and said once.
+5. **not ours, on the handover list for Opus** (`docs/ui-pending-rework.md`, items 5 to 7): the
+   global park that `global_wait` was written for, `tag_names`, and the three events the tui never
+   handles (`Ready`, `HistoryPage`, `ReadStateUpdated`).
+6. **still open, nobody has scheduled it:** the workspace link, which is memory and his call; the
+   `observe`-with-only-a-reset-after case in `rest.rs`; and the four pending drafts in
+   `crates/janem-discord/tests/pending/`, which stay uncompiled until their seams land.
+7. **do not redo:** `raw` is out (`9f65f98`) and its tests are gone; the state table in
+   `docs/backend.md` and the offline section of `ui-pending-rework.md` now describe the tree, so a
+   later pass that "corrects" them back is wrong.

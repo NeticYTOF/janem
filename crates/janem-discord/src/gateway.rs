@@ -119,6 +119,9 @@ pub enum GatewaySignal {
         reason: String,
         /// whether a resume will work
         resumable: bool,
+        /// how long it has been failing to reach a welcome, zero when this ended a session that
+        /// had been working
+        failing_for: Duration,
     },
     /// the token is dead; nothing will work until it changes
     AuthFailed {
@@ -336,6 +339,9 @@ pub async fn run(
 ) {
     let mut session = Session::default();
     let mut attempt: u32 = 0;
+    // when this run started failing to get a connection up. a connection that reaches the
+    // welcome clears it, because then the network is not what is wrong
+    let mut failing_since: Option<tokio::time::Instant> = None;
     // whoever reads these can be away for a while, as when a draft is open in an editor. the
     // socket is not to wait for them: discord hangs up on a connection that goes quiet
     let (mut waiting, mut line) = mpsc::unbounded_channel();
@@ -356,6 +362,7 @@ pub async fn run(
             None => url.clone(),
         };
         let began = tokio::time::Instant::now();
+        failing_since.get_or_insert(began);
 
         match connect_once(
             &token,
@@ -365,6 +372,7 @@ pub async fn run(
             &mut waiting,
             &mut shutdown,
             &mut outbound,
+            &mut failing_since,
         )
         .await
         {
@@ -374,7 +382,8 @@ pub async fn run(
                 return;
             }
             Ok(Outcome::Reconnect { reason, resumable }) => {
-                let _ = waiting.send(GatewaySignal::Disconnected { reason, resumable });
+                let failing_for = failing_since.map(|at| at.elapsed()).unwrap_or_default();
+                let _ = waiting.send(GatewaySignal::Disconnected { reason, resumable, failing_for });
                 if !resumable {
                     session.clear();
                 }
@@ -384,6 +393,7 @@ pub async fn run(
                 let _ = waiting.send(GatewaySignal::Disconnected {
                     reason: err.to_string(),
                     resumable: session.resumable(),
+                    failing_for: failing_since.map(|at| at.elapsed()).unwrap_or_default(),
                 });
                 // the address to come back to may be what is wrong, and the first one takes a
                 // session back as well
@@ -416,6 +426,7 @@ async fn connect_once(
     signals: &mut mpsc::UnboundedSender<GatewaySignal>,
     shutdown: &mut tokio::sync::watch::Receiver<bool>,
     outbound: &mut mpsc::UnboundedReceiver<Value>,
+    failing_since: &mut Option<tokio::time::Instant>,
 ) -> Result<Outcome, Error> {
     let greeted = async {
         let (ws, _response) = tokio_tungstenite::connect_async(url)
@@ -566,6 +577,9 @@ async fn connect_once(
                     op::DISPATCH => {
                         let name = frame.t.clone().unwrap_or_default();
                         welcome |= matches!(name.as_str(), "READY" | "RESUMED");
+                        if welcome {
+                            *failing_since = None;
+                        }
                         if name == "READY" {
                             session.id = frame
                                 .d

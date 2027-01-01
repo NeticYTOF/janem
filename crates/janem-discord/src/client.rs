@@ -21,6 +21,11 @@ use crate::rest::Rest;
 use crate::state::{Cache, CacheView, GuildSummary, Page};
 use crate::store::Store;
 
+/// how long a connection has to be failing before it is offline rather than reconnecting. under
+/// this a lid or a tunnel is still "reconnecting" and the words would be wrong; over it a person
+/// has already started wondering, and the sentence they need is a different one
+const OFFLINE_AFTER: Duration = Duration::from_secs(300);
+
 /// where the connection stands. the interface draws this and never decides it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConnectionState {
@@ -1230,11 +1235,18 @@ async fn run_loop(
                     GatewaySignal::Latency(duration) => {
                         let _ = events.send(ClientEvent::Latency(duration)).await;
                     }
-                    GatewaySignal::Disconnected { reason, resumable } => {
-                        let _ = events
-                            .send(ClientEvent::Connection(ConnectionState::Reconnecting { resumable }))
-                            .await;
-                        tracing::info!(%reason, resumable, "gateway disconnected");
+                    GatewaySignal::Disconnected { reason, resumable, failing_for } => {
+                        // a network that has been gone for a while is offline, not reconnecting:
+                        // the words are different because what a person can do is different
+                        let state = if failing_for >= OFFLINE_AFTER {
+                            ConnectionState::Offline {
+                                reason: format!("no answer from discord for {}s", failing_for.as_secs()),
+                            }
+                        } else {
+                            ConnectionState::Reconnecting { resumable }
+                        };
+                        let _ = events.send(ClientEvent::Connection(state)).await;
+                        tracing::info!(%reason, resumable, failing_for = ?failing_for, "gateway disconnected");
                     }
                     GatewaySignal::AuthFailed { reason } => {
                         let _ = events

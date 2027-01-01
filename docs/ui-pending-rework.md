@@ -2593,3 +2593,26 @@ so `test = false` on that bin would cost those two.
 
 Still unproven after tonight: the `janem-tui` suite and the workspace as a whole. Nothing else
 ran, and no flag was changed between the two runs.
+
+## The message actions list offers what the account cannot use (found 1 January, not fixed)
+
+There are two action lists in this interface and they keep different standards.
+
+The row list - "do what", `chores` in `run.rs:8180`, opened as `OverlayKind::RowActions` - offers a
+row this account may not use **faint, with the reason it cannot be picked**, and says that reason
+when somebody tries it (`run.rs:8554`). Its own comment states the rule: "a row this account may not
+use is not dropped here: it is offered faint with the reason". Tests hold it there:
+`a_row_the_account_may_not_use_is_offered_dimmed_with_the_reason` and
+`a_row_that_would_change_nothing_is_offered_dimmed`.
+
+The message actions list - `action_items` in `app.rs:2169`, opened as `OverlayKind::Actions` - does
+neither. A pin row the account may not use is removed outright (`items.retain` at `app.rs:2205`), so
+it disappears rather than explaining itself. And "edit" and "delete" stay in the list on somebody
+else's message with "yours only" in the description column: that is small print, not a reason. Pick
+one and discord refuses it, so the person learns from a failure notice what the list could have told
+them before they pressed the key.
+
+The shape of the fix is to give `action_items` the same form as the chores: a row that carries its
+reason, `dim_chores` filled for the Actions overlay the way it is for the row list (`app.rs:5443`),
+and the pick saying why rather than sending something that will be refused. Not written tonight,
+because it changes what the list does when it is picked rather than only what it draws.

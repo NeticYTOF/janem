@@ -43,7 +43,10 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, area: Rect) {
         let name = format!("{} {}  {key}", made.mark, made.name);
         let from = area.x + 1 + paint::width_of(&spans) as u16 + 2;
         let mut regions = app.regions.get();
-        regions.look_button = Some((area.y, from, from + cell_width(&name) as u16 - 1));
+        // the button runs from where the name starts to its last cell, and a name that
+        // measured nothing would end before it began
+        let last = from.saturating_add((cell_width(&name) as u16).saturating_sub(1));
+        regions.look_button = Some((area.y, from, last));
         app.regions.set(regions);
         spans.push(Span::raw("  "));
         spans.push(Span::styled(format!("{} {}", made.mark, made.name), theme.style(Token::Accent)));
@@ -186,5 +189,32 @@ fn hint(app: &App) -> String {
             key(Binding::Open),
         ),
         Pane::Members => "enter opens them  esc back  ? keys".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_foot_line_draws_in_a_narrow_window() {
+        // the foot is drawn at widths the screen gate never lets it reach: a dot and a word
+        // on the left, and keys at the far end that give way a whole one at a time
+        let mut app = App::new(crate::Theme::default());
+        let area = Rect::new(0, 0, 20, 1);
+        let mut buf = Buffer::empty(area);
+        draw(&mut buf, &app, area);
+        // and at six columns, where the room for the left side is nothing at all
+        draw(&mut buf, &app, Rect::new(0, 0, 6, 1));
+        assert_eq!(buf.area, area, "the foot is drawn inside the line it was given");
+        // the theme's name is the one thing here placed by a sum of two widths, and its
+        // button is the cell the mouse has to land on
+        let wide = Rect::new(0, 0, 120, 1);
+        let mut buf = Buffer::empty(wide);
+        draw(&mut buf, &app, wide);
+        let button = app.regions.get().look_button;
+        let (_, from, to) = button.expect("the theme is named on a line wide enough for it");
+        assert!(from < to, "the button ends before it begins: {from}..{to}");
+        assert!(to < wide.width, "the button runs off the line: {from}..{to}");
     }
 }

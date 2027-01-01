@@ -68,7 +68,10 @@ pub(super) fn grid(buf: &mut Buffer, app: &App, area: Rect) {
             width: tile.width.saturating_sub(4),
             height: tall - 2,
         };
-        let coming = app.motion.unfold(&format!("tiles:{}", app.forum.as_ref().map_or("", |(id, _)| id)), index - (first * columns) as usize);
+        // which tile this is in the row the animation is counting. the list is walked from
+        // the top, so this never goes under, but it is the arithmetic that says so
+        let shown = index.saturating_sub(first as usize * columns as usize);
+        let coming = app.motion.unfold(&format!("tiles:{}", app.forum.as_ref().map_or("", |(id, _)| id)), shown);
         let mut y = inside.y;
         let mut put = |spans: &[Span], y: &mut u16| {
             if *y < inside.bottom() {
@@ -164,5 +167,35 @@ pub(super) fn grid(buf: &mut Buffer, app: &App, area: Rect) {
         if !here {
             paint::veil(buf, tile, theme.paper(), coming);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tiles_in_a_narrow_pane_draw_and_do_not_fall_over() {
+        // twenty columns is under the gate the whole screen is drawn behind: the grid asks
+        // for as many columns as fit at a readable size, which here is one, and then for a
+        // tile narrower than the words it has to hold
+        let mut app = App::new(crate::Theme::default());
+        app.snapshot = crate::app::mock_snapshot();
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        app.snapshot.messages.clear();
+        let area = Rect::new(0, 0, 20, 10);
+        let mut buf = Buffer::empty(area);
+        grid(&mut buf, &app, area);
+        // and a pane with no room for a tile at all, which is a window resized to nothing
+        grid(&mut buf, &app, Rect::new(0, 0, 20, 3));
+        assert_eq!(buf.area, area, "the tiles are drawn inside the pane they were given");
+        // a forum with nothing in it says how to start a post rather than drawing an empty
+        // frame, and says it in a pane narrower than the sentence
+        app.snapshot.posts.clear();
+        grid(&mut buf, &app, area);
+        let said: String = (0..area.width * area.height)
+            .map(|at| buf[(at % area.width, at / area.width)].symbol().to_owned())
+            .collect();
+        assert!(said.contains("no posts yet"), "the empty pane says nothing: {said:?}");
     }
 }

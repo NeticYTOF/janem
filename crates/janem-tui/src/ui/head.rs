@@ -47,15 +47,19 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, area: Rect) {
     }
     let wide = paint::width_of(&right) as u16;
     let began = paint::width_of(&left) as u16;
+    // what both ends take, and the air between them. a voice state and a version can each
+    // be long enough to make this sum wider than the strip, so it is added rather than
+    // assumed to fit in sixteen bits
+    let both = began.saturating_add(wide);
     // a line with no room for both would run them together, and the name is the one that
     // stays: a version that is out is worth reading only once the rest of it is
-    if wide > 0 && area.width > began + wide + 4 {
-        paint::write(buf, area.right().saturating_sub(wide + 1), area.y, area.right(), &right);
+    if wide > 0 && area.width > both.saturating_add(4) {
+        paint::write(buf, area.right().saturating_sub(wide.saturating_add(1)), area.y, area.right(), &right);
     }
     // and where the keys are, in the middle, in the room the two ends leave. it is the
     // first thing to go when the window is narrow, because the panes below say the same
     // thing and they say it in full
-    let spare = area.width.saturating_sub(began + wide + 6);
+    let spare = area.width.saturating_sub(both.saturating_add(6));
     if spare > 8
         && let Some(place) = place(app)
     {
@@ -78,4 +82,27 @@ fn place(app: &App) -> Option<String> {
     } else {
         format!("{server} / {}", channel.name)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_line_over_the_panes_draws_in_a_narrow_window() {
+        // the strip is drawn at widths the screen gate never lets it reach: the name, then
+        // the version if there is room for it, then nothing left for the middle
+        let mut app = App::new(crate::Theme::default());
+        let area = Rect::new(0, 0, 20, 1);
+        let mut buf = Buffer::empty(area);
+        draw(&mut buf, &app, area);
+        let said: String = (0..area.width).map(|x| buf[(x, 0)].symbol().to_owned()).collect();
+        assert!(said.starts_with("janem"), "the name is not on the strip: {said:?}");
+        // and at eight columns, where even the version has to give way
+        draw(&mut buf, &app, Rect::new(0, 0, 8, 1));
+        let said: String = (0..8).map(|x| buf[(x, 0)].symbol().to_owned()).collect();
+        assert!(said.contains("janem"), "the name is cut away: {said:?}");
+        assert!(!said.contains("0.1"), "the version is on a strip with no room for it: {said:?}");
+        assert_eq!(buf.area, area, "the strip is drawn inside the line it was given");
+    }
 }

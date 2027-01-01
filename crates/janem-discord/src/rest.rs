@@ -1986,6 +1986,75 @@ mod tests {
     }
 
     #[test]
+    fn the_headers_of_an_answer_are_what_fills_a_bucket() {
+        use reqwest::header::{HeaderMap, HeaderValue};
+        let rest = super::Rest::with_base("not a token".to_owned(), "http://127.0.0.1:1").unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert("x-ratelimit-bucket", HeaderValue::from_static("abc"));
+        headers.insert("x-ratelimit-limit", HeaderValue::from_static("5"));
+        headers.insert("x-ratelimit-remaining", HeaderValue::from_static("0"));
+        headers.insert("x-ratelimit-reset-after", HeaderValue::from_static("7.5"));
+        rest.absorb_headers("POST /channels/{id}/messages", Some(1), &headers);
+        // the bucket is known now and empty, so the next slot waits what the header said
+        let wait = rest.limiter().reserve("POST /channels/{id}/messages", Some(1)).wait;
+        assert!(wait > std::time::Duration::from_secs(7), "{wait:?}");
+        // and a response carrying none of the three teaches nothing at all
+        let plain = super::Rest::with_base("not a token".to_owned(), "http://127.0.0.1:1").unwrap();
+        plain.absorb_headers("POST /channels/{id}/messages", Some(1), &HeaderMap::new());
+        let wait = plain.limiter().reserve("POST /channels/{id}/messages", Some(1)).wait;
+        assert_eq!(wait, std::time::Duration::ZERO);
+    }
+
+    #[test]
+    fn a_slow_mode_refusal_is_handed_back_and_parks_nothing() {
+        let rest = super::Rest::with_base("not a token".to_owned(), "http://127.0.0.1:1").unwrap();
+        let slow = r#"{ "message": "slow", "code": 20016, "retry_after": 60 }"#;
+        let said = rest.refused("POST /channels/{id}/messages", Some(1), slow, 1);
+        assert!(
+            matches!(said, Err(crate::Error::RateLimit { retry_after_ms: 60_000, global: false })),
+            "{said:?}"
+        );
+        // nothing is parked: slow mode is one person in one channel, not the whole bucket
+        let wait = rest.limiter().reserve("POST /channels/{id}/messages", Some(1)).wait;
+        assert_eq!(wait, std::time::Duration::ZERO);
+        assert_eq!(rest.limiter().global_wait(), std::time::Duration::ZERO);
+    }
+
+    #[test]
+    fn a_refusal_with_no_retry_after_waits_a_second_rather_than_none() {
+        let rest = super::Rest::with_base("not a token".to_owned(), "http://127.0.0.1:1").unwrap();
+        // words and nothing else: the number is missing, so a second is assumed
+        let said = rest.refused("POST /channels/{id}/messages", Some(1), r#"{ "message": "too many" }"#, 2);
+        assert!(
+            matches!(said, Err(crate::Error::RateLimit { retry_after_ms: 1_000, .. })),
+            "{said:?}"
+        );
+        // and the bucket is parked for that second rather than left open
+        let wait = rest.limiter().reserve("POST /channels/{id}/messages", Some(1)).wait;
+        assert!(wait > std::time::Duration::from_millis(500), "{wait:?}");
+    }
+
+    #[tokio::test]
+    async fn a_wait_too_long_to_sit_through_is_handed_back_at_once() {
+        let rest = super::Rest::with_base("not a token".to_owned(), "http://127.0.0.1:1").unwrap();
+        // eleven seconds is longer than a request may be held back without a word
+        rest.limiter().penalise(
+            "POST /channels/{id}/messages",
+            Some(1),
+            std::time::Duration::from_secs(11),
+            false,
+        );
+        let route = "POST /channels/{id}/messages";
+        let said = tokio::time::timeout(std::time::Duration::from_secs(1), rest.turn(route, Some(1))).await;
+        match said {
+            Ok(Err(crate::Error::RateLimit { retry_after_ms, .. })) => {
+                assert!(retry_after_ms >= 10_000, "{retry_after_ms} is shorter than the hold limit");
+            }
+            other => panic!("a wait this long has to come back as a refusal: {other:?}"),
+        }
+    }
+
+    #[test]
     fn a_refused_request_is_tried_once_more_and_then_handed_back() {
         // a 429 means discord did not run it, so one more try after the wait it
         // named cannot double anything up

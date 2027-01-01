@@ -2957,13 +2957,17 @@ async fn handle_command(
             }
             // a picture that is only drawn is not worth any amount of memory, and a file somebody
             // asked to keep is wanted whatever it weighs
+            // half a file is not a file. what comes is written beside it and put in its place
+            // only once all of it has come, so the check above can trust a file it finds: a
+            // connection that went in the middle leaves nothing that looks finished
+            let part = path.with_extension("part");
             let came = if keep {
                 // each piece as it lands, so the row can say how far it has got. a progress
                 // note that cannot be sent is dropped rather than waited on: the next one is
                 // a moment away and the file is the thing worth keeping
                 let progress = events.clone();
                 let said = filename.clone();
-                rest.download_to_with(&url, &path, move |got, total| {
+                rest.download_to_with(&url, &part, move |got, total| {
                     let _ = progress.try_send(ClientEvent::AttachmentProgress {
                         filename: said.clone(),
                         got,
@@ -2972,15 +2976,18 @@ async fn handle_command(
                 })
                 .await
             } else {
-                rest.download(&url).await.and_then(|bytes| Ok(std::fs::write(&path, &bytes)?))
+                rest.download(&url).await.and_then(|bytes| Ok(std::fs::write(&part, &bytes)?))
             };
-            match came {
+            match came.map_err(crate::Error::from).and_then(|()| {
+                std::fs::rename(&part, &path).map_err(crate::Error::from)
+            }) {
                 Ok(()) => {
                     let path = path.to_string_lossy().into_owned();
                     let _ = events.send(ClientEvent::AttachmentReady { message_id, url, path }).await;
                     let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
                 }
                 Err(error) => {
+                    let _ = std::fs::remove_file(&part);
                     let reason = error.message();
                     crate::diary::note(|| {
                         let host = url.split('/').nth(2).unwrap_or_default();
@@ -3636,6 +3643,38 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
         assert!(matches!(drawn, ClientEvent::AttachmentFailed { .. }), "{drawn:?}");
         assert_eq!((size, left), (big as u64, 1), "{kept:?}");
+    }
+
+    #[tokio::test]
+    async fn a_file_that_comes_is_put_in_place_whole() {
+        let folder = std::env::temp_dir().join(format!("janem-whole-{}", std::process::id()));
+        let body = "the whole thing".leak();
+        let (base, _asked) = answering(Box::leak(Box::new([("GET /note.txt", &*body)]))).await;
+        let mut bench = bench_with(&base, Some(Store::open(&folder).unwrap()));
+        let url = format!("{base}/note.txt");
+        bench
+            .commands
+            .send(Command::FetchAttachment {
+                nonce: "1".to_owned(),
+                message_id: MessageId(6),
+                url,
+                filename: "note.txt".to_owned(),
+                keep: false,
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(20), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        let left: Vec<String> = std::fs::read_dir(folder.join("attachments"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(matches!(came, ClientEvent::AttachmentReady { .. }), "{came:?}");
+        assert_eq!(left.len(), 1, "one file, and nothing half written beside it: {left:?}");
+        assert!(!left[0].ends_with(".part"), "it is put in place under its own name: {left:?}");
     }
 
     #[tokio::test]

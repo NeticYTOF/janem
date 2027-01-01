@@ -2379,7 +2379,7 @@ Counted from the source at `22ffa9f`, by attribute, across every `.rs` in each c
 | crate | `#[test]` | `#[tokio::test]` | total | `#[ignore]` |
 | --- | --- | --- | --- | --- |
 | janem-tui | 863 | 0 | **863** | 0 |
-| janem-discord | 362 | 72 | **434** | 3 |
+| janem-discord | 362 | 72 | **434** | 3, of which 1 compiles in a plain run |
 | janem (bin) | 2 | 0 | **2** | 0 |
 
 **janem-tui has no `[features]` table, so 863 is the number a plain run should report**, and it is
@@ -2401,3 +2401,10 @@ So the rule for the gate, replacing every number written here before:
 
 Per file, tonight's additions: `run.rs` 498 -> 501, `app.rs` 29 -> 30, `ui/popup.rs` 2 -> 4,
 `sharp.rs` 6 -> 7.
+
+
+The three `#[ignore]` are `qr_login.rs:375` ("talks to discord"), `voice/capture.rs:221` and
+`voice/share.rs:269` ("reads the real screen"). The last two live in the voice tree, which is
+behind `audio` and `video` and is not compiled by a plain run - so **a plain `cargo test -p
+janem-discord` should report one ignored**, which is what the older entries in this file say, and
+the number to be suspicious of is three.

@@ -56,8 +56,15 @@ already fixed on this branch.
     `dim_chores` shape the chores already have.
 11. **A channel trimmed of its oldest messages leaves no marker above them** - scrolling up ends at
     the top of what is held and the load-older key does nothing, because a gap is anchored to a row
-    on screen and this hole is above every row. `trim` (`state.rs:388`) and `keep_message`
-    (`state.rs:1846`). **Open** - a per-channel "what is held does not start at the beginning".
+    on screen and this hole is above every row. `trim` (`state.rs:389`) and `keep_message`
+    (`state.rs:1884`). **Half done in 28fdc9f**: the cache now knows. `Cache::more_above(channel)`
+    (`state.rs:2320`) is true when something went off the front to make room, set in `trim` and in
+    `make_room`'s else branch, and false again once an empty `Page::Before` shows there is nothing
+    above after all. What is left is the reader's half and it is Opus's: when `more_above` is true
+    the top of the pane needs a row saying the older messages are not loaded, and the load-older key
+    should ask for a page before the oldest held even when no gap is on screen. Two tests state the
+    cache half - `a_channel_that_lost_its_top_says_there_is_more_above` and
+    `asking_above_the_oldest_and_finding_nothing_is_the_beginning`.
 12. **A bulk delete says one message and means many** - a mod purging a hundred leaves ninety-nine
     rows on screen until the channel is asked for again. `MESSAGE_DELETE_BULK` in `client.rs`.
     **Open** - an event carrying the ids and an arm in `run.rs`.

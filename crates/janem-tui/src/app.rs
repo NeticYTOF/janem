@@ -8162,7 +8162,9 @@ mod highlight_tests {
                 Pane::Members => app.snapshot.members.len(),
             };
             // a folded category hides the rows inside it and the keys step over them after the
-            // clamp, so what is checked is where the cursor ended up rather than the clamp
+            // clamp, so what is checked is where the cursor ended up rather than the clamp. that
+            // is the whole point of this test: "the clamp ran" is what a reader will assume it
+            // asserts, and it is not what it asserts
             for delta in [1isize, 1, 1, 1, 1, -1, -1, -7, 7, 0, 40, -40] {
                 app.move_selection(delta);
                 assert!(

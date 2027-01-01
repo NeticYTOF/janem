@@ -465,6 +465,9 @@ async fn connect_once(
 
     let mut heartbeat_timer = tokio::time::interval(interval);
     heartbeat_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // the first tick of a fresh interval is immediate, and the welcome has not arrived yet, so
+    // the first real beat waits its turn
+    heartbeat_timer.tick().await;
     let mut awaiting_ack = false;
     let mut last_heartbeat = std::time::Instant::now();
     // discord hangs up on whoever says anything before it has said who it is talking to, so

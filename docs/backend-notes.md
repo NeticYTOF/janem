@@ -1866,3 +1866,34 @@ belongs to whoever owns the drawing.
 
 each one is read the way the others were - what it does, what it does not handle, and a test named
 after the rule for anything that changes.
+
+## `auth.rs` - the token's keeper (read 2 january)
+
+301 lines and one job: the session lives in the platform's own store and nowhere else. there is
+deliberately no second variant of `TokenStore` - a session in a file, a log, a terminal or an
+argument is a session that has escaped, and the doc comment says so.
+
+**what it handles.** one entry per account, named `discord-session:<user id>`, plus the list of
+accounts under `discord-accounts` (id and name only - never a session, so the list can be drawn on
+screen). the plain `discord-session` entry is the session stored before janem knew about accounts:
+`load()` prefers it, and `main.rs`'s `adopt_session` moves it to the account's own entry and only
+then clears the plain one, so a failure in between leaves the old session exactly where it was. a
+pasted token has its copy-quotes taken off and is refused if it is `null`, empty or under twenty
+characters.
+
+**what it does not handle.** nothing checks the *shape* of a token, so a wrong paste of twenty
+characters or more is stored and only refused by discord later - the person then sees "discord did
+not accept the saved session, sign in again", which is honest but arrives a step late. a corrupt
+account list reads as empty (deliberate: a broken list must not stop the client starting), and the
+cost is that the sessions it described are orphaned - still in the store, reachable by nobody,
+because clearing one needs the id the list would have given. and a build without the `keychain`
+feature cannot save or load at all, but `clear` answers `Ok` rather than the error the other two
+give; that is harmless (there is nothing it could have saved) and asymmetric enough to be worth
+knowing.
+
+**one fact for the window.** `the_secure_store_round_trips_a_dummy_value` (`auth.rs:333`) writes a
+dummy value to the real platform store - the Windows Credential Manager on this machine - reads it
+back and deletes it. it uses an account name no real session can have and never prints what it
+read, so it cannot leak anything, but it does mean the suite is not hermetic: it touches the
+credential store, and a crash between the write and the delete would leave one entry behind under
+`janem-test-nobody`.

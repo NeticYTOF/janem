@@ -940,6 +940,8 @@ impl Cache {
             "READY" => self.apply_ready(body)?,
             // the rest of what ready could not fit, sent as a second frame
             "READY_SUPPLEMENTAL" => self.apply_supplemental(body)?,
+            // discord starting a new session for this account: what a command is run under
+            "SESSIONS_REPLACE" => self.take_session(body),
             "GUILD_CREATE" => {
                 self.drop_gone(body);
                 self.take_followed(body);
@@ -1053,7 +1055,10 @@ impl Cache {
             // the same members arrive this way whether the gateway chunked them or
             // the rest api paged them, so both go through one door
             "GUILD_MEMBERS_CHUNK" => self.apply_members(body)?,
-            "GUILD_MEMBER_LIST_UPDATE" => self.apply_member_list(body)?,
+            // what a server too big to send its list sends instead, in the same ops
+            "GUILD_MEMBER_LIST_UPDATE" | "PASSIVE_UPDATE_V1" | "PASSIVE_UPDATE_V2" => {
+                self.apply_member_list(body)?
+            }
             "USER_GUILD_SETTINGS_UPDATE" => {
                 self.forget_quiet(body);
                 self.apply_quiet(body)
@@ -1207,6 +1212,19 @@ impl Cache {
     /// the snapshot discord sends after ready on an account with more than fits in one
     /// frame: the servers, the settings and the read state, each landing where ready
     /// would have put it. without it a big account opens with nothing marked unread
+    /// the session discord names when it starts one for this account. running a command
+    /// quotes it, so the one from sign-in is not good enough once it has been replaced
+    fn take_session(&mut self, body: &Value) {
+        let named = body
+            .as_array()
+            .and_then(|sessions| sessions.iter().find_map(|session| session.get("session_id")))
+            .or_else(|| body.get("session_id"))
+            .and_then(Value::as_str);
+        if let Some(named) = named {
+            self.session = named.to_owned();
+        }
+    }
+
     fn apply_supplemental(&mut self, body: &Value) -> Result<(), Error> {
         self.take_settings(body);
         self.take_read_state(body);
@@ -3765,6 +3783,36 @@ mod tests {
         assert!(cache.read_state(ChannelId(7)).is_none(), "and nothing was read of it");
         assert!(cache.typing(ChannelId(7)).is_empty() && cache.gaps(ChannelId(7)).is_empty());
         assert_eq!(cache.conversation(ChannelId(8)).count(), 1, "the one still there is untouched");
+    }
+
+    #[test]
+    fn a_session_discord_starts_over_is_the_one_a_command_quotes() {
+        let mut cache = ready(json!([]));
+        cache
+            .apply("SESSIONS_REPLACE", &json!([{ "status": "online", "session_id": "the-new-one" }]))
+            .unwrap();
+        assert_eq!(cache.session(), "the-new-one");
+        // one that does not say which is no reason to forget the one that was named
+        cache.apply("SESSIONS_REPLACE", &json!([{ "status": "online" }])).unwrap();
+        assert_eq!(cache.session(), "the-new-one");
+    }
+
+    #[test]
+    fn a_server_too_big_to_send_its_list_in_full_is_still_believed() {
+        let mut cache = ready(json!([server("10", json!([{ "id": "11", "type": 0 }]), json!([]))]));
+        let guild = GuildId(10);
+        // the way a big server sends the list without being asked for it
+        cache
+            .apply(
+                "PASSIVE_UPDATE_V2",
+                &json!({ "guild_id": "10", "ops": [{ "op": "SYNC", "range": [0, 99], "items": [
+                    { "member": { "user": { "id": "42", "username": "sam" }, "roles": [] },
+                      "presence": { "status": "online", "activities": [] } } ] }] }),
+            )
+            .unwrap();
+        let named = cache.member(guild, UserId(42)).and_then(|member| member.user.as_ref());
+        assert_eq!(named.map(|user| user.username.as_str()), Some("sam"));
+        assert_eq!(cache.presence(guild, UserId(42)), "online");
     }
 
     #[test]

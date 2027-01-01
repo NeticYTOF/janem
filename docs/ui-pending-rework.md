@@ -2980,3 +2980,30 @@ middle of a frame, not a layout opinion. It returns an empty canvas now and `cel
   outside the canvas is not painted and does not fall over.
 
 Still untested and the last of the three: scenery/scenes.rs (1,483 lines).
+
+## scenery/scenes.rs - the last file in the crate with no tests
+
+7a5261f. 1,483 lines and thirteen scenes, each a function of the time and of where there is
+room. The entry point is `paint(canvas, world, scene, t)`, so the tests are over all thirteen
+at once rather than one scene at a time:
+
+- every scene paints an eight by six pane, a one by one pane, and a pane with no cells. The
+  first two are a scenery pane squeezed into a corner; the third is a window being dragged.
+- the same scene at the same moment paints the same picture twice, from a fresh World each
+  time. Anything in a scene that came from somewhere other than its own arithmetic would be a
+  frame that never settles.
+- at least twelve of the thirteen draw something in a forty by twenty pane. A scene that drew
+  nothing at all would pass the other two tests, so this is the one that says the tests are
+  looking at a picture.
+
+One guard was needed to make the first test honest: `paint` returns before any scene runs when
+the canvas has no dots. Without it, `Cracks`, `Veins` and `Mango` reach `Canvas::once`, which
+calls `share` with a row width of zero and divides by it - the same shape as the `chunks_mut(0)`
+panic fixed in canvas.rs, one layer up. `share` itself still divides by the width it is given
+and is only safe because nothing reaches it with a zero now; if a fourth caller appears, that is
+where to look.
+
+The three files that had no tests now have five, six and three, and the crate has no file left
+without one. Nothing in any of them has been compiled: the window for a build has not come, so
+every test in this pass is written and unrun, and no suite result is claimed anywhere in these
+notes.

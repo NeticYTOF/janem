@@ -1612,6 +1612,25 @@ in. what is set for a person is about the person, not about their stream. it is 
 call ends, which is when the handle is dropped. the test now says that:
 `someone_leaving_takes_their_stream_and_keeps_their_volume` (`voice.rs:1375`).
 
+### the handshake and the control loop
+
+the whole handshake sits inside `HANDSHAKE_TIMEOUT` (`voice.rs:382`), and the udp question keeps a
+shorter 5s deadline inside it, because a datagram that never comes back is a different silence than
+a socket that never answered at all. the encryption mode is refused before `Ready` is signalled
+(`voice.rs:474`), so a mode this build cannot seal is a join that failed rather than a call that
+connects and turns out to be silent.
+
+the control loop (`voice.rs:702`) sends its first heartbeat one interval after the hello rather than
+at once, and gives up when two beats in a row have gone unanswered (`voice.rs:761`) - about forty
+seconds at discord's usual interval. the ack is credited to the newest nonce sent rather than to the
+one it answers, which can only make the watchdog more patient and never less. the handle being
+dropped means the call was left on purpose, and that is reported as nothing rather than as a
+failure.
+
+one thing to know and not "fix": the udp answer is taken from whatever source it arrives from - the
+socket asks one question and accepts the first datagram that parses. discord's own clients do the
+same, and what the packet decides is only which address and port to send to.
+
 ### the ip discovery answer is read as discord writes it
 
 74 bytes: type, length, ssrc, a 64-byte address, then the port. `parse_ip_discovery`

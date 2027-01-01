@@ -949,7 +949,9 @@ fn with_times(content: &str) -> String {
         out.push_str(before);
         let said = from.find('>').and_then(|end| {
             let mut parts = from[3..end].split(':');
-            let when = Local.timestamp_opt(parts.next()?.parse().ok()?, 0).single()?;
+            // the hour the clocks go back has two of every minute, and `single` gives up on both of
+    // them: a message from that hour would have no time on it at all
+    let when = Local.timestamp_opt(parts.next()?.parse().ok()?, 0).earliest()?;
             let (day, seconds) = match parts.next() {
                 Some("t") => ("", false),
                 Some("T") => ("", true),

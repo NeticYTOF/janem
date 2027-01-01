@@ -1548,6 +1548,21 @@ store.append(...)` / `store.append_page(...)`, where the file is a cache of what
 has. `FetchSmall` is the one silent one: a small picture that cannot be fetched comes back as no
 path and nothing says why, which is the right trade for an avatar.
 
+## app.rs: the day over a message (read 1 january)
+
+`day_label` (`app.rs:486`) is the one pure thing in the interface's state worth a reading of its
+own, because it decides what date a message is filed under and nothing else checks it. it is in
+the machine's own zone (`Local`), which is right for a terminal on somebody's desk; it says `today`
+and `yesterday` and otherwise `3 january 2027`, with no weekday. `App::clock()` is what it is given
+as `now`, so a screen left alone overnight keeps saying today until it is redrawn - a thing to know
+before "fixing" the label rather than the redraw.
+
+both it and the clock on a message (`adapter.rs:952`) turned a local time with `.single()`, which
+answers nothing for the hour the clocks go back - that hour has two of every minute, and a message
+from it got no day over it and no time on it. both use `.earliest()` now, so such a message is
+filed under the first of its two times. not testable as it stands: which hour is repeated depends
+on the machine's zone, and the test would have to know it.
+
 ### a bulk delete says one message and means many
 
 `MESSAGE_DELETE_BULK` reads `ids[0]` and sends a single `MessageDeleted`. the cache drops every one

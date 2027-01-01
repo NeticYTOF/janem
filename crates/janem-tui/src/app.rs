@@ -485,7 +485,9 @@ fn gives(option: &janem_discord::PromptOption) -> String {
 /// which is a message that came from somewhere that does not say
 pub fn day_label(at: i64, now: i64) -> String {
     use chrono::{Datelike, Local, TimeZone};
-    let Some(when) = Local.timestamp_opt(at, 0).single() else {
+    // the hour the clocks go back has two of every minute, and `single` gives up on both of
+    // them: a message from that hour would have no day over it at all
+    let Some(when) = Local.timestamp_opt(at, 0).earliest() else {
         return String::new();
     };
     let day = when.date_naive();

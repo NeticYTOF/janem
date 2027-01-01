@@ -3007,3 +3007,38 @@ The three files that had no tests now have five, six and three, and the crate ha
 without one. Nothing in any of them has been compiled: the window for a build has not come, so
 every test in this pass is written and unrun, and no suite result is claimed anywhere in these
 notes.
+
+## The sweep for unguarded subtraction: side.rs, paint.rs, login.rs
+
+Started as the next read, with the question the two scenery panics came from: a subtraction,
+a division or an index on a value that came from a window size.
+
+side.rs, every bare subtraction in the file and the guard that makes it safe:
+
+- 70, body(): the title row is `grid::title(height)`, which is `1.min(height)` or 2, so never
+  more than the height it is taken from.
+- 987 and 1045: both inside a height test (`inner.height > 3`, `inner.height > 5`).
+- 1054, `(row - first) / 2`: the rows come from `first..owners.len()`.
+- 1058, `owners[row - 1]`: after `row > 0`.
+- 702 and 713, `row - offset`: the items come from a walk that starts at the offset.
+- 435, `area.right() - 1`: channels() returns at 421 when the width is zero.
+
+Two in side.rs are not settled yet and are where the next read starts:
+
+- 337, `area.right() - 1` in guilds(). There is no width guard in the region I read, and
+  ui.rs:318 calls it with columns[0] - a rect with no width when Grid::of gives the rail none,
+  which it does between sixty and seventy-one columns with the keys in the conversation. If
+  guilds() does not return early the way channels() does, this is the same panic as the two in
+  scenery.
+- 310, `let room = 2 - paint::width_of(&left);` - a subtraction on the width of the spans
+  already in the row, in the branch where the rail is initials. If left is ever three cells
+  wide this panics in debug. The lines above it have to be read before it is called a bug.
+
+paint.rs is clean. outline() intersects with the buffer and returns below two cells wide or
+tall before its `- 1` (140-146), so frame() and everything that goes through it is safe there.
+shelf()'s `card.bottom() - y` needs `y` inside the card, which every caller I saw satisfies.
+
+login.rs has the most bare subtractions in the crate - 326, 333, 347, 405, 483, 487, 496, 497,
+512, 515 - and it is drawn behind its own gate of thirty by ten, so the question is narrower:
+what a thirty-wide login screen does to `area.width - wide - 3` at 487, and whether the squeeze
+at 326 can ask for more rows than the screen has. That is the read after side.rs.

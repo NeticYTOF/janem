@@ -96,6 +96,17 @@ not the code.
    nowhere either. showing it means a place on the foot that says something is parked and for
    how long, which is a frame and a layout, so it belongs with the events the backend does not
    send yet rather than in the backend. the numbers are there for whoever draws it.
+6. `tag_names` (`model.rs:732-743`) turns a forum post's applied tag ids into the names the forum
+   offers, dropping ids it does not offer, and nothing calls it - so a post's tags show as ids or
+   not at all. it is already proven by its own test (`model.rs:1256-1260`); what is missing is the
+   row that draws it.
+7. three events the backend sends and the tui never handles: `Ready { user, guilds }` (sent once,
+   `client.rs:2279`, the person and their servers), `HistoryPage` (five senders, the store answering
+   a page of older messages), and `ReadStateUpdated` (three senders, the unread mark on a channel).
+   confirmed rather than assumed: the tui matches these fully qualified and there is no glob import
+   of the enum anywhere in it, so nothing handles them under another name. together they are what
+   tell the screen whose account it is, let somebody scroll past what the cache holds, and show the
+   unread mark.
 
 ## Every way to dump a frame
 

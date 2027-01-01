@@ -765,6 +765,7 @@ impl Live {
                 }
                 janem_discord::ClientEvent::MessageCreated { channel_id, .. }
                 | janem_discord::ClientEvent::MessageDeleted { channel_id, .. }
+                | janem_discord::ClientEvent::MessagesDeleted { channel_id, .. }
                 | janem_discord::ClientEvent::TypingStarted { channel_id, .. }
                     if Some(channel_id) != self.channel =>
                 {

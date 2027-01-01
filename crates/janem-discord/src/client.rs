@@ -624,6 +624,13 @@ pub enum ClientEvent {
         /// which
         message_id: MessageId,
     },
+    /// messages were deleted at once, which is what a purge does
+    MessagesDeleted {
+        /// where
+        channel_id: ChannelId,
+        /// which ones, in the order discord named them
+        message_ids: Vec<MessageId>,
+    },
     /// a whole guild was marked read
     GuildAcked {
         /// which one
@@ -2354,8 +2361,18 @@ fn apply_dispatch(cache: &CacheView, name: &str, body: &Value) -> Option<ClientE
         }
         "MESSAGE_DELETE_BULK" => {
             let channel_id = ChannelId::parse(body.get("channel_id")?.as_str()?).ok()?;
-            let message_id = MessageId::parse(body.get("ids")?.get(0)?.as_str()?).ok()?;
-            Some(ClientEvent::MessageDeleted { channel_id, message_id })
+            // every id, not the first of them: a purge takes a hundred messages, and saying one
+            // leaves ninety-nine rows on screen until the channel is asked for again
+            let message_ids: Vec<MessageId> = body
+                .get("ids")?
+                .as_array()?
+                .iter()
+                .filter_map(|id| MessageId::parse(id.as_str()?).ok())
+                .collect();
+            if message_ids.is_empty() {
+                return None;
+            }
+            Some(ClientEvent::MessagesDeleted { channel_id, message_ids })
         }
         "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" | "GUILD_ROLE_DELETE" | "GUILD_EMOJIS_UPDATE" => {
             Some(ClientEvent::GuildUpdated(GuildId::parse(body.get("guild_id")?.as_str()?).ok()?))
@@ -3589,6 +3606,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_purge_says_every_message_it_took() {
+        let mut bench = bench_with("http://127.0.0.1:9", None);
+        bench
+            .signals
+            .send(GatewaySignal::Dispatch {
+                name: "MESSAGE_DELETE_BULK".to_owned(),
+                body: json!({ "ids": ["3", "4", "5"], "channel_id": "7" }),
+                sequence: 1,
+            })
+            .await
+            .unwrap();
+        let mut taken = Vec::new();
+        while let Some(event) = bench.events.recv().await {
+            if let ClientEvent::MessagesDeleted { message_ids, .. } = event {
+                taken = message_ids;
+                break;
+            }
+        }
+        assert_eq!(taken, [MessageId(3), MessageId(4), MessageId(5)], "one event, every id");
+    }
+
+    #[tokio::test]
     async fn the_history_on_disk_hears_of_edits_and_deletions() {
         let folder = std::env::temp_dir().join(format!("janem-changes-{}", std::process::id()));
         let store = Store::open(&folder).unwrap();
@@ -3612,7 +3651,11 @@ mod tests {
             let signal = GatewaySignal::Dispatch { name: name.to_owned(), body, sequence: sequence as u64 + 1 };
             bench.signals.send(signal).await.unwrap();
         }
-        while !matches!(bench.events.recv().await, Some(ClientEvent::MessageDeleted { message_id: MessageId(3), .. })) {}
+        while !matches!(
+            bench.events.recv().await,
+            Some(ClientEvent::MessagesDeleted { message_ids, .. })
+                if message_ids == [MessageId(3), MessageId(4)]
+        ) {}
         bench.commands.send(Command::FetchHistory { channel_id: ChannelId(7), before: None, after: None, limit: 50 }).await.unwrap();
         while !matches!(bench.events.recv().await, Some(ClientEvent::HistoryPage { .. })) {}
         let shown = bench.cache.read(|cache| cache.messages(ChannelId(7), 50));

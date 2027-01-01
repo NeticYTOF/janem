@@ -2844,3 +2844,57 @@ unit (`talk.rs:1022-1026`): after two minutes it reads "reconnecting for 137s", 
 (`talk.rs:801`) with no guard for a zero-height pane - the layout gives the pane `Constraint::Min(3)`
 and `draw` refuses a terminal below its minimum, so I could not find a way to reach it; it is noted
 because it is the one subtraction in the file that would panic rather than draw something wrong.
+
+## write.rs, forum.rs, head.rs, status.rs - the four drawing modules with nothing behind them
+
+Read in full on work/agent-ui. Line numbers are from before this pass. Each got the saturating
+arithmetic it was missing and one test that draws it in a pane narrower than the screen gate
+allows (24x9 for Main, ui.rs:112-120), which is the size nothing had ever drawn them at:
+every_size_draws_with_every_pane_and_every_popup (ui.rs:463) sweeps eighteen sizes, but below
+24x9 the screen is a needs-at-least card, so the composer, the header, the foot and the forum
+grid have only ever been drawn at 25 columns or wider.
+
+write.rs (452 lines, no tests) - 1327a41
+- count waited for its margin with most - 200 (176-179). A limit under 200, which only a
+  server's own message limit can set, panicked in debug and wrapped to about 1.8e19 in
+  release, and the count never appeared. It saturates now, and
+  a_limit_smaller_than_the_margin_still_counts sets the limit to 120 and asserts the row says
+  150/120, 30 over.
+- the banner took its row with field.height - 1 (226). Saturates.
+- the suggestion list placed itself with area.x + column.text - 1 (404). Saturates.
+- the cursor was put at input.x + column with nothing checking it was inside the box (369). A
+  row can be a cell wider than the box when a wide character does not fit one, so the column is
+  held to input.width - 1.
+- the rest of the file already saturated (216, 252, 271, 322, 357, 394, 395) or is guarded by a
+  width test first (245, 414, 424).
+- height (18) and least (28) are arithmetic on column.measure, which Column::of floors at 10,
+  and draft_rows floors its width at 1, so neither can be asked for zero.
+
+forum.rs (168 lines, no tests)
+- the tile's animation index was index - (first * columns) (71). It cannot go under, because the
+  rows before first are skipped and so index >= first * columns, but the multiply was in
+  sixteen bits and the safety was in the loop rather than in the sum. saturating_sub over
+  usize now.
+- everything else saturates already (22, 27, 31, 44, 68, 104, 107, 158), and tall is at least
+  8, which is what keeps tall - 2 (69) and inside.bottom() - 1 (161) honest.
+- a pane shorter than a tile draws no tile at all (the break at 56) rather than half of one,
+  which is right, and the new test pins it.
+
+head.rs (81 lines, no tests)
+- nothing underflowed here. The one sum that could overflow was began + wide + 4 and + 6 (52,
+  58), two span widths each as long as a voice state or a version string; they are
+  saturating_add now, and wide + 1 (53) with them.
+- the order things give way in is right and needs no change: the middle first (59, spare > 8),
+  then the version (22, area.width >= 24), then the marks (52).
+
+status.rs (190 lines, no tests)
+- the theme button's end was from + cell_width(&name) as u16 - 1 (46). name is never empty, so
+  it could not go under, but the end is from + saturating_sub(1) now, and the test asserts
+  from < to < width, which is the invariant a click depends on.
+- the keys give way a whole one at a time and keep ? keys last (61-73), and used + wide + 2 <=
+  area.width (65) is in usize, so a narrow line is already honest.
+
+Tests added and not yet run: the_box_in_a_narrow_pane_draws_and_does_not_fall_over and
+a_limit_smaller_than_the_margin_still_counts (write.rs), the_tiles_in_a_narrow_pane_draws_and_
+does_not_fall_over (forum.rs), the_line_over_the_panes_draws_in_a_narrow_window (head.rs),
+the_foot_line_draws_in_a_narrow_window (status.rs). Nothing in this pass was compiled.

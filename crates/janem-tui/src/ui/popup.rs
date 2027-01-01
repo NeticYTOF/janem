@@ -484,7 +484,9 @@ fn typing_line(
     card: Rect,
     scope: crate::app::SearchScope,
 ) {
-    let area = Rect { y: card.bottom() - 3, height: 3, ..card };
+    // the line is the last three rows of the card, and a card with fewer than three of them
+    // puts it at its own top rather than three rows above it
+    let area = Rect { y: card.bottom().saturating_sub(3), height: 3, ..card };
     paint::shelf(page, theme, card, area.y, theme.color(Token::Accent));
     let asked;
     let hint = match overlay.kind {
@@ -509,7 +511,9 @@ fn typing_line(
         OverlayKind::Reactions => "type to find an emoji",
         _ => "type to filter",
     };
-    let (y, end) = (area.y + 1, area.right() - 1);
+    // the words run to the last cell inside the card's edge, and a card with no width has no
+    // cell to run to
+    let (y, end) = (area.y + 1, area.right().saturating_sub(1));
     // a line longer than the card scrolls so the caret stays in it. it used to always show
     // the end, which drew a caret in the dropped part at the left edge with words beside it
     // that were not the ones being edited

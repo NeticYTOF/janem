@@ -1132,3 +1132,45 @@ own comment is the thing that was wrong.
 `cargo test -p janem-discord`, which is known to link on this machine at 1.3 GB (334 passed at
 06:33 on 1 Jan). all five items live in that crate, so none of them needs the workspace link
 that dies.
+
+## the batch the next window runs (1 Jan, written after the window closed)
+
+everything below is in the tree and nothing has been compiled. one command proves the lot, and it
+is the command that is known to link on this machine:
+
+```
+cargo test -p janem-discord
+```
+
+what it should say, if nothing below is wrong: **344 passed, 0 failed, 1 ignored**. the crate was
+334 before this batch and ten tests were added: one for the stuck sink, three for the failure
+clock and the offline branch, one for the share deadline, one for the rate limiter carry-over, and
+four for the rest client. if the number is not 344, the difference is the first thing to read.
+
+the commits, in the order they went in:
+
+- `012b0f4` every send on the gateway socket has a deadline (`SEND_PATIENCE`, `say`/`say_for`),
+  so a half-open socket cannot park the loop. five sends, including the identify/resume frame
+  that `PATIENCE` never covered.
+- `dd6bb17` `Disconnected` carries `failing_for`, cleared when a welcome arrives, and the client
+  says offline past `OFFLINE_AFTER` (300 s) instead of reconnecting for ever.
+- `fd3f2d5` a share handshake has the same fifteen second deadline a voice join has.
+- `ecaf540` a rate limiter park made before the bucket was known moves onto the bucket when it
+  is learned.
+- `e690493` the immediate first heartbeat waits for the welcome, as the voice side already does.
+- `9f65f98` `raw` comes out: nine declarations, the construction, the type alias, and the
+  header sentence that promised an escape hatch nothing filled or read.
+- `14565a5`, `657f2de`, `0eefc6a` the ten tests.
+- `2c246cf`, `3fdc7dd` the two docs the change made false: backend.md's state table, and the
+  offline section of `ui-pending-rework.md` that told Opus the state was fixture-only.
+
+if it compiles and the count is right, the next things in order are: the `rest.rs` gaps the tests
+above now partly close (the `observe`-with-only-a-reset-after case is still unasserted), then
+`docs/backend-notes.md`'s open questions that need a live session rather than a test, and then
+whatever the next window's own list says.
+
+if it does not compile, the batch is small and self-contained: five call sites, one signal field,
+one wrapper, one `observe` branch, one removed field from nine structs, and ten tests. the likeliest
+places are the `Sink` bound on `say` (`futures_util::Sink<WsMessage> + Unpin`, and `&mut W` going
+through `SinkExt::send`) and the `Stuck` sink in its test, which is the only hand written `Sink` in
+the crate.

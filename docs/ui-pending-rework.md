@@ -2748,7 +2748,7 @@ card whose first row opens a direct message instead of doing nothing. it is not 
 worst is being signed out, and the sign-in is a screen away - but it is the wrong row doing an
 action, which is the class of thing this file has been careful about everywhere else.
 
-## The loop drains the backend before it reads a key (found 1 January, not changed)
+## The loop drains the backend before it reads a key (found 1 January, capped in a5c4e4c)
 
 The interface's loop is not a `select!`: there is none anywhere in `janem-tui`. It is a poll loop in
 `run.rs` - `event::poll` (`run.rs:9181`), then `live.pump(app)` (`run.rs:9320`), then a second poll
@@ -2762,12 +2762,13 @@ the key is delayed by however long the queue takes and never lost. A burst is al
 rather than drawn - `GATHER` is 300 ms and the non-conversation changes only set `stale` - so a busy
 server does not redraw per event.
 
-What to watch for, and it is not wrong today: that drain has **no bound per frame**. The channel is
-unbounded and the only producer is the backend, so in practice it empties quickly; but a reconnect
-replaying a large backlog, or a server flooding events faster than a frame takes, delays key handling
-until the queue is empty. The shape of a cap is one line - stop pumping after N events and let the
-next frame take the rest - and it would want a test that a key still arrives after a thousand events
-queued at once.
+That drain was unbounded until 1 January. It is now capped: `pump` takes at most `Live::A_TURN`
+(256, `run.rs:82`) events per turn and leaves the rest in the channel, where the next turn comes back
+for it (`run.rs:155`). At a frame every 16 ms that is sixteen thousand events a second, so no burst
+that a person could cause is held up, and a reconnect replaying ten thousand no longer locks the keys
+out for the length of the replay. The test is `a_burst_is_taken_a_turn_at_a_time`: a burst of
+`A_TURN + 5` gives 256 on the first pump and all of them by the second, which is the half that
+matters - a cap that dropped the remainder would be worse than the drain it replaced.
 
 a note for whoever adds a `ClientEvent` variant: the event pump in `run.rs` ends with `_ => self.dirty = true`
 (`run.rs:779`). most events need only a redraw, because the cache already has the change, so that is the

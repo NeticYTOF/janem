@@ -7079,11 +7079,14 @@ fn pick_people(app: &mut App) -> Action {
         return Action::None;
     };
     let index = overlay.selected;
-    let starting = overlay
+    // the row that starts the group dm is the last one the list builds, so it is found by where
+    // it is rather than by what it says: a member whose name is those words is a member, and a
+    // list that went by the words would start a group dm with whoever was already picked
+    let place = overlay
         .filtered()
         .get(index)
-        .map(|item| item.label == "start the group dm")
-        .unwrap_or(false);
+        .and_then(|picked| overlay.items.iter().position(|item| std::ptr::eq(item, *picked)));
+    let starting = place.is_some_and(|at| at + 1 == overlay.items.len());
     if starting {
         if app.group_picks.is_empty() {
             app.notice = Some("pick someone first: enter adds a person to it".to_owned());
@@ -7094,10 +7097,8 @@ fn pick_people(app: &mut App) -> Action {
         return Action::CreateGroupDm { users };
     }
     // the rows are the member list in order, so the row is the person. a filter leaves
-    // some of them out, so the row is found in the whole list first
-    let Some(place) = overlay.filtered().get(index).and_then(|picked| {
-        overlay.items.iter().position(|item| std::ptr::eq(item, *picked))
-    }) else {
+    // some of them out, and the row was found in the whole list above for the same reason
+    let Some(place) = place else {
         return Action::None;
     };
     let query = overlay.query.clone();
@@ -20383,6 +20384,31 @@ mod tests {
         assert!(
             !app.confirm_signout,
             "a member called sign out is a member, not the way out of the client"
+        );
+    }
+
+    /// the row that starts the group dm is the last one the list builds. a member whose name is
+    /// those words is a member, and picking them must not start anything
+    #[test]
+    fn a_member_named_start_the_group_dm_is_a_member() {
+        let mut app = App::new(Theme::default());
+        let member = crate::app::OverlayItem {
+            label: "start the group dm".to_owned(),
+            key: None,
+            description: None,
+        };
+        let start = crate::app::OverlayItem {
+            label: "start the group dm".to_owned(),
+            key: None,
+            description: Some("nobody picked yet".to_owned()),
+        };
+        let mut overlay = crate::app::Overlay::of(OverlayKind::People, vec![member, start]);
+        overlay.selected = 0;
+        app.overlay = Some(overlay);
+        assert_eq!(pick_people(&mut app), Action::None);
+        assert!(
+            app.notice.is_none(),
+            "the member's row is a person, not the row that starts a group dm"
         );
     }
 

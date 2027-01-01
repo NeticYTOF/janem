@@ -1810,8 +1810,37 @@ completion and run ones, which are the same shape as the rest of `handle_command
 
 ### a bulk delete says one message and means many
 
-`MESSAGE_DELETE_BULK` reads `ids[0]` and sends a single `MessageDeleted`. the cache drops every one
-of them (`apply_delete_bulk`), so a mod purging a hundred messages leaves ninety-nine rows on screen
-until the channel is asked for again. **not fixed**: it needs an event carrying the ids and an arm
-in `run.rs`, so it is the one item in `docs/ui-pending-rework.md` that touches the interface, and it
-waits for a build.
+`MESSAGE_DELETE_BULK` read `ids[0]` and sent a single `MessageDeleted`. the cache dropped every one
+of them (`apply_delete_bulk`), so a mod purging a hundred messages left ninety-nine rows on screen
+until the channel was asked for again. **fixed in 7f16e09**: `ClientEvent::MessagesDeleted` carries
+every id, and the interface handles it in the same arm as `MessageDeleted`.
+
+## `adapter.rs` - where backend state becomes the rows the interface draws
+
+1,361 lines in `janem-tui`, and the only file that knows both sides: it reads the cache and
+produces the plain `Snapshot` the interface renders, so every question about wording - how a
+message reads, how a moment reads, how a size is said, what a bot's card becomes, what a poll bar
+looks like - is answered here rather than in the draw code.
+
+**what is tested.** twenty tests in four modules: `extras_tests` is the real one (embeds, stickers,
+polls, inbox, a message's face and names, the cap on a huge card, the poll answers until it is
+over), and `size_tests`, `shorten_tests` and the tail `tests` cover sizes, the cut line, the clock,
+the hour form, a broken timestamp and a refused session keeping discord's words.
+
+**what is not.** nothing tests `snapshot` itself - the 324-line builder at `adapter.rs:161` that
+assembles guilds, channels, emoji, the inbox, the message rows, the members and the connection
+state into the one struct everything draws from - and nothing names `channel_row`, `places`,
+`poll_bar` or `ago`. the leaf formatting is covered; the assembly is not. this is the interface
+crate, so all twenty are in the half of the suite that has never been run in a window.
+
+**one fix so far (f99b117).** `shorten` counted its own output again for every character it copied,
+which is quadratic in the length of the text; it now finds the cut with `char_indices().nth(max)`
+once, with the output unchanged and a test that pins both the shape and a hundred-thousand-character
+body. the callers are the profile card's fields (`adapter.rs:772-782`), cut at 600, 160, 300 and 60
+characters, so in practice it was a sharp edge rather than a stutter - but nothing here bounds the
+text, and the card is rebuilt every frame while it is open.
+
+**one thing left as it is.** a cut line is `max + 1` wide, because the ellipsis goes after `max`
+characters. the callers pass generous widths to a wrapping card so nothing is visibly wrong, but a
+caller that reserved exactly `max` cells would be one over. that is a rendering decision, so it
+belongs to whoever owns the drawing.

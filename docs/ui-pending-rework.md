@@ -45,10 +45,23 @@ already fixed on this branch.
 8. **The session goes stale** - slash-command completion and running one keep the session from
    sign-in after discord replaces it. `state.rs`. **Fixed** (ee3b030).
 9. **A nickname that is an action makes the name row do it** - your own card's first row is your
-   name, and `pick_profile` (`run.rs:6898`) decides by label, "sign out" first (`run.rs:6902`). A
+   name, and `pick_profile` (`run.rs:6899`) decides by label, "sign out" first (`run.rs:6903`). A
    nickname of "sign out" signs you out; "dm" opens a direct message. The people list has the same
-   shape (`run.rs:7064`). **Open** - fix: carry the identity in the description, the way the inbox
-   does, and let the label be words.
+   shape (`run.rs:7065`, where a member called "start the group dm" starts one). **Open, and the
+   fix is not the one written here before**: `description` (`app.rs:1498`) is the row's second line
+   as drawn ("bio and servers", "to report or link", the nickname it would replace), so it cannot
+   carry a stable token without changing the card. The card builder already knows the rule - the
+   "now" rows (`app.rs:1199-1204`) keep `label: "now"` and put the person's words in `description`,
+   with the comment "never the row's own words, because what a row does goes by those". The name
+   row (`app.rs:1181-1189`) is the one row that cannot obey it, because a card whose first row does
+   not say the name is not a card. So `pick_profile` has to know which row it was handed: the
+   people list already does exactly that with `std::ptr::eq` against `overlay.items`
+   (`run.rs:7078-7079`), and the same identity test works here - find the first row whose label is
+   `member.name`, compare it by pointer with the picked item, and answer `Action::None` when it is
+   that row. Two traps when it is written: the existing tests clone the row before calling
+   `pick_profile` (`run.rs:21948-21955`), so a pointer test needs the row borrowed out of the
+   overlay rather than cloned; and "no server open" is inserted at row 0 (`app.rs:1345`), so the
+   name is not always the first row.
 10. **The message actions list offers what the account cannot use** - "edit" and "delete" on somebody
     else's message are refused by discord after the press, and a pin row the account may not use
     disappears instead of explaining itself, where the row list keeps such a row faint with its

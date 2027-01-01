@@ -102,8 +102,13 @@ already fixed on this branch.
     Word-wise editing is still not there - that is a feature rather than a fault, and it is the
     composer's and the field's together, so it belongs with whoever owns the box.
 14. **The loop drains the backend before it reads a key, with no bound** - a reconnect replaying a
-    backlog delays key handling until the queue is empty. `pump` (`run.rs:150`) called at
-    `run.rs:9320`. **Open, and not wrong today** - cap the drain per frame.
+    backlog delays key handling until the queue is empty. `pump` (`run.rs:155`) called at
+    `run.rs:9326`. **Fixed in a5c4e4c**: `pump` takes at most `Live::A_TURN` (256, `run.rs:82`) per
+    turn and leaves the rest in the channel, where the next turn comes back for it - at a frame
+    every 16ms that is still sixteen thousand events a second, so no real burst is held up, and a
+    replay of ten thousand no longer locks the keys out for its duration. Test
+    `a_burst_is_taken_a_turn_at_a_time`: a burst of `A_TURN + 5` gives 256 on the first pump and all
+    of them on the second, so nothing is dropped.
 15. **`granted` folds every channel's permissions on every role change** - the one place a big
     server could stutter the interface. `state.rs:1428`, `look` at `state.rs:1495`. **Open, shape
     only** - skip a role this account does not hold.

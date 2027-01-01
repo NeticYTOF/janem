@@ -2898,3 +2898,36 @@ Tests added and not yet run: the_box_in_a_narrow_pane_draws_and_does_not_fall_ov
 a_limit_smaller_than_the_margin_still_counts (write.rs), the_tiles_in_a_narrow_pane_draws_and_
 does_not_fall_over (forum.rs), the_line_over_the_panes_draws_in_a_narrow_window (head.rs),
 the_foot_line_draws_in_a_narrow_window (status.rs). Nothing in this pass was compiled.
+
+## The list's first three items were already done
+
+Correcting my own inventory: grid.rs has four tests (196-261), notify.rs has ten (160-252) and
+outside.rs has six (278-345). The next list called all three "no tests" from a count that was
+never taken, so the first thing this pass did was read them and find the work already there.
+What they needed:
+
+- grid.rs: nothing. Every subtraction already saturates (126, 155, 156, 158, 159), the one
+  bare subtraction of a constant is `TALK_LEAST - 8` against a const (150), and
+  a_very_narrow_window_shows_what_the_keys_are_in_and_nothing_else walks every width from 24
+  to 59 with all four panes focused.
+- notify.rs: nothing. It is escape-sequence building with no arithmetic on a width at all, and
+  its tests already cover the three ways a name could break a sequence.
+- outside.rs: nothing. It is processes and files; the only subtraction is inside a test.
+
+## ui.rs: the two subtractions on a pane's foot
+
+The interface owner's file, and two places in it that assumed a pane taller than the thing
+standing at its foot. Both saturate now, which is arithmetic only and no change to any
+picture at any size the gate allows.
+
+- 1992, in the test that walks a conversation until the pane is full: `area.bottom() -
+  write::height(...)` is how it finds the row the box starts on. A terminal too short for the
+  box panicked there rather than failing an assertion.
+- 406-407, in preview: the picture card is placed at `area.right() - wide - 3` and
+  `area.bottom() - tall - 4`. It cannot go under today, because wide and tall are held under
+  what the pane can take at 401 and a card smaller than ten by three is not drawn at all. It
+  is written so that a change to that holding cannot turn into a panic here.
+
+Not changed and worth a look by whoever owns the picture: 1526 in the layout test does
+`row(height - 4)` over a ladder of sizes, so a ladder that ever gains a height under four
+panics instead of failing an assertion.

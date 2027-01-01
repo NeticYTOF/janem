@@ -402,9 +402,12 @@ fn preview(buf: &mut Buffer, app: &App, area: Rect) {
     if wide < 10 || tall < 3 {
         return;
     }
+    // the card sits in from the foot of the pane. wide and tall are already held under what
+    // the pane can take, so this cannot go under today; it is written so that a change to
+    // that holding cannot turn into a panic here
     let card = Rect {
-        x: area.right() - wide - 3,
-        y: area.bottom() - tall - 4,
+        x: area.right().saturating_sub(wide).saturating_sub(3),
+        y: area.bottom().saturating_sub(tall).saturating_sub(4),
         width: wide + 2,
         height: tall + 3,
     };
@@ -1989,7 +1992,10 @@ mod tests {
             assert!(filled, "{width}x{height} never filled");
             // full, there is nothing between the newest message and the row people type on
             let area = app.regions.get().messages;
-            let box_top = area.bottom() - super::write::height(&app, super::Column::of(area.width));
+            // the box is at the foot of the pane, and a pane shorter than the box is a
+            // terminal too short to have one rather than a subtraction to trust
+            let box_top =
+                area.bottom().saturating_sub(super::write::height(&app, super::Column::of(area.width)));
             assert_eq!(before.expect("a message").1 + 2, box_top, "{width}x{height}");
         }
     }

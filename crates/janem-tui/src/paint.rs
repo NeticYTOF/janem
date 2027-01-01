@@ -485,7 +485,15 @@ pub fn long_list(
     drawn.retain(|seen| {
         seen.here || (seen.leaving && app.motion.fired(&format!("gone:{name}:{}", seen.key)) < 1.0)
     });
-    for (row, index) in order.into_iter().map(|at| (&rows[at + offset - first], at + offset)) {
+    for (row, index) in order
+        .into_iter()
+        .map(|at| at + offset)
+        // a page that starts past the scroll hands rows that sit above it, and there is no place
+        // on the page for them: the subtraction that finds which row of the page they are goes
+        // under zero. they are not drawn rather than drawn at the top
+        .filter(|index| *index >= first)
+        .filter_map(|index| rows.get(index - first).map(|row| (row, index)))
+    {
         let y = i32::from(area.y) + (index - offset) as i32 + gaps[index - offset];
         if y < i32::from(area.y) || y >= i32::from(area.bottom()) {
             continue;

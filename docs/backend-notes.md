@@ -1343,3 +1343,49 @@ names.
 7. **do not redo:** `raw` is out (`9f65f98`) and its tests are gone; the state table in
    `docs/backend.md` and the offline section of `ui-pending-rework.md` now describe the tree, so a
    later pass that "corrects" them back is wrong.
+
+## store.rs, read for the first time (1 Jan)
+
+the store is one append-only ndjson file per channel and it is careful in the places it should be:
+a truncated last line is ended before the next one is written (`store.rs:121-128`), a file over
+32 MiB is cut back to its newest 16 MiB (`store.rs:19-22`, `:131`), and `recent` reads the tail
+backwards rather than the whole file (`store.rs:193-206`, `tail` at `:264`). two things are worth
+writing down.
+
+### a tombstone can be written by omission, and it is permanent
+
+`append_page` (`store.rs:59-73`) writes a `gone` line for every message the file holds that sits
+strictly inside the page's own id range and is not in the page. the intent is honest - opening a
+channel brings the same page every time, and a message that was in the file and is not in a
+freshly fetched page was deleted. the weakness is that "not in the page" is treated as "deleted"
+without asking why the page is short: a response truncated by the network, a page fetched with a
+filter, or any future caller that hands it a partial slice will tombstone messages that are fine.
+
+and a tombstone cannot be undone by a later page, which is the part that makes it a finding rather
+than a risk. `same` (`store.rs:69-71`) counts a message as up to date when the file's line says
+`gone`, so a complete page that contains that message again skips it rather than writing it back;
+`recent` drops anything with a gone line (`store.rs:200-204`). so the only thing that can restore
+a wrongly deleted message is `change` (`store.rs:88-90`), which writes unconditionally - and that
+only happens if somebody edits it, which they will not, because it is not on screen.
+
+the shape of a fix, not applied: `append_page` should only tombstone when it knows the page is
+whole (the response was not truncated and the range is the channel's own), and a message that
+comes back in a page after a gone line should clear the tombstone rather than be skipped. the
+second half is the one that matters, because it makes the first half a mistake that heals.
+
+### `recent` can return fewer than it was asked for, and say nothing
+
+`recent` reads `(limit * 2).max(200)` lines and keeps the newest `limit` *distinct* messages by id
+(`store.rs:193-206`). but the lines it reads are not all distinct messages: edits and tombstones
+are lines too, and a channel with a lot of editing has many lines per message. a hundred edits in
+the tail turns 200 lines into a hundred or fewer messages, and `recent(100)` then returns what it
+found and no error - so a caller cannot tell "that is all the history there is" from "the tail was
+full of edits". the fix shape is to keep reading further back until `limit` distinct messages are
+found or the file runs out, which `tail` can already do by asking for more lines.
+
+### and one thing that is fine, written down so nobody "fixes" it
+
+there is no `sync_all` anywhere in the store, so a power cut can lose more than the last line. the
+module's own claim (`store.rs:8-9`) is about a crash, not a power cut, and it is true as written:
+what is lost is the tail, never what came before. adding a flush per message would cost more than
+the history is worth on a laptop, so it stays.

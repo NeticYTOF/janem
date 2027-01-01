@@ -1737,6 +1737,32 @@ no finding. three files in a row with nothing to change is a result worth saying
 model.rs, gateway.rs and this one are the parts of the backend that were built carefully and tested
 where the rules are.
 
+### the rest of the loop: what a command does
+
+the command arm (`client.rs:1612` onwards) answers the few commands that need what only this loop
+knows, and hands the rest to `handle_command` in a task of its own so a slow answer cannot hold the
+socket. what is worth knowing about it:
+
+- the commands that change only what **this account hears** are answered here and never sent to
+  discord: `MutePerson` and `PersonVolume` go straight into `Callers`, `Talking` and
+  `NoiseSuppression` set a flag the sender reads. none of them is a gateway frame, so none of them
+  can be seen by anybody else.
+- push-to-talk is one frame per change of the `muted` flag, not one per key press: letting go of the
+  key between two sentences is not being muted, and the frame only goes when the flag it carries
+  actually changed (`client.rs:1682`).
+- deafened is muted as well, because discord refuses the other way round; outside a call the flag is
+  kept by the interface and goes out with the next join (`client.rs:1699`).
+- leaving a call is about the call that is going on rather than about what is on screen, and the
+  ticket is thrown away either way, so a new call can never start from an old server and an old
+  token (`client.rs:1727`). a share is stopped with the call rather than outliving it.
+- a build without the video feature answers a share with the reason it cannot, in words, rather
+  than doing nothing (`client.rs:1805`).
+- `FetchCommands` throws its nonce away on purpose (`client.rs:1619`): a big server's list is slow,
+  nothing waits for it, and the list arrives as its own event.
+
+no finding here either. the two arms I read by branch rather than line by line are the command
+completion and run ones, which are the same shape as the rest of `handle_command`.
+
 ### a bulk delete says one message and means many
 
 `MESSAGE_DELETE_BULK` reads `ids[0]` and sends a single `MessageDeleted`. the cache drops every one

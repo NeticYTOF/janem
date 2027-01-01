@@ -62,6 +62,19 @@ already fixed on this branch.
    `pick_profile` (`run.rs:21948-21955`), so a pointer test needs the row borrowed out of the
    overlay rather than cloned; and "no server open" is inserted at row 0 (`app.rs:1345`), so the
    name is not always the first row.
+
+   **Correction, 2 January: the pointer test cannot work, and this is the fix that can.** The row
+   that is picked is cloned before the overlay closes - `run.rs:3113-3116` takes
+   `filtered().get(selected).map(|item| (*item).clone())` and only then calls `close_overlay()` -
+   so by the time `pick_profile` runs there is no pointer into `overlay.items` left to compare
+   against, in the tests or on the real path. The identity is gone; the *index* is not. So: take
+   `overlay.selected` alongside the clone (the same `overlay.filtered().get(...)` call already has
+   it), pass it into `pick_profile`, find the name row as the first row whose label is
+   `member.name`, and answer `Action::None` when the picked index is that row. The people list's
+   `std::ptr::eq` (`run.rs:7091-7092`) works because it never closes the overlay before it looks;
+   this one does, which is why the two are not the same shape. Two things to keep: the name row is
+   the *first* row with that label, so "no server open" at row 0 is harmless; and the tests at
+   `run.rs:21977-21982` may keep cloning, because an index survives a clone.
 10. **The message actions list offers what the account cannot use** - "edit" and "delete" on somebody
     else's message are refused by discord after the press, and a pin row the account may not use
     disappears instead of explaining itself, where the row list keeps such a row faint with its

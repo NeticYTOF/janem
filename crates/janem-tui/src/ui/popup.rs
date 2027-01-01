@@ -308,7 +308,10 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     let mut page = Buffer::empty(sheet);
     let edge = theme.color(Token::BorderFocus);
     paint::frame(&mut page, theme, sheet, edge);
-    let (left, right) = (3, wide - 2);
+    // every width here is a subtraction from the one before it, and a card narrower than
+    // what the rows inside it ask for is what a small terminal gives: each step saturates, so
+    // the worst a cramped box can do is draw less than it meant to
+    let (left, right) = (3, wide.saturating_sub(2));
 
     // the strip: trending first, because an empty box is what is trending, then each kind the
     // server offered, with the one being looked at said louder than the rest
@@ -360,7 +363,7 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     let list = Rect {
         x: 1 + col,
         y: head,
-        width: wide - 2 - col,
+        width: wide.saturating_sub(2 + col),
         height: tall.saturating_sub(head + foot + said),
     };
     // the parts down the left, the one the cursor is in said louder than the rest, and a line
@@ -377,13 +380,13 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
                 theme.style(Token::Muted)
             };
             let words = [Span::styled((*name).to_owned(), style)];
-            paint::write(&mut page, 2, y, col - 1, &words);
+            paint::write(&mut page, 2, y, col.saturating_sub(1), &words);
         }
         for y in list.top()..list.bottom() {
-            page[(col - 1, y)].set_symbol("\u{2502}").set_fg(theme.color(Token::Faint));
+            page[(col.saturating_sub(1), y)].set_symbol("\u{2502}").set_fg(theme.color(Token::Faint));
         }
     }
-    let keys_at = if stacked { left } else { right - hint_wide as u16 };
+    let keys_at = if stacked { left } else { right.saturating_sub(hint_wide as u16) };
     let mut spans = Vec::new();
     for (index, part) in hint.split("   ").enumerate() {
         if index > 0 {
@@ -392,14 +395,14 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
         spans.extend(paint::keys(theme, part));
     }
     paint::write(&mut page, keys_at, 1 + u16::from(stacked), wide, &spans);
-    let end = if stacked { right } else { keys_at - 2 };
+    let end = if stacked { right } else { keys_at.saturating_sub(2) };
     // a list longer than its box says where in itself it is
     let position = if rows.len() > list.height as usize {
         format!("{} of {}", overlay.selected.min(items.len().saturating_sub(1)) + 1, items.len())
     } else {
         String::new()
     };
-    let title_room = ((end - left) as usize).saturating_sub(cell_width(&position) + 2);
+    let title_room = (end.saturating_sub(left) as usize).saturating_sub(cell_width(&position) + 2);
     // the files popup is named by the folder it is in, and a path is read from its end
     let named = if kind == OverlayKind::Files { fit_path(&title, title_room) } else { fit(&title, title_room) };
     let heading = [
@@ -1181,6 +1184,33 @@ mod tests {
             app.theme.style(Token::Text).fg,
             "and a row that would change something does not"
         );
+    }
+
+    #[test]
+    fn a_popup_in_a_narrow_window_draws_and_does_not_fall_over() {
+        let app = App::new(Theme::default());
+        let mut regions = app.regions.get();
+        // a twenty-column terminal, with the member list taking the right hand six
+        regions.window = 20;
+        regions.messages = Rect::new(0, 0, 20, 10);
+        regions.members = Rect::new(14, 0, 6, 10);
+        regions.composer = Rect::new(0, 10, 20, 2);
+        app.regions.set(regions);
+        let area = Rect::new(0, 0, 20, 10);
+        let mut buf = Buffer::empty(area);
+        let long = |label: &str| OverlayItem {
+            label: label.to_owned(),
+            key: Some("enter".to_owned()),
+            description: Some("a description longer than the whole box is wide".to_owned()),
+        };
+        // a list whose rows are wider than the card, which is every popup in a box this size
+        let actions =
+            Overlay::of(OverlayKind::Actions, vec![long("reply"), long("copy the message id")]);
+        draw(&mut buf, &app, &actions, area);
+        // and the card that is placed against the member list rather than against the pane
+        let profile = Overlay::of(OverlayKind::Profile, vec![long("dm")]);
+        draw(&mut buf, &app, &profile, area);
+        assert_eq!(buf.area, area, "the box is drawn inside the window it was given");
     }
 }
 

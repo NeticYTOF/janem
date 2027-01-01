@@ -17,7 +17,11 @@ pub(crate) fn use_service(config: &TranslateConfig) {
 /// the words in your language. this goes to the service with its own key and nothing of discord's
 pub(crate) async fn translate(text: &str) -> Result<String, Error> {
     let Some(service) = SERVICE.get().filter(|service| !service.url.is_empty()) else {
-        return Ok("to translate, put a [translate] url (and key) in config.toml".to_owned());
+        // a failure, not a translation: a caller that cannot tell the two apart would one day
+        // show the advice as if it were the words in their language
+        return Err(Error::Internal(
+            "to translate, put a [translate] url (and key) in config.toml".to_owned(),
+        ));
     };
     let to = if service.to.is_empty() { "en" } else { &service.to };
     let client = reqwest::Client::new();
@@ -49,6 +53,15 @@ fn said(body: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_translator_that_is_not_configured_is_a_failure_and_not_a_translation() {
+        // nothing in a test calls `use_service`, so there is no url to send anything to
+        let Err(why) = translate("bonjour").await else {
+            panic!("an unconfigured translator answered as though it had translated");
+        };
+        assert!(why.message().contains("config.toml"), "{}", why.message());
+    }
 
     #[test]
     fn either_service_is_understood() {

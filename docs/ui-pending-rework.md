@@ -67,7 +67,12 @@ already fixed on this branch.
     `asking_above_the_oldest_and_finding_nothing_is_the_beginning`.
 12. **A bulk delete says one message and means many** - a mod purging a hundred leaves ninety-nine
     rows on screen until the channel is asked for again. `MESSAGE_DELETE_BULK` in `client.rs`.
-    **Open** - an event carrying the ids and an arm in `run.rs`.
+    **Fixed in 7f16e09**: a new `ClientEvent::MessagesDeleted { channel_id, message_ids }` carries
+    every id, the bulk arm collects them all (and says nothing at all when the list is empty),
+    and the interface handles it beside `MessageDeleted` (`run.rs:767`). One event, not one per
+    id: the dispatcher answers with one event and changing that for this case would rewrite
+    every arm of the match. Two tests: `a_purge_says_every_message_it_took`, and the on-disk
+    test now waits for both ids instead of the first.
 13. **A card field takes a control chord as a letter** - ctrl+A puts an "a" in the bio, ctrl+Z a "z",
     and there is no word-wise editing. `run.rs:1605` against the composer's `run.rs:1916`. **Open** -
     gate on the modifiers being empty, then decide about word moves.

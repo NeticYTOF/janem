@@ -1928,3 +1928,35 @@ the body, in any order, which is how discord's own search reads a query. tests
 body, so a message whose only link arrived as a card - a bot's embed, a link discord unfurled - did
 not count as having a link. the embeds are on the message, and now they are asked
 (`a_link_that_came_as_a_card_is_still_a_link`).
+
+## `qr_login.rs` - the code a phone scans (read 2 january)
+
+386 lines, no finding, and the most careful file of the night. an rsa key pair is made off the
+side (`spawn_blocking`) while the socket opens, the public half goes out in `init`, discord sends a
+sealed nonce and the answer proves the handshake holds the private half, and the name it gives the
+handshake is what the code is made of: `https://discord.com/ra/<sha256 of the public key>`.
+
+**the check that matters.** `pending_remote_init` carries a fingerprint, and it is compared against
+the key's own name before a code is drawn (`qr_login.rs:111-119`). without it a gateway that named
+somebody else's handshake would put that person's code on this screen and sign *them* in when the
+phone scanned it. `a_code_for_somebody_elses_handshake_is_never_shown` holds it, empty string and
+all.
+
+**what it does.** four codes, one after another: a close with 4003 means nobody scanned, which is
+`Ending::RanOut`, and `after` turns that into `QrExpired { again, of: 3 }` three times before it
+refuses (`a_code_that_runs_out_is_replaced_three_times_and_then_it_stops`). a heartbeat that goes
+unanswered is read the same way as nobody scanning rather than as an error, which is the right call
+for a screen that should quietly offer another code. on a ticket the socket is closed first and only
+then is the ticket handed in, with `X-Fingerprint` set to the handshake's own name.
+
+**what it does not echo.** `exchanged` never puts the body into the reason it gives: a 400 whose
+body carries `captcha_key` becomes a sentence about a captcha, and four other shapes - including a
+200 whose `encrypted_token` will not open - are asserted not to contain the word the body held
+(`a_ticket_becomes_a_session_or_a_reason`). that is the same rule as the sign-in screen: a refusal
+says what happened, not what came back.
+
+**the one ignored test in the gate.** `the_real_gateway_gives_a_code` (`qr_login.rs:376`) talks to
+discord's real remote-auth gateway, takes the first code and asserts its matrix is 33 cells across,
+then aborts. run it by hand with `cargo test -p janem-discord -- --ignored the_real_gateway` when the
+question is whether discord still speaks this handshake at all - which is the question that would
+otherwise be answered by a person finding out at the sign-in screen.

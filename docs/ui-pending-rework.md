@@ -1,6 +1,6 @@
 # UI pending rework: what was added since f944e65
 
-## four small backend things, for the first window after 4am
+## small backend things, for the first window after 4am
 
 found reading `state.rs` on 1 January, all in `crates/janem-discord/src/state.rs`.
 
@@ -38,6 +38,10 @@ blind. the four bullets below are as they were.
   them all (`apply_delete_bulk`); only the interface is told about one. proves it: a new event
   carrying the ids and an arm for it in `run.rs`, so it is a build-window change, not a blind one.
   the fifth item, and the only one here that touches the interface.
+- **two commands answered only when they failed.** `VotePoll` and `SendSticker` in `handle_command`
+  sent nothing on success, so a caller that waited on their nonce waited for ever - nothing does
+  today, which is exactly how such a thing ships. both answer `CommandOk` now (this commit).
+  proves it: `a_vote_and_a_sticker_answer_the_nonce_they_were_sent_with`.
 
 ## status, 31 December
 

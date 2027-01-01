@@ -3198,6 +3198,8 @@ async fn handle_command(
                             let _ = events.send(event).await;
                         }
                     }
+                    // the vote went through, and whatever asked for it is told so
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
                 }
                 Err(error) => fail(nonce, error).await,
             }
@@ -3272,8 +3274,12 @@ async fn handle_command(
             let _ = events.send(ClientEvent::Stickers { stickers }).await;
         }
         Command::SendSticker { nonce, channel_id, sticker_id } => {
-            if let Err(error) = rest.send_sticker(channel_id, &sticker_id, &nonce).await {
-                fail(nonce, error).await;
+            match rest.send_sticker(channel_id, &sticker_id, &nonce).await {
+                Ok(()) => {
+                    // it went through, and whatever asked for it is told so
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
             }
         }
         Command::PinMessage { nonce, channel_id, message_id, pinned } => {
@@ -3353,6 +3359,35 @@ mod tests {
 
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn a_vote_and_a_sticker_answer_the_nonce_they_were_sent_with() {
+        let (base, _asked) = answering(&[]).await;
+        let mut bench = bench(&base);
+        let asked = [
+            Command::VotePoll { nonce: "v".into(), channel_id: ChannelId(7), message_id: MessageId(5), answer: 1 },
+            Command::SendSticker { nonce: "s".into(), channel_id: ChannelId(7), sticker_id: "5".into() },
+        ];
+        for command in asked {
+            let nonce = match &command {
+                Command::VotePoll { nonce, .. } | Command::SendSticker { nonce, .. } => nonce.clone(),
+                _ => unreachable!("only the two that used to answer on failure alone"),
+            };
+            bench.commands.send(command).await.unwrap();
+            let mut answered = false;
+            for _ in 0..8 {
+                let came = tokio::time::timeout(std::time::Duration::from_secs(2), bench.events.recv())
+                    .await
+                    .expect("nothing came of it")
+                    .unwrap();
+                if matches!(&came, ClientEvent::CommandOk { nonce: sent, .. } if *sent == nonce) {
+                    answered = true;
+                    break;
+                }
+            }
+            assert!(answered, "the {nonce} was never answered");
+        }
+    }
 
     #[test]
     fn a_passive_update_says_the_screen_is_behind() {

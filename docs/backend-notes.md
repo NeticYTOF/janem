@@ -1304,11 +1304,12 @@ compiles whatever the enum says, so the day one of these three is given a sender
 or a handler is deleted by accident, nothing complains. `raw` was a field nothing filled; these are
 events something fills and nothing reads, which is the same promise with more work behind it.
 
-the honest open question, and it needs one read rather than a guess: whether the tui's handler has
-a catch-all arm that swallows them, or whether these three are handled somewhere that does not name
-the variant (a `use ClientEvent::*` would do it, and the sweep cannot see through that). the second
-is worth ruling out before anyone calls this a bug, and it is the first thing to check in the
-morning: grep `janem-tui` for `use janem_discord::ClientEvent` and for `ClientEvent::\*`.
+and the question that had to be answered before calling it a bug is answered: it is not a hidden
+handler. the tui matches these fully qualified, as `janem_discord::ClientEvent::MessageCreated` and
+so on (`run.rs:152-237`), so a grep for the variant name would find it either way, and there is no
+glob import of the enum anywhere in the crate - the only `use ...::*` in the tui is `LoginEvent::*`
+in `login.rs:586`. so `Ready`, `HistoryPage` and `ReadStateUpdated` are sent, carried to the
+interface, and dropped there.
 
 if it turns out there is no such import and no handler, then the three are the same shape as
 `tag_names`: not dead code to delete, but features the interface was promised and never given -

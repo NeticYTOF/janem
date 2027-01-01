@@ -1916,16 +1916,15 @@ snowflakes, so id order is time order) and truncates. the filters are `from:`, `
 `after:yyyy-mm-dd`, `before:yyyy-mm-dd`, and anything unrecognised becomes search words, so a
 half-typed filter never throws the query away - all of that is tested.
 
-**one mismatch, and it is a decision rather than a bug.** the module comment says "plain words match
-anywhere" (`search.rs:30`), but `parse` joins every plain word into one needle separated by single
-spaces and `matches` does one substring test on it (`search.rs:66-69`, `search.rs:113`). so a search
-for `hello world` only finds a message where those two words are adjacent and in that order: not
-"world, hello", not "hello there world". discord's own search is all-words, which is what most people
-mean by a search. the fix is small - keep a `Vec<String>` of words instead of one joined needle and
-ask that every word is somewhere in the body - but it makes results longer and that is a list on
-screen, so it waits for whoever wants that answer rather than being changed at midnight without a
-build.
+**one mismatch, now fixed (6eef424).** the module comment said "plain words match anywhere", but
+`parse` joined every plain word into one needle separated by single spaces and `matches` did one
+substring test on it. so a search for `hello world` found only a message where those two words were
+adjacent and in that order: not "world, hello", not "hello there world". the comment and the code
+now agree on all-words: `Query` holds a `Vec<String>` of words and every one of them has to be in
+the body, in any order, which is how discord's own search reads a query. tests
+`every_word_has_to_be_there_and_the_order_does_not_matter`, and the older one-word tests still hold.
 
-**one gap, smaller.** `has:link` looks for `http://` or `https://` in the message body
-(`search.rs:103`), so a message whose only link arrived as an embed - a bot's card, a link discord
-unfurled - does not count as having a link. the embeds are on the message and could be asked.
+**one gap, also fixed in the same commit.** `has:link` looked only for `http://` or `https://` in the
+body, so a message whose only link arrived as a card - a bot's embed, a link discord unfurled - did
+not count as having a link. the embeds are on the message, and now they are asked
+(`a_link_that_came_as_a_card_is_still_a_link`).

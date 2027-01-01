@@ -1563,6 +1563,22 @@ from it got no day over it and no time on it. both use `.earliest()` now, so suc
 filed under the first of its two times. not testable as it stands: which hour is repeated depends
 on the machine's zone, and the test would have to know it.
 
+### the highlight is an index into the filtered list, not into the list
+
+`Overlay::selected` is read through `filtered()`: `run.rs` asks `overlay.filtered().get(overlay.selected)`
+for the row under the cursor in the inbox, the emoji picker and the action lists. it was clamped
+against `items.len()` in four places that rebuild a list and try to keep the cursor where it was
+(downloads, the profile card, the people list, the poll list). those are two different numbers:
+with a filter typed `filtered()` is shorter, and `filtered()` also stops at `shown`, so a list drawn
+in pages was already longer than what is on screen. a list rebuilt under a typed filter therefore
+left the cursor past the end - nothing highlighted, and the press doing nothing until an arrow key
+was pressed.
+
+`Overlay::clamp_selection()` (`app.rs`, next to `move_selection`) clamps against the list that is
+actually read, and the four rebuilds use it. test
+`a_list_that_shrinks_under_a_typed_filter_keeps_the_cursor_on_a_row`. `move_selection` itself is
+six lines and right: it does nothing on an empty list and clamps otherwise.
+
 ### a bulk delete says one message and means many
 
 `MESSAGE_DELETE_BULK` reads `ids[0]` and sends a single `MessageDeleted`. the cache drops every one

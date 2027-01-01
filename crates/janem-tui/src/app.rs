@@ -2554,6 +2554,15 @@ impl Overlay {
         }
         self.selected = (self.selected as isize + delta).clamp(0, len as isize - 1) as usize;
     }
+
+    /// put the highlight back on a row that is there. the rows are read through the filter, and
+    /// only the first `shown` of them are drawn, so it is that list and not `items` that says how
+    /// many there are: a list rebuilt under a typed filter used to leave the cursor past the end,
+    /// with nothing highlighted and the press doing nothing at all
+    pub fn clamp_selection(&mut self) {
+        let last = self.filtered().len().saturating_sub(1);
+        self.selected = self.selected.min(last);
+    }
 }
 
 /// a share being watched, already reduced to brightness blocks, so the interface can
@@ -8041,5 +8050,19 @@ mod keymap_filter_tests {
             overlay.filtered().is_empty(),
             "a heading matched as if it were words"
         );
+    }
+
+    #[test]
+    fn a_list_that_shrinks_under_a_typed_filter_keeps_the_cursor_on_a_row() {
+        let mut app = App::new(Theme::default());
+        app.open_overlay(OverlayKind::Keymap);
+        let overlay = app.overlay.as_mut().expect("the keys list is open");
+        overlay.query = "deafen".to_owned();
+        let rows = overlay.filtered().len();
+        assert!(rows > 0, "the filter found nothing to be on");
+        // the cursor was on a row the filter has just taken away
+        overlay.selected = rows + 5;
+        overlay.clamp_selection();
+        assert!(overlay.selected < rows, "the cursor is past the end of what is drawn");
     }
 }

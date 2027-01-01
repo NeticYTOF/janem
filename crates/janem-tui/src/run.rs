@@ -2110,7 +2110,8 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 let at = app.overlay.as_ref().map(|overlay| overlay.selected).unwrap_or(0);
                 app.open_overlay(OverlayKind::Downloads);
                 if let Some(overlay) = &mut app.overlay {
-                    overlay.selected = at.min(overlay.items.len().saturating_sub(1));
+                    overlay.selected = at;
+                    overlay.clamp_selection();
                 }
                 return Action::None;
             }
@@ -2164,7 +2165,8 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 let at = app.overlay.as_ref().map(|overlay| overlay.selected).unwrap_or(0);
                 app.open_overlay(OverlayKind::Profile);
                 if let Some(overlay) = &mut app.overlay {
-                    overlay.selected = at.min(overlay.items.len().saturating_sub(1));
+                    overlay.selected = at;
+                    overlay.clamp_selection();
                 }
                 return Action::None;
             }
@@ -7093,7 +7095,8 @@ fn pick_people(app: &mut App) -> Action {
     app.open_overlay(OverlayKind::People);
     if let Some(overlay) = &mut app.overlay {
         overlay.query = query;
-        overlay.selected = index.min(overlay.items.len().saturating_sub(1));
+        overlay.selected = index;
+        overlay.clamp_selection();
     }
     Action::None
 }
@@ -7291,7 +7294,8 @@ fn tick_poll(app: &mut App) {
     }
     app.open_overlay(OverlayKind::Poll);
     if let Some(overlay) = &mut app.overlay {
-        overlay.selected = on.min(overlay.items.len().saturating_sub(1));
+        overlay.selected = on;
+        overlay.clamp_selection();
     }
 }
 

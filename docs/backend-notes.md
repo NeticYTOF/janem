@@ -2210,3 +2210,41 @@ it - so the number to record is not "334 passed" but "334 passed with the defaul
 `--features dave` separately".
 
 audio and video stay a written-down gap. No C toolchain tonight.
+
+## The ranking, redone: production lines per test
+
+Two methods, and they agree about everything that matters. The first counts the lines before the
+first `#[cfg(test)]`; the second walks each `#[cfg(test)]` block to its closing brace and counts
+the lines inside it as test lines. The second is the better one and is what the numbers below
+are, with the caveat that both are line attributions rather than measurements - a brace in a
+string inside a test would fool either.
+
+  file              | production | tests | production lines per test
+  ui/popup.rs       |      1,157 |     2 | 578
+  scenery/scenes.rs |      1,489 |     3 | 496
+  ui/write.rs       |        463 |     2 | 232
+  ui/talk.rs        |      1,712 |     8 | 214
+  ui/status.rs      |        194 |     1 | 194
+  ui/text.rs        |        183 |     1 | 183
+  ui/forum.rs       |        172 |     1 | 172
+  ui/side.rs        |      1,165 |     7 | 166
+  sharp.rs          |        822 |     6 | 137
+  ui/head.rs        |         86 |     1 |  86
+  keymap.rs         |      1,733 |    21 |  83
+  paint.rs          |        618 |     6 | 103
+  app.rs            |      7,540 |    29 | 260 (or 1,516 and 52 by the other method)
+
+and at the other end: media.rs 36, markdown.rs 29, run.rs 19, notify.rs 18, ui.rs **4** - 440
+production lines with 117 tests. The two files I had ranked worst, run.rs and app.rs, are near
+the top of the best-covered list once their tests stop being counted as code.
+
+What this changes: the aim was right and the order was wrong. The thinnest file in the crate is
+**ui/popup.rs**, 1,157 production lines with two tests, and it is the file where tonight's
+reading stopped at `draw` and left `rows()` (720-988, 268 lines) and `typing_line` (477-689, 212
+lines) unread. That is where the next read starts, and it is worth more than any further pass
+over app.rs.
+
+The general lesson, written down because I got it wrong twice tonight: a file's length says
+nothing about how much of it is code, and `Get-Content | Measure` plus a grep for `#[test]`
+measure two different things. The number to rank by is production lines per test, and it has to
+be computed rather than estimated.

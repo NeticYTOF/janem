@@ -1847,3 +1847,22 @@ text, and the card is rebuilt every frame while it is open.
 characters. the callers pass generous widths to a wrapping card so nothing is visibly wrong, but a
 caller that reserved exactly `max` cells would be one over. that is a rendering decision, so it
 belongs to whoever owns the drawing.
+
+## the next list, in the order it will be read (written 2 january)
+
+1. `auth.rs` - 301 lines, unread, and it keeps the token that `sign_in.rs` obtains. the same
+   question as there: what it does, what it does not handle, and what it does with a token it
+   cannot use.
+2. `login_driver.rs` - 155 lines, the other half of the way in.
+3. `search.rs` - 247 lines; search results become rows, and nothing has read how.
+4. `qr_login.rs` - 355 lines, and the one ignored test in the gate lives here because it talks to
+   discord.
+5. `barred.rs` (93) and `chore.rs` (162) - what an account may and may not do, which is the backend
+   under item 10 of `docs/ui-pending-rework.md`.
+6. the small unread ones together: `update.rs` (82), `diary.rs` (62), `translate.rs` (50),
+   `playing.rs` (152).
+7. the interface's `ui/` modules, read for this doc only: the window runs their tests for the first
+   time, and a red suite needs somewhere to look.
+
+each one is read the way the others were - what it does, what it does not handle, and a test named
+after the rule for anything that changes.

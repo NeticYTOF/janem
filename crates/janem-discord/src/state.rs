@@ -1078,6 +1078,8 @@ impl Cache {
         self.typing.remove(&id);
         self.read_state.remove(&id);
         self.followed.remove(&id);
+        self.hidden.remove(&id);
+        self.calls.remove(&id);
     }
 
     fn remember_user(&mut self, user: &User) {
@@ -1309,11 +1311,21 @@ impl Cache {
             return;
         };
         let still: HashSet<u64> = sent.iter().filter_map(|raw| id_in(raw, "id")).collect();
-        self.channels.retain(|id, known| {
-            // a thread is not sent with the channels, and goes with the one it is in
-            let of = if matches!(known.kind, 10..=12) { known.parent_id } else { Some(*id) };
-            known.guild_id != Some(guild) || of.is_none_or(|id| still.contains(&id.0))
-        });
+        let gone: Vec<ChannelId> = self
+            .channels
+            .values()
+            .filter(|known| known.guild_id == Some(guild))
+            .filter(|known| {
+                // a thread is not sent with the channels, and goes with the one it is in
+                let of = if matches!(known.kind, 10..=12) { known.parent_id } else { Some(known.id) };
+                of.is_none_or(|id| !still.contains(&id.0))
+            })
+            .map(|known| known.id)
+            .collect();
+        // a channel deleted while nobody was listening leaves nothing behind under its id
+        for channel in gone {
+            self.lose(channel);
+        }
     }
 
     /// which threads of a server sent whole this account is in
@@ -2147,23 +2159,32 @@ impl Cache {
     fn leave(&mut self, id: GuildId) {
         self.guilds.retain(|g| g.id != id);
         self.emoji_turn += 1;
-        let (messages, typing, read) = (&mut self.messages, &mut self.typing, &mut self.read_state);
-        self.channels.retain(|channel, c| {
-            let stays = c.guild_id != Some(id);
-            if !stays {
-                messages.remove(channel);
-                typing.remove(channel);
-                read.remove(channel);
-            }
-            stays
-        });
-        let channels = &self.channels;
-        self.gaps.retain(|channel, _| channels.contains_key(channel));
-        self.hidden.retain(|channel| channels.contains_key(channel));
+        let gone: Vec<ChannelId> = self
+            .channels
+            .values()
+            .filter(|channel| channel.guild_id == Some(id))
+            .map(|channel| channel.id)
+            .collect();
+        // a channel goes the same way whether its server was left or the channel was deleted:
+        // everything held under it goes with it, a call in it included
+        let mut by_id: HashSet<u64> = gone.iter().map(|channel| channel.0).collect();
+        by_id.insert(id.0);
+        for channel in gone {
+            self.lose(channel);
+        }
         self.members.remove(&id);
         self.joined.remove(&id);
         self.crowds.remove(&id);
         self.takes.remove(&id);
+        self.onboarding.remove(&id);
+        self.listed.remove(&id);
+        self.wondered.retain(|(guild, _)| *guild != id);
+        self.hushed_everyone.remove(&id);
+        self.hushed_roles.remove(&id);
+        // what this account wanted told of there is kept under the server, a category or a
+        // channel, and joining again should not bring any of it back
+        self.muted.retain(|at, _| !by_id.contains(at));
+        self.levels.retain(|at, _| !by_id.contains(at));
         self.presences.retain(|(guild, _), _| *guild != id);
         self.voice.retain(|(guild, _), _| *guild != id);
     }
@@ -3706,8 +3727,44 @@ mod tests {
             .unwrap();
         cache.apply("MESSAGE_CREATE", &message_json(1, 7, "hey")).unwrap();
         cache.apply("PRESENCE_UPDATE", &json!({ "user": "9", "guild_id": "5", "status": "online" })).unwrap();
+        // a call going on in one of its channels, and somebody typing in it
+        cache.apply("CALL_CREATE", &json!({ "channel_id": "7", "ringing": ["1"] })).unwrap();
+        cache.apply("TYPING_START", &json!({ "channel_id": "7", "user_id": "9" })).unwrap();
+        assert!(cache.rings(ChannelId(7)), "it is ringing while the server is there");
         cache.apply("GUILD_DELETE", &json!({ "id": "5" })).unwrap();
         assert!(cache.messages.is_empty() && cache.presences.is_empty() && cache.channels.is_empty());
+        assert!(!cache.rings(ChannelId(7)), "a call in a channel that is gone is not ringing");
+        assert!(cache.calls().next().is_none() && cache.typing(ChannelId(7)).is_empty());
+    }
+
+    #[test]
+    fn a_channel_that_went_while_nobody_was_listening_takes_everything_with_it() {
+        let mut cache = Cache::new();
+        cache
+            .apply(
+                "GUILD_CREATE",
+                &json!({ "id": "5", "name": "here", "channels": [
+                    { "id": "7", "guild_id": "5", "type": 0 },
+                    { "id": "8", "guild_id": "5", "type": 0 } ] }),
+            )
+            .unwrap();
+        for channel in [7, 8] {
+            cache.apply("MESSAGE_CREATE", &message_json(channel, channel, "hey")).unwrap();
+        }
+        cache.apply("MESSAGE_ACK", &json!({ "channel_id": "7", "message_id": "7" })).unwrap();
+        cache.apply("TYPING_START", &json!({ "channel_id": "7", "user_id": "9" })).unwrap();
+        // the next whole server does not have 7 in it, which is what a channel deleted while
+        // janem was shut looks like
+        cache
+            .apply(
+                "GUILD_CREATE",
+                &json!({ "id": "5", "name": "here", "channels": [{ "id": "8", "guild_id": "5", "type": 0 }] }),
+            )
+            .unwrap();
+        assert!(cache.conversation(ChannelId(7)).next().is_none(), "nothing is held of it");
+        assert!(cache.read_state(ChannelId(7)).is_none(), "and nothing was read of it");
+        assert!(cache.typing(ChannelId(7)).is_empty() && cache.gaps(ChannelId(7)).is_empty());
+        assert_eq!(cache.conversation(ChannelId(8)).count(), 1, "the one still there is untouched");
     }
 
     #[test]

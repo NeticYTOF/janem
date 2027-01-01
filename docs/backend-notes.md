@@ -1228,12 +1228,27 @@ this is not applied. the batch for the next window is closed at ten tests and on
 and this would be an eleventh change in a tree nobody has compiled yet. it goes at the front of
 the list after the window is green.
 
-### and the one from the first reading that is still open
+### the reader that stalls, and the policy decided for it (1 Jan)
 
 the reader that stalls (`gateway.rs:311-312`): `waiting` is unbounded and has no drop policy, so a
 ui that stops reading lets every dispatch in every channel pile up behind it, and the client loop
-cannot see `shutdown.changed()` while it is parked in an `events.send`. the shape of a fix is a cap
-on `waiting` with a policy that keeps the events a person would notice (their own message, a
-mention, a call) and drops the rest with one line in the diary saying how many went. that is a
-decision about what matters rather than a mechanical change, so it is written here rather than
-guessed at, and it is the only finding from the original list that nobody has scheduled.
+cannot see `shutdown.changed()` while it is parked in an `events.send`.
+
+**the policy, decided:** four things survive a stall, and everything else is dropped and counted.
+What survives is a message of the person's own, a mention of them, anything to do with a call, and
+anything in the channel currently open. Everything else is dropped while the reader is not
+reading, and the person is told once, in one line, how many went while the interface was stuck.
+Never silence, and never a screen that looks current when it is not.
+
+the reasoning, kept so it does not have to be worked out again: those four are the ones where
+missing something costs a person something they cannot get back by scrolling. their own message is
+the thing they will look for; a mention is aimed at them; a call is live and cannot be replayed
+from history; and the channel they have open is what they are looking at. everything else is
+ambient, and a refetch brings it back, so dropping it costs a scroll rather than an answer.
+
+the shape: `waiting` gets a cap (a few thousand is far more than a stall needs), the forwarding
+task keeps the four kinds and counts the rest, and when the count goes up it sends one
+`ClientEvent` saying how many were dropped and when. that is a new variant on `ClientEvent`, which
+is the only interface change in it, and the status line is where the line belongs because it is
+already the place that says what the connection is doing. not applied: it goes behind the green
+window with everything else in this file.

@@ -291,9 +291,38 @@ fn tries(before: u32, lasted: Duration) -> u32 {
     if lasted >= Duration::from_secs(60) { 1 } else { before.saturating_add(1) }
 }
 
+/// send one message, or say the socket has stopped taking them
+async fn say<W>(write: &mut W, message: WsMessage) -> Result<(), Error>
+where
+    W: futures_util::Sink<WsMessage> + Unpin,
+{
+    say_for(write, message, SEND_PATIENCE).await
+}
+
+/// the same with the deadline handed in, so a test does not sit through ten seconds
+async fn say_for<W>(write: &mut W, message: WsMessage, patience: Duration) -> Result<(), Error>
+where
+    W: futures_util::Sink<WsMessage> + Unpin,
+{
+    match tokio::time::timeout(patience, write.send(message)).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(err)) => Err(Error::Network(err.to_string())),
+        Err(_) => Err(Error::Network("the socket stopped taking writes".into())),
+    }
+}
+
 /// how long a connection may take to come up. one that is neither made nor refused, as after
 /// a laptop was asleep, would otherwise be waited for until janem is closed
 const PATIENCE: Duration = Duration::from_secs(20);
+
+/// how long the socket gets to take one message. a write on a half-open connection does not
+/// fail, it waits: the kernel holds the bytes until its send buffer fills and then the write
+/// parks, with no tick and no ack check behind it, so the loop sits there while the status line
+/// still says connected. discord's heartbeat is about 41 s and an unanswered beat already costs a
+/// reconnect, so this only has to be short enough to name the real cause first and long enough
+/// never to fire on a healthy socket, where a message of a few hundred bytes goes out in
+/// milliseconds
+const SEND_PATIENCE: Duration = Duration::from_secs(10);
 
 /// run the socket loop until the shutdown token fires. `presence` is what to appear as from
 /// the start, and any that is sent later takes its place
@@ -421,10 +450,7 @@ async fn connect_once(
     } else {
         identify(token, presence)
     };
-    write
-        .send(WsMessage::Text(first.to_string().into()))
-        .await
-        .map_err(|e| Error::Network(e.to_string()))?;
+    say(&mut write, WsMessage::Text(first.to_string().into())).await?;
 
     let mut heartbeat_timer = tokio::time::interval(interval);
     heartbeat_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -445,10 +471,8 @@ async fn connect_once(
                         resumable: session.resumable(),
                     });
                 }
-                write
-                    .send(WsMessage::Text(heartbeat(session.sequence).to_string().into()))
-                    .await
-                    .map_err(|e| Error::Network(e.to_string()))?;
+                let beat = WsMessage::Text(heartbeat(session.sequence).to_string().into());
+                say(&mut write, beat).await?;
                 awaiting_ack = true;
                 last_heartbeat = std::time::Instant::now();
             }
@@ -461,10 +485,7 @@ async fn connect_once(
                         if payload["op"] == op::PRESENCE_UPDATE {
                             *presence = payload.clone();
                         }
-                        write
-                            .send(WsMessage::Text(payload.to_string().into()))
-                            .await
-                            .map_err(|e| Error::Network(e.to_string()))?;
+                        say(&mut write, WsMessage::Text(payload.to_string().into())).await?;
                     }
                     // every sender is gone, so nothing is left to say and the
                     // client is on its way out
@@ -476,8 +497,7 @@ async fn connect_once(
                 let frame = match frame {
                     Some(Ok(WsMessage::Text(text))) => text,
                     Some(Ok(WsMessage::Ping(payload))) => {
-                        write.send(WsMessage::Pong(payload)).await
-                            .map_err(|e| Error::Network(e.to_string()))?;
+                        say(&mut write, WsMessage::Pong(payload)).await?;
                         continue;
                     }
                     Some(Ok(WsMessage::Close(frame))) => {
@@ -524,10 +544,8 @@ async fn connect_once(
                         let _ = signals.send(GatewaySignal::Latency(last_heartbeat.elapsed()));
                     }
                     op::HEARTBEAT => {
-                        write
-                            .send(WsMessage::Text(heartbeat(session.sequence).to_string().into()))
-                            .await
-                            .map_err(|e| Error::Network(e.to_string()))?;
+                        let beat = WsMessage::Text(heartbeat(session.sequence).to_string().into());
+                        say(&mut write, beat).await?;
                     }
                     op::RECONNECT => {
                         return Ok(Outcome::Reconnect {

@@ -1664,6 +1664,29 @@ body that fails to read after the headers arrived is not (`rest.rs:952`). that i
 the second one did run on discord's side - but it is the sort of pair somebody will "tidy" one day
 without noticing which half was meant.
 
+## model.rs: what discord sends, read carefully (read 1 january)
+
+1,374 lines of structs and the handful of custom deserializers that make them survive what discord
+actually writes. the rules, all in the first ninety lines:
+
+- `one` (`model.rs:36`) drops **one** item that will not parse and writes a line in the diary naming
+  the type, rather than failing the page it came in. a hundred good messages are not lost because
+  the hundred and first has a field of the wrong type.
+- `or_default` (`model.rs:50`) reads null as the empty value, because discord writes null where it
+  means nothing.
+- `bits` (`model.rs:69`) takes permissions as a string or as a number: the older api writes one and
+  the current one the other, and a client that takes only one of them reads every permission as
+  none.
+- `whose` (`model.rs:78`) takes a person or only their id, which is what a mention and a reaction
+  carry.
+
+two kinds of time, and they are not the same one: `moment`/`moment_in` (`model.rs:59`) is
+**milliseconds**, for what discord writes as a number, and `Message::at` (`model.rs:1027`) is
+**whole seconds**, parsed from the rfc3339 timestamp, for anything that decides whether one message
+came before another. the day divider takes seconds (`day_label`), the adapter passes `at()` straight
+through, and that pair is right - it is written down because a millisecond value in `day_label`
+would print no date at all rather than a wrong one, and nobody would know why.
+
 ### a bulk delete says one message and means many
 
 `MESSAGE_DELETE_BULK` reads `ids[0]` and sends a single `MessageDeleted`. the cache drops every one

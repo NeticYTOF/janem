@@ -2147,3 +2147,51 @@ What tonight added, by file: write.rs 2 tests, forum.rs 1, head.rs 1, status.rs 
 scenery/canvas.rs 6, scenery/scenes.rs 3, paint.rs 1, talk.rs 1. What it fixed: three live
 panics (canvas of no cells, `chunks_mut(0)`, and `paint` indexing an empty canvas), one latent
 one (a list page starting past the scroll), and eleven saturations across the drawing modules.
+
+## The hole in the gate: what a plain cargo test never compiles
+
+`voice.rs` declares its submodules with feature gates, so a plain `cargo test -p janem-discord`
+compiles seven of the thirteen voice files and none of these:
+
+  file          | lines | tests | behind
+  camera.rs     |   220 |     4 | camera
+  audio.rs      |   467 |     7 | audio
+  capture.rs    |   242 |     8 | video
+  share.rs      |   327 |     7 | video
+  dave.rs       |   494 |    13 | dave
+  receive.rs    |   540 |     9 | audio
+  sender.rs     |   112 |     0 | audio
+
+That is 48 tests, and the thirteen in dave.rs are the encryption every call depends on.
+
+Two more facts that matter for the gate command:
+
+- `packet.rs` and `pretend.rs` ARE compiled without features, but their contents are gated by
+  `#[cfg(feature = "dave")]` - ten sites in packet.rs - so a plain test run exercises the
+  no-encryption fallback rather than the code a call actually uses. Their 13 and 5 tests compile
+  and pass, which is worse than them not compiling: the number says the packet path is covered
+  when what is covered is the stub.
+- `watch.rs`, `stream.rs`, `video.rs` and `share.rs`'s internals are gated by `video` the same
+  way.
+
+So the gate command should gain one flag, and it needs no toolchain:
+
+  cargo test -p janem-discord --features dave
+
+`dave` is `chacha20poly1305`, `davey`, `openmls`, `openmls_basic_credential` and
+`openmls_rust_crypto` - pure Rust, no native code, which is why the feature is separate from
+audio and video in the manifest in the first place. It compiles dave.rs's thirteen tests and
+flips packet.rs and pretend.rs onto the real path. If it does not compile, that is itself the
+finding, and the error will be in the dave path rather than in anything written tonight.
+
+The other two features need a toolchain, and the note is so that the gap is known rather than
+forgotten:
+
+- `audio` brings `cpal` and `audiopus` (a vendored libopus, so a C compiler) and adds audio.rs,
+  receive.rs and sender.rs - 16 more tests.
+- `video` brings `openh264` (built from source, so a C++ compiler) and `xcap`, and `camera`
+  brings `nokhwa` on top of video; between them they add capture.rs, share.rs and the gated
+  halves of watch.rs, video.rs and stream.rs - 19 more tests.
+
+Until the gate runs with `dave`, the honest description of what the 334 passing tests cover is
+"the gateway, the cache, the store and the no-encryption voice control plane". Not the calls.

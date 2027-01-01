@@ -134,6 +134,25 @@ already fixed on this branch.
 15. **`granted` folds every channel's permissions on every role change** - the one place a big
     server could stutter the interface. `state.rs:1428`, `look` at `state.rs:1495`. **Open, shape
     only** - skip a role this account does not hold.
+
+    **Line numbers corrected and the shape made concrete, 2 January.** The dispatch arm is
+    `state.rs:1033-1038`, and the call is `self.look(guild, None)` at 1038; `look` is 1533-1560,
+    `granted` is 1466, `apply_role` is 2047 and `apply_role_delete` is 2059. The 1428 and 1495
+    above were stale. What `look` costs with `only = None`: one `granted` per channel of the
+    server, and each of those folds every role of the server with a scan of the account's own
+    roles inside it - channels times roles times own roles, under the write lock, on the socket
+    thread, for a role event that may not concern this account at all.
+
+    The shape to write, in the dispatch arm: have `apply_role` and `apply_role_delete` answer
+    whether the change can move what this account may see, and call `look` only when it can. That
+    is true when the role is one the account holds - its id in `own.roles`, or the everyone role,
+    which carries the server's own id - **and** its permission bits differ from the ones that were
+    there. A role the account does not hold cannot change `granted`, and a held role whose bits
+    are unchanged cannot either. Two tests already guard the behaviour and must keep passing
+    untouched: `a_role_that_changes_opens_and_closes_channels` (4111) and
+    `the_channels_a_role_closes_are_the_ones_listed_as_closed` (4122). It is still a
+    write-with-a-build item: getting the held-role test wrong hides or shows a channel, which is
+    the one fault here that a green build would not catch.
 16. **A new `ClientEvent` variant compiles without deciding what it does** - the pump ends
     `_ => self.dirty = true` (`run.rs:779`). A note rather than a defect.
 

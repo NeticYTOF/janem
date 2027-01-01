@@ -1687,6 +1687,30 @@ came before another. the day divider takes seconds (`day_label`), the adapter pa
 through, and that pair is right - it is written down because a millisecond value in `day_label`
 would print no date at all rather than a wrong one, and nobody would know why.
 
+## gateway.rs: the socket (read 1 january)
+
+963 lines, and the shape is in its own first paragraph: `run` owns the connection and never returns
+until shutdown - connect, identify or resume, read frames, answer heartbeats, dispatch, and on any
+close decide between resuming and identifying fresh - and everything it decides comes out as a
+`GatewaySignal`, so the client turns that into a connection state without knowing the protocol.
+
+the rules worth knowing, and they are all right:
+
+- resume when there is a session id **and** a sequence, identify otherwise (`Session::resumable`,
+  `gateway.rs:274`); a close code that means the session is gone forces a fresh identify even when
+  both are there (`close_code_needs_fresh_identify`, `gateway.rs:139`).
+- one unanswered heartbeat is a reconnect (`gateway.rs:482`), which is discord's own rule: the ack
+  is due before the next beat, so waiting for two would sit out twice the interval.
+- nothing is said on the socket before the welcome (`gateway.rs:496`), because discord hangs up on
+  whoever speaks first - a status asked for while there was no connection waits rather than being
+  dropped.
+- the identify asks for `"compress": false` (`gateway.rs:156`), which is why a binary frame is
+  ignored on the read side: with compression off there are no events in one, and a client that
+  negotiated it and then dropped binary frames would go quiet for no visible reason.
+- the wait after a failure is 1, 2, 4, 8, 16, then 30 seconds (`backoff`, `gateway.rs:285`), and a
+  connection that held for a minute starts the count again (`tries`, `gateway.rs:293`), so a session
+  left open all day does not end up waiting half a minute after each of discord's own restarts.
+
 ### a bulk delete says one message and means many
 
 `MESSAGE_DELETE_BULK` reads `ids[0]` and sends a single `MessageDeleted`. the cache drops every one

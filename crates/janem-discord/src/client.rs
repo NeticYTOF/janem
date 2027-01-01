@@ -3363,6 +3363,40 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_connection_that_has_been_failing_for_five_minutes_is_offline() {
+        let mut bench = bench("http://127.0.0.1:1");
+        for (failing_for, wanted) in [
+            (Duration::from_secs(299), "reconnecting"),
+            (Duration::from_secs(301), "offline"),
+        ] {
+            bench
+                .signals
+                .send(GatewaySignal::Disconnected {
+                    reason: "gone".to_owned(),
+                    resumable: true,
+                    failing_for,
+                })
+                .await
+                .unwrap();
+            loop {
+                match bench.events.recv().await {
+                    Some(ClientEvent::Connection(state)) => {
+                        let said = match state {
+                            ConnectionState::Reconnecting { .. } => "reconnecting",
+                            ConnectionState::Offline { .. } => "offline",
+                            other => panic!("the wrong state for {failing_for:?}: {other:?}"),
+                        };
+                        assert_eq!(said, wanted, "{failing_for:?}");
+                        break;
+                    }
+                    Some(_) => continue,
+                    None => panic!("the client ended instead of saying where it stands"),
+                }
+            }
+        }
+    }
+
     /// the client's loop with nothing behind it but what a test puts there
     struct Bench {
         commands: mpsc::Sender<Command>,

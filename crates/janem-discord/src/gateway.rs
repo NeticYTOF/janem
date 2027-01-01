@@ -775,6 +775,88 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_run_that_never_reaches_a_welcome_says_how_long_it_has_been_failing() {
+        // a listener that takes the connection and drops it before a hello, so nothing is ever
+        // identified and the failure clock never stops
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let (signals, mut heard) = mpsc::channel(64);
+        let (_stop, stopped) = tokio::sync::watch::channel(false);
+        let (_say, said) = mpsc::unbounded_channel();
+        tokio::spawn(run("t".to_owned(), url, presence_update("online", None), signals, stopped, said));
+        let closing = tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                drop(stream);
+            }
+        });
+        let mut first = None;
+        let mut later = None;
+        while later.is_none() {
+            match heard.recv().await {
+                Some(GatewaySignal::Disconnected { failing_for, .. }) => {
+                    if first.is_none() {
+                        first = Some(failing_for);
+                    } else {
+                        later = Some(failing_for);
+                    }
+                }
+                Some(_) => {}
+                None => panic!("the loop ended instead of trying again"),
+            }
+        }
+        closing.abort();
+        assert!(
+            first.unwrap() < Duration::from_millis(500),
+            "the first one has only just started: {:?}",
+            first
+        );
+        assert!(
+            later.unwrap() > Duration::ZERO,
+            "the second has been failing for the wait between them: {:?}",
+            later
+        );
+    }
+
+    #[tokio::test]
+    async fn a_session_that_reached_a_welcome_starts_the_failure_clock_again() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let (signals, mut heard) = mpsc::channel(64);
+        let (_stop, stopped) = tokio::sync::watch::channel(false);
+        let (_say, said) = mpsc::unbounded_channel();
+        tokio::spawn(run("t".to_owned(), url, presence_update("online", None), signals, stopped, said));
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let hello = json!({ "op": 10, "d": { "heartbeat_interval": 60000 } });
+            ws.send(WsMessage::Text(hello.to_string().into())).await.unwrap();
+            // wait for the identify, say who is being talked to, and hang up at once
+            let _ = ws.next().await;
+            let ready = json!({ "op": 0, "t": "READY", "s": 1, "d": { "session_id": "s" } });
+            ws.send(WsMessage::Text(ready.to_string().into())).await.unwrap();
+            let _ = ws.close(None).await;
+        });
+        let mut welcomed = false;
+        loop {
+            match heard.recv().await {
+                Some(GatewaySignal::Dispatch { name, .. }) if name == "READY" => welcomed = true,
+                Some(GatewaySignal::Disconnected { failing_for, .. }) => {
+                    assert!(welcomed, "the close came before the welcome, so this is the other test");
+                    assert_eq!(
+                        failing_for,
+                        Duration::ZERO,
+                        "a session that was up is not a connection that has been failing"
+                    );
+                    break;
+                }
+                Some(_) => {}
+                None => panic!("the loop ended without saying anything"),
+            }
+        }
+        server.abort();
+    }
+
     #[test]
     fn resume_carries_the_sequence() {
         let payload = resume("t", "sess", 7);

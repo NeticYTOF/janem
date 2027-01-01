@@ -746,3 +746,197 @@ that route (`ratelimit.rs:160-170`), a few lines and a test.
 and the same shape as `global_wait`: `Rest::limiter` (`rest.rs:280-283`) is documented "so
 the client can report a global wait", and nothing calls it either. both halves of the global
 park, the accessor on the limiter and the way out of the rest client, exist and are unused.
+
+## the patch for the half-open write, written out but not applied (1 Jan)
+
+the finding: every send on the gateway socket is `write.send(...).await` with no deadline, so a
+socket that is gone but has not errored parks the whole loop inside the send. no tick, no ack
+check, no `shutdown.changed()`, and the status line goes on saying connected. this is the exact
+patch, in the order it applies. nothing below is in the tree.
+
+### 1. the deadline, beside `PATIENCE` (gateway.rs:296)
+
+```rust
+/// how long the socket gets to take one message. a write on a half-open connection does not
+/// fail, it waits: the kernel holds the bytes until its send buffer fills and then the write
+/// parks, with no tick and no ack check behind it. discord's heartbeat is about 41 s and an
+/// unanswered beat already costs a reconnect, so this only has to be short enough to name the
+/// real cause first, and long enough never to fire on a healthy socket, where a message of a
+/// few hundred bytes goes out in milliseconds
+const SEND_PATIENCE: Duration = Duration::from_secs(10);
+```
+
+why ten seconds: a healthy write of a heartbeat or a presence payload is microseconds to
+milliseconds, so 10 s is three or four orders of magnitude of headroom; and it is a quarter of
+discord's ~41 s heartbeat interval, so it fires before the ack check would and the reason on the
+Disconnected signal names the truth ("stopped taking writes") rather than "heartbeat not
+acknowledged". anything under a second risks firing on a slow machine mid-GC; anything over
+about 20 s lets the ack check speak first.
+
+### 2. the helper, after `tries` (gateway.rs:290-293)
+
+```rust
+/// send one message, or say the socket has stopped taking them
+async fn say<W>(write: &mut W, message: WsMessage) -> Result<(), Error>
+where
+    W: futures_util::Sink<WsMessage> + Unpin,
+{
+    say_for(write, message, SEND_PATIENCE).await
+}
+
+/// the same with the deadline handed in, so a test does not sit through ten seconds
+async fn say_for<W>(write: &mut W, message: WsMessage, patience: Duration) -> Result<(), Error>
+where
+    W: futures_util::Sink<WsMessage> + Unpin,
+{
+    match tokio::time::timeout(patience, write.send(message)).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(err)) => Err(Error::Network(err.to_string())),
+        Err(_) => Err(Error::Network("the socket stopped taking writes".into())),
+    }
+}
+```
+
+`futures_util::SinkExt` is already imported (gateway.rs:11), and `Duration` too (gateway.rs:9),
+so no new imports.
+
+a stuck write comes back as `Error::Network`, which is the path `run` already has: the Err arm
+(gateway.rs:352-364) sends `GatewaySignal::Disconnected`, clears `session.resume_url` and backs
+off. so nothing downstream changes and the session is still resumable, which is what a
+half-open socket wants.
+
+### 3. the four call sites
+
+heartbeat (gateway.rs:448-451):
+```rust
+                write
+                    .send(WsMessage::Text(heartbeat(session.sequence).to_string().into()))
+                    .await
+                    .map_err(|e| Error::Network(e.to_string()))?;
+```
+becomes
+```rust
+                say(&mut write, WsMessage::Text(heartbeat(session.sequence).to_string().into()))
+                    .await?;
+```
+
+whatever the interface asked to say (gateway.rs:464-467):
+```rust
+                        write
+                            .send(WsMessage::Text(payload.to_string().into()))
+                            .await
+                            .map_err(|e| Error::Network(e.to_string()))?;
+```
+becomes
+```rust
+                        say(&mut write, WsMessage::Text(payload.to_string().into())).await?;
+```
+
+pong (gateway.rs:479-480):
+```rust
+                        write.send(WsMessage::Pong(payload)).await
+                            .map_err(|e| Error::Network(e.to_string()))?;
+```
+becomes
+```rust
+                        say(&mut write, WsMessage::Pong(payload)).await?;
+```
+
+the reply to a server heartbeat (gateway.rs:526-530):
+```rust
+                    op::HEARTBEAT => {
+                        write
+                            .send(WsMessage::Text(heartbeat(session.sequence).to_string().into()))
+                            .await
+                            .map_err(|e| Error::Network(e.to_string()))?;
+                    }
+```
+becomes
+```rust
+                    op::HEARTBEAT => {
+                        say(&mut write, WsMessage::Text(heartbeat(session.sequence).to_string().into()))
+                            .await?;
+                    }
+```
+
+and a fifth of the same shape, outside the four because it is before the loop: the identify or
+resume frame (gateway.rs:424-427)
+```rust
+    write
+        .send(WsMessage::Text(first.to_string().into()))
+        .await
+        .map_err(|e| Error::Network(e.to_string()))?;
+```
+becomes
+```rust
+    say(&mut write, WsMessage::Text(first.to_string().into())).await?;
+```
+`PATIENCE` (gateway.rs:376-388) wraps the connect and the hello and nothing else, so this send
+is as unbounded as the other four and belongs in the same patch.
+
+### 4. what the status line does while it waits
+
+for up to ten seconds nothing changes and the foot still says ready, because the loop is parked
+inside the send and has not reported anything. that is the cost of this patch and it is the
+honest one: ten seconds of a stale "connected" instead of forever. when the deadline fires the
+existing path runs unchanged: `run` sends `Disconnected { reason: "the socket stopped taking
+writes", resumable }`, the client sets `ConnectionState::Reconnecting { resumable }`
+(client.rs:1233-1237), and the foot switches to "reconnecting, the session resumes"
+(app.rs:5538-5540) with its timer starting at run.rs:836. no drawing changes, no new state.
+
+### 5. the test, and the honest word on "fails today"
+
+there is no test in the tree that fails today for these four sites, and it is worth saying why
+rather than pretending: the hang is inside `Sink::send`, which today has no seam to hand a stuck
+sink to, and a socket-level test cannot fill a kernel send buffer with 100-byte heartbeats in
+bounded time, so no test can reach it from outside. the seam is part of the patch.
+
+with the patch, this goes in `gateway.rs`'s tests and takes 20 ms:
+
+```rust
+    #[tokio::test]
+    async fn a_socket_that_will_not_take_a_write_ends_the_connection_instead_of_hanging() {
+        /// a sink that is never ready: what a half-open connection's send buffer looks like
+        struct Stuck;
+        impl futures_util::Sink<WsMessage> for Stuck {
+            type Error = tokio_tungstenite::tungstenite::Error;
+            fn poll_ready(
+                self: std::pin::Pin<&mut Self>,
+                _: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<Result<(), Self::Error>> {
+                std::task::Poll::Pending
+            }
+            fn start_send(self: std::pin::Pin<&mut Self>, _: WsMessage) -> Result<(), Self::Error> {
+                unreachable!("nothing is ever ready to take one")
+            }
+            fn poll_flush(
+                self: std::pin::Pin<&mut Self>,
+                _: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<Result<(), Self::Error>> {
+                std::task::Poll::Pending
+            }
+            fn poll_close(
+                self: std::pin::Pin<&mut Self>,
+                _: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<Result<(), Self::Error>> {
+                std::task::Poll::Pending
+            }
+        }
+        let mut stuck = Stuck;
+        let said = say_for(&mut stuck, WsMessage::Text("{}".into()), Duration::from_millis(20)).await;
+        match said {
+            Err(Error::Network(why)) => assert!(why.contains("stopped taking writes"), "{why}"),
+            other => panic!("a stuck socket has to end the wait, and it gave {other:?}"),
+        }
+    }
+```
+
+written before the helper it does not compile, which is the red; after the helper it is green in
+20 ms. anyone applying this who wants a red test first gets it by writing the test first and
+watching it fail to find `say_for`.
+
+### 6. what to run when it is applied
+
+`cargo test -p janem-discord` is the cheap proof and it is known to link on this machine
+(334 passed at 06:33 on 1.3 GB, see "Where the gate stands, 1 Jan"). the gateway's tests are in
+that crate, so the patch is provable without the workspace link that dies.

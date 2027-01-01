@@ -6913,6 +6913,13 @@ fn pick_profile(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
     let Some(item) = picked else {
         return Action::None;
     };
+    // a row does what it says only when the card built it to do something: every one of those
+    // rows carries the enter key, and the rows that are the person's own words - their name,
+    // their handle, what they are doing - carry their status mark or nothing. so a member
+    // called "sign out" is a member with that name rather than the way out of the client
+    if item.key.as_deref() != Some("enter") {
+        return Action::None;
+    }
     if item.label == "sign out" {
         return ask_to_sign_out(app, OverlayKind::Profile);
     }
@@ -20357,6 +20364,25 @@ mod tests {
             (app.post_index, app.older_dry),
             (0, (0, 0)),
             "and the cursor is at the top of what is left, not on the fourth row of four"
+        );
+    }
+
+    /// a row does what it says only when the card built it to do something. a member whose
+    /// name is "sign out" puts that name on their card's first row, and the first row is not
+    /// a row that does anything - it is the person
+    #[test]
+    fn a_member_named_sign_out_does_not_sign_the_account_out() {
+        let mut app = App::new(Theme::default());
+        let row = crate::app::OverlayItem {
+            label: "sign out".to_owned(),
+            // what the name row carries where a row that does something carries the key
+            key: Some("online".to_owned()),
+            description: None,
+        };
+        assert_eq!(pick_profile(&mut app, Some(&row)), Action::None);
+        assert!(
+            !app.confirm_signout,
+            "a member called sign out is a member, not the way out of the client"
         );
     }
 

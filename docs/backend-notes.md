@@ -1174,3 +1174,66 @@ one wrapper, one `observe` branch, one removed field from nine structs, and ten 
 places are the `Sink` bound on `say` (`futures_util::Sink<WsMessage> + Unpin`, and `&mut W` going
 through `SinkExt::send`) and the `Stuck` sink in its test, which is the only hand written `Sink` in
 the crate.
+
+## the same shape on the voice socket, found after the gateway was fixed (1 Jan)
+
+the gateway's sends now have a deadline. the voice control loop's do not, and the loop's own
+liveness check cannot run while one of them is parked, so a call can hang in exactly the way the
+gateway used to.
+
+`control_loop` (`voice.rs:730-792`) writes on five paths, all `write.send(...).await` with no
+timeout: the dave key package before the loop (`voice.rs:738`), the replies to frames that arrived
+during the handshake (`:745`), whatever the call asks it to say (`:756`), the heartbeat itself
+(`:765`), and the replies to every frame after that (`:783`).
+
+the loop does have a liveness check that the gateway lacked: two unanswered beats and it says
+"the voice server stopped answering" (`voice.rs:760-763`). but the check lives in the same select
+as the sends, so a send that never completes stops the beat from ever being sent, and the check
+that would have caught the dead socket is the thing being starved. that is the same failure the
+gateway had, one layer down, and it is worse here because a person is sitting in a call waiting
+for someone to speak.
+
+the handshake sends (`voice.rs:425`, `:463`) are covered already: `connect` wraps the whole
+handshake in `HANDSHAKE_TIMEOUT` (`voice.rs:376-395`). it is only the loop after it that is open.
+
+the fix is the one already written for the gateway, in this file's own words: a helper that sends
+with a deadline and reports the two failures differently, so the loop says which happened.
+
+```rust
+/// how long the voice socket gets to take one message before the call is taken to be gone. the
+/// beat is the only other way to notice, and a parked send starves it, so this has to be shorter
+/// than two beats or it will never be the one that speaks
+const SAY_PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
+
+async fn say<W>(write: &mut W, message: Message) -> Result<(), ()>
+where
+    W: futures_util::Sink<Message> + Unpin,
+{
+    match tokio::time::timeout(SAY_PATIENCE, write.send(message)).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(_)) | Err(_) => Err(()),
+    }
+}
+```
+
+and the five sites become `if say(&mut write, reply).await.is_err() { return quiet(); }`, with the
+beat arm using `lost("the voice socket stopped taking writes")` so the status line says what
+happened rather than "went quiet".
+
+one test, and it does not need a socket: the same `Stuck` sink the gateway's test uses, asserting
+that `say` gives up in 20 ms when the patience is handed in. that means the helper takes the
+patience as an argument like `say_for` does, for the same reason.
+
+this is not applied. the batch for the next window is closed at ten tests and one removed field,
+and this would be an eleventh change in a tree nobody has compiled yet. it goes at the front of
+the list after the window is green.
+
+### and the one from the first reading that is still open
+
+the reader that stalls (`gateway.rs:311-312`): `waiting` is unbounded and has no drop policy, so a
+ui that stops reading lets every dispatch in every channel pile up behind it, and the client loop
+cannot see `shutdown.changed()` while it is parked in an `events.send`. the shape of a fix is a cap
+on `waiting` with a policy that keeps the events a person would notice (their own message, a
+mention, a call) and drops the rest with one line in the diary saying how many went. that is a
+decision about what matters rather than a mechanical change, so it is written here rather than
+guessed at, and it is the only finding from the original list that nobody has scheduled.

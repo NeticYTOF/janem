@@ -2633,6 +2633,12 @@ card whose first row opens a direct message instead of doing nothing. it is not 
 worst is being signed out, and the sign-in is a screen away - but it is the wrong row doing an
 action, which is the class of thing this file has been careful about everywhere else.
 
+a note for whoever adds a `ClientEvent` variant: the event pump in `run.rs` ends with `_ => self.dirty = true`
+(`run.rs:779`). most events need only a redraw, because the cache already has the change, so that is the
+right default - but it means a new variant compiles without anybody deciding what it should do. if the
+answer is "just redraw", nothing is needed; if it is anything else, the arm has to be written, and the
+compiler will not ask.
+
 it is in the people list too: `pick_people` (`run.rs:7064`) asks whether the picked row's label is
 "start the group dm" before it treats the row as a person, and that list's rows are names as well.
 

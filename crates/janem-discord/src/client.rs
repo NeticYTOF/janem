@@ -751,6 +751,11 @@ pub enum ClientEvent {
         messages: Vec<Message>,
         /// is there more before these
         more: bool,
+        /// whether what this page holds starts at the beginning of the channel, when the page
+        /// can say. `Some(false)` is a page read from a file that was cut back to its newest end,
+        /// so the oldest message in it is not the first thing said there; `None` is a page that
+        /// came from the network, which knows nothing about the top
+        begins_here: Option<bool>,
     },
     /// the page around a message was asked for, and this is over
     Jumped {
@@ -3037,11 +3042,14 @@ async fn handle_command(
                                     let _ = guard.keep_message(&body);
                                 }
                             }
+                            // the file this page came out of knows whether its top was cut off
+                            let begins_here = store.begins_here(channel_id).ok();
                             let _ = events
                                 .send(ClientEvent::HistoryPage {
                                     channel_id,
                                     messages: known,
                                     more: true,
+                                    begins_here,
                                 })
                                 .await;
                         }
@@ -3073,7 +3081,7 @@ async fn handle_command(
                         }
                     }
                     let _ = events
-                        .send(ClientEvent::HistoryPage { channel_id, messages, more })
+                        .send(ClientEvent::HistoryPage { channel_id, messages, more, begins_here: None })
                         .await;
                     if let Some(last) = cache.read(|cache| cache.overtaken(channel_id)) {
                         let reading = Reading::default();

@@ -959,7 +959,9 @@ from zero each time (`run.rs:834-837`).
 
 the fix is one number the gateway learns and one branch the client takes.
 
-**the interface change, for the decision, not made:** `GatewaySignal::Disconnected` gains a field.
+**the interface change, approved on 1 Jan:** `GatewaySignal::Disconnected` gains a field. it was
+approved as written, with `OFFLINE_AFTER` staying a constant carrying the reasoning beside it so a
+wrong number is one number in one place rather than a decision taken twice.
 
 ```rust
     /// the server closed and the session may be resumable

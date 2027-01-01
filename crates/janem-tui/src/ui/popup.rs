@@ -1200,6 +1200,20 @@ mod tests {
         );
     }
 
+    /// the viewer's own width is the card's less its two edges and two cells of inset, and a
+    /// card narrower than that has none to give: it is taken as it is rather than assumed to
+    /// be more than four, which is what the subtraction did
+    #[test]
+    fn a_picture_card_narrower_than_its_own_edges_draws() {
+        let app = App::new(Theme::default());
+        let viewer = Overlay::of(OverlayKind::Viewer, Vec::new());
+        // three columns is narrower than the two edges and the inset together
+        let area = Rect::new(0, 0, 3, 4);
+        let mut buf = Buffer::empty(area);
+        draw_picture(&mut buf, &app, &viewer, area);
+        assert_eq!(buf.area, area, "the card is drawn inside the room it was given");
+    }
+
     #[test]
     fn a_popup_in_a_narrow_window_draws_and_does_not_fall_over() {
         let app = App::new(Theme::default());

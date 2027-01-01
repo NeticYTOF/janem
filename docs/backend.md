@@ -23,8 +23,17 @@ Ready      -> Reconnecting     socket dropped, we will retry
 Reconnecting -> Resuming       we still hold a session id and sequence
 Resuming   -> Ready            resumed, replay follows
 Resuming   -> Reconnecting     resume refused, next attempt identifies fresh
-Ready      -> Offline          shutdown, or retries exhausted
+Reconnecting -> Offline        no connection has reached a welcome for five minutes
+Offline    -> Ready            a connection finally got through, and the retrying never stopped
 ```
+
+`Offline` is a state and not an ending. The socket loop keeps retrying at the same capped
+backoff whether the state says reconnecting or offline, and the only thing the state changes is
+what the status line can honestly say: under five minutes a person is told it is reconnecting,
+past that they are told it is offline and for how long. The five minutes is `OFFLINE_AFTER` in
+`client.rs`, and the number arrives on the `Disconnected` signal as `failing_for`, measured from
+the last connection that reached a welcome rather than from the last close, so a session that
+keeps flapping never counts as an outage.
 
 The interface draws this state; it never decides it.
 

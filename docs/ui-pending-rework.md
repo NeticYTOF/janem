@@ -1,5 +1,31 @@
 # UI pending rework: what was added since f944e65
 
+## four small backend things, for the first window after 4am
+
+found reading `state.rs` on 1 January, all in `crates/janem-discord/src/state.rs`. none of them is
+built or tested yet; each is one commit and one test.
+
+- **a call in a channel that is gone.** `leave` (`state.rs:2151`) and `drop_gone` (`state.rs:1309`)
+  should call `lose` (`state.rs:1076`) per channel instead of removing a subset by hand, so `calls`
+  and `ended` go with the channel. today `rings` (`state.rs:2342`) answers from `calls` without
+  checking the channel still exists, so a call in a channel of a server that was left keeps
+  ringing. proves it: `a_server_that_is_left_takes_everything_about_it` (`state.rs:3705`) gains one
+  line - `!cache.rings(channel)` - and a new test does the same for a channel that `drop_gone`
+  removes.
+- **the session goes stale.** `apply_ready` takes `session_id` (`state.rs:1108`) and nothing writes
+  it again, so slash-command completion and running one (`client.rs:1813`, `client.rs:1837`) keep
+  the session from sign-in. add `SESSIONS_REPLACE` to the dispatcher and write it. proves it: one
+  test - after a `SESSIONS_REPLACE`, `cache.session()` is the one it named.
+- **the member list of a big server.** `PASSIVE_UPDATE_V1`/`V2` are not handled (`_ => {}` at
+  `state.rs:1070`), and they are what a big server sends instead of `GUILD_MEMBER_LIST_UPDATE`. fold
+  their ops the way `apply_member_list` (`state.rs:1667`) already does. proves it: a passive update
+  with a sync puts the people in the list exactly as a `GUILD_MEMBER_LIST_UPDATE` chunk does.
+- **`granted` costs the whole server.** a role event calls `look(guild, None)` (`state.rs:1495`),
+  which folds roles and overwrites for every channel (`state.rs:1428`), under the write lock, on the
+  socket thread. skip it when the role that changed is not one this account holds and its
+  permissions did not change. proves it: only that the hidden set is unchanged after such a role
+  change - the saving itself needs instrumentation nobody has, so that test is a guard, not a proof.
+
 ## status, 31 December
 
 the UI work described here is stopped, on his instruction. this file is meant to be handed to whoever picks the

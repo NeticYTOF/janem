@@ -269,7 +269,10 @@ impl Sharp {
         }
         if let Some(number) = self.known.get(&key) {
             // the blocks may have been let go of and drawn again since
-            self.marks[usize::from(*number) - 1] = mark;
+            // numbers start at one, because nought is what an absent mark looks like in a
+            // cell's colour. a nought that ever got into this map would write the first
+            // slot rather than subtracting below it in the middle of a frame
+            self.marks[usize::from(*number).saturating_sub(1)] = mark;
             return Some(*number);
         }
         if self.marks.len() >= usize::from(u16::MAX) - 1 {

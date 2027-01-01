@@ -2364,3 +2364,40 @@ rest of tonight's fixes carry one; these do not.
 
 The four popup ones share one fixture; the sharp one is a number rather than a frame and is the
 cheapest. None of them has been run - the window is the first time.
+
+
+## The gate's numbers, counted on this tree (2 January, 04:19)
+
+`docs/window-0400.md` does not exist - the checklist lives in this file, at "the gate" and at
+"the window order, as it now stands" near the end. Its numbers were written across several
+heads and none of them was measured on tonight's tree: 334 appears twice, 344 once, 354 twice,
+"about 1,244" once, 1,247 once, and 805/327/2 from an older head (`7648c69`). They cannot all be
+right and they are not what the gate should be judged against.
+
+Counted from the source at `22ffa9f`, by attribute, across every `.rs` in each crate:
+
+| crate | `#[test]` | `#[tokio::test]` | total | `#[ignore]` |
+| --- | --- | --- | --- | --- |
+| janem-tui | 863 | 0 | **863** | 0 |
+| janem-discord | 362 | 72 | **434** | 3 |
+| janem (bin) | 2 | 0 | **2** | 0 |
+
+**janem-tui has no `[features]` table, so 863 is the number a plain run should report**, and it is
+the one number in this checklist that can be predicted exactly.
+
+**janem-discord cannot be predicted and must be read off the run.** Its default features are
+`keychain` alone; `audio`, `video`, `camera` and `dave` are off by default, and 63 `cfg(feature)`
+lines sit across the crate. The 434 attributes are therefore more than a plain run compiles -
+434 minus the previously recorded 354 is the size of the gated remainder, which is why the plain
+run's number and the dave run's number answer different questions.
+
+So the rule for the gate, replacing every number written here before:
+
+- write down what each run prints, in its own line, with its features named;
+- compare nothing to an old count except janem-tui's 863, and if that is not 863, a test was
+  added or removed by somebody else and the number is still the truth, not a failure;
+- the dave run's number is compared to the plain run's number from the same sitting, and the
+  difference is what `--features dave` adds.
+
+Per file, tonight's additions: `run.rs` 498 -> 501, `app.rs` 29 -> 30, `ui/popup.rs` 2 -> 4,
+`sharp.rs` 6 -> 7.

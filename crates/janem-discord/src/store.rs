@@ -66,8 +66,12 @@ impl Store {
         let within = |id: MessageId| Some(id) > oldest && Some(id) < newest;
         let lost = known.values().filter(|line| !line.gone && within(line.id) && !there.contains(&line.id));
         self.forget(first.channel_id, &lost.map(|line| line.id).collect::<Vec<_>>())?;
+        // a message that is here again is here again: a line saying it was deleted does not make
+        // the page's copy of it stale, it makes the page the thing that says otherwise
         let same = |message: &Message| {
-            known.get(&message.id).is_some_and(|line| line.gone || line.edited_timestamp == message.edited_timestamp)
+            known
+                .get(&message.id)
+                .is_some_and(|line| !line.gone && line.edited_timestamp == message.edited_timestamp)
         };
         self.write(&path, messages.iter().filter(|message| !same(message)))
     }
@@ -191,19 +195,23 @@ impl Store {
     /// an older page can have been written after newer messages, so more lines are read
     /// than asked for, and it is the ids that say which messages are the newest
     pub fn recent(&self, channel: ChannelId, limit: usize) -> Result<Vec<Message>, Error> {
-        let lines = tail(&self.channel_path(channel), (limit * 2).max(200))?;
-        let mut found: BTreeMap<MessageId, Message> = BTreeMap::new();
-        let mut gone = HashSet::new();
-        for line in &lines {
-            if let Ok(message) = serde_json::from_str::<Message>(line) {
-                found.insert(message.id, message);
-            } else if let Some(line) = about(line).filter(|line| line.gone) {
-                gone.insert(line.id);
+        let path = self.channel_path(channel);
+        // a line is not a message: edits and tombstones are lines too, so a channel with a lot of
+        // editing has many lines per message. read further back until there are enough messages or
+        // the file runs out, rather than handing back a short answer that looks like the whole
+        // history
+        let mut want = (limit * 2).max(200);
+        let mut had = 0;
+        loop {
+            let lines = tail(&path, want)?;
+            let found = gather(&lines);
+            if found.len() >= limit || lines.len() <= had {
+                let over = found.len().saturating_sub(limit);
+                return Ok(found.into_values().skip(over).collect());
             }
+            had = lines.len();
+            want = want.saturating_mul(4);
         }
-        found.retain(|id, _| !gone.contains(id));
-        let over = found.len().saturating_sub(limit);
-        Ok(found.into_values().skip(over).collect())
     }
 
     /// every channel this store has history for
@@ -251,6 +259,21 @@ struct Line {
     edited_timestamp: Option<String>,
     #[serde(default)]
     gone: bool,
+}
+
+/// the messages in a run of lines, by id, with the last line about one deciding what became of
+/// it: a tombstone takes a message out and a message that is here again puts it back, because the
+/// last line about one is what it says
+fn gather(lines: &[String]) -> BTreeMap<MessageId, Message> {
+    let mut found: BTreeMap<MessageId, Message> = BTreeMap::new();
+    for line in lines {
+        if let Ok(message) = serde_json::from_str::<Message>(line) {
+            found.insert(message.id, message);
+        } else if let Some(line) = about(line).filter(|line| line.gone) {
+            found.remove(&line.id);
+        }
+    }
+    found
 }
 
 fn about(line: &str) -> Option<Line> {

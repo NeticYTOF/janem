@@ -2019,3 +2019,26 @@ small and self-contained: give each connection an id, keep the id of the one tha
 activity next to the watch channel, and only send `None` on disconnect when the departing
 connection is that one. not written tonight because it changes the signature `talk` and both
 `listen` functions pass, which is three places to get right without a build.
+
+## The next list - the rest of the drawing modules
+
+Written after write.rs, forum.rs, head.rs and status.rs were read and saturated (1327a41,
+7c1942d). Same shape every item: read the file in full, saturate anything that can underflow,
+one test that draws it in a pane narrower than the screen gate allows, a doc entry, and a
+commit. Nothing compiles before a window, so every test here is written and not run.
+
+1. ui/grid.rs (262 lines, no tests). The title row and the divider arithmetic that every
+   pane's width comes from, so a subtraction here is a subtraction everywhere.
+2. notify.rs (252, no tests). The toast stack: placement by height, and a stack of them in a
+   short window is the case nobody draws.
+3. outside.rs (345, no tests). What is drawn over the screen from outside the conversation.
+4. media.rs (694, no tests). Picture sizing and the row count it asks for.
+5. sharp.rs (1047, no tests). The block-picture pipeline: cell arithmetic on a scaled image.
+6. popup.rs rows() (720-988) and typing_line (477-689) - the two big functions in that file
+   still unread. rows() has had its seven saturations; read the rest for what it assumes
+   about the width it was given.
+7. ui.rs's own layout sums. 1992 is `area.bottom() - write::height(...)`, which underflows in
+   an area shorter than three rows; find the rest the same way (grep for ` - ` between two
+   u16 layout values) and doc each for the interface owner unless it is arithmetic only.
+8. The small ones as one batch: plain.rs (65), emoji.rs (126), icons.rs (134), backdrop.rs
+   (125), clipboard.rs (58). Read, and write a test wherever there is a pure function.

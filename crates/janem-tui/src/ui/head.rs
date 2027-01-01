@@ -92,12 +92,17 @@ mod tests {
     fn the_line_over_the_panes_draws_in_a_narrow_window() {
         // the strip is drawn at widths the screen gate never lets it reach: the name, then
         // the version if there is room for it, then nothing left for the middle
-        let mut app = App::new(crate::Theme::default());
+        let app = App::new(crate::Theme::default());
         let area = Rect::new(0, 0, 20, 1);
         let mut buf = Buffer::empty(area);
         draw(&mut buf, &app, area);
         let said: String = (0..area.width).map(|x| buf[(x, 0)].symbol().to_owned()).collect();
-        assert!(said.starts_with("janem"), "the name is not on the strip: {said:?}");
+        // the strip keeps a column of its own before the name, so it is the first word on the
+        // line rather than the first character of it
+        assert!(
+            said.trim_start().starts_with("janem"),
+            "the name is not on the strip: {said:?}"
+        );
         // and at eight columns, where even the version has to give way
         draw(&mut buf, &app, Rect::new(0, 0, 8, 1));
         let said: String = (0..8).map(|x| buf[(x, 0)].symbol().to_owned()).collect();

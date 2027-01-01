@@ -1,19 +1,16 @@
 //! The Discord shapes janem passes around.
 //!
-//! Every struct is a strict reading of what discord sends, plus a `raw` escape
-//! hatch that keeps the original json so a field added tomorrow is not lost. All
-//! of them deserialize leniently: unknown fields are ignored, missing optional
-//! fields are `None`, and a malformed required field is a protocol error, not a
-//! panic.
+//! Every struct is a strict reading of what discord sends. All of them deserialize
+//! leniently: unknown fields are ignored, missing optional fields are `None`, and a
+//! malformed required field is a protocol error, not a panic. A field discord adds
+//! tomorrow is kept only by naming it here; there is no general escape hatch, because
+//! one that nothing fills and nothing reads is a promise the crate does not hold.
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::ids::{AttachmentId, ChannelId, EmojiId, GuildId, MessageId, RoleId, UserId};
-
-/// the untouched json a struct was built from
-pub type Raw = Option<Value>;
 
 /// a list where one thing janem cannot read costs that one thing and not the rest, because
 /// discord adds shapes to everything and a server is worth more than one odd emoji in it
@@ -103,8 +100,6 @@ pub struct User {
     pub bot: Option<bool>,
     #[serde(default)]
     pub system: Option<bool>,
-    #[serde(default)]
-    pub raw: Raw,
 }
 
 /// what discord answers a search with: the hits, grouped by the conversation they
@@ -252,8 +247,6 @@ pub struct Member {
     pub pending: bool,
     #[serde(default, deserialize_with = "or_default")]
     pub flags: u64,
-    #[serde(default)]
-    pub raw: Raw,
 }
 
 /// a role
@@ -273,8 +266,6 @@ pub struct Role {
     pub managed: bool,
     #[serde(default, deserialize_with = "or_default")]
     pub mentionable: bool,
-    #[serde(default)]
-    pub raw: Raw,
 }
 
 impl Role {
@@ -303,8 +294,6 @@ pub struct Emoji {
     /// the only roles that can use it, when there are any
     #[serde(default, deserialize_with = "each")]
     pub roles: Vec<RoleId>,
-    #[serde(default)]
-    pub raw: Raw,
 }
 
 impl Emoji {
@@ -352,8 +341,6 @@ pub struct Attachment {
     pub width: Option<u32>,
     #[serde(default)]
     pub height: Option<u32>,
-    #[serde(default)]
-    pub raw: Raw,
 }
 
 /// a slash command a channel offers
@@ -634,8 +621,6 @@ pub struct Embed {
     pub image: Option<Value>,
     #[serde(default)]
     pub thumbnail: Option<Value>,
-    #[serde(default)]
-    pub raw: Raw,
 }
 
 /// a permission overwrite on a channel
@@ -707,8 +692,6 @@ pub struct Channel {
     /// zero for newest activity first, one for creation order
     #[serde(default)]
     pub default_sort_order: Option<u8>,
-    #[serde(default)]
-    pub raw: Raw,
 }
 
 
@@ -871,8 +854,6 @@ pub struct Message {
     /// what happened has been put in words, so a copy kept on disk is not put in them twice
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) told: bool,
-    #[serde(default)]
-    pub raw: Raw,
 }
 
 /// the mark discord puts on a message that is somebody else's, passed on
@@ -1162,8 +1143,6 @@ pub struct Guild {
     /// what is told to somebody who has not chosen: 0 everything, 1 only mentions
     #[serde(default)]
     pub default_message_notifications: Option<u8>,
-    #[serde(default)]
-    pub raw: Raw,
 }
 
 /// one person's place in voice, as a guild create sends it
@@ -1327,7 +1306,6 @@ mod tests {
             permissions: "0".into(),
             managed: false,
             mentionable: false,
-            raw: None,
         };
         assert_eq!(role.rgb(), Some((0xE3, 0xA4, 0x4B)));
         let plain = Role { color: 0, ..role };

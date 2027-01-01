@@ -392,6 +392,37 @@ mod tests {
     }
 
     #[test]
+    fn a_message_that_comes_back_clears_its_tombstone() {
+        let store = temp_store("comes-back");
+        let page: Vec<Message> = (1..=5).map(|id| message(id, 200)).collect();
+        store.append_page(&page).unwrap();
+        // a page with one missing out of the middle, which is what a short answer looks like
+        let short: Vec<Message> = (1..=5).filter(|id| *id != 3).map(|id| message(id, 200)).collect();
+        store.append_page(&short).unwrap();
+        let after: Vec<u64> = store.recent(ChannelId(200), 10).unwrap().iter().map(|m| m.id.0).collect();
+        assert_eq!(after, vec![1, 2, 4, 5], "the one the page left out is taken as deleted");
+        // and the whole page coming back puts it back, because the last line about one is what it says
+        store.append_page(&page).unwrap();
+        let back: Vec<u64> = store.recent(ChannelId(200), 10).unwrap().iter().map(|m| m.id.0).collect();
+        assert_eq!(back, vec![1, 2, 3, 4, 5], "a message that is here again is here again");
+    }
+
+    #[test]
+    fn recent_reads_past_a_tail_that_is_all_tombstones() {
+        let store = temp_store("buried");
+        for id in 1..=300 {
+            store.append(&message(id, 200)).unwrap();
+        }
+        // the newest 250 are deleted, so the end of the file is lines that are not messages at all
+        for id in 51..=300 {
+            store.forget(ChannelId(200), &[MessageId(id)]).unwrap();
+        }
+        let found = store.recent(ChannelId(200), 100).unwrap();
+        let ids: Vec<u64> = found.iter().map(|m| m.id.0).collect();
+        assert_eq!(ids, (1..=50).collect::<Vec<_>>(), "the fifty that are left are still found");
+    }
+
+    #[test]
     fn what_was_edited_or_deleted_is_read_back_that_way() {
         let store = temp_store("changes");
         let said = |store: &Store| -> Vec<String> {

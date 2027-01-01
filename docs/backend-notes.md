@@ -1523,6 +1523,22 @@ the existing `a_file_somebody_asks_for_is_saved_however_big_it_is` already asser
 directory after a failed fetch and a good one; `a_file_that_comes_is_put_in_place_whole` is the
 named guard.
 
+### what a command answers
+
+`handle_command` is 748 lines and 60-odd commands, and the shape is the same in almost every arm:
+call `rest`, then `ClientEvent::CommandOk { nonce }` on success or `fail(nonce, error)` on failure.
+`CommandOk` is what clears the optimistic row the interface put up when the send went out
+(`sending_text`, `sending_files`, `sending_post`, cleared by nonce in `run.rs`), so an unanswered
+nonce is a row that says "sending" for ever.
+
+two arms answer only when they fail: `VotePoll` and `SendSticker`. today neither puts up an
+optimistic row, so nothing on screen is left waiting - but they are the two places a future caller
+could wait on a nonce that never comes. not a bug, written down so it does not become one.
+
+`Search` is worth knowing about too: it searches what the cache holds (up to 500) plus what the
+store has on disk (up to 500), never the server. a channel that was never opened finds nothing, and
+a query that matches something older than those pages misses it.
+
 ### where a failure is swallowed, and where it is not
 
 `handle_command` is honest about failure: every remote call goes through `fail(nonce, error)`, which

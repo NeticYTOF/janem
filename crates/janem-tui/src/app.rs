@@ -5214,7 +5214,20 @@ impl App {
         let Some(channel) = self.box_for.take().or_else(|| self.loaded_channel.clone()) else {
             return;
         };
-        if self.edit_target.take().is_some() | self.posting.take().is_some() {
+        let editing = self.edit_target.take().is_some();
+        let posting = self.posting.take().is_some();
+        if editing | posting {
+            // words typed into an edit or a post go with the thing they were about rather than
+            // following the cursor, and they are not kept as a draft - but they do not go
+            // quietly either: the files picked for the channel being left are said to be
+            // dropped, and a half written correction is worth at least as much
+            if !self.composer.trim().is_empty() {
+                self.wrong(if editing {
+                    "the edit you were writing was dropped: it belonged to that message"
+                } else {
+                    "the post you were writing was dropped: it belonged to that forum"
+                });
+            }
             self.composer.clear();
             self.composer_at = None;
             return;

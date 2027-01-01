@@ -10422,6 +10422,26 @@ mod tests {
     }
 
     #[test]
+    fn an_edit_that_is_dropped_says_so() {
+        let mut app = main_app();
+        app.notice = None;
+        app.loaded_channel = Some("77".to_owned());
+        app.edit_target = Some("5".to_owned());
+        app.composer = "half a correction".to_owned();
+        app.stash_draft();
+        assert!(app.composer.is_empty(), "an edit does not follow the cursor");
+        assert!(app.drafts.get("77").is_none(), "and it is not kept as a draft either");
+        let said = app.notice.clone().unwrap_or_default();
+        assert!(said.contains("edit"), "the words went without a word: {said:?}");
+
+        // a box with nothing in it has nothing to lose, so nothing is said
+        app.notice = None;
+        app.edit_target = Some("6".to_owned());
+        app.stash_draft();
+        assert!(app.notice.is_none(), "an empty edit said something: {:?}", app.notice);
+    }
+
+    #[test]
     fn two_messages_on_their_way_are_both_kept_until_they_land() {
         let mut app = main_app();
         app.thread_open = Some(("77".to_owned(), "a thread".to_owned()));

@@ -3354,3 +3354,28 @@ which also makes the ranges well formed before they are built. Not applied here 
 four sites of geometry in the frame that draws under everything, and nothing has been compiled
 since 06:30 - the first thing to do with the window, ahead of items 15 and 9, because a panic is
 a crash and this one is reachable by dragging the window.
+
+
+## Item 9, fixed: a row does what it says only when the card built it to do something
+
+Two sites, both found by the same question: what decides which row was picked?
+
+- **The profile card** (`run.rs:6912`, fixed in `ad59192`). `pick_profile` matched on the label,
+  and the card's first row is the person's own name - so a member called "sign out" signed the
+  account out, and one called "dm" opened a direct message. The rule the card already states for
+  its "now" rows ("never the row's own words, because what a row does goes by those",
+  `app.rs:1199-1204`) could not be applied to the name row, which is the card's heading. It did
+  not have to be: every row the card builds to *do* something carries `key: Some("enter")`
+  (`app.rs:1207-1325`), and the rows that are the person's own words carry their status mark or
+  nothing. So `pick_profile` now returns `Action::None` unless the picked row carries that key.
+  Test: `a_member_named_sign_out_does_not_sign_the_account_out`.
+- **The people list** (`run.rs:7077`, fixed in `1264881`). `pick_people` decided "start the group
+  dm" by the label, and the member rows are labels too - so a member with that name started a
+  group dm with whoever was already picked. Here every row carries `key: None`, so the key cannot
+  separate them; the row that starts it is the **last** one the list builds (`app.rs:1993`), so
+  it is now found by its place: the picked row's position in the unfiltered list, compared with
+  the list's length. Test: `a_member_named_start_the_group_dm_is_a_member`.
+
+The general shape, for the next card anybody writes: a row that does something is identified by
+something the card put there for that purpose - a key, or a place - never by the words it shows,
+because half of those words came from discord.

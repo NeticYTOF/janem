@@ -34,6 +34,11 @@ pub(super) fn room(scene: Scene, zoom: f32) -> Room {
 }
 
 pub(super) fn paint(c: &mut Canvas, world: &mut World, scene: Scene, t: f32) {
+    // a pane with no dots in it has nothing to paint on, and every scene below would find
+    // that out by indexing an empty canvas
+    if c.w < 1.0 || c.h < 1.0 {
+        return;
+    }
     let zoom = zoom((c.w as usize / 2, c.h as usize / 4));
     let homes = std::mem::take(&mut world.homes);
     match scene {
@@ -87,6 +92,84 @@ pub(super) fn paint(c: &mut Canvas, world: &mut World, scene: Scene, t: f32) {
         Scene::Mango => mango(c, &mut world.still, world.page, t, zoom),
     }
     world.homes = homes;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::looks::Look;
+
+    fn canvas(cells: (usize, usize)) -> Canvas {
+        Canvas::new(cells, rgb(0xfbf3e0), &vec![1.0; cells.0 * cells.1])
+    }
+
+    /// what every cell of a canvas came out as, in reading order
+    fn said(canvas: &Canvas, cells: (usize, usize)) -> Vec<Option<super::super::canvas::Cell>> {
+        (0..cells.1)
+            .flat_map(|row| (0..cells.0).map(move |column| (column, row)))
+            .map(|(column, row)| canvas.cell(column, row, false, 1.0))
+            .collect()
+    }
+
+    /// every scene a look can ask for, once each
+    fn every_scene() -> Vec<Scene> {
+        let mut scenes: Vec<Scene> = Look::ALL.iter().map(|look| look.recipe().scene).collect();
+        scenes.sort_by_key(|scene| format!("{scene:?}"));
+        scenes.dedup();
+        scenes
+    }
+
+    #[test]
+    fn every_scene_paints_a_pane_with_nothing_left_in_it() {
+        // eight by six cells is a scenery pane squeezed to a corner, and one by one is the
+        // smallest canvas that has a dot in it at all: 1,483 lines of index arithmetic that
+        // had never been asked for either
+        let scenes = every_scene();
+        assert_eq!(scenes.len(), 13, "a look names a scene that is not painted here");
+        for scene in scenes {
+            let mut world = World::default();
+            // the same canvas, a few frames in, because the world carries from one to the next
+            let mut small = canvas((8, 6));
+            for t in [0.0f32, 3.5, 120.0] {
+                paint(&mut small, &mut world, scene, t);
+            }
+            let mut least = canvas((1, 1));
+            paint(&mut least, &mut world, scene, 7.0);
+            // and a pane resized to nothing, which is a window being dragged rather than a
+            // scene with an opinion
+            let mut none = canvas((0, 0));
+            paint(&mut none, &mut world, scene, 7.0);
+        }
+    }
+
+    #[test]
+    fn the_same_scene_at_the_same_moment_paints_the_same_picture() {
+        // nothing in a scene may come from anywhere but its own arithmetic: a picture that
+        // changed between two identical frames would be a frame that never settles
+        for scene in every_scene() {
+            let cells = (12, 8);
+            let mut one = canvas(cells);
+            let mut other = canvas(cells);
+            paint(&mut one, &mut World::default(), scene, 4.25);
+            paint(&mut other, &mut World::default(), scene, 4.25);
+            assert_eq!(said(&one, cells), said(&other, cells), "{scene:?} is not the same twice");
+        }
+    }
+
+    #[test]
+    fn a_scene_paints_more_of_a_bigger_pane_than_of_a_smaller_one() {
+        // a scene that drew nothing at all would pass every other test here
+        let mut painting = 0;
+        for scene in every_scene() {
+            let cells = (40, 20);
+            let mut large = canvas(cells);
+            paint(&mut large, &mut World::default(), scene, 9.5);
+            if said(&large, cells).iter().any(|cell| cell.is_some()) {
+                painting += 1;
+            }
+        }
+        assert!(painting >= 12, "only {painting} of 13 scenes drew anything at all");
+    }
 }
 
 fn each(c: &mut Canvas, homes: &[Home], paint: impl Fn(&mut Canvas, &Home)) {

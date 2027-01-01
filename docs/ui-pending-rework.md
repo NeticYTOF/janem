@@ -3277,3 +3277,35 @@ knowing before anyone ranks it again: the ratio that made it look thin was count
 code. The tail itself - `each_file`, `typing_in` and the action dispatch above them - has no
 arithmetic on a window at all; it compares a composer length and an elapsed time, and both are
 usize comparisons.
+
+
+## A thread that is deleted while it is open (found, not patched)
+
+`App::thread_open` is set when a thread is entered (`run.rs:281`, `6767`, `7723`, `8505`) and
+cleared on the three ways out that exist: escape (`run.rs:4341`), going somewhere else
+(`run.rs:6489`), and the two moves at `7133`/`7158`/`7800`. Nothing clears it when the thread
+itself is deleted.
+
+A deletion reaches the app only through the cache and the next snapshot rebuild; run.rs has no
+`THREAD_DELETE` arm of its own. The test that sends one (`run.rs:20296`) asserts the post list
+and `reading_channel()`, which is `thread_open` first and the channel underneath second - and it
+deletes a post that is *not* the open one, so the open thread is never the thing that goes.
+
+What follows if it does go: `App::composer_channel` (`app.rs:5999`) prefers `thread_open`, so
+every message typed afterwards is addressed to a thread that no longer exists, and the pane
+keeps drawing the thread's last known messages under a title for a thread the server has
+forgotten. The refusal from discord is the first sign, and it reads as a send that failed
+rather than a thread that is gone.
+
+**Fix shape, and why it is not patched here.** Close it where the rebuild happens, when the open
+thread is absent from the cache *and* it was there on the previous frame. The second half is the
+whole of it: a plain "absent means deleted" in the per-frame pump would close every thread the
+instant it was opened, because a thread that has just been entered has not been written to the
+cache yet. That needs the previous frame's answer kept somewhere (the snapshot or one field on
+`App`), which is a change to the pump, and the pump is the one place a guess without a build is
+not worth making.
+
+The test to write with it: extend the fixture at `run.rs:20238` - it already has a guild with
+two threads, a `hear`, and a `turn` - set `app.thread_open = Some(("30".to_owned(),
+"first".to_owned()))`, send `THREAD_DELETE` for `30`, turn once, and assert `thread_open` is
+`None` and `composer_channel()` is the channel the thread hung off.

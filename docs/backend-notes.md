@@ -940,3 +940,185 @@ watching it fail to find `say_for`.
 `cargo test -p janem-discord` is the cheap proof and it is known to link on this machine
 (334 passed at 06:33 on 1.3 GB, see "Where the gate stands, 1 Jan"). the gateway's tests are in
 that crate, so the patch is provable without the workspace link that dies.
+
+## the rest of the fix list, written out but not applied (1 Jan, window closed)
+
+the first item, the half-open write, is written out above. these are the four after it, in the
+order the list has them. nothing below is in the tree, and the one public interface change is
+named as such rather than made.
+
+### 2. the reconnect, and `Offline` becoming reachable
+
+today: `run` reconnects for ever (`gateway.rs:347-368`), `tries` (`:290-293`) puts the count back
+to 1 after any connection that lasted 60 s, and every failure arrives at the client as
+`Disconnected { reason, resumable }` (`:116-122`) which the client turns into `Reconnecting`
+(`client.rs:1233-1238`). `ConnectionState::Offline { reason }` (`client.rs:38-42`) is never
+built, so the words written for it (`status.rs:97-100`, `talk.rs:1036-1038`) cannot be reached,
+and a session that dies at 61 s reconnects every ~63 s with the tui's reconnect clock restarting
+from zero each time (`run.rs:834-837`).
+
+the fix is one number the gateway learns and one branch the client takes.
+
+**the interface change, for the decision, not made:** `GatewaySignal::Disconnected` gains a field.
+
+```rust
+    /// the server closed and the session may be resumable
+    Disconnected {
+        /// why, for the log
+        reason: String,
+        /// whether a resume will work
+        resumable: bool,
+        /// how long it has been failing to reach a welcome, zero when this ended a session that
+        /// had been working
+        failing_for: Duration,
+    },
+```
+
+that is the only public shape that changes. everything else below is private to `gateway.rs` or
+`client.rs`.
+
+**the gateway side.** in `run`, before the loop:
+
+```rust
+    // when this run started failing to get a connection up. a connection that reaches the
+    // welcome clears it, because then the network is not what is wrong
+    let mut failing_since: Option<tokio::time::Instant> = None;
+```
+
+`connect_once` already takes `&mut session` and `&mut presence`, so it takes `&mut failing_since`
+too, and where `welcome` first becomes true (`gateway.rs:550`) it does `*failing_since = None;`.
+in the loop, before `connect_once`, `failing_since.get_or_insert(began);` using the `began` that
+is already there (`gateway.rs:327`), and both reconnect arms (`:347-363`) send
+
+```rust
+                let failing_for = failing_since.map(|at| at.elapsed()).unwrap_or_default();
+                let _ = waiting.send(GatewaySignal::Disconnected { reason, resumable, failing_for });
+```
+
+`Outcome` needs no change, and the retry loop does not change at all: it keeps trying at
+`backoff(attempt)`, which is still capped at 30 s.
+
+**the client side.** in `client.rs`, near the top with the other constants:
+
+```rust
+/// how long a connection has to be failing before it is offline rather than reconnecting. under
+/// this a lid or a tunnel is still "reconnecting" and the words would be wrong; over it a person
+/// has already started wondering, and the sentence they need is a different one
+const OFFLINE_AFTER: Duration = Duration::from_secs(300);
+```
+
+and the arm becomes
+
+```rust
+                    GatewaySignal::Disconnected { reason, resumable, failing_for } => {
+                        let state = if failing_for >= OFFLINE_AFTER {
+                            ConnectionState::Offline {
+                                reason: format!("no answer from discord for {}s", failing_for.as_secs()),
+                            }
+                        } else {
+                            ConnectionState::Reconnecting { resumable }
+                        };
+                        let _ = events.send(ClientEvent::Connection(state)).await;
+                        tracing::info!(%reason, resumable, failing_for = ?failing_for, "gateway disconnected");
+                    }
+```
+
+why 300 s: under a minute and every lid close and every tunnel says "offline", which is wrong
+and teaches a person to ignore it; over ten and they have already gone looking. five minutes is
+the first point at which "offline" is more useful than "reconnecting", and it is a number to
+argue about rather than a fact.
+
+what this does to the status line, with no drawing change at all: while the failure is under
+five minutes the foot says "reconnecting, the session resumes" and the timer restarts as it does
+now. at five minutes it says "offline: no answer from discord for 300s", and it stays saying
+that across every retry, because each retry arrives with a larger `failing_for` and lands on the
+same branch. the churn of "reconnecting for 0s" every minute stops, which is the visible half of
+the bug, and it stops without the tui's clock being touched. the two existing offline strings
+become reachable, and `main.rs`'s `--state offline` frame is finally a frame of a state the
+client can actually be in.
+
+**tests.** written first, these do not compile, and that is the red, in the same way as the
+half-open patch: nothing can fail today for a field that does not exist. with the patch:
+
+- `gateway.rs`: `a_run_that_never_reaches_a_welcome_says_how_long_it_has_been_failing` - a stand
+  in server that accepts and closes at once, three cycles, and the third `Disconnected` carries
+  a `failing_for` greater than zero. the harness for a stand in server is already in the file
+  (`gateway.rs:691-771`).
+- `gateway.rs`: `a_session_that_reached_a_welcome_starts_the_failure_clock_again` - one cycle
+  that gets to ready, then a close, and `failing_for` is zero on that signal.
+- `client.rs`: `a_connection_that_has_been_failing_for_five_minutes_is_offline` - feed the client
+  one `Disconnected` with `failing_for: Duration::from_secs(301)` and assert the state it reports
+  is `Offline`, and one with `failing_for: Duration::from_secs(299)` and assert `Reconnecting`.
+
+### 3. the share handshake deadline
+
+`voice::connect` wraps its whole handshake in `HANDSHAKE_TIMEOUT` (`voice.rs:376-395`).
+`voice::stream::open` has no such wrapper (`voice/stream.rs:270-350`), so a share pointed at a
+server that accepts and then says nothing sits in `watch_share` for the life of the program
+(`client.rs:2181-2187`). the same wrapper, once, on each public entry:
+
+```rust
+pub async fn watch(ticket: &StreamTicket, user_id: &str) -> Result<StreamConnection, crate::error::Error> {
+    match tokio::time::timeout(super::HANDSHAKE_TIMEOUT, watch_at(ticket.url(), ticket, user_id)).await {
+        Ok(result) => result,
+        Err(_) => Err(crate::error::Error::Network(format!(
+            "the share server did not answer in {}s",
+            super::HANDSHAKE_TIMEOUT.as_secs()
+        ))),
+    }
+}
+```
+
+and the same around `share_at`'s body. `HANDSHAKE_TIMEOUT` is already public (`voice.rs:362`), so
+nothing new is exported. the udp step keeps its own 5 s inside (`stream.rs:314`). test:
+`stream.rs`, `a_share_the_server_never_answers_is_given_up_on` - a listener that accepts and says
+nothing, asserting an error that names the seconds. it takes 15 s of real time unless the deadline
+is handed in, so the shape that stays fast is the one `voice` already uses: a private `open_at`
+with the deadline as an argument, and the test calls it with 20 ms.
+
+### 4. the rate limiter's one real edge
+
+`absorb_headers` teaches nothing when a response carries none of bucket, limit or remaining
+(`rest.rs:419`), so a 429 with none of the three parks a bucket under the route key
+(`ratelimit.rs:199-207`) which is orphaned the moment the real bucket id is learned
+(`ratelimit.rs:160-170`, and `reserve` looks the route up first at `:104`). the fix is in
+`observe`, where the mapping is learned: carry a live park across.
+
+```rust
+                // a park made before this route had a bucket of its own belongs to the bucket it
+                // has now, so it moves rather than sitting where nothing will read it
+                let carried = inner.buckets.remove(&route_key).filter(|stale| stale.reset_at > now);
+                // ...then the entry is fetched as it is today, and after it:
+                if let Some(stale) = carried {
+                    entry.reset_at = entry.reset_at.max(stale.reset_at);
+                    entry.remaining = 0;
+                }
+```
+
+the borrow needs the entry taken after the removal, which is why it is two steps. test:
+`ratelimit.rs`, `a_park_made_before_the_bucket_was_known_moves_to_the_bucket_when_it_is`, and a
+second that a park which has already expired is not carried.
+
+### 5. the gateway's first heartbeat
+
+`interval`'s first tick is immediate, `control_loop` takes it before its loop with a comment
+saying why (`voice.rs:722-724`), and `run` does not (`gateway.rs:429`), so a heartbeat goes out
+before ready while the comment three lines down says nothing is said before the welcome. the one
+line that makes the two files agree, and makes the comment true:
+
+```rust
+    let mut heartbeat_timer = tokio::time::interval(interval);
+    heartbeat_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // the first tick of a fresh interval is immediate, and the welcome has not arrived yet, so
+    // the first real beat waits its turn
+    heartbeat_timer.tick().await;
+```
+
+no test: the difference is one heartbeat frame that discord accepts either way, and the file's
+own comment is the thing that was wrong.
+
+### what to run when any of this is applied
+
+`cargo test -p janem-discord`, which is known to link on this machine at 1.3 GB (334 passed at
+06:33 on 1 Jan). all five items live in that crate, so none of them needs the workspace link
+that dies.

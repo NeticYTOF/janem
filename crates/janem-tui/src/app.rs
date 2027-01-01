@@ -8104,7 +8104,7 @@ mod keymap_filter_tests {
 
 #[cfg(test)]
 mod highlight_tests {
-    use super::{Overlay, OverlayItem, OverlayKind};
+    use super::{App, Overlay, OverlayItem, OverlayKind, Pane};
 
     fn items(labels: &[&str]) -> Vec<OverlayItem> {
         labels

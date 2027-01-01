@@ -18432,9 +18432,11 @@ mod tests {
             sender.try_send(janem_discord::ClientEvent::Moved).unwrap();
         }
         live.pump(&mut app);
-        assert_eq!(live.heard, Live::A_TURN, "one turn takes its share and leaves the rest");
+        // heard is a u64 and the share is a usize, so the share is widened rather than the
+        // count narrowed: nothing here is about the width of the counter
+        assert_eq!(live.heard, Live::A_TURN as u64, "one turn takes its share and leaves the rest");
         live.pump(&mut app);
-        assert_eq!(live.heard, burst, "and the turn after comes back for what was left");
+        assert_eq!(live.heard, burst as u64, "and the turn after comes back for what was left");
     }
 
     #[test]

@@ -1579,6 +1579,22 @@ actually read, and the four rebuilds use it. test
 `a_list_that_shrinks_under_a_typed_filter_keeps_the_cursor_on_a_row`. `move_selection` itself is
 six lines and right: it does nothing on an empty list and clamps otherwise.
 
+### an empty box says why, and says it in one place
+
+`open_overlay` builds the rows for each kind and does not guard the empty case itself, and that is
+right: the drawing does, once. `popup.rs:252` - an overlay with no rows whose kind is not a prompt
+says either `empty_line(kind, app.search_scope)` when nothing was typed, or `nothing matches
+<query>` when something was; the gif and sticker pickers always use the first, because what is
+typed there is the thing being made rather than a filter. so every list answers "why is this
+empty", and the answer knows the difference between nothing being there and nothing matching what
+somebody typed. `empty_line` is given the search scope, so the found list still says where it
+looked when it found nothing.
+
+two kinds guard earlier, where an empty list would be a lie rather than an absence: the poll list
+says "this message has no poll" (`app.rs:2148`), and the action list says what the keys do instead
+of offering nothing. that is the shape to keep - a reason at the kind when the list should never be
+empty, and the one backstop in the drawing for everything else.
+
 ### a bulk delete says one message and means many
 
 `MESSAGE_DELETE_BULK` reads `ids[0]` and sends a single `MessageDeleted`. the cache drops every one

@@ -3224,3 +3224,24 @@ way when the walk runs off, and only assigns when the result is in range. It als
 So the App's indices are all either `position()` results or guarded consumers. The invariant is
 still worth the property test that now exists, because the *next* assignment added is the one
 nobody will check by hand.
+
+## post_index, and run.rs's tail
+
+`post_index` (6582) is clamped inside the branch that guards it: the forum path returns before
+the clamp when there are no posts, and the clamp is `(index + delta).clamp(0, len - 1)`. Nothing
+to change.
+
+The assignment at 6681 is now safe where it is written as well as where it is used. It was safe
+only because `unfold_row` returns early when `section_of(index)` gives nothing, two hundred lines
+away - and safety that depends on a distant early return is safety a refactor removes silently.
+`restore_remembered_channel` now returns before it touches the cursor when the channel list is
+empty, so the invariant holds at the assignment rather than at the consumer. Two lines, and the
+comment says why.
+
+run.rs's tail: the production code ends at 9613 and everything after it - 13,262 lines - is the
+test module. So the file that looked like 22,875 lines with 498 tests is 9,613 lines of code with
+498 tests, which is the best-covered file in the crate rather than the worst. That is worth
+knowing before anyone ranks it again: the ratio that made it look thin was counting its tests as
+code. The tail itself - `each_file`, `typing_in` and the action dispatch above them - has no
+arithmetic on a window at all; it compares a composer length and an elapsed time, and both are
+usize comparisons.

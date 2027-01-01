@@ -6670,6 +6670,12 @@ fn newest_first(a: &str, b: &str) -> std::cmp::Ordering {
     /// put the cursor where somebody arriving in this server wants it: the channel they are on
     /// their way to, the one they read last, or the first one there is to read
     pub fn land(&mut self) {
+        // a server whose channels are not here yet has no row to be on, so the cursor is left
+        // where it is rather than set to nought. unfold_row would return early anyway, and
+        // safety that depends on a distant early return is safety a refactor removes silently
+        if self.snapshot.channels.is_empty() {
+            return;
+        }
         let rows = &self.snapshot.channels;
         let at = |id: &String| rows.iter().position(|row| row.id == *id && !row.is_category);
         let last = self.selected_guild().and_then(|guild| self.settings.last_channels.get(&guild.id));

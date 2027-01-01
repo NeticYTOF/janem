@@ -84,7 +84,10 @@ already fixed on this branch.
     the top of the pane needs a row saying the older messages are not loaded, and the load-older key
     should ask for a page before the oldest held even when no gap is on screen. Two tests state the
     cache half - `a_channel_that_lost_its_top_says_there_is_more_above` and
-    `asking_above_the_oldest_and_finding_nothing_is_the_beginning`.
+    `asking_above_the_oldest_and_finding_nothing_is_the_beginning`. **The disk half is in too**
+    (a6f0010): `Store::begins_here(channel)` (`store.rs:223`) is false when the file was cut back
+    to its newest end, and the row on screen answers for both - if either the cache or the store
+    says the top is gone, it is gone, and the marker goes above the oldest row.
 12. **A bulk delete says one message and means many** - a mod purging a hundred leaves ninety-nine
     rows on screen until the channel is asked for again. `MESSAGE_DELETE_BULK` in `client.rs`.
     **Fixed in 7f16e09**: a new `ClientEvent::MessagesDeleted { channel_id, message_ids }` carries

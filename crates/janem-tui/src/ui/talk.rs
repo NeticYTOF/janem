@@ -1754,9 +1754,76 @@ mod tests {
         assert_eq!(settle(&app, &spans, 20, 10, 4), 10, "and one past the bottom is the bottom");
     }
 
+    /// one message row with only the parts these tests read filled in. every field is named
+    /// on purpose: a field added to `MessageRow` stops this compiling, which is the loud way
+    /// to find out that a row is not what it was
+    fn row(id: &str, author: &str, at: Option<i64>) -> MessageRow {
+        MessageRow {
+            id: id.to_owned(),
+            author: author.to_owned(),
+            author_id: String::new(),
+            mine: false,
+            initials: String::new(),
+            author_hue: 0,
+            time: String::new(),
+            at,
+            body: String::new(),
+            written: None,
+            can_edit: false,
+            edited: false,
+            pinned: false,
+            mentions_me: false,
+            pending: false,
+            failed: false,
+            reactions: Vec::new(),
+            reacted: Vec::new(),
+            attachments: Vec::new(),
+            poll_answers: Vec::new(),
+            extras: Vec::new(),
+            medias: Vec::new(),
+            attachment_urls: Vec::new(),
+            attachment_is_image: false,
+            thread_id: None,
+            reply_to: None,
+            face: None,
+            names: Vec::new(),
+            reaction_ids: Vec::new(),
+            reactions_mine: Vec::new(),
+        }
+    }
+
     #[test]
     fn a_message_with_nothing_above_it_is_never_grouped() {
         let app = App::new(Theme::default());
         assert!(!grouped(0, &app), "an empty conversation has nothing to group");
+    }
+
+    #[test]
+    fn messages_group_by_who_and_when_and_never_across_a_missing_clock() {
+        let mut app = App::new(Theme::default());
+        app.snapshot.messages = vec![
+            row("1", "agn", Some(1_000)),
+            row("2", "agn", Some(1_060)),
+            row("3", "agn", Some(1_060 + BREATH + 1)),
+            row("4", "zoe", Some(1_060 + BREATH + 2)),
+            row("5", "zoe", None),
+            row("6", "zoe", Some(1_000)),
+        ];
+        assert!(!grouped(0, &app), "the first message in a channel is never grouped");
+        assert!(grouped(1, &app), "a minute later, by the same person");
+        assert!(!grouped(2, &app), "past the breath, so the name goes back on");
+        assert!(!grouped(3, &app), "somebody else's message is never a group");
+        assert!(!grouped(4, &app), "a message with no clock is not put under one");
+        assert!(!grouped(5, &app), "and nothing is put under a message with no clock");
+    }
+
+    #[test]
+    fn what_is_new_says_how_much_and_who_said_the_last_of_it() {
+        let mut app = App::new(Theme::default());
+        app.snapshot.messages =
+            vec![row("1", "agn", None), row("2", "agn", None), row("3", "zoe", None)];
+        assert_eq!(new_since(&app, 2), "one new message from zoe");
+        assert_eq!(new_since(&app, 1), "2 new since you were last here, zoe last");
+        assert_eq!(new_since(&app, 3), "0 new since you were last here, zoe last", "nothing new is not one");
     }
 }

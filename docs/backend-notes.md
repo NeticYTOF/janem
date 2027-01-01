@@ -1603,15 +1603,14 @@ volume and the local mute this account has set for them.
 
 ### a volume set for somebody is forgotten when they drop
 
-`Callers::left` (`voice.rs:986`) removes the person's stream mapping **and** their `Person`, which
-is the volume and the local mute. A test states that deliberately:
-`someone_leaving_takes_their_stream_and_their_volume_with_them` (`voice.rs:1375`). What that means
-inside a call: `Callers` is built once per join (`client.rs:1420`), so it outlives anybody else's
-reconnect, and a person who drops for a second - a network blip, a phone changing towers - comes
-back at 100% and unmuted, in the middle of a call where they had been turned down.
-
-not changed, because a test says it is meant. if it is not meant, the change is the `settings.remove`
-line in `left` and that test is the one to revisit; the stream mapping has to go either way.
+`Callers::left` (`voice.rs:986`) drops the person's stream mapping and **keeps** what this account
+set for them, the volume and the local mute. It used to remove both, and a test said so; that was
+wrong for the reason a call makes clear: `Callers` is built once per join (`client.rs:1420`), so it
+outlives anybody else's reconnect, and somebody who dropped for a second - a network blip, a phone
+changing towers - came back at 100% and unmuted in the middle of a call they had been turned down
+in. what is set for a person is about the person, not about their stream. it is forgotten when the
+call ends, which is when the handle is dropped. the test now says that:
+`someone_leaving_takes_their_stream_and_keeps_their_volume` (`voice.rs:1375`).
 
 ### the ip discovery answer is read as discord writes it
 

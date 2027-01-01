@@ -984,8 +984,11 @@ impl Callers {
     }
 
     pub fn left(&mut self, user_id: u64) {
+        // the stream goes with them and what this account set for them does not: a blip is not
+        // somebody new, and coming back at a hundred percent, unmuted, in the middle of a call
+        // they had been turned down in reads as the app being wrong. the whole of this is let go
+        // when the call ends, which is when the handle is dropped
         self.streams.retain(|_, known| *known != user_id);
-        self.settings.remove(&user_id);
     }
 
     pub fn user_for(&self, ssrc: u32) -> Option<u64> {
@@ -1373,13 +1376,20 @@ mod tests {
     }
 
     #[test]
-    fn someone_leaving_takes_their_stream_and_their_volume_with_them() {
+    fn someone_leaving_takes_their_stream_and_keeps_their_volume() {
         let mut callers = Callers::new();
         callers.heard(5, 9);
         callers.set_gain(9, 40);
+        callers.mute(9, true);
         callers.left(9);
-        assert_eq!(callers.user_for(5), None);
-        assert_eq!(callers.person(9).gain, 100);
+        assert_eq!(callers.user_for(5), None, "the stream goes with them");
+        // what was set for them does not: somebody who drops for a second and comes back is the
+        // same person, and being turned down is about them rather than about their stream
+        let back = callers.person(9);
+        assert_eq!((back.gain, back.muted), (40, true));
+        // and a call that ends is a handle that is dropped, which is where it is forgotten
+        let fresh = Callers::new();
+        assert_eq!((fresh.person(9).gain, fresh.person(9).muted), (100, false));
     }
 
     use super::*;

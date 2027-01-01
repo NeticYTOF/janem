@@ -2195,3 +2195,18 @@ forgotten:
 
 Until the gate runs with `dave`, the honest description of what the 334 passing tests cover is
 "the gateway, the cache, the store and the no-encryption voice control plane". Not the calls.
+
+### The dave flag is a second step, not part of the gate
+
+Run the plain gate first and record its number, then run `cargo test -p janem-discord --features
+dave` on its own. If dave is red it must not mask whether the base tree is green: the two
+numbers answer different questions, and a single command would answer neither.
+
+And the finding underneath the flag is the one to carry forward, in these words: **a test count
+that says the packet path is covered while the stub is what ran.** Thirteen packet tests pass
+today without `dave`, and what they pass against is the no-encryption fallback. That makes every
+future number from this repo suspect unless the features it was run with are stated alongside
+it - so the number to record is not "334 passed" but "334 passed with the default features, and
+`--features dave` separately".
+
+audio and video stay a written-down gap. No C toolchain tonight.

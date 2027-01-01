@@ -896,15 +896,18 @@ fn poll_bar(count: f64, total: f64) -> String {
 /// one string on one line, cut with an ellipsis at `max`
 fn shorten(text: &str, max: usize) -> String {
     let flat = text.replace(['\r', '\n'], " ");
-    let mut out = String::with_capacity(flat.len().min(max));
-    for ch in flat.chars() {
-        if out.chars().count() >= max {
+    // where the cut falls is counted once, not once per character: this runs for every row of
+    // every message on every frame, and counting the output again each time is the square of the
+    // message's length - a long post was thousands of times more work than a short one
+    match flat.char_indices().nth(max) {
+        Some((at, _)) => {
+            let mut out = String::with_capacity(at + 3);
+            out.push_str(&flat[..at]);
             out.push('\u{2026}');
-            break;
+            out
         }
-        out.push(ch);
+        None => flat,
     }
-    out
 }
 
 /// an iso timestamp as a 12 hour clock time, in the machine's local zone
@@ -922,6 +925,23 @@ pub fn human_size(bytes: u64) -> Option<String> {
         }
         _ => format!("{:.1} GB", bytes as f64 / (1000.0 * 1000.0 * 1000.0)),
     })
+}
+
+#[cfg(test)]
+mod shorten_tests {
+    use super::shorten;
+
+    #[test]
+    fn a_line_is_cut_at_the_same_place_however_long_it_is() {
+        assert_eq!(shorten("abcdef", 3), "abc\u{2026}");
+        assert_eq!(shorten("abc", 3), "abc", "a line that fits is left alone");
+        assert_eq!(shorten("ab\ncd", 10), "ab cd", "a newline becomes a space");
+        assert_eq!(shorten("ab\r\ncd", 10), "ab  cd", "and a carriage return with it");
+        // the same answer for a body a hundred thousand characters long, which is the one that
+        // used to be counted out again for every character
+        assert_eq!(shorten(&"x".repeat(100_000), 5), "xxxxx\u{2026}");
+        assert_eq!(shorten("", 5), "");
+    }
 }
 
 #[cfg(test)]

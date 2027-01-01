@@ -1489,3 +1489,33 @@ clock.
 `apply_reaction` (`state.rs:1954`) is safe under a replayed frame: an add for an emoji already
 marked `me` does not count twice, and a remove only decrements when the count was there. that is
 the reconnect safety the rest of the file does not always have, and it is deliberate.
+
+## client.rs: the socket loop (read 1 january)
+
+4,837 lines in three pieces. `run_loop` (890 lines) is one `tokio::select!` over the gateway
+signals, the command channel, the shutdown flag and the voice tasks; the two voice dispatches of a
+join (`VOICE_STATE_UPDATE`, then `VOICE_SERVER_UPDATE`) are held until both are in hand, and the
+join has a deadline of its own so "asking to join" cannot outlast the session. `handle_command`
+(748) is every command the interface can send. `apply_dispatch` (163) is the one place a gateway
+event becomes a cache write *and* a `ClientEvent` for the screen, which makes it the place a
+change can reach the cache and never reach the interface.
+
+the order inside the dispatch arm matters and is worth keeping: the store write for a new message
+comes first, then the session-restart refetch, then `apply_dispatch`, then `write_down` for edits
+and deletions, then the voice-member and dm-list checks. the one early `return` is
+`events.send(...).is_err()` - the interface is gone, so the loop ends.
+
+### what a big server says in passing
+
+`PASSIVE_UPDATE_V1`/`V2` are what a server too big to send its member list sends instead, and
+`state.rs` now folds them (ee3b030). `apply_dispatch` had no arm for them, so who is around changed
+in the cache and nothing told the screen; they now answer `Moved` like the other cache-only events
+(9e1c885, test `a_passive_update_says_the_screen_is_behind`).
+
+### a bulk delete says one message and means many
+
+`MESSAGE_DELETE_BULK` reads `ids[0]` and sends a single `MessageDeleted`. the cache drops every one
+of them (`apply_delete_bulk`), so a mod purging a hundred messages leaves ninety-nine rows on screen
+until the channel is asked for again. **not fixed**: it needs an event carrying the ids and an arm
+in `run.rs`, so it is the one item in `docs/ui-pending-rework.md` that touches the interface, and it
+waits for a build.

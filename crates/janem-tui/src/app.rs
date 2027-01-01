@@ -7597,6 +7597,22 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    /// a server whose channels have not arrived has no row to be on, so the cursor stays where
+    /// it is rather than being put on the first row of an empty list
+    #[test]
+    fn landing_in_a_server_with_no_channels_leaves_the_cursor_alone() {
+        let mut app = App::new(Theme::default());
+        // nothing has been heard from discord yet, which is the state a slow connection leaves
+        // the app in and the state a server with every channel hidden leaves it in too
+        app.snapshot.channels.clear();
+        app.channel_index = 5;
+        app.land();
+        assert_eq!(
+            app.channel_index, 5,
+            "the cursor is left where it was rather than set to nought for a list with no rows"
+        );
+    }
+
     #[test]
     fn selection_is_clamped_to_the_list() {
         let mut app = App::new(Theme::default());

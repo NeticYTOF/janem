@@ -539,7 +539,10 @@ fn typing_line(
     page[(column, y)].set_style(Style::default().bg(theme.color(Token::Accent)).fg(theme.paper()));
     if overlay.query.is_empty() {
         let quiet = theme.style(Token::Faint).add_modifier(Modifier::ITALIC);
-        paint::write(page, at + 1, y, end, &[Span::styled(fit(hint, (end - at).saturating_sub(2) as usize), quiet)]);
+        // the hint starts after the caret, which is past the end of a card too narrow to hold
+        // the caret at all, so the room for it is measured from wherever writing stopped rather
+        // than subtracted from the edge and hoped to be positive
+        paint::write(page, at + 1, y, end, &[Span::styled(fit(hint, end.saturating_sub(at).saturating_sub(2) as usize), quiet)]);
     }
 }
 

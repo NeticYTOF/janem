@@ -785,8 +785,12 @@ fn extras(message: &Message) -> Vec<String> {
         }
         card.retain(|line| !line.trim().is_empty());
         if card.len() > most {
-            card.truncate(most - 1);
-            card.push("\u{2026}".to_owned());
+            // the card keeps one of its rows for the ellipsis, and a budget of no rows at all
+            // keeps none rather than subtracting below zero
+            card.truncate(most.saturating_sub(1));
+            if most > 0 {
+                card.push("\u{2026}".to_owned());
+            }
         }
         // several cards on one message share the room, and the first has the most to say
         let room = 32usize.saturating_sub(lines.len());

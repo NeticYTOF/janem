@@ -3125,3 +3125,29 @@ What is left in the crate after this pass, by lines and tests: run.rs 22,875 and
 8,081 and 26; ui.rs 3,441 and 117; keymap.rs 2,001 and 21; adapter.rs 1,381 and 20; talk.rs
 1,829 and 7; side.rs 1,341 and 7. The next read is talk.rs's drawing, which is the one file in
 the drawing set whose direct buffer indexing has not been checked.
+
+## adapter.rs - the string arithmetic, checked
+
+1,381 lines and twenty tests, and a different class from the cell counts: a panic here would be
+a byte boundary in the middle of somebody's name rather than a subtraction below zero. Every
+slice in the file, and why it holds:
+
+- 902-905, `shorten`: the cut comes from `char_indices().nth(max)`, so it is a character
+  boundary by construction, and `max` past the end is the None arm rather than a panic.
+- 968, `split_at(at)`: `at` is where `find("<t:")` landed.
+- 971, `from[3..end]`: `from` begins with `<t:`, so its first three bytes are `<`, `t` and `:`
+  and the first `>` cannot be at an index below three - the earliest is `"<t:>"`, which gives an
+  empty slice and no timestamp, which is the arm that already exists for it.
+- 997, `&from[end + 1..]`: `end` is the byte index of a one-byte `>`.
+- 1001, `&from[3..]`: three bytes that are known to be there.
+
+Indexing: the only `[0]` in the file's production code is `people[0]` at 335 and 336, and the
+match arm above it is `if people.len() == 1`. Everything else that indexes a number is a test.
+
+Arithmetic: one subtraction, `card.truncate(most - 1)` at 788, and `most` is `24` or `8` from
+the line above it, so it cannot go under today. It is `saturating_sub` now and the ellipsis is
+only pushed when there is a row for it - the same shape as everything else tonight, and the
+honest description is defensive rather than a fix. The divisions are a constant, a float, and a
+`count / total` in floating point, which is infinity rather than a panic.
+
+So adapter.rs is careful too, and the only change in it is one token.

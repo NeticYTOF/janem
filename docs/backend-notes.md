@@ -1284,3 +1284,35 @@ four deletions and one handover, and none of them is applied: the window batch i
 are clean-up rather than fixes. when they do go, they go together as one commit called what it is,
 with the two tests of `shared_server_count` and the one of `channel_title` going with them - a
 deleted function whose test stays behind is a compile error, not a gap.
+
+## three events the backend sends and the interface never names (1 Jan)
+
+the same sweep, one layer up: every `ClientEvent` variant in `client.rs` counted across the three
+crates, senders in `janem-discord` against handlers in `janem-tui`. forty four variants, and three
+of them are sent and never named anywhere in the tui at all:
+
+- **`Ready { user, guilds }`** - sent once, at `client.rs:2279`, with the person and their servers.
+  `janem-tui` contains no `ClientEvent::Ready` anywhere. so the first payload discord sends is
+  carried all the way to the interface and dropped there.
+- **`HistoryPage`** - sent on five paths in `client.rs` (the store answering a page of older
+  messages), and never named in the tui.
+- **`ReadStateUpdated`** - sent on three paths, and never named in the tui. that is the unread
+  count on a channel.
+
+what makes this worse than three unused names: a `match` on `ClientEvent` with a catch-all arm
+compiles whatever the enum says, so the day one of these three is given a sender with new meaning,
+or a handler is deleted by accident, nothing complains. `raw` was a field nothing filled; these are
+events something fills and nothing reads, which is the same promise with more work behind it.
+
+the honest open question, and it needs one read rather than a guess: whether the tui's handler has
+a catch-all arm that swallows them, or whether these three are handled somewhere that does not name
+the variant (a `use ClientEvent::*` would do it, and the sweep cannot see through that). the second
+is worth ruling out before anyone calls this a bug, and it is the first thing to check in the
+morning: grep `janem-tui` for `use janem_discord::ClientEvent` and for `ClientEvent::\*`.
+
+if it turns out there is no such import and no handler, then the three are the same shape as
+`tag_names`: not dead code to delete, but features the interface was promised and never given -
+`Ready` is what tells the screen whose account it is, `HistoryPage` is what lets a person scroll
+past what the cache holds, and `ReadStateUpdated` is the unread mark. none of them is ours to wire,
+since the drawing side is Opus's, so they go on the handover list with the global park and the tag
+names.

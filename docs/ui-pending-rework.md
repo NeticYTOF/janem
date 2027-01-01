@@ -3080,3 +3080,27 @@ The zero-cell pane is now asserted in the scenes test as well: after every one o
 scenes paints a canvas with no cells, the canvas is still empty and still answers None for its
 one cell. That is the tripwire for a fourth caller of `share`: `share` still divides by the row
 width it is given, and the only thing keeping that safe is that nothing reaches it with a zero.
+
+## paint.rs - the file every other drawing module goes through
+
+Read in full. Five tests, and they cover the two colour helpers and the window arithmetic, which
+are the parts with a rule to state. What the read added:
+
+- `long_list` is handed `(rows, first, total)`: a page of rows, where that page starts in the
+  whole list, and how long the whole list is. It then asks `offset()` where the list is scrolled
+  to, and both of its subtractions assumed `first <= offset`. It is true today by a coincidence
+  of two calls: the only caller with a page (side.rs's member list, 1051 and 1108) works out
+  `first` with `offset()` immediately before handing it over, with the same selected row, total
+  and height, so the second call returns the same number. Nothing in the signature says so, and
+  a caller that computed its page a frame earlier would subtract past zero. Both are
+  `saturating_sub` now, and `a_page_of_a_list_that_starts_past_the_scroll_does_not_fall_over`
+  is the tripwire: a page starting at five with the list scrolled to nought, which is the panic
+  the arithmetic used to be one caller away from.
+- `thumb` takes `area.right() - 1` with no guard of its own, and is safe only because its one
+  caller returns at 382 when the width is under three. Left alone, since the guard is four lines
+  above the call and the function is private.
+- `window()` clamps the cursor into the rows it is given, and its own test walks three totals by
+  three heights by every selected row, which is the right shape for it.
+
+Nothing else in the file can go under: `write` clamps its end to the buffer, `fill`, `tint` and
+`veil` go through `intersection`, and `outline` returns below two cells wide or tall.

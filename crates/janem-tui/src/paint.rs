@@ -395,7 +395,10 @@ pub fn long_list(
     let gaps: Vec<i32> = rows
         .iter()
         .enumerate()
-        .skip(offset - first)
+        // the rows handed over are a page, and `first` is where that page starts in the
+        // whole list; a page that starts past where the list is scrolled to would subtract
+        // past zero, so the arithmetic is what holds rather than the caller's manners
+        .skip(offset.saturating_sub(first))
         .take(height)
         .map(|(index, row)| {
             let index = index + first;
@@ -424,7 +427,7 @@ pub fn long_list(
         spans.iter().map(|span| (span.content.to_string(), span.style)).collect()
     };
     for at in order.iter().copied() {
-        let row = &rows[at + offset - first];
+        let row = &rows[(at + offset).saturating_sub(first)];
         if row.key.is_empty() {
             continue;
         }
@@ -673,6 +676,21 @@ mod tests {
             assert_eq!(window(Some(at), selected, 40, 10), 1);
         }
         assert_eq!(window(Some(at), 2, 40, 10), 0);
+    }
+
+    #[test]
+    fn a_page_of_a_list_that_starts_past_the_scroll_does_not_fall_over() {
+        // long_list is handed the rows it can show and the index of the first of them, and
+        // it asks the same list where it is scrolled to - so a page that starts past that
+        // point is a subtraction below zero unless the arithmetic holds
+        let app = App::new(Theme::default());
+        let area = Rect::new(0, 0, 20, 4);
+        let mut buf = Buffer::empty(area);
+        let rows: Vec<Row> = (0..5)
+            .map(|at| Row { left: vec![Span::raw(format!("row {at}"))], key: format!("k{at}"), ..Row::default() })
+            .collect();
+        long_list(&mut buf, &app, "page", area, (&rows, 5, 10), Some(0), false, Color::Reset);
+        assert_eq!(buf.area, area, "the page is drawn inside the list it was given");
     }
 
     #[test]

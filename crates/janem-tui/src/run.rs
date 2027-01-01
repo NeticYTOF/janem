@@ -75,6 +75,11 @@ impl Live {
     const GATHER: std::time::Duration = std::time::Duration::from_millis(300);
     /// how long the people of a big server can
     const CROWD: std::time::Duration = std::time::Duration::from_secs(2);
+    /// how many of the backend's events one turn takes before the keyboard gets a look in. a
+    /// burst bigger than this waits in the channel, where the next turn comes back for it: a
+    /// thousand events handled before the next key is read is a keyboard that stops answering
+    /// while discord catches up
+    const A_TURN: usize = 256;
 
     /// wrap the pieces a client hands out
     pub fn new(
@@ -147,7 +152,10 @@ impl Live {
 
     /// drain what the backend has said since the last frame
     fn pump(&mut self, app: &mut App) {
-        while let Ok(event) = self.events.try_recv() {
+        for _ in 0..Self::A_TURN {
+            let Ok(event) = self.events.try_recv() else {
+                break;
+            };
             self.heard += 1;
             if let janem_discord::ClientEvent::MessageCreated { message, .. } = &event
                 && app.heard.len() < 3
@@ -18394,6 +18402,22 @@ mod tests {
         live.pump(&mut app);
         assert!(app.watching.is_none());
         assert_eq!(app.notice.as_deref(), Some("share: it was ended"));
+    }
+
+    #[test]
+    fn a_burst_is_taken_a_turn_at_a_time() {
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (sender, events) = tokio::sync::mpsc::channel(Live::A_TURN + 8);
+        let mut live = Live::new(cache, events);
+        let mut app = main_app();
+        let burst = Live::A_TURN + 5;
+        for _ in 0..burst {
+            sender.try_send(janem_discord::ClientEvent::Moved).unwrap();
+        }
+        live.pump(&mut app);
+        assert_eq!(live.heard, Live::A_TURN, "one turn takes its share and leaves the rest");
+        live.pump(&mut app);
+        assert_eq!(live.heard, burst, "and the turn after comes back for what was left");
     }
 
     #[test]

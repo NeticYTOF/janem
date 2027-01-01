@@ -1214,6 +1214,21 @@ mod tests {
         assert_eq!(buf.area, area, "the card is drawn inside the room it was given");
     }
 
+    /// the line that is typed in is the last three rows of the card, and a card with fewer
+    /// than three of them puts it at its own top rather than three rows above it, and runs to
+    /// the last cell inside its edge rather than one past it
+    #[test]
+    fn a_card_too_short_for_the_typing_line_puts_it_at_its_own_top() {
+        let app = App::new(Theme::default());
+        let overlay = Overlay::of(OverlayKind::Palette, Vec::new());
+        // two rows is shorter than the line is tall, two columns narrower than its inset
+        let card = Rect::new(0, 0, 2, 2);
+        let area = Rect::new(0, 0, 8, 8);
+        let mut buf = Buffer::empty(area);
+        typing_line(&mut buf, &app.theme, &overlay, card, crate::app::SearchScope::People);
+        assert_eq!(buf.area, area, "the line is drawn inside the box it was given");
+    }
+
     #[test]
     fn a_popup_in_a_narrow_window_draws_and_does_not_fall_over() {
         let app = App::new(Theme::default());

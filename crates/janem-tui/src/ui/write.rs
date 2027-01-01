@@ -495,7 +495,8 @@ mod tests {
         assert_eq!(buf.area, area, "the box is drawn inside the pane it was given");
     }
 
-    /// a limit smaller than the margin the count waits for still counts
+    /// a limit smaller than the margin the count waits for still counts, and a row too narrow
+    /// for the sentence says the numbers alone rather than dropping the count with it
     #[test]
     fn a_limit_smaller_than_the_margin_still_counts() {
         let mut app = App::new(Theme::default());
@@ -504,12 +505,25 @@ mod tests {
         // rather than only near the end
         app.snapshot.limits.message = 120;
         app.composer = "a".repeat(150);
-        let area = Rect::new(0, 0, 40, 1);
-        let mut buf = Buffer::empty(area);
-        count(&mut buf, &app, area);
-        let said: String = (0..area.width).map(|x| buf[(x, 0)].symbol().to_owned()).collect();
-        assert!(said.contains("150/120"), "the count is missing: {said:?}");
-        assert!(said.contains("30 over"), "the overrun is missing: {said:?}");
+        let said = |width: u16| {
+            let area = Rect::new(0, 0, width, 1);
+            let mut buf = Buffer::empty(area);
+            count(&mut buf, &app, area);
+            (0..area.width).map(|x| buf[(x, 0)].symbol().to_owned()).collect::<String>()
+        };
+        // sixty columns is wide enough for the sentence, so it names the overrun. the row has
+        // to be this wide because `count` keeps twenty-eight columns clear and only says the
+        // sentence when the whole of it fits - this test asked forty for it and was wrong
+        let wide = said(60);
+        assert!(wide.contains("150/120"), "the count is missing: {wide:?}");
+        assert!(wide.contains("30 over"), "the overrun is missing: {wide:?}");
+        // and forty is not, so the numbers are said alone rather than not at all
+        let narrow = said(40);
+        assert!(narrow.contains("150/120"), "the count is missing on a narrow row: {narrow:?}");
+        assert!(
+            !narrow.contains("over"),
+            "a row too narrow for the sentence said it anyway: {narrow:?}"
+        );
     }
 }
 

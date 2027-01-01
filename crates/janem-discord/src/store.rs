@@ -20,6 +20,9 @@ use crate::model::Message;
 const FULL: u64 = 32 * 1024 * 1024;
 /// and this much of its newest end is kept, which is more than anything reads back
 const KEPT: usize = 16 * 1024 * 1024;
+/// the line a cut file starts with. it is not a message and parses as one of nothing, so every
+/// reader that walks the lines skips it, and `begins_here` is the only thing that looks for it
+const MARK: &[u8] = b"{\"cut\":true}\n";
 /// how much the pictures and files that were fetched may take, all together
 pub const MEDIA: u64 = 512 * 1024 * 1024;
 
@@ -214,6 +217,28 @@ impl Store {
         }
     }
 
+    /// whether what is kept for a channel starts at its beginning. a file that was cut back to
+    /// its newest end does not, and says so in a line of its own: the oldest message held is then
+    /// not the first thing said there, and a reader must not present it as one
+    pub fn begins_here(&self, channel: ChannelId) -> Result<bool, Error> {
+        let path = self.channel_path(channel);
+        let mut file = match std::fs::File::open(&path) {
+            Ok(file) => file,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(true),
+            Err(err) => return Err(Error::Io(err)),
+        };
+        // the first line is all of it, and the marker is short: a piece is enough, and a first
+        // line too long to be the marker is a message, which is the answer anyway
+        let mut first = [0u8; 64];
+        let got = file.read(&mut first)?;
+        let text = String::from_utf8_lossy(&first[..got]);
+        let line = text.split('\n').next().unwrap_or_default();
+        let marked = serde_json::from_str::<serde_json::Value>(line.trim_ascii())
+            .ok()
+            .is_some_and(|line| line.get("cut").is_some());
+        Ok(!marked)
+    }
+
     /// every channel this store has history for
     pub fn channels(&self) -> Result<HashSet<ChannelId>, Error> {
         let mut channels = HashSet::new();
@@ -318,7 +343,12 @@ fn cut(path: &Path) -> Result<(), Error> {
     let from = bytes[from..].iter().position(|byte| *byte == b'\n').map_or(from, |at| from + at + 1);
     // written beside it and moved over it, so a crash leaves one whole file or the other
     let beside = path.with_extension("cut");
-    std::fs::write(&beside, &bytes[from..])?;
+    // the top goes, and the file says so: without this line the oldest message left would look
+    // like the first one ever said in the channel
+    let mut kept = Vec::with_capacity(bytes.len() - from + MARK.len());
+    kept.extend_from_slice(MARK);
+    kept.extend_from_slice(&bytes[from..]);
+    std::fs::write(&beside, &kept)?;
     std::fs::rename(&beside, path)?;
     Ok(())
 }
@@ -462,6 +492,25 @@ mod tests {
         assert!(std::fs::metadata(&path).unwrap().len() <= KEPT as u64);
         let kept = store.recent(ChannelId(200), 10).unwrap();
         assert_eq!(kept.last().unwrap().content, "message 2");
+    }
+
+    #[test]
+    fn a_file_cut_back_says_it_does_not_start_at_the_beginning() {
+        let store = temp_store("cut-mark");
+        let channel = ChannelId(200);
+        assert!(store.begins_here(channel).unwrap(), "a channel with no history has nothing missing");
+        let path = store.channel_path(channel);
+        let line = serde_json::to_string(&message(1, 200)).unwrap() + "\n";
+        std::fs::write(&path, line.repeat(FULL as usize / line.len() + 2)).unwrap();
+        assert!(store.begins_here(channel).unwrap(), "a file that has not been cut starts at the top");
+        store.append(&message(2, 200)).unwrap();
+        assert!(!store.begins_here(channel).unwrap(), "the cut took the top and left a line saying so");
+        // and the line is not a message, so what reads the history back is unchanged
+        let kept = store.recent(channel, 10).unwrap();
+        assert_eq!(kept.last().unwrap().content, "message 2");
+        // the file is the same message over and over plus the second one, so two messages
+        // come back; what matters is that the marker did not become a third
+        assert_eq!(kept.len(), 2, "the marker is not one of them");
     }
 
     #[test]

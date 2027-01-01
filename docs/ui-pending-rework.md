@@ -2628,3 +2628,18 @@ day a row is added to that card that is about something else** - a "copy this ch
 "mute the server", anything. The file already knows the shape: the "now" rows at `app.rs:1199` are
 labelled "now" on purpose, with a comment saying a row's words are what a row does, and the doing
 line goes in the description.
+
+## A card field takes a control chord as a letter (found 1 January, not fixed)
+
+Typing into a field on your own profile card - the nickname, the bio, the pronouns, what you are
+playing - is handled before everything else in `handle_key` (`run.rs:1601`), and its letter arm is
+`KeyCode::Char(ch) if !ch.is_control()` (`run.rs:1605`). It does not look at the modifiers. The
+composer's letter arm does: `key.modifiers.is_empty()` (`run.rs:1916`). So in a card field, a chord
+that would be a word move in the box arrives as the letter it is on - ctrl+A puts an "a" in the
+bio, ctrl+Z a "z" - and ctrl+backspace deletes one character rather than a word, because the field
+has no word-wise editing at all.
+
+The shape of the fix is to gate that arm on the modifiers being empty, the way the composer does,
+and then decide separately whether the card deserves the same ctrl+left / ctrl+backspace moves the
+box has. Written down rather than changed: the interface is not mine to alter, and the second half
+is a decision about how much editing a four-field card should have.

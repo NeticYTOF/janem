@@ -2931,3 +2931,52 @@ picture at any size the gate allows.
 Not changed and worth a look by whoever owns the picture: 1526 in the layout test does
 `row(height - 4)` over a ladder of sizes, so a ladder that ever gains a height under four
 panics instead of failing an assertion.
+
+## looks.rs - five tests, and the numbers they were written against
+
+fa2c239. The file is thirteen recipes of colours and no arithmetic beyond `hex`, so the tests
+are the claims the file makes in prose rather than a cramped window:
+
+- every look is found by its own name, whatever way it is written, and no two share one; the
+  two the picker recommends (LIGHT, DARK) are both in ALL.
+- the inks are as dark as each other and the glazes as light, which the file says in a comment.
+  Measured before writing the threshold: the eight inks sit between 0.1001 and 0.1281 relative
+  luminance, 1.28x apart, so the test asks for under 1.5x - a shade either way is taste, twice
+  as light is a name that will not be read. The glazes are 1.007x apart and the test asks for
+  1.1x.
+- every look can be read on its own paper, at the ratios the thirteen actually reach: text
+  10.9:1 at its worst, a faint word 5.07:1, the accent 5.08:1, a focused line 3.53:1. The test
+  asks for 7, 4.5, 4.5 and 3. These are the floors of the real set, not a guess: a fourteenth
+  look with a pretty accent that cannot be read on its own paper is the failure this catches.
+- the signs are ON_LIGHT on light paper and ON_DARK on dark, all thirteen.
+- a token is the colour the recipe names, the five surfaces are the terminal's own, and
+  `hex(0x1f6785)` is Rgb(31, 103, 133).
+
+What I could not assert: I expected the inks to be a ramp, with a faint word further from the
+paper than the text. All thirteen are the other way, so the ramp is not a rule of this file and
+there is no test for it.
+
+## scenery/canvas.rs - a panic on a pane resized to nothing, and six tests
+
+1cd8831. `Canvas::new((0, n))` or `((n, 0))` reached `share` with a row width of zero and then
+`chunks_mut(0)`, which panics - a pane dragged to nothing with scenery on is a crash in the
+middle of a frame, not a layout opinion. It returns an empty canvas now and `cell` answers
+`None` for one. Six tests over the pure parts:
+
+- `rgb` out of a number and `bytes` back into it, including a colour off the end of its range
+  clamping rather than wrapping.
+- `mix` at nought, a half, one, and past both ends.
+- `noise`, `cloud` and `chance` inside nought and one over a 40 by 40 walk of the plane, and
+  the same place giving the same number twice. cloud's weights add to one, which is what keeps
+  its top at one; a weight changed without the others is a scene brighter than white. Checked
+  against a separate implementation before writing the assertion: the walk reaches 0.0086 to
+  0.9899 for noise and 0.075 to 0.889 for cloud, so the bounds have room.
+- every one of the 255 patterns of eight dots has a character. The octant glyph is found by
+  counting past the patterns the block skips, and the fallback for a pattern that lands nowhere
+  is a space - a blank cell in the middle of a picture. The test is that no pattern but the
+  empty one takes the fallback, plus the sixteen quarter blocks being the ones written down.
+- `Cell::like` within three, and the paper showing through being a difference.
+- a canvas with nothing on it draws nothing, a dot laid on it is a cell with ink, and a dot
+  outside the canvas is not painted and does not fall over.
+
+Still untested and the last of the three: scenery/scenes.rs (1,483 lines).

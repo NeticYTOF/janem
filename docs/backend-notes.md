@@ -1368,10 +1368,11 @@ than a risk. `same` (`store.rs:69-71`) counts a message as up to date when the f
 a wrongly deleted message is `change` (`store.rs:88-90`), which writes unconditionally - and that
 only happens if somebody edits it, which they will not, because it is not on screen.
 
-the shape of a fix, not applied: `append_page` should only tombstone when it knows the page is
-whole (the response was not truncated and the range is the channel's own), and a message that
-comes back in a page after a gone line should clear the tombstone rather than be skipped. the
-second half is the one that matters, because it makes the first half a mistake that heals.
+**the second half is applied** (`b81a318`, tests in `9ce1579`): `same` (`store.rs:69-71`) no longer
+counts a `gone` line as up to date, so a message that comes back in a page is written again and
+clears its own tombstone - the mistake heals. the first half is still worth doing and no longer
+urgent: `append_page` should only tombstone when it knows the page is whole (the response was not
+truncated and the range is the channel's own). that part is **not applied**.
 
 ### `recent` can return fewer than it was asked for, and say nothing
 
@@ -1380,8 +1381,9 @@ second half is the one that matters, because it makes the first half a mistake t
 are lines too, and a channel with a lot of editing has many lines per message. a hundred edits in
 the tail turns 200 lines into a hundred or fewer messages, and `recent(100)` then returns what it
 found and no error - so a caller cannot tell "that is all the history there is" from "the tail was
-full of edits". the fix shape is to keep reading further back until `limit` distinct messages are
-found or the file runs out, which `tail` can already do by asking for more lines.
+full of edits". **applied** (`b81a318`, test in `9ce1579`): `recent` calls a `gather` helper that keeps asking `tail`
+for more lines until it has `limit` distinct messages or the file stops giving new ones, so a tail
+full of edits or tombstones no longer turns a hundred into zero.
 
 ### and one thing that is fine, written down so nobody "fixes" it
 
@@ -1389,3 +1391,101 @@ there is no `sync_all` anywhere in the store, so a power cut can lose more than 
 module's own claim (`store.rs:8-9`) is about a crash, not a power cut, and it is true as written:
 what is lost is the tail, never what came before. adding a flush per message would cost more than
 the history is worth on a laptop, so it stays.
+
+## state.rs: the cache (read 1 january)
+
+4,252 lines and about sixty tests. the shape is one `apply(name, body)` (`state.rs:941`) matching
+roughly fifty gateway events and folding each into the cache; everything else is accessors, plus a
+`CacheView` handle the interface holds. the coverage is real: nearly every rule the file states has
+a test named after it, and the folds that carry the most (`apply_ready`, `apply_ack`, `leave`,
+`keep_page`, `granted`) are the ones with the most.
+
+### a channel can be removed three ways, and they disagree about what goes with it
+
+`lose` (`state.rs:1076`) is the complete one: the channel, its messages, gaps, `ended`, typing,
+read state and follow flag. `leave` (`state.rs:2151`) removes a server's channels by hand and takes
+messages, typing and read state with them, then prunes gaps and `hidden` - but not `ended`, and not
+`calls`. `drop_gone` (`state.rs:1309`) is the loosest of the three: it only does `channels.retain`,
+so a channel deleted while janem was offline takes its row and leaves its messages, gaps, ended
+flag, typing lines, read state and follow flag behind in the maps.
+
+most of that is invisible, because the readers that matter look the channel up first (`overtaken`
+filters on both `ended` and the channel still existing). the one that does not is `calls`
+(`state.rs:2337`): a bare key iterator, with `rings` (`state.rs:2342`) answering from it without
+asking whether the channel is still there - so a call in a channel that no longer exists keeps
+ringing. the fix shape is for both `leave` and `drop_gone` to call `lose` per channel instead of
+removing a subset by hand.
+
+### `trim` drops the oldest messages without saying so
+
+`make_room` (`state.rs:2242`) is careful: when it has to take from the middle it writes a gap at the
+edge, so the interface can say there is more above. `trim` (`state.rs:388`) does not. it is called
+from `open` (`state.rs:375`) twice, once for the channel being left and once for one pushed out of
+`LATELY`, and both times it drains the front of the list with no gap recorded. `keep_message`'s
+overflow loop (`state.rs:1846`) does the same.
+
+`adapter.rs:354` hands `gaps` to the interface, and the interface uses it two ways: a divider drawn
+under the row whose id is in the list (`run.rs:5852`), and the only thing that makes the load-older
+key do anything at all (`run.rs:6123`). so a channel trimmed this way is worse than silent. after
+leaving a channel and coming back, the oldest of what was held is gone and no key press asks for
+it, because a gap is anchored to a row that is on screen and this hole is above every row there is.
+this is the one finding in the file a person would notice.
+
+the fix shape, not applied, and it is not the three lines `make_room` has: `gaps` cannot express a
+hole above the first row. it needs a per-channel marker saying what is held does not start at the
+beginning of the channel - set by `trim` (`state.rs:388`) and by `keep_message`'s overflow loop
+(`state.rs:1846`), handed to the interface beside `gaps` in `adapter.rs:354`, and treated by
+`run.rs:6123` as a gap that hangs on the first row instead of on a row in the middle.
+
+### `session` is read at sign-in and never again
+
+`apply_ready` takes `session_id` (`state.rs:1108`) and nothing else ever writes it. `SESSIONS_REPLACE`
+is not in the dispatcher. the session is what `cache.session()` (`state.rs:555`) gives to
+slash-command completion and to running one (`client.rs:1813`, `client.rs:1837`), and discord wants
+the session it last named. small, and only wrong after discord replaces a session without being
+asked.
+
+### events the dispatcher does not name
+
+`_ => {}` at `state.rs:1070`. the ones worth a decision:
+
+- `PASSIVE_UPDATE_V1`/`V2`: the member list of a big server, sent instead of
+  `GUILD_MEMBER_LIST_UPDATE`. not handled, so in a server large enough to get them the list goes
+  stale and nothing corrects it. `GUILD_MEMBER_LIST_UPDATE` is handled, so the door is there; this
+  is the other half of it.
+- `GUILD_BAN_ADD`/`GUILD_BAN_REMOVE`: a ban arrives with a member remove as well, so the member row
+  goes and nothing is left stale. no ban list is kept and nothing draws one, so ignoring these is a
+  decision already made rather than a gap.
+- `GUILD_STICKERS_UPDATE`: stickers are fetched over rest when the picker opens
+  (`client.rs:3250`), so nothing is lost.
+- `VOICE_SERVER_UPDATE`: handled in `client.rs:1312`, not the cache - it says where to connect,
+  which is not state.
+- `GUILD_SCHEDULED_EVENT_*`, `USER_SETTINGS_UPDATE`, `GUILD_JOIN_REQUEST_*`: nothing in janem draws
+  them.
+
+### `granted` is the expensive one
+
+`granted` (`state.rs:1428`) folds the role list and every overwrite for one channel, from scratch,
+every time it is asked. `look` (`state.rs:1495`) asks it for every channel in a server, and the
+three role events in the dispatcher call `look(guild, None)` on each. a server with a thousand
+channels and thirty roles is thirty thousand folds per role change, under the write lock, on the
+thread that reads the socket - the one place in this file where a big server could stutter the
+interface.
+
+the fix shape, not applied: skip `look` when the role that changed is not one this account holds
+and its permissions did not change, and otherwise re-look only the channels whose overwrites name
+it.
+
+### the clock inside the cache
+
+three rules read the wall clock where they are folded rather than taking a time: `is_muted`
+(`state.rs:705`), `standing` (`state.rs:740`), and the timeout branch of `granted`
+(`state.rs:1468`). `barred` takes `now` as a parameter, which is why its tests can pin a time and
+theirs cannot. not wrong; worth knowing before somebody writes a test that expects to choose the
+clock.
+
+### one thing that is right, written down so nobody "fixes" it
+
+`apply_reaction` (`state.rs:1954`) is safe under a replayed frame: an add for an emoji already
+marked `me` does not count twice, and a remove only decrements when the count was there. that is
+the reconnect safety the rest of the file does not always have, and it is deliberate.

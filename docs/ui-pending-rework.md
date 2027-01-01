@@ -3309,3 +3309,48 @@ The test to write with it: extend the fixture at `run.rs:20238` - it already has
 two threads, a `hear`, and a `turn` - set `app.thread_open = Some(("30".to_owned(),
 "first".to_owned()))`, send `THREAD_DELETE` for `30`, turn once, and assert `thread_open` is
 `None` and `composer_channel()` is the channel the thread hung off.
+
+
+## `scenery/mod.rs::settle` indexes the frame buffer with the patch's own coordinates
+
+`settle` (`scenery/mod.rs:287`) takes `free` and `page`, the per-frame buffers for the size the
+terminal is now, and reads them at every home's patch - and the patch was worked out for the
+size the terminal was when the home was placed. Three of the four places that read the buffers
+do not clamp the way the rest of the file does:
+
+- `295`: `(y..y + h).all(|row| (row * columns + x..row * columns + x + w).all(|at| free[at] || page[at]))`
+  - neither `y + h` nor `x + w` is clamped, so a terminal that got shorter or narrower than the
+  patch panics on the index. This is the one that runs for every home on every frame.
+- `316` and `337`: `row * columns + x.saturating_sub(2)..row * columns + (x + w + 2).min(columns)`
+  - the end is clamped and the start is not, so a patch past the right edge gives a **reversed
+  range**, which panics before the slice is even taken.
+- `325`: `page[(y + h / 2) * columns + x + w / 2]` - nothing clamped, and it is the one read that
+  is not inside a `.get`.
+
+The same class as the canvas and `long_list` panics fixed earlier tonight: safe while the size
+only ever grows, a crash the first time the window is dragged smaller with a backdrop up.
+
+**Fix shape, and the one judgement in it.** Clamp in the closure that turns a patch into cells,
+using copies of `size.0` and `size.1` taken before the loop (the closure captures nothing today,
+which is why it can be called while `self.homes` is borrowed mutably):
+
+    let (columns, rows) = (self.size.0, self.size.1);
+    let cells = |patch: &Patch| {
+        let (x, y) = ((patch.x as usize / 2).min(columns.saturating_sub(1)),
+                      (patch.y as usize / 4).min(rows.saturating_sub(1)));
+        ((x), (y),
+         (patch.w as usize / 2).min(columns.saturating_sub(x)),
+         (patch.h as usize / 4).min(rows.saturating_sub(y)))
+    };
+
+and then a home whose patch is entirely off the buffer has to be treated as **leaving**, not as
+having room: with the clamps alone its ranges come out empty, `.all()` on an empty range is
+`true`, and `home.leaving` stays `false`, so an off-screen home would keep its slot for ever and
+the room count would drift. So the `295` line becomes
+
+    home.leaving |= x >= columns || y >= rows || !(...);
+
+which also makes the ranges well formed before they are built. Not applied here because it is
+four sites of geometry in the frame that draws under everything, and nothing has been compiled
+since 06:30 - the first thing to do with the window, ahead of items 15 and 9, because a panic is
+a crash and this one is reachable by dragging the window.

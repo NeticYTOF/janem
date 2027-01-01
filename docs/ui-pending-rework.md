@@ -2806,7 +2806,41 @@ that would be a word move in the box arrives as the letter it is on - ctrl+A put
 bio, ctrl+Z a "z" - and ctrl+backspace deletes one character rather than a word, because the field
 has no word-wise editing at all.
 
-The shape of the fix is to gate that arm on the modifiers being empty, the way the composer does,
-and then decide separately whether the card deserves the same ctrl+left / ctrl+backspace moves the
-box has. Written down rather than changed: the interface is not mine to alter, and the second half
-is a decision about how much editing a four-field card should have.
+**Fixed in 6a4a7aa**, and not quite the shape written here: the arm now refuses `CONTROL | ALT`
+rather than "modifiers empty", because shift has to keep working or a capital and a shifted mark
+cannot be typed at all - and that expression is the one the rest of the file already uses
+(`run.rs:1699`). What is still open is the second half: whether the card deserves the same
+ctrl+left / ctrl+backspace word moves the box has. That is a decision about how much editing a
+four-field card should have, and it is not written.
+
+## `ui/talk.rs` - the conversation pane, read 2 january
+
+1,708 lines and **no tests at all**, and it is the file that decides what a conversation looks
+like: where the window sits, what a message's row is made of, what a day rule says, what a fade
+does to the rows around it. Read: `Memory` and `half_page`, the entry `messages()`, `window`,
+`floor`, `settle`, `rule`, `new_since`, `nothing_said`, `stale`, `grouped`, `lines_of` and
+`grounded`. Not read line by line: the fade-and-pin assembly in the middle (`talk.rs:272-742`),
+`extras`/`files`/`pictures`/`reactions` (`talk.rs:1219-1500`), and the last two hundred lines.
+
+**no defect found in what was read.** the hard parts are handled on purpose and the comments say
+why: the window is remembered against a message rather than a line number, so history loading above
+is not a scroll; a message that goes keeps its rows where it stood, and the window is pinned for the
+whole of a fade so the conversation under it does not slide; a jump of many screens is shown as the
+last screen of itself rather than the whole jump in one frame; `half_page` walks through a message
+taller than the window before it leaves it, and the wrap on the up direction is deliberate and
+guarded by `next > last`.
+
+**what could be tested without a terminal, and is not.** `floor`, `half_page`, `settle`, `grouped`
+and `new_since` are arithmetic over `(pieces, spans, opens, height)` and over message rows. None of
+them needs a `Buffer`, and every one of them has the property that a wrong answer is a row in the
+wrong place on screen. `half_page` in particular is the only way to read the end of a message taller
+than the pane, and nothing checks it. A test that lays out three messages of known heights and asks
+where half a page from the middle one lands would cost twenty lines and would hold the one piece of
+this file that can be held without drawing anything.
+
+**two small things, neither a defect.** `stale` counts a long reconnect in seconds and never changes
+unit (`talk.rs:1022-1026`): after two minutes it reads "reconnecting for 137s", where `barred.rs`'s
+`left()` already does the minutes-and-hours version. And `window` computes `height - 1`
+(`talk.rs:801`) with no guard for a zero-height pane - the layout gives the pane `Constraint::Min(3)`
+and `draw` refuses a terminal below its minimum, so I could not find a way to reach it; it is noted
+because it is the one subtraction in the file that would panic rather than draw something wrong.

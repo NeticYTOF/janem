@@ -3402,3 +3402,28 @@ it would count as having room for ever.
 The test to write with it: place a home by calling `settle` at one size, then call it again with
 `size` and the two buffers cut to a smaller size, and assert it returns without panicking and
 that the home is marked leaving.
+
+
+### Correction: that panic is not reachable, and this entry said it was
+
+Reading the caller (`scenery/mod.rs:360-370`) settles it against the claim made above. On a size
+change the whole `World` is replaced:
+
+    let same = self.size == size && self.look == Some(look);
+    if !same || clock.is_none() {
+        *self = Self { look: Some(look), size, still, born, ..Self::default() };
+        passed = 1000.0;
+    }
+
+`Self::default()` has `homes: Vec::new()`, and `homes` is only ever pushed in `settle` itself
+(`343`), never restored from anywhere. So a resize empties the homes before `settle` runs, every
+home in the loop was placed at the current size, and the buffers are built from that same size.
+The four unclamped reads cannot be handed a buffer smaller than the patches were placed in, and
+**dragging the window does not reach them**.
+
+So the clamp is insurance, not a repair - the same category as `5fed7da`'s two guards and
+`50a3258`'s budget. It is still worth taking, for one reason: the reset is what keeps it safe,
+and the reset is also the thing somebody will want to change the moment they want the scenery to
+keep its fish through a resize. Taking the clamp now means that change cannot become a panic.
+
+It does not outrank the gate, and it should not have been put in front of the dave run.

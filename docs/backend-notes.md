@@ -1960,3 +1960,24 @@ discord's real remote-auth gateway, takes the first code and asserts its matrix 
 then aborts. run it by hand with `cargo test -p janem-discord -- --ignored the_real_gateway` when the
 question is whether discord still speaks this handshake at all - which is the question that would
 otherwise be answered by a person finding out at the sign-in screen.
+
+## `barred.rs` and `chore.rs` - what an account may do, and the call it is (read 2 january)
+
+**`barred.rs`, 102 lines, no finding.** it works out why nothing can be written in a server before
+anything is typed, because discord answers every one of these with the same refusal. the rules are
+discord's own and they are all right: a timeout first, then membership screening (the pending mark
+**and** the server still asking for it, so a server that stopped asking does not keep an old member
+shut out), then the exemptions - `LET_PAST` is bit 2 of the member's flags, which is discord's
+`BYPASSES_VERIFICATION`; any role at all; or a verified phone, which passes every level - and then
+the levels themselves: 4 wants a verified phone, 1 a verified email, 2 an account five minutes old,
+3 ten minutes in the server. `left()` rounds up in every unit, so it never says less time is left
+than there is, and `said()` says which of the seven reasons it is rather than passing discord's
+refusal through.
+
+**`chore.rs`, 171 lines, no finding.** every action on a server, channel or thread as one enum, and
+one function mapping it to a method, a path and a body. read against discord's api rather than
+against itself: a mute writes `mute_config.selected_time_window` in seconds with -1 for forever, a
+channel's own notification level goes in `channel_overrides`, a thread's quiet and pace are
+`auto_archive_duration` and `rate_limit_per_user` on the channel, a post's tags are strings, a pin
+is channel flag 2, a ring is `recipients: null`, and a block is a relationship of type 2. `Read` is
+the one that answers `None`, because reading is the client's own business and not a request.

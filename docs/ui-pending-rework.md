@@ -94,8 +94,13 @@ already fixed on this branch.
     every arm of the match. Two tests: `a_purge_says_every_message_it_took`, and the on-disk
     test now waits for both ids instead of the first.
 13. **A card field takes a control chord as a letter** - ctrl+A puts an "a" in the bio, ctrl+Z a "z",
-    and there is no word-wise editing. `run.rs:1605` against the composer's `run.rs:1916`. **Open** -
-    gate on the modifiers being empty, then decide about word moves.
+    and there is no word-wise editing. `run.rs:1605` against the composer's `run.rs:1916`. **Fixed in
+    6a4a7aa**: the field's letter arm now refuses `CONTROL | ALT`, which is the expression the rest of
+    the file already uses (`run.rs:1699`). Not "modifiers empty" as written here before: shift has to
+    keep working, or a capital and a shifted mark cannot be typed at all. Test
+    `a_control_chord_does_not_put_its_letter_in_a_card_field` holds three chords out and types "aB".
+    Word-wise editing is still not there - that is a feature rather than a fault, and it is the
+    composer's and the field's together, so it belongs with whoever owns the box.
 14. **The loop drains the backend before it reads a key, with no bound** - a reconnect replaying a
     backlog delays key handling until the queue is empty. `pump` (`run.rs:150`) called at
     `run.rs:9320`. **Open, and not wrong today** - cap the drain per frame.

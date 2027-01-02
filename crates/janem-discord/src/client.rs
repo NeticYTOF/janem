@@ -3843,6 +3843,8 @@ async fn handle_command(
                     {
                         let writer = cache.writer();
                         let mut guard = writer.write().expect("cache lock poisoned");
+                        // a Channel always serialises: the fallback is unreachable, and a
+                        // null frame would be the loudest way to fail if it ever were not
                         let _ = guard.apply(
                             "CHANNEL_CREATE",
                             &serde_json::to_value(&thread).unwrap_or(Value::Null),
@@ -4002,7 +4004,11 @@ async fn handle_command(
                                 })
                                 .await;
                         }
-                        Err(_) => {}
+                        // the conversation is made and the rail keeps what it has, with the
+                        // reason kept: the same failure gets the same line as it does above
+                        Err(error) => {
+                            crate::diary::note(|| format!("the direct messages were not read: {}", error.message()))
+                        }
                     }
                     let _ = events
                         .send(ClientEvent::CommandOk { nonce, message: None })

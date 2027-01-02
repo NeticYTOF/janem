@@ -3,9 +3,9 @@
 //! both hold, and that a word and a filter together have to both hold, which is what a person
 //! typing `has:image cat` means.
 //!
-//! this file is a draft: it builds its messages as json, and the field names it uses are the
-//! ones `model::Message` reads. check them against that deserializer before moving this up to
-//! `tests/has_image.rs`; the day it moves, `Query` and `search` are already exported (lib.rs).
+//! the fixtures are built as json because that is how discord says a message, and the field
+//! names are the ones `model::Message` reads: attachments, content, timestamp and author, with
+//! `Query` and `search` exported from lib.rs.
 
 use janem_discord::Query;
 use janem_discord::model::Message;

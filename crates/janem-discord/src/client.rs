@@ -147,6 +147,13 @@ pub enum Command {
         /// which guild
         guild_id: GuildId,
     },
+    /// ask what roles a guild has
+    ListRoles {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+    },
     /// time somebody out for a while, or lift it
     TimeOutMember {
         /// correlation id
@@ -579,6 +586,15 @@ pub enum ClientEvent {
         nonce: String,
         /// the code, which is what goes after `discord.gg/`
         code: String,
+    },
+    /// the roles a guild has, highest first
+    Roles {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// highest first, as discord keeps them
+        roles: Vec<crate::model::Role>,
     },
     /// who is banned from a guild, and why
     Bans {
@@ -2757,6 +2773,12 @@ async fn handle_command(
             }
             Err(error) => fail(nonce, error).await,
         },
+        Command::ListRoles { nonce, guild_id } => match rest.roles(guild_id).await {
+            Ok(roles) => {
+                let _ = events.send(ClientEvent::Roles { nonce, guild_id, roles }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
         // a person chooses how long ("ten minutes"), and this is what knows what time it is, so
         // the duration becomes an instant here rather than in the interface or in the request
         Command::TimeOutMember { nonce, guild_id, user_id, seconds, reason } => {
@@ -3792,6 +3814,51 @@ mod tests {
             said.get("communication_disabled_until").is_some_and(serde_json::Value::is_null),
             "{said}"
         );
+    }
+
+    #[tokio::test]
+    async fn the_roles_come_back_highest_first_with_their_permissions_intact() {
+        let (base, mut asked) = answering(&[(
+            "GET /guilds/10/roles",
+            r#"[{ "id": "31", "name": "moderator", "color": 14207353, "hoist": true, "position": 3,
+                  "permissions": "1099511627775", "managed": false, "mentionable": true },
+                { "id": "30", "name": "member", "color": 0, "position": 1, "permissions": "1024" }]"#,
+        )])
+        .await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::ListRoles { nonce: "r".into(), guild_id: GuildId(10) })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        match came {
+            ClientEvent::Roles { nonce, guild_id, roles } => {
+                assert_eq!((nonce.as_str(), guild_id.0), ("r", 10));
+                assert_eq!(roles.len(), 2);
+                // the order discord sent is the order a role list is read in, so it is kept
+                assert_eq!(roles[0].name, "moderator");
+                assert_eq!(roles[0].position, 3);
+                assert!(roles[0].hoist && roles[0].mentionable);
+                // 14207353 is d8c979, which is what the colour field is for
+                assert_eq!(roles[0].rgb(), Some((0xd8, 0xc9, 0x79)));
+                // the permissions are a bitfield written as a decimal string: a number that
+                // large does not survive a json number, so it is read as the string it is
+                assert_eq!(roles[0].permissions, "1099511627775");
+                // a field discord left out of the second role is not a role that failed
+                assert_eq!(roles[1].permissions, "1024");
+                assert!(roles[1].rgb().is_none(), "no colour is no colour");
+            }
+            other => panic!("a role list was asked for: {other:?}"),
+        }
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("GET /guilds/10/roles"), "{heard}");
     }
 
     #[test]

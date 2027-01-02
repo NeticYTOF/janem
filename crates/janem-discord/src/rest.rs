@@ -62,6 +62,8 @@ pub enum Route {
     GuildBans,
     /// changing one member: their timeout, their roles, or the channel they are in
     GuildMemberModify,
+    /// the roles a guild has, in the order discord keeps them
+    GuildRoles,
     /// one channel
     Channel,
     /// messages in a channel
@@ -155,6 +157,7 @@ impl Route {
             Self::GuildBanRemove => "DELETE /guilds/{guild}/bans/{user}",
             Self::GuildBans => "GET /guilds/{guild}/bans",
             Self::GuildMemberModify => "PATCH /guilds/{guild}/members/{user}",
+            Self::GuildRoles => "GET /guilds/{guild}/roles",
             Self::Channel => "GET /channels/{channel}",
             Self::ChannelMessages => "GET /channels/{channel}/messages",
             Self::MessageSend => "POST /channels/{channel}/messages",
@@ -561,6 +564,21 @@ impl Rest {
             .request(Method::Delete, Route::GuildBanRemove, &path, Some(guild.0), None, None)
             .await?;
         Ok(())
+    }
+
+    /// every role a guild has
+    ///
+    /// discord returns them highest first, which is the order a role list is read in, so they
+    /// are handed back as they came rather than sorted here. the permissions are a bitfield
+    /// written as a decimal string, which is how `model::Role` keeps it: a number that large
+    /// does not survive a json number
+    pub async fn roles(&self, guild: GuildId) -> Result<Vec<crate::model::Role>, Error> {
+        let path = format!("/guilds/{guild}/roles");
+        let answer: Value = self
+            .request(Method::Get, Route::GuildRoles, &path, Some(guild.0), None, None)
+            .await?;
+        serde_json::from_value(answer)
+            .map_err(|e| Error::Protocol(format!("roles: the answer was not a list of roles: {e}")))
     }
 
     /// time somebody out until a moment, or lift a timeout with none

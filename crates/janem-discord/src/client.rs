@@ -147,6 +147,19 @@ pub enum Command {
         /// which guild
         guild_id: GuildId,
     },
+    /// put a role on somebody, or take it off
+    MemberRole {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// who
+        user_id: UserId,
+        /// which role
+        role_id: crate::ids::RoleId,
+        /// on, or off
+        on: bool,
+    },
     /// ask what roles a guild has
     ListRoles {
         /// correlation id
@@ -2773,6 +2786,14 @@ async fn handle_command(
             }
             Err(error) => fail(nonce, error).await,
         },
+        Command::MemberRole { nonce, guild_id, user_id, role_id, on } => {
+            match rest.member_role(guild_id, user_id, role_id, on).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
         Command::ListRoles { nonce, guild_id } => match rest.roles(guild_id).await {
             Ok(roles) => {
                 let _ = events.send(ClientEvent::Roles { nonce, guild_id, roles }).await;
@@ -3859,6 +3880,44 @@ mod tests {
             .expect("nothing was sent")
             .unwrap();
         assert!(heard.starts_with("GET /guilds/10/roles"), "{heard}");
+    }
+
+    #[tokio::test]
+    async fn a_role_goes_on_and_comes_off_through_the_same_path() {
+        let (base, mut asked) = answering(&[
+            ("PUT /guilds/10/members/7/roles/31", "null"),
+            ("DELETE /guilds/10/members/7/roles/31", "null"),
+        ])
+        .await;
+        let mut bench = bench(&base);
+        for on in [true, false] {
+            bench
+                .commands
+                .send(Command::MemberRole {
+                    nonce: "m".into(),
+                    guild_id: GuildId(10),
+                    user_id: UserId(7),
+                    role_id: crate::ids::RoleId(31),
+                    on,
+                })
+                .await
+                .unwrap();
+            let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+                .await
+                .expect("nothing came of it")
+                .unwrap();
+            assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+            let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+                .await
+                .expect("nothing was sent")
+                .unwrap();
+            // one path, two methods: putting a role on and taking it off differ in nothing else
+            let wanted = if on { "PUT" } else { "DELETE" };
+            assert!(
+                heard.starts_with(&format!("{wanted} /guilds/10/members/7/roles/31")),
+                "{heard}"
+            );
+        }
     }
 
     #[test]

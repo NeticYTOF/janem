@@ -64,6 +64,10 @@ pub enum Route {
     GuildMemberModify,
     /// the roles a guild has, in the order discord keeps them
     GuildRoles,
+    /// putting one role on one member
+    MemberRoleAdd,
+    /// taking it off again
+    MemberRoleRemove,
     /// one channel
     Channel,
     /// messages in a channel
@@ -158,6 +162,8 @@ impl Route {
             Self::GuildBans => "GET /guilds/{guild}/bans",
             Self::GuildMemberModify => "PATCH /guilds/{guild}/members/{user}",
             Self::GuildRoles => "GET /guilds/{guild}/roles",
+            Self::MemberRoleAdd => "PUT /guilds/{guild}/members/{user}/roles/{role}",
+            Self::MemberRoleRemove => "DELETE /guilds/{guild}/members/{user}/roles/{role}",
             Self::Channel => "GET /channels/{channel}",
             Self::ChannelMessages => "GET /channels/{channel}/messages",
             Self::MessageSend => "POST /channels/{channel}/messages",
@@ -563,6 +569,27 @@ impl Rest {
         let _: Value = self
             .request(Method::Delete, Route::GuildBanRemove, &path, Some(guild.0), None, None)
             .await?;
+        Ok(())
+    }
+
+    /// put a role on somebody, or take it off
+    ///
+    /// one path and two methods, and discord answers either with no body at all: the gateway's
+    /// member update is what tells everybody, this client included, that the roles changed
+    pub async fn member_role(
+        &self,
+        guild: GuildId,
+        user: UserId,
+        role: crate::ids::RoleId,
+        on: bool,
+    ) -> Result<(), Error> {
+        let path = format!("/guilds/{guild}/members/{user}/roles/{role}");
+        let (method, route) = if on {
+            (Method::Put, Route::MemberRoleAdd)
+        } else {
+            (Method::Delete, Route::MemberRoleRemove)
+        };
+        let _: Value = self.request(method, route, &path, Some(guild.0), None, None).await?;
         Ok(())
     }
 

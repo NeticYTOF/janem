@@ -1886,7 +1886,14 @@ async fn run_loop(
                         // a session that was begun again is in no call, and the old one took
                         // this account out of the one it was in
                         if name == "READY" && voice_open {
-                            let _ = call_over.try_send((call_number, "discord started over".to_owned(), true));
+                            // the notice is how the call learns the gateway began again. it is not
+                            // waited on, because the pump must not stall behind a call, but a drop
+                            // is said out loud: a call that was not told looks connected with
+                            // nothing behind it, which is the quiet this whole path is written to
+                            // avoid
+                            if call_over.try_send((call_number, "discord started over".to_owned(), true)).is_err() {
+                                tracing::warn!("voice: the call was not told the gateway began again, its queue is full");
+                            }
                         }
                         if name == "VOICE_STATE_UPDATE" {
                             let mine = body.get("user_id").and_then(|id| id.as_str()).map(str::to_owned);

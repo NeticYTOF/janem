@@ -43,8 +43,18 @@ pub mod op {
 }
 
 /// intents janem asks for: guilds, members, emoji and stickers, who is in voice, presences,
-/// messages and content, reactions, typing, scheduled events, and the votes on a poll. what is
-/// not asked for never arrives, so everything that is handled has to be here
+/// messages and content, reactions, typing, and the votes on a poll. what is not asked for never
+/// arrives, so everything that is handled has to be here.
+///
+/// the other direction is not checked by anything: this list and the match in
+/// `client::apply_dispatch` are kept apart by hand, so a bit for something nothing routes is a
+/// subscription with no reader, and it costs a dispatch for every one of them. two have been
+/// found. scheduled events were the first: `1 << 16` was asked for and `GUILD_SCHEDULED_EVENT_*`
+/// was routed nowhere and kept in no cache field, so it is gone. putting it back means three arms
+/// in `apply_dispatch`, a cache field for the events in `state.rs`, and whichever screen draws
+/// them. stickers are the second and are still open: `GUILD_STICKERS_UPDATE` comes under the
+/// emoji and sticker bit and is not routed, which is why `StickerChanged` carries the answer
+/// instead (see `client.rs`'s note on it).
 pub const INTENTS: u64 = (1 << 0)
     | (1 << 1)
     | (1 << 3)
@@ -57,7 +67,6 @@ pub const INTENTS: u64 = (1 << 0)
     | (1 << 13)
     | (1 << 14)
     | (1 << 15)
-    | (1 << 16)
     | (1 << 24)
     | (1 << 25);
 

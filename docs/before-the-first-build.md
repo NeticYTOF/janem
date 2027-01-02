@@ -168,7 +168,7 @@ The rule that follows from the table:
 > A field that a row is looked up by, or that the row is meaningless without, is required in
 > meaning even where it is defaulted in parsing. The parser stays lenient because a frame that
 > fails to parse is a frame that is lost: `apply_dispatch` logs it to the diary and the screen
-> goes on without it (`client.rs:2986-2993`), and one member with no user must not cost the whole
+> goes on without it (`apply_dispatch`), and one member with no user must not cost the whole
 > guild. The check belongs where the row is used: skip it, and say so, rather than keeping a row
 > that says nothing.
 
@@ -192,15 +192,14 @@ is for:
   is the reason.
 - **cleanup** (`std::fs::remove_file`, `remove_dir_all`, `socket.close`, `socket.read`): a file
   that was already gone is not a failure, and the socket is being closed anyway.
-- **waiting on a task that already reported** (`let _ = before.await`, `client.rs:2658`): the
+- **waiting on a task that already reported** (`let _ = before.await`, in the spawn that waits for the place's previous command): the
   failure inside it was handled where it happened.
 - **a warning suppression that reads like a failure** (`let _ = (on, &me_now)`,
-  `client.rs:2508`, the build without the video feature): not a swallowed error at all, and the
+  in the arm for a build without the video feature, the build without the video feature): not a swallowed error at all, and the
   one shape here a reader will misread. `#[allow(unused_variables)]` would say it better.
-- **a cache write this side makes itself** (`client.rs:2690`, `3807`, `3821`, `3920`, `3936`,
-  `3967`, `4009`, `4177`, `4288`): `let _ = guard.apply(..)` and `let _ = guard.keep_message(..)`.
+- **a cache write this side makes itself** (nine sites in `handle_command`, all of the shape `let _ = guard.apply(..)`): `let _ = guard.apply(..)` and one `let _ = guard.keep_message(..)`.
   These are the exception the rule was written for. `apply_dispatch` writes a frame the cache
-  could not read to the diary and warns (`2986-2993`); these nine do neither. Same failure, two
+  could not read to the diary and warns ; these nine do neither. Same failure, two
   behaviours, decided by which path the frame took.
 
 To fix at the build, not before it: a `tell_cache` helper beside `apply_dispatch` that does the
@@ -211,13 +210,13 @@ log-and-warn, and the nine sites routed through it. Not done here because four o
 
 These are the shapes the rule above wants, and they are worth reading before adding a fourth:
 
-- `nonce_of` (`client.rs:2769`): a nonce comes back the way it was sent, so a number is kept as
+- `nonce_of`: a nonce comes back the way it was sent, so a number is kept as
   words rather than parsed and printed again.
-- `answered` (`2778`): a failure for a command this client did not run is somebody else's, and is
+- `answered`: a failure for a command this client did not run is somebody else's, and is
   given no name rather than a wrong one.
-- `dm_list_changed` (`2802`): a channel with no `guild_id` at all is a conversation, the same
+- `dm_list_changed`: a channel with no `guild_id` at all is a conversation, the same
   answer as a null one.
-- `offered_is_here` beside `offered_here` (`2751`): the shape for a silence that is right now and
+- `offered_is_here` beside `offered_here`: the shape for a silence that is right now and
   wrong later. A list that is not here yet says nothing to the screen and a line to the diary; a
   list that is here and lacks the command answers with an empty one, which is true whatever the
   screen does with it.
@@ -259,3 +258,7 @@ What to do about it, in order, and none of it a rewrite:
 2. One test that walks `ClientEvent` and fails on a variant no screen handles, and one that walks
    `apply_dispatch`'s names against the gateway's intents.
 3. The three state machines in their own modules, where a test can drive one without a bench.
+
+These are named rather than numbered, and that is deliberate: every reference in this section
+moved by a dozen lines in the commits that followed the paragraph citing it. The names are what to
+search for; a line number in a document like this one is wrong within a day.

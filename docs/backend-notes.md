@@ -2463,3 +2463,21 @@ feature: the only randomness in the crate is `getrandom::SysRng` in `qr_login.rs
 printed the same manifest warning as the plain one. Removed in `c3da5c2`; the next run of either
 feature set confirms the manifest still resolves.
 
+
+### After the doc work, same night (head c418dfa)
+
+- `cargo test -p janem-tui`, alone on a clear machine, at `1389f28`: **863 passed / 1 failed / 0
+  ignored**. The one red is the settings gap above. `9dda027`'s unused-mut fixes compiled: there is
+  no `does not need to be mutable` warning anywhere in that build.
+- `cargo test -p janem-discord` at `c418dfa`: **363 passed / 0 failed / 1 ignored**. That is the
+  361 from `6639341` plus the two `each` tests that moved in from `tests/pending`. A third moved
+  with them and was dropped in `c418dfa`, because the module above already held the same promise
+  with a better fixture (`Each<Role>` at `model.rs:1315`); the two that stayed are the ones nothing
+  held - a list that is absent is empty and not an error, and a list that is not a list is an error
+  and not a panic.
+- neither manifest prints a warning now. `rand` came out of the crate in `c3da5c2`, which moved
+  cargo's complaint up to the workspace, and out of the workspace in `0817881`, with `Cargo.lock`
+  following in `c418dfa`.
+- `crates/janem-discord/tests/pending/` holds `has_image.rs` and `sequencer_count.rs`, each with the
+  condition that blocks it written down in that directory's README.
+

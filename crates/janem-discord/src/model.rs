@@ -1379,15 +1379,11 @@ mod profile_tests {
         items: Vec<u64>,
     }
 
-    // `each` promises that one thing the crate cannot read costs that one thing and not the list
-    // it was in (the filter in `one`, above). it is `pub(crate)`, so this is the only place that
-    // promise can be held to: an integration test cannot name it
-    #[test]
-    fn one_thing_in_a_list_that_cannot_be_read_costs_only_that_thing() {
-        let list: List = serde_json::from_str(r#"{"items":[1,"two",3]}"#).expect("the list itself reads");
-        assert_eq!(list.items, vec![1, 3], "the two that could be read are kept, in order");
-    }
-
+    // what `each` does with one unreadable thing is already held down in the module above, with a
+    // list of roles. what nothing held down is the two ways a list can be absent or wrong, which
+    // `each` promises as well: nothing there is an empty list, and something that is not a list is
+    // an error rather than a panic. it is `pub(crate)`, so this module is the only place either
+    // can be asserted
     #[test]
     fn a_list_that_is_not_there_is_empty_and_not_an_error() {
         let list: List = serde_json::from_str(r#"{}"#).expect("a missing list is not a failure");

@@ -3711,4 +3711,75 @@ scrolled off holds no air, which is right; and the `going`/`released`/`hold` boo
 (`:437`-`:522`) puts the room a message gave back where it stood rather than at the end, which is
 the fix for the jump the comment above it describes.
 
+## `ui/side.rs`, read line by line (no build: the window is closed)
+
+1,341 lines at `465f654`. The three lists either side of the conversation: the servers
+(`guilds`, `:246`, with the folder walk in `rail`, `:123`), the channels of the open server or a
+forum's posts (`channels`, `:420`, `channel_list`, `:438`, `posts`, `:807`), and the people
+(`members`, `:968`). Seven tests at `:1166`, and they hold: the folder marker's colour read off a
+drawn cell, the presence dot on a dm row (and a count winning over it), `plain`/`spoken`, the face
+marks in `members` counted on the buffer, a nameless folder's label, and two that are really
+`paint::list` tests living in this module (a row drawn for the moment it takes to leave, and a
+swapped list fading nothing).
+
+**What it is for.** Each list is one function that builds `Row`s, hands them to `paint::list` or
+`paint::long_list`, and then records where they landed for the mouse. The shared pieces are
+`title` (`:17`), `edge` (`:38`, the divider, which also carries the pull and the scroll thumb),
+`holds` (`:63`, whether the keys are in this list), `body` (`:68`) and `landed` (`:74`).
+
+**What it may call.** `app.motion` by string key - `title:{pane:?}`, `edge:{pane:?}`,
+`badge:{key}`, `folder:{id}`, `open:{section}`, `loud:{id}`, `people:{guild}` - plus
+`motion.unfold`, `motion.to` and `motion.cycle`; `paint::{fill,write,list,long_list,offset,mix,
+legible,quiet,width_of,frame}`; `super::{fit,person,tint,wrap,grid::title,grid::initials}`; and
+`crate::sharp` for the face block. It writes six mouse tables: `guild_rows`, `channel_rows`,
+`thread_rows`, `more_rows`, `post_rows` and `member_rows`.
+
+**What a row is.** `Row { left, right, key, quiet, inert, heading, veiled }`. `inert` rows are
+drawn but the keys never land on them (spacers, headings, thread branches, the people in a call);
+`veiled` is the unfold animation's share; `quiet` is the open channel or the open server. The
+tables are keyed by the thing clicked, not by the row: `landed` (`:74`) is given an owner per row
+and returns one place per *item*, which is why a folder row owns its first server (`:340`) and a
+voice channel owns its participants (`:673`).
+
+**1. Two key letters are typed into the text and a third is asked for properly.** `channel_list`
+tells an empty list `"pick a server, h moves there"` (`:683`) and `call` writes `"f filter on"` /
+`"f filter off"` (`:773`), while `members` asks `app.keymap.keys_label(Binding::MembersMore)`
+(`:1033`). Both literals are right for the default keymap - `h` is `PanePrev`'s first key
+(`keymap.rs:1006`) and `f` is `NoiseFilter`'s (`keymap.rs:1088`), and the servers are the pane
+before the channels (`app.rs:6714`) - but both are rebindable, and these are the only two places
+in the file that would not follow a rebind. `keys_label(Binding::PanePrev)` and
+`keys_label(Binding::NoiseFilter)` are the fix.
+
+**2. Five width tests count characters where the rest of the file counts cells.** `guilds`
+decides whether a count gives way with `paint::width_of(&right) + name.chars().count() >= base`
+(`:324`); a thread branch's room is `width - mark.chars().count()` (`:623`); `activity` (`:933`)
+compares `line.chars().count()` to the width three times (`:934`, `:941`, `:951`); and `members`
+decides whether the "n more" row fits with `long.chars().count() > width + 1` (`:1036`). A name,
+a thread title or a song in CJK or emoji is two cells per character, so each of these reads it at
+half its width: a name gets cut a column short, an activity line keeps a word it has no room for.
+`paint::width_of` is already imported and used a few lines from each of them. Cosmetic, not a
+crash.
+
+**3. `call`'s `under` is always zero.** `call` (`:736`) indents its rows by `under` and subtracts
+it from the name's room (`:753`), and its only caller passes `0` (`:655`). The indent exists for a
+call nested under something that never happened. Same shape as `fresh`'s `known` in `talk.rs`:
+either give it a caller that uses it or drop it.
+
+Not findings, checked and dropped: the `under - 1` at `:270` cannot underflow because `rail`
+pushes a folder's children directly after the folder row and never a child on its own;
+`2 - paint::width_of(&left)` at `:310` cannot underflow in the short rail because `left` holds at
+most the one-cell caret there (the `"  "` indent is only pushed when `!short`); an open folder's
+row is kept out of the keys' walk by `walk`'s `!entry.inside.is_empty()` filter (`:225`) while a
+closed one keeps the server being read (`:229`), which is the pair of behaviours the comments
+claim; an open folder repeating its children's counts is deliberate (`:180`); `landed`'s
+`item - offset` is guarded by `skip` and `take`; `members`' `area.bottom() - 1` (`:1045`) is
+inside `if inner.height > 5`; and the face block's bounds are guarded twice, by `faces =
+inner.width >= 18` (`:994`) and by `top + FACE.1 > inner.bottom()` (`:1117`).
+
+One coverage gap worth naming rather than fixing: nothing tests `channel_list`'s row building -
+the fold, the filter that keeps a category only while something under it survives, the three
+thread branches and the "and N more" row, or the voice participants drawn under their channel.
+That is the bulk of the file and it is only ever exercised by eye.
+
+
 

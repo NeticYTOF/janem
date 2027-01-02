@@ -30,7 +30,7 @@ a server. The rows below are what stands between it and Discord's own client.
 | roles: create, edit, delete, assign, colour, hoist, permissions | reads only | `GET/POST/PATCH/DELETE /guilds/{g}/roles`, member role add/remove; a role screen with the permission bitfield editor | `/roles`: 0 |
 | channel management: create, edit, delete, reorder, permissions | reads only | `POST/PATCH/DELETE /guilds/{g}/channels`, permission overwrites | no such route in `rest.rs` |
 | server settings: name, icon, verification, welcome screen, system channel | none | `PATCH /guilds/{g}`, `GET/PATCH /guilds/{g}/welcome-screen` | no such route |
-| audit log | one route name, no screen | `GET /guilds/{g}/audit-logs`, a paged drawer with the action names | `audit-log`: 1, a route string in `rest.rs` |
+| audit log | read and paged (`dd3fa9e`) | a drawer that shows the action names, which `model::audit_action` already turns into words | `audit-log`: 1 in the crate, and it was the reason header - this row said a route string and there was none |
 | auto-mod rules | none | `GET/POST/PATCH /guilds/{g}/auto-moderation/rules` | no such route |
 | emoji and sticker management | reads only | `POST/DELETE /guilds/{g}/emojis`, `/stickers` | no such route |
 | webhooks | none | `POST/GET /channels/{id}/webhooks` | `webhooks`: 0 |

@@ -64,6 +64,12 @@ pub enum Route {
     GuildMemberModify,
     /// the roles a guild has, in the order discord keeps them
     GuildRoles,
+    /// making a channel
+    GuildChannelCreate,
+    /// changing one
+    ChannelModify,
+    /// removing one
+    ChannelDelete,
     /// making a role
     GuildRoleCreate,
     /// changing one
@@ -168,6 +174,9 @@ impl Route {
             Self::GuildBans => "GET /guilds/{guild}/bans",
             Self::GuildMemberModify => "PATCH /guilds/{guild}/members/{user}",
             Self::GuildRoles => "GET /guilds/{guild}/roles",
+            Self::GuildChannelCreate => "POST /guilds/{guild}/channels",
+            Self::ChannelModify => "PATCH /channels/{channel}",
+            Self::ChannelDelete => "DELETE /channels/{channel}",
             Self::GuildRoleCreate => "POST /guilds/{guild}/roles",
             Self::GuildRoleModify => "PATCH /guilds/{guild}/roles/{role}",
             Self::GuildRoleDelete => "DELETE /guilds/{guild}/roles/{role}",
@@ -244,6 +253,64 @@ impl Method {
             Self::Patch => "PATCH",
             Self::Delete => "DELETE",
         }
+    }
+}
+
+/// what to set on a channel, field by field
+///
+/// the same rule as `RoleEdit`: a field left out is a field discord leaves alone, so a change
+/// to the topic cannot clear the slow mode. the type is not here - it is fixed when a channel
+/// is made and discord refuses to change it - and neither are the permission overwrites, which
+/// are their own request rather than a field of this one
+#[derive(Debug, Clone, Default)]
+pub struct ChannelEdit {
+    /// what it is called
+    pub name: Option<String>,
+    /// what it is about, on a text channel
+    pub topic: Option<String>,
+    /// whether it is age restricted
+    pub nsfw: Option<bool>,
+    /// seconds between messages, for slow mode
+    pub rate_limit_per_user: Option<u32>,
+    /// bits a second, on a voice channel
+    pub bitrate: Option<u32>,
+    /// how many people fit in a voice channel, or 0 for as many as come
+    pub user_limit: Option<u32>,
+    /// the category it sits under
+    pub parent_id: Option<ChannelId>,
+    /// where it sits among its siblings
+    pub position: Option<i32>,
+}
+
+impl ChannelEdit {
+    /// the body, with only the fields that were named in it
+    fn body(&self) -> Value {
+        let mut body = serde_json::Map::new();
+        if let Some(name) = &self.name {
+            body.insert("name".to_owned(), Value::String(name.clone()));
+        }
+        if let Some(topic) = &self.topic {
+            body.insert("topic".to_owned(), Value::String(topic.clone()));
+        }
+        if let Some(nsfw) = self.nsfw {
+            body.insert("nsfw".to_owned(), Value::Bool(nsfw));
+        }
+        if let Some(seconds) = self.rate_limit_per_user {
+            body.insert("rate_limit_per_user".to_owned(), Value::from(seconds));
+        }
+        if let Some(bitrate) = self.bitrate {
+            body.insert("bitrate".to_owned(), Value::from(bitrate));
+        }
+        if let Some(limit) = self.user_limit {
+            body.insert("user_limit".to_owned(), Value::from(limit));
+        }
+        if let Some(parent) = self.parent_id {
+            body.insert("parent_id".to_owned(), Value::String(parent.to_string_id()));
+        }
+        if let Some(position) = self.position {
+            body.insert("position".to_owned(), Value::from(position));
+        }
+        Value::Object(body)
     }
 }
 
@@ -620,6 +687,52 @@ impl Rest {
         let path = format!("/guilds/{guild}/bans/{user}");
         let _: Value = self
             .request(Method::Delete, Route::GuildBanRemove, &path, Some(guild.0), None, None)
+            .await?;
+        Ok(())
+    }
+
+    /// make a channel of a given type
+    ///
+    /// the type is a parameter of its own rather than a field of the edit, because discord will
+    /// not change a channel's type after it exists: putting it where the edit cannot reach is
+    /// how that is said once, in a signature, instead of in a comment somebody will not read
+    pub async fn create_channel(
+        &self,
+        guild: GuildId,
+        kind: u8,
+        edit: &ChannelEdit,
+    ) -> Result<crate::model::Channel, Error> {
+        let path = format!("/guilds/{guild}/channels");
+        let mut body = edit.body();
+        if let Value::Object(fields) = &mut body {
+            fields.insert("type".to_owned(), Value::from(kind));
+        }
+        let answer: Value = self
+            .request(Method::Post, Route::GuildChannelCreate, &path, Some(guild.0), Some(body), None)
+            .await?;
+        serde_json::from_value(answer)
+            .map_err(|e| Error::Protocol(format!("create channel: the answer was not a channel: {e}")))
+    }
+
+    /// change a channel, leaving alone every field the edit does not name
+    pub async fn edit_channel(
+        &self,
+        channel: ChannelId,
+        edit: &ChannelEdit,
+    ) -> Result<crate::model::Channel, Error> {
+        let path = format!("/channels/{channel}");
+        let answer: Value = self
+            .request(Method::Patch, Route::ChannelModify, &path, Some(channel.0), Some(edit.body()), None)
+            .await?;
+        serde_json::from_value(answer)
+            .map_err(|e| Error::Protocol(format!("edit channel: the answer was not a channel: {e}")))
+    }
+
+    /// remove a channel. discord answers with the channel it removed, and the gateway says so too
+    pub async fn delete_channel(&self, channel: ChannelId) -> Result<(), Error> {
+        let path = format!("/channels/{channel}");
+        let _: Value = self
+            .request(Method::Delete, Route::ChannelDelete, &path, Some(channel.0), None, None)
             .await?;
         Ok(())
     }

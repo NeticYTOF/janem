@@ -147,6 +147,26 @@ pub enum Command {
         /// which guild
         guild_id: GuildId,
     },
+    /// make a channel, or change one
+    ChannelEdit {
+        /// correlation id
+        nonce: String,
+        /// which guild, when making one
+        guild_id: Option<GuildId>,
+        /// which channel, when changing one
+        channel_id: Option<ChannelId>,
+        /// the type, which only a new channel has
+        kind: Option<u8>,
+        /// what to set. a field left out is a field left alone
+        edit: crate::rest::ChannelEdit,
+    },
+    /// remove a channel
+    DeleteChannel {
+        /// correlation id
+        nonce: String,
+        /// which
+        channel_id: ChannelId,
+    },
     /// make a role, or change one
     RoleEdit {
         /// correlation id
@@ -619,6 +639,13 @@ pub enum ClientEvent {
         nonce: String,
         /// the code, which is what goes after `discord.gg/`
         code: String,
+    },
+    /// a channel was made or changed, and this is what it is now
+    ChannelChanged {
+        /// correlation id
+        nonce: String,
+        /// as discord answered, which is what the channel is now
+        channel: crate::model::Channel,
     },
     /// a role was made or changed, and this is what it is now
     RoleChanged {
@@ -2815,6 +2842,31 @@ async fn handle_command(
             }
             Err(error) => fail(nonce, error).await,
         },
+        // the same split as a role: making one needs the guild and the type, changing one needs
+        // the channel, and both answer with the channel as it now is
+        Command::ChannelEdit { nonce, guild_id, channel_id, kind, edit } => {
+            let done = match (guild_id, channel_id, kind) {
+                (Some(guild_id), None, Some(kind)) => rest.create_channel(guild_id, kind, &edit).await,
+                (None, Some(channel_id), _) => rest.edit_channel(channel_id, &edit).await,
+                // a command that says neither which channel nor which guild and type is a
+                // mistake in the caller rather than something discord can be asked
+                _ => Err(Error::Internal("a channel edit with no channel and no guild".to_owned())),
+            };
+            match done {
+                Ok(channel) => {
+                    let _ = events.send(ClientEvent::ChannelChanged { nonce, channel }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::DeleteChannel { nonce, channel_id } => {
+            match rest.delete_channel(channel_id).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
         // making a role and changing one are the same request with one field different, and
         // both answer with the role as it now is, so both answer with the same event
         Command::RoleEdit { nonce, guild_id, role_id, edit } => {
@@ -4061,6 +4113,97 @@ mod tests {
             .expect("nothing was sent")
             .unwrap();
         assert!(heard.starts_with("DELETE /guilds/10/roles/31"), "{heard}");
+    }
+
+    #[tokio::test]
+    async fn a_channel_is_made_with_its_type_and_changed_with_only_what_was_named() {
+        let channel = r#"{ "id": "7", "type": 0, "guild_id": "10", "name": "help" }"#;
+        let (base, mut asked) = answering(&[
+            ("POST /guilds/10/channels", channel),
+            ("PATCH /channels/7", channel),
+            ("DELETE /channels/7", "null"),
+        ])
+        .await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::ChannelEdit {
+                nonce: "n".into(),
+                guild_id: Some(GuildId(10)),
+                channel_id: None,
+                kind: Some(0),
+                edit: crate::rest::ChannelEdit { name: Some("help".to_owned()), ..Default::default() },
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        match &came {
+            ClientEvent::ChannelChanged { nonce, channel } => {
+                assert_eq!(nonce, "n");
+                assert_eq!(channel.id.0, 7);
+                assert_eq!(channel.name.as_deref(), Some("help"));
+            }
+            other => panic!("a channel was made: {other:?}"),
+        }
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("POST /guilds/10/channels"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        // the type goes with the creation and nowhere else, and only the name was named
+        assert_eq!(said, serde_json::json!({ "type": 0, "name": "help" }), "{said}");
+
+        // an edit names the topic and nothing else, and the type is not something an edit can
+        // carry: it is not in the struct, so it cannot be sent by accident
+        bench
+            .commands
+            .send(Command::ChannelEdit {
+                nonce: "e".into(),
+                guild_id: None,
+                channel_id: Some(ChannelId(7)),
+                kind: None,
+                edit: crate::rest::ChannelEdit {
+                    topic: Some("ask here".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::ChannelChanged { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("PATCH /channels/7"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        assert_eq!(said, serde_json::json!({ "topic": "ask here" }), "{said}");
+
+        // and removing one answers with nothing
+        bench
+            .commands
+            .send(Command::DeleteChannel { nonce: "d".into(), channel_id: ChannelId(7) })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("DELETE /channels/7"), "{heard}");
     }
 
     #[test]

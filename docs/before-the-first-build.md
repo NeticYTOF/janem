@@ -329,3 +329,20 @@ and impossible to notice. That is the trade the whole file is built on, and it i
 needs its own arm has to be remembered rather than demanded.
 
 And the file is its own test suite: 504 tests in the same 23,000 lines is why it is 23,000 lines.
+
+## Two changes made for the compiler to check
+
+Both are in, both are unverified, and both are the shape the file-level sections above asked for.
+
+**store.rs says which version it is** (`2fc1808`). A new file starts with `{"v":1}`. A file without
+the line was written before there was one and is version 1 for ever: it is never given the line
+afterwards, because a line added now would sit in the middle of the file. `cut` keeps the version at
+the top of what it writes, `begins_here` reads two lines rather than one because the marker now
+follows the version, and `recent` refuses a file naming a version this binary does not know, saying
+so, rather than skipping its lines into a channel that looks empty. Three tests, one per rule.
+
+**run.rs's pump owes one thing, not two flags** (`79c2cec`). `dirty` and `stale` were both `bool`
+and both meant "something changed"; the difference was when the snapshot should be rebuilt from it.
+`Rebuild::Nothing | WhenDue | Now`, ordered by urgency, replaces them, with `raise` (max) at the 34
+set sites and `wants(due)` at the gate. Raising the wrong one is now a type error rather than a
+frame that is a gather late.

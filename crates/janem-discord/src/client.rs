@@ -4443,9 +4443,16 @@ async fn handle_command(
             }
         }
         Command::FetchGifCategories => {
-            if let Ok(categories) = rest.gif_categories().await {
-                let _ = events.send(ClientEvent::GifCategories { categories }).await;
-            }
+            // a picker that asked and heard nothing stays empty with nothing said about why,
+            // so a failure is answered with no categories rather than with silence
+            let categories = match rest.gif_categories().await {
+                Ok(categories) => categories,
+                Err(error) => {
+                    crate::diary::note(|| format!("the gif categories were not read: {}", error.message()));
+                    Vec::new()
+                }
+            };
+            let _ = events.send(ClientEvent::GifCategories { categories }).await;
         }
         Command::SearchGifs { nonce, query } => {
             let wanted = query.trim();

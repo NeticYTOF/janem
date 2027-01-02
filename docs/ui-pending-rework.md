@@ -2,7 +2,10 @@
 
 ## what the gate runs, and what it does not
 
-`cargo test -p janem-discord` is 354 tests. The workspace is **1,247**: `janem-tui/src/run.rs` alone
+`cargo test -p janem-discord` was 354 tests when it was last run. Counted in the source at
+`fd936a9`, the crate has 479 test attributes, 3 of them `#[ignore]`d; some sit behind the `audio`
+and `video` features, which is why a default-feature run reports fewer. Nothing has been run since
+30 December, so 354 is a memory of the last run and 479 is a count of this tree. The workspace is **1,247**: `janem-tui/src/run.rs` alone
 holds 496 of them, `ui.rs` 117, `app.rs` 26, and the rest are spread across the other files. So the
 gate the 4am window was going to run covers the backend and none of the interface.
 

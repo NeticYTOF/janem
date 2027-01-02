@@ -98,4 +98,25 @@ to scheduled events. Every number is now checked against discord's own table, wh
 the point: the remembered version had two runs of three numbers swapped, and it looked
 exactly as convincing as the right one. Fixed at `350aa29`.
 
+## Two rules this pass left behind
+
+**A silent failure is a bug unless it says why.** Six were found in one afternoon and every
+one was the same shape: a `let _ =` on a `Result`, an `if let Ok(...)` whose else is
+nothing, or an `.ok()` that turns a failure into an absence. The key package that never
+went out, the store that was never opened, the gif picker that was never answered, the two
+direct-message lists that never refreshed, and a server dropped out of the second ready
+frame. Each left the person with something that looked fine and was not, and none of them
+would have been found by a compiler. The rule on this branch: one of those three forms on a
+fallible call either carries a comment saying why the silence is right, or it is a bug. The
+places that already say why - a progress note dropped on a full channel because the next is
+a moment away, a signal sent to a receiver that has gone, a corrupt line skipped in the
+history - are the model, and the sweep for the rest is in the commits of 2 January.
+
+**Units were checked, and are clean.** Every time that crosses a boundary was read on both
+sides: the account's age is seconds everywhere, with the snowflake's milliseconds divided by
+a thousand in one place and `barred` comparing it against `chrono::timestamp()`; a
+`retry_after` is read as seconds and multiplied into `retry_after_ms` once; both heartbeats
+are milliseconds on the wire and `from_millis` at the reader, in the gateway and in the qr
+login. Nothing mixes them. This is written down so that nobody has to check it again.
+
 The open questions from the first pass still stand, and 04:00 still starts with them.

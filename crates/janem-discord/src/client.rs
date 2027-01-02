@@ -7988,6 +7988,10 @@ mod tests {
 /// a filename that cannot escape the directory it is written into
 /// where a face or an emoji is on disk, fetching it the first time. only discord's own
 /// address is asked, since these are made out of what somebody else's account says
+///
+/// every failure here is a `None` rather than a sentence, on purpose: a picture that cannot
+/// be fetched is the letter the screen already draws for somebody with none, so there is
+/// nothing a person could do about it and one line per missing face would bury the diary
 async fn small(store: Option<&Store>, rest: &Rest, url: &str) -> Option<String> {
     let kept = url.strip_prefix("https://cdn.discordapp.com/")?;
     let directory = store?.media_dir().ok()?;

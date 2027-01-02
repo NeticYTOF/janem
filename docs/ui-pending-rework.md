@@ -3645,3 +3645,70 @@ Not findings, checked and dropped: the suggestion list cannot underflow (`wide` 
 column cannot fall outside the strip because it is clamped to `input.width - 1`, and `height`'s
 `clamp(3, 10)` and `least`'s `3 + banner` cannot disagree because the layout reserves `least`.
 
+## `ui/talk.rs`, read line by line (no build: the window is closed)
+
+1,846 lines at `6ce4a3f`, the largest file in the interface and the one that decides what a
+conversation looks like. Eight tests, all at `:1714`, and they hold the layout rather than the
+drawing: the floor, half a page through a message taller than the window, half a page between
+short messages and its stop at both ends, the window never settling past the end of the
+conversation, grouping (never across a missing clock, never for the first in a channel), the
+sentence that counts what is new, and a narrow pane drawing without falling over.
+
+**What it is for.** `messages` (`:236`) is the whole pane: it turns the snapshot into `Piece`s,
+hands them to `window` (`:765`) which decides the line at the top, hands that to `settle`
+(`:874`) which eases the drawn position toward it, and then draws. Everything else is one of
+those three or one line of the drawing: `rule` `:936`, `nothing_said` `:965`, `stale` `:1023`,
+`lines_of` `:1071`, `extras` `:1222`, `files` `:1291`, `pictures` `:1311`, `reactions` `:1477`,
+`typing` `:1504`, `notice` `:1568`, `notice_in_foot` `:1639`, `call_strip` `:1678`.
+
+**What it may call.** `app.talk` (the `Memory` cell, `:22`: channel, newest, anchor, top, height,
+lengths, laid, rows, spots, going, reserved, released, stood, hold), `app.motion` by string key
+(`gone:talk:{id}`, `said:{id}`, `landed:{id}`, `ruled:{showing}`, `page:{channel}`, `below`,
+`typing`, `bar:{id}:{at}`, `chip:{id}:{name}`, `sent`, `stir`), `paint::{write,tint,veil,mix,frame}`,
+`markdown::{spoken,plain,card_line,lines_after,lines_open}`, `crate::media` and `crate::sharp` for
+pictures and emoji, and `app.regions` for the notice card's mouse target.
+
+**What a row can be.** `Piece` (`:209`) is `Air`, `Rule(words, token)` (a day, or the line that
+says how much is new), `Said(index, said)` and `Line(index, lines, at)`. A message is one `Said`
+per line of its head plus one `Line` per line of its body; `spans[index]` is the range of pieces
+it occupies and `opens[index]` is where its first line starts, which is what `window` moves by.
+
+**1. `extras` measures the poll bar on one string and draws another.** `widest` (`:1227`) is taken
+from `message.extras` as they are, and the loop under it (`:1235`) draws
+`markdown::card_line(line, open)` instead. `card_line` replaces a hidden run with `covered(...)`,
+and `covered` (`markdown.rs:170`) writes `░` - one of the two characters `full` (`:1226`) looks
+for - and writes one per cell, so a wide character in a spoiler becomes two. A poll option that
+hides something before its bar therefore gets the mask found as its bar, and `name` is measured on
+the covered string against a `widest` measured on the raw one: `widest + 2 - cell_width(name)`
+(`:1273`) is an unclamped subtraction. Debug build, that panics; release, it draws a line of
+spaces and a broken bar. The fix is to compute `widest` inside the loop over the `card_line`
+output, and to make `:1273` saturating.
+
+**2. The call strip's keys are the only copy of them, and they are typed in.** `call_strip`
+(`:1690`) draws `"m mute  v leave"` as a literal, while the rest of the file asks
+`app.keymap.keys_label(...)` for every other key it names (`:713`, `:842`, `:1006`, `:1184`,
+`:1322`, `:1357`, `:1401`, `:1658`). `Binding::VoiceMute` is `m` and `Binding::Voice` is `v` by
+default (`keymap.rs:1070-1071`) and both are rebindable. The comment above it says this is the
+only place the keys for leaving a call are written down, which is exactly why the literal is the
+wrong thing to write there: after a rebind the only copy is wrong. `keys_label(Binding::VoiceMute)`
+and `keys_label(Binding::Voice)` are the fix.
+
+**3. `fresh`'s `known` is always true, so its other half is dead.** `fresh` (`:1468`) is given
+`known` to tell a chip on a message that was already here (animate it in from none) from a chip on
+one that has arrived with its reactions already on it (do not). Its only call site (`:1492`) passes
+`true`. So every reaction chip on a message that lands already carrying reactions - a page of
+history, a resume after a reconnect - plays the grow-in it was written to skip. Either pass whether
+the id was in `memory.newest`/`memory.rows` last frame, or drop the parameter and the sentence in
+the comment that describes it.
+
+Not findings, checked and dropped: `window`'s `height - 1` (`:804`) and `inner.width -
+column.text` (`:730`) cannot underflow, because `conversation` (`ui.rs:345`) gives the pane
+`Constraint::Min(3)` and `Column::of` (`ui.rs:91`) fixes `text` at 2 and floors `measure` at 10;
+`floor` (`:746`) and `fits` (`:805`) subtract only between monotonic values; the fold at `:850`
+leaves `memory.lengths` at the unfolded length, which is what the half-page branch at `:788`
+wants; `memory.rows` records only messages with a row on screen, so a message that goes while
+scrolled off holds no air, which is right; and the `going`/`released`/`hold` bookkeeping
+(`:437`-`:522`) puts the room a message gave back where it stood rather than at the end, which is
+the fix for the jump the comment above it describes.
+
+

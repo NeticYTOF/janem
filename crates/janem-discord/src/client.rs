@@ -2825,12 +2825,18 @@ fn command_index_guild(name: &str, body: &Value) -> Option<GuildId> {
 /// that list rather than from what happens to be cached
 fn refresh_direct_messages(rest: Arc<Rest>, events: mpsc::Sender<ClientEvent>) {
     tokio::spawn(async move {
-        if let Ok(channels) = rest.direct_messages().await {
-            let _ = events
-                .send(ClientEvent::DirectMessages {
-                    channels: channels.into_iter().map(Box::new).collect(),
-                })
-                .await;
+        match rest.direct_messages().await {
+            Ok(channels) => {
+                let _ = events
+                    .send(ClientEvent::DirectMessages {
+                        channels: channels.into_iter().map(Box::new).collect(),
+                    })
+                    .await;
+            }
+            // the rail keeps what it has, and the reason it did not change is written down
+            Err(error) => {
+                crate::diary::note(|| format!("the direct messages were not read: {}", error.message()))
+            }
         }
     });
 }
@@ -3923,12 +3929,18 @@ async fn handle_command(
                     }
                     // the dm list is what the rail shows, so it is refreshed rather
                     // than guessed at
-                    if let Ok(channels) = rest.direct_messages().await {
-                        let _ = events
-                            .send(ClientEvent::DirectMessages {
-                                channels: channels.into_iter().map(Box::new).collect(),
-                            })
-                            .await;
+                    match rest.direct_messages().await {
+                        Ok(channels) => {
+                            let _ = events
+                                .send(ClientEvent::DirectMessages {
+                                    channels: channels.into_iter().map(Box::new).collect(),
+                                })
+                                .await;
+                        }
+                        // the group is made and the rail keeps what it has, with the reason kept
+                        Err(error) => {
+                            crate::diary::note(|| format!("the direct messages were not read: {}", error.message()))
+                        }
                     }
                     let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
                 }

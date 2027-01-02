@@ -2358,6 +2358,9 @@ async fn run_loop(
                 }
                 // the two that only change what he hears, never what anyone else hears
                 if let Command::MutePerson { user_id, muted } = &command {
+                    // a lock that is poisoned means a voice thread panicked: the call is in
+                    // trouble already, and a mute that does not land is not worth taking this
+                    // loop down for
                     if let Some(callers) = &callers_now
                         && let Ok(mut callers) = callers.lock()
                         && let Ok(id) = user_id.parse::<u64>()
@@ -2367,6 +2370,7 @@ async fn run_loop(
                     continue;
                 }
                 if let Command::PersonVolume { user_id, louder } = &command {
+                    // the same: a poisoned lock costs a volume, not the session
                     if let Some(callers) = &callers_now
                         && let Ok(mut callers) = callers.lock()
                         && let Ok(id) = user_id.parse::<u64>()

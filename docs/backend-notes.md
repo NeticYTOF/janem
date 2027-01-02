@@ -2481,3 +2481,33 @@ feature set confirms the manifest still resolves.
 - `crates/janem-discord/tests/pending/` holds `has_image.rs` and `sequencer_count.rs`, each with the
   condition that blocks it written down in that directory's README.
 
+
+### At 0959d01, the head the night ended on
+
+Every number below was read off a run at this head, not carried over from an earlier one.
+
+| run | features | result |
+| --- | --- | --- |
+| `cargo test -p janem-tui` | none - the crate has no `[features]` table | **863 passed / 1 failed / 0 ignored** |
+| `cargo test -p janem-discord` | default, which is `keychain` alone | **363 in the library, 2 in tests/has_image.rs, 0 failed, 1 ignored** |
+| `cargo test -p janem-discord --features dave` | `keychain` + `dave` | **384 in the library, 2 in tests/has_image.rs, 0 failed, 1 ignored** |
+
+The one red is still `run::tests::a_list_opened_from_the_settings_is_drawn_over_them`, the named
+gap above, at `run.rs:10320`. No build at this head printed a warning: the `rand` one is gone from
+the crate and the workspace, and the unused-mut ones from the tui fixtures.
+
+What moved between `6639341` and `0959d01`, and why:
+
+- `c3da5c2`, `0817881`, `c418dfa` - `rand` out of the crate, then out of the workspace, with
+  `Cargo.lock` following. The crate's only randomness is `getrandom::SysRng` in `qr_login.rs`.
+- `0817881`, `c418dfa` - the `each` tests moved from `tests/pending` into `model.rs`'s own test
+  module, minus the one that was already held a module above as `Each<Role>`.
+- `55305d0`, `ba0150d` - `has_image` moved up to `tests/`, and its second test was wrong as
+  drafted: it expected `has:image has:file` to reject a picture, and a picture is a file. It holds
+  the pair that really differs now, a file that is not a picture.
+- `0959d01` - the sequencer's two numbers are held apart in `voice/packet.rs`'s own test module.
+  Those tests only compile under `--features dave`, which is why adding them moved the dave number
+  and not the plain one.
+- `tests/pending/` has no drafts left. Its README records where each of the four went and what it
+  took to move it.
+

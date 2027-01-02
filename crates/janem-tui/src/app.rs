@@ -7230,7 +7230,7 @@ mod tests {
 
     #[test]
     fn a_click_on_the_notice_card_is_not_a_click_on_what_is_under_it() {
-        let mut app = App::new(Theme::default());
+        let app = App::new(Theme::default());
         let mut regions = app.regions.get();
         regions.notice_card = Some(ratatui::layout::Rect::new(10, 2, 20, 4));
         app.regions.set(regions);

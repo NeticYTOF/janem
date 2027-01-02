@@ -200,7 +200,7 @@ mod tests {
     fn the_foot_line_draws_in_a_narrow_window() {
         // the foot is drawn at widths the screen gate never lets it reach: a dot and a word
         // on the left, and keys at the far end that give way a whole one at a time
-        let mut app = App::new(crate::Theme::default());
+        let app = App::new(crate::Theme::default());
         let area = Rect::new(0, 0, 20, 1);
         let mut buf = Buffer::empty(area);
         draw(&mut buf, &app, area);

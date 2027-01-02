@@ -213,7 +213,7 @@ and the three files under `voice/` those rows lean on without naming:
   stage is gentle enough to leave half a bus outside, then a gate that measures each block against the room's own
   level, which it learns from what it hears, falling fast so a quieter room is believed and rising slowly so
   speech never becomes the floor. it stays open for twelve blocks after the last loud one and ramps over five
-  milliseconds so it does not click, and off leaves the sound exactly as it came in. six tests:
+  milliseconds so it does not click, and off leaves the sound exactly as it came in. five tests:
   `a_room_that_is_only_a_room_is_turned_down`, `a_voice_over_the_room_is_let_through`,
   `the_room_is_learned_rather_than_assumed`, `the_gate_takes_a_few_samples_to_open_so_it_does_not_click`,
   `off_leaves_the_sound_exactly_as_it_came_in` and `the_rumble_under_a_voice_goes_even_while_the_gate_is_open`.

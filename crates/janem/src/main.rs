@@ -1167,6 +1167,25 @@ fn run_tui(
                     None => Some("pick a channel first".to_owned()),
                 }
             }
+            Action::Invite(channel) => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                match channel.parse::<u64>() {
+                    Ok(raw) => {
+                        let command = Command::CreateInvite {
+                            nonce: nonce(),
+                            channel_id: janem_discord::ChannelId(raw),
+                        };
+                        match runtime_handle.block_on(sender.send(command)) {
+                            Ok(()) => None,
+                            Err(err) => Some(format!("could not make an invite: {}", err.message())),
+                        }
+                    }
+                    None => Some("that channel has no id to invite to".to_owned()),
+                }
+            }
             Action::SelectChannel(id) => {
                 // the channel being read is remembered per server, so opening a server
                 // later goes back to it

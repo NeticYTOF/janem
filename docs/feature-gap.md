@@ -122,3 +122,17 @@ pieces, in the order that keeps the tree compiling at every step:
 One commit per piece and the gate after each. The third is the one that can be wrong in a way only
 a person would notice, so it is the one that deserves the frame.
 
+
+### The drain was found, and it is in the binary
+
+`Action::Send(text)` is consumed at `crates/janem/src/main.rs:1129`, in the closure the binary hands
+to `janem_tui::run` (`move |app, action| match action {`). That is the whole reason the search
+failed inside `janem-tui`: the library owns the enum and never consumes it, and the binary is the
+only place an `Action` becomes a `Command`. Every action that has to reach Discord is an arm there.
+
+The invite is wired through it now, in one commit: an `Action::Invite(channel)` variant, the arm in
+that closure that sends `Command::CreateInvite`, a `("make an invite", Action::Invite(channel))` row
+beside "mark as read" in a channel's rows, and an arm in the event pump at `run.rs:305` that copies
+`discord.gg/<code>` and says so. The tui gate at that head prints 863 passed, 1 failed, 0 ignored,
+with the one red still the settings question; nothing else moved.
+

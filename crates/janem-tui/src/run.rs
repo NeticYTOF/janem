@@ -310,6 +310,14 @@ impl Live {
                         self.dirty = true;
                     }
                 }
+                janem_discord::ClientEvent::Invite { code, .. } => {
+                    // the code is the whole point of asking, so it goes where it can be pasted
+                    // before the notice says so
+                    let link = format!("discord.gg/{code}");
+                    let _ = crate::clipboard::copy(&link);
+                    app.notice = Some(format!("an invite, on the clipboard: {link}"));
+                    self.dirty = true;
+                }
                 janem_discord::ClientEvent::ThreadsChanged(_) => {
                     // the list is asked for again on the next tick rather than here: this
                     // only drains events, and a request is a thing the loop sends. one ask
@@ -1188,6 +1196,8 @@ pub enum Action {
     },
     /// send this text to the selected channel
     Send(String),
+    /// make an invite to this channel and copy the link
+    Invite(String),
     /// load this channel's history
     SelectChannel(String),
     /// change a message you wrote
@@ -8351,6 +8361,7 @@ fn chores(app: &App) -> Vec<(String, Action)> {
     let Some(channel) = number(&row.id).map(ChannelId) else { return out };
     if !row.is_category {
         out.push(("mark as read".to_owned(), Action::Chore(Chore::Read(channel))));
+    out.push(("make an invite".to_owned(), Action::Invite(channel.to_string())));
         // there are none in a voice channel
         if server.is_some() && !row.is_voice {
             out.push(("closed threads".to_owned(), Action::Ask(janem_discord::Ask::Archived(channel, None))));

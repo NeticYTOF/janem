@@ -1241,7 +1241,12 @@ impl Cache {
         self.take_read_state(body);
         for raw in body.get("guilds").and_then(Value::as_array).into_iter().flatten() {
             if raw.get("name").is_some() || raw.get("properties").is_some() {
-                let _ = self.apply_guild(raw);
+                // one server that will not read is left out rather than failing the whole
+                // frame, but the reason is written down: a server missing from the rail with
+                // nothing said anywhere is the fault this cache exists to avoid
+                if let Err(error) = self.apply_guild(raw) {
+                    crate::diary::note(|| format!("a server could not be read: {}", error.message()));
+                }
             } else if let Some(guild) = id_in(raw, "id").map(GuildId) {
                 // most of the time all there is to say about a server is who is in voice
                 let states = raw.get("voice_states").and_then(|all| crate::model::each(all).ok());

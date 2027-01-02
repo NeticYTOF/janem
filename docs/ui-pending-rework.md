@@ -3465,3 +3465,22 @@ Two ways out, and they are the UI owner's:
 
 Until one of those happens the test stays red. It is not to be deleted or weakened: it is the
 only thing holding the question open.
+
+## Are the two popup fixes reachable? (read at 6639341)
+
+The question was whether `ea06401` (the title given the room it needs) and `3addf96` (the typing
+line, and the caret past the end of the card) are drawn by anything but their own tests.
+
+They are. `ui/popup.rs:70-90` is where a popup's width is decided, and `shape` floors nothing: in
+the drawer case the card is `area.right() - pane.x` whenever the pane is narrower than 66, so the
+card is exactly as wide as the pane. The comment at 311-313 says the same in words - every width
+in there is a subtraction from the one before it, and "a card narrower than what the rows inside
+it ask for is what a small terminal gives: each step saturates". Any title longer than the card,
+or any line typed past its end, lands in that arithmetic at any window size.
+
+What is *not* reachable through the interface is the extreme case the picture-card test uses:
+`ui.rs:112-116` refuses to draw the interface at all below 24x9 on the main screen and says
+"needs at least 24x9" instead, so a three-column card is a unit test of the drawing function
+rather than a screen. That distinction is worth keeping: a test at three columns proves the
+arithmetic saturates, not that somebody will see it. The two fixes above are the ones with a user
+behind them.

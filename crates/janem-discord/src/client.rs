@@ -7880,8 +7880,18 @@ mod tests {
         let cache = CacheView::new(Cache::new());
         let joined = json!({ "guild_id": "10", "user_id": "9", "channel_id": "11" });
         assert!(matches!(apply_dispatch(&cache, "VOICE_STATE_UPDATE", &joined), Some(ClientEvent::Moved)));
+        // the event is built from the name, so a write the cache refused would still send it:
+        // this is what says the write landed, and the name of the test would not be true of a
+        // cache that heard nothing
+        let rooms = cache.read(|cache| cache.voice_rooms(GuildId(10)));
+        assert!(
+            rooms.iter().any(|(channel, people)| *channel == ChannelId(11)
+                && people.iter().any(|person| person.user.0 == 9)),
+            "where it went was not kept"
+        );
         let quiet = json!({ "guild_id": "10", "muted": true });
         assert!(matches!(apply_dispatch(&cache, "USER_GUILD_SETTINGS_UPDATE", &quiet), Some(ClientEvent::Moved)));
+        assert!(cache.read(|cache| cache.is_muted(10)), "the mute was not taken");
     }
 
     #[test]

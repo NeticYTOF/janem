@@ -708,7 +708,7 @@ impl Cache {
 
     /// whether a server, a category or a channel is muted at this moment. discord does not
     /// say when a mute of a set length runs out, so the end it was given is looked at here
-    fn is_muted(&self, id: u64) -> bool {
+    pub fn is_muted(&self, id: u64) -> bool {
         self.muted.get(&id).is_some_and(|until| until.is_none_or(|until| until > chrono::Utc::now()))
     }
 

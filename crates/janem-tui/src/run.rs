@@ -313,7 +313,7 @@ impl Live {
                 janem_discord::ClientEvent::Invite { code, .. } => {
                     // the code is the whole point of asking, so it goes where it can be pasted
                     // before the notice says so
-                    let link = format!("discord.gg/{code}");
+                    let link = invite_link(&code);
                     let _ = crate::clipboard::copy(&link);
                     app.notice = Some(format!("an invite, on the clipboard: {link}"));
                     self.dirty = true;
@@ -7715,6 +7715,16 @@ fn message_link(app: &App) -> Option<String> {
     Some(format!("https://discord.com/channels/{guild}/{channel}/{}", message.id))
 }
 
+/// the link for an invite code
+///
+/// the code is what the server answers with and the link is what a person can paste, so the
+/// two are kept apart: the shape of the link is the one thing here that can be wrong, and it
+/// is the one thing a test can see. the arm that copies it cannot be read back from a test -
+/// the clipboard is an escape sequence on stdout - so the link is built here and tested here
+fn invite_link(code: &str) -> String {
+    format!("discord.gg/{code}")
+}
+
 /// open the thread a row names, and move the rail to the channel it hangs off
 ///
 /// a thread is a row of its own in more than one list, so the lookup lives in one place
@@ -10730,6 +10740,18 @@ mod tests {
             .collect();
         assert!(labels.contains(&"copy link".to_owned()), "{labels:?}");
         assert!(labels.contains(&"copy text".to_owned()), "{labels:?}");
+    }
+
+    #[test]
+    fn an_invite_has_a_link_to_put_on_the_clipboard() {
+        // what the pump arm does with this is copy it and say so, and neither half can be read
+        // back from a test: the clipboard is an escape sequence on stdout and the notice is the
+        // app's own. what can be is the string, which is the part that can be wrong
+        assert_eq!(invite_link("abc123"), "discord.gg/abc123");
+        // a code goes in whole, whatever the server sent: trimming one would make a link that
+        // looks right and goes nowhere
+        assert_eq!(invite_link("a-b_c"), "discord.gg/a-b_c");
+        assert_eq!(invite_link(""), "discord.gg/");
     }
 
     #[test]

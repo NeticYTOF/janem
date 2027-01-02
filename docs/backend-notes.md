@@ -298,11 +298,12 @@ the pile is a list of features, so the parts that are plumbing have no row of th
   end has passed is refilled once and given a new end a second out, so it is not full again for everybody who
   asks before the first answer is back. a 429 empties its bucket until the time discord named, or, when it says
   global, parks every route until then and keeps the later of two parks; `global_wait` is what the status line
-  reads. the clock is a trait so the tests move time by hand. ten tests: `an_unknown_route_goes_straight_through`,
+  reads. the clock is a trait so the tests move time by hand. eleven tests: `an_unknown_route_goes_straight_through`,
   `a_known_bucket_runs_out_and_then_waits`, `everybody_who_waited_does_not_go_at_once`,
   `a_global_limit_parks_every_route`, `buckets_are_separate_per_major_parameter`,
-  `an_edit_or_a_delete_is_not_throttled_by_a_read`, `sending_a_message_is_not_throttled_by_reading_the_channel`
-  and `refund_gives_a_slot_back`. the two paths that had no test now do: the per-bucket 429, which every earlier test
+  `an_edit_or_a_delete_is_not_throttled_by_a_read`, `sending_a_message_is_not_throttled_by_reading_the_channel`,
+  `refund_gives_a_slot_back` and `a_park_made_before_the_bucket_was_known_moves_to_the_bucket_when_it_is`.
+  the two paths that had no test now do: the per-bucket 429, which every earlier test
   called only as a global one, is `a_bucket_refusal_parks_that_bucket_and_not_everything`, and the wait coming back
   to zero is `a_global_wait_comes_back_to_zero_when_it_is_over`.
 - `search.rs` - searching the messages janem already has, with no network at all: the cache, which is what the

@@ -412,7 +412,12 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
         let at = format!("ws://{}", listener.local_addr().expect("an address"));
         let held = tokio::spawn(async move {
-            let _ = listener.accept().await;
+            // it takes the connection and holds it open without a word. dropping it here would
+            // be hanging up instead, and what comes back from that is the other end going away
+            // rather than the silence this is about
+            let (socket, _) = listener.accept().await.expect("a connection");
+            let _held = socket;
+            std::future::pending::<()>().await;
         });
         let said = within(
             std::time::Duration::from_millis(50),

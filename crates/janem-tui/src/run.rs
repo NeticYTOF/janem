@@ -18710,8 +18710,11 @@ mod tests {
         // and it is written under each of the three lists' own tables
         let text = keymap.to_toml();
         for scope in ["threads", "inbox", "search"] {
+            // the heading, not the example in the comment above it: the comment says
+            // "[scope.inbox] then delete = [\"delete\"]" and finding that first made this test
+            // read the comment as the inbox's table
             let at = text
-                .find(&format!("[scope.{scope}]"))
+                .find(&format!("\n[scope.{scope}]"))
                 .unwrap_or_else(|| panic!("{scope} has a table of its own:\n{text}"));
             let end = text[at + 1..]
                 .find("\n[scope.")

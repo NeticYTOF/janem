@@ -1811,10 +1811,13 @@ mod tests {
         assert_eq!(keymap.lookup_in_scope(&delete, ""), None, "and no screen does");
         // the file puts it in the overlay's own table, not among the keys that work everywhere
         let text = keymap.to_toml();
+        // forget_row is read by two lists - the inbox and the answers list - so the file writes
+        // it once under each of their tables and nowhere else. this asked for one, which is the
+        // count for a binding only one list reads
         assert_eq!(
             text.matches("forget_row").count(),
-            1,
-            "written once, under its overlay: {text}"
+            2,
+            "written once under each overlay that reads it: {text}"
         );
         let at = text.find("[scope.inbox]").expect("the overlay's own table");
         assert!(text[at..].contains("forget_row"), "and under that heading");

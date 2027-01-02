@@ -2528,6 +2528,19 @@ async fn run_loop(
                                 crate::diary::note(|| format!("no choices for a command: {err}"));
                             }
                         });
+                    } else if offered_is_here(&offered, place) {
+                        // the list is this channel's and the command is not in it: no
+                        // completions is the true answer, and what an empty list does to the
+                        // popup is the screen's rule rather than this one's
+                        let _ = events
+                            .send(ClientEvent::Choices { line: line.clone(), names: Vec::new() })
+                            .await;
+                    } else {
+                        // nothing true can be said about a list that is not here yet, so the
+                        // screen is told nothing and the reason is written down
+                        crate::diary::note(|| {
+                            format!("no completions for /{name}: its list is not here yet")
+                        });
                     }
                     continue;
                 }
@@ -2753,6 +2766,14 @@ fn offered_here(offered: &Offered, place: u64, name: &str, id: &str) -> Option<c
     let list = known.list.as_ref().filter(|_| known.place == place)?;
     let same = |command: &&crate::model::AppCommand| if id.is_empty() { command.name == name } else { command.id == id };
     list.iter().find(same).cloned()
+}
+
+/// whether the offered list held is the one for this place, and was read at all. a list that is
+/// not here yet says nothing about what a command offers, which is not the same as a list that
+/// is here and has no such command in it
+fn offered_is_here(offered: &Offered, place: u64) -> bool {
+    let known = offered.lock().expect("commands lock poisoned");
+    known.list.is_some() && known.place == place
 }
 
 /// what an app offered for its command is what the command takes there by those names

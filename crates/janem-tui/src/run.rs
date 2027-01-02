@@ -7722,7 +7722,10 @@ fn message_link(app: &App) -> Option<String> {
 /// is the one thing a test can see. the arm that copies it cannot be read back from a test -
 /// the clipboard is an escape sequence on stdout - so the link is built here and tested here
 fn invite_link(code: &str) -> String {
-    format!("discord.gg/{code}")
+    // the scheme is for the paste rather than for the embed: a copied link goes into a
+    // terminal, a chat, an email and a browser bar, and a bare host is a link in only some of
+    // them. what discord's own composer makes of it afterwards is a different question
+    format!("https://discord.gg/{code}")
 }
 
 /// open the thread a row names, and move the rail to the channel it hangs off
@@ -10747,11 +10750,14 @@ mod tests {
         // what the pump arm does with this is copy it and say so, and neither half can be read
         // back from a test: the clipboard is an escape sequence on stdout and the notice is the
         // app's own. what can be is the string, which is the part that can be wrong
-        assert_eq!(invite_link("abc123"), "discord.gg/abc123");
+        assert_eq!(invite_link("abc123"), "https://discord.gg/abc123");
+        // the scheme is what makes it clickable where it is pasted, so it is part of the link
+        // rather than something the place it lands in is trusted to add
+        assert!(invite_link("abc123").starts_with("https://"));
         // a code goes in whole, whatever the server sent: trimming one would make a link that
         // looks right and goes nowhere
-        assert_eq!(invite_link("a-b_c"), "discord.gg/a-b_c");
-        assert_eq!(invite_link(""), "discord.gg/");
+        assert_eq!(invite_link("a-b_c"), "https://discord.gg/a-b_c");
+        assert_eq!(invite_link(""), "https://discord.gg/");
     }
 
     #[test]

@@ -181,3 +181,28 @@ the first build. They get a use-site check: `Member` with no `user`, `Invite` wi
 `PollAnswer` with no `answer_id`, `PollCount` with no `id`, `WelcomeChannel` with no `channel_id`,
 `Poll` with no question text, `CommandChoice` with no value. That is a change with a test each,
 not a sweep.
+
+## The `let _ =` sweep, by class
+
+252 in the crate at `8b82d51`, 173 of them a `.send(..)` on a channel. Sorted by what the silence
+is for:
+
+- **a channel send** (173): the only failure is that the other end is gone, which is the client
+  shutting down. There is nobody left to tell and it is not a fault. No comment needed: the class
+  is the reason.
+- **cleanup** (`std::fs::remove_file`, `remove_dir_all`, `socket.close`, `socket.read`): a file
+  that was already gone is not a failure, and the socket is being closed anyway.
+- **waiting on a task that already reported** (`let _ = before.await`, `client.rs:2658`): the
+  failure inside it was handled where it happened.
+- **a warning suppression that reads like a failure** (`let _ = (on, &me_now)`,
+  `client.rs:2508`, the build without the video feature): not a swallowed error at all, and the
+  one shape here a reader will misread. `#[allow(unused_variables)]` would say it better.
+- **a cache write this side makes itself** (`client.rs:2690`, `3807`, `3821`, `3920`, `3936`,
+  `3967`, `4009`, `4177`, `4288`): `let _ = guard.apply(..)` and `let _ = guard.keep_message(..)`.
+  These are the exception the rule was written for. `apply_dispatch` writes a frame the cache
+  could not read to the diary and warns (`2986-2993`); these nine do neither. Same failure, two
+  behaviours, decided by which path the frame took.
+
+To fix at the build, not before it: a `tell_cache` helper beside `apply_dispatch` that does the
+log-and-warn, and the nine sites routed through it. Not done here because four of them hold a
+`guard` from an outer scope and the change is uncompiled.

@@ -70,6 +70,8 @@ pub enum Route {
     ChannelModify,
     /// removing one
     ChannelDelete,
+    /// moving channels about in their categories
+    GuildChannelPositions,
     /// making a role
     GuildRoleCreate,
     /// changing one
@@ -177,6 +179,7 @@ impl Route {
             Self::GuildChannelCreate => "POST /guilds/{guild}/channels",
             Self::ChannelModify => "PATCH /channels/{channel}",
             Self::ChannelDelete => "DELETE /channels/{channel}",
+            Self::GuildChannelPositions => "PATCH /guilds/{guild}/channels",
             Self::GuildRoleCreate => "POST /guilds/{guild}/roles",
             Self::GuildRoleModify => "PATCH /guilds/{guild}/roles/{role}",
             Self::GuildRoleDelete => "DELETE /guilds/{guild}/roles/{role}",
@@ -726,6 +729,29 @@ impl Rest {
             .await?;
         serde_json::from_value(answer)
             .map_err(|e| Error::Protocol(format!("edit channel: the answer was not a channel: {e}")))
+    }
+
+    /// move channels about
+    ///
+    /// discord takes the whole set in one request, as ids and their new positions, and answers
+    /// with nothing. it is the only way to reorder: one channel at a time would renumber the
+    /// rest around it and leave the order depending on the order the requests arrived in
+    pub async fn reorder_channels(
+        &self,
+        guild: GuildId,
+        positions: &[(u64, i32)],
+    ) -> Result<(), Error> {
+        let path = format!("/guilds/{guild}/channels");
+        let body = Value::Array(
+            positions
+                .iter()
+                .map(|(id, at)| serde_json::json!({ "id": id.to_string(), "position": at }))
+                .collect(),
+        );
+        let _: Value = self
+            .request(Method::Patch, Route::GuildChannelPositions, &path, Some(guild.0), Some(body), None)
+            .await?;
+        Ok(())
     }
 
     /// remove a channel. discord answers with the channel it removed, and the gateway says so too

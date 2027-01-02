@@ -160,6 +160,16 @@ pub enum Command {
         /// what to set. a field left out is a field left alone
         edit: crate::rest::ChannelEdit,
     },
+    /// move channels about in their categories
+    ReorderChannels {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// each channel's id and where it goes. the ids are numbers because a command is
+        /// printed when it goes wrong and the id newtypes are not
+        positions: Vec<(u64, i32)>,
+    },
     /// remove a channel
     DeleteChannel {
         /// correlation id
@@ -2859,6 +2869,14 @@ async fn handle_command(
                 Err(error) => fail(nonce, error).await,
             }
         }
+        Command::ReorderChannels { nonce, guild_id, positions } => {
+            match rest.reorder_channels(guild_id, &positions).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
         Command::DeleteChannel { nonce, channel_id } => {
             match rest.delete_channel(channel_id).await {
                 Ok(()) => {
@@ -4204,6 +4222,39 @@ mod tests {
             .expect("nothing was sent")
             .unwrap();
         assert!(heard.starts_with("DELETE /channels/7"), "{heard}");
+    }
+
+    #[tokio::test]
+    async fn reordering_sends_every_channel_in_one_request() {
+        let (base, mut asked) = answering(&[("PATCH /guilds/10/channels", "null")]).await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::ReorderChannels {
+                nonce: "p".into(),
+                guild_id: GuildId(10),
+                positions: vec![(7, 0), (8, 1)],
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("PATCH /guilds/10/channels"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        // one request with the whole set, ids as strings because that is how discord writes them
+        assert_eq!(
+            said,
+            serde_json::json!([{ "id": "7", "position": 0 }, { "id": "8", "position": 1 }]),
+            "{said}"
+        );
     }
 
     #[test]

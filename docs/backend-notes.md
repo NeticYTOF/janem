@@ -216,7 +216,7 @@ and the three files under `voice/` those rows lean on without naming:
   milliseconds so it does not click, and off leaves the sound exactly as it came in. five tests:
   `a_room_that_is_only_a_room_is_turned_down`, `a_voice_over_the_room_is_let_through`,
   `the_room_is_learned_rather_than_assumed`, `the_gate_takes_a_few_samples_to_open_so_it_does_not_click`,
-  `off_leaves_the_sound_exactly_as_it_came_in` and `the_rumble_under_a_voice_goes_even_while_the_gate_is_open`.
+  and `off_leaves_the_sound_exactly_as_it_came_in`.
   its own comment is honest about the limit: it does not model noise, so a television talking in the next room
   still gets through.
 - `voice/sender.rs` - the loop that makes a call audible one way, on a twenty-millisecond timer rather than a

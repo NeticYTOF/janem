@@ -2762,6 +2762,27 @@ impl Rest {
         Ok(())
     }
 
+    /// add a super reaction, which discord calls a burst.
+    ///
+    /// it is the same endpoint as an ordinary reaction with a body that says which, so it shares
+    /// the route: one method on one path is one rate limit bucket, and a second variant would be
+    /// a second bucket for the same endpoint. it does not toggle the way `add_reaction` does,
+    /// because a burst is asked for on purpose rather than by pressing the same key twice
+    pub async fn add_burst_reaction(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+        emoji: &str,
+    ) -> Result<(), Error> {
+        let encoded = urlencode(emoji);
+        let path = format!("/channels/{channel}/messages/{message}/reactions/{encoded}/@me");
+        let body = serde_json::json!({ "burst": true });
+        let _: Value = self
+            .request(Method::Put, Route::Reactions, &path, Some(channel.0), Some(body), None)
+            .await?;
+        Ok(())
+    }
+
     /// remove your own reaction
     pub async fn remove_reaction(
         &self,

@@ -481,6 +481,18 @@ pub enum Command {
         /// the emoji
         emoji: String,
     },
+    /// react with a super reaction, which discord calls a burst. unlike an ordinary reaction
+    /// this never takes one back: it is asked for on purpose
+    BurstReaction {
+        /// correlation id
+        nonce: String,
+        /// where
+        channel_id: ChannelId,
+        /// which
+        message_id: MessageId,
+        /// the emoji
+        emoji: String,
+    },
     /// take your reaction back
     RemoveReaction {
         /// correlation id
@@ -2428,6 +2440,7 @@ async fn run_loop(
                     Command::EditMessage { channel_id, .. }
                     | Command::DeleteMessage { channel_id, .. }
                     | Command::AddReaction { channel_id, .. }
+                    | Command::BurstReaction { channel_id, .. }
                     | Command::RemoveReaction { channel_id, .. }
                     | Command::VotePoll { channel_id, .. }
                     | Command::PinMessage { channel_id, .. } => Some((*channel_id, "changed")),
@@ -3451,6 +3464,16 @@ async fn handle_command(
         Command::TimeOutMember { nonce, guild_id, user_id, seconds, reason } => {
             let until = seconds.map(|left| now_seconds() + i64::try_from(left).unwrap_or(i64::MAX));
             match rest.time_out_member(guild_id, user_id, until, reason.as_deref()).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        // no toggle here: an ordinary reaction is put on and taken off by the same key, and a
+        // burst is a different thing to ask for, so it is always put on
+        Command::BurstReaction { nonce, channel_id, message_id, emoji } => {
+            match rest.add_burst_reaction(channel_id, message_id, &emoji).await {
                 Ok(()) => {
                     let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
                 }
@@ -5077,6 +5100,50 @@ mod tests {
             .expect("nothing came of it")
             .unwrap();
         assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+    }
+
+    #[tokio::test]
+    async fn a_burst_is_put_on_and_never_taken_off() {
+        let (base, mut asked) = answering(&[(
+            "PUT /channels/7/messages/9/reactions/",
+            "null",
+        )])
+        .await;
+        let mut bench = bench(&base);
+        for nonce in ["b1", "b2"] {
+            bench
+                .commands
+                .send(Command::BurstReaction {
+                    nonce: nonce.into(),
+                    channel_id: ChannelId(7),
+                    message_id: MessageId(9),
+                    emoji: "🎉".into(),
+                })
+                .await
+                .unwrap();
+            let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+                .await
+                .expect("nothing came of it")
+                .unwrap();
+            assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        }
+        // the same command twice is two puts on, not a put and a take back: a burst is asked
+        // for deliberately, so it does not behave like a reaction key
+        for _ in 0..2 {
+            let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+                .await
+                .expect("nothing was sent")
+                .unwrap();
+            assert!(heard.starts_with("PUT /channels/7/messages/9/reactions/"), "{heard}");
+            // the glyph is percent-encoded in the path, because an emoji is bytes and a path
+            // segment cannot hold them
+            assert!(heard.contains("/@me"), "{heard}");
+            let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+            let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+            assert_eq!(said, serde_json::json!({ "burst": true }), "{said}");
+        }
+        // and nothing else was sent
+        assert!(asked.try_recv().is_err(), "a third request went out");
     }
 
     #[tokio::test]

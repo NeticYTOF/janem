@@ -2408,3 +2408,58 @@ The three `#[ignore]` are `qr_login.rs:375` ("talks to discord"), `voice/capture
 behind `audio` and `video` and is not compiled by a plain run - so **a plain `cargo test -p
 janem-discord` should report one ignored**, which is what the older entries in this file say, and
 the number to be suspicious of is three.
+
+## Measured on this tree, 2 January 06:55 (head 649b4f5)
+
+Read off the runs, not predicted. Each line names its features, because they answer different
+questions.
+
+| run | features | result |
+| --- | --- | --- |
+| `cargo test -p janem-tui` | none - the crate has no `[features]` table | **863 passed / 1 failed / 0 ignored** |
+| `cargo test -p janem-discord` | default, which is `keychain` alone | **361 passed / 0 failed / 1 ignored** |
+| `cargo test -p janem-discord --features dave` | `keychain` + `dave` | **380 passed / 0 failed / 1 ignored** |
+
+The plain run reports one ignored, as it should. The dave run adds 19 tests over the plain one and
+nothing else: 380 - 361 = 19, and the ignored count does not move.
+
+The one red is `run::tests::a_list_opened_from_the_settings_is_drawn_over_them`. It is the named
+gap at the end of `docs/ui-pending-rework.md` and not a regression: the form is kept under a list
+only when it is a Profile card (`ui.rs:172-182`) and the settings are a drawer. It stays red until
+the UI owner picks one of the two ways out written there.
+
+### The six janem-discord failures, and what closed each
+
+They were all red at `79bb32c` (355 passed / 6 failed / 1 ignored). None was closed by loosening an
+assertion.
+
+- `client::tests::a_vote_and_a_sticker_answer_the_nonce_they_were_sent_with` - `2290a04`. Both arms
+  did answer the nonce. The mock answered every request with the body `null`, so the sticker's REST
+  call could not parse a message, the Err arm fired, and the test never reached the arm it was
+  written for. The mock now answers `POST /channels/7/messages` with the message discord answers a
+  sticker send with, so the Ok arm is what runs. Accepting either answer kind instead would have
+  gone green on the old code.
+- `state::tests::a_channel_that_lost_its_top_says_there_is_more_above` and
+  `state::tests::asking_above_the_oldest_and_finding_nothing_is_the_beginning` - `0e0ad0d`, one bug.
+  `keep_message` popped the front to make room and never set `above`, so `more_above` stayed false
+  and nothing would have offered to fetch what went off the front. `trim` and `make_room` already
+  set it; `keep_message` was the one path that did not.
+- `state::tests::a_server_too_big_to_send_its_list_in_full_is_still_believed` - `0e0ad0d`. A member
+  list from a server too big to send its members any other way carries the presence beside the
+  member, and it was read from inside it, so every account in such a list read as offline. Both
+  shapes are read now, which is why the older test that puts it inside still passes.
+- `state::tests::a_server_that_is_left_takes_everything_about_it` - `0e0ad0d`, the fixture. It built
+  `Cache::new()` with no READY, so the cache did not know its own id and could not tell that
+  `ringing: ["1"]` was about it. The code was right; the fixture now says who the account is.
+- `voice::stream::tests::a_share_the_server_never_answers_is_given_up_on` - `6639341`, the fixture.
+  It accepted the connection and dropped the socket, which is hanging up rather than staying silent:
+  on Windows the client gets a reset (10054) and a different failure than the one asserted. It now
+  holds the socket open and says nothing, and the assertion is unchanged.
+
+### The unused `rand`
+
+`crates/janem-discord/Cargo.toml:44` declared `rand` and nothing in the crate mentions it, under any
+feature: the only randomness in the crate is `getrandom::SysRng` in `qr_login.rs`, and the dave run
+printed the same manifest warning as the plain one. Removed in `c3da5c2`; the next run of either
+feature set confirms the manifest still resolves.
+

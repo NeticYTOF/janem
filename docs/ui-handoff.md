@@ -75,37 +75,37 @@ Drawing, in the order you will meet it:
 
 | file | lines | what it is |
 | --- | --- | --- |
-| `ui.rs` | 3,235 | the frame: panes, focus, what is over what, and `draw` |
-| `ui/grid.rs` | 236 | the four columns at every width, and what a narrow window loses first |
-| `ui/side.rs` | 1,290 | the servers, the channels or a forum's posts, and the people |
-| `ui/talk.rs` | 1,775 | the conversation: header, what was said, who is typing, notices |
-| `ui/write.rs` | 512 | the box you type in and the suggestions above it |
-| `ui/status.rs` | 211 | the bottom line: connection, what the call is doing, the keys now |
-| `ui/head.rs` | 107 | the line over the four panes |
-| `ui/forum.rs` | 196 | a forum with nothing open: its posts as tiles |
-| `ui/popup.rs` | 1,260 | every drawer and every card: the one file all overlays draw through |
-| `ui/login.rs` | 801 | the first screen, and the three ways in |
+| `ui.rs` | 3,441 | the frame: panes, focus, what is over what, and `draw` |
+| `ui/grid.rs` | 262 | the four columns at every width, and what a narrow window loses first |
+| `ui/side.rs` | 1,341 | the servers, the channels or a forum's posts, and the people |
+| `ui/talk.rs` | 1,846 | the conversation: header, what was said, who is typing, notices |
+| `ui/write.rs` | 529 | the box you type in and the suggestions above it |
+| `ui/status.rs` | 220 | the bottom line: connection, what the call is doing, the keys now |
+| `ui/head.rs` | 113 | the line over the four panes |
+| `ui/forum.rs` | 201 | a forum with nothing open: its posts as tiles |
+| `ui/popup.rs` | 1,303 | every drawer and every card: the one file all overlays draw through |
+| `ui/login.rs` | 849 | the first screen, and the three ways in |
 
 Support, which you will use rather than change:
 
 | file | lines | what it is |
 | --- | --- | --- |
-| `theme.rs` | 582 | colours by token name, and the TOML file that restyles them |
-| `paint.rs` | 679 | colour arithmetic, slabs, lists. A field is a slab with half-cell edges |
-| `ui/text.rs` | 184 | measuring, cutting, wrapping. Cells, not letters |
-| `icons.rs` | 129 | every glyph, so a fontless terminal swaps one struct |
-| `motion.rs` | 272 | a number between two states by name; off until the loop turns it on |
-| `sharp.rs` | 1,005 | real pixels (sixel/kitty/iterm2) for pictures, after the frame |
-| `scenery/` | 2,701 | what moves behind the window, painted last |
+| `theme.rs` | 627 | colours by token name, and the TOML file that restyles them |
+| `paint.rs` | 720 | colour arithmetic, slabs, lists. A field is a slab with half-cell edges |
+| `ui/text.rs` | 195 | measuring, cutting, wrapping. Cells, not letters |
+| `icons.rs` | 134 | every glyph, so a fontless terminal swaps one struct |
+| `motion.rs` | 304 | a number between two states by name; off until the loop turns it on |
+| `sharp.rs` | 1,068 | real pixels (sixel/kitty/iterm2) for pictures, after the frame |
+| `scenery/` | 2,855 | what moves behind the window, painted last |
 
 State and plumbing:
 
 | file | lines | what it is |
 | --- | --- | --- |
-| `app.rs` | 7,861 | `Snapshot` (616), `Screen` (916), `OverlayKind` (1538), `Regions` (1751), `App` (2587) |
-| `adapter.rs` | 1,310 | backend state to rows. The only file that knows both sides |
-| `keymap.rs` | 1,931 | every binding, by name, so the keymap screen and the help are one table |
-| `run.rs` | 22,031 | the loop, `handle_key`, and the tests for both |
+| `app.rs` | 8,215 | `Snapshot` (616), `Screen` (916), `OverlayKind` (1538), `Regions` (1751), `App` (2587) |
+| `adapter.rs` | 1,385 | backend state to rows. The only file that knows both sides |
+| `keymap.rs` | 2,004 | every binding, by name, so the keymap screen and the help are one table |
+| `run.rs` | 23,051 | the loop, `handle_key`, and the tests for both |
 | `notify.rs`, `clipboard.rs`, `outside.rs`, `backdrop.rs`, `plain.rs`, `emoji.rs`, `syntax.rs` | small | the machine outside the terminal: popups, clipboard, an editor, the paper, names, emoji, code colour |
 
 ## The state model

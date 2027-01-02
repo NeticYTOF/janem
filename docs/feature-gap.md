@@ -108,8 +108,12 @@ pieces, in the order that keeps the tree compiling at every step:
    the match that reads `"copy link"` at `run.rs:7484` - gets the arm that answers to it.
 2. **An `Action` the loop turns into the command.** `Action` (`run.rs:1151`) has no generic
    "send this command" arm: it has `Chore`, `Ask` and a dozen named ones. `Action::Invite` is the
-   smallest addition. The drain that turns an `Action` into a send is not in the first 3,000 lines
-   of `run.rs`, so find it before writing the arm rather than guessing at it.
+   smallest addition. The drain that turns an `Action` into a send is not in the five places it
+   looks like it should be, and this is written down so nobody searches them twice: not the
+   matches at `run.rs:3425`, `:3466`, `:3800` or `:4977` (those are key handlers reading
+   `Action::None`), not `binding_for` at `:8899`, and not the chore arms at `:8390` or `:8903`.
+   Find where `Action::Send(text)` is *consumed* rather than built - `:2738` builds it - and put
+   the arm beside that one.
 3. **The answer.** The event pump at `run.rs:305` is where a `ClientEvent` becomes something on
    screen; `PinsChanged` and `ThreadsChanged` are the two examples already there.
    `ClientEvent::Invite` wants `copy_and_say(app, Some(format!("discord.gg/{code}")), "an invite")`,

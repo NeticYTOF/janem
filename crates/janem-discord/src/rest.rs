@@ -799,6 +799,20 @@ fn worth_another_try(attempt: u32, status: u16) -> bool {
     status == 429 && attempt < 2
 }
 
+/// whether a request that never got an answer at all may be asked again
+///
+/// once, and only when the method changes nothing. a dropped connection is the most ordinary
+/// thing a network does, and a screen that will not load because of one is a fault the person
+/// feels, so a read is given a second try. a write is not: the first one may have landed, and a
+/// message sent twice is worse than one that failed and said so.
+///
+/// the count is one and not a few because a second drop is not the first event happening again:
+/// two in a row mean the network is gone, and a third attempt only delays the sentence the
+/// person needs to read.
+fn repeats(method: Method, attempt: u32) -> bool {
+    attempt < 2 && method == Method::Get
+}
+
 /// how long a request is held back for without a word. discord can ask for hours, and what is
 /// asked for has to come to something while whoever asked still remembers it
 const HELD: Duration = Duration::from_secs(10);
@@ -900,6 +914,9 @@ impl Rest {
                 Err(err) => {
                     // the request never reached discord, so give the slot back
                     self.limiter.refund(&route_key, major);
+                    if repeats(method, attempt) {
+                        continue;
+                    }
                     return Err(Error::Network(err.to_string()));
                 }
             };
@@ -916,7 +933,10 @@ impl Rest {
             }
 
             // a place nobody has searched for a while is made ready first, and the answer until
-            // then looks like one with nothing found in it
+            // then looks like one with nothing found in it. this retry does not look at the
+            // method, which is safe only because 110000 is search's own code and no other route
+            // answers with it: if a write can ever come back with that code, this is the line
+            // that would send it twice, and it needs a method check before that day
             if let Some(wait) = not_ready(&text) {
                 if attempt < 4 {
                     tokio::time::sleep(wait).await;
@@ -3521,6 +3541,63 @@ mod tests {
             }
         });
         (super::Rest::with_base("not a token".to_owned(), &base).unwrap(), count)
+    }
+
+    /// a server that drops the first connection without an answer, then answers properly
+    async fn drops_once() -> (super::Rest, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let asked = std::sync::Arc::clone(&count);
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let at = asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let _ = socket.read(&mut [0u8; 8192]).await;
+                if at == 0 {
+                    // nothing said at all: the socket goes away when it is dropped here
+                    continue;
+                }
+                let said = r#"{ "id": "1" }"#;
+                let reply = format!(
+                    "HTTP/1.1 200 ok\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{said}",
+                    said.len()
+                );
+                let _ = socket.write_all(reply.as_bytes()).await;
+            }
+        });
+        (super::Rest::with_base("not a token".to_owned(), &base).unwrap(), count)
+    }
+
+    #[tokio::test]
+    async fn a_read_that_was_dropped_is_asked_for_once_more() {
+        let (rest, asked) = drops_once().await;
+        let read: Result<serde_json::Value, _> = rest
+            .request(super::Method::Get, super::Route::Message, "/channels/7/messages/1", Some(7), None, None)
+            .await;
+        assert!(read.is_ok(), "{read:?}");
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2, "the read was asked for again");
+    }
+
+    #[tokio::test]
+    async fn a_write_that_was_dropped_is_not_sent_twice() {
+        let (rest, asked) = drops_once().await;
+        let wrote: Result<serde_json::Value, _> = rest
+            .request(
+                super::Method::Post,
+                super::Route::MessageSend,
+                "/channels/7/messages",
+                Some(7),
+                Some(serde_json::json!({ "content": "once" })),
+                None,
+            )
+            .await;
+        assert!(matches!(wrote, Err(crate::Error::Network(_))), "{wrote:?}");
+        assert_eq!(
+            asked.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "a write that may have landed is not sent again"
+        );
     }
 
     const SENT: &str = r#"{ "id": "1", "channel_id": "7", "author": { "id": "9", "username": "me" }, "content": "hey" }"#;

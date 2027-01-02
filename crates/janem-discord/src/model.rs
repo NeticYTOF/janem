@@ -584,6 +584,19 @@ pub struct Invite {
     /// how many people are in it right now
     #[serde(default)]
     pub presence_count: Option<u32>,
+    /// how many people have come in by it. this is what a channel's own list is looked at
+    /// for, and a preview leaves it empty
+    #[serde(default)]
+    pub uses: Option<u32>,
+    /// how many may come in by it, or zero for no limit
+    #[serde(default)]
+    pub max_uses: Option<u32>,
+    /// how long it lasts, in seconds, or zero for ever
+    #[serde(default)]
+    pub max_age: Option<u32>,
+    /// whether the people who come in by it are only in for the session
+    #[serde(default)]
+    pub temporary: Option<bool>,
 }
 
 impl Invite {

@@ -100,6 +100,10 @@ pub enum Route {
     UserSettings,
     /// what a server has scheduled
     GuildScheduledEvents,
+    /// the invites a channel has
+    ChannelInvites,
+    /// taking one back
+    InviteRevoke,
     /// making one
     GuildScheduledEventCreate,
     /// changing one
@@ -255,6 +259,8 @@ impl Route {
             Self::InviteAccept => "POST /invites/{code}",
             Self::UserSettings => "PATCH /users/@me/settings",
             Self::GuildScheduledEvents => "GET /guilds/{guild}/scheduled-events",
+            Self::ChannelInvites => "GET /channels/{channel}/invites",
+            Self::InviteRevoke => "DELETE /invites/{code}",
             Self::GuildScheduledEventCreate => "POST /guilds/{guild}/scheduled-events",
             Self::GuildScheduledEvent => "PATCH /guilds/{guild}/scheduled-events/{event}",
             Self::GuildScheduledEventDelete => "DELETE /guilds/{guild}/scheduled-events/{event}",
@@ -1028,6 +1034,26 @@ impl Rest {
         let body = serde_json::json!({ "answer_ids": answers });
         let _: Value =
             self.request(Method::Put, Route::PollVote, &path, Some(channel.0), Some(body), None).await?;
+        Ok(())
+    }
+
+    /// the invites a channel has made, with how many times each was used
+    pub async fn invites(&self, channel: ChannelId) -> Result<Vec<crate::model::Invite>, Error> {
+        let path = format!("/channels/{channel}/invites");
+        let answer: Value = self
+            .request(Method::Get, Route::ChannelInvites, &path, Some(channel.0), None, None)
+            .await?;
+        serde_json::from_value(answer)
+            .map_err(|e| Error::Protocol(format!("invites: the answer was not a list: {e}")))
+    }
+
+    /// take an invite back, so the code stops working
+    pub async fn revoke_invite(&self, code: &str) -> Result<(), Error> {
+        let code = invite_code(code)?;
+        let path = format!("/invites/{code}");
+        let _: Value = self
+            .request(Method::Delete, Route::InviteRevoke, &path, None, None, None)
+            .await?;
         Ok(())
     }
 

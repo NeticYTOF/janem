@@ -156,6 +156,20 @@ pub enum Command {
         /// the guild, when the whole server's are wanted
         guild_id: Option<GuildId>,
     },
+    /// ask what invites a channel has made
+    Invites {
+        /// correlation id
+        nonce: String,
+        /// which channel
+        channel_id: ChannelId,
+    },
+    /// take an invite back
+    RevokeInvite {
+        /// correlation id
+        nonce: String,
+        /// the code, or a link to it, as it was pasted
+        code: String,
+    },
     /// ask what a server has scheduled
     ScheduledEvents {
         /// correlation id
@@ -952,6 +966,15 @@ pub enum ClientEvent {
         nonce: String,
         /// as discord keeps them
         webhooks: Vec<crate::model::Webhook>,
+    },
+    /// the invites a channel has made
+    Invites {
+        /// correlation id
+        nonce: String,
+        /// which channel
+        channel_id: ChannelId,
+        /// as discord keeps them
+        invites: Vec<crate::model::Invite>,
     },
     /// what a server has scheduled
     ScheduledEvents {
@@ -3253,6 +3276,19 @@ async fn handle_command(
                 Err(error) => fail(nonce, error).await,
             }
         }
+        Command::Invites { nonce, channel_id } => match rest.invites(channel_id).await {
+            Ok(invites) => {
+                let _ = events.send(ClientEvent::Invites { nonce, channel_id, invites }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
+        // discord answers a revoked invite with no body
+        Command::RevokeInvite { nonce, code } => match rest.revoke_invite(&code).await {
+            Ok(()) => {
+                let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
         Command::ScheduledEvents { nonce, guild_id } => match rest.scheduled_events(guild_id).await {
             Ok(events) => {
                 let _ = events.send(ClientEvent::ScheduledEvents { nonce, guild_id, events }).await;
@@ -5200,6 +5236,56 @@ mod tests {
             .expect("nothing came of it")
             .unwrap();
         assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+    }
+
+    #[tokio::test]
+    async fn an_invite_can_be_listed_with_its_uses_and_revoked_by_a_link() {
+        let (base, mut asked) = answering(&[
+            ("GET /channels/7/invites", r#"[{ "code": "abc123", "uses": 3, "max_uses": 0, "max_age": 86400, "temporary": false }]"#),
+            ("DELETE /invites/abc123", "null"),
+        ])
+        .await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::Invites { nonce: "l".into(), channel_id: ChannelId(7) })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        match &came {
+            ClientEvent::Invites { invites, .. } => {
+                assert_eq!(invites.len(), 1);
+                assert_eq!(invites[0].code, "abc123");
+                // how many people have come in by it, which is the reason to look at the list
+                assert_eq!(invites[0].uses, Some(3));
+            }
+            other => panic!("an invite list was asked for: {other:?}"),
+        }
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("GET /channels/7/invites"), "{heard}");
+
+        // a revoked invite is named by its code, and a pasted link is the same code
+        bench
+            .commands
+            .send(Command::RevokeInvite { nonce: "r".into(), code: "https://discord.gg/abc123".into() })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("DELETE /invites/abc123"), "{heard}");
     }
 
     #[tokio::test]

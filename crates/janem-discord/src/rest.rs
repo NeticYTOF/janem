@@ -2600,6 +2600,59 @@ impl Rest {
             .await
     }
 
+    /// send a poll, which is a message carrying a poll object rather than text.
+    ///
+    /// discord takes between two and ten answers and a duration from one hour to 768, and it
+    /// answers a poll that breaks either with a 400 that says nothing useful. both are checked
+    /// here, where the refusal can say what is wrong, rather than leaving the screen to explain
+    /// a bare number. an answer that is only spaces is refused for the same reason: discord
+    /// counts it as an answer and the people voting see an empty row
+    pub async fn send_poll(
+        &self,
+        channel: ChannelId,
+        question: &str,
+        answers: &[String],
+        hours: u32,
+        multiselect: bool,
+        nonce: &str,
+    ) -> Result<crate::model::Message, Error> {
+        if question.trim().is_empty() {
+            return Err(Error::Internal("a poll needs a question".to_owned()));
+        }
+        if !(2..=10).contains(&answers.len()) {
+            return Err(Error::Internal(format!(
+                "a poll takes two to ten answers, and this one has {}",
+                answers.len()
+            )));
+        }
+        if answers.iter().any(|answer| answer.trim().is_empty()) {
+            return Err(Error::Internal("a poll answer cannot be blank".to_owned()));
+        }
+        if !(1..=768).contains(&hours) {
+            return Err(Error::Internal(format!(
+                "a poll runs for one to 768 hours, and this one was asked for {hours}"
+            )));
+        }
+        let body = serde_json::json!({
+            "content": "",
+            "nonce": nonce,
+            "poll": {
+                "question": { "text": question },
+                "answers": answers
+                    .iter()
+                    .map(|text| serde_json::json!({ "poll_media": { "text": text } }))
+                    .collect::<Vec<Value>>(),
+                "duration": hours,
+                "allow_multiselect": multiselect,
+            }
+        });
+        let path = format!("/channels/{channel}/messages");
+        // the same route as any other message: it is the same method on the same path, and a
+        // second variant for it would be a second rate limit bucket for one endpoint
+        self.request(Method::Post, Route::MessageSend, &path, Some(channel.0), Some(body), None)
+            .await
+    }
+
     /// edit one of your own messages
     pub async fn edit_message(
         &self,

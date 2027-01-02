@@ -156,6 +156,21 @@ pub enum Command {
         /// the guild, when the whole server's are wanted
         guild_id: Option<GuildId>,
     },
+    /// send a poll into a channel
+    SendPoll {
+        /// correlation id
+        nonce: String,
+        /// where it goes
+        channel_id: ChannelId,
+        /// what is being asked
+        question: String,
+        /// the choices, two to ten of them
+        answers: Vec<String>,
+        /// how long it stays open, in hours
+        hours: u32,
+        /// whether a person may pick more than one
+        multiselect: bool,
+    },
     /// ask which boosts this account has, and which are spent
     BoostSlots {
         /// correlation id
@@ -2385,6 +2400,7 @@ async fn run_loop(
                 let place = match &command {
                     Command::SendMessage { channel_id, .. }
                     | Command::SendSticker { channel_id, .. }
+                    | Command::SendPoll { channel_id, .. }
                     | Command::Aloud { channel_id, .. } => Some((*channel_id, "said")),
                     Command::EditMessage { channel_id, .. }
                     | Command::DeleteMessage { channel_id, .. }
@@ -3137,6 +3153,19 @@ async fn handle_command(
             match done {
                 Ok(webhooks) => {
                     let _ = events.send(ClientEvent::Webhooks { nonce, webhooks }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::SendPoll { nonce, channel_id, question, answers, hours, multiselect } => {
+            match rest
+                .send_poll(channel_id, &question, &answers, hours, multiselect, &nonce)
+                .await
+            {
+                Ok(message) => {
+                    let _ = events
+                        .send(ClientEvent::CommandOk { nonce, message: Some(Box::new(message)) })
+                        .await;
                 }
                 Err(error) => fail(nonce, error).await,
             }
@@ -5003,6 +5032,73 @@ mod tests {
             .expect("nothing came of it")
             .unwrap();
         assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+    }
+
+    #[tokio::test]
+    async fn a_poll_goes_out_as_a_message_and_its_bounds_are_checked_here() {
+        let (base, mut asked) = answering(&[(
+            "POST /channels/7/messages",
+            r#"{ "id": "9", "channel_id": "7", "content": "", "poll": { "question": { "text": "tea or coffee" } } }"#,
+        )])
+        .await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::SendPoll {
+                nonce: "p".into(),
+                channel_id: ChannelId(7),
+                question: "tea or coffee".into(),
+                answers: vec!["tea".into(), "coffee".into()],
+                hours: 24,
+                multiselect: false,
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        // a poll is a message, so the answer is the message that was made
+        match &came {
+            ClientEvent::CommandOk { message, .. } => {
+                assert!(message.is_some(), "a poll that was sent has a message");
+            }
+            other => panic!("a poll was sent: {other:?}"),
+        }
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        assert_eq!(said["poll"]["question"]["text"], "tea or coffee", "{said}");
+        assert_eq!(said["poll"]["answers"][0]["poll_media"]["text"], "tea", "{said}");
+        assert_eq!(said["poll"]["answers"][1]["poll_media"]["text"], "coffee", "{said}");
+        assert_eq!(said["poll"]["duration"], serde_json::json!(24), "{said}");
+        assert_eq!(said["poll"]["allow_multiselect"], serde_json::json!(false), "{said}");
+        // and no text beside the poll, which would be a message with a poll stuck on it
+        assert_eq!(said["content"], serde_json::json!(""), "{said}");
+
+        // one answer is not a poll, and it is refused before it becomes a request
+        bench
+            .commands
+            .send(Command::SendPoll {
+                nonce: "q".into(),
+                channel_id: ChannelId(7),
+                question: "tea".into(),
+                answers: vec!["tea".into()],
+                hours: 24,
+                multiselect: false,
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandFailed { .. }), "{came:?}");
+        // nothing was sent for it
+        assert!(asked.try_recv().is_err(), "a refused poll sent something");
     }
 
     #[tokio::test]

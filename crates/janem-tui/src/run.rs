@@ -10675,6 +10675,10 @@ mod tests {
         app.drafts_path = Some(path.clone());
         // words in the box, then the channel changes: putting them away writes the file
         let channel = app.reading_channel().expect("a channel to write in");
+        // a channel that is being written in has been opened, and the draft is filed under the
+        // channel whose page was asked for - the fixture had never opened one, so there was no
+        // channel to file anything under and the box was put away into nothing
+        app.loaded_channel = Some(channel.clone());
         app.composer = "kept on the way out".to_owned();
         app.stash_draft();
         assert_eq!(app.drafts.get(&channel).map(String::as_str), Some("kept on the way out"));

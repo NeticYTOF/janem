@@ -234,3 +234,45 @@ stays unedited: it is the only thing holding the question open.
   empty of drafts now; the README records where each of the four went.
 - `docs/with-an-account.md` - what the gate can and cannot prove without a Discord account, and the
   ordered first session for somebody who can sign in. Read it before the first real run.
+
+
+## The scenery needs a font most terminals do not have
+
+A constraint the next person to touch this has to know before, not after.
+
+The scenery is not drawn with box-drawing characters. `scenery/canvas.rs:450` builds it
+from `char::from_u32(0x1cd00 + bits)`, and a few cells come from the block beside it
+(`canvas.rs:431-438` use U+1CEA8, U+1CEAB, U+1FB82, U+1FB85, U+1CEA3, U+1CEA0). That is
+two Unicode blocks:
+
+- **U+1CD00 to U+1CEFF** - Symbols for Legacy Computing Supplement, added in Unicode 16.
+- **U+1FB00 to U+1FBFF** - Symbols for Legacy Computing, added in Unicode 13.
+
+Most terminal fonts do not have either block, and Windows Terminal's default fonts
+(Cascadia Mono, Cascadia Code, Consolas) do not. Where the font is missing a glyph the
+terminal draws a box, so the scenery becomes a field of outlined squares.
+
+The numbers, measured rather than guessed, from a 140x40 frame: 163 distinct characters,
+89 of which DejaVu Sans Mono can draw and **74 of which it cannot** - all of them the
+scenery. A frame holds 388 scenery cells at 140x40 and 624 at 180x50, so this is not a
+detail at the edge of the picture.
+
+The only font found that covers them is **GNU Unifont 16.0.04**, upper-plane build
+(`unifont_upper-16.0.04.otf`, 5.9 MB), which is what the demo pictures were drawn with.
+Coverage was checked by reading each font's character table rather than by trusting names
+or docs: a codepoint is drawn by the first font whose table has it.
+
+Two ways out, and the choice is the interface owner's:
+
+1. **Ship a font with that block.** Bundle or download the Unifont upper plane, and have
+   janem either set it for its own window or tell the person to install it. Costs 5.9 MB
+   and a first-run step; gives the scenery as designed, everywhere.
+2. **Fall back to a lower-plane scenery.** Draw the same scene from characters every
+   terminal font has - the block elements at U+2580 to U+259F and box drawing at U+2500 to
+   U+257F are in every monospace font, which is what `paint` already relies on elsewhere.
+   Costs a second canvas and a way to know which one to use; needs no download and no
+   first-run step, and looks coarser.
+
+There is a third that is not really one: leave it and let the boxes be. That is what a
+person sees today in a default Windows Terminal, so it is worth knowing that is the
+current answer rather than a hypothetical.

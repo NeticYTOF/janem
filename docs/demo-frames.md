@@ -46,9 +46,14 @@ turns every box-drawing character and emoji into mojibake before the file is wri
 `cmd /c "janem.exe ... > frame.ans"` so the bytes land untouched, and read them back as
 UTF-8.
 
-**A monospace font will not have every glyph.** DejaVu Sans Mono covers the box drawing
-but not the scenery's block characters, so those cells come out as outlined boxes. They
-are a fault of the drawing font, not of janem. A font with wider coverage fixes it.
+**A monospace font will not have every glyph.** This is the one that made the first
+pictures unusable, so it is worth being exact. The scenery is drawn from U+1CD00 to
+U+1CEFF and U+1FB00 to U+1FBFF - the Legacy Computing blocks - and DejaVu Sans Mono has
+neither, so 74 of the frame's 163 distinct characters came out as outlined boxes. GNU
+Unifont 16.0.04's upper-plane build has them; that is what the pictures were drawn with.
+Decide coverage by reading the font's character table, not by guessing at ranges: draw
+each cell with the first font whose table has its codepoint. `docs/ui-handoff.md` has the
+same constraint written for the interface, with the two ways out.
 
 ## Turning the dump into a PNG
 
@@ -56,6 +61,14 @@ The dump is a grid of cells, each one `SGR glyph`, so a renderer is a short loop
 row, update the current colours on each escape, and take one cell per non-escape
 character; then draw each cell's background and its glyph at a fixed cell size. Nine by
 eighteen pixels at font size 14 gives a readable picture at 140x40 and at 180x50.
+
+One character is one cell, always. The obvious refinement - advancing two columns for a
+codepoint Python calls wide - is wrong here and cost a whole round of pictures: the
+scenery's codepoints are unassigned in Python's tables, which reports them as fullwidth,
+so every scenery cell counted double and pushed the tail of each row off the picture.
+Names went missing at the right edge and a stray character appeared in the corner, which
+looked exactly like a layout bug in the app. It was not. The dump's own row length is the
+truth: every row of a 140x40 frame is exactly 140 characters.
 
 The four demo frames were made that way, from `140x40` and `180x50`, of `--screen main`
 and `--screen login`, all with `--look creme --scenery`.

@@ -15,10 +15,10 @@ given, the tree moved and this document did not: trust the tree.
 itemised list of UI work already found and what each one needs.
 
 Not checked on that date, and said here rather than left to look checked: the gate's test counts
-(they need a run, and the tree had not been built since 30 December when this was written), the last
-line of the range given for `shape` in `ui/popup.rs`, and whether the number of `OverlayKind`
-variants named below is still the number of variants in the enum. Everything else in this document
-was looked at.
+(they need a run, and the tree had not been built since 30 December when this was written), and the
+last line of the range given for `shape` in `ui/popup.rs`. Everything else in this document was
+looked at, including the thirty-six `OverlayKind` variants, which are named here in the enum's own
+order.
 
 ## Five minutes: what this is
 

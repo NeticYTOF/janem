@@ -1490,7 +1490,9 @@ impl Rest {
             self.refused(&route_key, major, &text, attempt)?;
         };
         if !status.is_success() {
-            return Err(Error::from_http(status.as_u16(), &text));
+            let err = Error::from_http(status.as_u16(), &text);
+            crate::diary::note(|| format!("{route_key} {}: {}", status.as_u16(), err.message()));
+            return Err(err);
         }
         serde_json::from_str(&text)
             .map_err(|err| Error::Protocol(format!("bad json from {path}: {err}")))
@@ -2424,6 +2426,9 @@ impl Rest {
         }
         let path_string = format!("/channels/{channel}/messages");
         let url = format!("{}{}", self.base, path_string);
+        // spelled out rather than taken from `Route::MessageSend.key()` because the path above is
+        // built here, but it is that same string on purpose: discord counts an upload and an
+        // ordinary send as one bucket, and a second key here would quietly give them two
         let route_key = "POST /channels/{channel}/messages";
 
         let mut attempt = 0;
@@ -2473,7 +2478,9 @@ impl Rest {
             self.refused(route_key, Some(channel.0), &text, attempt)?;
         };
         if !status.is_success() {
-            return Err(Error::from_http(status.as_u16(), &text));
+            let err = Error::from_http(status.as_u16(), &text);
+            crate::diary::note(|| format!("{route_key} {}: {}", status.as_u16(), err.message()));
+            return Err(err);
         }
         serde_json::from_str(&text)
             .map_err(|err| Error::Protocol(format!("bad json from {path_string}: {err}")))
@@ -3597,6 +3604,56 @@ mod tests {
             asked.load(std::sync::atomic::Ordering::SeqCst),
             1,
             "a write that may have landed is not sent again"
+        );
+    }
+
+    /// a server that drops every connection without an answer
+    async fn drops_every() -> (super::Rest, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use tokio::io::AsyncReadExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let asked = std::sync::Arc::clone(&count);
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let _ = socket.read(&mut [0u8; 8192]).await;
+                // nothing said at all: the socket goes away when it is dropped here
+            }
+        });
+        (super::Rest::with_base("not a token".to_owned(), &base).unwrap(), count)
+    }
+
+    #[tokio::test]
+    async fn a_form_that_was_dropped_is_not_sent_again() {
+        let (rest, asked) = drops_every().await;
+        let said = rest
+            .post_form(super::Route::MessageSend, "/channels/7/messages", Some(7), 8, || {
+                Ok::<_, crate::Error>(reqwest::multipart::Form::new().text("payload_json", "{}"))
+            })
+            .await;
+        assert!(matches!(said, Err(crate::Error::Network(_))), "{said:?}");
+        assert_eq!(
+            asked.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "a form is not sent twice: the first one may have landed"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_upload_that_was_dropped_is_not_sent_again() {
+        let (rest, asked) = drops_every().await;
+        let path = std::env::temp_dir().join("janem-rest-upload-dropped.txt");
+        std::fs::write(&path, b"one").unwrap();
+        let said = rest
+            .upload_message(crate::ChannelId(7), std::slice::from_ref(&path), "", None, "1", 1024)
+            .await;
+        let _ = std::fs::remove_file(&path);
+        assert!(matches!(said, Err(crate::Error::Network(_))), "{said:?}");
+        assert_eq!(
+            asked.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "a file is not sent twice: the first one may have landed"
         );
     }
 

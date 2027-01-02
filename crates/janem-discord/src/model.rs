@@ -1757,6 +1757,105 @@ mod tests {
         assert_eq!(invite.line(), "the place", "no count is a line without one");
     }
 
+    /// the rest of the fully-defaulted types, every field read from a full fixture. each of
+    /// them also parses from `{}`, so these assertions are the only thing between a renamed
+    /// field and a quiet zero
+    #[test]
+    fn the_small_types_are_read_field_by_field() {
+        let counts: ReactionCounts =
+            serde_json::from_value(serde_json::json!({ "burst": 3, "normal": 4 })).expect("counts");
+        assert_eq!((counts.burst, counts.normal), (3, 4));
+
+        let choice: CommandChoice =
+            serde_json::from_value(serde_json::json!({ "name": "blue", "value": 3 }))
+                .expect("a choice");
+        assert_eq!(choice.name, "blue");
+        assert_eq!(
+            choice.value,
+            serde_json::json!(3),
+            "a colour offered as a word is a number underneath"
+        );
+
+        let slot: BoostSlot = serde_json::from_value(serde_json::json!({
+            "id": "5",
+            "premium_guild_subscription": { "id": "6", "guild_id": "10" }
+        }))
+        .expect("a slot");
+        assert_eq!(slot.id, "5");
+        assert!(slot.in_use());
+        let free: BoostSlot =
+            serde_json::from_value(serde_json::json!({ "id": "7" })).expect("a free slot");
+        assert!(!free.in_use());
+
+        let screen: WelcomeScreen = serde_json::from_value(serde_json::json!({
+            "description": "come in",
+            "welcome_channels": [{
+                "channel_id": "11",
+                "description": "say hello",
+                "emoji_id": "12",
+                "emoji_name": null
+            }]
+        }))
+        .expect("a welcome screen");
+        assert_eq!(screen.description.as_deref(), Some("come in"));
+        let offered = &screen.welcome_channels[0];
+        assert_eq!(offered.channel_id, "11");
+        assert_eq!(offered.description, "say hello");
+        assert_eq!(offered.emoji_id.as_deref(), Some("12"));
+        assert!(offered.emoji_name.is_none());
+
+        let page: AuditPage = serde_json::from_value(serde_json::json!({
+            "audit_log_entries": [{
+                "id": "1",
+                "action_type": 20,
+                "user_id": "9",
+                "target_id": "11",
+                "reason": "why",
+                "changes": []
+            }],
+            "users": [{ "id": "9", "username": "aarav" }]
+        }))
+        .expect("an audit page");
+        assert_eq!(page.entries.len(), 1);
+        let entry = &page.entries[0];
+        assert_eq!(entry.id, 1);
+        assert_eq!(entry.action_type, 20);
+        assert_eq!(entry.user_id, Some(UserId(9)));
+        assert_eq!(entry.target_id.as_deref(), Some("11"));
+        assert_eq!(entry.reason.as_deref(), Some("why"));
+        assert_eq!(entry.changes, serde_json::json!([]));
+        assert_eq!(page.users.len(), 1, "the people are read beside the entries");
+        assert_eq!(page.users[0].id, UserId(9));
+
+        let hush: Hush =
+            serde_json::from_value(serde_json::json!({ "mute": true, "deaf": false, "suppress": true }))
+                .expect("a hush");
+        assert!(hush.mute);
+        assert!(!hush.deaf);
+        assert!(hush.suppress);
+
+        let folder: GuildFolder = serde_json::from_value(serde_json::json!({
+            "id": 5, "name": "work", "color": 16711680, "guild_ids": ["10", "11"]
+        }))
+        .expect("a folder");
+        assert_eq!(folder.id, Some(5));
+        assert_eq!(folder.name.as_deref(), Some("work"));
+        assert_eq!(folder.color, Some(16711680));
+        assert_eq!(folder.guild_ids, vec!["10".to_owned(), "11".to_owned()]);
+    }
+
+    /// the two of these a row is looked up by: a welcome channel's id and a boost slot's id
+    #[test]
+    fn a_key_spelled_another_way_is_a_default_and_not_an_error() {
+        let offered: WelcomeChannel = serde_json::from_value(serde_json::json!({ "channelId": "11" }))
+            .expect("a lenient parse");
+        assert_eq!(offered.channel_id, "", "`channelId` is not `channel_id`");
+        let slot: BoostSlot =
+            serde_json::from_value(serde_json::json!({ "slot": "5" })).expect("a lenient parse");
+        assert_eq!(slot.id, "", "`slot` is not `id`");
+        assert!(!slot.in_use());
+    }
+
     #[test]
     fn a_forum_offers_its_tags_and_a_post_carries_theirs() {
         let forum: Channel = serde_json::from_value(serde_json::json!({

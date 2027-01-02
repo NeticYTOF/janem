@@ -64,6 +64,8 @@ pub enum Route {
     GuildMemberModify,
     /// the roles a guild has, in the order discord keeps them
     GuildRoles,
+    /// changing the server itself: its name, its levels, its system channel
+    GuildModify,
     /// making a channel
     GuildChannelCreate,
     /// changing one
@@ -180,6 +182,7 @@ impl Route {
             Self::GuildBans => "GET /guilds/{guild}/bans",
             Self::GuildMemberModify => "PATCH /guilds/{guild}/members/{user}",
             Self::GuildRoles => "GET /guilds/{guild}/roles",
+            Self::GuildModify => "PATCH /guilds/{guild}",
             Self::GuildChannelCreate => "POST /guilds/{guild}/channels",
             Self::ChannelModify => "PATCH /channels/{channel}",
             Self::ChannelDelete => "DELETE /channels/{channel}",
@@ -262,6 +265,57 @@ impl Method {
             Self::Patch => "PATCH",
             Self::Delete => "DELETE",
         }
+    }
+}
+
+/// what to set on the server itself, field by field
+///
+/// the same rule as `RoleEdit` with one twist: the system channel and the afk channel can be
+/// *cleared*, which discord writes as null, and that is a different thing from leaving them
+/// alone. so those two are `Option<Option<..>>` - none leaves the field out of the body, some
+/// of none sends null, some of some sends the channel. with a plain option there would be no
+/// way to say "no system channel" and a person would find their setting came back
+#[derive(Debug, Clone, Default)]
+pub struct GuildEdit {
+    /// what the server is called
+    pub name: Option<String>,
+    /// how hard it is to join: 0 none, 1 low, 2 medium, 3 high, 4 highest
+    pub verification_level: Option<u8>,
+    /// 0 all messages, 1 mentions only
+    pub default_message_notifications: Option<u8>,
+    /// where discord posts its own notices, or none for nowhere
+    pub system_channel_id: Option<Option<ChannelId>>,
+    /// where people go when idle, or none for nowhere
+    pub afk_channel_id: Option<Option<ChannelId>>,
+    /// seconds before somebody is moved to it
+    pub afk_timeout: Option<u32>,
+}
+
+impl GuildEdit {
+    /// the body, with only the fields that were named in it
+    fn body(&self) -> Value {
+        let mut body = serde_json::Map::new();
+        if let Some(name) = &self.name {
+            body.insert("name".to_owned(), Value::String(name.clone()));
+        }
+        if let Some(level) = self.verification_level {
+            body.insert("verification_level".to_owned(), Value::from(level));
+        }
+        if let Some(level) = self.default_message_notifications {
+            body.insert("default_message_notifications".to_owned(), Value::from(level));
+        }
+        if let Some(channel) = self.system_channel_id {
+            let said = channel.map_or(Value::Null, |id| Value::String(id.to_string_id()));
+            body.insert("system_channel_id".to_owned(), said);
+        }
+        if let Some(channel) = self.afk_channel_id {
+            let said = channel.map_or(Value::Null, |id| Value::String(id.to_string_id()));
+            body.insert("afk_channel_id".to_owned(), said);
+        }
+        if let Some(timeout) = self.afk_timeout {
+            body.insert("afk_timeout".to_owned(), Value::from(timeout));
+        }
+        Value::Object(body)
     }
 }
 
@@ -696,6 +750,20 @@ impl Rest {
         let path = format!("/guilds/{guild}/bans/{user}");
         let _: Value = self
             .request(Method::Delete, Route::GuildBanRemove, &path, Some(guild.0), None, None)
+            .await?;
+        Ok(())
+    }
+
+    /// change the server itself
+    ///
+    /// the answer is the guild, and it is not handed back: the gateway sends GUILD_UPDATE for the
+    /// same change and `state.rs` applies it, so a second copy through an event would be two
+    /// answers to one question. this is the same shape as a nickname, which the gateway also
+    /// says back
+    pub async fn edit_guild(&self, guild: GuildId, edit: &GuildEdit) -> Result<(), Error> {
+        let path = format!("/guilds/{guild}");
+        let _: Value = self
+            .request(Method::Patch, Route::GuildModify, &path, Some(guild.0), Some(edit.body()), None)
             .await?;
         Ok(())
     }

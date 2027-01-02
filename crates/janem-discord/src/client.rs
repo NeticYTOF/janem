@@ -147,6 +147,15 @@ pub enum Command {
         /// which guild
         guild_id: GuildId,
     },
+    /// change the server itself
+    EditGuild {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// what to set. a field left out is a field left alone
+        edit: crate::rest::GuildEdit,
+    },
     /// make a channel, or change one
     ChannelEdit {
         /// correlation id
@@ -2876,6 +2885,15 @@ async fn handle_command(
             }
             Err(error) => fail(nonce, error).await,
         },
+        // the answer is the guild and it is not carried anywhere: the gateway's GUILD_UPDATE is
+        // what tells the interface, and a second copy through an event would be two answers to
+        // one question. the same shape as a nickname
+        Command::EditGuild { nonce, guild_id, edit } => match rest.edit_guild(guild_id, &edit).await {
+            Ok(()) => {
+                let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
         // the same split as a role: making one needs the guild and the type, changing one needs
         // the channel, and both answer with the channel as it now is
         Command::ChannelEdit { nonce, guild_id, channel_id, kind, edit } => {
@@ -4352,6 +4370,64 @@ mod tests {
             .expect("nothing was sent")
             .unwrap();
         assert!(heard.starts_with("DELETE /channels/7/permissions/31"), "{heard}");
+    }
+
+    #[tokio::test]
+    async fn a_server_setting_left_out_is_left_alone_and_a_cleared_one_is_null() {
+        let (base, mut asked) = answering(&[("PATCH /guilds/10", "null")]).await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::EditGuild {
+                nonce: "g".into(),
+                guild_id: GuildId(10),
+                edit: crate::rest::GuildEdit {
+                    name: Some("the shed".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("PATCH /guilds/10"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        assert_eq!(said, serde_json::json!({ "name": "the shed" }), "{said}");
+
+        // clearing the system channel is a null and not a missing field: one says there is no
+        // system channel, the other says nothing about it at all
+        bench
+            .commands
+            .send(Command::EditGuild {
+                nonce: "g2".into(),
+                guild_id: GuildId(10),
+                edit: crate::rest::GuildEdit {
+                    system_channel_id: Some(None),
+                    ..Default::default()
+                },
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        assert_eq!(said, serde_json::json!({ "system_channel_id": null }), "{said}");
     }
 
     #[test]

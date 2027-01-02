@@ -134,3 +134,46 @@ are milliseconds on the wire and `from_millis` at the reader, in the gateway and
 login. Nothing mixes them. This is written down so that nobody has to check it again.
 
 The open questions from the first pass still stand, and 04:00 still starts with them.
+
+## What the 224 `#[serde(default)]`s are for
+
+Read at `85d8f42`. Eighteen types in `model.rs` parse from `{}` because every field they have is
+defaulted. That is not wrong by itself: discord omits fields it means to omit, and for some of
+these the absence *is* the value. For the rest it was easier than deciding, and the cost is that
+a fixture with a renamed field parses as zero and the test that reads it stays green.
+
+| type | fields | why it defaults | verdict |
+| --- | --- | --- | --- |
+| `Member` | 10 | discord always sends `user`, `roles`, `joined_at`; the rest vary by server | `user` is not optional by nature: a member with no id is a row nobody can look up |
+| `Invite` | 9 | `uses`, `expires_at`, `inviter` are genuinely absent for a server invite | `code` is the key and is not optional |
+| `Poll` | 5 | `results` is absent until somebody votes, `expiry` until it ends | `question.text` and `answers` are what a poll is; not optional in meaning |
+| `PollAnswer` | 2 | both always sent | `answer_id` is what a vote names; not optional |
+| `PollCount` | 3 | `me_voted` is absent when false | `id` and `count` are not optional |
+| `PollMedia` | 2 | an answer is text or an emoji | genuinely optional both ways |
+| `PollResults` | 2 | absent until the first vote; `is_finalized` false unless ended | genuinely optional |
+| `Emoji` | 5 | a unicode emoji has a name and no id | genuinely optional |
+| `ReactionCounts` | 2 | an absent `me` is `false`, which is the value | genuinely optional |
+| `WelcomeScreen` | 2 | a screen with no channels and no description is a real state | genuinely optional |
+| `WelcomeChannel` | 4 | `description` and the emoji are optional on discord's own screen | `channel_id` is the key; not optional |
+| `GuildFolder` | 4 | discord sends all four | convenience; nothing is looked up by them alone, so it stays |
+| `CommandChoice` | 2 | both always sent | convenience; a choice with no value cannot be sent back, and nothing else reads it |
+| `BoostSlot` | 2 | no subscription is the normal case | genuinely optional |
+| `InviteGuild` | 3 | icon and splash are absent for a server without them | genuinely optional |
+| `SearchResults` | 2 | no results is an empty list and a zero | genuinely optional |
+| `AuditPage` | 2 | an empty page is a page | genuinely optional |
+| `Hush` | 3 | janem's own type, not discord's | defaults are the right shape for a set of flags |
+
+The rule that follows from the table:
+
+> A field that a row is looked up by, or that the row is meaningless without, is required in
+> meaning even where it is defaulted in parsing. The parser stays lenient because a frame that
+> fails to parse is a frame that is lost: `apply_dispatch` logs it to the diary and the screen
+> goes on without it (`client.rs:2986-2993`), and one member with no user must not cost the whole
+> guild. The check belongs where the row is used: skip it, and say so, rather than keeping a row
+> that says nothing.
+
+So the seven fields the table calls not optional do not get their `#[serde(default)]` removed at
+the first build. They get a use-site check: `Member` with no `user`, `Invite` with no `code`,
+`PollAnswer` with no `answer_id`, `PollCount` with no `id`, `WelcomeChannel` with no `channel_id`,
+`Poll` with no question text, `CommandChoice` with no value. That is a change with a test each,
+not a sweep.

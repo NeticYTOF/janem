@@ -1209,13 +1209,13 @@ the gateway's sends now have a deadline. the voice control loop's do not, and th
 liveness check cannot run while one of them is parked, so a call can hang in exactly the way the
 gateway used to.
 
-`control_loop` (`voice.rs:730-792`) writes on five paths, all `write.send(...).await` with no
-timeout: the dave key package before the loop (`voice.rs:738`), the replies to frames that arrived
-during the handshake (`:745`), whatever the call asks it to say (`:756`), the heartbeat itself
-(`:765`), and the replies to every frame after that (`:783`).
+`control_loop` (`voice.rs:774`) writes on five paths, all `write.send(...).await` with no
+timeout: the dave key package, made and sent before the loop (`voice.rs:819`), the replies to frames
+that arrived during the handshake (`:808`), whatever the call asks it to say (`:827`), the heartbeat
+itself (`:835`), and the replies to every frame after that (`:844`).
 
 the loop does have a liveness check that the gateway lacked: two unanswered beats and it says
-"the voice server stopped answering" (`voice.rs:760-763`). but the check lives in the same select
+"the voice server stopped answering" (`voice.rs:836`). but the check lives in the same select
 as the sends, so a send that never completes stops the beat from ever being sent, and the check
 that would have caught the dead socket is the thing being starved. that is the same failure the
 gateway had, one layer down, and it is worse here because a person is sitting in a call waiting

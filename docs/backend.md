@@ -441,6 +441,10 @@ a stream is three gateway messages on the ordinary socket, not the voice one:
   `guild:<guild_id>:<channel_id>:<user_id>`
 - `STREAM_DELETE` (19) with `{ stream_key }` to stop
 
+janem sends the first and the last of those and not the pause: there is no pause in the interface,
+and the number 22 is now the voice socket's dave execute transition as well, so a pause helper
+would have to take its number from this reference and not from `voice::op`.
+
 and one voice state: `VOICE_STATE_UPDATE` (4) with `self_video: true` in the same
 channel, which is what tells discord this client is sending video.
 

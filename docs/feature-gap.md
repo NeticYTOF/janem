@@ -136,3 +136,29 @@ beside "mark as read" in a channel's rows, and an arm in the event pump at `run.
 `discord.gg/<code>` and says so. The tui gate at that head prints 863 passed, 1 failed, 0 ignored,
 with the one red still the settings question; nothing else moved.
 
+
+## The invite pump's test, planned
+
+The row and the drain are tested (e098813). The pump arm is not, and this is what testing it would
+take, written down so the 04:00 window can do it rather than work it out.
+
+The arm is in `run.rs`'s event pump, in the `match` on `ClientEvent` that starts around `run.rs:245`.
+Two things make it awkward to test where it sits:
+
+1. it is a method on the struct that owns the cache, the threads and the dirty flags, so a test
+   needs that struct built around a cache and a `ChannelId` it can read;
+2. its effect is `crate::clipboard::copy(&link)`, which writes an escape sequence to stdout. A test
+   cannot read stdout back, so what it can assert is the string that was built.
+
+The shape that works, and that stays honest:
+
+- lift the string into a function of its own, `fn invite_link(code: &str) -> String`, beside
+  `message_link` at `run.rs:7695`, which is the same idea for a message and is already tested by
+  `copying_a_message_has_a_link_to_put_on_the_clipboard` at `run.rs:10696`;
+- test `invite_link("abc123") == "discord.gg/abc123"`, which is the part that can be wrong;
+- leave the arm itself untested and say so, or move the copy behind the same seam `copy_and_say`
+  uses, which is the honest way to make the side effect observable if somebody wants it tested.
+
+That is a one-line change plus a test, not a harness. The reason it is not done tonight is the
+window, not the difficulty.
+

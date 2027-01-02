@@ -3781,5 +3781,62 @@ the fold, the filter that keeps a category only while something under it survive
 thread branches and the "and N more" row, or the voice participants drawn under their channel.
 That is the bulk of the file and it is only ever exercised by eye.
 
+## `ui/login.rs`, read line by line (no build: the window is closed)
+
+849 lines at `dd9227f`, and the best-covered file of the set: ten tests at `:582`, one of which
+draws fourteen different steps at twelve sizes and asserts the words each of them must say
+(`every_step_says_what_it_is_and_how_to_leave_it_at_every_size`, `:695`), one that reads the code
+back off the cells the way a camera would (`scanned`, `:779`), one that walks the refused-password
+shake frame by frame and then asserts it comes to rest (`:724`), and one that asserts no password
+is ever on the screen at any size (`:750`).
+
+**What it is for.** The first screen: five glazed tiles for the name (`name`, `:535`, drawing from
+`NAME`/`LETTERS` with the j's dot hopping while something is waited for), then the step. A step is
+`step` (`:130`) building `Block`s of `Line`s - `Words`, a numbered `Row`, or a `Field` - which
+`lines` (`:356`) draws and fades in one row at a time. A QR step is the exception and goes to
+`scan` (`:464`), which places a code (`place`, `:444`, trying margins 4, 3, 2 and beside-then-under)
+and draws it two squares to a cell (`squares_of`, `:519`).
+
+**What it may call.** `janem_discord::sign_in::{About, Doing, MfaMethod, QrCode, Step, Way}` and
+`SignIn` for everything it displays, `app.motion` by key (`refused:{why}`, `login:{at}`,
+`step:{step:?}:{at}`, `login:dot`, plus `cycle` for the dot's hop and the voice-style breath),
+`paint::{fill,write,keys,veil,outline,BLACK}`, `super::{cell_width,fit,wrap,grid}`, and
+`write::sentence` / `text::fit_keys`. It reads no `keymap` at all.
+
+**What a row can be.** `Line` (`:70`) is `Words(Vec<Span>)`, `Row(number, words, here)` or
+`Field(label, text, here)`, and a `Block(u8, Vec<Line>)` carries how soon it goes when there is no
+room: `squeeze` (`:291`) drops weight 4 first and weight 0 never, which is what keeps the step's
+title and its keys on a 30x10 terminal.
+
+**1. Five subtractions are unguarded and each is safe only because of a guard in another
+function.** `:326` `area.height - 2 - name_rows - gap * 2` is safe because `paint` (`ui.rs:116`)
+returns before `login::draw` is ever called under 30x10. `:333` `area.width - NAME_WIDTH` is safe
+because `big` (`:309`) already requires `width >= NAME_WIDTH + 6`. `:405` `area.right() - x` in
+`field` is safe because `least`'s 30 columns make `(area.width / 3).clamp(10, 16)` always land
+inside. `:496` and `:497` in `scan` are safe because `place` (`:444`) refuses any size that does
+not fit. `:512` `at.bottom() - 2` is safe because the `under` case reserves eight rows and the
+`beside` case puts the code at `card.y + 1`. Every one of them is correct today. Each is a debug
+panic waiting for the day somebody lowers `least`, relaxes `big`, or lets `place` return a size it
+has not checked - and none of them is on the screen the person is looking at when it happens.
+
+**2. The legend is literal and the handler is a fixed match, so they agree.** The key lines in
+`step` are literals (`:166-169`, `:188`, `:220`, `:237`, `:258`, `:279`, and `"esc stop"` from
+`back`, `:151`) and this file never reads the keymap. That is right rather than wrong: the keys are
+a fixed match in `run.rs:1567-1588` (`enter`, `esc`, up/down, `tab`/`backtab`, `q`, `j`/`k`,
+digits for the numbered rows), which is the one screen where nothing has been configured yet. Two
+small drifts to know about rather than fix: the handler also takes the arrow keys where the legend
+says `j/k`, and it takes a digit to pick a way in where the legend says nothing about digits - the
+rows carry their numbers, so it is discoverable, and neither is wrong today.
+
+Not findings, checked and dropped: `veil` intersects its rect with `buf.area` (`paint.rs:203`), so
+the `width: area.width + 1` row at `:392` cannot write past the buffer; `name` bounds-checks its
+own cells (`:570`) because it is the one thing here drawn at an absolute place rather than into a
+`Rect`; `squares_of` writes without a check but its card comes from `place` and `left`/`top` are
+derived from the same size; `field`'s `(area.width / 3).clamp(10, 16)` explains the 16 in its
+comment and the 10 is the label's own width, which is where the two constants belong; and the
+small-window test's "scan a code with your…" comes from `wrap`, so a cut line is dotted rather
+than chopped.
+
+
 
 

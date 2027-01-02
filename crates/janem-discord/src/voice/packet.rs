@@ -338,4 +338,28 @@ mod tests {
         let mut spent = Sequencer { sealed: u32::MAX, ..Sequencer::new() };
         assert_eq!(spent.count(), 0);
     }
+
+    // the two numbers a sender keeps are separate on purpose: the sequence and the clock go on
+    // the wire, the seal count never does, and neither may move the other. the two tests above
+    // walk each of them; these hold the pair apart
+    #[test]
+    fn sealing_a_packet_does_not_move_the_sequence_and_the_other_way_round() {
+        let mut s = Sequencer::new();
+        assert_eq!(s.next(FRAME_SAMPLES), (0, 0));
+        // sealing twice says nothing about the next packet's number
+        assert_eq!(s.count(), 1);
+        assert_eq!(s.count(), 2);
+        assert_eq!(s.next(FRAME_SAMPLES), (1, 960), "the seal count is not the sequence");
+        // and taking a packet number says nothing about the next seal
+        assert_eq!(s.count(), 3);
+    }
+
+    #[test]
+    fn a_sequencer_that_has_only_sealed_still_starts_its_packets_at_zero() {
+        let mut s = Sequencer::new();
+        for _ in 0..10 {
+            s.count();
+        }
+        assert_eq!(s.next(FRAME_SAMPLES), (0, 0), "a fresh connection starts at zero whatever was sealed");
+    }
 }

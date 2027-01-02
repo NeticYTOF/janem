@@ -16,10 +16,8 @@ in a way worth knowing.
 - `has_image.rs` - moved. It is `tests/has_image.rs` now and both tests pass. One of them was
   wrong as drafted: it expected `has:image has:file` to reject a picture, and a picture is a file.
   It asserts the pair that really differs now, a file that is not a picture.
-- `sequencer_count.rs` - blocked twice. `voice::packet` is not reachable from outside the crate,
-  and the voice tree is behind `audio` and `video`, so it would not run in the plain gate even if
-  it were exported. It belongs as a unit test beside `Sequencer` in `voice/packet.rs`, where it
-  costs no public surface and runs whenever the voice tree is compiled.
+- `sequencer_count.rs` - moved. The two tests are in `voice/packet.rs`'s own test module, beside
+  `Sequencer`, where they cost no public surface and run whenever the voice tree is compiled.
 
 None of the three is a hole in the gate. The gate cannot see them today, and moving any of them is
 a change that needs a build rather than a doc edit, which is why they are still here.

@@ -96,3 +96,25 @@ the window: `Command::CreateInvite` in `client.rs`, a `Route::ChannelInvite` and
 nonce, and a test that answers the call from a fixture and asserts the code arrives. The row that
 asks for one, and the line that copies `discord.gg/<code>`, are the next step: the backend half is
 what this window had room to prove.
+
+## What the invite still needs, and where each piece goes
+
+The backend half is `e5a8c2d` and a test proves it. To make it reachable from the screen, three
+pieces, in the order that keeps the tree compiling at every step:
+
+1. **A row.** `run.rs` builds a channel's row actions around `run.rs:8353`
+   (`out.push(("mark as read".to_owned(), Action::Chore(Chore::Read(channel))))`). A row
+   `("make an invite", Action::Invite(channel))` goes beside it, and the overlay's label dispatch -
+   the match that reads `"copy link"` at `run.rs:7484` - gets the arm that answers to it.
+2. **An `Action` the loop turns into the command.** `Action` (`run.rs:1151`) has no generic
+   "send this command" arm: it has `Chore`, `Ask` and a dozen named ones. `Action::Invite` is the
+   smallest addition. The drain that turns an `Action` into a send is not in the first 3,000 lines
+   of `run.rs`, so find it before writing the arm rather than guessing at it.
+3. **The answer.** The event pump at `run.rs:305` is where a `ClientEvent` becomes something on
+   screen; `PinsChanged` and `ThreadsChanged` are the two examples already there.
+   `ClientEvent::Invite` wants `copy_and_say(app, Some(format!("discord.gg/{code}")), "an invite")`,
+   which is the helper the copy rows already use at `run.rs:7480`.
+
+One commit per piece and the gate after each. The third is the one that can be wrong in a way only
+a person would notice, so it is the one that deserves the frame.
+

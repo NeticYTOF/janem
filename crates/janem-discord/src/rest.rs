@@ -66,6 +66,8 @@ pub enum Route {
     GuildRoles,
     /// changing the server itself: its name, its levels, its system channel
     GuildModify,
+    /// what has been done in a guild, and by whom
+    GuildAuditLog,
     /// making a channel
     GuildChannelCreate,
     /// changing one
@@ -183,6 +185,7 @@ impl Route {
             Self::GuildMemberModify => "PATCH /guilds/{guild}/members/{user}",
             Self::GuildRoles => "GET /guilds/{guild}/roles",
             Self::GuildModify => "PATCH /guilds/{guild}",
+            Self::GuildAuditLog => "GET /guilds/{guild}/audit-logs",
             Self::GuildChannelCreate => "POST /guilds/{guild}/channels",
             Self::ChannelModify => "PATCH /channels/{channel}",
             Self::ChannelDelete => "DELETE /channels/{channel}",
@@ -752,6 +755,40 @@ impl Rest {
             .request(Method::Delete, Route::GuildBanRemove, &path, Some(guild.0), None, None)
             .await?;
         Ok(())
+    }
+
+    /// a page of what has been done in a guild
+    ///
+    /// the page is asked for by the id of the entry before it rather than by an offset, which
+    /// is what discord offers: an entry added while somebody is reading does not shift the
+    /// page they are on. the answer carries the people as well as the entries, because an
+    /// entry names its actor by id
+    pub async fn audit_log(
+        &self,
+        guild: GuildId,
+        before: Option<u64>,
+        limit: Option<u8>,
+    ) -> Result<crate::model::AuditPage, Error> {
+        let mut path = format!("/guilds/{guild}/audit-logs");
+        let mut first = true;
+        let mut add = |said: &str| {
+            let joiner = if first { '?' } else { '&' };
+            first = false;
+            path.push(joiner);
+            path.push_str(said);
+        };
+        if let Some(before) = before {
+            add(&format!("before={before}"));
+        }
+        if let Some(limit) = limit {
+            add(&format!("limit={limit}"));
+        }
+        let answer: Value = self
+            .request(Method::Get, Route::GuildAuditLog, &path, Some(guild.0), None, None)
+            .await?;
+        serde_json::from_value(answer).map_err(|e| {
+            Error::Protocol(format!("audit log: the answer was not a page of it: {e}"))
+        })
     }
 
     /// change the server itself

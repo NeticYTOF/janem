@@ -147,6 +147,15 @@ pub enum Command {
         /// which guild
         guild_id: GuildId,
     },
+    /// ask what has been done in a guild
+    AuditLog {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// the entry to read back from, or none for the newest page
+        before: Option<u64>,
+    },
     /// change the server itself
     EditGuild {
         /// correlation id
@@ -682,6 +691,15 @@ pub enum ClientEvent {
         nonce: String,
         /// the code, which is what goes after `discord.gg/`
         code: String,
+    },
+    /// a page of a guild's audit log
+    AuditLog {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// what happened, and who the people in it are
+        page: crate::model::AuditPage,
     },
     /// a channel was made or changed, and this is what it is now
     ChannelChanged {
@@ -2885,6 +2903,14 @@ async fn handle_command(
             }
             Err(error) => fail(nonce, error).await,
         },
+        Command::AuditLog { nonce, guild_id, before } => {
+            match rest.audit_log(guild_id, before, None).await {
+                Ok(page) => {
+                    let _ = events.send(ClientEvent::AuditLog { nonce, guild_id, page }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
         // the answer is the guild and it is not carried anywhere: the gateway's GUILD_UPDATE is
         // what tells the interface, and a second copy through an event would be two answers to
         // one question. the same shape as a nickname
@@ -4428,6 +4454,53 @@ mod tests {
         let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
         let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
         assert_eq!(said, serde_json::json!({ "system_channel_id": null }), "{said}");
+    }
+
+    #[tokio::test]
+    async fn a_page_of_the_audit_log_carries_its_people_and_the_way_back() {
+        let (base, mut asked) = answering(&[(
+            "GET /guilds/10/audit-logs?before=99",
+            r#"{ "audit_log_entries": [
+                    { "id": "98", "action_type": 22, "user_id": "5", "target_id": "7", "reason": "spam" },
+                    { "id": "97", "action_type": 10, "user_id": "5", "target_id": "9" } ],
+                 "users": [ { "id": "5", "username": "agn" } ] }"#,
+        )])
+        .await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::AuditLog { nonce: "a".into(), guild_id: GuildId(10), before: Some(99) })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        match came {
+            ClientEvent::AuditLog { nonce, guild_id, page } => {
+                assert_eq!((nonce.as_str(), guild_id.0), ("a", 10));
+                assert_eq!(page.entries.len(), 2);
+                assert_eq!(page.entries[0].id, 98);
+                // the actor is an id on the entry and a person on the page, which is why the
+                // page carries both
+                assert_eq!(page.entries[0].user_id.map(|id| id.0), Some(5));
+                assert_eq!(page.users.len(), 1);
+                assert_eq!(page.users[0].username, "agn");
+                assert_eq!(page.entries[0].reason.as_deref(), Some("spam"));
+                // and the number is turned into words by the crate that knows discord's numbers
+                assert_eq!(crate::model::audit_action(22), Some("banned somebody"));
+                assert_eq!(crate::model::audit_action(10), Some("made a channel"));
+                // an action this build does not know says so rather than saying nothing
+                assert_eq!(crate::model::audit_action(9_999), None);
+            }
+            other => panic!("an audit log was asked for: {other:?}"),
+        }
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        // the page is asked for by the entry before it, not by an offset
+        assert!(heard.starts_with("GET /guilds/10/audit-logs?before=99"), "{heard}");
     }
 
     #[test]

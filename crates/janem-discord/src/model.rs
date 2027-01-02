@@ -634,6 +634,91 @@ pub struct Embed {
     pub thumbnail: Option<Value>,
 }
 
+/// one line of a server's audit log
+///
+/// discord sends the person who did it as an id, and the person themselves in the page's
+/// `users`, so an entry on its own cannot say a name - which is why a page carries both
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct AuditEntry {
+    #[serde(deserialize_with = "crate::ids::number")]
+    pub id: u64,
+    /// what was done, as discord numbers it. `audit_action` says what a number means
+    #[serde(default)]
+    pub action_type: u16,
+    /// who did it, if discord said
+    #[serde(default)]
+    pub user_id: Option<UserId>,
+    /// what it was done to: a channel, a person, a role, or a message, by id
+    #[serde(default)]
+    pub target_id: Option<String>,
+    /// why, when the person who did it gave a reason
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// what changed, in discord's own shape. the sets differ by action and typing all of them
+    /// is a project of its own, so this stays as it came
+    #[serde(default)]
+    pub changes: Value,
+}
+
+/// a page of the audit log: what happened, and who the people in it are
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct AuditPage {
+    #[serde(default, rename = "audit_log_entries", deserialize_with = "each")]
+    pub entries: Vec<AuditEntry>,
+    #[serde(default, deserialize_with = "each")]
+    pub users: Vec<User>,
+}
+
+/// what an audit action number means, in the words an admin screen can put on a row
+///
+/// the numbers are discord's and they only ever grow, so this is a match that answers `None`
+/// for one it does not know: a screen can then say the number rather than nothing at all. it
+/// lives here because it is discord's numbering, not the interface's
+#[must_use]
+pub fn audit_action(action: u16) -> Option<&'static str> {
+    Some(match action {
+        1 => "changed the server",
+        10 => "made a channel",
+        11 => "changed a channel",
+        12 => "deleted a channel",
+        13 => "changed a channel's permissions",
+        14 => "made a permission overwrite",
+        15 => "deleted a permission overwrite",
+        20 => "kicked somebody",
+        21 => "pruned inactive members",
+        22 => "banned somebody",
+        23 => "lifted a ban",
+        24 => "changed a member",
+        25 => "changed a member's roles",
+        26 => "moved a member between channels",
+        27 => "disconnected a member from a call",
+        28 => "added a bot",
+        30 => "made a role",
+        31 => "changed a role",
+        32 => "deleted a role",
+        40 => "made an invite",
+        41 => "changed an invite",
+        42 => "deleted an invite",
+        50 => "made a webhook",
+        51 => "changed a webhook",
+        52 => "deleted a webhook",
+        60 => "added an emoji",
+        61 => "changed an emoji",
+        62 => "deleted an emoji",
+        72 => "deleted a message",
+        73 => "deleted messages",
+        74 => "pinned a message",
+        75 => "unpinned a message",
+        80 => "added an integration",
+        82 => "changed a member's nickname",
+        83 => "changed a member's nickname back",
+        100 => "made an auto-mod rule",
+        101 => "changed an auto-mod rule",
+        102 => "deleted an auto-mod rule",
+        _ => return None,
+    })
+}
+
 /// a permission overwrite on a channel
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PermissionOverwrite {

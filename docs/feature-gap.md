@@ -1,0 +1,98 @@
+# What Discord's own client does that janem cannot
+
+An inventory, not an impression. Written at `24e52c2`, measured against the tree rather than
+remembered: the capability list is the union of `janem_discord::Command` (`client.rs:56`),
+`Chore` (`chore.rs:9`), `ClientEvent` (`client.rs:505`), the 36 `OverlayKind`s (`app.rs:1538`) and every binding named in
+`keymap.rs`. Where a row says **none**, none of those names it, and the evidence column records the
+endpoint check in `crates/janem-discord/src`.
+
+## The finding first
+
+The conversational half is complete. Messages, edits, deletes, replies, reactions, threads,
+forums with tags, polls voted on, pins, search with filters, files both ways, mentions and inbox,
+DMs and group DMs, friends and blocks, folders, per-server and per-channel notification levels,
+mutes, calls with screen share and camera, per-person volume, push to talk, noise suppression,
+slash commands, gifs, stickers, emoji, onboarding, looks and themes, a keymap screen, a debug
+screen. A person can live in janem.
+
+What is missing is almost entirely the **administrative** half, plus a handful of newer
+conversational features. That is a coherent client: it is built for using Discord, not for running
+a server. The rows below are what stands between it and Discord's own client.
+
+## Administration: nothing here exists
+
+| feature | janem today | what it needs | evidence |
+| --- | --- | --- | --- |
+| create, list and revoke an invite | none | `POST/GET/DELETE /channels/{id}/invites`, one overlay to show a code and copy it | `invites`: 0 hits in the crate |
+| kick a member | none | `DELETE /guilds/{g}/members/{u}`, a row action behind a confirm | `kick`: 0 |
+| ban, unban, list bans | none | `PUT/DELETE /guilds/{g}/bans/{u}`, `GET /guilds/{g}/bans`, a drawer | `/bans`: 0 |
+| time out a member | reads only | a member's `communication_disabled_until` is parsed (`model.rs`, `state.rs`, `barred.rs`), and there is no way to set one: `PATCH /guilds/{g}/members/{u}` with the field | `communication_disabled`: 5, all reads |
+| roles: create, edit, delete, assign, colour, hoist, permissions | reads only | `GET/POST/PATCH/DELETE /guilds/{g}/roles`, member role add/remove; a role screen with the permission bitfield editor | `/roles`: 0 |
+| channel management: create, edit, delete, reorder, permissions | reads only | `POST/PATCH/DELETE /guilds/{g}/channels`, permission overwrites | no such route in `rest.rs` |
+| server settings: name, icon, verification, welcome screen, system channel | none | `PATCH /guilds/{g}`, `GET/PATCH /guilds/{g}/welcome-screen` | no such route |
+| audit log | one route name, no screen | `GET /guilds/{g}/audit-logs`, a paged drawer with the action names | `audit-log`: 1, a route string in `rest.rs` |
+| auto-mod rules | none | `GET/POST/PATCH /guilds/{g}/auto-moderation/rules` | no such route |
+| emoji and sticker management | reads only | `POST/DELETE /guilds/{g}/emojis`, `/stickers` | no such route |
+| webhooks | none | `POST/GET /channels/{id}/webhooks` | `webhooks`: 0 |
+| server discovery and joining by invite | none | `GET /invites/{code}` then `POST /invites/{code}`; a prompt overlay to paste a code | `invites`: 0 |
+| boost a server | none | `PUT /guilds/{g}/premium/subscriptions` | no such route |
+
+## Conversational features that are read but not written
+
+| feature | janem today | what it needs |
+| --- | --- | --- |
+| create a poll | votes only (`VotePoll`, `rest.rs`'s `/polls/.../answers/@me`) | `SendPoll` with `POST /channels/{id}/messages` carrying a `poll` object (question, 2-10 answers, multiselect, duration); a composer screen for it |
+| forward a message | forwards are read (19 hits: `message_snapshots`, `FORWARD` flag, `is_written`) | `POST /channels/{id}/messages` with `message_reference: { type: 1, message_id }`; a "forward to" drawer reusing the switcher |
+| voice message | none | upload with the `voice-message` flag and a waveform; recording is `audio` behind a feature |
+| custom status | none (`custom_status`: 0) | `PATCH /users/@me/settings` with `custom_status`, and a row in the settings drawer beside the existing account rows |
+| super reactions (burst) | none | `POST /channels/{c}/messages/{m}/reactions/{e}/@me` with `burst: true` and the burst colours in `ClientEvent::Reactions` |
+| message edit history | none | no API; Discord's own client shows it through an app, not the API |
+
+## Voice, stage and events
+
+| feature | janem today | what it needs |
+| --- | --- | --- |
+| stage channels: audience, request to speak, become a speaker | stage channels are read (`model.rs`, `state.rs`) and stage audio goes through `voice/noise.rs`, but there is no audience action | `PUT /guilds/{g}/members/{u}` with `channel_id` plus a stage-specific request route; a stage row in the call bar |
+| soundboard | none | `GET /soundboard-default-sounds`, `POST /channels/{c}/send-soundboard-sound`; needs the dave/voice tree |
+| scheduled events | none (`scheduled-events`: 0) | `GET/POST /guilds/{g}/scheduled-events`, and a row in the channel list |
+| choose input and output device, voice region | none | the audio feature owns device selection; there is no screen for it |
+| stream quality and which window to share | share exists (`ShareScreen`, `WatchShare`) | the picker lives in the platform capture layer; the client only says on or off |
+
+## A caution about this inventory, found by trying to build from it
+
+The first draft of this document listed rows saying janem could not copy a message's link, copy a
+message's text, or jump to the message a reply answers. All three already exist. They are rows in
+the Actions overlay (`run.rs:7484` "copy link", `:7480` "copy text") and a test of their own
+(`the_actions_offer_to_go_to_the_message_a_reply_answers`, `run.rs:10725`), dispatched by their
+label rather than by a binding, so none of them appears in the five lists this document was built
+from.
+
+So a capability lives in one of four places: a `Command`, a `Chore`, an overlay row, or a binding.
+Counting only the first, second and fourth invents gaps that are already closed. Every row in the
+tables above was checked against the crate by its endpoint as well as by its name; the rows in
+this section were not, and three of them were wrong. What survives here is checked by name only,
+and whoever builds one of them should check the endpoint first:
+
+- a blocked-users list: `Chore::Ignore` and `Chore::Block` set the state, and nothing lists it.
+- a per-category "mark read": `AckGuild` marks a whole server read.
+- a "send without telling anybody" toggle in the composer: `flags` is read for it
+  (`Message::is_written`, `FORWARD`) and the composer has no way to set it.
+- quote-and-reply: `quote` appears in `run.rs` nine times, and not once in a composer path that
+  was checked here.
+
+## What is not a gap, and should not be treated as one
+
+- **Localisation.** Discord ships 30+ languages. janem is English, and its own copy is written for
+  one person in a specific voice; translating it is a different project, not a missing feature.
+- **Nitro, gifts, quests and the shop.** A client that ignores the store is not incomplete.
+- **Rich presence cards from other apps.** `Command::Playing` sets this account's own activity; the
+  cards Discord renders for Spotify and games are a client-rendering feature nobody has asked for.
+
+## The one built tonight
+
+**Create an invite.** It is the first row above that is a real gap, needs no account, and fits in
+the window: `Command::CreateInvite` in `client.rs`, a `Route::ChannelInvite` and
+`rest::create_invite` that returns the code, a `ClientEvent::Invite` carrying it back with the
+nonce, and a test that answers the call from a fixture and asserts the code arrives. The row that
+asks for one, and the line that copies `discord.gg/<code>`, are the next step: the backend half is
+what this window had room to prove.

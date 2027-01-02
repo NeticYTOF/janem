@@ -1616,6 +1616,57 @@ mod tests {
         assert!(packed.url().ends_with(".gif"), "the format decides the file");
     }
 
+    /// every field of a poll, read from the shape discord sends it in. this is the test that
+    /// fails when one of them is renamed: the parse still succeeds, the field sits at its
+    /// default, and the assertion that reads it is the only thing that would notice
+    #[test]
+    fn a_poll_is_read_field_by_field() {
+        let raw = serde_json::json!({
+            "question": { "text": "tea?" },
+            "answers": [
+                { "answer_id": 1, "poll_media": { "text": "yes" } },
+                { "answer_id": 2, "poll_media": { "emoji": { "name": "coffee" } } }
+            ],
+            "allow_multiselect": true,
+            "expiry": "2027-01-02T00:00:00+00:00",
+            "results": {
+                "is_finalized": true,
+                "answer_counts": [{ "id": 1, "count": 3, "me_voted": true }]
+            }
+        });
+        let poll: Poll = serde_json::from_value(raw).expect("a poll reads");
+        assert_eq!(poll.question.text, "tea?");
+        assert_eq!(poll.answers.len(), 2);
+        assert_eq!(poll.answers[0].answer_id, 1);
+        assert_eq!(poll.answers[0].poll_media.text, "yes");
+        assert_eq!(poll.answers[1].poll_media.text, "", "an answer can be an emoji alone");
+        assert!(poll.answers[1].poll_media.emoji.is_some(), "the emoji is read");
+        assert!(poll.allow_multiselect, "the flag is read");
+        assert_eq!(poll.expiry.as_deref(), Some("2027-01-02T00:00:00+00:00"));
+        let results = poll.results.expect("the results are read");
+        assert!(results.is_finalized);
+        assert_eq!(results.answer_counts.len(), 1);
+        assert_eq!(results.answer_counts[0].id, 1);
+        assert_eq!(results.answer_counts[0].count, 3);
+        assert!(results.answer_counts[0].me_voted);
+    }
+
+    /// the same poll with one field spelled another way parses anyway, because every field of a
+    /// poll has a default: nothing fails, nothing is logged, and the poll is quietly wrong. this
+    /// is the hole the test above is shaped to catch, written down so nobody mistakes a lenient
+    /// parse for a correct one
+    #[test]
+    fn a_poll_field_spelled_another_way_is_a_default_and_not_an_error() {
+        let renamed = serde_json::json!({
+            "question": { "text": "tea?" },
+            "answers": [{ "answerId": 1, "poll_media": { "text": "yes" } }]
+        });
+        let poll: Poll = serde_json::from_value(renamed).expect("a lenient parse");
+        assert_eq!(poll.answers[0].answer_id, 0, "`answerId` is not `answer_id`");
+        assert!(poll.results.is_none());
+        assert!(!poll.allow_multiselect);
+    }
+
     #[test]
     fn a_forum_offers_its_tags_and_a_post_carries_theirs() {
         let forum: Channel = serde_json::from_value(serde_json::json!({

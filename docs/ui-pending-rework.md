@@ -3612,3 +3612,36 @@ Not findings, checked and dropped: the status line's `look_button` cannot be a s
 frame, so a line that draws no button leaves none behind. That suspicion was worth having, because
 `status.rs` only ever sets the field and never clears it.
 
+
+## `ui/write.rs`, read line by line (no build: the window is closed)
+
+529 lines at `e1b1448`. The composer: the strip that is typed on, the banner over it that says
+what enter will do, the count, and the suggestion list. Two tests, both about narrow boxes.
+
+**1. The sent-flash writes a row it has not checked is inside the area.**
+`composer` (`ui/write.rs:246`) draws a light along the top edge of the box when a message has just
+gone: `if sent < 1.0 && field.width > 4 { for x in field.left()..field.right() { let cell = &mut
+buf[(x, field.y)]; ... } }`. `field.y` is `area.y + 1` whenever a banner is up (`:238`), and the
+guard only checks the width. In a box of one row the banner takes the only row, `field.height`
+becomes 0, and that index is outside the buffer. The file's own test draws exactly that box
+(`Rect::new(0, 0, 20, 1)`) and passes because the flash is not in flight: `motion.fired` returns
+1.0 when nothing is animating. A message sent and then a window resized to a one-row composer, in
+the same few hundred milliseconds, is the case that panics. The guard is `field.height > 0`.
+
+**2. Ten things compete for one banner row and their order is the whole design.**
+`banner` (`:52`) returns the first of: over the limit, editing, held files, a command's next
+argument, the suggestion keys, why this channel cannot be written in, slow mode, posting a forum
+post, replying, and the thread. The comment explains the first three and the rest follow by
+implication. Nothing tests the order, and it is the kind of thing a tidy-up reorders. A test that
+sets two of them at once and asserts which sentence wins would hold it.
+
+**3. `count`'s 28 is a magic number the test had to reverse-engineer.**
+`count` (`:175`) only says the sentence ("30 over", "12 left") when `area.width > cell_width(&said)
++ 28`, and the second test's own comment records that it first asked for forty columns and was
+wrong. A named constant beside the function would save the next person that derivation.
+
+Not findings, checked and dropped: the suggestion list cannot underflow (`wide` is capped at
+`area.width - 4`, and a pane too short for a list returns before `area.bottom() - up`), the cursor
+column cannot fall outside the strip because it is clamped to `input.width - 1`, and `height`'s
+`clamp(3, 10)` and `least`'s `3 + banner` cannot disagree because the layout reserves `least`.
+

@@ -4001,3 +4001,70 @@ at least three.
 
 
 
+
+
+# What the backend offers that nothing calls yet
+
+Written at `8b68517`, after a night of backend work that no interface has been written
+against. Every command below exists in `janem_discord::Command`, is dispatched, and has a
+test of its own in `crates/janem-discord/src/client.rs` - and none of them is sent by
+anything in `janem-tui` or `janem`. Nothing here has been compiled: the first build is
+04:00, and the tests have never been run.
+
+The point of this list is that the compiler will not ask for any of it. `run.rs`'s event
+pump ends with `_ => self.dirty = true`, so every new event below arrives, redraws, and
+does nothing until somebody writes the arm. That is the one place a screen can look
+current when it is not.
+
+## Administration
+
+| command | answers with | what the screen needs |
+| --- | --- | --- |
+| `KickMember { guild_id, user_id, reason }` | `CommandOk` | a member row action behind a confirm, with a reason field |
+| `BanMember { guild_id, user_id, seconds, reason }` | `CommandOk` | the same, plus the delete-history window |
+| `UnbanMember { guild_id, user_id }` | `CommandOk` | a row in the ban drawer |
+| `ListBans { guild_id }` | `ListBans { bans }` | a drawer; each row has a user and a reason |
+| `TimeOutMember { guild_id, user_id, seconds, reason }` | `CommandOk` | a duration picker; `None` lifts it |
+| `ListRoles { guild_id }` | `Roles { roles }` | a role screen |
+| `MemberRole { guild_id, user_id, role_id, on }` | `CommandOk` | a checkbox per role on a member |
+| `RoleEdit { guild_id, role_id, edit }` | `RoleChanged { role }` | the permission bitfield editor; `edit` names only what changed |
+| `DeleteRole { guild_id, role_id }` | `CommandOk` | a confirm |
+| `ChannelEdit { guild_id, channel_id, edit }` | `ChannelChanged { channel }` | a channel screen; `edit` covers name, topic, position, nsfw, slowmode |
+| `DeleteChannel { guild_id, channel_id }` | `CommandOk` | a confirm naming the channel |
+| `ReorderChannels { guild_id, positions }` | `CommandOk` | drag, or a pair of keys |
+| `SetPermission { channel_id, overwrite }` / `ClearPermission` | `CommandOk` | the overwrite editor |
+| `EditGuild { guild_id, edit }` | `GuildChanged` | a settings drawer |
+| `WelcomeScreen` / `EditWelcomeScreen` | `WelcomeScreen { screen }` | the list is the whole list: a channel left out is taken off |
+| `AuditLog { guild_id, before, limit }` | `AuditLog { entries }` | a drawer; `model::audit_action` names the numbers, and its numbers are now checked against discord's table |
+| `AutoModRules` / `AutoModRule` / `DeleteAutoModRule` | `AutoModRules { rules }` / `CommandOk` | a rules screen |
+| `Webhooks { channel_id, guild_id }` | `Webhooks { webhooks }` | a webhook screen. the list never carries a token |
+| `WebhookCreate { channel_id, name, avatar }` | `WebhookUrl { webhook, url }` | **the url is the credential.** it prints `<redacted>`; the pump copies `url.expose()` to the clipboard and drops it |
+| `EditWebhook` / `DeleteWebhook` | `WebhookChanged` / `CommandOk` | the same screen |
+| `EmojiCreate` / `EmojiEdit` / `EmojiDelete` | `CommandOk` | an emoji screen; the gateway announces the change and the cache is already updated |
+| `StickerCreate` / `StickerEdit` / `StickerDelete` | `StickerChanged { sticker }` | a sticker screen. these answer with the sticker because `GUILD_STICKERS_UPDATE` is not handled - if it is, they can shrink to `CommandOk` |
+| `InvitePreview { code }` | `InvitePreview { invite }` | a prompt to paste a link into; `rest::invite_code` takes a link or a bare code |
+| `AcceptInvite { code }` | `CommandOk` | the same prompt; the server arrives as `GuildAdded` |
+| `Invites { channel_id }` | `Invites { invites }` | a channel's invites, with `uses` |
+| `RevokeInvite { code }` | `CommandOk` | a row action |
+| `BoostSlots` / `Boost { guild_id, slot }` | `BoostSlots { slots }` / `CommandOk` | a boost row offering only slots where `in_use()` is false |
+| `ScheduledEvents { guild_id }` | `ScheduledEvents { events }` | a row in the channel list |
+| `ScheduledEventCreate` / `ScheduledEventEdit` / `ScheduledEventDelete` | `ScheduledEventChanged { event }` / `CommandOk` | a start-time picker. calling one off is `status: 4`, not a delete |
+
+## Conversation
+
+| command | answers with | what the screen needs |
+| --- | --- | --- |
+| `SendPoll { channel_id, question, answers, hours, multiselect }` | `CommandOk { message }` | a composer; the bounds are checked in the crate |
+| `ForwardMessage { channel_id, message_id, from }` | `CommandOk { message }` | a "forward to" drawer; `from` is the original's channel, not the destination |
+| `BurstReaction { channel_id, message_id, emoji }` | `CommandOk` | a second key on a message; it never toggles |
+| `CustomStatus { text, emoji, expires_at }` | `CommandOk` | a row in the settings drawer; `None, None` clears it |
+
+## The two that are easy to get wrong
+
+`WebhookUrl` is the only event that carries a credential. `SecretUrl` prints `<redacted>`
+from `Debug`, `Display` and `Serialize`, and the string is reached only through
+`expose()`. Copy it, then let the value drop.
+
+`model::Reaction` now carries `count_details`, `burst_colors`, `me_burst` and `burst`, and
+`burst_count()` and `only_bursts()` answer the two questions a reaction row asks. A burst
+drawn the same as an ordinary reaction is two different things drawn as one.

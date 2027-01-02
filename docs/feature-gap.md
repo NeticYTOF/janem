@@ -1,7 +1,7 @@
 # What Discord's own client does that janem cannot
 
-An inventory, not an impression. Written at `24e52c2`, measured against the tree rather than
-remembered: the capability list is the union of `janem_discord::Command` (`client.rs:56`),
+An inventory, not an impression. Written at `24e52c2` and rewritten at `043664c` when the
+administrative calls landed; measured against the tree rather than remembered: the capability list is the union of `janem_discord::Command` (`client.rs:56`),
 `Chore` (`chore.rs:9`), `ClientEvent` (`client.rs:505`), the 36 `OverlayKind`s (`app.rs:1538`) and every binding named in
 `keymap.rs`. Where a row says **none**, none of those names it, and the evidence column records the
 endpoint check in `crates/janem-discord/src`.
@@ -15,27 +15,29 @@ mutes, calls with screen share and camera, per-person volume, push to talk, nois
 slash commands, gifs, stickers, emoji, onboarding, looks and themes, a keymap screen, a debug
 screen. A person can live in janem.
 
-What is missing is almost entirely the **administrative** half, plus a handful of newer
-conversational features. That is a coherent client: it is built for using Discord, not for running
-a server. The rows below are what stands between it and Discord's own client.
+What was missing was almost entirely the **administrative** half, plus a handful of newer
+conversational features. The administrative half now exists in the crate, one commit per feature,
+and **every one of those commits is unverified**: nothing has been compiled since 09:00 on 2
+January and the first build is 04:00. What is still missing is the interface - no overlay, drawer or
+row action calls any of these yet, except the invite - so the rows below are still the work.
 
-## Administration: nothing here exists
+## Administration: the calls exist, the screens do not
 
 | feature | janem today | what it needs | evidence |
 | --- | --- | --- | --- |
-| create, list and revoke an invite | none | `POST/GET/DELETE /channels/{id}/invites`, one overlay to show a code and copy it | `invites`: 0 hits in the crate |
-| kick a member | none | `DELETE /guilds/{g}/members/{u}`, a row action behind a confirm | `kick`: 0 |
-| ban, unban, list bans | none | `PUT/DELETE /guilds/{g}/bans/{u}`, `GET /guilds/{g}/bans`, a drawer | `/bans`: 0 |
-| time out a member | reads only | a member's `communication_disabled_until` is parsed (`model.rs`, `state.rs`, `barred.rs`), and there is no way to set one: `PATCH /guilds/{g}/members/{u}` with the field | `communication_disabled`: 5, all reads |
-| roles: create, edit, delete, assign, colour, hoist, permissions | reads only | `GET/POST/PATCH/DELETE /guilds/{g}/roles`, member role add/remove; a role screen with the permission bitfield editor | `/roles`: 0 |
-| channel management: create, edit, delete, reorder, permissions | reads only | `POST/PATCH/DELETE /guilds/{g}/channels`, permission overwrites | no such route in `rest.rs` |
-| server settings: name, icon, verification, welcome screen, system channel | none | `PATCH /guilds/{g}`, `GET/PATCH /guilds/{g}/welcome-screen` | no such route |
-| audit log | read and paged (`dd3fa9e`) | a drawer that shows the action names, which `model::audit_action` already turns into words | `audit-log`: 1 in the crate, and it was the reason header - this row said a route string and there was none |
-| auto-mod rules | none | `GET/POST/PATCH /guilds/{g}/auto-moderation/rules` | no such route |
-| emoji and sticker management | reads only | `POST/DELETE /guilds/{g}/emojis`, `/stickers` | no such route |
-| webhooks | none | `POST/GET /channels/{id}/webhooks` | `webhooks`: 0 |
-| server discovery and joining by invite | none | `GET /invites/{code}` then `POST /invites/{code}`; a prompt overlay to paste a code | `invites`: 0 |
-| boost a server | none | `PUT /guilds/{g}/premium/subscriptions` | no such route |
+| create, list and revoke an invite | make one and copy the link (`CreateInvite`, `8b02ccf`, `3bbd005`); the link is built where a test can see it | listing a channel's invites, revoking one, and a row action that shows the code | `create_invite` in `rest.rs` |
+| kick a member | `KickMember` (`bdbd1b9`) | a row action behind a confirm | `kick_member` |
+| ban, unban, list bans | `BanMember`, `UnbanMember`, `ListBans` (`379c62c`, `26f27fc`) | a drawer, with the reason field `request` already carries | `ban_member`, `unban_member`, `bans` |
+| time out a member | `TimeOutMember` (`fee30e4`), through `barred::seconds` and `barred::instant`, the two directions of the field | a row action with a duration | `time_out` |
+| roles: create, edit, delete, assign, colour, hoist, permissions | `ListRoles`, `MemberRole`, `RoleEdit`, `DeleteRole` (`6f06fec`, `e6b85cf`, `c8e1e3f`) | a role screen with the permission bitfield editor | `roles`, `edit_role` |
+| channel management: create, edit, delete, reorder, permissions | `ChannelEdit`, `DeleteChannel`, `ReorderChannels`, `SetPermission`, `ClearPermission` (`5b2a173`, `af1baf6`, `759a1fc`) | a channel screen | `edit_channel`, `reorder_channels` |
+| server settings: name, icon, verification, system channel | `EditGuild` (`c39ca75`) | a settings drawer; the welcome screen is still unread | `edit_guild` |
+| audit log | `AuditLog`, read and paged (`dd3fa9e`), names through `model::audit_action` | a drawer that shows the names | `audit_log` |
+| auto-mod rules | `AutoModRules`, `AutoModRule`, `DeleteAutoModRule` (`8750e48`) | a rules screen | `auto_mod_rules` |
+| emoji and sticker management | `EmojiCreate`, `EmojiEdit`, `EmojiDelete` (`d7aea2b`); `StickerCreate`, `StickerEdit`, `StickerDelete` (`4bc484e`) | a screen for each. stickers answer with the sticker rather than `CommandOk`, because `GUILD_STICKERS_UPDATE` is not handled; the commit that handles it can shrink that answer | `create_emoji`, `create_sticker` |
+| webhooks | `Webhooks`, `WebhookCreate`, `EditWebhook`, `DeleteWebhook` (`18853d3`, `c33890d`) | a webhook screen. the url is the credential: it travels as `secret::SecretUrl`, prints `<redacted>`, and is reached only through `expose()` | `webhooks`, `create_webhook` |
+| server discovery and joining by invite | `InvitePreview`, `AcceptInvite` (`f218b38`); `rest::invite_code` takes a link or a bare code | a prompt overlay to paste into | `invite`, `accept_invite` |
+| boost a server | `BoostSlots`, `Boost` (`043664c`), and `BoostSlot::in_use` says which are spent | a boost row that offers only the free ones | `boost_slots`, `boost` |
 
 ## Conversational features that are read but not written
 

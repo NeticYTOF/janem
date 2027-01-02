@@ -1,4 +1,4 @@
-﻿//! The loop: raw mode, keys in, frames out.
+//! The loop: raw mode, keys in, frames out.
 //!
 //! Key handling is a pure function ([`handle_key`]) so every binding can be tested
 //! without a terminal, and the loop itself only owns the terminal: alternate
@@ -18,6 +18,40 @@ use crate::app::{App, OverlayKind, Pane, Screen};
 use janem_discord::sign_in::Step;
 use janem_discord::{LoginDriver, LoginEvent, LoginRequest, Secret, SignIn};
 
+/// what the pump owes the screen after a batch of events
+///
+/// this replaces two `bool`s that meant "rebuild now" and "rebuild when the gather timer allows".
+/// both were bools, so a site that set the wrong one compiled and left a frame up to a gather
+/// late, and nothing about either name said which was which. the arms are in order of urgency and
+/// `raise` only ever goes up
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+enum Rebuild {
+    /// nothing that is drawn has changed
+    #[default]
+    Nothing,
+    /// something changed out of sight: a busy server says so hundreds of times a second and
+    /// nobody can see it that fast, so it waits for the gather timer
+    WhenDue,
+    /// something on screen changed, and the next frame should be built from it
+    Now,
+}
+
+impl Live {
+    /// say what the screen is owed, keeping the more urgent of the two
+    fn raise(&mut self, owed: Rebuild) {
+        self.rebuild = self.rebuild.max(owed);
+    }
+
+    /// whether the snapshot should be rebuilt now, given whether the gather timer has come round
+    fn wants(&self, due: bool) -> bool {
+        match self.rebuild {
+            Rebuild::Nothing => false,
+            Rebuild::WhenDue => due,
+            Rebuild::Now => true,
+        }
+    }
+}
+
 /// a running backend the interface reads from
 pub struct Live {
     /// the backend's cache, for rebuilding the snapshot
@@ -28,14 +62,11 @@ pub struct Live {
     pub connection: janem_discord::ConnectionState,
     /// heartbeat round trip, when there is one
     pub latency_ms: Option<u128>,
-    /// set when something arrived and the snapshot needs rebuilding
-    dirty: bool,
+    /// what the pump owes the screen: nothing, a rebuild when the gather timer allows, or one
+    /// now. one field rather than two flags, so raising the wrong one is a type error
+    rebuild: Rebuild,
     /// which emoji the ones of every server were listed from
     emoji_turn: Option<(u64, bool)>,
-    /// set when something happened that is not in the conversation being read: somebody came
-    /// online, or another channel is talking. a busy server says so hundreds of times a
-    /// second and nobody can see it that fast, so those are gathered up
-    stale: bool,
     /// when the snapshot was last rebuilt
     rebuilt: Option<std::time::Instant>,
     /// the server and the channel the snapshot was made for
@@ -91,8 +122,7 @@ impl Live {
             events,
             connection: janem_discord::ConnectionState::Connecting,
             latency_ms: None,
-            dirty: true,
-            stale: false,
+            rebuild: Rebuild::Now,
             rebuilt: None,
             people: None,
             arrived: false,
@@ -165,16 +195,16 @@ impl Live {
             match event {
                 janem_discord::ClientEvent::Connection(state) => {
                     self.connection = state;
-                    self.dirty = true;
+                    self.raise(Rebuild::Now);
                 }
                 janem_discord::ClientEvent::OwnProfile { bio, pronouns } => {
                     app.me_bio = bio;
                     app.me_pronouns = pronouns;
-                    self.dirty = true;
+                    self.raise(Rebuild::Now);
                 }
                 janem_discord::ClientEvent::OwnGuildProfile { guild, pronouns } => {
                     app.me_guild_pronouns = Some((guild, pronouns));
-                    self.dirty = true;
+                    self.raise(Rebuild::Now);
                 }
                 janem_discord::ClientEvent::Latency(duration) => {
                     self.latency_ms = Some(duration.as_millis());
@@ -275,7 +305,7 @@ impl Live {
                     }
                 }
                 janem_discord::ClientEvent::GuildAcked { .. } => {
-                    self.dirty = true;
+                    self.raise(Rebuild::Now);
                 }
                 janem_discord::ClientEvent::ThreadCreated { thread_id, name, .. } => {
                     app.thread_open = Some((thread_id.to_string(), name));
@@ -284,7 +314,7 @@ impl Live {
                 janem_discord::ClientEvent::MembersFetched { guild_id, count } => {
                     let _ = (guild_id, count);
                     self.arrived = true;
-                    self.dirty = true;
+                    self.raise(Rebuild::Now);
                 }
                 janem_discord::ClientEvent::MessageUpdated { channel_id, message } => {
                     // a pin is an update to the message, so an open pin list is only as
@@ -297,9 +327,9 @@ impl Live {
                         self.pins_dirty = true;
                     }
                     if Some(channel_id) == self.channel {
-                        self.dirty = true;
+                        self.raise(Rebuild::Now);
                     } else {
-                        self.stale = true;
+                        self.raise(Rebuild::WhenDue);
                     }
                 }
                 janem_discord::ClientEvent::PinsChanged(channel) => {
@@ -307,7 +337,7 @@ impl Live {
                     // so a pin in somebody else's channel costs nothing
                     if app.reading_channel().as_deref() == Some(channel.to_string().as_str()) {
                         self.pins_dirty = true;
-                        self.dirty = true;
+                        self.raise(Rebuild::Now);
                     }
                 }
                 janem_discord::ClientEvent::Invite { code, .. } => {
@@ -316,23 +346,23 @@ impl Live {
                     let link = invite_link(&code);
                     let _ = crate::clipboard::copy(&link);
                     app.notice = Some(format!("an invite, on the clipboard: {link}"));
-                    self.dirty = true;
+                    self.raise(Rebuild::Now);
                 }
                 janem_discord::ClientEvent::ThreadsChanged(_) => {
                     // the list is asked for again on the next tick rather than here: this
                     // only drains events, and a request is a thing the loop sends. one ask
                     // per burst, which the cooldown in take_threads_refresh is for
                     self.threads_dirty = true;
-                    self.dirty = true;
+                    self.raise(Rebuild::Now);
                 }
                 janem_discord::ClientEvent::Threads { threads, .. } => {
                     // the list is replaced rather than added to: discord answers with the
                     // threads that are active now, so one that has gone quiet is gone
                     self.threads = threads;
-                    self.dirty = true;
+                    self.raise(Rebuild::Now);
                 }
                 // they are in the cache by now, which is where the list is made from
-                janem_discord::ClientEvent::DirectMessages { .. } => self.dirty = true,
+                janem_discord::ClientEvent::DirectMessages { .. } => self.raise(Rebuild::Now),
                 janem_discord::ClientEvent::VoiceSpeaking { user_ids } => {
                 for row in &mut app.voice_members {
                     row.speaking = user_ids.iter().any(|id| *id == row.user_id);
@@ -343,13 +373,13 @@ impl Live {
                 if let Some((_, name)) = &app.watching {
                     app.notice = Some(if paused { format!("{name} paused the share") } else { format!("{name}'s share goes on") });
                 }
-                self.dirty = true;
+                self.raise(Rebuild::Now);
             }
             janem_discord::ClientEvent::WatchEnded { reason } => {
                 app.watching = None;
                 (app.preview, app.preview_big) = (None, false);
                 app.notice = reason.or(app.notice.take());
-                self.dirty = true;
+                self.raise(Rebuild::Now);
             }
             janem_discord::ClientEvent::Share { user_id, columns, rows, blocks, watched } => {
                 // there is one place to draw in, and what was asked for goes before a camera
@@ -368,7 +398,7 @@ impl Live {
                     .or_else(|| app.watching.as_ref().map(|(_, name)| name.clone()))
                     .unwrap_or_else(|| "someone".to_owned());
                 app.preview = Some(crate::app::Preview { name, columns, rows, blocks });
-                self.dirty = true;
+                self.raise(Rebuild::Now);
             }
             janem_discord::ClientEvent::VoiceMembers { channel_id, members } => {
                 // a camera that was put away leaves its last picture behind otherwise
@@ -448,13 +478,13 @@ impl Live {
                     app.notice = Some(format!("{who} is calling, {key} on the conversation answers"));
                     app.callers.push((who, "is calling"));
                 }
-                self.dirty = true;
+                self.raise(Rebuild::Now);
             }
             janem_discord::ClientEvent::FriendRequest { name } => {
                 let key = app.keymap.keys_label(Binding::RowActions);
                 app.notice = Some(format!("{name} wants to be friends: {key} on the dms row answers"));
                 app.callers.push((name, "wants to be friends"));
-                self.dirty = true;
+                self.raise(Rebuild::Now);
             }
             janem_discord::ClientEvent::Voice { state } => {
                     // taken out of the call by somebody else. one that is only now being
@@ -604,18 +634,18 @@ impl Live {
                         }
                         app.open_overlay(OverlayKind::Answers);
                     }
-                    self.dirty = true;
+                    self.raise(Rebuild::Now);
                 }
                 janem_discord::ClientEvent::MentionForgotten(id) => {
                     app.forget_mention(id);
-                    self.dirty = true;
+                    self.raise(Rebuild::Now);
                 }
                 janem_discord::ClientEvent::GifCategories { categories } => {
                     // the strip is the names only: the picture beside each one is what a
                     // terminal would have to draw, and the name is what a search uses
                     app.snapshot.gif_categories =
                         categories.iter().map(|category| category.name.clone()).collect();
-                    self.dirty = true;
+                    self.raise(Rebuild::Now);
                 }
                 janem_discord::ClientEvent::Gifs { gifs, .. } => {
                     if app.overlay.as_ref().is_none_or(|overlay| overlay.kind != OverlayKind::Gifs) {
@@ -687,7 +717,7 @@ impl Live {
                             text,
                         },
                     );
-                    self.dirty = true;
+                    self.raise(Rebuild::Now);
                 }
                 janem_discord::ClientEvent::AttachmentReady { message_id, url, path } => {
                     app.failed_media.remove(&url);
@@ -721,13 +751,13 @@ impl Live {
                             .or_default()
                             .push(path);
                     }
-                    self.dirty = true;
+                    self.raise(Rebuild::Now);
                 }
                 janem_discord::ClientEvent::SmallReady { url, path } => {
                     if app.sharp.borrow_mut().came(url, path) {
                         app.talk.borrow_mut().relay();
                     }
-                    self.dirty = true;
+                    self.raise(Rebuild::Now);
                 }
                 janem_discord::ClientEvent::UserSettings { folders } => {
                     // they start shut, the way a drawer does: a list of everything at once is
@@ -745,7 +775,7 @@ impl Live {
                             .filter(|id| !open.contains(id))
                             .collect();
                     }
-                    self.dirty = true;
+                    self.raise(Rebuild::Now);
                 }
                 janem_discord::ClientEvent::AttachmentProgress { filename, got, total } => {
                     // the row says how far the file has got. only a row that is still fetching
@@ -756,7 +786,7 @@ impl Live {
                     }) {
                         row.state = crate::app::DownloadState::Fetching { got, total };
                     }
-                    self.dirty = true;
+                    self.raise(Rebuild::Now);
                 }
                 janem_discord::ClientEvent::AttachmentFailed { message_id, url, reason } => {
                     // a picture that was only passed by is not worth a sentence, and a file
@@ -785,15 +815,15 @@ impl Live {
                 | janem_discord::ClientEvent::TypingStarted { channel_id, .. }
                     if Some(channel_id) != self.channel =>
                 {
-                    self.stale = true;
+                    self.raise(Rebuild::WhenDue);
                 }
                 janem_discord::ClientEvent::Jumped { message_id, read, .. } => {
                     self.refresh(app);
                     app.jumped(&message_id.to_string(), read);
                 }
                 janem_discord::ClientEvent::PresenceUpdated { .. }
-                | janem_discord::ClientEvent::Moved => self.stale = true,
-                _ => self.dirty = true,
+                | janem_discord::ClientEvent::Moved => self.raise(Rebuild::WhenDue),
+                _ => self.raise(Rebuild::Now),
             }
         }
 
@@ -805,21 +835,26 @@ impl Live {
         }
         // a server or a channel that was just moved to is shown now, out of what is held of
         // it already, rather than when discord next says something
-        self.dirty |= self.built.is_some_and(|built| built != selected(app));
+        if self.built.is_some_and(|built| built != selected(app)) {
+            self.raise(Rebuild::Now);
+        }
         let due = self.rebuilt.is_none_or(|at| at.elapsed() >= Self::GATHER);
         // discord says when somebody starts typing and never when they stop, so in a quiet
         // conversation nothing else would come to take the line down
         let waited = self.rebuilt.is_none_or(|at| at.elapsed() >= Self::TYPING);
-        self.stale |= waited && !app.snapshot.typing.is_empty();
+        if waited && !app.snapshot.typing.is_empty() {
+            self.raise(Rebuild::WhenDue);
+        }
         // nor when a timeout is over
-        self.dirty |= app.barred.and_then(janem_discord::Barred::until).is_some_and(|at| at <= app.clock());
-        if self.dirty || (self.stale && due) {
+        if app.barred.and_then(janem_discord::Barred::until).is_some_and(|at| at <= app.clock()) {
+            self.raise(Rebuild::Now);
+        }
+        if self.wants(due) {
             let arrived = self.arrived;
             self.refresh(app);
             if arrived {
                 suggest_found(app);
             }
-            self.dirty = false;
             self.rebuilt = Some(std::time::Instant::now());
         }
     }
@@ -875,7 +910,7 @@ impl Live {
             _ => None,
         };
         self.arrived = false;
-        self.stale = kept == Some(true);
+        self.rebuild = if kept == Some(true) { Rebuild::WhenDue } else { Rebuild::Nothing };
         if kept.is_none() {
             self.people = crowd.map(|(id, now)| (id, now, std::time::Instant::now()));
         }
@@ -13212,7 +13247,7 @@ mod tests {
                 tell("MESSAGE_CREATE", json!({ "id": id.to_string(), "channel_id": "61", "content": "x",
                     "timestamp": "2026-12-23T10:00:00+00:00", "author": { "id": "9", "username": "x" } }));
             }
-            live.dirty = true;
+            live.raise(Rebuild::Now);
             live.pump(&mut app);
             assert_eq!(app.message_index + 1, app.snapshot.messages.len());
         }
@@ -13220,7 +13255,7 @@ mod tests {
         app.message_index = 2;
         tell("MESSAGE_CREATE", json!({ "id": "26", "channel_id": "61", "content": "x",
             "timestamp": "2026-12-23T10:00:00+00:00", "author": { "id": "9", "username": "x" } }));
-        live.dirty = true;
+        live.raise(Rebuild::Now);
         live.pump(&mut app);
         assert_eq!(app.message_index, 2);
     }
@@ -14807,7 +14842,7 @@ mod tests {
         app.channel_index = 0;
         apply("TYPING_START", json!({ "channel_id": "6", "user_id": "9" }));
         live.rebuilt = None;
-        live.dirty = true;
+        live.raise(Rebuild::Now);
         live.pump(&mut app);
         assert_eq!(app.snapshot.typing.len(), 1, "somebody is typing");
         // the time runs out, which is not something anybody sends
@@ -15795,7 +15830,7 @@ mod tests {
             apply("MESSAGE_CREATE", body.clone());
             let message = Box::new(serde_json::from_value(body).unwrap());
             tell.try_send(janem_discord::ClientEvent::MessageCreated { channel_id: janem_discord::ChannelId(21), message }).unwrap();
-            live.dirty = true;
+            live.raise(Rebuild::Now);
             live.pump(app);
             app.take_notes().into_iter().map(|note| (note.title, note.body)).collect::<Vec<_>>()
         };

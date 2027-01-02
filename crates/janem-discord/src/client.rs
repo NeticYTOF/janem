@@ -4275,7 +4275,13 @@ async fn handle_command(
         Command::FetchMembers { .. } => {}
         Command::Chore { nonce, chore: crate::Chore::Read(channel) } => {
             let newest = cache.read(|cache| cache.channel(channel).and_then(|c| c.last_message_id));
-            let Some(newest) = newest else { return };
+            // a channel the cache has nothing for has nothing to mark, and that is still an
+            // answer: every other command here tells whoever asked, and a caller waiting on a
+            // number that never comes back is the quiet this file is written to avoid
+            let Some(newest) = newest else {
+                let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                return;
+            };
             match rest.ack(channel, newest).await {
                 Ok(()) => {
                     let body = serde_json::json!({ "channel_id": channel.to_string(), "message_id": newest.to_string() });

@@ -4,10 +4,15 @@ This is the document to read first. It is written for someone with the repositor
 the night it was built, and a mandate to redo every screen. It says where to start, what each
 screen is for, what it may call, what states it has, and which files are yours.
 
-Every claim here was true of the tree at `0959d01`, and of the commit that adds this file. Where a
-number is quoted it was read off a run at that head, not remembered. `docs/backend-notes.md` holds
-the measurements; `docs/ui-pending-rework.md` holds the long, itemised list of UI work already
-found and what each one needs.
+**What this is, and what it is not.** Written against `work/agent-ui` at `94f07b6` on 2 January
+2027. Nothing in this tree has been compiled since the last build on 30 December, so every sentence
+here is a reading of the source, not a measurement of a running program. Every file, symbol and line
+count it names was checked against this tree on that date, by looking, not from memory. Anything
+that is a plan rather than a state is marked as one. If a name here is not in the tree you were
+given, the tree moved and this document did not: trust the tree.
+
+`docs/backend-notes.md` holds the backend measurements; `docs/ui-pending-rework.md` holds the long,
+itemised list of UI work already found and what each one needs.
 
 ## Five minutes: what this is
 
@@ -32,17 +37,17 @@ janem-discord cache  ->  adapter.rs  ->  Snapshot  ->  ui/*.rs  ->  frame
                           run.rs  <-  handle_key  <-  keys, mouse
 ```
 
-1. **`adapter.rs`** (1,385 lines) turns backend state into the rows the interface draws. Its own
+1. **`adapter.rs`** (1,310 lines) turns backend state into the rows the interface draws. Its own
    module doc says it is the only place that knows both sides, and that formatting lives there
    rather than in the draw code. If a screen needs a string that Discord's shape does not already
    give it, the change goes here, not in `ui/`.
-2. **`app.rs`** (8,215 lines) is view state: which pane has focus, which row is selected, what is
+2. **`app.rs`** (7,861 lines) is view state: which pane has focus, which row is selected, what is
    in the composer, which overlay is up. It reads a `Snapshot` and holds nothing the backend owns.
 3. **`ui.rs` and `ui/*`** draw. `ui::draw(frame: &mut Frame, app: &App)` at `ui.rs:100` is the
    single entry point for a frame. Nothing under `ui/` talks to the network, holds a lock, or
    formats anything the backend already did.
-4. **`run.rs`** (22,989 lines) is the loop: raw mode, keys in, frames out. `handle_key(app: &mut
-   App, key: KeyEvent) -> Action` at `run.rs:1604` is a pure function, so every binding is
+4. **`run.rs`** (22,031 lines) is the loop: raw mode, keys in, frames out. `handle_key(app: &mut
+   App, key: KeyEvent) -> Action` at `run.rs:1614` is a pure function, so every binding is
    testable without a terminal. The loop is the only thing that acts on an `Action`.
 
 **What a screen may call:** `App` and its getters, `Snapshot` rows, `theme` tokens by name,
@@ -54,7 +59,7 @@ copy of anything Discord said, or change state behind `handle_key`'s back. A key
 an `Action`; the loop performs it.
 
 **What crosses the seam:** `janem_discord::Chore` (something to ask for, `chore.rs:9`),
-`ClientEvent` (an answer, `client.rs:505`), and `Command` (`client.rs:56`) for what the client
+`ClientEvent` (an answer, `client.rs:969`), and `Command` (`client.rs:68`) for what the client
 sends on. If you find yourself wanting a new field on `Snapshot`, the change is `adapter.rs` plus
 `app.rs`, and it is still yours to make; if you want a new REST call, it is the backend's.
 
@@ -64,37 +69,37 @@ Drawing, in the order you will meet it:
 
 | file | lines | what it is |
 | --- | --- | --- |
-| `ui.rs` | 3,441 | the frame: panes, focus, what is over what, and `draw` |
-| `ui/grid.rs` | 262 | the four columns at every width, and what a narrow window loses first |
-| `ui/side.rs` | 1,341 | the servers, the channels or a forum's posts, and the people |
-| `ui/talk.rs` | 1,846 | the conversation: header, what was said, who is typing, notices |
-| `ui/write.rs` | 529 | the box you type in and the suggestions above it |
-| `ui/status.rs` | 220 | the bottom line: connection, what the call is doing, the keys now |
-| `ui/head.rs` | 113 | the line over the four panes |
-| `ui/forum.rs` | 201 | a forum with nothing open: its posts as tiles |
-| `ui/popup.rs` | 1,281 | every drawer and every card: the one file all overlays draw through |
-| `ui/login.rs` | 849 | the first screen, and the three ways in |
+| `ui.rs` | 3,235 | the frame: panes, focus, what is over what, and `draw` |
+| `ui/grid.rs` | 236 | the four columns at every width, and what a narrow window loses first |
+| `ui/side.rs` | 1,290 | the servers, the channels or a forum's posts, and the people |
+| `ui/talk.rs` | 1,775 | the conversation: header, what was said, who is typing, notices |
+| `ui/write.rs` | 512 | the box you type in and the suggestions above it |
+| `ui/status.rs` | 211 | the bottom line: connection, what the call is doing, the keys now |
+| `ui/head.rs` | 107 | the line over the four panes |
+| `ui/forum.rs` | 196 | a forum with nothing open: its posts as tiles |
+| `ui/popup.rs` | 1,260 | every drawer and every card: the one file all overlays draw through |
+| `ui/login.rs` | 801 | the first screen, and the three ways in |
 
 Support, which you will use rather than change:
 
 | file | lines | what it is |
 | --- | --- | --- |
-| `theme.rs` | 627 | colours by token name, and the TOML file that restyles them |
-| `paint.rs` | 720 | colour arithmetic, slabs, lists. A field is a slab with half-cell edges |
-| `ui/text.rs` | 195 | measuring, cutting, wrapping. Cells, not letters |
-| `icons.rs` | 134 | every glyph, so a fontless terminal swaps one struct |
-| `motion.rs` | 304 | a number between two states by name; off until the loop turns it on |
-| `sharp.rs` | 1,068 | real pixels (sixel/kitty/iterm2) for pictures, after the frame |
-| `scenery/` | 2,855 | what moves behind the window, painted last |
+| `theme.rs` | 582 | colours by token name, and the TOML file that restyles them |
+| `paint.rs` | 679 | colour arithmetic, slabs, lists. A field is a slab with half-cell edges |
+| `ui/text.rs` | 184 | measuring, cutting, wrapping. Cells, not letters |
+| `icons.rs` | 129 | every glyph, so a fontless terminal swaps one struct |
+| `motion.rs` | 272 | a number between two states by name; off until the loop turns it on |
+| `sharp.rs` | 1,005 | real pixels (sixel/kitty/iterm2) for pictures, after the frame |
+| `scenery/` | 2,701 | what moves behind the window, painted last |
 
 State and plumbing:
 
 | file | lines | what it is |
 | --- | --- | --- |
-| `app.rs` | 8,215 | `Snapshot` (616), `Screen` (916), `OverlayKind` (1538), `Regions` (1751), `App` (2587) |
-| `adapter.rs` | 1,385 | backend state to rows. The only file that knows both sides |
-| `keymap.rs` | 2,004 | every binding, by name, so the keymap screen and the help are one table |
-| `run.rs` | 22,989 | the loop, `handle_key`, and the tests for both |
+| `app.rs` | 7,861 | `Snapshot` (616), `Screen` (916), `OverlayKind` (1538), `Regions` (1751), `App` (2587) |
+| `adapter.rs` | 1,310 | backend state to rows. The only file that knows both sides |
+| `keymap.rs` | 1,931 | every binding, by name, so the keymap screen and the help are one table |
+| `run.rs` | 22,031 | the loop, `handle_key`, and the tests for both |
 | `notify.rs`, `clipboard.rs`, `outside.rs`, `backdrop.rs`, `plain.rs`, `emoji.rs`, `syntax.rs` | small | the machine outside the terminal: popups, clipboard, an editor, the paper, names, emoji, code colour |
 
 ## The state model
@@ -167,7 +172,7 @@ before there is a session.
 ## Keys
 
 `keymap.rs` is one table, by name, and the keymap screen, the help and the palette all read it, so
-a binding is described in one place. `handle_key` (`run.rs:1604`) is pure: it takes the app and a
+a binding is described in one place. `handle_key` (`run.rs:1614`) is pure: it takes the app and a
 key and returns an `Action`. If you add a binding, add it there and test it there; the loop needs
 no change.
 

@@ -273,3 +273,59 @@ What to do about it, in order, and none of it a rewrite:
 These are named rather than numbered, and that is deliberate: every reference in this section
 moved by a dozen lines in the commits that followed the paragraph citing it. The names are what to
 search for; a line number in a document like this one is wrong within a day.
+
+## rest.rs as a whole
+
+Read at `9c82517`: 4,156 lines, about ninety endpoint methods over one `request`.
+
+Line by line it is the most careful file in the crate: every refusal has a reason, the limiter is
+asked before every call and refunded when a call never left, and the two places a request can be
+sent twice are commented as such.
+
+As a file, the fault is that the retry-and-limit loop exists in four copies - `request`,
+`upload_message`, `post_form` and `pour` - and they have drifted. The network retry (`repeats`) and
+the 110000 retry live only in `request`, so a GET whose connection drops is asked again and a
+sticker upload whose connection drops fails. `post_form`'s comment says the duplication is
+deliberate, because folding the two together would mean rewriting a working upload with no
+compiler to check it. That was right for the day and is wrong for the year: the drift it was
+meant to prevent has already happened, in the direction nobody was watching.
+
+The ninety endpoint methods are formulaic and only checked at the socket level, so a wrong path or
+a wrong body shape in one of them is invisible until somebody uses that one. `Route::key` is a
+cross-check for limits, not for paths.
+
+And the file writes files - `pour`, its own `.part` names, `std::fs::write` - while `store.rs` also
+owns the disk, with a different `.part` naming scheme. "Where files live" is two files' business.
+
+## store.rs as a whole
+
+599 lines: one newline-delimited json file per channel, a `{"cut":true}` marker for a file whose
+top was cut off, `{"id":..,"gone":true}` tombstones, append-only, cut back at 32 mib to the newest
+16. The newline-completion step in `write_lines` is the kind of thing that is only written by
+somebody who has been bitten.
+
+What it does wrong as a whole: there is no format version. The file is a stream of bare json
+objects whose shape is `Message`'s serialization, so a change to that shape makes old files parse
+as wrong messages or be skipped line by line, and a skipped line looks exactly like a channel with
+nothing in it. The module's own doc says the cost is bounded - the gateway refills the cache - but
+the failure is silent and undiagnosable, and a single `{"v":1}` first line would make it neither.
+
+Three disk budgets live here too - 32 mib per channel, 16 kept, 512 mib of media - and no one
+place says what the cache may cost.
+
+## run.rs as a whole
+
+23,051 lines, 720 functions, 504 tests, one module: the event pump, the whole app state machine,
+key handling, every overlay, the composer and the rendering glue.
+
+The pump's tail is a good example of its shape and its fault. `dirty` and `stale` are two flags,
+both `bool`, set from six places in one function and cleared in one. `dirty` rebuilds now; `stale`
+rebuilds when the gather timer allows. A site that sets the wrong one compiles, passes the tests,
+and leaves a frame up to a gather late - which is a bug nobody would look for, because both fields
+look like "something changed". An enum with three arms would make the mistake a type error.
+
+The catch-all `_ => self.dirty = true` at the end of the pump is what makes a new event safe to add
+and impossible to notice. That is the trade the whole file is built on, and it is why a screen that
+needs its own arm has to be remembered rather than demanded.
+
+And the file is its own test suite: 504 tests in the same 23,000 lines is why it is 23,000 lines.

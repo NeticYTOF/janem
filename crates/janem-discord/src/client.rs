@@ -3741,7 +3741,9 @@ mod tests {
     #[tokio::test]
     async fn a_file_that_comes_is_put_in_place_whole() {
         let folder = std::env::temp_dir().join(format!("janem-whole-{}", std::process::id()));
-        let body = "the whole thing".leak();
+        // a string literal is already a &'static str, so there is nothing to leak: `leak` is a
+        // method on String, and asking a &str for it is what stopped this test module building
+        let body = "the whole thing";
         let (base, _asked) = answering(Box::leak(Box::new([("GET /note.txt", &*body)]))).await;
         let mut bench = bench_with(&base, Some(Store::open(&folder).unwrap()));
         let url = format!("{base}/note.txt");

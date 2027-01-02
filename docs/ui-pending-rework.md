@@ -3578,3 +3578,37 @@ The four steps of narrowing are worth keeping exactly as they are: people, then 
 then the servers. The first test walks that order at every width from 60 to 500 and would catch a
 regression that moved one step out of order.
 
+
+## `ui/head.rs` and `ui/status.rs`, read line by line (no build: the window is closed)
+
+113 and 220 lines at `3f200d1`.
+
+**1. The status line names several keys in words instead of reading them from the keymap.**
+`hint` (`ui/status.rs:159`) is the one place in the client that says which keys work right now, and
+its strings mix both ways of knowing a key: some come from `app.keymap.keys_label(Binding::...)`,
+and several are typed out by hand â€” `[/] pick  m mute  +/- vol  s share` in the call line (`:181`),
+`j/k pick a post`, `esc back` in the forum line (`:188`), `i type`, `esc channels` in the messages
+line (`:203`). `keymap.rs` exists so that "the keymap screen and the help are one table"; a rebound
+key is named wrongly here, and the status line is the one that is on screen all the time. The fix
+is mechanical: name every one of those through `keys_label`/`first_label` the way the neighbouring
+ones already are, and let the line give up whole keys at a time as it already does.
+
+**2. The head's right-hand end has no test, and it is the end with the arithmetic.**
+`draw` (`ui/head.rs:18`) puts "N is out", "deafened" and the call label at the far end and decides
+whether they fit with `both = began + wide` and `area.width > both + 4`. The test covers the name
+and the version at 20 and 8 columns and nothing else. Two spans at once, at a width where they
+nearly fit, is the case that can put the right end over the name â€” the same shape as the message
+link test that asserted a distinction the code did not make. A test at the width where
+`both + 4 == area.width` and at one column less would hold it.
+
+**3. The head's doc comment says the place is drawn "in the middle"; it is drawn after the name.**
+`:57` puts it at `area.x + 1 + began + 2`, so the spare room is used as a width rather than as
+space either side. That is a reasonable choice â€” a centred place would move as the version string
+changes length â€” but the comment reads as a promise about position, and the next person will
+believe it.
+
+Not findings, checked and dropped: the status line's `look_button` cannot be a stale hit region.
+`ui.rs:302` sets a fresh `Regions { look_button: None, notice_card: None, .. }` at the top of every
+frame, so a line that draws no button leaves none behind. That suspicion was worth having, because
+`status.rs` only ever sets the field and never clears it.
+

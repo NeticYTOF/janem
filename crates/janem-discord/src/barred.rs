@@ -65,6 +65,17 @@ pub(crate) fn seconds(at: Option<&str>) -> Option<i64> {
     chrono::DateTime::parse_from_rfc3339(at?).ok().map(|at| at.timestamp())
 }
 
+/// the other direction: a moment in the form discord reads, for a request that sets one
+///
+/// a timeout is an instant in the answer and an instant in the request, and the client is what
+/// knows what time it is, so whoever sets one works out when it ends and this says it the way
+/// discord wants to be told. rfc3339 with milliseconds, in utc, which is what discord writes
+pub(crate) fn instant(at: i64) -> String {
+    chrono::DateTime::from_timestamp(at, 0)
+        .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+        .unwrap_or_default()
+}
+
 /// what is known of the account itself. what discord did not say is not held against it
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Account {

@@ -21,6 +21,18 @@ use crate::rest::Rest;
 use crate::state::{Cache, CacheView, GuildSummary, Page};
 use crate::store::Store;
 
+/// what time it is, in seconds since 1970
+///
+/// a timeout is chosen as a duration and sent as an instant, and this is the only place in the
+/// client that has to know the difference. the rest client is given the instant and does not
+/// read a clock of its own, so the moment a request carries is the moment the command was taken
+fn now_seconds() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| i64::try_from(since.as_secs()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
 /// how long a connection has to be failing before it is offline rather than reconnecting. under
 /// this a lid or a tunnel is still "reconnecting" and the words would be wrong; over it a person
 /// has already started wondering, and the sentence they need is a different one
@@ -134,6 +146,19 @@ pub enum Command {
         nonce: String,
         /// which guild
         guild_id: GuildId,
+    },
+    /// time somebody out for a while, or lift it
+    TimeOutMember {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// who
+        user_id: UserId,
+        /// how long from now, in seconds. none lifts the timeout
+        seconds: Option<u64>,
+        /// why, for the audit log
+        reason: Option<String>,
     },
     /// react with a unicode glyph or a `name:id` custom emoji
     AddReaction {
@@ -2732,6 +2757,17 @@ async fn handle_command(
             }
             Err(error) => fail(nonce, error).await,
         },
+        // a person chooses how long ("ten minutes"), and this is what knows what time it is, so
+        // the duration becomes an instant here rather than in the interface or in the request
+        Command::TimeOutMember { nonce, guild_id, user_id, seconds, reason } => {
+            let until = seconds.map(|left| now_seconds() + i64::try_from(left).unwrap_or(i64::MAX));
+            match rest.time_out_member(guild_id, user_id, until, reason.as_deref()).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
         Command::AddReaction { nonce, channel_id, message_id, emoji } => {
             // picking one you already put there takes it back
             let mine = cache.read(|cache| {
@@ -3680,6 +3716,82 @@ mod tests {
             .expect("nothing was sent")
             .unwrap();
         assert!(heard.starts_with("GET /guilds/10/bans"), "{heard}");
+    }
+
+    #[tokio::test]
+    async fn a_timeout_is_chosen_in_minutes_and_sent_as_an_instant() {
+        let (base, mut asked) = answering(&[("PATCH /guilds/10/members/7", "null")]).await;
+        let mut bench = bench(&base);
+        let before = now_seconds();
+        bench
+            .commands
+            .send(Command::TimeOutMember {
+                nonce: "t".into(),
+                guild_id: GuildId(10),
+                user_id: UserId(7),
+                seconds: Some(600),
+                reason: Some("cooling off".to_owned()),
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("PATCH /guilds/10/members/7"), "{heard}");
+        assert!(heard.to_lowercase().contains("cooling off"), "{heard}");
+        // the body carries an instant, and it is the one ten minutes from when it was asked:
+        // the duration is what a person chose, the instant is what discord is told
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        let until = said
+            .get("communication_disabled_until")
+            .and_then(serde_json::Value::as_str)
+            .expect("an instant rather than a number of seconds");
+        let at = crate::barred::seconds(Some(until)).expect("an instant discord would read back");
+        assert!(
+            at >= before + 600 && at <= now_seconds() + 601,
+            "{until} is not ten minutes after {before}"
+        );
+    }
+
+    #[tokio::test]
+    async fn lifting_a_timeout_sends_a_null_rather_than_a_time() {
+        let (base, mut asked) = answering(&[("PATCH /guilds/10/members/7", "null")]).await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::TimeOutMember {
+                nonce: "t".into(),
+                guild_id: GuildId(10),
+                user_id: UserId(7),
+                seconds: None,
+                reason: None,
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        // null is how discord is told to lift one, and a missing field would leave the timeout
+        // where it was rather than taking it off
+        assert!(
+            said.get("communication_disabled_until").is_some_and(serde_json::Value::is_null),
+            "{said}"
+        );
     }
 
     #[test]

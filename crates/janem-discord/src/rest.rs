@@ -60,6 +60,8 @@ pub enum Route {
     GuildBanRemove,
     /// everybody banned from a guild
     GuildBans,
+    /// changing one member: their timeout, their roles, or the channel they are in
+    GuildMemberModify,
     /// one channel
     Channel,
     /// messages in a channel
@@ -152,6 +154,7 @@ impl Route {
             Self::GuildBanAdd => "PUT /guilds/{guild}/bans/{user}",
             Self::GuildBanRemove => "DELETE /guilds/{guild}/bans/{user}",
             Self::GuildBans => "GET /guilds/{guild}/bans",
+            Self::GuildMemberModify => "PATCH /guilds/{guild}/members/{user}",
             Self::Channel => "GET /channels/{channel}",
             Self::ChannelMessages => "GET /channels/{channel}/messages",
             Self::MessageSend => "POST /channels/{channel}/messages",
@@ -556,6 +559,26 @@ impl Rest {
         let path = format!("/guilds/{guild}/bans/{user}");
         let _: Value = self
             .request(Method::Delete, Route::GuildBanRemove, &path, Some(guild.0), None, None)
+            .await?;
+        Ok(())
+    }
+
+    /// time somebody out until a moment, or lift a timeout with none
+    ///
+    /// the moment is an instant rather than a duration here: the caller works out when the
+    /// timeout ends, because a duration is what a person chooses and the clock is the client's.
+    /// discord takes it as an rfc3339 instant and takes `null` as a timeout lifted
+    pub async fn time_out_member(
+        &self,
+        guild: GuildId,
+        user: UserId,
+        until: Option<i64>,
+        reason: Option<&str>,
+    ) -> Result<(), Error> {
+        let path = format!("/guilds/{guild}/members/{user}");
+        let body = serde_json::json!({ "communication_disabled_until": until.map(crate::barred::instant) });
+        let _: Value = self
+            .request(Method::Patch, Route::GuildMemberModify, &path, Some(guild.0), Some(body), reason)
             .await?;
         Ok(())
     }

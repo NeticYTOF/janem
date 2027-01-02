@@ -189,9 +189,12 @@ The gate, at `0959d01`:
 
 ```
 cargo test -p janem-tui                     863 passed, 1 failed, 0 ignored
-cargo test -p janem-discord                 363 in the library + 2 in tests/has_image.rs, 1 ignored
-cargo test -p janem-discord --features dave 384 in the library + 2 in tests/has_image.rs, 1 ignored
+cargo test -p janem-discord                 366 in the library + 2 in tests/has_image.rs, 1 ignored
+cargo test -p janem-discord --features dave 385 in the library + 2 in tests/has_image.rs, 1 ignored
 ```
+
+The two discord numbers were read at `e5a8c2d`; the tui one was read at `0959d01`, and nothing that
+landed between them touched a tui file.
 
 One test is red on purpose and it is not yours to make green by editing it: see the open question
 below.

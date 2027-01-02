@@ -2511,3 +2511,26 @@ What moved between `6639341` and `0959d01`, and why:
 - `tests/pending/` has no drafts left. Its README records where each of the four went and what it
   took to move it.
 
+
+### Correction, 08:13: the plain number and the sequencer tests
+
+Two things in the section above were wrong, and the run at `e5a8c2d` is what showed them.
+
+1. The plain row said 363 in the library, and the section claimed every number was read at
+   `0959d01`. The plain run was read at `c418dfa`, before `0959d01` added the sequencer tests. At
+   `e5a8c2d` the plain run prints **366 in the library plus 2 in tests/has_image.rs**, which is the
+   363, plus the two sequencer tests, plus the one the invite added.
+2. The sequencer tests are not dave-only. `voice/packet.rs` compiles in a plain run, so its tests
+   run in one, and the line above that says they moved the dave number and not the plain one is
+   wrong. What is true: `--features dave` adds 19 tests over plain, and it did so both before and
+   after the sequencer tests landed (21 apart while the plain number predated them, 19 now).
+
+Read at `e5a8c2d`, which is the head that adds the invite:
+
+- janem-discord plain: **366 in the library + 2 in tests/has_image.rs**, 0 failed, 1 ignored.
+- janem-discord `--features dave`: **385 in the library + 2 in tests/has_image.rs**, 0 failed, 1
+  ignored.
+
+The lesson is the one this file keeps relearning: a number is only true of the head it was read at,
+and a table that mixes heads is a table that lies by accident.
+

@@ -1703,6 +1703,15 @@ fn has_no_commands(error: &Error) -> bool {
     matches!(error, Error::Permission(_) | Error::Http { status: 400 | 403 | 404, .. })
 }
 
+/// the mute and deafen flags a deafen key press puts on the gateway
+///
+/// discord refuses a self-deafened state that is not self-muted as well, so deafening mutes
+/// too. undeafening is not a mute though: it puts the microphone back to whatever it was,
+/// which is why this is not simply `on` for both
+fn deaf_flags(on: bool, muted: bool) -> (bool, bool) {
+    (on || muted, on)
+}
+
 /// what a voice state update about this account means to the call that is on
 ///
 /// the channel is asked about first, because that is what makes the two answers different: a
@@ -2370,11 +2379,15 @@ async fn run_loop(
                     // the interface keeps the flag and the next join takes it along
                     let (guild, channel) = (ticket.guild_id.clone(), ticket.channel_id.clone());
                     if !guild.is_empty() && !channel.is_empty() {
-                        // deafened is muted as well: discord refuses the other way round
-                        let payload = crate::voice::join(Some(guild.as_str()), Some(channel.as_str()), true, *on);
+                        // deafened is muted as well, and undeafened is only as muted as the
+                        // microphone already was: sending a mute on the way out of deafen would
+                        // leave the account silent while the screen said it was not
+                        let (self_mute, self_deaf) = deaf_flags(*on, muted);
+                        let payload =
+                            crate::voice::join(Some(guild.as_str()), Some(channel.as_str()), self_mute, self_deaf);
                         let _ = outbound.send(payload);
-                        seat.1 = true;
-                        seat.2 = *on;
+                        seat.1 = self_mute;
+                        seat.2 = self_deaf;
                     }
                     continue;
                 }
@@ -7210,6 +7223,15 @@ mod tests {
         asked(&mut bench, 20).await;
         bench.commands.send(watch(None)).await.unwrap();
         assert_eq!(asked(&mut bench, 19).await, "guild:10:11:2");
+    }
+
+    #[test]
+    fn undeafening_puts_the_microphone_back_where_it_was() {
+        // deafening mutes as well, because discord refuses the other way round
+        assert_eq!(deaf_flags(true, false), (true, true));
+        // undeafening is not a mute: it goes back to what the microphone was
+        assert_eq!(deaf_flags(false, false), (false, false));
+        assert_eq!(deaf_flags(false, true), (true, false), "somebody who was muted stays muted");
     }
 
     #[test]

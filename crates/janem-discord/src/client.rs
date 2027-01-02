@@ -156,6 +156,22 @@ pub enum Command {
         /// the guild, when the whole server's are wanted
         guild_id: Option<GuildId>,
     },
+    /// ask what a server shows somebody who has just joined
+    WelcomeScreen {
+        /// correlation id
+        nonce: String,
+        /// which server
+        guild_id: GuildId,
+    },
+    /// change what a server shows somebody who has just joined
+    EditWelcomeScreen {
+        /// correlation id
+        nonce: String,
+        /// which server
+        guild_id: GuildId,
+        /// what to set. a field left out is a field left alone
+        edit: crate::rest::WelcomeScreenEdit,
+    },
     /// ask what invites a channel has made
     Invites {
         /// correlation id
@@ -966,6 +982,15 @@ pub enum ClientEvent {
         nonce: String,
         /// as discord keeps them
         webhooks: Vec<crate::model::Webhook>,
+    },
+    /// what a server shows somebody who has just joined, as it now is
+    WelcomeScreen {
+        /// correlation id
+        nonce: String,
+        /// which server
+        guild_id: GuildId,
+        /// as discord answered
+        screen: crate::model::WelcomeScreen,
     },
     /// the invites a channel has made
     Invites {
@@ -3276,6 +3301,22 @@ async fn handle_command(
                 Err(error) => fail(nonce, error).await,
             }
         }
+        Command::WelcomeScreen { nonce, guild_id } => match rest.welcome_screen(guild_id).await {
+            Ok(screen) => {
+                let _ = events.send(ClientEvent::WelcomeScreen { nonce, guild_id, screen }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
+        // the answer is the whole screen, so it is handed back rather than dropped: the list
+        // discord kept is the one that was asked for, and a caller that guessed would guess
+        Command::EditWelcomeScreen { nonce, guild_id, edit } => {
+            match rest.edit_welcome_screen(guild_id, &edit).await {
+                Ok(screen) => {
+                    let _ = events.send(ClientEvent::WelcomeScreen { nonce, guild_id, screen }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
         Command::Invites { nonce, channel_id } => match rest.invites(channel_id).await {
             Ok(invites) => {
                 let _ = events.send(ClientEvent::Invites { nonce, channel_id, invites }).await;
@@ -5236,6 +5277,72 @@ mod tests {
             .expect("nothing came of it")
             .unwrap();
         assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+    }
+
+    #[tokio::test]
+    async fn a_welcome_screen_is_read_and_written_as_the_whole_list() {
+        let (base, mut asked) = answering(&[
+            ("GET /guilds/10/welcome-screen", r#"{ "description": "come in", "welcome_channels": [{ "channel_id": "11", "description": "say hello", "emoji_name": "👋" }] }"#),
+            ("PATCH /guilds/10/welcome-screen", r#"{ "description": "come in", "welcome_channels": [{ "channel_id": "11", "description": "say hello" }] }"#),
+        ])
+        .await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::WelcomeScreen { nonce: "r".into(), guild_id: GuildId(10) })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        match &came {
+            ClientEvent::WelcomeScreen { screen, .. } => {
+                assert_eq!(screen.description.as_deref(), Some("come in"));
+                assert_eq!(screen.welcome_channels.len(), 1);
+                assert_eq!(screen.welcome_channels[0].channel_id, "11");
+            }
+            other => panic!("a welcome screen was asked for: {other:?}"),
+        }
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("GET /guilds/10/welcome-screen"), "{heard}");
+
+        // writing it names the whole list, because discord keeps the order it is given and a
+        // channel left out is a channel taken off the screen
+        bench
+            .commands
+            .send(Command::EditWelcomeScreen {
+                nonce: "w".into(),
+                guild_id: GuildId(10),
+                edit: crate::rest::WelcomeScreenEdit {
+                    channels: Some(vec![crate::model::WelcomeChannel {
+                        channel_id: "11".into(),
+                        description: "say hello".into(),
+                        ..Default::default()
+                    }]),
+                    ..Default::default()
+                },
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::WelcomeScreen { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        assert_eq!(said["welcome_channels"][0]["channel_id"], "11", "{said}");
+        assert_eq!(said["welcome_channels"][0]["description"], "say hello", "{said}");
+        // the description was not named, so it is not in the body at all
+        assert!(said.get("description").is_none(), "{said}");
     }
 
     #[tokio::test]

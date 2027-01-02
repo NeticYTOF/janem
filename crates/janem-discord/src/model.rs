@@ -634,6 +634,35 @@ pub struct InviteChannel {
     pub kind: u8,
 }
 
+/// what a server shows somebody who has just joined: a line about the place, and a few
+/// channels to start in
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WelcomeScreen {
+    /// the line at the top
+    #[serde(default)]
+    pub description: Option<String>,
+    /// the channels it offers, in the order it offers them
+    #[serde(default)]
+    pub welcome_channels: Vec<WelcomeChannel>,
+}
+
+/// one of the channels a welcome screen offers
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WelcomeChannel {
+    /// which channel
+    #[serde(default, deserialize_with = "or_default")]
+    pub channel_id: String,
+    /// what it says beside the channel
+    #[serde(default, deserialize_with = "or_default")]
+    pub description: String,
+    /// a custom emoji, by id, when one is used
+    #[serde(default)]
+    pub emoji_id: Option<String>,
+    /// a unicode emoji, when one is used
+    #[serde(default)]
+    pub emoji_name: Option<String>,
+}
+
 /// something a server has said is going to happen, and when
 ///
 /// a scheduled event is either external - a place named in words, which is what this crate

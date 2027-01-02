@@ -31,7 +31,7 @@ row action calls any of these yet, except the invite - so the rows below are sti
 | time out a member | `TimeOutMember` (`fee30e4`), through `barred::seconds` and `barred::instant`, the two directions of the field | a row action with a duration | `time_out` |
 | roles: create, edit, delete, assign, colour, hoist, permissions | `ListRoles`, `MemberRole`, `RoleEdit`, `DeleteRole` (`6f06fec`, `e6b85cf`, `c8e1e3f`) | a role screen with the permission bitfield editor | `roles`, `edit_role` |
 | channel management: create, edit, delete, reorder, permissions | `ChannelEdit`, `DeleteChannel`, `ReorderChannels`, `SetPermission`, `ClearPermission` (`5b2a173`, `af1baf6`, `759a1fc`) | a channel screen | `edit_channel`, `reorder_channels` |
-| server settings: name, icon, verification, system channel | `EditGuild` (`c39ca75`) | a settings drawer; the welcome screen is still unread | `edit_guild` |
+| server settings: name, icon, verification, system channel | `EditGuild` (`c39ca75`); the welcome screen is read and written by `WelcomeScreen` and `EditWelcomeScreen` | a settings drawer | `edit_guild`, `welcome_screen` |
 | audit log | `AuditLog`, read and paged (`dd3fa9e`), names through `model::audit_action` | a drawer that shows the names | `audit_log` |
 | auto-mod rules | `AutoModRules`, `AutoModRule`, `DeleteAutoModRule` (`8750e48`) | a rules screen | `auto_mod_rules` |
 | emoji and sticker management | `EmojiCreate`, `EmojiEdit`, `EmojiDelete` (`d7aea2b`); `StickerCreate`, `StickerEdit`, `StickerDelete` (`4bc484e`) | a screen for each. stickers answer with the sticker rather than `CommandOk`, because `GUILD_STICKERS_UPDATE` is not handled; the commit that handles it can shrink that answer | `create_emoji`, `create_sticker` |

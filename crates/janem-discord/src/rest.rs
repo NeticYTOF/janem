@@ -102,6 +102,10 @@ pub enum Route {
     GuildScheduledEvents,
     /// the invites a channel has
     ChannelInvites,
+    /// what a server shows somebody who has just joined
+    GuildWelcomeScreen,
+    /// changing it
+    GuildWelcomeScreenModify,
     /// taking one back
     InviteRevoke,
     /// making one
@@ -260,6 +264,8 @@ impl Route {
             Self::UserSettings => "PATCH /users/@me/settings",
             Self::GuildScheduledEvents => "GET /guilds/{guild}/scheduled-events",
             Self::ChannelInvites => "GET /channels/{channel}/invites",
+            Self::GuildWelcomeScreen => "GET /guilds/{guild}/welcome-screen",
+            Self::GuildWelcomeScreenModify => "PATCH /guilds/{guild}/welcome-screen",
             Self::InviteRevoke => "DELETE /invites/{code}",
             Self::GuildScheduledEventCreate => "POST /guilds/{guild}/scheduled-events",
             Self::GuildScheduledEvent => "PATCH /guilds/{guild}/scheduled-events/{event}",
@@ -617,6 +623,32 @@ impl EmojiEdit {
         if let Some(roles) = &self.roles {
             let said = serde_json::to_value(roles).unwrap_or(Value::Null);
             body.insert("roles".to_owned(), said);
+        }
+        Value::Object(body)
+    }
+}
+
+/// changing a welcome screen: the line at the top, and the channels it offers
+#[derive(Debug, Clone, Default)]
+pub struct WelcomeScreenEdit {
+    /// the line at the top
+    pub description: Option<String>,
+    /// the channels, in the order they are offered. this is the whole list rather than an
+    /// addition to it: discord keeps the order it is given, so a channel left out is a channel
+    /// taken off the screen
+    pub channels: Option<Vec<crate::model::WelcomeChannel>>,
+}
+
+impl WelcomeScreenEdit {
+    /// the body, with only the fields that were named in it
+    fn body(&self) -> Value {
+        let mut body = serde_json::Map::new();
+        if let Some(description) = &self.description {
+            body.insert("description".to_owned(), Value::String(description.clone()));
+        }
+        if let Some(channels) = &self.channels {
+            let said = serde_json::to_value(channels).unwrap_or(Value::Null);
+            body.insert("welcome_channels".to_owned(), said);
         }
         Value::Object(body)
     }
@@ -1035,6 +1067,44 @@ impl Rest {
         let _: Value =
             self.request(Method::Put, Route::PollVote, &path, Some(channel.0), Some(body), None).await?;
         Ok(())
+    }
+
+    /// what a server shows somebody who has just joined
+    pub async fn welcome_screen(
+        &self,
+        guild: GuildId,
+    ) -> Result<crate::model::WelcomeScreen, Error> {
+        let path = format!("/guilds/{guild}/welcome-screen");
+        let answer: Value = self
+            .request(Method::Get, Route::GuildWelcomeScreen, &path, Some(guild.0), None, None)
+            .await?;
+        serde_json::from_value(answer)
+            .map_err(|e| Error::Protocol(format!("welcome screen: the answer was not one: {e}")))
+    }
+
+    /// change what a server shows somebody who has just joined.
+    ///
+    /// discord answers with the whole screen rather than a part of it, so this hands the answer
+    /// back instead of dropping it: the caller has just changed a list of channels, and reading
+    /// back what discord kept is the only way to know the list it settled on
+    pub async fn edit_welcome_screen(
+        &self,
+        guild: GuildId,
+        edit: &WelcomeScreenEdit,
+    ) -> Result<crate::model::WelcomeScreen, Error> {
+        let path = format!("/guilds/{guild}/welcome-screen");
+        let answer: Value = self
+            .request(
+                Method::Patch,
+                Route::GuildWelcomeScreenModify,
+                &path,
+                Some(guild.0),
+                Some(edit.body()),
+                None,
+            )
+            .await?;
+        serde_json::from_value(answer)
+            .map_err(|e| Error::Protocol(format!("welcome screen: the answer was not one: {e}")))
     }
 
     /// the invites a channel has made, with how many times each was used

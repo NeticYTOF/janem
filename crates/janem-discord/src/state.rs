@@ -3917,6 +3917,13 @@ mod tests {
     fn deleting_a_message_removes_it() {
         let mut cache = Cache::new();
         cache.apply("MESSAGE_CREATE", &message_json(11, 200, "hello")).unwrap();
+        // the setup says so out loud: with an empty cache the assertion below would pass
+        // without the delete having done anything at all
+        assert_eq!(
+            cache.messages(ChannelId(200), 10).len(),
+            1,
+            "the message was not kept to begin with"
+        );
         cache
             .apply("MESSAGE_DELETE", &json!({ "id": "11", "channel_id": "200" }))
             .unwrap();

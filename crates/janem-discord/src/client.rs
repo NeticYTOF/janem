@@ -4195,6 +4195,9 @@ async fn handle_command(
             // network, should not mean an empty channel for a second
             if before.is_none() && after.is_none() {
                 if let Some(store) = &store {
+                    // a cache that cannot be read costs the first frame, not the channel: the
+                    // page from the network is on its way either way, so this is silence that
+                    // is right
                     if let Ok(known) = store.recent(channel_id, limit as usize) {
                         if !known.is_empty() {
                             {
@@ -4267,6 +4270,8 @@ async fn handle_command(
             // they are. a server nobody has asked about is owed nothing, which is why the ask
             // has to come from somewhere. it goes before the threads answer, so whoever asked
             // for the server gets both in the one hand
+            // a server that will not answer about its questions costs the questions, not the
+            // threads: those are in the cache and go to the screen either way
             if cache.read(|cache| cache.onboarding(guild_id).is_none())
                 && let Ok(answer) = rest.onboarding(guild_id).await
             {

@@ -72,6 +72,10 @@ pub enum Route {
     ChannelDelete,
     /// moving channels about in their categories
     GuildChannelPositions,
+    /// putting a permission overwrite on a channel
+    ChannelPermission,
+    /// taking one off
+    ChannelPermissionDelete,
     /// making a role
     GuildRoleCreate,
     /// changing one
@@ -180,6 +184,8 @@ impl Route {
             Self::ChannelModify => "PATCH /channels/{channel}",
             Self::ChannelDelete => "DELETE /channels/{channel}",
             Self::GuildChannelPositions => "PATCH /guilds/{guild}/channels",
+            Self::ChannelPermission => "PUT /channels/{channel}/permissions/{overwrite}",
+            Self::ChannelPermissionDelete => "DELETE /channels/{channel}/permissions/{overwrite}",
             Self::GuildRoleCreate => "POST /guilds/{guild}/roles",
             Self::GuildRoleModify => "PATCH /guilds/{guild}/roles/{role}",
             Self::GuildRoleDelete => "DELETE /guilds/{guild}/roles/{role}",
@@ -729,6 +735,37 @@ impl Rest {
             .await?;
         serde_json::from_value(answer)
             .map_err(|e| Error::Protocol(format!("edit channel: the answer was not a channel: {e}")))
+    }
+
+    /// set what a role or a person may do in one channel
+    ///
+    /// the allow and deny sets are given whole because discord replaces the overwrite whole: it
+    /// does not merge them into what is there, so a caller that sent only what it was changing
+    /// would silently clear everything else. taking both makes that impossible to do by
+    /// accident rather than a thing to remember. `kind` is 0 for a role and 1 for a person
+    pub async fn set_permission(
+        &self,
+        channel: ChannelId,
+        overwrite: u64,
+        kind: u8,
+        allow: &str,
+        deny: &str,
+    ) -> Result<(), Error> {
+        let path = format!("/channels/{channel}/permissions/{overwrite}");
+        let body = serde_json::json!({ "type": kind, "allow": allow, "deny": deny });
+        let _: Value = self
+            .request(Method::Put, Route::ChannelPermission, &path, Some(channel.0), Some(body), None)
+            .await?;
+        Ok(())
+    }
+
+    /// take an overwrite off a channel, so it goes back to what its category says
+    pub async fn clear_permission(&self, channel: ChannelId, overwrite: u64) -> Result<(), Error> {
+        let path = format!("/channels/{channel}/permissions/{overwrite}");
+        let _: Value = self
+            .request(Method::Delete, Route::ChannelPermissionDelete, &path, Some(channel.0), None, None)
+            .await?;
+        Ok(())
     }
 
     /// move channels about

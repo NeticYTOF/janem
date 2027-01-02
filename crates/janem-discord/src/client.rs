@@ -160,6 +160,30 @@ pub enum Command {
         /// what to set. a field left out is a field left alone
         edit: crate::rest::ChannelEdit,
     },
+    /// set what a role or a person may do in one channel
+    SetPermission {
+        /// correlation id
+        nonce: String,
+        /// which channel
+        channel_id: ChannelId,
+        /// the role or the person the overwrite is for
+        overwrite: u64,
+        /// 0 for a role, 1 for a person
+        kind: u8,
+        /// what it allows, whole
+        allow: String,
+        /// what it denies, whole
+        deny: String,
+    },
+    /// take an overwrite off a channel
+    ClearPermission {
+        /// correlation id
+        nonce: String,
+        /// which channel
+        channel_id: ChannelId,
+        /// the role or the person
+        overwrite: u64,
+    },
     /// move channels about in their categories
     ReorderChannels {
         /// correlation id
@@ -2869,6 +2893,22 @@ async fn handle_command(
                 Err(error) => fail(nonce, error).await,
             }
         }
+        Command::SetPermission { nonce, channel_id, overwrite, kind, allow, deny } => {
+            match rest.set_permission(channel_id, overwrite, kind, &allow, &deny).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::ClearPermission { nonce, channel_id, overwrite } => {
+            match rest.clear_permission(channel_id, overwrite).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
         Command::ReorderChannels { nonce, guild_id, positions } => {
             match rest.reorder_channels(guild_id, &positions).await {
                 Ok(()) => {
@@ -4255,6 +4295,63 @@ mod tests {
             serde_json::json!([{ "id": "7", "position": 0 }, { "id": "8", "position": 1 }]),
             "{said}"
         );
+    }
+
+    #[tokio::test]
+    async fn an_overwrite_is_sent_whole_and_taken_off_whole() {
+        let (base, mut asked) = answering(&[
+            ("PUT /channels/7/permissions/31", "null"),
+            ("DELETE /channels/7/permissions/31", "null"),
+        ])
+        .await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::SetPermission {
+                nonce: "s".into(),
+                channel_id: ChannelId(7),
+                overwrite: 31,
+                kind: 0,
+                allow: "1024".to_owned(),
+                deny: "2048".to_owned(),
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("PUT /channels/7/permissions/31"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        // both halves are there because discord replaces the overwrite rather than merging it:
+        // a request that sent only the half being changed would clear the other half
+        assert_eq!(
+            said,
+            serde_json::json!({ "type": 0, "allow": "1024", "deny": "2048" }),
+            "{said}"
+        );
+
+        bench
+            .commands
+            .send(Command::ClearPermission { nonce: "c".into(), channel_id: ChannelId(7), overwrite: 31 })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("DELETE /channels/7/permissions/31"), "{heard}");
     }
 
     #[test]

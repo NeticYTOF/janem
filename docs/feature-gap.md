@@ -50,7 +50,7 @@ administration set: nothing compiled since 09:00, first build 04:00.
 | forward a message | `ForwardMessage` (`56af886`): a message with no text and `message_reference: { type: 1 }`, carrying the original's own channel | a "forward to" drawer reusing the switcher |
 | voice message | none | upload with the `voice-message` flag and a waveform; recording is `audio` behind a feature |
 | custom status | `CustomStatus` (`6b5a0cd`): set as an object, cleared as a null, with an optional expiry discord enforces | a row in the settings drawer beside the existing account rows |
-| super reactions (burst) | sent by `BurstReaction` (`f7a2478`); never toggles, unlike an ordinary reaction | the burst colours are not read back yet: `ClientEvent::Reactions` would have to carry them |
+| super reactions (burst) | sent by `BurstReaction` (`f7a2478`), never toggling; read back on `model::Reaction`, which now carries `count_details`, `burst_colors`, `me_burst` and `burst` | a screen that draws a burst differently from an ordinary reaction. note this row used to name `ClientEvent::Reactions`, which does not exist: a reaction arrives as `MessageUpdated` with the message out of the cache |
 | message edit history | none | no API; Discord's own client shows it through an app, not the API |
 
 ## Voice, stage and events

@@ -328,11 +328,51 @@ impl Emoji {
 }
 
 /// one reaction summary on a message
+///
+/// a reaction can be ordinary, or a burst - discord's word for a super reaction - or both at
+/// once, which is why the count splits: `count` is the whole number and `count_details` says
+/// how much of it is bursts. a screen that draws them the same way is drawing two different
+/// things as one
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Reaction {
     pub count: u32,
     pub me: bool,
     pub emoji: Emoji,
+    /// how the count splits between ordinary reactions and bursts
+    #[serde(default)]
+    pub count_details: Option<ReactionCounts>,
+    /// the colours a burst draws in, as discord sends them
+    #[serde(default)]
+    pub burst_colors: Vec<String>,
+    /// whether one of the bursts on it is mine
+    #[serde(default)]
+    pub me_burst: bool,
+    /// whether this reaction is a burst at all
+    #[serde(default)]
+    pub burst: bool,
+}
+
+impl Reaction {
+    /// how many of the count are bursts, which is zero when discord did not say
+    pub fn burst_count(&self) -> u32 {
+        self.count_details.as_ref().map_or(0, |counts| counts.burst)
+    }
+
+    /// whether every one of them is a burst, which is when it is drawn as one
+    pub fn only_bursts(&self) -> bool {
+        self.burst || (self.count > 0 && self.burst_count() == self.count)
+    }
+}
+
+/// how a reaction's count splits
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ReactionCounts {
+    /// how many are bursts
+    #[serde(default)]
+    pub burst: u32,
+    /// how many are ordinary
+    #[serde(default)]
+    pub normal: u32,
 }
 
 /// an uploaded file on a message

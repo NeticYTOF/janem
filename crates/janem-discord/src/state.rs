@@ -2034,7 +2034,17 @@ impl Cache {
                     reactions[at].me |= mine;
                 }
             }
-            (Some(true), None) => reactions.push(crate::model::Reaction { count: 1, me: mine, emoji }),
+            (Some(true), None) => reactions.push(crate::model::Reaction {
+                count: 1,
+                me: mine,
+                emoji,
+                // a reaction this client put on is an ordinary one: a burst is sent by a
+                // command of its own, and the gateway's own frame replaces this row anyway
+                count_details: None,
+                burst_colors: Vec::new(),
+                me_burst: false,
+                burst: false,
+            }),
             (Some(false), Some(at)) => {
                 if !mine || reactions[at].me {
                     reactions[at].count = reactions[at].count.saturating_sub(1);

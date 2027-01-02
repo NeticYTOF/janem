@@ -5519,6 +5519,50 @@ mod tests {
         assert!(matches!(&came, ClientEvent::CommandFailed { .. }), "{came:?}");
     }
 
+    #[test]
+    fn a_burst_reaction_says_so_and_an_ordinary_one_does_not() {
+        // the same emoji can be on a message both ways at once, and the count is the whole
+        // number: what says which is which is the split
+        let both: crate::model::Reaction = serde_json::from_value(serde_json::json!({
+            "count": 5,
+            "me": false,
+            "emoji": { "id": null, "name": "🎉" },
+            "count_details": { "burst": 2, "normal": 3 },
+            "burst_colors": ["#ff0000", "#00ff00"],
+            "me_burst": true,
+            "burst": false
+        }))
+        .expect("a reaction discord would send");
+        assert_eq!(both.count, 5);
+        assert_eq!(both.burst_count(), 2);
+        assert!(!both.only_bursts());
+        assert!(both.me_burst);
+        assert_eq!(both.burst_colors.len(), 2);
+
+        // one that is only bursts is drawn as a burst
+        let only: crate::model::Reaction = serde_json::from_value(serde_json::json!({
+            "count": 2,
+            "me": false,
+            "emoji": { "id": null, "name": "🎉" },
+            "count_details": { "burst": 2, "normal": 0 },
+            "burst": true
+        }))
+        .expect("a burst reaction");
+        assert!(only.only_bursts());
+        assert_eq!(only.burst_count(), 2);
+
+        // and an ordinary one from an older frame, with no split at all, is ordinary
+        let plain: crate::model::Reaction = serde_json::from_value(serde_json::json!({
+            "count": 1,
+            "me": true,
+            "emoji": { "id": null, "name": "🎉" }
+        }))
+        .expect("a plain reaction");
+        assert_eq!(plain.burst_count(), 0);
+        assert!(!plain.only_bursts());
+        assert!(plain.burst_colors.is_empty());
+    }
+
     #[tokio::test]
     async fn a_burst_is_put_on_and_never_taken_off() {
         let (base, mut asked) = answering(&[(

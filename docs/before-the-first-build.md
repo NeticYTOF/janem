@@ -62,3 +62,40 @@ compiler will not ask for it.
 
 The order for 04:00 is in the branch's notes: build first, fix what the build says, and
 only then read the gate.
+
+## The second pass, after the next eight features
+
+The first pass covered what had landed by `4590470`. Eight more commits landed after it,
+so the same checks were run again over the larger surface, and one thing was found that
+mattered - not a compile error, a wrong answer.
+
+**`Route` now has ninety-nine variants and ninety-nine key arms.** It is the only
+exhaustive match over the enum; the other two `match self` sites in `rest.rs` are over
+`Method`, which did not change. A missing arm would be a compile error, so this check is
+confirmation rather than protection.
+
+**`Command` and `ClientEvent` derive only `Debug`.** That is the whole bound every field
+of every variant added since has to meet, and each of them does: the five edit structs,
+`SecretUrl`, the model types and `PathBuf` all derive it. Nothing requires `Clone`, `Eq`
+or `Hash`, which is what would have made `SecretUrl` - which has no `Hash` - a problem.
+
+**Every command added since has a dispatch arm.** The check counted, for each of the
+hundred and four variants, how many times `Command::<name>` appears in `client.rs`: every
+one added tonight appears at least twice. Seventeen older commands appear once, which
+means they are dispatched and simply have no test of their own; that is worth knowing
+before somebody assumes a command is tested because it exists.
+
+**The dispatch match has no catch-all.** Its four `_ =>` arms are inner matches - a
+webhook list with neither a channel nor a guild, an auto-mod rule with neither a rule nor
+a trigger type, a channel edit with neither, and an emoji's reaction text. So a command
+with no arm is a compile error rather than a silent no-op, which is the opposite of the
+event pump and is the right way round for the side that writes.
+
+**What the pass found: the audit numbers were wrong.** Seven labels in
+`model::audit_action` named the wrong action, and three of them would have shown on the
+first real audit screen - including the auto-mod rules sitting on the numbers that belong
+to scheduled events. Every number is now checked against discord's own table, which is
+the point: the remembered version had two runs of three numbers swapped, and it looked
+exactly as convincing as the right one. Fixed at `350aa29`.
+
+The open questions from the first pass still stand, and 04:00 still starts with them.

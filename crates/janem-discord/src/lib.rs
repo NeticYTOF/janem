@@ -28,6 +28,7 @@ mod qr_login;
 pub mod ratelimit;
 pub mod rest;
 pub mod search;
+pub mod secret;
 pub mod sign_in;
 pub mod state;
 pub mod store;

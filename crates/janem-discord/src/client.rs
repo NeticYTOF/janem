@@ -156,6 +156,17 @@ pub enum Command {
         /// the guild, when the whole server's are wanted
         guild_id: Option<GuildId>,
     },
+    /// make a webhook in a channel, and hand back the url that carries its token
+    WebhookCreate {
+        /// correlation id
+        nonce: String,
+        /// the channel it posts into
+        channel_id: ChannelId,
+        /// what it posts as
+        name: String,
+        /// its picture, as a data uri, when it has one
+        avatar: Option<String>,
+    },
     /// change a webhook
     EditWebhook {
         /// correlation id
@@ -752,6 +763,17 @@ pub enum ClientEvent {
         nonce: String,
         /// as discord keeps them
         webhooks: Vec<crate::model::Webhook>,
+    },
+    /// a webhook was made, and this is the url that makes it work. the url is the credential:
+    /// it prints as a word, it is not written down, and it is dropped once it is on the
+    /// clipboard
+    WebhookUrl {
+        /// correlation id
+        nonce: String,
+        /// the webhook itself, without its token
+        webhook: crate::model::Webhook,
+        /// the url that posts as it, and the only copy of the token there is
+        url: crate::secret::SecretUrl,
     },
     /// a webhook was changed, and this is what it is now
     WebhookChanged {
@@ -3000,6 +3022,14 @@ async fn handle_command(
                 Err(error) => fail(nonce, error).await,
             }
         }
+        Command::WebhookCreate { nonce, channel_id, name, avatar } => {
+            match rest.create_webhook(channel_id, &name, avatar.as_deref()).await {
+                Ok((webhook, url)) => {
+                    let _ = events.send(ClientEvent::WebhookUrl { nonce, webhook, url }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
         Command::EditWebhook { nonce, webhook, edit } => {
             match rest.edit_webhook(webhook, &edit).await {
                 Ok(webhook) => {
@@ -4776,6 +4806,59 @@ mod tests {
             .expect("nothing came of it")
             .unwrap();
         assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+    }
+
+    #[tokio::test]
+    async fn a_new_webhook_hands_over_a_url_and_the_event_never_prints_it() {
+        // the token is in the answer and nowhere else: it goes straight into the url, which is
+        // the only thing that leaves this call, and the url prints as a word
+        let (base, mut asked) = answering(&[(
+            "POST /channels/7/webhooks",
+            r#"{ "id": "4", "name": "the bot", "channel_id": "7", "guild_id": "10", "token": "a-token-nobody-should-see" }"#,
+        )])
+        .await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::WebhookCreate {
+                nonce: "c".into(),
+                channel_id: ChannelId(7),
+                name: "the bot".into(),
+                avatar: None,
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        let url = match &came {
+            ClientEvent::WebhookUrl { webhook, url, .. } => {
+                assert_eq!(webhook.id, 4);
+                assert_eq!(webhook.name, "the bot");
+                url.clone()
+            }
+            other => panic!("a webhook url was asked for: {other:?}"),
+        };
+        // the url is the credential, and it is whole
+        assert_eq!(
+            url.expose(),
+            "https://discord.com/api/webhooks/4/a-token-nobody-should-see"
+        );
+        // but nothing that prints the event, or writes it down, carries the token
+        let printed = format!("{came:?}");
+        assert!(!printed.contains("a-token-nobody-should-see"), "{printed}");
+        assert!(printed.contains("<redacted>"), "{printed}");
+        assert_eq!(serde_json::to_string(&url).unwrap(), "\"<redacted>\"");
+        // and the body names the webhook and nothing else
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("POST /channels/7/webhooks"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        assert_eq!(said, serde_json::json!({ "name": "the bot" }), "{said}");
     }
 
     #[tokio::test]

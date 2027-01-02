@@ -70,6 +70,8 @@ pub enum Route {
     GuildAuditLog,
     /// the webhooks a channel has
     ChannelWebhooks,
+    /// making one in a channel, which is the only way to get its token
+    ChannelWebhookCreate,
     /// the webhooks a guild has, all of them
     GuildWebhooks,
     /// changing one webhook
@@ -205,6 +207,7 @@ impl Route {
             // one variant per method: the key a limiter counts on is the method and the route
             // together, so a variant shared by two methods would put both in one bucket
             Self::ChannelWebhooks => "GET /channels/{channel}/webhooks",
+            Self::ChannelWebhookCreate => "POST /channels/{channel}/webhooks",
             Self::GuildWebhooks => "GET /guilds/{guild}/webhooks",
             Self::Webhook => "PATCH /webhooks/{webhook}",
             Self::WebhookDelete => "DELETE /webhooks/{webhook}",
@@ -918,6 +921,47 @@ impl Rest {
             .request(Method::Delete, Route::WebhookDelete, &path, None, None, None)
             .await?;
         Ok(())
+    }
+
+    /// make a webhook in a channel, which is the only way to get its token.
+    ///
+    /// the answer is the webhook and the url that carries its token. the token is read out of
+    /// the answer here, put into the url, and the url is what leaves: no `String` holding the
+    /// token outlives this function, and nothing that holds the url can print it. that is why
+    /// `model::Webhook` has no field for a token and this returns a second value instead.
+    pub async fn create_webhook(
+        &self,
+        channel: ChannelId,
+        name: &str,
+        avatar: Option<&str>,
+    ) -> Result<(crate::model::Webhook, crate::secret::SecretUrl), Error> {
+        let path = format!("/channels/{channel}/webhooks");
+        let mut body = serde_json::Map::new();
+        body.insert("name".to_owned(), Value::String(name.to_owned()));
+        if let Some(avatar) = avatar {
+            body.insert("avatar".to_owned(), Value::String(avatar.to_owned()));
+        }
+        let answer: Value = self
+            .request(
+                Method::Post,
+                Route::ChannelWebhookCreate,
+                &path,
+                Some(channel.0),
+                Some(Value::Object(body)),
+                None,
+            )
+            .await?;
+        let token = answer
+            .get("token")
+            .and_then(Value::as_str)
+            .ok_or_else(|| Error::Protocol("a new webhook came back with no token".to_owned()))?;
+        let webhook: crate::model::Webhook = serde_json::from_value(answer.clone())
+            .map_err(|e| Error::Protocol(format!("webhook: the answer was not one: {e}")))?;
+        let url = crate::secret::SecretUrl::new(format!(
+            "https://discord.com/api/webhooks/{}/{}",
+            webhook.id, token
+        ));
+        Ok((webhook, url))
     }
 
     /// the auto-moderation rules a guild has

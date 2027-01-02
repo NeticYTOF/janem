@@ -96,6 +96,10 @@ pub enum Route {
     Invite,
     /// accepting one
     InviteAccept,
+    /// the boosts this account has, and which are spent
+    PremiumSlots,
+    /// spending one on a server
+    GuildBoost,
     /// making one
     GuildAutoModRuleCreate,
     /// changing one
@@ -239,6 +243,8 @@ impl Route {
             Self::GuildStickerDelete => "DELETE /guilds/{guild}/stickers/{sticker}",
             Self::Invite => "GET /invites/{code}",
             Self::InviteAccept => "POST /invites/{code}",
+            Self::PremiumSlots => "GET /users/@me/guilds/premium/subscription-slots",
+            Self::GuildBoost => "PUT /guilds/{guild}/premium/subscriptions",
             Self::GuildChannelCreate => "POST /guilds/{guild}/channels",
             Self::ChannelModify => "PATCH /channels/{channel}",
             Self::ChannelDelete => "DELETE /channels/{channel}",
@@ -924,6 +930,36 @@ impl Rest {
         let body = serde_json::json!({ "answer_ids": answers });
         let _: Value =
             self.request(Method::Put, Route::PollVote, &path, Some(channel.0), Some(body), None).await?;
+        Ok(())
+    }
+
+    /// the boosts this account pays for, spent and free
+    pub async fn boost_slots(&self) -> Result<Vec<crate::model::BoostSlot>, Error> {
+        let answer: Value = self
+            .request(
+                Method::Get,
+                Route::PremiumSlots,
+                "/users/@me/guilds/premium/subscription-slots",
+                None,
+                None,
+                None,
+            )
+            .await?;
+        serde_json::from_value(answer)
+            .map_err(|e| Error::Protocol(format!("boosts: the answer was not a list: {e}")))
+    }
+
+    /// spend one boost slot on a server. discord answers with the server's new boost list,
+    /// and the answer is dropped: the gateway sends GUILD_UPDATE with the new count
+    pub async fn boost(&self, guild: GuildId, slot: &str) -> Result<(), Error> {
+        if slot.is_empty() || !slot.chars().all(|c| c.is_ascii_digit()) {
+            return Err(Error::Internal("that is not a boost slot".to_owned()));
+        }
+        let path = format!("/guilds/{guild}/premium/subscriptions");
+        let body = serde_json::json!({ "user_premium_guild_subscription_slot_ids": [slot] });
+        let _: Value = self
+            .request(Method::Put, Route::GuildBoost, &path, Some(guild.0), Some(body), None)
+            .await?;
         Ok(())
     }
 

@@ -538,6 +538,29 @@ impl Sticker {
     }
 }
 
+/// one of the boosts this account pays for, and whether it is being used
+///
+/// a person buys boosts in a bundle and spends them one at a time, so the question before
+/// boosting is which of these are already spent. discord answers with the server a spent one
+/// is boosting and with nothing for a free one, and only which it is matters here: which
+/// server is a question for the guild's own list
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BoostSlot {
+    /// the slot's id, which is what spending it names
+    #[serde(default, deserialize_with = "or_default")]
+    pub id: String,
+    /// the boost that was placed with it, when one was
+    #[serde(default)]
+    pub premium_guild_subscription: Option<serde_json::Value>,
+}
+
+impl BoostSlot {
+    /// whether this slot is already boosting a server
+    pub fn in_use(&self) -> bool {
+        self.premium_guild_subscription.is_some()
+    }
+}
+
 /// an invite, seen before it is accepted: enough to say what it leads to
 ///
 /// this is the preview rather than the thing made by `create_invite`: what a person needs

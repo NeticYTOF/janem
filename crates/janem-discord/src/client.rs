@@ -156,6 +156,20 @@ pub enum Command {
         /// the guild, when the whole server's are wanted
         guild_id: Option<GuildId>,
     },
+    /// ask which boosts this account has, and which are spent
+    BoostSlots {
+        /// correlation id
+        nonce: String,
+    },
+    /// spend one boost on a server
+    Boost {
+        /// correlation id
+        nonce: String,
+        /// which server
+        guild_id: GuildId,
+        /// which of the account's slots
+        slot: String,
+    },
     /// ask what an invite leads to, before joining it
     InvitePreview {
         /// correlation id
@@ -845,6 +859,13 @@ pub enum ClientEvent {
         nonce: String,
         /// as discord keeps them
         webhooks: Vec<crate::model::Webhook>,
+    },
+    /// the boosts this account has
+    BoostSlots {
+        /// correlation id
+        nonce: String,
+        /// as discord keeps them, spent and free
+        slots: Vec<crate::model::BoostSlot>,
     },
     /// what an invite leads to
     InvitePreview {
@@ -3120,6 +3141,19 @@ async fn handle_command(
                 Err(error) => fail(nonce, error).await,
             }
         }
+        Command::BoostSlots { nonce } => match rest.boost_slots().await {
+            Ok(slots) => {
+                let _ = events.send(ClientEvent::BoostSlots { nonce, slots }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
+        // a boost answers with nothing: the gateway sends GUILD_UPDATE with the new count
+        Command::Boost { nonce, guild_id, slot } => match rest.boost(guild_id, &slot).await {
+            Ok(()) => {
+                let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
         Command::InvitePreview { nonce, code } => match rest.invite(&code).await {
             Ok(invite) => {
                 let _ = events.send(ClientEvent::InvitePreview { nonce, invite }).await;
@@ -4969,6 +5003,59 @@ mod tests {
             .expect("nothing came of it")
             .unwrap();
         assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+    }
+
+    #[tokio::test]
+    async fn a_boost_is_spent_from_a_free_slot_and_a_spent_one_is_not_offered() {
+        let (base, mut asked) = answering(&[
+            ("GET /users/@me/guilds/premium/subscription-slots", r#"[{ "id": "1", "premium_guild_subscription": { "id": "9", "guild_id": "10" } }, { "id": "2", "premium_guild_subscription": null }]"#),
+            ("PUT /guilds/10/premium/subscriptions", "null"),
+        ])
+        .await;
+        let mut bench = bench(&base);
+        bench.commands.send(Command::BoostSlots { nonce: "s".into() }).await.unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        match &came {
+            ClientEvent::BoostSlots { slots, .. } => {
+                assert_eq!(slots.len(), 2);
+                // the one already boosting a server says so, and the free one does not
+                assert!(slots[0].in_use());
+                assert!(!slots[1].in_use());
+            }
+            other => panic!("a boost list was asked for: {other:?}"),
+        }
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("GET /users/@me/guilds/premium/subscription-slots"), "{heard}");
+
+        bench
+            .commands
+            .send(Command::Boost { nonce: "b".into(), guild_id: GuildId(10), slot: "2".into() })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("PUT /guilds/10/premium/subscriptions"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        // one slot, named as the string discord reads ids in
+        assert_eq!(
+            said,
+            serde_json::json!({ "user_premium_guild_subscription_slot_ids": ["2"] }),
+            "{said}"
+        );
     }
 
     #[tokio::test]

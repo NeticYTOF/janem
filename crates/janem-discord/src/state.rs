@@ -1711,14 +1711,19 @@ impl Cache {
                 let listed = self.listed.entry(guild).or_default();
                 *listed = (*listed).max(from as usize + many.len());
             }
-            for raw in many.iter().chain(op.get("item")).filter_map(|item| item.get("member")) {
+            for item in many.iter().chain(op.get("item")) {
+                let Some(raw) = item.get("member") else { continue };
                 let Ok(member) = Member::deserialize(raw) else { continue };
                 let Some(user) = &member.user else { continue };
                 let id = user.id;
                 self.remember_user(user);
-                if let Some(status) = raw.pointer("/presence/status").and_then(Value::as_str) {
+                // a list sent by a server too big to send its members any other way carries the
+                // presence beside the member, and one sent for a list being read carries it
+                // inside. a presence read from the wrong one of those is an account shown offline
+                let presence = item.get("presence").or_else(|| raw.get("presence"));
+                if let Some(status) = presence.and_then(|at| at.get("status")).and_then(Value::as_str) {
                     self.presences.insert((guild, id), status_word(status));
-                    self.does(id, status_word(status), raw.get("presence").and_then(activities_in));
+                    self.does(id, status_word(status), presence.and_then(activities_in));
                 }
                 self.members.entry(guild).or_default().insert(id, member);
             }
@@ -1887,10 +1892,17 @@ impl Cache {
         let channel = message.channel_id;
         self.put(message);
         let room = self.room(channel);
+        let mut cut = false;
         if let Some(list) = self.messages.get_mut(&channel) {
             while list.len() > room {
                 list.pop_front();
+                cut = true;
             }
+        }
+        if cut {
+            // the oldest held is not the first of the channel any more, and a reader has to be
+            // able to ask for what went off the front rather than be shown this as the start
+            self.above.insert(channel);
         }
         Ok(())
     }
@@ -3761,7 +3773,9 @@ mod tests {
 
     #[test]
     fn a_server_that_is_left_takes_everything_about_it() {
-        let mut cache = Cache::new();
+        // who this account is matters here: a call says who it is ringing, and an account that
+        // does not know its own id cannot tell that the list it was sent is about it
+        let mut cache = ready(json!([]));
         cache
             .apply(
                 "GUILD_CREATE",

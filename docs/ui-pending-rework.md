@@ -3484,3 +3484,39 @@ What is *not* reachable through the interface is the extreme case the picture-ca
 rather than a screen. That distinction is worth keeping: a test at three columns proves the
 arithmetic saturates, not that somebody will see it. The two fixes above are the ones with a user
 behind them.
+
+## `ui/forum.rs`, read line by line (no build: the 09:00 window is closed)
+
+Read end to end, 201 lines, at `614b6de`. Three things, all from the arithmetic rather than from a
+frame: nothing here was compiled or drawn, so each is a finding to verify, not a fix to apply.
+
+**1. A pane shorter than one tile draws no posts at all, and reads as an empty forum.**
+`grid` (`ui/forum.rs:13`) works out `tall` (8 rows at a narrow tile), then `visible`, then draws
+each tile and does `if tile.bottom() > grid.bottom() { break; }` (`:57`). In a pane of fewer than
+eight rows the very first tile fails that test and the loop breaks before drawing anything. The
+sidebar still shows a post under the cursor and Enter still opens it, so the screen says the forum
+is empty while the list beside it says otherwise. The test that covers this case,
+`the_tiles_in_a_narrow_pane_draw_and_do_not_fall_over`, draws into `Rect::new(0, 0, 20, 3)` and then
+asserts only that the buffer's area is unchanged: it proves nothing panicked, not that the pane says
+anything. The fix shape is to clip the first tile to the pane rather than drop it, or to draw the
+newest post as a single row when there is no room for a tile.
+
+**2. A post with tags and no marks loses three columns of tag text.**
+`:152` computes `let kept = spans.iter().map(...).sum::<usize>() + 3;` and then only pushes the
+three-space separator `if !spans.is_empty()` (`:155`). For a post that is neither pinned, closed nor
+locked, `spans` is empty, so `kept` is 3 while nothing occupies those columns: `left` at `:158` is
+three cells short and the tags are cut for a separator that was never drawn.
+
+**3. The empty-forum line is centred by characters, not cells.**
+`:20` does `area.width.saturating_sub(said.chars().count() as u16) / 2`, while everything else in
+the file measures with `cell_width`. The sentence carries a key label, so a label with a wide glyph
+puts the line off centre by one cell per glyph. `ui/text.rs` opens with "everything here counts
+cells rather than letters, because a terminal does", and this is the one line in the file that does
+not.
+
+Not findings, checked and dropped: the grid's `columns` cannot be zero (`clamp(1, ...)` then
+`.min(posts.len())`, and an empty list returns early), and the tile highlight cannot point at a
+different post than Enter opens, because `sift_posts` (`app.rs:5976`) replaces `snapshot.posts`
+itself and every caller that can shrink it resets or clamps `post_index` afterwards (`run.rs:1118`,
+`:4130`, `:8608`).
+

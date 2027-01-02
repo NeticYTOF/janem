@@ -305,6 +305,18 @@ mod tests {
 
         let running = tokio::spawn(run(share, source, 30, stop_rx));
         tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+        // and it really sends, which the name promises and stopping alone does not prove: a
+        // frame arrives at the server before the clock is told to stop
+        let mut frame = [0u8; 256];
+        let came = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            server.recv_from(&mut frame),
+        )
+        .await
+        .expect("a frame is sent")
+        .expect("the socket reads")
+        .0;
+        assert!(came > 0, "an empty datagram is not a frame");
         stop_tx.send(true).unwrap();
         tokio::time::timeout(std::time::Duration::from_secs(2), running)
             .await

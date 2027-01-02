@@ -7174,7 +7174,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_share_that_cannot_begin_does_not_end_the_call() {
+    async fn a_share_asked_for_with_no_call_says_why() {
         let mut bench = bench("http://127.0.0.1:9");
         bench.commands.send(Command::ShareScreen { on: true }).await.unwrap();
         let wait = std::time::Duration::from_secs(2);

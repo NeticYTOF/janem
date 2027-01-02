@@ -206,3 +206,18 @@ is for:
 To fix at the build, not before it: a `tell_cache` helper beside `apply_dispatch` that does the
 log-and-warn, and the nine sites routed through it. Not done here because four of them hold a
 `guard` from an outer scope and the change is uncompiled.
+
+## Silence that says why, by example
+
+These are the shapes the rule above wants, and they are worth reading before adding a fourth:
+
+- `nonce_of` (`client.rs:2769`): a nonce comes back the way it was sent, so a number is kept as
+  words rather than parsed and printed again.
+- `answered` (`2778`): a failure for a command this client did not run is somebody else's, and is
+  given no name rather than a wrong one.
+- `dm_list_changed` (`2802`): a channel with no `guild_id` at all is a conversation, the same
+  answer as a null one.
+- `offered_is_here` beside `offered_here` (`2751`): the shape for a silence that is right now and
+  wrong later. A list that is not here yet says nothing to the screen and a line to the diary; a
+  list that is here and lacks the command answers with an empty one, which is true whatever the
+  screen does with it.

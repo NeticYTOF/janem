@@ -3991,6 +3991,8 @@ async fn handle_command(
                     {
                         let writer = cache.writer();
                         let mut guard = writer.write().expect("cache lock poisoned");
+                        // a Channel always serialises: the fallback is unreachable, and a null
+                        // frame would be the loudest way to fail if it ever were not
                         let _ = guard.apply(
                             "CHANNEL_CREATE",
                             &serde_json::to_value(&channel).unwrap_or(Value::Null),

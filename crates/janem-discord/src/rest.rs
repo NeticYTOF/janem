@@ -86,6 +86,8 @@ pub enum Route {
     ForumPost,
     /// voting for one answer of a poll
     PollVote,
+    /// making an invite to a channel
+    ChannelInvite,
     /// the slash commands a channel offers
     ChannelCommands,
     /// running one of them
@@ -154,6 +156,7 @@ impl Route {
             Self::ForumPosts => "GET /channels/{channel}/threads/archived/public",
             Self::ForumPost => "POST /channels/{channel}/threads",
             Self::PollVote => "PUT /channels/{channel}/polls/{message}/answers/@me",
+            Self::ChannelInvite => "POST /channels/{channel}/invites",
             Self::ChannelCommands => "GET /channels/{channel}/application-command-index",
             Self::Interaction => "POST /interactions",
             Self::GifSearch => "GET /gifs/search",
@@ -486,6 +489,22 @@ impl Rest {
         let _: Value =
             self.request(Method::Put, Route::PollVote, &path, Some(channel.0), Some(body), None).await?;
         Ok(())
+    }
+
+    /// make an invite to a channel: a code that lets somebody in, good for a day
+    ///
+    /// discord answers with the whole invite, and the code is the only part of it that is
+    /// anybody's to paste, so that is what comes back here
+    pub async fn create_invite(&self, channel: ChannelId) -> Result<String, Error> {
+        let path = format!("/channels/{channel}/invites");
+        let body = serde_json::json!({ "max_age": 86_400, "max_uses": 0, "unique": true });
+        let answer: Value =
+            self.request(Method::Post, Route::ChannelInvite, &path, Some(channel.0), Some(body), None).await?;
+        answer
+            .get("code")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| Error::Protocol("an invite with no code".to_owned()))
     }
 
     /// one channel, which is how a forum's tags and its sort order are learned

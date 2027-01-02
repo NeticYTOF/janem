@@ -496,6 +496,13 @@ pub enum Command {
         /// the line under the name, when there is one
         activity: Option<String>,
     },
+    /// make an invite to a channel, and hand back its code
+    CreateInvite {
+        /// correlation id
+        nonce: String,
+        /// which channel
+        channel_id: ChannelId,
+    },
     /// stop everything
     Shutdown,
 }
@@ -505,6 +512,13 @@ pub enum Command {
 pub enum ClientEvent {
     /// the answer to a question, ready to be listed
     Answer { rows: Vec<crate::Row> },
+    /// a code that lets somebody into a channel, made just now
+    Invite {
+        /// correlation id
+        nonce: String,
+        /// the code, which is what goes after `discord.gg/`
+        code: String,
+    },
     /// the connection state changed
     Connection(ConnectionState),
     /// the account's own profile arrived: the bio is only there, so it is asked for once the
@@ -3302,6 +3316,12 @@ async fn handle_command(
             }
             let _ = events.send(ClientEvent::Stickers { stickers }).await;
         }
+        Command::CreateInvite { nonce, channel_id } => match rest.create_invite(channel_id).await {
+            Ok(code) => {
+                let _ = events.send(ClientEvent::Invite { nonce, code }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
         Command::SendSticker { nonce, channel_id, sticker_id } => {
             match rest.send_sticker(channel_id, &sticker_id, &nonce).await {
                 // the sticker call answers with the message it made, and nothing here wants
@@ -3425,6 +3445,29 @@ mod tests {
                 }
             }
             assert!(answered, "the {nonce} was never answered");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_invite_comes_back_with_the_code_that_was_made() {
+        let (base, _asked) = answering(&[(
+            "POST /channels/7/invites",
+            r#"{ "code": "abc123", "channel": { "id": "7" } }"#,
+        )])
+        .await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::CreateInvite { nonce: "i".into(), channel_id: ChannelId(7) })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        match came {
+            ClientEvent::Invite { nonce, code } => assert_eq!((nonce.as_str(), code.as_str()), ("i", "abc123")),
+            other => panic!("an invite was asked for: {other:?}"),
         }
     }
 

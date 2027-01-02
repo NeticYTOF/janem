@@ -41,13 +41,16 @@ row action calls any of these yet, except the invite - so the rows below are sti
 
 ## Conversational features that are read but not written
 
+Four of these now have their calls, one commit each, and all four are unverified like the
+administration set: nothing compiled since 09:00, first build 04:00.
+
 | feature | janem today | what it needs |
 | --- | --- | --- |
-| create a poll | votes only (`VotePoll`, `rest.rs`'s `/polls/.../answers/@me`) | `SendPoll` with `POST /channels/{id}/messages` carrying a `poll` object (question, 2-10 answers, multiselect, duration); a composer screen for it |
-| forward a message | forwards are read (19 hits: `message_snapshots`, `FORWARD` flag, `is_written`) | `POST /channels/{id}/messages` with `message_reference: { type: 1, message_id }`; a "forward to" drawer reusing the switcher |
+| create a poll | `SendPoll` (`d5003a5`): question, two to ten answers, duration and multiselect, with the bounds checked in the crate | a composer screen for it |
+| forward a message | `ForwardMessage` (`56af886`): a message with no text and `message_reference: { type: 1 }`, carrying the original's own channel | a "forward to" drawer reusing the switcher |
 | voice message | none | upload with the `voice-message` flag and a waveform; recording is `audio` behind a feature |
-| custom status | none (`custom_status`: 0) | `PATCH /users/@me/settings` with `custom_status`, and a row in the settings drawer beside the existing account rows |
-| super reactions (burst) | none | `POST /channels/{c}/messages/{m}/reactions/{e}/@me` with `burst: true` and the burst colours in `ClientEvent::Reactions` |
+| custom status | `CustomStatus` (`6b5a0cd`): set as an object, cleared as a null, with an optional expiry discord enforces | a row in the settings drawer beside the existing account rows |
+| super reactions (burst) | sent by `BurstReaction` (`f7a2478`); never toggles, unlike an ordinary reaction | the burst colours are not read back yet: `ClientEvent::Reactions` would have to carry them |
 | message edit history | none | no API; Discord's own client shows it through an app, not the API |
 
 ## Voice, stage and events

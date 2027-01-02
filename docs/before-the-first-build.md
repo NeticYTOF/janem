@@ -172,6 +172,10 @@ The rule that follows from the table:
 > guild. The check belongs where the row is used: skip it, and say so, rather than keeping a row
 > that says nothing.
 
+One type in the eighteen already has the shape the rest lack: `AuditEntry.id` is required, so an
+entry whose id is renamed fails to parse instead of becoming an entry numbered zero. The cost is
+the entry, which is the trade the rest of the crate makes the other way, in favour of the frame.
+
 So the seven fields the table calls not optional do not get their `#[serde(default)]` removed at
 the first build. They get a use-site check: `Member` with no `user`, `Invite` with no `code`,
 `PollAnswer` with no `answer_id`, `PollCount` with no `id`, `WelcomeChannel` with no `channel_id`,

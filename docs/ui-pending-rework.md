@@ -3427,3 +3427,41 @@ and the reset is also the thing somebody will want to change the moment they wan
 keep its fish through a resize. Taking the clamp now means that change cannot become a panic.
 
 It does not outrank the gate, and it should not have been put in front of the dave run.
+
+
+## Named gap: a list opened from the settings replaces the form on screen (found 2 January)
+
+The one red test left in `janem-tui`, and it is a UI owner's decision, not a bug I should settle.
+
+`run::a_list_opened_from_the_settings_is_drawn_over_them` (`run.rs:10300`) opens the settings,
+picks "single colours", and asserts the frame contains both "single colours" and "settings" - its
+comment says "both are on the screen at once, which is the whole of it: the list does not take
+the form away, it sits over it", and "the title is the one part of the form that is always above
+it". The frame at 140x40 in `run1.out.txt` contains "single colours" and **no part of the form at
+all**, title included.
+
+The code is deliberate and says so. `ui.rs:167-182` keeps the form on screen under a list only
+when the thing underneath is a **Profile card**:
+
+    if let Some(under) = &app.back_to
+        && !popup::shape(app, overlay.kind, area).1
+        && under.kind == crate::app::OverlayKind::Profile
+
+with the reason given in the comment above it: the settings are a **drawer**, laid out as one
+with its parts down one side, so drawing it in a list's box puts its own edges beside the list's
+and "the two outlines on the same cells read as a border gone wrong - which is the stray corners
+SHELL-016b is about". So today a list opened from the settings takes the screen, and dismissing
+it brings the form back (`back_to`), which is what the last assertion in that test checks and
+passes.
+
+Two ways out, and they are the UI owner's:
+
+1. keep the form on screen under the list, which means solving the double-outline problem the
+   comment names - the form's edges would have to give way where the list's box sits over it;
+2. say plainly that a list from the settings replaces the form, and change that test and the
+   sentence in this document at line 1751 ("is a box over the form rather than a drawer across
+   it, so the form shows round it") to match, because that sentence is only true of the Profile
+   card today.
+
+Until one of those happens the test stays red. It is not to be deleted or weakened: it is the
+only thing holding the question open.

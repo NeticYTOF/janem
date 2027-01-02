@@ -98,6 +98,14 @@ pub enum Route {
     InviteAccept,
     /// this account's own settings, which is where a custom status lives
     UserSettings,
+    /// what a server has scheduled
+    GuildScheduledEvents,
+    /// making one
+    GuildScheduledEventCreate,
+    /// changing one
+    GuildScheduledEvent,
+    /// removing one
+    GuildScheduledEventDelete,
     /// the boosts this account has, and which are spent
     PremiumSlots,
     /// spending one on a server
@@ -246,6 +254,10 @@ impl Route {
             Self::Invite => "GET /invites/{code}",
             Self::InviteAccept => "POST /invites/{code}",
             Self::UserSettings => "PATCH /users/@me/settings",
+            Self::GuildScheduledEvents => "GET /guilds/{guild}/scheduled-events",
+            Self::GuildScheduledEventCreate => "POST /guilds/{guild}/scheduled-events",
+            Self::GuildScheduledEvent => "PATCH /guilds/{guild}/scheduled-events/{event}",
+            Self::GuildScheduledEventDelete => "DELETE /guilds/{guild}/scheduled-events/{event}",
             Self::PremiumSlots => "GET /users/@me/guilds/premium/subscription-slots",
             Self::GuildBoost => "PUT /guilds/{guild}/premium/subscriptions",
             Self::GuildChannelCreate => "POST /guilds/{guild}/channels",
@@ -604,6 +616,89 @@ impl EmojiEdit {
     }
 }
 
+/// changing a scheduled event: what it is called, when it happens, where, and whether it
+/// still happens at all
+#[derive(Debug, Clone, Default)]
+pub struct ScheduledEventEdit {
+    /// what it is called
+    pub name: Option<String>,
+    /// what it is for
+    pub description: Option<String>,
+    /// when it starts
+    pub start: Option<String>,
+    /// when it ends
+    pub end: Option<String>,
+    /// where it is, in words
+    pub location: Option<String>,
+    /// 1 scheduled, 3 finished, 4 cancelled: discord has no delete, so calling one off is a
+    /// status of 4 and the event stays in the list where people can see it was called off
+    pub status: Option<u8>,
+}
+
+impl ScheduledEventEdit {
+    /// the body, with only the fields that were named in it
+    fn body(&self) -> Value {
+        let mut body = serde_json::Map::new();
+        if let Some(name) = &self.name {
+            body.insert("name".to_owned(), Value::String(name.clone()));
+        }
+        if let Some(description) = &self.description {
+            body.insert("description".to_owned(), Value::String(description.clone()));
+        }
+        if let Some(start) = &self.start {
+            body.insert("scheduled_start_time".to_owned(), Value::String(start.clone()));
+        }
+        if let Some(end) = &self.end {
+            body.insert("scheduled_end_time".to_owned(), Value::String(end.clone()));
+        }
+        if let Some(location) = &self.location {
+            body.insert(
+                "entity_metadata".to_owned(),
+                serde_json::json!({ "location": location }),
+            );
+        }
+        if let Some(status) = self.status {
+            body.insert("status".to_owned(), Value::from(status));
+        }
+        Value::Object(body)
+    }
+}
+
+/// whether a string is an iso instant rather than a bare date or a time of day.
+///
+/// discord wants `2027-01-02T20:00:00+05:30` or its Z form and answers anything else with a
+/// 400 that does not say which field it minded, so the shape is checked here: a date, then a
+/// `T`, then a time, and something for the zone after it
+fn looks_like_an_instant(said: &str) -> bool {
+    let Some((date, rest)) = said.split_once('T') else {
+        return false;
+    };
+    let date_parts: Vec<&str> = date.split('-').collect();
+    if date_parts.len() != 3 || date_parts.iter().any(|part| part.len() < 2) {
+        return false;
+    }
+    if !date_parts.iter().all(|part| part.chars().all(|c| c.is_ascii_digit())) {
+        return false;
+    }
+    // the zone is written three ways: `+05:30`, `-05:00`, and `Z` for utc. the Z one has
+    // nothing after it, so it cannot be found by splitting on the letter and reading what
+    // follows - that would leave an empty zone and refuse every utc timestamp discord sends
+    let (time, zone) = if let Some((time, zone)) = rest.split_once('+') {
+        (time, zone)
+    } else if let Some((time, zone)) = rest.split_once('-') {
+        (time, zone)
+    } else if let Some(time) = rest.strip_suffix('Z') {
+        (time, "Z")
+    } else {
+        return false;
+    };
+    let time_parts: Vec<&str> = time.split(':').collect();
+    if time_parts.len() < 2 || time_parts.iter().any(|part| part.is_empty()) {
+        return false;
+    }
+    !zone.is_empty() && time_parts.iter().all(|part| part.chars().all(|c| c.is_ascii_digit() || c == '.'))
+}
+
 /// changing a sticker: what it is called, what it is for, and the words it is found by
 #[derive(Debug, Clone, Default)]
 pub struct StickerEdit {
@@ -933,6 +1028,113 @@ impl Rest {
         let body = serde_json::json!({ "answer_ids": answers });
         let _: Value =
             self.request(Method::Put, Route::PollVote, &path, Some(channel.0), Some(body), None).await?;
+        Ok(())
+    }
+
+    /// what a server has scheduled, with how many said they are coming
+    pub async fn scheduled_events(
+        &self,
+        guild: GuildId,
+    ) -> Result<Vec<crate::model::ScheduledEvent>, Error> {
+        let path = format!("/guilds/{guild}/scheduled-events?with_user_count=true");
+        let answer: Value = self
+            .request(Method::Get, Route::GuildScheduledEvents, &path, Some(guild.0), None, None)
+            .await?;
+        serde_json::from_value(answer)
+            .map_err(|e| Error::Protocol(format!("scheduled events: the answer was not a list: {e}")))
+    }
+
+    /// schedule an event that happens somewhere named in words.
+    ///
+    /// this makes an external one, entity type 3 with a place, because an event in a voice or
+    /// stage channel is a different shape and wants a channel id the caller would have to know
+    /// to pass. the start is an iso timestamp and is checked for looking like one: discord
+    /// answers a bare date with a 400 that does not say which field it minded
+    pub async fn create_scheduled_event(
+        &self,
+        guild: GuildId,
+        name: &str,
+        description: Option<&str>,
+        start: &str,
+        end: Option<&str>,
+        location: &str,
+    ) -> Result<crate::model::ScheduledEvent, Error> {
+        if name.trim().is_empty() {
+            return Err(Error::Internal("a scheduled event needs a name".to_owned()));
+        }
+        if location.trim().is_empty() {
+            return Err(Error::Internal("a scheduled event needs a place".to_owned()));
+        }
+        if !looks_like_an_instant(start) {
+            return Err(Error::Internal(format!(
+                "a start is an iso timestamp, and {start:?} is not one"
+            )));
+        }
+        if let Some(end) = end {
+            if !looks_like_an_instant(end) {
+                return Err(Error::Internal(format!(
+                    "an end is an iso timestamp, and {end:?} is not one"
+                )));
+            }
+        }
+        let mut body = serde_json::Map::new();
+        body.insert("name".to_owned(), Value::String(name.to_owned()));
+        body.insert("scheduled_start_time".to_owned(), Value::String(start.to_owned()));
+        body.insert("privacy_level".to_owned(), Value::from(2));
+        body.insert("entity_type".to_owned(), Value::from(3));
+        body.insert(
+            "entity_metadata".to_owned(),
+            serde_json::json!({ "location": location }),
+        );
+        if let Some(description) = description {
+            body.insert("description".to_owned(), Value::String(description.to_owned()));
+        }
+        if let Some(end) = end {
+            body.insert("scheduled_end_time".to_owned(), Value::String(end.to_owned()));
+        }
+        let path = format!("/guilds/{guild}/scheduled-events");
+        let answer: Value = self
+            .request(
+                Method::Post,
+                Route::GuildScheduledEventCreate,
+                &path,
+                Some(guild.0),
+                Some(Value::Object(body)),
+                None,
+            )
+            .await?;
+        serde_json::from_value(answer)
+            .map_err(|e| Error::Protocol(format!("scheduled event: the answer was not one: {e}")))
+    }
+
+    /// change a scheduled event, or call it off
+    pub async fn edit_scheduled_event(
+        &self,
+        guild: GuildId,
+        event: &str,
+        edit: &ScheduledEventEdit,
+    ) -> Result<crate::model::ScheduledEvent, Error> {
+        let path = format!("/guilds/{guild}/scheduled-events/{event}");
+        let answer: Value = self
+            .request(
+                Method::Patch,
+                Route::GuildScheduledEvent,
+                &path,
+                Some(guild.0),
+                Some(edit.body()),
+                None,
+            )
+            .await?;
+        serde_json::from_value(answer)
+            .map_err(|e| Error::Protocol(format!("scheduled event: the answer was not one: {e}")))
+    }
+
+    /// remove a scheduled event
+    pub async fn delete_scheduled_event(&self, guild: GuildId, event: &str) -> Result<(), Error> {
+        let path = format!("/guilds/{guild}/scheduled-events/{event}");
+        let _: Value = self
+            .request(Method::Delete, Route::GuildScheduledEventDelete, &path, Some(guild.0), None, None)
+            .await?;
         Ok(())
     }
 
@@ -3546,6 +3748,21 @@ mod tests {
     }
 
     #[test]
+    fn a_scheduled_start_has_to_be_an_instant_and_a_z_one_counts() {
+        for good in [
+            "2027-01-09T20:00:00+05:30",
+            "2027-01-09T20:00:00Z",
+            "2027-01-09T20:00:00.000Z",
+            "2027-01-09T14:30:00-05:00",
+        ] {
+            assert!(super::looks_like_an_instant(good), "{good} was refused");
+        }
+        // a bare date is the one discord answers with a 400 about, and so is a time of day
+        for bad in ["2027-01-09", "20:00:00Z", "", "2027-01-09T20:00:00", "tomorrow"] {
+            assert!(!super::looks_like_an_instant(bad), "{bad} was taken as an instant");
+        }
+    }
+
     fn an_invite_code_comes_out_of_a_link_or_a_bare_code() {
         for pasted in [
             "abc123",

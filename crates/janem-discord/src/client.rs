@@ -156,6 +156,50 @@ pub enum Command {
         /// the guild, when the whole server's are wanted
         guild_id: Option<GuildId>,
     },
+    /// ask what a server has scheduled
+    ScheduledEvents {
+        /// correlation id
+        nonce: String,
+        /// which server
+        guild_id: GuildId,
+    },
+    /// schedule an event somewhere named in words
+    ScheduledEventCreate {
+        /// correlation id
+        nonce: String,
+        /// which server
+        guild_id: GuildId,
+        /// what it is called
+        name: String,
+        /// what it is for
+        description: Option<String>,
+        /// when it starts, as an iso timestamp
+        start: String,
+        /// when it ends, when it has an end
+        end: Option<String>,
+        /// where it is
+        location: String,
+    },
+    /// change a scheduled event
+    ScheduledEventEdit {
+        /// correlation id
+        nonce: String,
+        /// which server
+        guild_id: GuildId,
+        /// which event
+        event: String,
+        /// what to set. a field left out is a field left alone
+        edit: crate::rest::ScheduledEventEdit,
+    },
+    /// remove a scheduled event
+    ScheduledEventDelete {
+        /// correlation id
+        nonce: String,
+        /// which server
+        guild_id: GuildId,
+        /// which event
+        event: String,
+    },
     /// set or clear this account's custom status
     CustomStatus {
         /// correlation id
@@ -908,6 +952,22 @@ pub enum ClientEvent {
         nonce: String,
         /// as discord keeps them
         webhooks: Vec<crate::model::Webhook>,
+    },
+    /// what a server has scheduled
+    ScheduledEvents {
+        /// correlation id
+        nonce: String,
+        /// which server
+        guild_id: GuildId,
+        /// as discord keeps them
+        events: Vec<crate::model::ScheduledEvent>,
+    },
+    /// a scheduled event was made or changed, and this is what it is now
+    ScheduledEventChanged {
+        /// correlation id
+        nonce: String,
+        /// as discord answered
+        event: crate::model::ScheduledEvent,
     },
     /// the boosts this account has
     BoostSlots {
@@ -3193,6 +3253,46 @@ async fn handle_command(
                 Err(error) => fail(nonce, error).await,
             }
         }
+        Command::ScheduledEvents { nonce, guild_id } => match rest.scheduled_events(guild_id).await {
+            Ok(events) => {
+                let _ = events.send(ClientEvent::ScheduledEvents { nonce, guild_id, events }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
+        Command::ScheduledEventCreate { nonce, guild_id, name, description, start, end, location } => {
+            match rest
+                .create_scheduled_event(
+                    guild_id,
+                    &name,
+                    description.as_deref(),
+                    &start,
+                    end.as_deref(),
+                    &location,
+                )
+                .await
+            {
+                Ok(event) => {
+                    let _ = events.send(ClientEvent::ScheduledEventChanged { nonce, event }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::ScheduledEventEdit { nonce, guild_id, event, edit } => {
+            match rest.edit_scheduled_event(guild_id, &event, &edit).await {
+                Ok(changed) => {
+                    let _ = events.send(ClientEvent::ScheduledEventChanged { nonce, event: changed }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::ScheduledEventDelete { nonce, guild_id, event } => {
+            match rest.delete_scheduled_event(guild_id, &event).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
         // discord answers this one with no body at all, so there is nothing to carry back
         Command::CustomStatus { nonce, text, emoji, expires_at } => {
             match rest
@@ -5100,6 +5200,130 @@ mod tests {
             .expect("nothing came of it")
             .unwrap();
         assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+    }
+
+    #[tokio::test]
+    async fn a_scheduled_event_is_made_with_a_place_and_called_off_by_a_status() {
+        let (base, mut asked) = answering(&[
+            ("GET /guilds/10/scheduled-events", r#"[{ "id": "3", "name": "film night", "entity_type": 3, "entity_metadata": { "location": "the flat" }, "status": 1, "user_count": 4 }]"#),
+            ("POST /guilds/10/scheduled-events", r#"{ "id": "3", "name": "film night", "entity_type": 3, "entity_metadata": { "location": "the flat" }, "status": 1 }"#),
+            ("PATCH /guilds/10/scheduled-events/3", r#"{ "id": "3", "name": "film night", "status": 4 }"#),
+            ("DELETE /guilds/10/scheduled-events/3", "null"),
+        ])
+        .await;
+        let mut bench = bench(&base);
+
+        bench
+            .commands
+            .send(Command::ScheduledEvents { nonce: "l".into(), guild_id: GuildId(10) })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        match &came {
+            ClientEvent::ScheduledEvents { events, .. } => {
+                assert_eq!(events.len(), 1);
+                assert_eq!(events[0].name, "film night");
+                assert_eq!(events[0].user_count, Some(4));
+                // an external event says where it is in words rather than by a channel
+                assert_eq!(events[0].where_it_is(), "the flat");
+            }
+            other => panic!("a list was asked for: {other:?}"),
+        }
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("GET /guilds/10/scheduled-events"), "{heard}");
+        // the count is asked for, or every event arrives saying nobody is coming
+        assert!(heard.contains("with_user_count=true"), "{heard}");
+
+        bench
+            .commands
+            .send(Command::ScheduledEventCreate {
+                nonce: "c".into(),
+                guild_id: GuildId(10),
+                name: "film night".into(),
+                description: None,
+                start: "2027-01-09T20:00:00+05:30".into(),
+                end: None,
+                location: "the flat".into(),
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::ScheduledEventChanged { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        // type 3 with a place, and no channel id: an event in a channel is a different shape
+        assert_eq!(said["entity_type"], serde_json::json!(3), "{said}");
+        assert_eq!(said["entity_metadata"]["location"], "the flat", "{said}");
+        assert!(said.get("channel_id").is_none(), "{said}");
+        assert_eq!(said["scheduled_start_time"], "2027-01-09T20:00:00+05:30", "{said}");
+
+        // calling one off is a status, because discord keeps it in the list afterwards
+        bench
+            .commands
+            .send(Command::ScheduledEventEdit {
+                nonce: "e".into(),
+                guild_id: GuildId(10),
+                event: "3".into(),
+                edit: crate::rest::ScheduledEventEdit { status: Some(4), ..Default::default() },
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::ScheduledEventChanged { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        assert_eq!(said, serde_json::json!({ "status": 4 }), "{said}");
+
+        bench
+            .commands
+            .send(Command::ScheduledEventDelete { nonce: "d".into(), guild_id: GuildId(10), event: "3".into() })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+
+        // a bare date is not a start, and it is refused before it becomes a request
+        bench
+            .commands
+            .send(Command::ScheduledEventCreate {
+                nonce: "x".into(),
+                guild_id: GuildId(10),
+                name: "film night".into(),
+                description: None,
+                start: "2027-01-09".into(),
+                end: None,
+                location: "the flat".into(),
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandFailed { .. }), "{came:?}");
     }
 
     #[tokio::test]

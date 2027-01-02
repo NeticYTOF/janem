@@ -59,7 +59,7 @@ administration set: nothing compiled since 09:00, first build 04:00.
 | --- | --- | --- |
 | stage channels: audience, request to speak, become a speaker | stage channels are read (`model.rs`, `state.rs`) and stage audio goes through `voice/noise.rs`, but there is no audience action | `PUT /guilds/{g}/members/{u}` with `channel_id` plus a stage-specific request route; a stage row in the call bar |
 | soundboard | none | `GET /soundboard-default-sounds`, `POST /channels/{c}/send-soundboard-sound`; needs the dave/voice tree |
-| scheduled events | none (`scheduled-events`: 0) | `GET/POST /guilds/{g}/scheduled-events`, and a row in the channel list |
+| scheduled events | `ScheduledEvents`, `ScheduledEventCreate`, `ScheduledEventEdit`, `ScheduledEventDelete` (`ScheduledEvent` in `model.rs`); external events only, with a place in words | a row in the channel list and a start-time picker; an event in a voice or stage channel is a different shape and is not made yet |
 | choose input and output device, voice region | none | the audio feature owns device selection; there is no screen for it |
 | stream quality and which window to share | share exists (`ShareScreen`, `WatchShare`) | the picker lives in the platform capture layer; the client only says on or off |
 

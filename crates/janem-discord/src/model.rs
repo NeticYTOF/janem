@@ -621,6 +621,60 @@ pub struct InviteChannel {
     pub kind: u8,
 }
 
+/// something a server has said is going to happen, and when
+///
+/// a scheduled event is either external - a place named in words, which is what this crate
+/// makes - or in a voice or stage channel, which is what `channel_id` carries. the times are
+/// the iso strings discord sends rather than parsed instants: what a screen shows is the
+/// string discord wrote, and turning it into a local time is the screen's business
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ScheduledEvent {
+    #[serde(default, deserialize_with = "or_default")]
+    pub id: String,
+    #[serde(default, deserialize_with = "or_default")]
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    /// when it starts, as discord writes it
+    #[serde(default)]
+    pub scheduled_start_time: Option<String>,
+    /// when it ends, when it was given an end
+    #[serde(default)]
+    pub scheduled_end_time: Option<String>,
+    /// 1 for a stage, 2 for voice, 3 for somewhere else
+    #[serde(rename = "entity_type", default, deserialize_with = "or_default")]
+    pub entity_type: u8,
+    /// 1 scheduled, 2 active, 3 finished, 4 cancelled
+    #[serde(default, deserialize_with = "or_default")]
+    pub status: u8,
+    /// where it is, in words, for one that is not in a channel
+    #[serde(default)]
+    pub entity_metadata: Option<ScheduledEventPlace>,
+    /// the channel it is in, for one that is
+    #[serde(default)]
+    pub channel_id: Option<String>,
+    /// how many said they are coming
+    #[serde(default)]
+    pub user_count: Option<u32>,
+}
+
+impl ScheduledEvent {
+    /// where it is, whichever kind it is
+    pub fn where_it_is(&self) -> String {
+        if let Some(place) = self.entity_metadata.as_ref().and_then(|meta| meta.location.as_deref()) {
+            return place.to_owned();
+        }
+        self.channel_id.clone().unwrap_or_default()
+    }
+}
+
+/// where a scheduled event that is not in a channel happens
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ScheduledEventPlace {
+    #[serde(default)]
+    pub location: Option<String>,
+}
+
 /// a poll on a message
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Poll {

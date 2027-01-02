@@ -112,6 +112,20 @@ places that already say why - a progress note dropped on a full channel because 
 a moment away, a signal sent to a receiver that has gone, a corrupt line skipped in the
 history - are the model, and the sweep for the rest is in the commits of 2 January.
 
+**A field declared, read and written by nothing is not in this tree.** That is the shape
+that made a settings row which could never appear on the other project. `App` has 208 public
+fields and every one has a write path: an assignment through it, or a mutation through it
+(`.insert`, `.push`, `.borrow_mut`, `.set`, `.replace`, `.take`, `.clear`, `.extend`,
+`.remove`, `.get_mut`, `.write`, `.lock`, `.entry`). The cache's 35 fields are the same, with
+`max_messages` written once where it is made and `emoji_turn` incremented rather than
+assigned. The method's limit, so it is not read as more than it is: a field only ever replaced
+wholesale in a struct literal would look unwritten to this check.
+
+**And no subtraction on a count that can go below zero.** Every `.len() - n` and every count
+subtraction found by grep in the discord crate was read with its guard: a drain guarded by
+`len() > room`, an index taken immediately after a push, a `saturating_sub` that is then moved
+forward to a newline, and a fragment loop whose offset is always below the length.
+
 **Units were checked, and are clean.** Every time that crosses a boundary was read on both
 sides: the account's age is seconds everywhere, with the snowflake's milliseconds divided by
 a thousand in one place and `barred` comparing it against `chrono::timestamp()`; a

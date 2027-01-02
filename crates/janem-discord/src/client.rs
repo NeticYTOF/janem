@@ -108,6 +108,26 @@ pub enum Command {
         /// who
         user_id: UserId,
     },
+    /// ban somebody from a guild
+    BanMember {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// who
+        user_id: UserId,
+        /// why, for the audit log
+        reason: Option<String>,
+    },
+    /// lift a ban
+    UnbanMember {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// who
+        user_id: UserId,
+    },
     /// react with a unicode glyph or a `name:id` custom emoji
     AddReaction {
         /// correlation id
@@ -2670,6 +2690,24 @@ async fn handle_command(
                 Err(error) => fail(nonce, error).await,
             }
         }
+        // a ban and a lift are the same shape as a kick: discord answers with no body, and the
+        // gateway's ban add and ban remove are what say it happened
+        Command::BanMember { nonce, guild_id, user_id, reason } => {
+            match rest.ban_member(guild_id, user_id, reason.as_deref()).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::UnbanMember { nonce, guild_id, user_id } => {
+            match rest.unban_member(guild_id, user_id).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
         Command::AddReaction { nonce, channel_id, message_id, emoji } => {
             // picking one you already put there takes it back
             let mine = cache.read(|cache| {
@@ -3524,6 +3562,62 @@ mod tests {
             .expect("nothing was sent")
             .unwrap();
         assert!(heard.starts_with("DELETE /guilds/10/members/7"), "{heard}");
+    }
+
+    #[tokio::test]
+    async fn a_ban_asks_discord_and_carries_the_reason_it_was_given() {
+        let (base, mut asked) = answering(&[("PUT /guilds/10/bans/7", "null")]).await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::BanMember {
+                nonce: "b".into(),
+                guild_id: GuildId(10),
+                user_id: UserId(7),
+                reason: Some("spamming the help channel".to_owned()),
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("PUT /guilds/10/bans/7"), "{heard}");
+        // the reason is a header and not a body: discord reads it from there, and a reason sent
+        // in the body is ignored, which would leave the audit log saying a ban with no reason
+        let lower = heard.to_lowercase();
+        assert!(lower.contains("x-audit-log-reason:"), "{heard}");
+        assert!(lower.contains("spamming the help channel"), "{heard}");
+    }
+
+    #[tokio::test]
+    async fn lifting_a_ban_is_a_delete_on_the_same_path() {
+        let (base, mut asked) = answering(&[("DELETE /guilds/10/bans/7", "null")]).await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::UnbanMember {
+                nonce: "u".into(),
+                guild_id: GuildId(10),
+                user_id: UserId(7),
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("DELETE /guilds/10/bans/7"), "{heard}");
     }
 
     #[test]

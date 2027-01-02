@@ -54,6 +54,10 @@ pub enum Route {
     GuildMemberSearch,
     /// one member of a guild, when something is being done to them rather than read
     GuildMember,
+    /// banning somebody from a guild
+    GuildBanAdd,
+    /// lifting that ban
+    GuildBanRemove,
     /// one channel
     Channel,
     /// messages in a channel
@@ -143,6 +147,8 @@ impl Route {
             Self::GuildMembers => "GET /guilds/{guild}/members",
             Self::GuildMemberSearch => "GET /guilds/{guild}/members/search",
             Self::GuildMember => "DELETE /guilds/{guild}/members/{user}",
+            Self::GuildBanAdd => "PUT /guilds/{guild}/bans/{user}",
+            Self::GuildBanRemove => "DELETE /guilds/{guild}/bans/{user}",
             Self::Channel => "GET /channels/{channel}",
             Self::ChannelMessages => "GET /channels/{channel}/messages",
             Self::MessageSend => "POST /channels/{channel}/messages",
@@ -520,6 +526,33 @@ impl Rest {
         let path = format!("/guilds/{guild}/members/{user}");
         let _: Value = self
             .request(Method::Delete, Route::GuildMember, &path, Some(guild.0), None, None)
+            .await?;
+        Ok(())
+    }
+
+    /// ban somebody from a guild, with the reason discord keeps in its audit log
+    ///
+    /// the reason is not in the body: discord reads it from the audit log reason header, which
+    /// is why `request` takes one. a ban without a reason sends none rather than an empty one,
+    /// since an empty header is a reason that reads as blank in the log
+    pub async fn ban_member(
+        &self,
+        guild: GuildId,
+        user: UserId,
+        reason: Option<&str>,
+    ) -> Result<(), Error> {
+        let path = format!("/guilds/{guild}/bans/{user}");
+        let _: Value = self
+            .request(Method::Put, Route::GuildBanAdd, &path, Some(guild.0), None, reason)
+            .await?;
+        Ok(())
+    }
+
+    /// lift a ban, which discord answers with no body either
+    pub async fn unban_member(&self, guild: GuildId, user: UserId) -> Result<(), Error> {
+        let path = format!("/guilds/{guild}/bans/{user}");
+        let _: Value = self
+            .request(Method::Delete, Route::GuildBanRemove, &path, Some(guild.0), None, None)
             .await?;
         Ok(())
     }

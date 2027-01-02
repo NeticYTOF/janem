@@ -1667,6 +1667,96 @@ mod tests {
         assert!(!poll.allow_multiselect);
     }
 
+    /// a member as discord sends one, every field read. all ten are defaulted, so a fixture
+    /// that spells one wrongly parses into a member that says nothing about it
+    #[test]
+    fn a_member_is_read_field_by_field() {
+        let raw = serde_json::json!({
+            "user": { "id": "9", "username": "aarav" },
+            "nick": "a",
+            "roles": ["10", "11"],
+            "joined_at": "2026-01-01T00:00:00+00:00",
+            "premium_since": "2026-02-01T00:00:00+00:00",
+            "deaf": false,
+            "mute": true,
+            "communication_disabled_until": "2026-03-01T00:00:00+00:00",
+            "pending": true,
+            "flags": 2
+        });
+        let member: Member = serde_json::from_value(raw).expect("a member reads");
+        assert_eq!(member.user.expect("the user").id, UserId(9));
+        assert_eq!(member.nick.as_deref(), Some("a"));
+        assert_eq!(member.roles, vec![RoleId(10), RoleId(11)], "the roles are read as ids");
+        assert_eq!(member.joined_at.as_deref(), Some("2026-01-01T00:00:00+00:00"));
+        assert_eq!(member.premium_since.as_deref(), Some("2026-02-01T00:00:00+00:00"));
+        assert_eq!(member.deaf, Some(false), "a deaf member is not a member with no answer");
+        assert_eq!(member.mute, Some(true));
+        assert_eq!(
+            member.communication_disabled_until.as_deref(),
+            Some("2026-03-01T00:00:00+00:00")
+        );
+        assert!(member.pending);
+        assert_eq!(member.flags, 2);
+    }
+
+    /// the hole, for a member: a renamed `user` leaves a row with nobody in it, and the parse
+    /// succeeds. every place that reads a member has to answer for that, not the parser
+    #[test]
+    fn a_member_field_spelled_another_way_is_a_default_and_not_an_error() {
+        let renamed = serde_json::json!({ "person": { "id": "9", "username": "aarav" } });
+        let member: Member = serde_json::from_value(renamed).expect("a lenient parse");
+        assert!(member.user.is_none(), "`person` is not `user`");
+        assert!(member.roles.is_empty());
+        assert_eq!(member.flags, 0);
+    }
+
+    /// an invite preview, every field read
+    #[test]
+    fn an_invite_is_read_field_by_field() {
+        let raw = serde_json::json!({
+            "code": "abc123",
+            "guild": { "id": "10", "name": "the place", "description": "what it is for" },
+            "channel": { "id": "11", "name": "general", "type": 0 },
+            "member_count": 42,
+            "presence_count": 7,
+            "uses": 3,
+            "max_uses": 0,
+            "max_age": 86400,
+            "temporary": false
+        });
+        let invite: Invite = serde_json::from_value(raw).expect("an invite reads");
+        assert_eq!(invite.code, "abc123");
+        let guild = invite.guild.expect("the server");
+        assert_eq!(guild.id, "10");
+        assert_eq!(guild.name, "the place");
+        assert_eq!(guild.description.as_deref(), Some("what it is for"));
+        let channel = invite.channel.expect("the channel");
+        assert_eq!(channel.id, "11");
+        assert_eq!(channel.name, "general");
+        assert_eq!(channel.kind, 0);
+        assert_eq!(invite.member_count, Some(42));
+        assert_eq!(invite.presence_count, Some(7));
+        assert_eq!(invite.uses, Some(3));
+        assert_eq!(invite.max_uses, Some(0), "zero is no limit, which is a value");
+        assert_eq!(invite.max_age, Some(86400));
+        assert_eq!(invite.temporary, Some(false));
+        assert_eq!(invite.line(), "the place, 42 members");
+    }
+
+    /// and the hole for an invite: a code spelled another way is no code at all, and nothing
+    /// says so. accepting an invite needs the code, so this is the field that matters most
+    #[test]
+    fn an_invite_field_spelled_another_way_is_a_default_and_not_an_error() {
+        let renamed = serde_json::json!({
+            "invite_code": "abc123",
+            "guild": { "id": "10", "name": "the place" }
+        });
+        let invite: Invite = serde_json::from_value(renamed).expect("a lenient parse");
+        assert_eq!(invite.code, "", "`invite_code` is not `code`");
+        assert!(invite.uses.is_none());
+        assert_eq!(invite.line(), "the place", "no count is a line without one");
+    }
+
     #[test]
     fn a_forum_offers_its_tags_and_a_post_carries_theirs() {
         let forum: Channel = serde_json::from_value(serde_json::json!({

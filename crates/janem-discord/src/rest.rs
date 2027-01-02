@@ -933,11 +933,10 @@ impl Rest {
             }
 
             // a place nobody has searched for a while is made ready first, and the answer until
-            // then looks like one with nothing found in it. this retry does not look at the
-            // method, which is safe only because 110000 is search's own code and no other route
-            // answers with it: if a write can ever come back with that code, this is the line
-            // that would send it twice, and it needs a method check before that day
-            if let Some(wait) = not_ready(&text) {
+            // then looks like one with nothing found in it. only a read is asked again: 110000 is
+            // search's own code today, and the day a write can come back with it, this is the line
+            // that would have sent that write twice
+            if let Some(wait) = not_ready(&text).filter(|_| method == Method::Get) {
                 if attempt < 4 {
                     tokio::time::sleep(wait).await;
                     continue;

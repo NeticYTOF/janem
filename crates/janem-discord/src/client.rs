@@ -5520,6 +5520,38 @@ mod tests {
     }
 
     #[test]
+    fn the_audit_numbers_name_what_discord_says_they_name() {
+        // these were checked against discord's own table rather than remembered, because the
+        // remembered version had stickers and events the wrong way round and had a nickname
+        // change where a stage instance goes. an audit row with the wrong words on it is worse
+        // than a row with a number on it
+        for (number, wanted) in [
+            (13, "added a permission overwrite"),
+            (14, "changed a permission overwrite"),
+            (15, "deleted a permission overwrite"),
+            (16, "reordered channels"),
+            (28, "added a bot"),
+            (33, "reordered roles"),
+            (81, "changed an integration"),
+            (82, "removed an integration"),
+            (83, "started a stage"),
+            (85, "ended a stage"),
+            (90, "made a sticker"),
+            (92, "deleted a sticker"),
+            (100, "made an event"),
+            (102, "cancelled an event"),
+            (110, "made a thread"),
+            (140, "made an auto-mod rule"),
+            (142, "deleted an auto-mod rule"),
+            (145, "timed somebody out with auto-mod"),
+        ] {
+            assert_eq!(crate::model::audit_action(number), Some(wanted), "{number}");
+        }
+        // and one discord has not used is not guessed at
+        assert_eq!(crate::model::audit_action(999), None);
+    }
+
+    #[test]
     fn a_burst_reaction_says_so_and_an_ordinary_one_does_not() {
         // the same emoji can be on a message both ways at once, and the count is the whole
         // number: what says which is which is the split

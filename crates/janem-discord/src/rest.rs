@@ -92,6 +92,10 @@ pub enum Route {
     GuildSticker,
     /// removing one
     GuildStickerDelete,
+    /// what an invite leads to, before it is accepted
+    Invite,
+    /// accepting one
+    InviteAccept,
     /// making one
     GuildAutoModRuleCreate,
     /// changing one
@@ -233,6 +237,8 @@ impl Route {
             Self::GuildStickerCreate => "POST /guilds/{guild}/stickers",
             Self::GuildSticker => "PATCH /guilds/{guild}/stickers/{sticker}",
             Self::GuildStickerDelete => "DELETE /guilds/{guild}/stickers/{sticker}",
+            Self::Invite => "GET /invites/{code}",
+            Self::InviteAccept => "POST /invites/{code}",
             Self::GuildChannelCreate => "POST /guilds/{guild}/channels",
             Self::ChannelModify => "PATCH /channels/{channel}",
             Self::ChannelDelete => "DELETE /channels/{channel}",
@@ -617,6 +623,33 @@ impl StickerEdit {
     }
 }
 
+/// the code out of whatever was pasted.
+///
+/// a person joins a server by pasting what they were given, which is a link from discord's own
+/// client (`https://discord.gg/abc`), the same link without its scheme (`discord.gg/abc`), or
+/// the bare code (`abc`). all three are the same code, so the code is taken out here rather
+/// than in whatever draws the field, and anything that is not a code or a link to one is
+/// refused instead of being sent to discord as a path
+pub fn invite_code(pasted: &str) -> Result<String, Error> {
+    let trimmed = pasted.trim().trim_end_matches('/');
+    let last = trimmed.rsplit('/').next().unwrap_or_default();
+    let code = last.split('?').next().unwrap_or_default();
+    let code = code.split('#').next().unwrap_or_default();
+    // discord's codes are letters and digits, sometimes with a dash or an underscore. anything
+    // else in the path would be a different request than the one that was meant
+    let sound = !code.is_empty()
+        && code.len() <= 64
+        && code
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if !sound {
+        return Err(Error::Internal(
+            "that is not an invite code, or a link to one".to_owned(),
+        ));
+    }
+    Ok(code.to_owned())
+}
+
 /// whether a refused request is worth sending again. discord answers 429 without
 /// running the request, so one more try after the wait it named is safe; anything
 /// else is handed back rather than repeated
@@ -891,6 +924,28 @@ impl Rest {
         let body = serde_json::json!({ "answer_ids": answers });
         let _: Value =
             self.request(Method::Put, Route::PollVote, &path, Some(channel.0), Some(body), None).await?;
+        Ok(())
+    }
+
+    /// what an invite leads to, before accepting it. this is what a pasted link is checked
+    /// against: the name and the size, so the person can see where they are going
+    pub async fn invite(&self, code: &str) -> Result<crate::model::Invite, Error> {
+        let code = invite_code(code)?;
+        let path = format!("/invites/{code}");
+        let answer: Value = self.request(Method::Get, Route::Invite, &path, None, None, None).await?;
+        serde_json::from_value(answer)
+            .map_err(|e| Error::Protocol(format!("invite: the answer was not one: {e}")))
+    }
+
+    /// join the server an invite leads to. discord answers with the invite, and the answer is
+    /// dropped: the gateway sends GUILD_CREATE for the server that was joined, which is the
+    /// same road every other server in the list arrived by
+    pub async fn accept_invite(&self, code: &str) -> Result<(), Error> {
+        let code = invite_code(code)?;
+        let path = format!("/invites/{code}");
+        let _: Value = self
+            .request(Method::Post, Route::InviteAccept, &path, None, Some(Value::Object(serde_json::Map::new())), None)
+            .await?;
         Ok(())
     }
 
@@ -3313,6 +3368,28 @@ mod tests {
     }
 
     #[test]
+    fn an_invite_code_comes_out_of_a_link_or_a_bare_code() {
+        for pasted in [
+            "abc123",
+            "abc123/",
+            " abc123 ",
+            "discord.gg/abc123",
+            "https://discord.gg/abc123",
+            "https://discord.gg/abc123/",
+            "https://discord.com/invite/abc123",
+            "https://discord.gg/abc123?event=1",
+            "https://discord.gg/abc123#x",
+            "https://discord.gg/a-b_c",
+        ] {
+            let code = super::invite_code(pasted).expect(pasted);
+            assert!(code == "abc123" || code == "a-b_c", "{pasted} gave {code}");
+        }
+        // and what is not a code or a link to one is refused rather than sent as a path
+        for pasted in ["", "   ", "https://discord.gg/", "https://discord.com/", "not a code", "../users/@me"] {
+            assert!(super::invite_code(pasted).is_err(), "{pasted} was taken as a code");
+        }
+    }
+
     fn a_unicode_emoji_is_percent_encoded() {
         assert_eq!(urlencode("🔥"), "%F0%9F%94%A5");
     }

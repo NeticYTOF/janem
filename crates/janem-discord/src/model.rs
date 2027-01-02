@@ -538,6 +538,66 @@ impl Sticker {
     }
 }
 
+/// an invite, seen before it is accepted: enough to say what it leads to
+///
+/// this is the preview rather than the thing made by `create_invite`: what a person needs
+/// before joining is the server's name, what it is for, and how many people are in it. the
+/// inviter is left out on purpose, because discord sends a whole user object there and a
+/// partial one would make the whole preview fail to parse
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Invite {
+    /// the code, which is the only part accepting it needs
+    #[serde(default, deserialize_with = "or_default")]
+    pub code: String,
+    /// the server it leads to, when it leads to one
+    #[serde(default)]
+    pub guild: Option<InviteGuild>,
+    /// the channel it opens
+    #[serde(default)]
+    pub channel: Option<InviteChannel>,
+    /// how many people are in that server
+    #[serde(default)]
+    pub member_count: Option<u32>,
+    /// how many people are in it right now
+    #[serde(default)]
+    pub presence_count: Option<u32>,
+}
+
+impl Invite {
+    /// what a preview says: the server, and how big it is
+    pub fn line(&self) -> String {
+        let name = self.guild.as_ref().map(|guild| guild.name.clone()).unwrap_or_else(|| "a server".to_owned());
+        match self.member_count {
+            Some(count) => format!("{name}, {count} members"),
+            None => name,
+        }
+    }
+}
+
+/// the server an invite leads to, as much of it as the invite carries
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct InviteGuild {
+    #[serde(default, deserialize_with = "or_default")]
+    pub id: String,
+    #[serde(default, deserialize_with = "or_default")]
+    pub name: String,
+    /// what the server is for, which public ones fill in
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+/// the channel an invite opens
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct InviteChannel {
+    #[serde(default, deserialize_with = "or_default")]
+    pub id: String,
+    #[serde(default, deserialize_with = "or_default")]
+    pub name: String,
+    /// discord's channel type, as a number
+    #[serde(rename = "type", default, deserialize_with = "or_default")]
+    pub kind: u8,
+}
+
 /// a poll on a message
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Poll {

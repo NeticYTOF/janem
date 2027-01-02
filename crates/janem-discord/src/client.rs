@@ -156,6 +156,20 @@ pub enum Command {
         /// the guild, when the whole server's are wanted
         guild_id: Option<GuildId>,
     },
+    /// ask what an invite leads to, before joining it
+    InvitePreview {
+        /// correlation id
+        nonce: String,
+        /// a link or a bare code, as it was pasted
+        code: String,
+    },
+    /// join the server an invite leads to
+    AcceptInvite {
+        /// correlation id
+        nonce: String,
+        /// a link or a bare code, as it was pasted
+        code: String,
+    },
     /// make a sticker in a guild
     StickerCreate {
         /// correlation id
@@ -831,6 +845,13 @@ pub enum ClientEvent {
         nonce: String,
         /// as discord keeps them
         webhooks: Vec<crate::model::Webhook>,
+    },
+    /// what an invite leads to
+    InvitePreview {
+        /// correlation id
+        nonce: String,
+        /// as discord answered
+        invite: crate::model::Invite,
     },
     /// a sticker was made or changed, and this is what it is now. the gateway does not tell
     /// this crate about sticker changes - GUILD_STICKERS_UPDATE is not handled - so the answer
@@ -3099,6 +3120,20 @@ async fn handle_command(
                 Err(error) => fail(nonce, error).await,
             }
         }
+        Command::InvitePreview { nonce, code } => match rest.invite(&code).await {
+            Ok(invite) => {
+                let _ = events.send(ClientEvent::InvitePreview { nonce, invite }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
+        // joining answers with nothing: the gateway sends GUILD_CREATE for the new server,
+        // which is how every other server in the list arrived
+        Command::AcceptInvite { nonce, code } => match rest.accept_invite(&code).await {
+            Ok(()) => {
+                let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
         Command::StickerCreate { nonce, guild_id, name, description, tags, picture } => {
             match rest.create_sticker(guild_id, &name, &description, &tags, &picture).await {
                 Ok(sticker) => {
@@ -4934,6 +4969,67 @@ mod tests {
             .expect("nothing came of it")
             .unwrap();
         assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+    }
+
+    #[tokio::test]
+    async fn an_invite_is_previewed_from_a_pasted_link_and_joined_by_its_code() {
+        // what a person pastes is a link, and what the request needs is the code at the end
+        let (base, mut asked) = answering(&[
+            ("GET /invites/abc123", r#"{ "code": "abc123", "guild": { "id": "10", "name": "the server" }, "channel": { "id": "11", "name": "general", "type": 0 }, "member_count": 412 }"#),
+            ("POST /invites/abc123", "null"),
+        ])
+        .await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::InvitePreview { nonce: "p".into(), code: "https://discord.gg/abc123".into() })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        match &came {
+            ClientEvent::InvitePreview { invite, .. } => {
+                assert_eq!(invite.guild.as_ref().map(|guild| guild.name.as_str()), Some("the server"));
+                assert_eq!(invite.member_count, Some(412));
+                assert_eq!(invite.line(), "the server, 412 members");
+            }
+            other => panic!("a preview was asked for: {other:?}"),
+        }
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("GET /invites/abc123"), "{heard}");
+
+        bench
+            .commands
+            .send(Command::AcceptInvite { nonce: "a".into(), code: "discord.gg/abc123".into() })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("POST /invites/abc123"), "{heard}");
+
+        // something that is not a code is refused before it becomes a request
+        bench
+            .commands
+            .send(Command::AcceptInvite { nonce: "b".into(), code: "not a code".into() })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandFailed { .. }), "{came:?}");
     }
 
     #[tokio::test]

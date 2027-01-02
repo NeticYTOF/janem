@@ -10733,6 +10733,29 @@ mod tests {
     }
 
     #[test]
+    fn a_channels_rows_offer_an_invite() {
+        // an invite is the one administrative thing janem can do, and it is a row rather than a
+        // key: nothing in the keymap should have to carry it
+        let mut app = main_app();
+        app.channel_index = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| !row.is_category && !row.is_voice)
+            .expect("a text channel");
+        app.open_overlay(OverlayKind::RowActions);
+        let labels: Vec<String> = app
+            .overlay
+            .as_ref()
+            .expect("the rows")
+            .items
+            .iter()
+            .map(|item| item.label.clone())
+            .collect();
+        assert!(labels.contains(&"make an invite".to_owned()), "{labels:?}");
+    }
+
+    #[test]
     fn the_actions_offer_to_go_to_the_message_a_reply_answers() {
         let mut app = main_app();
         // a message that answers the one before it

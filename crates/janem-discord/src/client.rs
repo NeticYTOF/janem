@@ -147,6 +147,26 @@ pub enum Command {
         /// which guild
         guild_id: GuildId,
     },
+    /// make a role, or change one
+    RoleEdit {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// which role, or none to make a new one
+        role_id: Option<crate::ids::RoleId>,
+        /// what to set. a field left out is a field left alone
+        edit: crate::rest::RoleEdit,
+    },
+    /// remove a role
+    DeleteRole {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// which role
+        role_id: crate::ids::RoleId,
+    },
     /// put a role on somebody, or take it off
     MemberRole {
         /// correlation id
@@ -599,6 +619,15 @@ pub enum ClientEvent {
         nonce: String,
         /// the code, which is what goes after `discord.gg/`
         code: String,
+    },
+    /// a role was made or changed, and this is what it is now
+    RoleChanged {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// as discord answered, which is what the role is now
+        role: crate::model::Role,
     },
     /// the roles a guild has, highest first
     Roles {
@@ -2786,6 +2815,28 @@ async fn handle_command(
             }
             Err(error) => fail(nonce, error).await,
         },
+        // making a role and changing one are the same request with one field different, and
+        // both answer with the role as it now is, so both answer with the same event
+        Command::RoleEdit { nonce, guild_id, role_id, edit } => {
+            let done = match role_id {
+                Some(role_id) => rest.edit_role(guild_id, role_id, &edit).await,
+                None => rest.create_role(guild_id, &edit).await,
+            };
+            match done {
+                Ok(role) => {
+                    let _ = events.send(ClientEvent::RoleChanged { nonce, guild_id, role }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::DeleteRole { nonce, guild_id, role_id } => {
+            match rest.delete_role(guild_id, role_id).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
         Command::MemberRole { nonce, guild_id, user_id, role_id, on } => {
             match rest.member_role(guild_id, user_id, role_id, on).await {
                 Ok(()) => {
@@ -3918,6 +3969,98 @@ mod tests {
                 "{heard}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn changing_one_field_of_a_role_sends_only_that_field() {
+        let role = r#"{ "id": "31", "name": "moderator", "color": 255, "position": 3, "permissions": "1024" }"#;
+        let (base, mut asked) = answering(&[
+            ("POST /guilds/10/roles", role),
+            ("PATCH /guilds/10/roles/31", role),
+        ])
+        .await;
+        let mut bench = bench(&base);
+        // a new role with nothing but a name: everything else is discord's default
+        bench
+            .commands
+            .send(Command::RoleEdit {
+                nonce: "c".into(),
+                guild_id: GuildId(10),
+                role_id: None,
+                edit: crate::rest::RoleEdit { name: Some("moderator".to_owned()), ..Default::default() },
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        match &came {
+            ClientEvent::RoleChanged { nonce, role, .. } => {
+                assert_eq!(nonce, "c");
+                assert_eq!(role.id.0, 31);
+            }
+            other => panic!("a role was made: {other:?}"),
+        }
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("POST /guilds/10/roles"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        assert_eq!(said, serde_json::json!({ "name": "moderator" }), "only the field that was named");
+
+        // and an edit that names only the colour sends only the colour: an absent field is a
+        // field discord leaves alone, so it must not be in the body at all
+        bench
+            .commands
+            .send(Command::RoleEdit {
+                nonce: "e".into(),
+                guild_id: GuildId(10),
+                role_id: Some(crate::ids::RoleId(31)),
+                edit: crate::rest::RoleEdit { color: Some(255), ..Default::default() },
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::RoleChanged { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("PATCH /guilds/10/roles/31"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        assert_eq!(said, serde_json::json!({ "color": 255 }), "only the field that was named");
+    }
+
+    #[tokio::test]
+    async fn removing_a_role_is_a_delete_that_answers_with_nothing() {
+        let (base, mut asked) = answering(&[("DELETE /guilds/10/roles/31", "null")]).await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::DeleteRole {
+                nonce: "d".into(),
+                guild_id: GuildId(10),
+                role_id: crate::ids::RoleId(31),
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("DELETE /guilds/10/roles/31"), "{heard}");
     }
 
     #[test]

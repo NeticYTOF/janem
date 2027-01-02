@@ -64,6 +64,12 @@ pub enum Route {
     GuildMemberModify,
     /// the roles a guild has, in the order discord keeps them
     GuildRoles,
+    /// making a role
+    GuildRoleCreate,
+    /// changing one
+    GuildRoleModify,
+    /// removing one
+    GuildRoleDelete,
     /// putting one role on one member
     MemberRoleAdd,
     /// taking it off again
@@ -162,6 +168,9 @@ impl Route {
             Self::GuildBans => "GET /guilds/{guild}/bans",
             Self::GuildMemberModify => "PATCH /guilds/{guild}/members/{user}",
             Self::GuildRoles => "GET /guilds/{guild}/roles",
+            Self::GuildRoleCreate => "POST /guilds/{guild}/roles",
+            Self::GuildRoleModify => "PATCH /guilds/{guild}/roles/{role}",
+            Self::GuildRoleDelete => "DELETE /guilds/{guild}/roles/{role}",
             Self::MemberRoleAdd => "PUT /guilds/{guild}/members/{user}/roles/{role}",
             Self::MemberRoleRemove => "DELETE /guilds/{guild}/members/{user}/roles/{role}",
             Self::Channel => "GET /channels/{channel}",
@@ -235,6 +244,49 @@ impl Method {
             Self::Patch => "PATCH",
             Self::Delete => "DELETE",
         }
+    }
+}
+
+/// what to set on a role, field by field
+///
+/// every field is an `Option` because an absent field in this request means "leave this one
+/// alone" rather than "clear it": discord patches only what it is given. so a person changing
+/// a colour cannot clear a name by accident, and there is no way to express "set this to
+/// nothing" for the fields discord will not take a null for anyway
+#[derive(Debug, Clone, Default)]
+pub struct RoleEdit {
+    /// what it is called
+    pub name: Option<String>,
+    /// the colour, as discord packs it
+    pub color: Option<u32>,
+    /// whether it is shown separately in the member list
+    pub hoist: Option<bool>,
+    /// whether people may mention it
+    pub mentionable: Option<bool>,
+    /// the permission bitfield, as the decimal string discord writes it in
+    pub permissions: Option<String>,
+}
+
+impl RoleEdit {
+    /// the body, with only the fields that were named in it
+    fn body(&self) -> Value {
+        let mut body = serde_json::Map::new();
+        if let Some(name) = &self.name {
+            body.insert("name".to_owned(), Value::String(name.clone()));
+        }
+        if let Some(color) = self.color {
+            body.insert("color".to_owned(), Value::from(color));
+        }
+        if let Some(hoist) = self.hoist {
+            body.insert("hoist".to_owned(), Value::Bool(hoist));
+        }
+        if let Some(mentionable) = self.mentionable {
+            body.insert("mentionable".to_owned(), Value::Bool(mentionable));
+        }
+        if let Some(permissions) = &self.permissions {
+            body.insert("permissions".to_owned(), Value::String(permissions.clone()));
+        }
+        Value::Object(body)
     }
 }
 
@@ -568,6 +620,48 @@ impl Rest {
         let path = format!("/guilds/{guild}/bans/{user}");
         let _: Value = self
             .request(Method::Delete, Route::GuildBanRemove, &path, Some(guild.0), None, None)
+            .await?;
+        Ok(())
+    }
+
+    /// make a role
+    pub async fn create_role(
+        &self,
+        guild: GuildId,
+        edit: &RoleEdit,
+    ) -> Result<crate::model::Role, Error> {
+        let path = format!("/guilds/{guild}/roles");
+        let answer: Value = self
+            .request(Method::Post, Route::GuildRoleCreate, &path, Some(guild.0), Some(edit.body()), None)
+            .await?;
+        serde_json::from_value(answer)
+            .map_err(|e| Error::Protocol(format!("create role: the answer was not a role: {e}")))
+    }
+
+    /// change a role, leaving alone every field the edit does not name
+    pub async fn edit_role(
+        &self,
+        guild: GuildId,
+        role: crate::ids::RoleId,
+        edit: &RoleEdit,
+    ) -> Result<crate::model::Role, Error> {
+        let path = format!("/guilds/{guild}/roles/{role}");
+        let answer: Value = self
+            .request(Method::Patch, Route::GuildRoleModify, &path, Some(guild.0), Some(edit.body()), None)
+            .await?;
+        serde_json::from_value(answer)
+            .map_err(|e| Error::Protocol(format!("edit role: the answer was not a role: {e}")))
+    }
+
+    /// remove a role. discord answers with no body, and the gateway says it is gone
+    pub async fn delete_role(
+        &self,
+        guild: GuildId,
+        role: crate::ids::RoleId,
+    ) -> Result<(), Error> {
+        let path = format!("/guilds/{guild}/roles/{role}");
+        let _: Value = self
+            .request(Method::Delete, Route::GuildRoleDelete, &path, Some(guild.0), None, None)
             .await?;
         Ok(())
     }

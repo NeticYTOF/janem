@@ -3837,6 +3837,69 @@ comment and the 10 is the label's own width, which is where the two constants be
 small-window test's "scan a code with your…" comes from `wrap`, so a cut line is dotted rather
 than chopped.
 
+## `ui/popup.rs`, read line by line (no build: the window is closed)
+
+1,281 lines at `6b37778`. Every popup: the drawer that stands on the status line and grows out of
+the composer (`draw`, `:233`), the card that opens beside a message or a person (`place`, `:131`),
+and the picture viewer that takes the whole pane (`draw_picture`, `:554`). Five tests at `:1174`.
+
+**What it is for.** `shape` (`:70`) decides how wide a popup is and whether it is a drawer; `rows`
+(`:738`) turns the filtered items into `Row`s plus the mouse table, the selected row, how many
+lines the cut row needs and what it says whole; `place` puts the card on the screen; `draw` builds
+the whole card on a page buffer of its own and then hands it to `Leaving::lay` (`:188`), which lays
+only as many rows on the screen as the open animation has reached, from the bottom up for a drawer
+and from the top down for a card. `leave` (`:218`) folds the last page away again.
+
+**What it may call.** `app.motion` by key (`popup:{kind:?}`, `leaving`, plus `enter`/`on`),
+`paint::{fill,write,frame,shelf,veil,keys,list,width_of,THUMB}`, `super::{cell_width,fit,person,
+plate,wrap,side::presence}`, `text::{fit_keys,fit_path}`, `app.regions` and `app.popup_area` for
+the mouse, and `app.popup_rows` for what a click on a row opens.
+
+**What a popup can be.** `OverlayKind` decides almost everything: whether it is about a message
+(`about_a_message`, `:41`), whether its descriptions are plumbing rather than words (`hidden`,
+`:707`), whether a row destroys something (`destroys`, `:1020`), and what an empty one says
+(`empty_line`, `:1146`). `Leaving` carries the page, the card, the kind, how open it started
+(`start`, so one popup replacing another starts from the other's size), how many of its rows are
+there from the first frame (`fixed`) and which way it grows.
+
+**1. The hint-fitting loop can spin forever.** `draw_picture` gives way from the middle until the
+keys fit: `while hints.len() > 1 && cell_width(&hints.join("  ")) + 4 > card.width as usize { if
+hints.len() > 2 { hints.remove(hints.len() - 2); } }` (`:693`). With two hints left the guard
+refuses to remove either and the condition is unchanged, so the loop never ends. The avatar preview
+reaches it every time: `sending` builds exactly two hints (`:672`), `"esc keeps the one there"` and
+`"enter sends it"`, which is 42 cells with the margins - so setting a picture on any terminal
+narrower than about 42 columns freezes the client with no message and no way out. The ordinary
+viewer only escapes because its two survivors (`y link`, `esc closes`) come to 22 cells and the
+main screen is never narrower than 24. The intent is in the comment - the way out is the last to
+go - and the fix is the `else { break; }` the `if` was missing.
+
+**2. `empty_line` has three key letters typed into it and no way to ask.** `:1155` says `"no
+threads here, M on a message starts one"`, `:1159` says `"nobody is in the call, v joins a voice
+channel"`, and `:1152`/`:1163` say `enter`. The first two are `Binding::NewThread` and
+`Binding::Voice`, both rebindable; the function is `pub(super) fn empty_line(kind, scope)` and is
+given no `App`, so it cannot look either up. This is the third file with the same shape
+(`side.rs:683`, `side.rs:773`, `talk.rs:1690`) and the one where the fix is a signature change
+rather than a substitution: pass the keymap, or the two labels, from the two call sites
+(`:257` and the palette's own).
+
+**3. The test that looks like it covers the picture card's edges returns before the part that
+breaks.** `a_picture_card_narrower_than_its_own_edges_draws` (`:1210`) draws a 3x4 card, which is
+honest about the subtraction it was written for - but a 3-wide card fails `inner.width < 4` at
+`:605` and `draw_picture` returns there, so nothing after that line is exercised at any size by
+any test. That is why finding 1 has no coverage. A test at 24x10 with `pending_avatar` set would
+both draw and catch it.
+
+Not findings, checked and dropped: `Leaving::lay`'s `clamp((fixed + 2).min(tall), tall)` cannot
+panic because the low bound is itself clamped to `tall`, and its row copies stay inside the page
+because `from` is `tall - shown + row` and `row < shown`; the card is only laid when
+`card.intersection(area) == card` (`:222`), so its writes are inside the buffer; the scroll thumb
+is written at `list.right()`, which is `wide - 1` and so still the last column of the sheet rather
+than one past it; `typing_line`'s caret column is clamped to `end - 1` and its dropped-prefix loop
+clamps its own range, so a line longer than the card cannot index past it; and the `short`/`most`
+arithmetic cannot leave the keys row outside the page because `head` and `foot` alone make `tall`
+at least three.
+
+
 
 
 

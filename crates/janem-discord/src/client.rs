@@ -156,6 +156,17 @@ pub enum Command {
         /// the guild, when the whole server's are wanted
         guild_id: Option<GuildId>,
     },
+    /// set or clear this account's custom status
+    CustomStatus {
+        /// correlation id
+        nonce: String,
+        /// what it says, when it says anything
+        text: Option<String>,
+        /// an emoji to put beside it
+        emoji: Option<String>,
+        /// when it goes away by itself, as an iso timestamp
+        expires_at: Option<String>,
+    },
     /// forward a message into another channel
     ForwardMessage {
         /// correlation id
@@ -3169,6 +3180,18 @@ async fn handle_command(
                 Err(error) => fail(nonce, error).await,
             }
         }
+        // discord answers this one with no body at all, so there is nothing to carry back
+        Command::CustomStatus { nonce, text, emoji, expires_at } => {
+            match rest
+                .set_custom_status(text.as_deref(), emoji.as_deref(), expires_at.as_deref())
+                .await
+            {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
         Command::ForwardMessage { nonce, channel_id, message_id, from } => {
             match rest.forward_message(channel_id, message_id, from, &nonce).await {
                 Ok(message) => {
@@ -5054,6 +5077,59 @@ mod tests {
             .expect("nothing came of it")
             .unwrap();
         assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+    }
+
+    #[tokio::test]
+    async fn a_custom_status_is_set_as_an_object_and_cleared_as_a_null() {
+        let (base, mut asked) = answering(&[("PATCH /users/@me/settings", "null")]).await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::CustomStatus {
+                nonce: "s".into(),
+                text: Some("in a call".into()),
+                emoji: Some("📞".into()),
+                expires_at: None,
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("PATCH /users/@me/settings"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        assert_eq!(
+            said,
+            serde_json::json!({ "custom_status": { "text": "in a call", "emoji_name": "📞" } }),
+            "{said}"
+        );
+
+        // clearing it is a null, which is not the same as an empty object: an empty object
+        // leaves the status where it was, and that is the fault this shape rules out
+        bench
+            .commands
+            .send(Command::CustomStatus { nonce: "c".into(), text: None, emoji: None, expires_at: None })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        assert_eq!(said, serde_json::json!({ "custom_status": null }), "{said}");
     }
 
     #[tokio::test]

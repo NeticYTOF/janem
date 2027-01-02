@@ -96,6 +96,8 @@ pub enum Route {
     Invite,
     /// accepting one
     InviteAccept,
+    /// this account's own settings, which is where a custom status lives
+    UserSettings,
     /// the boosts this account has, and which are spent
     PremiumSlots,
     /// spending one on a server
@@ -243,6 +245,7 @@ impl Route {
             Self::GuildStickerDelete => "DELETE /guilds/{guild}/stickers/{sticker}",
             Self::Invite => "GET /invites/{code}",
             Self::InviteAccept => "POST /invites/{code}",
+            Self::UserSettings => "PATCH /users/@me/settings",
             Self::PremiumSlots => "GET /users/@me/guilds/premium/subscription-slots",
             Self::GuildBoost => "PUT /guilds/{guild}/premium/subscriptions",
             Self::GuildChannelCreate => "POST /guilds/{guild}/channels",
@@ -930,6 +933,41 @@ impl Rest {
         let body = serde_json::json!({ "answer_ids": answers });
         let _: Value =
             self.request(Method::Put, Route::PollVote, &path, Some(channel.0), Some(body), None).await?;
+        Ok(())
+    }
+
+    /// set this account's custom status, or clear it.
+    ///
+    /// discord writes the status as an object and its absence as a null, which is the
+    /// difference this keeps: `Some` sets one, and nothing at all clears it. an empty object
+    /// would leave the old status where it was, which is the fault this shape exists to make
+    /// impossible. `expires_at` is an iso timestamp, and discord clears the status itself when
+    /// it passes
+    pub async fn set_custom_status(
+        &self,
+        text: Option<&str>,
+        emoji: Option<&str>,
+        expires_at: Option<&str>,
+    ) -> Result<(), Error> {
+        let body = match (text, emoji) {
+            (None, None) => serde_json::json!({ "custom_status": Value::Null }),
+            (text, emoji) => {
+                let mut said = serde_json::Map::new();
+                if let Some(text) = text {
+                    said.insert("text".to_owned(), Value::String(text.to_owned()));
+                }
+                if let Some(emoji) = emoji {
+                    said.insert("emoji_name".to_owned(), Value::String(emoji.to_owned()));
+                }
+                if let Some(expires_at) = expires_at {
+                    said.insert("expires_at".to_owned(), Value::String(expires_at.to_owned()));
+                }
+                serde_json::json!({ "custom_status": Value::Object(said) })
+            }
+        };
+        let _: Value = self
+            .request(Method::Patch, Route::UserSettings, "/users/@me/settings", None, Some(body), None)
+            .await?;
         Ok(())
     }
 

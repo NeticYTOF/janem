@@ -14,6 +14,12 @@ given, the tree moved and this document did not: trust the tree.
 `docs/backend-notes.md` holds the backend measurements; `docs/ui-pending-rework.md` holds the long,
 itemised list of UI work already found and what each one needs.
 
+Not checked on that date, and said here rather than left to look checked: the gate's test counts
+(they need a run, and the tree had not been built since 30 December when this was written), the last
+line of the range given for `shape` in `ui/popup.rs`, and whether the number of `OverlayKind`
+variants named below is still the number of variants in the enum. Everything else in this document
+was looked at.
+
 ## Five minutes: what this is
 
 A Discord client that lives in a terminal. One process, two halves:
@@ -152,7 +158,7 @@ everything: a newer version, and that the account is deafened.
 
 **The four columns** (`ui/grid.rs`). Four columns that touch. A narrow window loses one thing at a
 time and always in the same order: the people go, then the servers shrink to initials, then the
-servers go. **The screen gate** (`ui.rs:112-116`) refuses to draw the interface at all below 24x9
+servers go. **The screen gate** (`ui.rs:112-120`) refuses to draw the interface at all below 24x9
 on the main screen and says "needs at least 24x9" instead. That floor is why a card narrower than
 four columns is a unit test rather than a screen.
 

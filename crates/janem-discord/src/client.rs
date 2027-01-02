@@ -1703,6 +1703,36 @@ fn has_no_commands(error: &Error) -> bool {
     matches!(error, Error::Permission(_) | Error::Http { status: 400 | 403 | 404, .. })
 }
 
+/// what a voice state update about this account means to the call that is on
+///
+/// the channel is asked about first, because that is what makes the two answers different: a
+/// channel that changed is a move whatever the session did, and only a channel that stayed put
+/// leaves the session to say whether the call went on somewhere else. discord's note that "you
+/// cannot re-use the previous session during a channel change, even if the endpoint remains the
+/// same" is what found this, but the order does not rest on what a move does to the session id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Seat {
+    /// the channel changed: a move, and the call follows
+    Moved,
+    /// the same channel with another session: the call went on somewhere else
+    Taken,
+    /// the same channel and the same session: nothing to do
+    Same,
+}
+
+fn seat_change(open: bool, was_channel: &str, was_session: &str, channel: &str, session: &str) -> Seat {
+    if !open {
+        return Seat::Same;
+    }
+    if channel != was_channel {
+        return Seat::Moved;
+    }
+    if session != was_session {
+        return Seat::Taken;
+    }
+    Seat::Same
+}
+
 async fn run_loop(
     rest: Arc<Rest>,
     cache: CacheView,
@@ -1907,27 +1937,41 @@ async fn run_loop(
                                 // call before it
                                 let session = crate::voice::session_from_state(&body).filter(|_| !channel.is_empty());
                                 match session {
-                                    // the call goes on in another client, which is where it is now
-                                    Some(session) if voice_open && session != ticket.session_id => {
-                                        stop_share(&mut share_wanted, &mut share_ticket, &mut share_task);
-                                        ticket = crate::voice::VoiceTicket::default();
-                                        hang_up(&mut voice_open, &mut voice_task, &mut callers_now);
-                                        watched = Watched::default();
-                                        let why = "the call was taken up somewhere else".to_owned();
-                                        let state = crate::voice::VoiceState::Closed(why);
-                                        let _ = events.send(ClientEvent::Voice { state }).await;
-                                    }
-                                    Some(session) => {
-                                        // moved to another channel, which is another call
-                                        if voice_open && channel != ticket.channel_id {
+                                    // a channel that changed is a move, whatever the session did;
+                                    // a channel that stayed put leaves the session to tell a call
+                                    // taken up elsewhere from nothing happening at all
+                                    Some(session) => match seat_change(
+                                        voice_open,
+                                        &ticket.channel_id,
+                                        &ticket.session_id,
+                                        &channel,
+                                        &session,
+                                    ) {
+                                        Seat::Moved => {
                                             stop_share(&mut share_wanted, &mut share_ticket, &mut share_task);
                                             hang_up(&mut voice_open, &mut voice_task, &mut callers_now);
                                             watched = Watched::default();
+                                            ticket.session_id = session;
+                                            ticket.guild_id = said("guild_id");
+                                            ticket.channel_id = channel;
                                         }
-                                        ticket.session_id = session;
-                                        ticket.guild_id = said("guild_id");
-                                        ticket.channel_id = channel;
-                                    }
+                                        // the channel is where it was and the session is not: the
+                                        // call went on somewhere else, which is where it is now
+                                        Seat::Taken => {
+                                            stop_share(&mut share_wanted, &mut share_ticket, &mut share_task);
+                                            ticket = crate::voice::VoiceTicket::default();
+                                            hang_up(&mut voice_open, &mut voice_task, &mut callers_now);
+                                            watched = Watched::default();
+                                            let why = "the call was taken up somewhere else".to_owned();
+                                            let state = crate::voice::VoiceState::Closed(why);
+                                            let _ = events.send(ClientEvent::Voice { state }).await;
+                                        }
+                                        Seat::Same => {
+                                            ticket.session_id = session;
+                                            ticket.guild_id = said("guild_id");
+                                            ticket.channel_id = channel;
+                                        }
+                                    },
                                     None if join_deadline.is_some() => {}
                                     None => {
                                         stop_share(&mut share_wanted, &mut share_ticket, &mut share_task);
@@ -7166,6 +7210,17 @@ mod tests {
         asked(&mut bench, 20).await;
         bench.commands.send(watch(None)).await.unwrap();
         assert_eq!(asked(&mut bench, 19).await, "guild:10:11:2");
+    }
+
+    #[test]
+    fn a_voice_state_is_a_move_a_takeover_or_nothing() {
+        // the channel is what decides, and the session only decides when it did not move
+        assert_eq!(seat_change(true, "11", "s", "11", "s"), Seat::Same, "nothing happened");
+        assert_eq!(seat_change(true, "11", "s", "12", "s"), Seat::Moved, "the channel changed");
+        assert_eq!(seat_change(true, "11", "s", "12", "t"), Seat::Moved, "a move is a move, whatever the session did");
+        assert_eq!(seat_change(true, "11", "s", "11", "t"), Seat::Taken, "same channel, another session");
+        // and there is nothing to move or take when no call is on
+        assert_eq!(seat_change(false, "11", "s", "12", "t"), Seat::Same);
     }
 
     #[test]

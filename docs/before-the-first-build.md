@@ -221,3 +221,41 @@ These are the shapes the rule above wants, and they are worth reading before add
   wrong later. A list that is not here yet says nothing to the screen and a line to the diary; a
   list that is here and lacks the command answers with an empty one, which is true whatever the
   screen does with it.
+
+## client.rs as a whole
+
+Read end to end at `bea233f`: 8,087 lines, of which 1-4,520 and 8,011-8,060 are the program and
+the rest is tests.
+
+Line by line it is careful. As a file it is four programs in one: the gateway's frames turned
+into events (`apply_dispatch` and the pump), the interface's commands turned into requests
+(`handle_command`), three state machines that have nothing to do with either (the call, the screen
+share, the share being watched), and the fetching of files and faces. None of those needs the
+others, and every one of them is tested through the same hand-built channel bench because none of
+them can be reached on its own. That is the file's real fault: 89 tests, and not one can assert a
+single arm - only a whole conversation between channels.
+
+Four tables are kept by hand and nothing compares them: the `Command` variants, the arms of
+`handle_command`, the `ClientEvent` variants, and the dispatch names `apply_dispatch` answers. The
+compiler enforces exactly one of those relationships - the command match must be exhaustive and
+has no catch-all, so a new command cannot be forgotten. The other three can. An event no screen
+draws, or a dispatch name that falls through to `None`, compiles, passes every test, and shows up
+as a screen that is quietly out of date. This is the same drift as the intents list, one level up,
+and it is why the two dispatch tables were the most valuable thing the read found.
+
+Error handling is decided per arm rather than by the file: nine cache writes swallow what
+`apply_dispatch` logs, one arm writes a diary line for a failure the arm above it drops, and
+`let _ =` appears 252 times. The rule now says which of those are right. Nothing makes the file
+follow it.
+
+The cache is written from two kinds of place: through `apply_dispatch`, which logs, and directly
+with `guard.apply(..)` plus an event built by hand. Each direct write carries a comment arguing
+why a local echo will not fight the gateway's. The argument is correct every time it is made, and
+having to make it every time is the design fault.
+
+What to do about it, in order, and none of it a rewrite:
+
+1. One function that writes a dispatch to the cache, so the log-and-warn cannot be skipped.
+2. One test that walks `ClientEvent` and fails on a variant no screen handles, and one that walks
+   `apply_dispatch`'s names against the gateway's intents.
+3. The three state machines in their own modules, where a test can drive one without a bench.

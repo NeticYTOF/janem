@@ -1636,7 +1636,23 @@ impl Client {
         let (outbound_tx, outbound_rx) = mpsc::unbounded_channel();
         let presence =
             gateway::presence_update(&config.presence.status, config.presence.activity.as_deref());
-        let store = config.cache_path().ok().and_then(|path| Store::open(path).ok());
+        // a client without a store still works: it keeps nothing and searches nothing. what it
+        // must not do is work while saying nothing, because the person then finds out days later
+        // that their history was never written. so the reason is said out loud here, once, and
+        // the client carries on
+        let store = match config.cache_path() {
+            Ok(path) => match Store::open(path) {
+                Ok(store) => Some(store),
+                Err(error) => {
+                    tracing::warn!(%error, "the store on disk would not open, so nothing will be kept or searched");
+                    None
+                }
+            },
+            Err(error) => {
+                tracing::warn!(%error, "there is no path for the store on disk, so nothing will be kept or searched");
+                None
+            }
+        };
         if let Some(store) = store.clone() {
             std::thread::spawn(move || store.trim_media(crate::store::MEDIA));
         }

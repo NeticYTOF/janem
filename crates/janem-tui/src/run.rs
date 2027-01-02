@@ -16627,7 +16627,9 @@ mod tests {
         assert!(overlay.items.len() > 9, "there should be more than nine rows, there are {}", overlay.items.len());
         // the ninth is the last one with a number on it
         assert!(overlay.items[8].key.is_some(), "{:?}", overlay.items[8].key);
-        assert!(overlay.items[9].key.is_none(), "{:?}", overlay.items[9].key);
+        // the tenth row carries nought, the key a poll's last answer already takes, so all ten
+        // are one press away. this test was written before that and asked for no key at all
+        assert_eq!(overlay.items[9].key.as_deref(), Some("0"), "the tenth row carries nought");
         // and the box says so rather than leaving those rows looking unpickable
         let hint = overlay.hint.clone().unwrap_or_default();
         assert!(hint.contains("1 to 9 pick"), "{hint:?}");

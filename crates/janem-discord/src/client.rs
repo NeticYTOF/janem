@@ -2161,7 +2161,7 @@ async fn run_loop(
                             && let Some(store) = &store
                             && let Ok(message) = serde_json::from_value::<Message>(body.clone())
                         {
-                            let _ = store.append(&message);
+                            kept(store.append(&message));
                         }
                         // what was said since the old session ended was sent to nobody, so the
                         // conversation on screen is read again
@@ -2703,6 +2703,17 @@ async fn mark_read(
         if ends.get(&channel_id) == Some(&message_id) {
             ends.remove(&channel_id);
         }
+    }
+}
+
+/// keep what the store said about a write, and say it when the write failed
+///
+/// a store that stops writing is the fault a person finds days later - the history is there
+/// until it is not - so a failure is written down rather than dropped, for the same reason the
+/// store's opening is logged in `Client::spawn`
+fn kept(written: Result<(), Error>) {
+    if let Err(error) = written {
+        crate::diary::note(|| format!("the history was not written: {}", error.message()));
     }
 }
 
@@ -4199,9 +4210,9 @@ async fn handle_command(
                         ask_about(guard.strangers(channel_id, &messages));
                     }
                     if let Some(store) = &store {
-                        let _ = store.append_page(&messages);
+                        kept(store.append_page(&messages));
                         if before.is_none() && after.is_none() {
-                            let _ = store.forget_after(&messages, known);
+                            kept(store.forget_after(&messages, known));
                         }
                     }
                     let _ = events
@@ -4250,7 +4261,7 @@ async fn handle_command(
                         ask_about(guard.strangers(channel_id, &messages));
                     }
                     if let Some(store) = &store {
-                        let _ = store.append_page(&messages);
+                        kept(store.append_page(&messages));
                     }
                     let _ = events.send(ClientEvent::Jumped { channel_id, message_id, read: true }).await;
                 }

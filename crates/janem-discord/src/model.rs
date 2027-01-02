@@ -634,6 +634,44 @@ pub struct Embed {
     pub thumbnail: Option<Value>,
 }
 
+/// what an auto-moderation rule does when it fires
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AutoModAction {
+    /// 1 blocks the message, 2 sends an alert, 3 times the person out
+    #[serde(rename = "type")]
+    pub kind: u8,
+    /// the timeout's length, on a timeout, and nothing on the other two
+    #[serde(default)]
+    pub metadata: Value,
+}
+
+/// one auto-moderation rule
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AutoModRule {
+    #[serde(deserialize_with = "crate::ids::number")]
+    pub id: u64,
+    pub name: String,
+    /// 1 when a message is sent, 2 when somebody joins
+    #[serde(default)]
+    pub event_type: u8,
+    /// 1 keyword, 3 spam, 4 a keyword preset, 5 mention spam, 6 a member's profile. discord will
+    /// not change this after a rule exists, which is why it is not part of the edit
+    #[serde(default)]
+    pub trigger_type: u8,
+    /// what the trigger looks for: the keywords, the presets, the mention limit. the shape
+    /// depends on the trigger type, so this stays as it came
+    #[serde(default)]
+    pub trigger_metadata: Value,
+    #[serde(default, deserialize_with = "each")]
+    pub actions: Vec<AutoModAction>,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default, deserialize_with = "each")]
+    pub exempt_roles: Vec<RoleId>,
+    #[serde(default, deserialize_with = "each")]
+    pub exempt_channels: Vec<ChannelId>,
+}
+
 /// one line of a server's audit log
 ///
 /// discord sends the person who did it as an id, and the person themselves in the page's

@@ -68,6 +68,14 @@ pub enum Route {
     GuildModify,
     /// what has been done in a guild, and by whom
     GuildAuditLog,
+    /// the auto-moderation rules a guild has
+    GuildAutoModRules,
+    /// making one
+    GuildAutoModRuleCreate,
+    /// changing one
+    GuildAutoModRule,
+    /// removing one
+    GuildAutoModRuleDelete,
     /// making a channel
     GuildChannelCreate,
     /// changing one
@@ -186,6 +194,12 @@ impl Route {
             Self::GuildRoles => "GET /guilds/{guild}/roles",
             Self::GuildModify => "PATCH /guilds/{guild}",
             Self::GuildAuditLog => "GET /guilds/{guild}/audit-logs",
+            // one variant per method: the key a limiter counts on is the method and the route
+            // together, so a variant shared by two methods would put both in one bucket
+            Self::GuildAutoModRules => "GET /guilds/{guild}/auto-moderation/rules",
+            Self::GuildAutoModRuleCreate => "POST /guilds/{guild}/auto-moderation/rules",
+            Self::GuildAutoModRule => "PATCH /guilds/{guild}/auto-moderation/rules/{rule}",
+            Self::GuildAutoModRuleDelete => "DELETE /guilds/{guild}/auto-moderation/rules/{rule}",
             Self::GuildChannelCreate => "POST /guilds/{guild}/channels",
             Self::ChannelModify => "PATCH /channels/{channel}",
             Self::ChannelDelete => "DELETE /channels/{channel}",
@@ -268,6 +282,64 @@ impl Method {
             Self::Patch => "PATCH",
             Self::Delete => "DELETE",
         }
+    }
+}
+
+/// what to set on an auto-moderation rule, field by field
+///
+/// the same rule again: a field left out is a field discord leaves alone. the trigger type is
+/// not here because it cannot be changed once a rule exists, and the trigger metadata is a
+/// `Value` because its shape depends on the trigger - the keywords list for one, a mention
+/// limit for another - and the screen that edits a keyword rule is the one that knows which
+#[derive(Debug, Clone, Default)]
+pub struct AutoModRuleEdit {
+    /// what the rule is called
+    pub name: Option<String>,
+    /// 1 when a message is sent, 2 when somebody joins
+    pub event_type: Option<u8>,
+    /// what the trigger looks for, in the shape its trigger type wants
+    pub trigger_metadata: Option<Value>,
+    /// what to do about it
+    pub actions: Option<Vec<crate::model::AutoModAction>>,
+    /// whether it is on
+    pub enabled: Option<bool>,
+    /// roles it does not apply to
+    pub exempt_roles: Option<Vec<crate::ids::RoleId>>,
+    /// channels it does not apply to
+    pub exempt_channels: Option<Vec<ChannelId>>,
+}
+
+impl AutoModRuleEdit {
+    /// the body, with only the fields that were named in it
+    fn body(&self) -> Value {
+        let mut body = serde_json::Map::new();
+        if let Some(name) = &self.name {
+            body.insert("name".to_owned(), Value::String(name.clone()));
+        }
+        if let Some(kind) = self.event_type {
+            body.insert("event_type".to_owned(), Value::from(kind));
+        }
+        if let Some(metadata) = &self.trigger_metadata {
+            body.insert("trigger_metadata".to_owned(), metadata.clone());
+        }
+        if let Some(actions) = &self.actions {
+            let said = serde_json::to_value(actions).unwrap_or(Value::Null);
+            body.insert("actions".to_owned(), said);
+        }
+        if let Some(on) = self.enabled {
+            body.insert("enabled".to_owned(), Value::Bool(on));
+        }
+        // the ids are serialized by their own type, which writes them as the strings discord
+        // reads, so nothing here has to remember that they are strings
+        if let Some(roles) = &self.exempt_roles {
+            let said = serde_json::to_value(roles).unwrap_or(Value::Null);
+            body.insert("exempt_roles".to_owned(), said);
+        }
+        if let Some(channels) = &self.exempt_channels {
+            let said = serde_json::to_value(channels).unwrap_or(Value::Null);
+            body.insert("exempt_channels".to_owned(), said);
+        }
+        Value::Object(body)
     }
 }
 
@@ -753,6 +825,68 @@ impl Rest {
         let path = format!("/guilds/{guild}/bans/{user}");
         let _: Value = self
             .request(Method::Delete, Route::GuildBanRemove, &path, Some(guild.0), None, None)
+            .await?;
+        Ok(())
+    }
+
+    /// the auto-moderation rules a guild has
+    pub async fn auto_mod_rules(
+        &self,
+        guild: GuildId,
+    ) -> Result<Vec<crate::model::AutoModRule>, Error> {
+        let path = format!("/guilds/{guild}/auto-moderation/rules");
+        let answer: Value = self
+            .request(Method::Get, Route::GuildAutoModRules, &path, Some(guild.0), None, None)
+            .await?;
+        serde_json::from_value(answer).map_err(|e| {
+            Error::Protocol(format!("auto-mod: the answer was not a list of rules: {e}"))
+        })
+    }
+
+    /// make an auto-moderation rule of a given trigger type
+    ///
+    /// the trigger type is a parameter of its own for the same reason a channel's type is:
+    /// discord will not change it afterwards, so it is not something an edit can carry
+    pub async fn create_auto_mod_rule(
+        &self,
+        guild: GuildId,
+        trigger_type: u8,
+        edit: &AutoModRuleEdit,
+    ) -> Result<crate::model::AutoModRule, Error> {
+        let path = format!("/guilds/{guild}/auto-moderation/rules");
+        let mut body = edit.body();
+        if let Value::Object(fields) = &mut body {
+            fields.insert("trigger_type".to_owned(), Value::from(trigger_type));
+        }
+        let answer: Value = self
+            .request(Method::Post, Route::GuildAutoModRuleCreate, &path, Some(guild.0), Some(body), None)
+            .await?;
+        serde_json::from_value(answer).map_err(|e| {
+            Error::Protocol(format!("auto-mod: the answer was not a rule: {e}"))
+        })
+    }
+
+    /// change an auto-moderation rule, leaving alone every field the edit does not name
+    pub async fn edit_auto_mod_rule(
+        &self,
+        guild: GuildId,
+        rule: u64,
+        edit: &AutoModRuleEdit,
+    ) -> Result<crate::model::AutoModRule, Error> {
+        let path = format!("/guilds/{guild}/auto-moderation/rules/{rule}");
+        let answer: Value = self
+            .request(Method::Patch, Route::GuildAutoModRule, &path, Some(guild.0), Some(edit.body()), None)
+            .await?;
+        serde_json::from_value(answer).map_err(|e| {
+            Error::Protocol(format!("auto-mod: the answer was not a rule: {e}"))
+        })
+    }
+
+    /// remove an auto-moderation rule
+    pub async fn delete_auto_mod_rule(&self, guild: GuildId, rule: u64) -> Result<(), Error> {
+        let path = format!("/guilds/{guild}/auto-moderation/rules/{rule}");
+        let _: Value = self
+            .request(Method::Delete, Route::GuildAutoModRuleDelete, &path, Some(guild.0), None, None)
             .await?;
         Ok(())
     }

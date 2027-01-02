@@ -147,6 +147,35 @@ pub enum Command {
         /// which guild
         guild_id: GuildId,
     },
+    /// ask what auto-moderation rules a guild has
+    AutoModRules {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+    },
+    /// make an auto-moderation rule, or change one
+    AutoModRule {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// which rule, or none to make a new one
+        rule: Option<u64>,
+        /// the trigger type, which only a new rule has
+        trigger_type: Option<u8>,
+        /// what to set. a field left out is a field left alone
+        edit: crate::rest::AutoModRuleEdit,
+    },
+    /// remove an auto-moderation rule
+    DeleteAutoModRule {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// which rule
+        rule: u64,
+    },
     /// ask what has been done in a guild
     AuditLog {
         /// correlation id
@@ -691,6 +720,22 @@ pub enum ClientEvent {
         nonce: String,
         /// the code, which is what goes after `discord.gg/`
         code: String,
+    },
+    /// the auto-moderation rules a guild has
+    AutoModRules {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// as discord keeps them
+        rules: Vec<crate::model::AutoModRule>,
+    },
+    /// an auto-moderation rule was made or changed, and this is what it is now
+    AutoModRuleChanged {
+        /// correlation id
+        nonce: String,
+        /// as discord answered
+        rule: crate::model::AutoModRule,
     },
     /// a page of a guild's audit log
     AuditLog {
@@ -2903,6 +2948,35 @@ async fn handle_command(
             }
             Err(error) => fail(nonce, error).await,
         },
+        Command::AutoModRules { nonce, guild_id } => match rest.auto_mod_rules(guild_id).await {
+            Ok(rules) => {
+                let _ = events.send(ClientEvent::AutoModRules { nonce, guild_id, rules }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
+        // the same split as a channel and a role: making one needs the trigger type, changing
+        // one needs the rule, and both answer with the rule as it now is
+        Command::AutoModRule { nonce, guild_id, rule, trigger_type, edit } => {
+            let done = match (rule, trigger_type) {
+                (None, Some(trigger_type)) => rest.create_auto_mod_rule(guild_id, trigger_type, &edit).await,
+                (Some(rule), _) => rest.edit_auto_mod_rule(guild_id, rule, &edit).await,
+                _ => Err(Error::Internal("an auto-mod rule with no rule and no trigger type".to_owned())),
+            };
+            match done {
+                Ok(rule) => {
+                    let _ = events.send(ClientEvent::AutoModRuleChanged { nonce, rule }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::DeleteAutoModRule { nonce, guild_id, rule } => {
+            match rest.delete_auto_mod_rule(guild_id, rule).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
         Command::AuditLog { nonce, guild_id, before } => {
             match rest.audit_log(guild_id, before, None).await {
                 Ok(page) => {
@@ -4501,6 +4575,141 @@ mod tests {
             .unwrap();
         // the page is asked for by the entry before it, not by an offset
         assert!(heard.starts_with("GET /guilds/10/audit-logs?before=99"), "{heard}");
+    }
+
+    #[tokio::test]
+    async fn an_auto_mod_rule_is_made_with_its_trigger_type_and_changed_without_it() {
+        let rule = r#"{ "id": "4", "name": "no slurs", "event_type": 1, "trigger_type": 1,
+                        "trigger_metadata": { "keywords": ["badword"] },
+                        "actions": [{ "type": 1 }], "enabled": true,
+                        "exempt_roles": ["31"], "exempt_channels": ["7"] }"#;
+        let (base, mut asked) = answering(&[
+            (
+                "GET /guilds/10/auto-moderation/rules",
+                r#"[{ "id": "4", "name": "no slurs", "event_type": 1, "trigger_type": 1, "trigger_metadata": { "keywords": ["badword"] }, "actions": [{ "type": 1 }], "enabled": true, "exempt_roles": ["31"], "exempt_channels": ["7"] }]"#,
+            ),
+            ("POST /guilds/10/auto-moderation/rules", rule),
+            ("PATCH /guilds/10/auto-moderation/rules/4", rule),
+            ("DELETE /guilds/10/auto-moderation/rules/4", "null"),
+        ])
+        .await;
+        let mut bench = bench(&base);
+
+        // the list
+        bench
+            .commands
+            .send(Command::AutoModRules { nonce: "l".into(), guild_id: GuildId(10) })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        match &came {
+            ClientEvent::AutoModRules { rules, .. } => {
+                assert_eq!(rules.len(), 1);
+                assert_eq!(rules[0].name, "no slurs");
+                assert_eq!(rules[0].trigger_type, 1);
+                assert!(rules[0].enabled);
+                // the exemptions come back as ids the type knows how to read
+                assert_eq!(rules[0].exempt_roles[0].0, 31);
+                assert_eq!(rules[0].exempt_channels[0].0, 7);
+                // and the keywords are there, in the shape the trigger type gives them
+                assert_eq!(rules[0].trigger_metadata["keywords"][0], "badword");
+            }
+            other => panic!("an auto-mod list was asked for: {other:?}"),
+        }
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("GET /guilds/10/auto-moderation/rules"), "{heard}");
+
+        // making one: the trigger type goes with the creation and the metadata with it
+        bench
+            .commands
+            .send(Command::AutoModRule {
+                nonce: "c".into(),
+                guild_id: GuildId(10),
+                rule: None,
+                trigger_type: Some(1),
+                edit: crate::rest::AutoModRuleEdit {
+                    name: Some("no slurs".to_owned()),
+                    event_type: Some(1),
+                    trigger_metadata: Some(serde_json::json!({ "keywords": ["badword"] })),
+                    actions: Some(vec![crate::model::AutoModAction {
+                        kind: 1,
+                        metadata: serde_json::json!({}),
+                    }]),
+                    enabled: Some(true),
+                    ..Default::default()
+                },
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::AutoModRuleChanged { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("POST /guilds/10/auto-moderation/rules"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        assert_eq!(
+            said,
+            serde_json::json!({
+                "trigger_type": 1,
+                "name": "no slurs",
+                "event_type": 1,
+                "trigger_metadata": { "keywords": ["badword"] },
+                "actions": [{ "type": 1, "metadata": {} }],
+                "enabled": true
+            }),
+            "{said}"
+        );
+
+        // changing one names the switch and nothing else, and the trigger type is not in the
+        // struct so an edit cannot send it
+        bench
+            .commands
+            .send(Command::AutoModRule {
+                nonce: "e".into(),
+                guild_id: GuildId(10),
+                rule: Some(4),
+                trigger_type: None,
+                edit: crate::rest::AutoModRuleEdit { enabled: Some(false), ..Default::default() },
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::AutoModRuleChanged { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("PATCH /guilds/10/auto-moderation/rules/4"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        assert_eq!(said, serde_json::json!({ "enabled": false }), "{said}");
+
+        // and removing one answers with nothing
+        bench
+            .commands
+            .send(Command::DeleteAutoModRule { nonce: "d".into(), guild_id: GuildId(10), rule: 4 })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
     }
 
     #[test]

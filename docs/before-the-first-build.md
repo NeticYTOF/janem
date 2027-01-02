@@ -53,12 +53,23 @@ compiler will not ask for it.
 
 ## What is still only a compiler's to settle
 
-- whether the `refund` key coercion in `post_form` lands;
-- whether the `serde` attributes on `BoostSlot`'s `Option<serde_json::Value>` field and
-  `InviteChannel`'s renamed `type` deserialize discord's real answers;
-- whether `serde_json::json!` accepts the interpolated `Value` in `set_custom_status`'s
-  clear arm;
-- every test expectation in this branch, which has never been run.
+Three of the four were settled by reading afterwards, and none of them by a compiler. The
+reasoning is written out so the build can check the reasoning instead of re-deriving it:
+
+- **the `refund` key coercion lands.** `RateLimiter::refund` takes `route: &str`. `upload_message`
+  holds its key as a `&'static str` and passes it directly; `post_form` holds a `String` and passes
+  `&route_key`, a `&String` at a `&str` parameter, which is deref-coerced. That is a language rule
+  rather than a guess, and it is still a rule applied by hand.
+- **`BoostSlot`'s `Option<Value>` and `InviteChannel`'s renamed `type` read discord's answers.**
+  `Option<Value>` takes an object, a null and an absence alike; `type` is a number, and
+  `or_default` reads it as `Option<u8>`, so a number lands and a null becomes 0. Both now have a
+  test that reads a full answer field by field.
+- **`json!` takes the interpolated `Value`.** A value position in `json!` accepts anything
+  `Serialize`, and `Value` is, so `{ "custom_status": Value::Null }` and
+  `{ "custom_status": Value::Object(said) }` both compile.
+
+What is left for the compiler: every test expectation in this branch, which has never been run, and
+the fold of the two multipart loops into one.
 
 The order for 04:00 is in the branch's notes: build first, fix what the build says, and
 only then read the gate.

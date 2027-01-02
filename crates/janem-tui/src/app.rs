@@ -7521,8 +7521,11 @@ mod tests {
             .iter()
             .filter(|binding| !app.keymap.keys_label(**binding).is_empty())
             .filter(|binding| {
+                // the keys list puts the keys in the row's label and what they do in its
+                // description (app.rs:8038), so the row is found by its label. this compared
+                // the key column, which that list does not use, so every binding looked missing
                 let label = app.keymap.keys_label(**binding);
-                !rows.iter().any(|row| row.key.as_deref() == Some(label.as_str()))
+                !rows.iter().any(|row| row.label == label)
             })
             .map(|binding| binding.label())
             .collect();

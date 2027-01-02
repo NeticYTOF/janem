@@ -2653,6 +2653,36 @@ impl Rest {
             .await
     }
 
+    /// forward a message into another channel.
+    ///
+    /// a forward is a message with no text of its own and a reference of type 1, which is what
+    /// tells discord to copy the original in rather than quote a line of it - a reply is type 0
+    /// and carries the person's own words. the reference names the channel the original is in
+    /// as well as the message, because a forward may cross from one channel to another and
+    /// discord looks the message up in the channel it is told
+    pub async fn forward_message(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+        from: ChannelId,
+        nonce: &str,
+    ) -> Result<crate::model::Message, Error> {
+        let body = serde_json::json!({
+            "content": "",
+            "nonce": nonce,
+            "message_reference": {
+                "type": 1,
+                "message_id": message.to_string(),
+                "channel_id": from.to_string(),
+                "fail_if_not_exists": false,
+            }
+        });
+        let path = format!("/channels/{channel}/messages");
+        // the same route as any other message: same method, same path, one bucket
+        self.request(Method::Post, Route::MessageSend, &path, Some(channel.0), Some(body), None)
+            .await
+    }
+
     /// edit one of your own messages
     pub async fn edit_message(
         &self,

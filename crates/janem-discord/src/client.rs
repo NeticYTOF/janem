@@ -156,6 +156,17 @@ pub enum Command {
         /// the guild, when the whole server's are wanted
         guild_id: Option<GuildId>,
     },
+    /// forward a message into another channel
+    ForwardMessage {
+        /// correlation id
+        nonce: String,
+        /// where it goes
+        channel_id: ChannelId,
+        /// which message
+        message_id: MessageId,
+        /// the channel it is in now, which a forward may differ from
+        from: ChannelId,
+    },
     /// send a poll into a channel
     SendPoll {
         /// correlation id
@@ -2401,6 +2412,7 @@ async fn run_loop(
                     Command::SendMessage { channel_id, .. }
                     | Command::SendSticker { channel_id, .. }
                     | Command::SendPoll { channel_id, .. }
+                    | Command::ForwardMessage { channel_id, .. }
                     | Command::Aloud { channel_id, .. } => Some((*channel_id, "said")),
                     Command::EditMessage { channel_id, .. }
                     | Command::DeleteMessage { channel_id, .. }
@@ -3153,6 +3165,16 @@ async fn handle_command(
             match done {
                 Ok(webhooks) => {
                     let _ = events.send(ClientEvent::Webhooks { nonce, webhooks }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::ForwardMessage { nonce, channel_id, message_id, from } => {
+            match rest.forward_message(channel_id, message_id, from, &nonce).await {
+                Ok(message) => {
+                    let _ = events
+                        .send(ClientEvent::CommandOk { nonce, message: Some(Box::new(message)) })
+                        .await;
                 }
                 Err(error) => fail(nonce, error).await,
             }
@@ -5032,6 +5054,45 @@ mod tests {
             .expect("nothing came of it")
             .unwrap();
         assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+    }
+
+    #[tokio::test]
+    async fn a_forward_names_the_channel_the_original_is_in_and_carries_no_words_of_its_own() {
+        let (base, mut asked) = answering(&[(
+            "POST /channels/8/messages",
+            r#"{ "id": "9", "channel_id": "8", "content": "" }"#,
+        )])
+        .await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::ForwardMessage {
+                nonce: "f".into(),
+                channel_id: ChannelId(8),
+                message_id: MessageId(9),
+                from: ChannelId(7),
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("POST /channels/8/messages"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        // type 1 is a forward. type 0 would be a reply, which is a different thing: it quotes
+        // the original and carries words of the person's own
+        assert_eq!(said["message_reference"]["type"], serde_json::json!(1), "{said}");
+        assert_eq!(said["message_reference"]["message_id"], "9", "{said}");
+        // the original's own channel, which is not where the forward goes
+        assert_eq!(said["message_reference"]["channel_id"], "7", "{said}");
+        assert_eq!(said["content"], serde_json::json!(""), "{said}");
     }
 
     #[tokio::test]

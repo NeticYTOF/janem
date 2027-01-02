@@ -3837,6 +3837,104 @@ comment and the 10 is the label's own width, which is where the two constants be
 small-window test's "scan a code with your…" comes from `wrap`, so a cut line is dotted rather
 than chopped.
 
+## `ui.rs`, read line by line (no build: the window is closed)
+
+3,441 lines at `3a68ff4`, but only 440 of them are drawing: ten functions. The other three
+thousand are 129 tests, which is where most of the janem-tui suite's 864 comes from.
+
+**What it is for.** `draw` (`:100`) is the frame: motion begins, the picture pass is told whether
+pictures are on, `paint` draws, the sharp pass collects the cells that are marked for a picture,
+motion ends. `paint` (`:109`) holds the least-size guard (30x10 signing in, 24x9 after), dispatches
+to `login::draw` or `main`, fades a screen up the first time it is seen (`dawn`), and then does the
+overlay work: the room goes quiet behind a popup (`hush`), a form stays visible under the list
+opened from it, the picture viewer draws itself and is kept as a page, and a popup on its way out
+folds away (`popup::leave`). `main` (`:260`) lays the header, the four columns, the status line and
+the foot, writes `app.regions`, and calls `preview` and `scene`. `conversation` (`:345`) lays the
+conversation pane's five rows and calls into `talk` and `write`. `scene` (`:223`) runs the look's
+scenery behind everything. `preview` (`:388`) draws a watched share.
+
+**What it may call.** The nine submodules, `paint::{fill,write,frame,veil,legible,mix}`, the theme's
+tokens and grounds, `app.motion` by key (`dawn`, `hush`, `viewer`, `scene:{look}`, and the four
+glides `rail`, `channels`, `members`, `strip`), `crate::scenery`, and `app.world` for the scene.
+
+**What it owns.** `app.regions` - `window`, `rail`, `channels`, `messages`, `members`, `composer`,
+`header_threads`, `notice_card`, `look_button` - plus `message_rows`, `popup_area`, `list_offsets`,
+`hush`, `scene_at` and `scene_clock`. Every other module reads those to know where things are.
+
+**1. A passing test's comment says it proves a defect the code has since fixed.** The doc comment
+on `a_message_deleted_out_of_the_middle_does_not_move_what_is_under_it` (`:689`) reads "it does
+move, and this test is the proof of it ... left ignored rather than deleted so the defect has a
+frame-by-frame test waiting for it". The test is not ignored - there is no `#[ignore]` anywhere in
+`janem-tui/src` - and its assertions (`:753`-`:764`) require that no row moves. It passes at this
+head, so the paragraph is describing a bug that the `pinned`/`held` work in `talk.rs` has already
+fixed. The risk is the next reader: a comment that calls a green test a known failure is how a good
+test gets deleted, or how somebody spends an evening chasing a defect that is gone. It needs
+rewriting to say what the test now holds, which is that the window is pinned for the whole of a
+leave so a delete out of the middle cannot shuffle what is under it.
+
+**2. Two of the frame tests print on every run.** `a_message_that_is_leaving_does_not_move_the_one
+_above_it` (`:615`) and the test above both call `eprintln!` with whole frames - six of them in the
+second (`:639`, `:642`, `:650`, `:662`, `:663`, `:678`). They were scaffolding for finding the step
+where a row moved, and they stayed. The gate's output is what a person reads when something breaks,
+and 864 passing tests should not each be carrying a frame dump.
+
+Not findings, checked and dropped: `preview`'s card cannot write outside the buffer - the comment
+at `:405` says why and the arithmetic agrees, `x` lands at most on `right - 3` and `y` on
+`bottom - 3` - and its two `tone` divisions are both floored below `len`, so the `.get` cannot miss;
+`main`'s `rail + index + members` (`:292`) can sum past `main.width` while three glides are
+mid-flight after a resize, but `saturating_sub` then makes the conversation zero wide and every
+column is intersected with `main`, so the frame clips rather than panics, and the raw add needs a
+65,000-column terminal to overflow; `grid::Grid::of` (`grid.rs:155`) hands back any overage from
+lists dragged wider than the window before `ui.rs` ever sees the numbers; `Column::of` floors
+`measure` at 10, which is what keeps every subtraction downstream of it in `talk` and `write` safe.
+
+## Every finding in one place, worst first
+
+Ten files read line by line with no build since 09:00. This is the whole list, so it can be handed
+over without reading the four thousand lines above. Nothing here has been compiled.
+
+1. **`popup.rs:693` - an infinite loop that freezes the client.** `draw_picture`'s key-fitting
+   loop refuses to remove either of its last two keys and then asks again, so a card narrower than
+   them spins forever. The avatar preview has exactly two keys and 42 cells of them, so setting a
+   profile picture on any terminal under about 42 columns hangs with no message and no way out.
+   **Fixed in `3a68ff4`** (`else { break; }`) with a test at `:1224`; unverified until the 04:00
+   build.
+2. **`talk.rs:1273` - an unclamped subtraction between two different measurements.** `extras`
+   measures `widest` on the raw extras line and `name` on the `markdown::card_line` output;
+   `card_line` swaps a hidden run for `covered(...)`, which writes `░` (one of the two characters
+   the poll bar is found by) one per cell. A poll option hiding a wide character under a spoiler
+   gets the mask found as its bar and `widest + 2 - cell_width(name)` goes negative: a debug panic,
+   a line of junk in release. Fix: measure inside the `card_line` loop and saturate.
+3. **`login.rs:326`, `:333`, `:405`, `:496`, `:497`, `:512` - five subtractions that are safe only
+   because of a guard in another function.** `paint`'s least-size early return, `big`, `place` and
+   `least`'s 30 columns are each holding one of them up. Correct today; a debug panic the day any
+   of those guards moves, on a screen somebody is looking at.
+4. **Key letters typed into on-screen text: `talk.rs:1690`, `side.rs:683`, `side.rs:773`,
+   `popup.rs:1152`, `:1155`, `:1159`, `:1163`.** Six places tell a person which key to press
+   without asking the keymap. Every one is right for the default keys and wrong after a rebind -
+   and the rest of all three files uses `keys_label`, so the pattern is already understood. Two of
+   them (`popup.rs`'s) need a signature change because `empty_line` is given no `App`.
+5. **Width tests in characters instead of cells: `side.rs:324`, `:623`, `:934`, `:941`, `:951`,
+   `:1036`.** A name, a thread title or an activity line in CJK or emoji is two cells a character
+   and each of these reads it at half its width, so it is cut a column short or keeps a word it has
+   no room for. Cosmetic.
+6. **`ui.rs:689` - a green test whose comment says it is a known failure.** Seven lines describing
+   a defect that has been fixed, on a test that is not ignored and passes. Rewrite the comment.
+7. **Parameters with one hardcoded value at every call site: `talk.rs:1468` (`fresh`'s `known`),
+   `side.rs:736` (`call`'s `under`).** Both have a branch that can never run. Either give them a
+   caller that varies them or delete the branch and the sentence describing it.
+8. **Coverage gaps worth naming.** `side.rs`'s `channel_list` row building - the fold, the filter,
+   the three thread branches, the "and N more" row, the voice participants - is untested and only
+   ever checked by eye. `talk.rs`'s draw pass is covered only by "a narrow pane draws and does not
+   fall over"; its layout is well covered. `popup.rs`'s narrow-card test returns before the part
+   that broke, which is why item 1 had no test.
+9. **`ui.rs:615` and `:699` print whole frames with `eprintln!` on every run**, green or not.
+
+The one red in the suite is not on this list and is not a defect to fix by reading: `run.rs:10331`
+`a_list_opened_from_the_settings_is_drawn_over_them` is the named open question about which of two
+drawings is right, and it stays red and unedited until the interface's owner decides.
+
+
 ## `ui/popup.rs`, read line by line (no build: the window is closed)
 
 1,281 lines at `6b37778`. Every popup: the drawer that stands on the status line and grows out of

@@ -1371,4 +1371,34 @@ mod profile_tests {
         assert!(profile.bio.is_none());
         assert_eq!(profile.shared_server_count(), 0);
     }
+
+    /// what a list reads through, for the tests below
+    #[derive(Debug, Deserialize)]
+    struct List {
+        #[serde(default, deserialize_with = "each")]
+        items: Vec<u64>,
+    }
+
+    // `each` promises that one thing the crate cannot read costs that one thing and not the list
+    // it was in (the filter in `one`, above). it is `pub(crate)`, so this is the only place that
+    // promise can be held to: an integration test cannot name it
+    #[test]
+    fn one_thing_in_a_list_that_cannot_be_read_costs_only_that_thing() {
+        let list: List = serde_json::from_str(r#"{"items":[1,"two",3]}"#).expect("the list itself reads");
+        assert_eq!(list.items, vec![1, 3], "the two that could be read are kept, in order");
+    }
+
+    #[test]
+    fn a_list_that_is_not_there_is_empty_and_not_an_error() {
+        let list: List = serde_json::from_str(r#"{}"#).expect("a missing list is not a failure");
+        assert!(list.items.is_empty());
+        let null: List = serde_json::from_str(r#"{"items":null}"#).expect("a null list is not a failure");
+        assert!(null.items.is_empty());
+    }
+
+    #[test]
+    fn a_list_that_is_not_a_list_is_an_error_and_not_a_panic() {
+        let wrong = serde_json::from_str::<List>(r#"{"items":7}"#);
+        assert!(wrong.is_err(), "a number where a list belongs is a protocol error");
+    }
 }

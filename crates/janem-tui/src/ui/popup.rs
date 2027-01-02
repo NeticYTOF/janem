@@ -692,9 +692,13 @@ pub(super) fn draw_picture(buf: &mut Buffer, app: &App, overlay: &Overlay, area:
     // whole keys give way from the middle, and the way out is the last to go
     while hints.len() > 1 && cell_width(&hints.join("  ")) + 4 > card.width as usize {
         // the second to last hint goes first, and a list with fewer than three of them has
-        // no second to last to take
+        // no second to last to take. two that still do not fit are what the card gets: the
+        // way out stays and the line is clipped, rather than the loop asking again for a
+        // removal it has already decided not to make
         if hints.len() > 2 {
             hints.remove(hints.len() - 2);
+        } else {
+            break;
         }
     }
     let hint = hints.join("  ");
@@ -1215,6 +1219,24 @@ mod tests {
         let mut buf = Buffer::empty(area);
         draw_picture(&mut buf, &app, &viewer, area);
         assert_eq!(buf.area, area, "the card is drawn inside the room it was given");
+    }
+
+    /// the keys give way from the middle until only the two that matter are left, and then they
+    /// stop: a picture being looked at before it is sent has those two and no more to give up, so
+    /// a card too narrow for them used to ask again for a removal it had already refused and spin
+    /// there forever, with nothing on screen saying why
+    #[test]
+    fn a_card_too_narrow_for_its_last_two_keys_stops_rather_than_spinning() {
+        let mut app = App::new(Theme::default());
+        // the one thing that leaves a card with exactly two keys: keep the one there, or send it
+        app.pending_avatar = Some("a picture".to_owned());
+        let viewer = Overlay::of(OverlayKind::Viewer, Vec::new());
+        // tall enough for the picture itself, and narrower than the two keys together
+        let area = Rect::new(0, 0, 24, 10);
+        let mut buf = Buffer::empty(area);
+        draw_picture(&mut buf, &app, &viewer, area);
+        let row: String = (0..area.width).map(|x| buf[(x, area.height - 2)].symbol().to_owned()).collect();
+        assert!(row.contains("keeps"), "the keys that are left are still said: {row:?}");
     }
 
     /// the line that is typed in is the last three rows of the card, and a card with fewer

@@ -3871,7 +3871,7 @@ reaches it every time: `sending` builds exactly two hints (`:672`), `"esc keeps 
 narrower than about 42 columns freezes the client with no message and no way out. The ordinary
 viewer only escapes because its two survivors (`y link`, `esc closes`) come to 22 cells and the
 main screen is never narrower than 24. The intent is in the comment - the way out is the last to
-go - and the fix is the `else { break; }` the `if` was missing.
+go - and the fix is the `else { break; }` the `if` was missing. Fixed here, with `a_card_too_narrow_for_its_last_two_keys_stops_rather_than_spinning` beside the other picture-card test - unverified, because the first build is at 04:00.
 
 **2. `empty_line` has three key letters typed into it and no way to ask.** `:1155` says `"no
 threads here, M on a message starts one"`, `:1159` says `"nobody is in the call, v joins a voice

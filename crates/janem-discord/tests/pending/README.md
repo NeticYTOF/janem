@@ -13,10 +13,9 @@ in a way worth knowing.
 
 - `each_keeps_the_rest.rs` - moved. Its three tests are in the `#[cfg(test)]` module at the bottom
   of `model.rs`, where `each` is in scope, and they run in the plain gate.
-- `has_image.rs` - `Query` and `search` are exported, so it can move up as it stands once the json
-  in its two fixtures is checked against `model::Message`'s deserializer (the fields it uses are
-  `attachments`, `content`, `timestamp` and `author`). What it asserts is the thing `search.rs`'s
-  own tests do not: that a word and a filter together both have to hold.
+- `has_image.rs` - moved. It is `tests/has_image.rs` now and both tests pass. One of them was
+  wrong as drafted: it expected `has:image has:file` to reject a picture, and a picture is a file.
+  It asserts the pair that really differs now, a file that is not a picture.
 - `sequencer_count.rs` - blocked twice. `voice::packet` is not reachable from outside the crate,
   and the voice tree is behind `audio` and `video`, so it would not run in the plain gate even if
   it were exported. It belongs as a unit test beside `Sequencer` in `voice/packet.rs`, where it

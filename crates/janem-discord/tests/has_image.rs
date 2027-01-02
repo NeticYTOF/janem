@@ -39,9 +39,21 @@ fn a_filter_and_a_word_both_have_to_hold() {
     assert!(query.matches(&with_picture()) == false, "a picture alone is not the word");
 }
 
+fn with_plain_file() -> Message {
+    message(serde_json::json!({
+        "id": "6", "channel_id": "2", "content": "",
+        "timestamp": "2026-02-02T10:00:00+00:00",
+        "author": { "id": "3", "username": "someone", "discriminator": "0", "global_name": null },
+        "attachments": [{ "id": "7", "filename": "notes.txt", "content_type": "text/plain", "size": 3, "url": "https://cdn/notes.txt" }],
+    }))
+}
+
 #[test]
 fn two_filters_both_have_to_hold() {
     let query = Query::parse("has:image has:file");
-    // the picture has no link in it, so a picture with no link does not answer for both
-    assert!(!query.matches(&with_picture()), "one of the two is missing, so the message is out");
+    // a picture is a file as well, so it answers for both. what answers for only one of them is a
+    // file that is not a picture, which is the pair `has_image_wants_a_picture_and_not_only_a_file`
+    // keeps apart one filter at a time
+    assert!(query.matches(&with_picture()), "a picture is a file as well");
+    assert!(!query.matches(&with_plain_file()), "a file that is not a picture is only one of the two");
 }

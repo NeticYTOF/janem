@@ -3056,6 +3056,12 @@ fn apply_dispatch(cache: &CacheView, name: &str, body: &Value) -> Option<ClientE
         // what a big server sends instead of its member list: who is around in it has changed,
         // and that is only in the cache as well
         "PASSIVE_UPDATE_V1" | "PASSIVE_UPDATE_V2" => Some(ClientEvent::Moved),
+        // bit 16 in `gateway::INTENTS` asks discord for the scheduled-event dispatches, and
+        // nothing routes them. `state.rs` has no notion of a scheduled event, so the cache does
+        // not keep one either: an event somebody else makes, changes or cancels reaches this
+        // match, changes nothing, and no screen hears about it. it shows up when something asks
+        // for the list again and not before. either that bit goes, or the three events get an
+        // arm here and a cache field to land in
         _ => None,
     })
 }

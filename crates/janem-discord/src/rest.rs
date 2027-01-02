@@ -86,6 +86,12 @@ pub enum Route {
     GuildEmoji,
     /// removing one
     GuildEmojiDelete,
+    /// making a sticker in a guild
+    GuildStickerCreate,
+    /// changing one
+    GuildSticker,
+    /// removing one
+    GuildStickerDelete,
     /// making one
     GuildAutoModRuleCreate,
     /// changing one
@@ -224,6 +230,9 @@ impl Route {
             Self::GuildEmojiCreate => "POST /guilds/{guild}/emojis",
             Self::GuildEmoji => "PATCH /guilds/{guild}/emojis/{emoji}",
             Self::GuildEmojiDelete => "DELETE /guilds/{guild}/emojis/{emoji}",
+            Self::GuildStickerCreate => "POST /guilds/{guild}/stickers",
+            Self::GuildSticker => "PATCH /guilds/{guild}/stickers/{sticker}",
+            Self::GuildStickerDelete => "DELETE /guilds/{guild}/stickers/{sticker}",
             Self::GuildChannelCreate => "POST /guilds/{guild}/channels",
             Self::ChannelModify => "PATCH /channels/{channel}",
             Self::ChannelDelete => "DELETE /channels/{channel}",
@@ -575,6 +584,34 @@ impl EmojiEdit {
         if let Some(roles) = &self.roles {
             let said = serde_json::to_value(roles).unwrap_or(Value::Null);
             body.insert("roles".to_owned(), said);
+        }
+        Value::Object(body)
+    }
+}
+
+/// changing a sticker: what it is called, what it is for, and the words it is found by
+#[derive(Debug, Clone, Default)]
+pub struct StickerEdit {
+    /// what it is called
+    pub name: Option<String>,
+    /// what it is for
+    pub description: Option<String>,
+    /// the words it is found by, which discord wants comma separated
+    pub tags: Option<String>,
+}
+
+impl StickerEdit {
+    /// the body, with only the fields that were named in it
+    fn body(&self) -> Value {
+        let mut body = serde_json::Map::new();
+        if let Some(name) = &self.name {
+            body.insert("name".to_owned(), Value::String(name.clone()));
+        }
+        if let Some(description) = &self.description {
+            body.insert("description".to_owned(), Value::String(description.clone()));
+        }
+        if let Some(tags) = &self.tags {
+            body.insert("tags".to_owned(), Value::String(tags.clone()));
         }
         Value::Object(body)
     }
@@ -956,6 +993,137 @@ impl Rest {
         let path = format!("/webhooks/{webhook}");
         let _: Value = self
             .request(Method::Delete, Route::WebhookDelete, &path, None, None, None)
+            .await?;
+        Ok(())
+    }
+
+    /// post a form and read the json answer, with the same rate limit handling as `request`.
+    ///
+    /// `upload_message` builds its own form inside its own loop because it reads the files
+    /// again on every try rather than holding them twice. a sticker's file is small enough to
+    /// build the form again, so this takes a closure that builds it. it is a second copy of the
+    /// loop on purpose: folding the two together would mean rewriting the working upload path
+    /// with no compiler to check the rewrite
+    async fn post_form(
+        &self,
+        route: Route,
+        path: &str,
+        major: Option<u64>,
+        bytes: u64,
+        build: impl Fn() -> Result<reqwest::multipart::Form, Error>,
+    ) -> Result<Value, Error> {
+        let url = format!("{}{}", self.base, path);
+        let route_key = format!("{} {}", Method::Post.as_str(), route.key());
+        let mut attempt = 0;
+        let (status, text) = loop {
+            attempt += 1;
+            self.turn(&route_key, major).await?;
+            let form = build()?;
+            let sent = self
+                .http
+                .post(&url)
+                .header(reqwest::header::AUTHORIZATION, &self.token)
+                .timeout(patience(bytes))
+                .multipart(form)
+                .send()
+                .await;
+            let response = match sent {
+                Ok(response) => response,
+                Err(err) => {
+                    self.limiter.refund(&route_key, major);
+                    return Err(Error::Network(err.to_string()));
+                }
+            };
+            self.absorb_headers(&route_key, major, response.headers());
+            let status = response.status();
+            let text = response.text().await.map_err(|err| Error::Network(err.to_string()))?;
+            if status != reqwest::StatusCode::TOO_MANY_REQUESTS {
+                break (status, text);
+            }
+            self.refused(&route_key, major, &text, attempt)?;
+        };
+        if !status.is_success() {
+            return Err(Error::from_http(status.as_u16(), &text));
+        }
+        serde_json::from_str(&text)
+            .map_err(|err| Error::Protocol(format!("bad json from {path}: {err}")))
+    }
+
+    /// make a sticker in a guild. the picture goes up as a file, because a sticker is too big
+    /// for the data uri an emoji travels in
+    pub async fn create_sticker(
+        &self,
+        guild: GuildId,
+        name: &str,
+        description: &str,
+        tags: &str,
+        picture: &std::path::Path,
+    ) -> Result<crate::model::Sticker, Error> {
+        // discord takes half a mebibyte, and it is checked from the file's own size before the
+        // file is pulled into memory
+        let most: u64 = 512 * 1024;
+        let size = std::fs::metadata(picture).map(|meta| meta.len()).unwrap_or(0);
+        if size == 0 {
+            return Err(Error::Internal("there is no picture to send".to_owned()));
+        }
+        if size > most {
+            return Err(Error::Internal(format!(
+                "a sticker is at most {} kib, and that picture is {} kib",
+                most / 1024,
+                size / 1024
+            )));
+        }
+        let filename = picture
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("sticker.png")
+            .to_owned();
+        let path = format!("/guilds/{guild}/stickers");
+        let answer = self
+            .post_form(Route::GuildStickerCreate, &path, Some(guild.0), size, || {
+                let bytes = std::fs::read(picture)?;
+                let part = reqwest::multipart::Part::bytes(bytes)
+                    .file_name(filename.clone())
+                    .mime_str(mime_for(&filename))
+                    .map_err(|err| Error::Internal(format!("sticker type: {err}")))?;
+                Ok(reqwest::multipart::Form::new()
+                    .text("name", name.to_owned())
+                    .text("description", description.to_owned())
+                    .text("tags", tags.to_owned())
+                    .part("file", part))
+            })
+            .await?;
+        serde_json::from_value(answer)
+            .map_err(|e| Error::Protocol(format!("sticker: the answer was not one: {e}")))
+    }
+
+    /// change a sticker: its name, what it is for, or the words it is found by
+    pub async fn edit_sticker(
+        &self,
+        guild: GuildId,
+        sticker: &str,
+        edit: &StickerEdit,
+    ) -> Result<crate::model::Sticker, Error> {
+        let path = format!("/guilds/{guild}/stickers/{sticker}");
+        let answer: Value = self
+            .request(
+                Method::Patch,
+                Route::GuildSticker,
+                &path,
+                Some(guild.0),
+                Some(edit.body()),
+                None,
+            )
+            .await?;
+        serde_json::from_value(answer)
+            .map_err(|e| Error::Protocol(format!("sticker: the answer was not one: {e}")))
+    }
+
+    /// remove a sticker
+    pub async fn delete_sticker(&self, guild: GuildId, sticker: &str) -> Result<(), Error> {
+        let path = format!("/guilds/{guild}/stickers/{sticker}");
+        let _: Value = self
+            .request(Method::Delete, Route::GuildStickerDelete, &path, Some(guild.0), None, None)
             .await?;
         Ok(())
     }

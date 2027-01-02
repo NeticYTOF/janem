@@ -156,6 +156,41 @@ pub enum Command {
         /// the guild, when the whole server's are wanted
         guild_id: Option<GuildId>,
     },
+    /// make a sticker in a guild
+    StickerCreate {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// what it is called
+        name: String,
+        /// what it is for
+        description: String,
+        /// the words it is found by, comma separated
+        tags: String,
+        /// the picture, which has to be on disk because it goes up as a file
+        picture: std::path::PathBuf,
+    },
+    /// change a sticker
+    StickerEdit {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// which sticker
+        sticker: String,
+        /// what to set. a field left out is a field left alone
+        edit: crate::rest::StickerEdit,
+    },
+    /// remove a sticker
+    StickerDelete {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// which sticker
+        sticker: String,
+    },
     /// make an emoji in a guild
     EmojiCreate {
         /// correlation id
@@ -796,6 +831,15 @@ pub enum ClientEvent {
         nonce: String,
         /// as discord keeps them
         webhooks: Vec<crate::model::Webhook>,
+    },
+    /// a sticker was made or changed, and this is what it is now. the gateway does not tell
+    /// this crate about sticker changes - GUILD_STICKERS_UPDATE is not handled - so the answer
+    /// is where the screen learns. when that event is handled this can shrink to CommandOk
+    StickerChanged {
+        /// correlation id
+        nonce: String,
+        /// as discord answered
+        sticker: crate::model::Sticker,
     },
     /// a webhook was made, and this is the url that makes it work. the url is the credential:
     /// it prints as a word, it is not written down, and it is dropped once it is on the
@@ -3055,6 +3099,30 @@ async fn handle_command(
                 Err(error) => fail(nonce, error).await,
             }
         }
+        Command::StickerCreate { nonce, guild_id, name, description, tags, picture } => {
+            match rest.create_sticker(guild_id, &name, &description, &tags, &picture).await {
+                Ok(sticker) => {
+                    let _ = events.send(ClientEvent::StickerChanged { nonce, sticker }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::StickerEdit { nonce, guild_id, sticker, edit } => {
+            match rest.edit_sticker(guild_id, &sticker, &edit).await {
+                Ok(changed) => {
+                    let _ = events.send(ClientEvent::StickerChanged { nonce, sticker: changed }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::StickerDelete { nonce, guild_id, sticker } => {
+            match rest.delete_sticker(guild_id, &sticker).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
         // the three emoji commands answer with nothing rather than with the emoji: the gateway
         // announces GUILD_EMOJIS_UPDATE to every client, this one included, and a second copy of
         // the same change travelling by a different road is how the two get out of step
@@ -4866,6 +4934,87 @@ mod tests {
             .expect("nothing came of it")
             .unwrap();
         assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+    }
+
+    #[tokio::test]
+    async fn a_sticker_goes_up_as_a_file_and_is_changed_as_json() {
+        // a sticker is too big for the data uri an emoji travels in, so this is the one
+        // administrative write that is multipart
+        let picture = std::env::temp_dir().join("janem-sticker-test.png");
+        std::fs::write(&picture, b"not really a png").unwrap();
+        let (base, mut asked) = answering(&[
+            ("POST /guilds/10/stickers", r#"{ "id": "5", "name": "party", "format_type": 1 }"#),
+            ("PATCH /guilds/10/stickers/5", r#"{ "id": "5", "name": "party time" }"#),
+            ("DELETE /guilds/10/stickers/5", "null"),
+        ])
+        .await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::StickerCreate {
+                nonce: "c".into(),
+                guild_id: GuildId(10),
+                name: "party".into(),
+                description: "a party".into(),
+                tags: "party,fun".into(),
+                picture: picture.clone(),
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        match &came {
+            ClientEvent::StickerChanged { sticker, .. } => assert_eq!(sticker.name, "party"),
+            other => panic!("a sticker was asked for: {other:?}"),
+        }
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("POST /guilds/10/stickers"), "{heard}");
+        // the words go up as form fields and the picture as a file, in one request
+        for wanted in ["name=\"name\"", "party,fun", "filename=\"janem-sticker-test.png\""] {
+            assert!(heard.contains(wanted), "{wanted} is not in {heard}");
+        }
+
+        // changing it is a json patch, and only the field that was named
+        bench
+            .commands
+            .send(Command::StickerEdit {
+                nonce: "e".into(),
+                guild_id: GuildId(10),
+                sticker: "5".into(),
+                edit: crate::rest::StickerEdit { name: Some("party time".into()), ..Default::default() },
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::StickerChanged { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("PATCH /guilds/10/stickers/5"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        assert_eq!(said, serde_json::json!({ "name": "party time" }), "{said}");
+
+        bench
+            .commands
+            .send(Command::StickerDelete { nonce: "d".into(), guild_id: GuildId(10), sticker: "5".into() })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let _ = std::fs::remove_file(&picture);
     }
 
     #[tokio::test]

@@ -16737,10 +16737,12 @@ mod tests {
         // line is what goes: the caret stays in view and the letters beside it are the ones
         // being edited, rather than the end of the line with a block at the left edge
         let frame = crate::dump_frame(&app, 80, 24);
-        assert!(
-            !frame.contains("aaaabbbbcccc"),
-            "a line too long for the card drops its front:\n{frame}"
-        );
+        // the frame carries the whole query, but not from the typing line: with nothing
+        // matching, the message over the list says what found nothing and wraps the query over
+        // its own rows (popup.rs:254-261), which is why this frame has all of it. the typing
+        // line's rule - drop the front, keep the caret in view - is proved on the line itself
+        // in popup.rs, in a_typing_line_longer_than_the_card_drops_its_front
+        assert!(frame.contains("nothing matches"), "the list says what it found:\n{frame}");
         assert!(
             frame.contains("mmmmnnnnoooopppp"),
             "the end of the line, where the caret is, is the part on the frame:\n{frame}"

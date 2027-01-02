@@ -1232,6 +1232,25 @@ mod tests {
         assert_eq!(buf.area, area, "the line is drawn inside the box it was given");
     }
 
+    /// a line longer than the card drops its front rather than its end: the caret sits at the
+    /// end of what is being typed, so the letters beside it are the ones being edited
+    #[test]
+    fn a_typing_line_longer_than_the_card_drops_its_front() {
+        let app = App::new(Theme::default());
+        let mut overlay = Overlay::of(OverlayKind::Palette, Vec::new());
+        overlay.query =
+            "aaaabbbbccccddddeeeeffffgggghhhhiiiijjjjkkkkllllmmmmnnnnoooopppp".to_owned();
+        let card = Rect::new(0, 0, 40, 6);
+        let area = Rect::new(0, 0, 40, 6);
+        let mut buf = Buffer::empty(area);
+        typing_line(&mut buf, &app.theme, &overlay, card, crate::app::SearchScope::People);
+        // the line is the last three rows of the card, and its words are the middle one
+        let y = card.bottom().saturating_sub(3) + 1;
+        let row: String = (0..40).map(|x| buf[(x, y)].symbol().to_owned()).collect();
+        assert!(!row.contains("aaaa"), "the front of the line is dropped: {row:?}");
+        assert!(row.contains("pppp"), "and the end is what is beside the caret: {row:?}");
+    }
+
     #[test]
     fn a_popup_in_a_narrow_window_draws_and_does_not_fall_over() {
         let app = App::new(Theme::default());

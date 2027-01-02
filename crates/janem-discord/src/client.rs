@@ -99,6 +99,15 @@ pub enum Command {
         /// which
         message_id: MessageId,
     },
+    /// take somebody out of a guild
+    KickMember {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// who
+        user_id: UserId,
+    },
     /// react with a unicode glyph or a `name:id` custom emoji
     AddReaction {
         /// correlation id
@@ -2649,6 +2658,18 @@ async fn handle_command(
                 Err(error) => fail(nonce, error).await,
             }
         }
+        // a kick is a request discord answers with nothing at all. the guild member remove it
+        // sends over the gateway is what tells everybody, including this client, that it
+        // happened, so the answer here is the one every command with nothing to show gives,
+        // and no event is invented to carry a confirmation the server never sent
+        Command::KickMember { nonce, guild_id, user_id } => {
+            match rest.kick_member(guild_id, user_id).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
         Command::AddReaction { nonce, channel_id, message_id, emoji } => {
             // picking one you already put there takes it back
             let mine = cache.read(|cache| {
@@ -3469,6 +3490,40 @@ mod tests {
             ClientEvent::Invite { nonce, code } => assert_eq!((nonce.as_str(), code.as_str()), ("i", "abc123")),
             other => panic!("an invite was asked for: {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn a_kick_asks_discord_and_answers_with_nothing_to_show() {
+        let (base, mut asked) = answering(&[("DELETE /guilds/10/members/7", "null")]).await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::KickMember {
+                nonce: "k".into(),
+                guild_id: GuildId(10),
+                user_id: UserId(7),
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        // nothing is invented to carry a confirmation: discord sends none, and the gateway's
+        // member remove is what will say the kick happened
+        match came {
+            ClientEvent::CommandOk { nonce, message } => {
+                assert_eq!(nonce, "k");
+                assert!(message.is_none(), "a kick has nothing to show");
+            }
+            other => panic!("a kick was asked for: {other:?}"),
+        }
+        // and it went where discord documents it, with the method it documents
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("DELETE /guilds/10/members/7"), "{heard}");
     }
 
     #[test]

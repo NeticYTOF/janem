@@ -52,6 +52,8 @@ pub enum Route {
     GuildMembers,
     /// member search in one guild
     GuildMemberSearch,
+    /// one member of a guild, when something is being done to them rather than read
+    GuildMember,
     /// one channel
     Channel,
     /// messages in a channel
@@ -140,6 +142,7 @@ impl Route {
             Self::GuildChannels => "GET /guilds/{guild}/channels",
             Self::GuildMembers => "GET /guilds/{guild}/members",
             Self::GuildMemberSearch => "GET /guilds/{guild}/members/search",
+            Self::GuildMember => "DELETE /guilds/{guild}/members/{user}",
             Self::Channel => "GET /channels/{channel}",
             Self::ChannelMessages => "GET /channels/{channel}/messages",
             Self::MessageSend => "POST /channels/{channel}/messages",
@@ -505,6 +508,20 @@ impl Rest {
             .and_then(Value::as_str)
             .map(str::to_owned)
             .ok_or_else(|| Error::Protocol("an invite with no code".to_owned()))
+    }
+
+    /// take somebody out of a guild
+    ///
+    /// discord answers a kick with no body at all: the guild member remove it sends over the
+    /// gateway is what tells everybody, this client included, that it happened. so there is
+    /// nothing to hand back here, and the caller's confirmation is that the request did not
+    /// fail rather than anything the server said
+    pub async fn kick_member(&self, guild: GuildId, user: UserId) -> Result<(), Error> {
+        let path = format!("/guilds/{guild}/members/{user}");
+        let _: Value = self
+            .request(Method::Delete, Route::GuildMember, &path, Some(guild.0), None, None)
+            .await?;
+        Ok(())
     }
 
     /// one channel, which is how a forum's tags and its sort order are learned

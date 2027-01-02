@@ -229,3 +229,5 @@ stays unedited: it is the only thing holding the question open.
   the backend findings. Its gate section is the record of what each run printed.
 - `crates/janem-discord/tests/pending/README.md` - what is parked and what would unblock it. It is
   empty of drafts now; the README records where each of the four went.
+- `docs/with-an-account.md` - what the gate can and cannot prove without a Discord account, and the
+  ordered first session for somebody who can sign in. Read it before the first real run.

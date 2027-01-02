@@ -128,6 +128,13 @@ pub enum Command {
         /// who
         user_id: UserId,
     },
+    /// ask who is banned from a guild
+    ListBans {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+    },
     /// react with a unicode glyph or a `name:id` custom emoji
     AddReaction {
         /// correlation id
@@ -547,6 +554,15 @@ pub enum ClientEvent {
         nonce: String,
         /// the code, which is what goes after `discord.gg/`
         code: String,
+    },
+    /// who is banned from a guild, and why
+    Bans {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// everybody on the list
+        bans: Vec<crate::model::Ban>,
     },
     /// the connection state changed
     Connection(ConnectionState),
@@ -2708,6 +2724,14 @@ async fn handle_command(
                 Err(error) => fail(nonce, error).await,
             }
         }
+        // the list is the first of these that has something to say back, so it answers with an
+        // event carrying what discord sent rather than with CommandOk, which says nothing
+        Command::ListBans { nonce, guild_id } => match rest.bans(guild_id).await {
+            Ok(bans) => {
+                let _ = events.send(ClientEvent::Bans { nonce, guild_id, bans }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
         Command::AddReaction { nonce, channel_id, message_id, emoji } => {
             // picking one you already put there takes it back
             let mine = cache.read(|cache| {
@@ -3618,6 +3642,44 @@ mod tests {
             .expect("nothing was sent")
             .unwrap();
         assert!(heard.starts_with("DELETE /guilds/10/bans/7"), "{heard}");
+    }
+
+    #[tokio::test]
+    async fn the_ban_list_comes_back_as_bans_rather_than_as_json() {
+        let (base, mut asked) = answering(&[(
+            "GET /guilds/10/bans",
+            r#"[{ "user": { "id": "7", "username": "agn", "discriminator": "0" }, "reason": "spam" },
+                { "user": { "id": "8", "username": "bex", "discriminator": "0" }, "reason": null }]"#,
+        )])
+        .await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::ListBans { nonce: "l".into(), guild_id: GuildId(10) })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        match came {
+            ClientEvent::Bans { nonce, guild_id, bans } => {
+                // the ids are not Debug, so the number is compared rather than the newtype
+                assert_eq!((nonce.as_str(), guild_id.0), ("l", 10));
+                assert_eq!(bans.len(), 2);
+                assert_eq!(bans[0].user.username, "agn");
+                assert_eq!(bans[0].reason.as_deref(), Some("spam"));
+                // a ban with no reason is null in the answer, and that is a ban with no reason
+                // rather than a ban that failed to read
+                assert!(bans[1].reason.is_none(), "{:?}", bans[1].reason);
+            }
+            other => panic!("a ban list was asked for: {other:?}"),
+        }
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("GET /guilds/10/bans"), "{heard}");
     }
 
     #[test]

@@ -102,6 +102,17 @@ pub struct User {
     pub system: Option<bool>,
 }
 
+/// somebody who is not allowed back into a server, and why
+///
+/// this is discord's ban object as the bans list returns it: the user, and the reason the
+/// person who banned them gave, which is null when they gave none
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct Ban {
+    pub user: User,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
 /// what discord answers a search with: the hits, grouped by the conversation they
 /// came from, and how many there are altogether
 #[derive(Debug, Clone, serde::Deserialize)]

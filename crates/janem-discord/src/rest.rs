@@ -58,6 +58,8 @@ pub enum Route {
     GuildBanAdd,
     /// lifting that ban
     GuildBanRemove,
+    /// everybody banned from a guild
+    GuildBans,
     /// one channel
     Channel,
     /// messages in a channel
@@ -149,6 +151,7 @@ impl Route {
             Self::GuildMember => "DELETE /guilds/{guild}/members/{user}",
             Self::GuildBanAdd => "PUT /guilds/{guild}/bans/{user}",
             Self::GuildBanRemove => "DELETE /guilds/{guild}/bans/{user}",
+            Self::GuildBans => "GET /guilds/{guild}/bans",
             Self::Channel => "GET /channels/{channel}",
             Self::ChannelMessages => "GET /channels/{channel}/messages",
             Self::MessageSend => "POST /channels/{channel}/messages",
@@ -555,6 +558,21 @@ impl Rest {
             .request(Method::Delete, Route::GuildBanRemove, &path, Some(guild.0), None, None)
             .await?;
         Ok(())
+    }
+
+    /// everybody banned from a guild, and the reason each of them was given
+    ///
+    /// this comes back as a list rather than as a `Value`: the drawer that shows it needs a
+    /// name and a reason, and a `Value` would push json into the interface, which is the one
+    /// layer that is not allowed to know about it. `onboarding` returns a `Value` because it is
+    /// passed straight back to discord as it came; this is read
+    pub async fn bans(&self, guild: GuildId) -> Result<Vec<crate::model::Ban>, Error> {
+        let path = format!("/guilds/{guild}/bans");
+        let answer: Value = self
+            .request(Method::Get, Route::GuildBans, &path, Some(guild.0), None, None)
+            .await?;
+        serde_json::from_value(answer)
+            .map_err(|e| Error::Protocol(format!("bans: the answer was not a list of bans: {e}")))
     }
 
     /// one channel, which is how a forum's tags and its sort order are learned

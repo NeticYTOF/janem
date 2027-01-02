@@ -3554,3 +3554,27 @@ because the trimmed value is a prefix of `out` and its byte length is therefore 
 functions return early at 0; and `wrap`'s handling of a word wider than the line is right, including
 the leading-space case, which is what its one test is about.
 
+
+## `ui/grid.rs`, read line by line (no build: the window is closed)
+
+262 lines at `5b0d898`. This is the best-tested file in the interface and it should be the model
+for anything rewritten: four tests, one of which sweeps every window from 60 to 600 across all four
+focuses and three widths, and another that walks the narrow-window range 24 to 60 asserting the
+columns still sum to the window. Nothing here needs fixing. Two notes for whoever reads it next.
+
+**1. The comment promises 40 and the test allows 32.** `TALK_LEAST` is 40 and its comment says the
+conversation "keeps at least this much whatever the lists were dragged to". The third test asserts
+`(32..=TALK_MOST).contains(&talk)`. In the branch that matters the give-back in `Grid::of` does hold
+40, so the comment is true of the code as written; the slack in the test is what would let a
+regression to 32 pass. If the invariant is 40, the test should say 40.
+
+**2. The narrow branch is a different layout, not a smaller one.** Under `TWO_FROM` (60) `Grid::of`
+returns one pane at a time and the other three widths are zero, so every sum-to-the-window
+assertion has to be read as "the panes that exist sum to the window". The second test says that
+correctly (`widest == 1`). Anything that draws assuming four panes should be checked against it,
+because at 24 to 59 columns three of them are zero-width rather than absent.
+
+The four steps of narrowing are worth keeping exactly as they are: people, then the servers' names,
+then the servers. The first test walks that order at every width from 60 to 500 and would catch a
+regression that moved one step out of order.
+

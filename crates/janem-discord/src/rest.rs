@@ -80,6 +80,12 @@ pub enum Route {
     WebhookDelete,
     /// the auto-moderation rules a guild has
     GuildAutoModRules,
+    /// making an emoji in a guild
+    GuildEmojiCreate,
+    /// changing one
+    GuildEmoji,
+    /// removing one
+    GuildEmojiDelete,
     /// making one
     GuildAutoModRuleCreate,
     /// changing one
@@ -215,6 +221,9 @@ impl Route {
             Self::GuildAutoModRuleCreate => "POST /guilds/{guild}/auto-moderation/rules",
             Self::GuildAutoModRule => "PATCH /guilds/{guild}/auto-moderation/rules/{rule}",
             Self::GuildAutoModRuleDelete => "DELETE /guilds/{guild}/auto-moderation/rules/{rule}",
+            Self::GuildEmojiCreate => "POST /guilds/{guild}/emojis",
+            Self::GuildEmoji => "PATCH /guilds/{guild}/emojis/{emoji}",
+            Self::GuildEmojiDelete => "DELETE /guilds/{guild}/emojis/{emoji}",
             Self::GuildChannelCreate => "POST /guilds/{guild}/channels",
             Self::ChannelModify => "PATCH /channels/{channel}",
             Self::ChannelDelete => "DELETE /channels/{channel}",
@@ -538,6 +547,34 @@ impl RoleEdit {
         }
         if let Some(permissions) = &self.permissions {
             body.insert("permissions".to_owned(), Value::String(permissions.clone()));
+        }
+        Value::Object(body)
+    }
+}
+
+/// changing an emoji: what it is called, and which roles may use it
+#[derive(Debug, Clone, Default)]
+pub struct EmojiEdit {
+    /// what it is called
+    pub name: Option<String>,
+    /// the only roles that may use it. an empty list means everybody, which is why this is not
+    /// `Option<Option<..>>`: discord's empty array already says everybody, so unlike a channel's
+    /// parent or a webhook's picture there is no third state to write as a null
+    pub roles: Option<Vec<crate::ids::RoleId>>,
+}
+
+impl EmojiEdit {
+    /// the body, with only the fields that were named in it
+    fn body(&self) -> Value {
+        let mut body = serde_json::Map::new();
+        if let Some(name) = &self.name {
+            body.insert("name".to_owned(), Value::String(name.clone()));
+        }
+        // the ids are serialized by their own type, which writes them as the strings discord
+        // reads, so nothing here has to remember that they are strings
+        if let Some(roles) = &self.roles {
+            let said = serde_json::to_value(roles).unwrap_or(Value::Null);
+            body.insert("roles".to_owned(), said);
         }
         Value::Object(body)
     }
@@ -919,6 +956,72 @@ impl Rest {
         let path = format!("/webhooks/{webhook}");
         let _: Value = self
             .request(Method::Delete, Route::WebhookDelete, &path, None, None, None)
+            .await?;
+        Ok(())
+    }
+
+    /// make an emoji in a guild. `image` is a data uri, which is the only thing discord takes:
+    /// the picture goes in the body rather than as an upload
+    pub async fn create_emoji(
+        &self,
+        guild: GuildId,
+        name: &str,
+        image: &str,
+        roles: Option<&[crate::ids::RoleId]>,
+    ) -> Result<crate::model::Emoji, Error> {
+        let path = format!("/guilds/{guild}/emojis");
+        let mut body = serde_json::Map::new();
+        body.insert("name".to_owned(), Value::String(name.to_owned()));
+        body.insert("image".to_owned(), Value::String(image.to_owned()));
+        if let Some(roles) = roles {
+            let said = serde_json::to_value(roles).unwrap_or(Value::Null);
+            body.insert("roles".to_owned(), said);
+        }
+        let answer: Value = self
+            .request(
+                Method::Post,
+                Route::GuildEmojiCreate,
+                &path,
+                Some(guild.0),
+                Some(Value::Object(body)),
+                None,
+            )
+            .await?;
+        serde_json::from_value(answer)
+            .map_err(|e| Error::Protocol(format!("emoji: the answer was not one: {e}")))
+    }
+
+    /// change an emoji: its name, or which roles may use it. discord answers with the emoji,
+    /// and the answer is dropped because the gateway announces the same change to everyone
+    pub async fn edit_emoji(
+        &self,
+        guild: GuildId,
+        emoji: crate::ids::EmojiId,
+        edit: &EmojiEdit,
+    ) -> Result<(), Error> {
+        let path = format!("/guilds/{guild}/emojis/{emoji}");
+        let _: Value = self
+            .request(
+                Method::Patch,
+                Route::GuildEmoji,
+                &path,
+                Some(guild.0),
+                Some(edit.body()),
+                None,
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// remove an emoji
+    pub async fn delete_emoji(
+        &self,
+        guild: GuildId,
+        emoji: crate::ids::EmojiId,
+    ) -> Result<(), Error> {
+        let path = format!("/guilds/{guild}/emojis/{emoji}");
+        let _: Value = self
+            .request(Method::Delete, Route::GuildEmojiDelete, &path, Some(guild.0), None, None)
             .await?;
         Ok(())
     }

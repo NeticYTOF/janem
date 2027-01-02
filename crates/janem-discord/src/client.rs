@@ -156,6 +156,39 @@ pub enum Command {
         /// the guild, when the whole server's are wanted
         guild_id: Option<GuildId>,
     },
+    /// make an emoji in a guild
+    EmojiCreate {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// what it is called
+        name: String,
+        /// the picture, as a data uri
+        image: String,
+        /// the only roles that may use it, or none for everybody
+        roles: Option<Vec<crate::ids::RoleId>>,
+    },
+    /// change an emoji
+    EmojiEdit {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// which emoji
+        emoji: crate::ids::EmojiId,
+        /// what to set. a field left out is a field left alone
+        edit: crate::rest::EmojiEdit,
+    },
+    /// remove an emoji
+    EmojiDelete {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// which emoji
+        emoji: crate::ids::EmojiId,
+    },
     /// make a webhook in a channel, and hand back the url that carries its token
     WebhookCreate {
         /// correlation id
@@ -3022,6 +3055,33 @@ async fn handle_command(
                 Err(error) => fail(nonce, error).await,
             }
         }
+        // the three emoji commands answer with nothing rather than with the emoji: the gateway
+        // announces GUILD_EMOJIS_UPDATE to every client, this one included, and a second copy of
+        // the same change travelling by a different road is how the two get out of step
+        Command::EmojiCreate { nonce, guild_id, name, image, roles } => {
+            match rest.create_emoji(guild_id, &name, &image, roles.as_deref()).await {
+                Ok(_) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::EmojiEdit { nonce, guild_id, emoji, edit } => {
+            match rest.edit_emoji(guild_id, emoji, &edit).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::EmojiDelete { nonce, guild_id, emoji } => {
+            match rest.delete_emoji(guild_id, emoji).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
         Command::WebhookCreate { nonce, channel_id, name, avatar } => {
             match rest.create_webhook(channel_id, &name, avatar.as_deref()).await {
                 Ok((webhook, url)) => {
@@ -4806,6 +4866,88 @@ mod tests {
             .expect("nothing came of it")
             .unwrap();
         assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+    }
+
+    #[tokio::test]
+    async fn an_emoji_is_made_changed_and_removed_and_the_screen_hears_it_from_the_gateway() {
+        let (base, mut asked) = answering(&[
+            ("POST /guilds/10/emojis", r#"{ "id": "5", "name": "party" }"#),
+            ("PATCH /guilds/10/emojis/5", r#"{ "id": "5", "name": "party" }"#),
+            ("DELETE /guilds/10/emojis/5", "null"),
+        ])
+        .await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::EmojiCreate {
+                nonce: "c".into(),
+                guild_id: GuildId(10),
+                name: "party".into(),
+                image: "data:image/png;base64,AAA".into(),
+                roles: None,
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        // no emoji in the event: the gateway announces it, and this says the call worked
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("POST /guilds/10/emojis"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        // the picture goes in the body as a data uri, and no roles means no restriction
+        assert_eq!(
+            said,
+            serde_json::json!({ "name": "party", "image": "data:image/png;base64,AAA" }),
+            "{said}"
+        );
+
+        // changing it to everybody is an empty list, which is not the same as saying nothing
+        bench
+            .commands
+            .send(Command::EmojiEdit {
+                nonce: "e".into(),
+                guild_id: GuildId(10),
+                emoji: crate::ids::EmojiId(5),
+                edit: crate::rest::EmojiEdit { roles: Some(Vec::new()), ..Default::default() },
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("PATCH /guilds/10/emojis/5"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        assert_eq!(said, serde_json::json!({ "roles": [] }), "{said}");
+
+        bench
+            .commands
+            .send(Command::EmojiDelete { nonce: "d".into(), guild_id: GuildId(10), emoji: crate::ids::EmojiId(5) })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("DELETE /guilds/10/emojis/5"), "{heard}");
     }
 
     #[tokio::test]

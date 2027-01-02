@@ -68,6 +68,14 @@ pub enum Route {
     GuildModify,
     /// what has been done in a guild, and by whom
     GuildAuditLog,
+    /// the webhooks a channel has
+    ChannelWebhooks,
+    /// the webhooks a guild has, all of them
+    GuildWebhooks,
+    /// changing one webhook
+    Webhook,
+    /// removing one
+    WebhookDelete,
     /// the auto-moderation rules a guild has
     GuildAutoModRules,
     /// making one
@@ -196,6 +204,10 @@ impl Route {
             Self::GuildAuditLog => "GET /guilds/{guild}/audit-logs",
             // one variant per method: the key a limiter counts on is the method and the route
             // together, so a variant shared by two methods would put both in one bucket
+            Self::ChannelWebhooks => "GET /channels/{channel}/webhooks",
+            Self::GuildWebhooks => "GET /guilds/{guild}/webhooks",
+            Self::Webhook => "PATCH /webhooks/{webhook}",
+            Self::WebhookDelete => "DELETE /webhooks/{webhook}",
             Self::GuildAutoModRules => "GET /guilds/{guild}/auto-moderation/rules",
             Self::GuildAutoModRuleCreate => "POST /guilds/{guild}/auto-moderation/rules",
             Self::GuildAutoModRule => "PATCH /guilds/{guild}/auto-moderation/rules/{rule}",
@@ -282,6 +294,39 @@ impl Method {
             Self::Patch => "PATCH",
             Self::Delete => "DELETE",
         }
+    }
+}
+
+/// what to set on a webhook, field by field
+///
+/// the picture is `Option<Option<String>>` for the same reason the server's channels are: a
+/// webhook can have its picture taken away, which discord writes as null, and that is not the
+/// same as leaving it alone
+#[derive(Debug, Clone, Default)]
+pub struct WebhookEdit {
+    /// what it posts as
+    pub name: Option<String>,
+    /// its picture, as a data uri, or none to take it away
+    pub avatar: Option<Option<String>>,
+    /// the channel it posts into
+    pub channel_id: Option<ChannelId>,
+}
+
+impl WebhookEdit {
+    /// the body, with only the fields that were named in it
+    fn body(&self) -> Value {
+        let mut body = serde_json::Map::new();
+        if let Some(name) = &self.name {
+            body.insert("name".to_owned(), Value::String(name.clone()));
+        }
+        if let Some(avatar) = &self.avatar {
+            let said = avatar.clone().map_or(Value::Null, Value::String);
+            body.insert("avatar".to_owned(), said);
+        }
+        if let Some(channel) = self.channel_id {
+            body.insert("channel_id".to_owned(), Value::String(channel.to_string_id()));
+        }
+        Value::Object(body)
     }
 }
 
@@ -825,6 +870,52 @@ impl Rest {
         let path = format!("/guilds/{guild}/bans/{user}");
         let _: Value = self
             .request(Method::Delete, Route::GuildBanRemove, &path, Some(guild.0), None, None)
+            .await?;
+        Ok(())
+    }
+
+    /// the webhooks a channel has
+    pub async fn webhooks(&self, channel: ChannelId) -> Result<Vec<crate::model::Webhook>, Error> {
+        let path = format!("/channels/{channel}/webhooks");
+        let answer: Value = self
+            .request(Method::Get, Route::ChannelWebhooks, &path, Some(channel.0), None, None)
+            .await?;
+        serde_json::from_value(answer)
+            .map_err(|e| Error::Protocol(format!("webhooks: the answer was not a list: {e}")))
+    }
+
+    /// every webhook a guild has, which is the list an admin screen wants
+    pub async fn guild_webhooks(
+        &self,
+        guild: GuildId,
+    ) -> Result<Vec<crate::model::Webhook>, Error> {
+        let path = format!("/guilds/{guild}/webhooks");
+        let answer: Value = self
+            .request(Method::Get, Route::GuildWebhooks, &path, Some(guild.0), None, None)
+            .await?;
+        serde_json::from_value(answer)
+            .map_err(|e| Error::Protocol(format!("webhooks: the answer was not a list: {e}")))
+    }
+
+    /// change a webhook: its name, its picture, or the channel it posts into
+    pub async fn edit_webhook(
+        &self,
+        webhook: u64,
+        edit: &WebhookEdit,
+    ) -> Result<crate::model::Webhook, Error> {
+        let path = format!("/webhooks/{webhook}");
+        let answer: Value = self
+            .request(Method::Patch, Route::Webhook, &path, None, Some(edit.body()), None)
+            .await?;
+        serde_json::from_value(answer)
+            .map_err(|e| Error::Protocol(format!("webhook: the answer was not one: {e}")))
+    }
+
+    /// remove a webhook
+    pub async fn delete_webhook(&self, webhook: u64) -> Result<(), Error> {
+        let path = format!("/webhooks/{webhook}");
+        let _: Value = self
+            .request(Method::Delete, Route::WebhookDelete, &path, None, None, None)
             .await?;
         Ok(())
     }

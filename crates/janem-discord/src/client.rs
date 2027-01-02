@@ -147,6 +147,31 @@ pub enum Command {
         /// which guild
         guild_id: GuildId,
     },
+    /// ask what webhooks a channel or a guild has
+    Webhooks {
+        /// correlation id
+        nonce: String,
+        /// the channel whose webhooks are wanted, or none for the whole guild
+        channel_id: Option<ChannelId>,
+        /// the guild, when the whole server's are wanted
+        guild_id: Option<GuildId>,
+    },
+    /// change a webhook
+    EditWebhook {
+        /// correlation id
+        nonce: String,
+        /// which webhook
+        webhook: u64,
+        /// what to set. a field left out is a field left alone
+        edit: crate::rest::WebhookEdit,
+    },
+    /// remove a webhook
+    DeleteWebhook {
+        /// correlation id
+        nonce: String,
+        /// which webhook
+        webhook: u64,
+    },
     /// ask what auto-moderation rules a guild has
     AutoModRules {
         /// correlation id
@@ -720,6 +745,20 @@ pub enum ClientEvent {
         nonce: String,
         /// the code, which is what goes after `discord.gg/`
         code: String,
+    },
+    /// the webhooks a channel or a guild has
+    Webhooks {
+        /// correlation id
+        nonce: String,
+        /// as discord keeps them
+        webhooks: Vec<crate::model::Webhook>,
+    },
+    /// a webhook was changed, and this is what it is now
+    WebhookChanged {
+        /// correlation id
+        nonce: String,
+        /// as discord answered
+        webhook: crate::model::Webhook,
     },
     /// the auto-moderation rules a guild has
     AutoModRules {
@@ -2948,6 +2987,33 @@ async fn handle_command(
             }
             Err(error) => fail(nonce, error).await,
         },
+        Command::Webhooks { nonce, channel_id, guild_id } => {
+            let done = match (channel_id, guild_id) {
+                (Some(channel_id), _) => rest.webhooks(channel_id).await,
+                (None, Some(guild_id)) => rest.guild_webhooks(guild_id).await,
+                _ => Err(Error::Internal("a webhook list with no channel and no guild".to_owned())),
+            };
+            match done {
+                Ok(webhooks) => {
+                    let _ = events.send(ClientEvent::Webhooks { nonce, webhooks }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::EditWebhook { nonce, webhook, edit } => {
+            match rest.edit_webhook(webhook, &edit).await {
+                Ok(webhook) => {
+                    let _ = events.send(ClientEvent::WebhookChanged { nonce, webhook }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::DeleteWebhook { nonce, webhook } => match rest.delete_webhook(webhook).await {
+            Ok(()) => {
+                let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
         Command::AutoModRules { nonce, guild_id } => match rest.auto_mod_rules(guild_id).await {
             Ok(rules) => {
                 let _ = events.send(ClientEvent::AutoModRules { nonce, guild_id, rules }).await;
@@ -4703,6 +4769,81 @@ mod tests {
         bench
             .commands
             .send(Command::DeleteAutoModRule { nonce: "d".into(), guild_id: GuildId(10), rule: 4 })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+    }
+
+    #[tokio::test]
+    async fn a_webhook_list_has_no_token_in_it_and_a_change_names_one_field() {
+        // the answer discord gives carries a token. it is read past rather than into the type:
+        // model::Webhook has no field for it, so it cannot reach an event or a store file
+        let hook = r#"{ "id": "4", "name": "the bot", "channel_id": "7", "guild_id": "10",
+                        "avatar": null, "token": "a-token-nobody-should-see" }"#;
+        let (base, mut asked) = answering(&[
+            ("GET /guilds/10/webhooks", r#"[{ "id": "4", "name": "the bot", "channel_id": "7", "guild_id": "10", "token": "a-token-nobody-should-see" }]"#),
+            ("PATCH /webhooks/4", hook),
+            ("DELETE /webhooks/4", "null"),
+        ])
+        .await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::Webhooks { nonce: "w".into(), channel_id: None, guild_id: Some(GuildId(10)) })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        match &came {
+            ClientEvent::Webhooks { webhooks, .. } => {
+                assert_eq!(webhooks.len(), 1);
+                assert_eq!(webhooks[0].name, "the bot");
+                assert_eq!(webhooks[0].channel_id.map(|id| id.0), Some(7));
+            }
+            other => panic!("a webhook list was asked for: {other:?}"),
+        }
+        // and nothing about the token is in the event, however it is printed
+        assert!(!format!("{came:?}").contains("a-token-nobody-should-see"), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("GET /guilds/10/webhooks"), "{heard}");
+
+        // a change names the picture and nothing else
+        bench
+            .commands
+            .send(Command::EditWebhook {
+                nonce: "e".into(),
+                webhook: 4,
+                edit: crate::rest::WebhookEdit { avatar: Some(None), ..Default::default() },
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::WebhookChanged { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("PATCH /webhooks/4"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        // taking the picture away is a null, which is not the same as leaving it alone
+        assert_eq!(said, serde_json::json!({ "avatar": null }), "{said}");
+
+        bench
+            .commands
+            .send(Command::DeleteWebhook { nonce: "d".into(), webhook: 4 })
             .await
             .unwrap();
         let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())

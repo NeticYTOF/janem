@@ -634,6 +634,28 @@ pub struct Embed {
     pub thumbnail: Option<Value>,
 }
 
+/// a webhook: something that posts into a channel under a name of its own
+///
+/// there is no token field, and that is deliberate rather than unfinished. a webhook's token
+/// lets anybody post as it, so it is a credential: it is read at the moment a link is asked for
+/// and dropped straight after, and a type that cannot hold one cannot leak one through an
+/// event, a store file or a log line
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct Webhook {
+    #[serde(deserialize_with = "crate::ids::number")]
+    pub id: u64,
+    pub name: String,
+    /// the channel it posts into
+    #[serde(default)]
+    pub channel_id: Option<ChannelId>,
+    /// the server it belongs to, which discord leaves out of a channel's own list
+    #[serde(default)]
+    pub guild_id: Option<GuildId>,
+    /// the hash of its picture, if it has one
+    #[serde(default)]
+    pub avatar: Option<String>,
+}
+
 /// what an auto-moderation rule does when it fires
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AutoModAction {

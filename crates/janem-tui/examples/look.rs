@@ -108,12 +108,14 @@ fn busy(app: &mut App, dms: bool) {
     app.closed_folders = vec!["f2".into(), "f3".into()];
     let row = |at: usize, name: &str| {
         let (kind, name) = name.split_at(1);
-        ChannelRow {
+        ChannelRow { closed: false,
             id: format!("b{at}"),
             name: name.into(),
             is_category: kind == "=",
             is_voice: kind == "~",
             is_forum: kind == "?",
+            is_news: false,
+            is_stage: false, is_group: false,
             unread: kind == "+" || kind == "@",
             mentions: if kind == "@" { 4 } else { 0 },
             slow_mode: 0,
@@ -149,6 +151,8 @@ fn busy(app: &mut App, dms: bool) {
             joined: None,
             name: (*name).into(),
             username: (*name).into(),
+            nick: None,
+            avatar: None,
             status: ["online", "idle", "dnd", "online", "offline"][at % 5].into(),
             role_color: match at { 0..3 => Some((0x57, 0xf2, 0x87)), 3..9 => Some((0xeb, 0x9e, 0x45)), _ => None },
             role_position: match at { 0..3 => 9, 3..9 => 7, _ => 0 },

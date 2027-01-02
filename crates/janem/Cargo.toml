@@ -27,3 +27,7 @@ clap.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+[dev-dependencies]
+# a test builds the gateway payloads discord answers with, as json
+serde_json.workspace = true

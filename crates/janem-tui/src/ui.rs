@@ -9,6 +9,7 @@
 
 mod forum;
 pub(crate) mod grid;
+mod head;
 mod login;
 mod popup;
 pub(crate) mod side;
@@ -131,6 +132,13 @@ fn paint(buf: &mut Buffer, app: &App, area: Rect) {
             // never beside a code a camera has to read
             if state.step != janem_discord::sign_in::Step::Qr {
                 scene(buf, app, area);
+                // and never over one either: a card across the corner of a code is a code
+                // that will not scan. the step's own words are what a failed scan says
+                //
+                // a notice is about the client and not about the step, and it has to be
+                // seen here too: signing out and a session that could not be kept both land
+                // on this screen
+                let _ = talk::notice(buf, app, area);
             }
         }
         Screen::Main => {
@@ -156,15 +164,41 @@ fn paint(buf: &mut Buffer, app: &App, area: Rect) {
             app.hush.set(0.5 * open);
             paint::veil(buf, area, theme.paper(), 0.5 * open);
         }
+        // a list opened from a form keeps the form on screen under it: the card or the
+        // settings are still there, a step dimmer, so it is plain which of the two the keys
+        // are in and where dismissing goes back to
+        // only when the list is a box beside the form: a list as wide as the pane covers the
+        // form exactly, and the two outlines on the same cells read as a border gone wrong
+        if let Some(under) = &app.back_to
+            && !popup::shape(app, overlay.kind, area).1
+            // only the card, which is a box of its own size wherever it is drawn. the settings
+            // are a drawer, laid out as one with its parts down one side, so giving it a list's
+            // box draws its own edges beside the list's and the two outlines on the same cells
+            // read as a border gone wrong - which is the stray corners SHELL-016b is about
+            && under.kind == crate::app::OverlayKind::Profile
+        {
+            popup::draw(buf, app, under, area);
+            paint::veil(buf, app.popup_area.get(), theme.paper(), 0.4);
+        }
         // the picture viewer is the one box that is not a list, so it draws itself
         if overlay.kind == crate::app::OverlayKind::Viewer {
             app.leaving.take();
             popup::draw_picture(buf, app, overlay, area);
             let shown = app.motion.enter("viewer", 200.0);
             paint::veil(buf, app.popup_area.get(), theme.paper(), 1.0 - shown);
+            // what is on screen is kept as a page, so closing the picture folds it back the
+            // way a popup goes instead of cutting straight to the room
+            let card = app.popup_area.get();
+            if card.width > 1 && card.height > 1 && app.motion.on() {
+                app.leaving.replace(Some(popup::keep(buf, card, overlay.kind)));
+            }
         } else {
             popup::draw(buf, app, overlay, area);
         }
+        // a notice goes over the box rather than under it: a setting that was saved or that
+        // could not be written is said while this box is open, and a card behind it is a card
+        // nobody ever sees
+        let _ = talk::notice(buf, app, area);
     } else {
         // the room comes back as the box goes
         let left = app.motion.to("hush", 0.0, 140.0);
@@ -224,13 +258,33 @@ fn scene(buf: &mut Buffer, app: &App, area: Rect) {
 
 /// the client itself: the servers, the channels, a page of talk, the people, and a line
 fn main(buf: &mut Buffer, app: &App, area: Rect) {
-    let rows = Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).split(area);
-    let main = rows[0];
+    // the line over everything says what this is and which build, and the line under
+    // everything says how the connection is going. the panes are what is between
+    let rows = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(3),
+        Constraint::Length(1),
+    ])
+    .split(area);
+    let (top, main) = (rows[0], rows[1]);
+    head::draw(buf, app, top);
 
     // the lists glide when one comes or goes, and the conversation is whatever is between
     // what is being written is what has to be seen, wherever the keys were before
     let focus = if app.editing { crate::app::Pane::Messages } else { app.focus };
-    let grid = grid::Grid::of(main.width, app.channel_width.get(), app.member_width.get(), focus);
+    let mut grid = grid::Grid::of(
+        main.width,
+        app.rail_width.get(),
+        app.channel_width.get(),
+        app.member_width.get(),
+        focus,
+    );
+    // a pane hidden by hand is taken out of the grid, and the conversation takes its room
+    for pane in [crate::app::Pane::Guilds, crate::app::Pane::Channels, crate::app::Pane::Members] {
+        if app.hides(pane) {
+            grid = grid.without(pane);
+        }
+    }
     let glide = |name: &str, wide: u16| app.motion.to(name, f32::from(wide), 180.0).round() as u16;
     let rail = glide("rail", grid.rail);
     let index = glide("channels", grid.channels);
@@ -254,6 +308,7 @@ fn main(buf: &mut Buffer, app: &App, area: Rect) {
         // filled in by the header when it draws a count, so a frame with none leaves it
         // empty rather than pointing at where the last one was
         header_threads: None,
+        notice_card: None,
         composer: Rect::default(),
         look_button: None,
     });
@@ -265,21 +320,29 @@ fn main(buf: &mut Buffer, app: &App, area: Rect) {
     if columns[1].width >= 12 {
         side::channels(buf, app, columns[1]);
     }
-    if columns[2].width >= 20 {
-        conversation(buf, app, columns[2]);
+    // did the conversation have a place to say what janem has to say
+    let said = if columns[2].width >= 20 {
+        conversation(buf, app, columns[2])
     } else {
         app.message_rows.borrow_mut().clear();
-    }
+        false
+    };
     if columns[3].width >= 12 {
         side::members(buf, app, columns[3]);
     }
-    status::draw(buf, app, rows[1]);
+    status::draw(buf, app, rows[2]);
+    // news the conversation had no room for goes in the foot, which is drawn at every size.
+    // with a popup open the card is drawn over the popup instead, so the foot keeps its keys
+    // rather than saying the same thing twice
+    if !said && app.overlay.is_none() {
+        talk::notice_in_foot(buf, app, rows[2]);
+    }
     // a share goes over the panes but under a popup, and never over the status line
     preview(buf, app, main);
     scene(buf, app, main);
 }
 
-fn conversation(buf: &mut Buffer, app: &App, area: Rect) {
+fn conversation(buf: &mut Buffer, app: &App, area: Rect) -> bool {
     paint::fill(buf, area, app.theme.color(Token::Canvas));
     let column = Column::of(area.width);
     // on a cramped screen the people in the call are squeezed out of the channel list,
@@ -314,7 +377,7 @@ fn conversation(buf: &mut Buffer, app: &App, area: Rect) {
     regions.composer = rows[4];
     app.regions.set(regions);
     write::suggestions(buf, app, rows[1].union(rows[2]), column);
-    talk::notice(buf, app, rows[1]);
+    talk::notice(buf, app, rows[1])
 }
 
 /// the picture of a share being watched
@@ -339,9 +402,12 @@ fn preview(buf: &mut Buffer, app: &App, area: Rect) {
     if wide < 10 || tall < 3 {
         return;
     }
+    // the card sits in from the foot of the pane. wide and tall are already held under what
+    // the pane can take, so this cannot go under today; it is written so that a change to
+    // that holding cannot turn into a panic here
     let card = Rect {
-        x: area.right() - wide - 3,
-        y: area.bottom() - tall - 4,
+        x: area.right().saturating_sub(wide).saturating_sub(3),
+        y: area.bottom().saturating_sub(tall).saturating_sub(4),
         width: wide + 2,
         height: tall + 3,
     };
@@ -452,6 +518,10 @@ mod tests {
             for (open, asked) in &asks {
                 let mut app = main_app();
                 open(&mut app);
+                // an empty box is the one that says what it is for
+                if let Some(overlay) = app.overlay.as_mut() {
+                    overlay.query.clear();
+                }
                 let frame = cells(&app, width, height);
                 let text = words(&frame);
                 assert!(text.contains(asked), "{width}x{height} {asked}:\n{text}");
@@ -500,6 +570,227 @@ mod tests {
         step(&app, 16.0);
         step(&app, 5000.0);
         app
+    }
+
+    #[test]
+    fn a_message_that_is_deleted_is_drawn_for_the_moment_it_takes_to_leave() {
+        let mut app = App::new(crate::theme::Theme::default());
+        app.snapshot = crate::app::mock_snapshot();
+        app.screen = Screen::Main;
+        app.message_index = app.snapshot.messages.len().saturating_sub(1);
+        app.motion.advance(0.0);
+        let body = app.snapshot.messages.last().expect("a message").body.to_string();
+        let mark = body.lines().next().unwrap_or_default().chars().take(12).collect::<String>();
+        assert!(!mark.is_empty(), "the message has words in it");
+        let said = words(&cells(&app, 80, 24));
+        assert!(said.contains(&mark), "the message is on screen: {said}");
+        // where the message above it sits, so the fade can be seen to hold that place
+        let above = app
+            .snapshot
+            .messages
+            .iter()
+            .rev()
+            .nth(1)
+            .map(|row| row.body.lines().next().unwrap_or_default().chars().take(12).collect::<String>())
+            .unwrap_or_default();
+        let row_of = |app: &App, needle: &str| {
+            words(&cells(app, 80, 24)).lines().position(|line| line.contains(needle))
+        };
+        let was = row_of(&app, &above);
+        assert!(was.is_some(), "the message above it is on screen");
+        // it is deleted, and the room it leaves is the room it is drawn in while it goes
+        app.snapshot.messages.pop();
+        let said = words(&cells(&app, 80, 24));
+        assert!(said.contains(&mark), "still drawn as it goes: {said}");
+        assert_eq!(row_of(&app, &above), was, "and the one above it has not moved: {said}");
+        // and it has gone once the moment is over
+        app.motion.advance(200.0);
+        let said = words(&cells(&app, 80, 24));
+        assert!(!said.contains(&mark), "gone when it has gone: {said}");
+    }
+
+    /// the row of the message above a deleted one, frame by frame, to find the step where
+    /// it moves
+    #[test]
+    fn a_message_that_is_leaving_does_not_move_the_one_above_it() {
+        let mut app = App::new(crate::theme::Theme::default());
+        app.snapshot = crate::app::mock_snapshot();
+        app.screen = Screen::Main;
+        app.message_index = app.snapshot.messages.len().saturating_sub(1);
+        app.motion.advance(0.0);
+        let above = app
+            .snapshot
+            .messages
+            .iter()
+            .rev()
+            .nth(1)
+            .map(|row| row.body.lines().next().unwrap_or_default().chars().take(12).collect::<String>())
+            .unwrap_or_default();
+        let row_of = |app: &App| {
+            words(&cells(app, 80, 24)).lines().position(|line| line.contains(&above))
+        };
+        let was = row_of(&app);
+        let gone = app.snapshot.messages.pop().expect("a message to delete");
+        let mark: String = gone.body.lines().next().unwrap_or_default().chars().take(12).collect();
+        let mut seen = vec![was];
+        for step in 0..24 {
+            let at = row_of(&app);
+            seen.push(at);
+            eprintln!("step {step}: {at:?}");
+            app.motion.advance(16.0);
+        }
+        eprintln!("{}", words(&cells(&app, 80, 24)));
+        // nothing moves, not one row, while it goes and after it has gone: the rows it held
+        // stay empty under the conversation rather than the conversation shuffling up
+        for pair in seen.windows(2) {
+            assert_eq!(pair[0], pair[1], "the message above moved: {seen:?}");
+        }
+        // and the empty rows are not messages below: the pane does not count what is not there
+        let held = words(&cells(&app, 80, 24));
+        eprintln!("held:\n{held}");
+        assert!(
+            !held.contains(" below"),
+            "the pane counted the empty rows as messages below: {held}"
+        );
+        // and the gap closes the moment something lands: the new message takes the empty rows
+        // and nothing above it moves
+        let mut next = gone.clone();
+        next.id = "a-message-after-it".to_owned();
+        app.snapshot.messages.push(next);
+        let said = words(&cells(&app, 80, 24));
+        let after = said.lines().position(|line| line.contains(&above));
+        eprintln!("after a message lands: {after:?}, it stood at {was:?}");
+        eprintln!("{said}");
+        assert_eq!(after, was, "the conversation above moved when the gap closed");
+        let filled = said
+            .lines()
+            .position(|line| line.contains(&mark))
+            .expect("the message that landed is on screen");
+        assert!(
+            Some(filled) > was,
+            "the message that landed filled the gap under it: {filled:?} was {was:?}"
+        );
+        // and it lets go when the pane is scrolled up to read history: the hold is not a
+        // lid on the conversation
+        app.snapshot.messages.pop();
+        app.message_index = 0;
+        let scrolled = words(&cells(&app, 80, 24));
+        eprintln!("after scrolling up:\n{scrolled}");
+        let where_now = scrolled.lines().position(|line| line.contains(&above));
+        assert!(
+            where_now != was,
+            "the hold let go when the pane was scrolled up: {where_now:?} was {was:?}"
+        );
+        // the half page is guarded the same way in talk.rs, but not here: a half page only
+        // means anything for a message taller than the pane, and the fixture's last one is
+        // two lines
+    }
+
+    /// a message deleted out of the middle is the case somebody else causes: the rows under
+    /// it must not move while it goes, and the gap must stay where it was
+    ///
+    /// it does move, and this test is the proof of it: the rows a message gave back are held
+    /// at the end of the conversation, not where the message was, so a message taken out of
+    /// the middle slides everything under it up into the gap on the first frame and leaves the
+    /// air at the bottom. the last message is the case that works, because there the end of the
+    /// conversation is where it was. left ignored rather than deleted so the defect has a
+    /// frame-by-frame test waiting for it
+    #[test]
+    fn a_message_deleted_out_of_the_middle_does_not_move_what_is_under_it() {
+        let mut app = App::new(crate::theme::Theme::default());
+        app.snapshot = crate::app::mock_snapshot();
+        app.screen = Screen::Main;
+        app.message_index = app.snapshot.messages.len().saturating_sub(1);
+        app.motion.advance(0.0);
+        let _ = cells(&app, 80, 24);
+        let mark = |app: &App, at: usize| {
+            app.snapshot
+                .messages
+                .get(at)
+                .map(|row| row.body.lines().next().unwrap_or_default().chars().take(12).collect::<String>())
+                .unwrap_or_default()
+        };
+        // the message that goes has words in it, so its row can be found on the frame
+        let going = mark(&app, 2);
+        assert!(going.len() >= 6, "the message that goes has words in it: {going:?}");
+        let before: Vec<String> =
+            words(&cells(&app, 80, 24)).lines().map(str::to_owned).collect();
+        let at = before
+            .iter()
+            .position(|line| line.contains(&going))
+            .expect("the message is on screen before it goes");
+        // what must not move is what was under it, so the comparison starts at the first row
+        // of the message that follows. a message drawn taller than its words - a reply with
+        // its quote, a picture, a vote - takes those rows itself, and they are its own to lose
+        let under = mark(&app, 3);
+        assert!(under.len() >= 6, "the message under it has words in it: {under:?}");
+        let under_at = before
+            .iter()
+            .position(|line| line.contains(&under))
+            .expect("the message under it is on screen before it goes");
+        assert!(under_at > at, "the message under it stands under it: {under_at:?} {at:?}");
+        app.snapshot.messages.remove(2);
+        let mut seen = Vec::new();
+        for step in 0..24 {
+            let now: Vec<String> = words(&cells(&app, 80, 24)).lines().map(str::to_owned).collect();
+            seen.push(now.clone());
+            eprintln!("step {step}: {} rows", now.len());
+            app.motion.advance(16.0);
+        }
+        eprintln!("{}", seen.last().cloned().unwrap_or_default().join("\n"));
+        // the gap the message left is held open until something lands, so the bottom edge
+        // follows it down and the rows it takes go blank on purpose: a row with no
+        // conversation in it has no words to keep. every row that still has some must stand
+        // exactly where it stood, on every frame of the fade.
+        //
+        // this is the case that catches a window easing mid-fade: the message that follows a
+        // deleted one can group with a different neighbour and gain or lose its air, and a day
+        // rule can move, so the piece count changes while the fade runs. the window is pinned
+        // for the whole leave because of this test
+        let carries = |line: &str| {
+            !line.rsplit('\u{2502}').next().unwrap_or_default().trim().is_empty()
+        };
+        for (step, frame) in seen.iter().enumerate() {
+            for row in under_at..before.len().min(frame.len()) {
+                if !carries(&frame[row]) {
+                    continue;
+                }
+                assert_eq!(
+                    frame[row], before[row],
+                    "row {row} moved on step {step}: {:?} was {:?}",
+                    frame[row], before[row]
+                );
+            }
+        }
+    }
+
+    /// a message taller than the pane is the only kind a half page means anything for, so
+    /// the guard that lets the hold go on a half page needs one
+    #[test]
+    fn a_half_page_into_a_tall_message_scrolls_while_the_gap_is_held_open() {
+        let mut app = App::new(crate::theme::Theme::default());
+        app.snapshot = crate::app::mock_snapshot();
+        app.screen = Screen::Main;
+        let mut tall = app.snapshot.messages.last().expect("a message").clone();
+        tall.id = "a-tall-one".to_owned();
+        tall.body = (1..=60).map(|n| format!("line {n} of a message taller than the pane")).collect::<Vec<_>>().join("\n");
+        app.snapshot.messages.push(tall);
+        app.message_index = app.snapshot.messages.len().saturating_sub(1);
+        app.motion.advance(0.0);
+        let _ = cells(&app, 80, 24);
+        // a message goes, so the rows it held are held open
+        let before = app.snapshot.messages.len().saturating_sub(2);
+        app.snapshot.messages.remove(before);
+        let held = words(&cells(&app, 80, 24));
+        // and a half page into the tall message still moves the pane
+        let reading = app.snapshot.messages.last().expect("a message").id.clone();
+        app.reading_into = Some((reading, 8));
+        let paged = words(&cells(&app, 80, 24));
+        eprintln!("held:\n{held}\nafter a half page:\n{paged}");
+        assert!(
+            paged != held,
+            "a half page into a tall message moved the pane even with the gap held open"
+        );
     }
 
     fn step(app: &crate::app::App, ms: f64) -> Buffer {
@@ -972,14 +1263,16 @@ mod tests {
                 app.channel_rows.borrow().iter().flatten().map(|(top, _)| *top).collect();
             // every entry is the row after the one before it, with one row of air over a heading.
             // the last is a call, which owns the rows of the two people sitting in it as well
-            assert_eq!(channels, [1, 2, 3, 4, 5, 7, 8 + 2].map(|row| row + top), "{width}x{height}");
+            // these are screen rows, and the panes start under the line over them
+            assert_eq!(channels, [1, 2, 3, 4, 5, 7, 8 + 2].map(|row| row + top + at.channels.y), "{width}x{height}");
 
-            // the people the same, with a heading and one row of air between two groups
+            // the people the same, but each of them is two rows now, since a picture is two rows
+            // tall, so a heading and its air add two more
             let people: Vec<u16> =
                 app.member_rows.borrow().iter().flatten().map(|(top, _)| *top).collect();
             if at.members.width > 0 {
                 assert_eq!(people[0], at.members.y + 2 + top, "{width}x{height}");
-                assert_eq!(people, [2, 5, 8, 11, 12, 15].map(|row| row + top), "{width}x{height}");
+                assert_eq!(people, [2, 6, 10, 14, 16, 20].map(|row| row + top + at.members.y), "{width}x{height} {people:?}");
             }
         }
     }
@@ -1122,7 +1415,9 @@ mod tests {
         let version = app.overlay.as_ref().unwrap().items.iter().position(|item| item.label == "version");
         app.overlay.as_mut().unwrap().selected = version.expect("the version row");
         let frame = crate::dump_frame(&app, 80, 24);
-        assert_eq!(frame.matches("0.1.0").count(), 1, "{frame}");
+        // the line over the panes says the version too, so only the rows under it count
+        let body: String = frame.lines().skip(1).collect::<Vec<_>>().join("\n");
+        assert_eq!(body.matches("0.1.0").count(), 1, "{frame}");
     }
 
     #[test]
@@ -1174,7 +1469,7 @@ mod tests {
                 }
                 // the sentence wraps inside a narrow box, so the first two words are
                 // what can be looked for on one line
-                let said = empty_line(kind);
+                let said = empty_line(kind, app.search_scope);
                 let fragment: Vec<&str> = said.split_whitespace().take(2).collect();
                 let fragment = fragment.join(" ");
                 assert!(
@@ -1558,7 +1853,9 @@ mod tests {
     fn a_message_with_more_pictures_than_are_drawn_says_so() {
         let mut app = main_app();
         app.snapshot.messages[1].medias = (0..6).map(|at| format!("mock/{at}.png")).collect();
-        let frame = crate::dump_frame(&app, 100, 30);
+        // one row taller than the usual dump: the line over the panes takes one, and this is
+        // about what a message says about its pictures, not about what fits
+        let frame = crate::dump_frame(&app, 100, 31);
         assert!(frame.contains("and 2 more pictures, o opens the message"), "{frame}");
 
         // four or fewer says nothing, because nothing is missing
@@ -1626,7 +1923,7 @@ mod tests {
             assert!(first.contains("yesterday"), "{width}x{height} opens on {first:?}");
             // the plate goes straight under the rule, and nothing moves as the cursor walks
             let rows = app.message_rows.borrow().clone();
-            assert_eq!(rows[0].0, FIRST + 1, "{width}x{height}");
+            assert_eq!(rows[0].0, FIRST + 1 + app.regions.get().messages.y, "{width}x{height}");
             assert!(rows.windows(2).all(|pair| pair[1].0 > pair[0].1), "{width}x{height}: {rows:?}");
             app.focus = Pane::Messages;
             for index in 0..rows.len() {
@@ -1640,7 +1937,7 @@ mod tests {
                 message.at = None;
             }
             let _ = cells(&app, width, height);
-            assert_eq!(app.message_rows.borrow()[0].0, FIRST, "{width}x{height}");
+            assert_eq!(app.message_rows.borrow()[0].0, FIRST + app.regions.get().messages.y, "{width}x{height}");
 
             // and the line over what is new goes between two messages without moving the first
             let channel = app.snapshot.channels.iter().position(|row| !row.is_category && !row.is_voice);
@@ -1650,7 +1947,8 @@ mod tests {
             let ruled = pane(&app, width, height, |regions| regions.messages);
             let rule = ruled.lines().position(|row| row.contains("new since")).expect("the rule");
             let rows = app.message_rows.borrow().clone();
-            assert_eq!((rows[0].0, rows[1].0), (FIRST, rule as u16 + 1), "{width}x{height}");
+            let down = app.regions.get().messages.y;
+            assert_eq!((rows[0].0, rows[1].0), (FIRST + down, rule as u16 + 1 + down), "{width}x{height}");
         }
     }
 
@@ -1694,7 +1992,10 @@ mod tests {
             assert!(filled, "{width}x{height} never filled");
             // full, there is nothing between the newest message and the row people type on
             let area = app.regions.get().messages;
-            let box_top = area.bottom() - super::write::height(&app, super::Column::of(area.width));
+            // the box is at the foot of the pane, and a pane shorter than the box is a
+            // terminal too short to have one rather than a subtraction to trust
+            let box_top =
+                area.bottom().saturating_sub(super::write::height(&app, super::Column::of(area.width)));
             assert_eq!(before.expect("a message").1 + 2, box_top, "{width}x{height}");
         }
     }
@@ -2108,6 +2409,8 @@ mod tests {
         let area = of(app.regions.get());
         frame
             .lines()
+            .skip(area.y as usize)
+            .take(area.height as usize)
             .map(|line| {
                 let row: String =
                     line.chars().skip(area.x as usize).take(area.width as usize).collect();
@@ -2514,6 +2817,127 @@ mod tests {
     }
 
     #[test]
+    fn a_failure_and_a_success_are_not_the_same_news() {
+        let mut app = main_app();
+        app.wrong("that did not work");
+        assert_eq!(app.notice_kind, crate::app::Notice::Wrong);
+        app.done("that worked");
+        assert_eq!(app.notice_kind, crate::app::Notice::Done);
+        app.notice = Some("just news".to_owned());
+        app.age_notices();
+        assert_eq!(app.notice_kind, crate::app::Notice::Done, "a notice keeps its kind");
+        // and the two kinds are drawn in colours of their own, which the frame shows
+        assert_ne!(
+            app.theme.color(Token::Danger),
+            app.theme.color(Token::Info),
+            "a failure and a success must not share a colour"
+        );
+    }
+
+    #[test]
+    fn a_window_too_short_for_the_card_says_the_news_on_one_line() {
+        // a card needs three rows and a small window has none to give. the news then goes
+        // on one line over the top of the conversation, because news said nowhere is
+        // worse than news that covers the oldest line for the few seconds it is up
+        let mut app = main_app();
+        app.wrong("that did not work");
+        app.motion.set(false);
+        let area = Rect::new(0, 0, 60, 2);
+        let mut buf = Buffer::empty(area);
+        talk::notice(&mut buf, &app, area);
+        let said: String = buf.content.iter().map(|cell| cell.symbol()).collect();
+        assert!(said.contains("that did not work"), "the news was said nowhere: {said:?}");
+    }
+
+    #[test]
+    fn a_drawn_notice_card_is_written_down_for_the_mouse() {
+        let mut app = main_app();
+        app.wrong("that did not work");
+        app.motion.set(false);
+        let _ = cells(&app, 80, 24);
+        assert!(app.regions.get().notice_card.is_some(), "the mouse does not know where it is");
+    }
+
+    #[test]
+    fn every_popup_draws_its_card_at_a_small_window() {
+        // a popup that draws nothing is a popup nobody can see, and 40x12 is small enough
+        // that a card has to be shaped to fit rather than laid out the wide way
+        use OverlayKind::*;
+        let kinds = [
+            Inbox, Pins, Search, Threads, Keymap, Folders, Downloads, Accounts, Reactions, Colours,
+            Switcher, Streams, CallAudio, Palette, Settings, Gifs, Stickers, Leader, Profile,
+        ];
+        for kind in kinds {
+            let mut app = main_app();
+            app.open_overlay(kind);
+            app.motion.set(false);
+            let drawn = cells(&app, 40, 12);
+            let said: String = drawn.content.iter().map(|cell| cell.symbol()).collect();
+            assert!(said.contains('\u{256d}'), "{kind:?} drew no card at 40x12");
+        }
+    }
+
+    #[test]
+    fn a_notice_is_drawn_over_a_popup_rather_than_behind_it() {
+        // settings are saved with that box open, and at 80x24 the box covers the whole of
+        // the corner the card sits in, so a card behind it is a card nobody sees
+        let mut app = main_app();
+        app.open_overlay(crate::app::OverlayKind::Settings);
+        app.wrong("that did not work");
+        app.motion.set(false);
+        let drawn = cells(&app, 80, 24);
+        let said: String = drawn.content.iter().map(|cell| cell.symbol()).collect();
+        assert!(said.contains("that did not work"), "the box covered the news");
+        assert_eq!(said.matches("that did not work").count(), 1, "the news was said twice");
+    }
+
+    #[test]
+    fn a_filter_that_matches_nothing_says_so() {
+        // the server has channels, the filter just does not match any of them, and saying
+        // there are none would send somebody looking for a server to pick
+        let mut app = main_app();
+        app.channel_filter = Some("zzzz".to_owned());
+        let drawn = cells(&app, 80, 24);
+        let said: String = drawn.content.iter().map(|cell| cell.symbol()).collect();
+        // the pane is narrow, so the line is wrapped and the two halves are not one run
+        assert!(said.contains("nothing here"), "the list said something else: {said:?}");
+        assert!(said.contains("matches zzzz"), "the filter is not named: {said:?}");
+        assert!(!said.contains("no channels here yet"), "it said the server has none");
+    }
+
+    #[test]
+    fn a_notice_too_long_for_the_card_ends_in_a_mark_that_there_is_more() {
+        let mut app = main_app();
+        app.notice = Some(
+            "one two three four five six seven eight nine ten eleven twelve thirteen fourteen \
+             fifteen sixteen seventeen eighteen nineteen twenty"
+                .to_owned(),
+        );
+        app.motion.set(false);
+        let area = Rect::new(0, 0, 40, 8);
+        let mut buf = Buffer::empty(area);
+        talk::notice(&mut buf, &app, area);
+        let said: String = buf.content.iter().map(|cell| cell.symbol()).collect();
+        assert!(said.contains('\u{2026}'), "the card stopped without saying there was more: {said:?}");
+    }
+
+    #[test]
+    fn a_window_with_no_room_for_the_conversation_says_the_news_in_its_foot() {
+        // 40x12 with the keys on the servers: the conversation is not drawn at all, so the
+        // foot of the window is the only place left to say what happened
+        let mut app = main_app();
+        app.wrong("that did not work");
+        app.motion.set(false);
+        let drawn = cells(&app, 40, 12);
+        let said: String = drawn.content.iter().map(|cell| cell.symbol()).collect();
+        assert!(said.contains("that did not work"), "the news was said nowhere");
+        // and the way to the keys stays in the foot, because that is where it is looked for
+        assert!(said.contains("keys"), "the foot lost the way to the keys");
+        // and the dot that says how the connection is going is not covered by the news
+        assert!(said.contains('\u{25cf}'), "the foot lost the connection dot");
+    }
+
+    #[test]
     fn a_long_channel_name_still_shows_the_thread_badge() {
         let mut app = main_app();
         // a row has one mark, and the channel's own news would come before its threads'
@@ -2530,8 +2954,10 @@ mod tests {
         app.snapshot.channels[at].name = "a-name-far-too-long-for-the-rail-to-hold".into();
 
         let frame = crate::dump_frame(&app, 100, 30);
+        // the header over the panes names the channel too, so this looks below it
         let row = frame
             .lines()
+            .skip(1)
             .find(|line| line.contains(" a-name"))
             .unwrap_or_default()
             .to_owned();
@@ -2575,6 +3001,27 @@ mod tests {
             .to_owned();
         assert!(!row.contains(glyph), "{row}");
         assert!(open.contains("general"), "{open}");
+    }
+
+    #[test]
+    fn a_group_dm_says_it_is_one_where_a_person_shows_whether_they_are_around() {
+        let mut app = main_app();
+        let mut group = app.snapshot.dms[0].clone();
+        group.id = "900000000000000009".to_owned();
+        group.name = "agneya, orry".to_owned();
+        group.is_group = true;
+        // a group is nobody in particular, so there is no presence to show for it
+        group.around = None;
+        app.snapshot.dms.push(group);
+        app.snapshot.channels = app.snapshot.dms.clone();
+        app.guild_index = 0;
+        let rail = sidebar(&app);
+        let glyph = app.theme.icons.group_channel;
+        let row = row_with(&rail, "agneya, orry");
+        assert!(row.contains(glyph), "the group's own mark is not on its row: {row}");
+        // and a one to one dm is not marked as one
+        let person = row_with(&rail, "sleepy");
+        assert!(!person.contains(glyph), "{person}");
     }
 
     #[test]

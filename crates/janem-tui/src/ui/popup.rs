@@ -12,12 +12,30 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
 
-use super::text::fit_keys;
+use super::text::{fit_keys, fit_path};
 use super::{cell_width, fit, person, plate, side, wrap};
 use crate::app::{App, Overlay, OverlayItem, OverlayKind};
 use crate::keymap::Binding;
 use crate::paint::{self, Row};
 use crate::theme::{Theme, Token};
+
+/// the fields a search's words were read as, by name and value
+///
+/// the box takes its filters as words - `in:general`, `from:agn`, `has:image` - so the fields
+/// are those words split at the colon, in the order they were typed. anything that is not one
+/// of the filters is the search itself and stays on the line
+fn search_fields(query: &str) -> Vec<(String, String)> {
+    const FIELDS: [&str; 6] = ["in", "from", "mentions", "has", "before", "after"];
+    query
+        .split_whitespace()
+        .filter_map(|word| {
+            let (name, value) = word.split_once(':')?;
+            let name = name.to_ascii_lowercase();
+            let known = FIELDS.contains(&name.as_str()) && !value.is_empty();
+            known.then(|| (name, value.to_owned()))
+        })
+        .collect()
+}
 
 /// whether the popup is about the message under the cursor
 fn about_a_message(kind: OverlayKind) -> bool {
@@ -49,8 +67,16 @@ struct Place {
 ///
 /// the drawer is as wide as the conversation. where that is narrow because the people are
 /// out, it goes over them as well, since nobody is reading that list with a popup up
-fn shape(app: &App, kind: OverlayKind, area: Rect) -> (u16, bool) {
+pub(super) fn shape(app: &App, kind: OverlayKind, area: Rect) -> (u16, bool) {
     let pane = pane(app);
+    // a list opened from a form is a box over it rather than a drawer across it: the form
+    // stays visible round the edges, which is where the person came from and where dismissing
+    // goes back to
+    // only where there is room for both: a list narrowed to nothing over a form on a narrow
+    // terminal leaves stray corners of the form showing at the edges, which reads as a fault
+    if app.back_to.is_some() && pane.width >= 70 {
+        return (pane.width.min(46).max(30), false);
+    }
     if about_a_message(kind) && message_rows(app).is_some() {
         // a pane that is hardly wider than the card is covered from side to side, or the corner
         // of the box shows past the end of it
@@ -61,6 +87,27 @@ fn shape(app: &App, kind: OverlayKind, area: Rect) -> (u16, bool) {
     }
     let wide = if pane.width < 66 { area.right() - pane.x } else { pane.width };
     (wide, true)
+}
+
+/// the parts of the settings, in the order they are read, and which one the cursor is in: a
+/// dialog names its parts down one side, and the rows to the right are where they lead
+fn settings_sections(overlay: &Overlay) -> Vec<(&'static str, bool)> {
+    let current = overlay
+        .items
+        .get(overlay.selected.min(overlay.items.len().saturating_sub(1)))
+        .map(|item| crate::app::settings_group(&item.label).0);
+    let mut parts: Vec<(u8, &'static str)> = Vec::new();
+    for item in &overlay.items {
+        let (order, name) = crate::app::settings_group(&item.label);
+        if !parts.iter().any(|(at, _)| *at == order) {
+            parts.push((order, name));
+        }
+    }
+    parts.sort_by_key(|(order, _)| *order);
+    parts
+        .into_iter()
+        .map(|(order, name)| (name, Some(order) == current))
+        .collect()
 }
 
 /// where the person under the cursor is on screen, when the people are
@@ -93,10 +140,20 @@ fn place(app: &App, kind: OverlayKind, wide: u16, tall: u16, drawer: bool) -> Pl
     if drawer {
         return Place { card, drawer };
     }
+    // a box over a form sits a little in from the edge of it, so the form shows on every side
+    // rather than the two of them sharing one outline
+    if app.back_to.is_some() && pane.width >= 70 {
+        // centred over the form rather than pushed to one edge, so what shows of the form is
+        // the same on both sides instead of one line down the edge that reads as a fault
+        card.x = pane.x + pane.width.saturating_sub(wide) / 2;
+        card.y = card.y.saturating_sub(1);
+    }
     if kind == OverlayKind::Profile {
         card.x = regions.members.x.saturating_sub(wide);
         card.y = person_row(app).unwrap_or(card.y).saturating_sub(1).min(card.y);
-    } else if let Some(rows) = message_rows(app) {
+    } else if app.back_to.is_none()
+        && let Some(rows) = message_rows(app)
+    {
         // against the edge of the pane, which is as near the words of the message as it goes
         card.x = pane.x;
         card.y = if rows.bottom() + tall <= pane.bottom() {
@@ -144,6 +201,18 @@ impl Leaving {
     }
 }
 
+/// keep a box that is not a list - the picture viewer - as a page of its own, so closing it
+/// folds the way the rest do rather than cutting to the room
+pub(super) fn keep(buf: &Buffer, card: Rect, kind: OverlayKind) -> Leaving {
+    let mut page = Buffer::empty(Rect { x: 0, y: 0, width: card.width, height: card.height });
+    for y in 0..card.height {
+        for x in 0..card.width {
+            page[(x, y)] = buf[(card.x + x, card.y + y)].clone();
+        }
+    }
+    Leaving { page, card, kind, start: 0.0, fixed: 1, upward: false }
+}
+
 /// the popup that was here goes back the way it came. nothing waits for it: the keys are
 /// already in the pane under it
 pub(super) fn leave(buf: &mut Buffer, app: &App, area: Rect) {
@@ -167,16 +236,25 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     let tone = theme.color(Token::Overlay);
     let items = overlay.filtered();
     let (wide, drawer) = shape(app, kind, area);
-    let room = wide.saturating_sub(4) as usize;
+    // the settings are read as parts, so a dialog names its parts down one side instead of
+    // heading the rows they lead to, and the rows sit to the right of that column
+    let sections =
+        (kind == OverlayKind::Settings && (wide >= 52 || app.settings_parts))
+            .then(|| settings_sections(overlay));
+    let col = sections
+        .as_ref()
+        .map(|parts| parts.iter().map(|(name, _)| cell_width(name)).max().unwrap_or(0) + 3)
+        .unwrap_or(0) as u16;
+    let room = wide.saturating_sub(4 + col) as usize;
     let Listed { rows, owners, selected, cut, whole } =
-        rows(app, overlay, &items, room.saturating_sub(1));
+        rows(app, overlay, &items, room.saturating_sub(1), sections.is_some());
 
     // an empty list says why, and a prompt has nothing but a line to type in
     let empty = if rows.is_empty() && kind != OverlayKind::Prompt {
         let said = if overlay.query.is_empty()
             || matches!(kind, OverlayKind::Gifs | OverlayKind::Stickers)
         {
-            empty_line(kind)
+            empty_line(kind, app.search_scope)
         } else {
             format!("nothing matches {}", overlay.query)
         };
@@ -200,6 +278,14 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     // the top edge, the title, the keys, a row of air; then the list; then either the
     // line to type in with its edges or one row to end on
     let head = if short { 2 } else { 3 + u16::from(stacked) };
+    // the gif picker says what kinds of gif it can show on a row of its own above the gifs, so
+    // the list under it is what the kind now under the eye holds
+    let strip = (kind == OverlayKind::Gifs && !app.snapshot.gif_categories.is_empty())
+        .then(|| app.snapshot.gif_categories.clone());
+    // the search box's words are read as fields, and the fields are said above the line they
+    // were typed on, so what "in:general from:agn" became is on screen rather than inferred
+    let fields = (kind == OverlayKind::Search).then(|| search_fields(&overlay.query)).filter(|fields| !fields.is_empty());
+    let head = head + u16::from(strip.is_some()) + u16::from(fields.is_some());
     let foot = if field { 3 } else { 1 };
     // when something in the list does not fit its row, the row the cursor is on is said
     // whole under the list. the room for it is there for every row or for none, so the box
@@ -222,10 +308,85 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
     let mut page = Buffer::empty(sheet);
     let edge = theme.color(Token::BorderFocus);
     paint::frame(&mut page, theme, sheet, edge);
-    let (left, right) = (3, wide - 2);
+    // every width here is a subtraction from the one before it, and a card narrower than
+    // what the rows inside it ask for is what a small terminal gives: each step saturates, so
+    // the worst a cramped box can do is draw less than it meant to
+    let (left, right) = (3, wide.saturating_sub(2));
 
-    let list = Rect { x: 1, y: head, width: wide - 2, height: tall.saturating_sub(head + foot + said) };
-    let keys_at = if stacked { left } else { right - hint_wide as u16 };
+    // the strip: trending first, because an empty box is what is trending, then each kind the
+    // server offered, with the one being looked at said louder than the rest
+    if let Some(categories) = &strip {
+        let looked_at = overlay.query.trim();
+        let mut chips = Vec::new();
+        let mut used = 0;
+        let kinds = std::iter::once("trending").chain(categories.iter().map(String::as_str));
+        for (at, name) in kinds.enumerate() {
+            // a chip that does not fit is left out whole rather than cut, and the separator
+            // only goes in front of one that does, so a narrow box ends on a name
+            let piece = cell_width(name) + if at > 0 { 5 } else { 0 };
+            if used + piece > room {
+                break;
+            }
+            used += piece;
+            if at > 0 {
+                chips.push(Span::styled("  \u{b7}  ", theme.style(Token::Faint)));
+            }
+            let now = if at == 0 {
+                looked_at.is_empty()
+            } else {
+                looked_at.eq_ignore_ascii_case(name)
+            };
+            chips.push(Span::styled(
+                name.to_owned(),
+                if now { theme.bold(Token::TextStrong) } else { theme.style(Token::Muted) },
+            ));
+        }
+        paint::write(&mut page, left, head - 1, right, &chips);
+    }
+    if let Some(fields) = &fields {
+        let mut chips = Vec::new();
+        let mut used = 0;
+        for (at, (name, value)) in fields.iter().enumerate() {
+            let piece = cell_width(name) + cell_width(value) + 7;
+            if used + piece > room {
+                break;
+            }
+            used += piece;
+            if at > 0 {
+                chips.push(Span::styled("  \u{b7}  ", theme.style(Token::Faint)));
+            }
+            chips.push(Span::styled(format!("{name}:"), theme.bold(Token::TextStrong)));
+            chips.push(Span::styled(format!(" {value}"), theme.style(Token::Muted)));
+        }
+        paint::write(&mut page, left, head - 1, right, &chips);
+    }
+    let list = Rect {
+        x: 1 + col,
+        y: head,
+        width: wide.saturating_sub(2 + col),
+        height: tall.saturating_sub(head + foot + said),
+    };
+    // the parts down the left, the one the cursor is in said louder than the rest, and a line
+    // between them and the rows they lead to
+    if let Some(parts) = &sections {
+        for (at, (name, now)) in parts.iter().enumerate() {
+            let y = list.y + at as u16;
+            if y >= list.bottom() {
+                break;
+            }
+            let style = if *now {
+                theme.bold(Token::TextStrong)
+            } else {
+                theme.style(Token::Muted)
+            };
+            let words = [Span::styled((*name).to_owned(), style)];
+            paint::write(&mut page, 2, y, col.saturating_sub(1), &words);
+        }
+        for y in list.top()..list.bottom() {
+            page[(col.saturating_sub(1), y)].set_symbol("\u{2502}").set_fg(theme.color(Token::Faint));
+        }
+    }
+    let keys_at = if stacked { left } else { right.saturating_sub(hint_wide as u16) };
     let mut spans = Vec::new();
     for (index, part) in hint.split("   ").enumerate() {
         if index > 0 {
@@ -234,16 +395,18 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
         spans.extend(paint::keys(theme, part));
     }
     paint::write(&mut page, keys_at, 1 + u16::from(stacked), wide, &spans);
-    let end = if stacked { right } else { keys_at - 2 };
+    let end = if stacked { right } else { keys_at.saturating_sub(2) };
     // a list longer than its box says where in itself it is
     let position = if rows.len() > list.height as usize {
         format!("{} of {}", overlay.selected.min(items.len().saturating_sub(1)) + 1, items.len())
     } else {
         String::new()
     };
-    let title_room = ((end - left) as usize).saturating_sub(cell_width(&position) + 2);
+    let title_room = (end.saturating_sub(left) as usize).saturating_sub(cell_width(&position) + 2);
+    // the files popup is named by the folder it is in, and a path is read from its end
+    let named = if kind == OverlayKind::Files { fit_path(&title, title_room) } else { fit(&title, title_room) };
     let heading = [
-        Span::styled(fit(&title, title_room), theme.bold(Token::TextStrong)),
+        Span::styled(named, theme.bold(Token::TextStrong)),
         Span::styled(format!("  {position}"), theme.style(Token::Faint)),
     ];
     paint::write(&mut page, left, 1, end, &heading);
@@ -291,7 +454,7 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
         }
     }
     if field {
-        typing_line(&mut page, theme, overlay, sheet);
+        typing_line(&mut page, theme, overlay, sheet, app.search_scope);
     }
 
     // up out of the box, or out from the edge nearest what it is about, the words coming
@@ -314,8 +477,16 @@ pub(super) fn draw(buf: &mut Buffer, app: &App, overlay: &Overlay, area: Rect) {
 }
 
 /// the line that is typed in: the foot of the card, edged in the colour of where the keys are
-fn typing_line(page: &mut Buffer, theme: &Theme, overlay: &Overlay, card: Rect) {
-    let area = Rect { y: card.bottom() - 3, height: 3, ..card };
+fn typing_line(
+    page: &mut Buffer,
+    theme: &Theme,
+    overlay: &Overlay,
+    card: Rect,
+    scope: crate::app::SearchScope,
+) {
+    // the line is the last three rows of the card, and a card with fewer than three of them
+    // puts it at its own top rather than three rows above it
+    let area = Rect { y: card.bottom().saturating_sub(3), height: 3, ..card };
     paint::shelf(page, theme, card, area.y, theme.color(Token::Accent));
     let asked;
     let hint = match overlay.kind {
@@ -330,25 +501,48 @@ fn typing_line(page: &mut Buffer, theme: &Theme, overlay: &Overlay, card: Rect) 
         },
         // these two ask the server, so the line says what is being searched rather than
         // offering to filter what came back
-        OverlayKind::Search => "type to search this channel",
+        // the box looks at one channel, the whole server, or the people, and the line says
+        // which, so a box over the people does not offer to search a channel
+        OverlayKind::Search => match scope {
+            crate::app::SearchScope::People => "type a name",
+            _ => "type to search this channel",
+        },
         OverlayKind::Gifs => "type to find a gif",
         OverlayKind::Reactions => "type to find an emoji",
         _ => "type to filter",
     };
-    let (y, end) = (area.y + 1, area.right() - 1);
-    // what is typed last is what is being typed, so a long line shows its end
-    let mut query = overlay.query.as_str();
-    while cell_width(query) > area.width as usize - 7 {
-        let mut rest = query.chars();
-        rest.next();
-        query = rest.as_str();
+    // the words run to the last cell inside the card's edge, and a card with no width has no
+    // cell to run to
+    let (y, end) = (area.y + 1, area.right().saturating_sub(1));
+    // a line longer than the card scrolls so the caret stays in it. it used to always show
+    // the end, which drew a caret in the dropped part at the left edge with words beside it
+    // that were not the ones being edited
+    let room = (area.width as usize).saturating_sub(7);
+    let caret = overlay.cursor();
+    let chars: Vec<char> = overlay.query.chars().collect();
+    let width_between = |from: usize, to: usize| -> usize {
+        let piece: String = chars[from..to.min(chars.len())].iter().collect();
+        cell_width(&piece)
+    };
+    let mut dropped = 0;
+    while dropped < caret && width_between(dropped, caret + 1) > room {
+        dropped += 1;
     }
+    let query: String = chars[dropped..].iter().collect();
+    let query = query.as_str();
     let words = theme.style(Token::Text);
     let at = paint::write(page, area.x + 3, y, end, &[Span::styled(query.to_owned(), words)]);
-    page[(at, y)].set_style(Style::default().bg(theme.color(Token::Accent)).fg(theme.paper()));
+    // the block sits where the caret is rather than always at the end of the line, so a
+    // correction in the middle of a word can be seen while it is made
+    let before: String = query.chars().take(overlay.cursor().saturating_sub(dropped)).collect();
+    let column = (area.x + 3 + cell_width(&before) as u16).min(end.saturating_sub(1));
+    page[(column, y)].set_style(Style::default().bg(theme.color(Token::Accent)).fg(theme.paper()));
     if overlay.query.is_empty() {
         let quiet = theme.style(Token::Faint).add_modifier(Modifier::ITALIC);
-        paint::write(page, at + 1, y, end, &[Span::styled(fit(hint, (end - at).saturating_sub(2) as usize), quiet)]);
+        // the hint starts after the caret, which is past the end of a card too narrow to hold
+        // the caret at all, so the room for it is measured from wherever writing stopped rather
+        // than subtracted from the edge and hoped to be positive
+        paint::write(page, at + 1, y, end, &[Span::styled(fit(hint, end.saturating_sub(at).saturating_sub(2) as usize), quiet)]);
     }
 }
 
@@ -384,7 +578,11 @@ pub(super) fn draw_picture(buf: &mut Buffer, app: &App, overlay: &Overlay, area:
     }
     let place = place.join("  ");
     let end = card.right().saturating_sub(2);
-    let title_room = ((end - card.x - 2) as usize).saturating_sub(cell_width(&place) + 2);
+    // the room is the card's own width less its two edges and two cells of inset. the check
+    // on the inner rect comes after this line, so the width is taken as it is rather than
+    // assumed to be more than four
+    let across = end.saturating_sub(card.x).saturating_sub(2);
+    let title_room = (across as usize).saturating_sub(cell_width(&place) + 2);
     let heading = [
         Span::styled(fit(&title, title_room), theme.bold(Token::TextStrong)),
         Span::styled(format!("  {place}"), theme.style(Token::Faint)),
@@ -393,7 +591,7 @@ pub(super) fn draw_picture(buf: &mut Buffer, app: &App, overlay: &Overlay, area:
     // the pane a notice is usually said in is under the picture, so it is said here
     if let Some(said) = &app.notice {
         let line = [Span::styled(
-            fit(said, (end - card.x - 2) as usize),
+            fit(said, across as usize),
             theme.style(Token::Accent),
         )];
         paint::write(buf, card.x + 2, card.y + 1, end, &line);
@@ -467,20 +665,41 @@ pub(super) fn draw_picture(buf: &mut Buffer, app: &App, overlay: &Overlay, area:
             paint::write(buf, x, y, inner.right(), &[Span::styled(line, theme.style(Token::Muted))]);
         }
     }
-    let mut hints = vec![
-        format!("{} link", key(Binding::ViewerCopyUrl)),
-        format!("{} save", key(Binding::ViewerSave)),
-        format!("{} open", key(Binding::ViewerPlay)),
-        format!("{}/{} zoom", key(Binding::ZoomIn), key(Binding::ZoomOut)),
-        format!("{} fit", key(Binding::ZoomToggle)),
-    ];
-    if files.len() > 1 {
+    // a picture the picture row was given is looked at before it is sent, so the line says what
+    // sends it rather than what can be done with a file. the key that sends is the one kept
+    // when the line is too long for the card
+    let sending = app.pending_avatar.is_some();
+    let mut hints = if sending {
+        vec![
+            format!("{} keeps the one there", key(Binding::Dismiss)),
+            format!("{} sends it", key(Binding::Open)),
+        ]
+    } else {
+        vec![
+            format!("{} link", key(Binding::ViewerCopyUrl)),
+            format!("{} save", key(Binding::ViewerSave)),
+            format!("{} open", key(Binding::ViewerPlay)),
+            format!("{}/{} zoom", key(Binding::ZoomIn), key(Binding::ZoomOut)),
+            format!("{} fit", key(Binding::ZoomToggle)),
+        ]
+    };
+    if files.len() > 1 && !sending {
         hints.insert(0, format!("{}/{} next", key(Binding::MoveDown), key(Binding::MoveUp)));
     }
-    hints.push(format!("{} closes", key(Binding::Dismiss)));
+    if !sending {
+        hints.push(format!("{} closes", key(Binding::Dismiss)));
+    }
     // whole keys give way from the middle, and the way out is the last to go
     while hints.len() > 1 && cell_width(&hints.join("  ")) + 4 > card.width as usize {
-        hints.remove(hints.len() - 2);
+        // the second to last hint goes first, and a list with fewer than three of them has
+        // no second to last to take. two that still do not fit are what the card gets: the
+        // way out stays and the line is clipped, rather than the loop asking again for a
+        // removal it has already decided not to make
+        if hints.len() > 2 {
+            hints.remove(hints.len() - 2);
+        } else {
+            break;
+        }
     }
     let hint = hints.join("  ");
     let from = card.right().saturating_sub(cell_width(&hint) as u16 + 2);
@@ -516,12 +735,16 @@ struct Listed {
     whole: String,
 }
 
+/// the columns a row's value keeps for itself before the labels give way
+const VALUE_FLOOR: usize = 14;
+
 /// lay the entries of a popup out as rows
 fn rows(
     app: &App,
     overlay: &Overlay,
     items: &[&OverlayItem],
     room: usize,
+    sectioned: bool,
 ) -> Listed {
     let theme = &app.theme;
     let kind = overlay.kind;
@@ -540,8 +763,17 @@ fn rows(
     };
     let widest =
         overlay.items.iter().map(|item| cell_width(&item.label)).max().unwrap_or(0) + swatch;
+    // the card's labels are the longest in any popup of its size, and one cut short reads as a
+    // different field, so its labels get the room they ask for before the value does
+    let widest = widest + usize::from(kind == OverlayKind::Profile) * 2;
     let place = matches!(kind, OverlayKind::Switcher | OverlayKind::Threads);
-    let column = if described && !place { widest.min(room * 6 / 10) } else { room };
+    // and the value keeps a floor of its own, so a list of long labels cannot squeeze what
+    // a row has to say into a word or two
+    let column = if described && !place {
+        widest.min(room * 6 / 10).min(room.saturating_sub(VALUE_FLOOR).max(room / 2))
+    } else {
+        room
+    };
     // the commands have a key at the far end of the row as well, so in a wide drawer the
     // three columns are spread over it rather than two of them huddling at the left
     let column = if kind == OverlayKind::Palette { column.max(room * 2 / 5) } else { column };
@@ -553,7 +785,9 @@ fn rows(
     let mut whole_words = String::new();
     let mut group = String::new();
     for (index, item) in items.iter().enumerate() {
-        let here = index == overlay.selected.min(items.len() - 1);
+        // a list with nothing in it has no last row, and the two other places in this file
+        // that ask the same question already say so with saturating_sub
+        let here = index == overlay.selected.min(items.len().saturating_sub(1));
         let mut description = item.description.clone().unwrap_or_default();
         // a long list that is about several things says which, under a heading each
         let heading = match kind {
@@ -565,9 +799,18 @@ fn rows(
                 description = rest;
                 Some(name)
             }
-            OverlayKind::Settings => Some(crate::app::settings_group(&item.label).1.to_owned()),
+            // a wide enough card names the parts down its side, so heading each one again over its
+        // rows would say the same thing twice
+        OverlayKind::Settings if !sectioned => {
+            Some(crate::app::settings_group(&item.label).1.to_owned())
+        }
             _ if grouped => Some(std::mem::take(&mut description)),
             OverlayKind::Switcher if overlay.query.is_empty() => {
+                overlay.groups.iter().rev().find(|(at, _)| *at <= index).map(|(_, name)| (*name).to_owned())
+            }
+            // the leader window is runs of rows too: what works on a message, what works on
+            // the channel, and so on, each said once over its own run
+            OverlayKind::Leader => {
                 overlay.groups.iter().rev().find(|(at, _)| *at <= index).map(|(_, name)| (*name).to_owned())
             }
             _ => None,
@@ -588,7 +831,33 @@ fn rows(
         if here {
             selected = out.len();
         }
+        // a pin is a message, and a message is read wrapped rather than cut: its body takes as
+        // many rows as it needs, the rows after the first indented under it, and only the first
+        // is a row of the list, so the cursor lands on the pin rather than on its second line
+        if kind == OverlayKind::Pins {
+            let lines = wrap(&item.label, room.saturating_sub(2));
+            if lines.is_empty() {
+                out.push(Row { inert: true, ..Row::default() });
+                owners.push(None);
+            }
+            for (at, line) in lines.iter().enumerate() {
+                let text = if at == 0 { line.clone() } else { format!("  {line}") };
+                let token = if at == 0 { Token::Text } else { Token::Muted };
+                out.push(Row {
+                    left: vec![Span::styled(text, theme.style(token))],
+                    inert: at > 0,
+                    ..Row::default()
+                });
+                owners.push((at == 0).then_some(index));
+            }
+            continue;
+        }
 
+        // a value with more to say than the column allows is said under the label instead
+        let mut under: Option<(String, Token)> = None;
+        // whether the value did not fit beside its label, which is what decides whether the
+        // row under the list has to say it
+        let mut long = false;
         let mut right: Vec<Span<'static>> = Vec::new();
         // a file's size is read down the right edge, like the weight it is
         let mut named = (*item).clone();
@@ -599,7 +868,24 @@ fn rows(
             right.push(Span::styled(size.to_owned(), theme.style(Token::Muted)));
             named.label = name.to_owned();
         }
+        // a field of your own card being typed into where it sits says what is in it so far,
+        // with a caret where the next letter goes
+        if let Some(text) = app.card_edit.as_deref()
+            && kind == OverlayKind::Profile
+            && app.card_field.as_deref() == Some(item.label.as_str())
+        {
+            // the value column is read off `description`, which was taken from the item above,
+            // so both are set: the row says what has been typed and where the next letter goes
+            description = format!("{text}\u{258f}");
+            named.description = Some(description.clone());
+        }
         let item = &named;
+        // a row that shows a value rather than a hint: on your own card the rows that
+        // change a field say what that field is, and that is worth a line of its own when
+        // it will not fit beside the label. a row that says what a command is about keeps
+        // its hint cut short beside the label, since a card two rows taller is a card that
+        // hides the way out of it
+        let is_value = kind == OverlayKind::Profile && item.label.starts_with("change your ");
         if place && !description.is_empty() {
             let token = if description.contains("mention") {
                 Token::Accent
@@ -608,7 +894,13 @@ fn rows(
             } else {
                 Token::Faint
             };
-            right.push(Span::styled(fit(&description, room / 2), theme.style(token)));
+            // a thread's words are what the row is for, so one that does not fit beside the
+            // name is said under it whole rather than cut to a line and a half
+            if cell_width(&description) > room / 2 {
+                under = Some((description.clone(), token));
+            } else {
+                right.push(Span::styled(fit(&description, room / 2), theme.style(token)));
+            }
         }
         // enter picks the row under the cursor in every list there is, so only that row
         // says so. an account's key is its id, which is nobody's business
@@ -641,7 +933,6 @@ fn rows(
         let mut left = label(app, overlay, item, index, here, label_room);
         // a row that fits has said everything already, so nothing under the list repeats it
         let short = !place && !whole && cell_width(&item.label) + swatch > label_room;
-        let mut long = false;
         if described && !place && !description.is_empty() {
             let used = paint::width_of(&left);
             left.push(Span::raw(" ".repeat((column + 2).saturating_sub(used).max(2))));
@@ -655,27 +946,34 @@ fn rows(
             }
             let used = paint::width_of(&left);
             let token = if kind == OverlayKind::Keymap { Token::Text } else { Token::Muted };
-            long = cell_width(&description) > room.saturating_sub(used + gap);
+            let room_for_it = room.saturating_sub(used + gap);
+            long = cell_width(&description) > room_for_it;
             // a command's group is one word, and half of it is worse than none of it
             if long && kind == OverlayKind::Palette {
                 long = false;
                 description.clear();
             }
-            left.push(Span::styled(
-                fit(&description, room.saturating_sub(used + gap)),
-                theme.style(token),
-            ));
+            if long && is_value {
+                // the line under the label has the width of the card, not of the column
+                under = Some((description.clone(), token));
+            } else {
+                left.push(Span::styled(fit(&description, room_for_it), theme.style(token)));
+            }
         }
-        if short || long {
-            let words = match (short, long) {
+        // only the row the keys are on is said whole under the list, so only that row
+        // decides how much room the saying takes: a list keeps no rows open for a row that
+        // is not being read, which is what left a short one with blanks under it
+        // a row whose value was cut beside its label still has its whole words said under
+        // the list, unless the value went on a line of its own and has already said them
+        let truncated = long && under.is_none();
+        if (short || truncated) && here {
+            let words = match (short, truncated) {
                 (true, true) => format!("{}  {description}", item.label),
                 (true, false) => item.label.clone(),
                 _ => description.clone(),
             };
-            cut = cut.max(wrap(&words, room).len().min(2));
-            if here {
-                whole_words = words;
-            }
+            cut = wrap(&words, room).len().min(2);
+            whole_words = words;
         }
         owners.resize(out.len(), None);
         owners.push(Some(index));
@@ -687,6 +985,25 @@ fn rows(
             fill: destroys(kind, item).then(|| theme.color(Token::Danger)),
             ..Row::default()
         });
+        // a value that had more to say than its column allows says it under the label
+        if let Some((said, token)) = under {
+            // the words go on under the row whole, over as many lines as they take and no
+            // more than three: a card four rows taller hides the way out of it. a value that
+            // still has more to say ends its last line with an ellipsis rather than stopping
+            // mid-sentence as if that were the end of it
+            let wrapped = wrap(&said, room.saturating_sub(2));
+            let more = wrapped.len() > 3;
+            let last = wrapped.len().min(3);
+            for (at, line) in wrapped.into_iter().take(3).enumerate() {
+                let line = if more && at + 1 == last { format!("{line}\u{2026}") } else { line };
+                owners.push(None);
+                out.push(Row {
+                    left: vec![Span::raw("  "), Span::styled(line, theme.style(token))],
+                    inert: true,
+                    ..Row::default()
+                });
+            }
+        }
     }
     Listed { rows: out, owners, selected, cut, whole: whole_words }
 }
@@ -723,7 +1040,17 @@ fn label(
     room: usize,
 ) -> Vec<Span<'static>> {
     let theme = &app.theme;
-    let plain = if here { theme.bold(Token::TextStrong) } else { theme.style(Token::Text) };
+    // a row that would change nothing is still in the list so the option can be read, and it is
+    // drawn faint whether the keys are on it or not, because it is not a thing that can be picked
+    let dim = overlay.kind == OverlayKind::RowActions
+        && app.dim_chores.iter().any(|(words, _)| words == &item.label);
+    let plain = if dim {
+        theme.style(Token::Faint)
+    } else if here {
+        theme.bold(Token::TextStrong)
+    } else {
+        theme.style(Token::Text)
+    };
     let words = fit(&item.label, room);
     match overlay.kind {
         // who said it in their own colour, then where, then the words
@@ -820,12 +1147,13 @@ fn label(
 }
 
 /// what an empty list says, so a screen with nothing in it is never a blank box
-pub(super) fn empty_line(kind: OverlayKind) -> String {
+pub(super) fn empty_line(kind: OverlayKind, scope: crate::app::SearchScope) -> String {
     match kind {
         OverlayKind::Inbox => "nothing waiting: mentions and dms land here",
         OverlayKind::Pins => "nothing pinned in this channel",
+        OverlayKind::Search if scope == crate::app::SearchScope::People => "nobody here by that name yet",
         OverlayKind::Search => "nothing found yet, type to search this channel",
-        OverlayKind::Gifs => "no gifs came back, type to search",
+        OverlayKind::Gifs => "no gifs came back, enter tries again",
         OverlayKind::Stickers => "no stickers yet, they load in a moment",
         OverlayKind::Switcher => "no channels to go to yet",
         OverlayKind::Threads => "no threads here, M on a message starts one",
@@ -846,3 +1174,130 @@ pub(super) fn empty_line(kind: OverlayKind) -> String {
     }
     .to_owned()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_row_that_would_change_nothing_is_drawn_faint() {
+        // the dim is a colour, and a text frame prints characters only, so it is read here
+        // rather than claimed from a dump that cannot show it
+        let mut app = App::new(Theme::default());
+        app.dim_chores = vec![("unmute".to_owned(), "that is what it already is".to_owned())];
+        let overlay = Overlay::of(
+            OverlayKind::RowActions,
+            vec![
+                OverlayItem { label: "unmute".to_owned(), key: None, description: None },
+                OverlayItem { label: "mute for".to_owned(), key: None, description: None },
+            ],
+        );
+        let items: Vec<&OverlayItem> = overlay.items.iter().collect();
+        let listed = rows(&app, &overlay, &items, 40, false);
+        let colour = |at: usize| listed.rows[at].left.first().and_then(|span| span.style.fg);
+        assert_eq!(
+            colour(0),
+            app.theme.style(Token::Faint).fg,
+            "the row that would change nothing wears the faint colour"
+        );
+        assert_eq!(
+            colour(1),
+            app.theme.style(Token::Text).fg,
+            "and a row that would change something does not"
+        );
+    }
+
+    /// the viewer's own width is the card's less its two edges and two cells of inset, and a
+    /// card narrower than that has none to give: it is taken as it is rather than assumed to
+    /// be more than four, which is what the subtraction did
+    #[test]
+    fn a_picture_card_narrower_than_its_own_edges_draws() {
+        let app = App::new(Theme::default());
+        let viewer = Overlay::of(OverlayKind::Viewer, Vec::new());
+        // three columns is narrower than the two edges and the inset together
+        let area = Rect::new(0, 0, 3, 4);
+        let mut buf = Buffer::empty(area);
+        draw_picture(&mut buf, &app, &viewer, area);
+        assert_eq!(buf.area, area, "the card is drawn inside the room it was given");
+    }
+
+    /// the keys give way from the middle until only the two that matter are left, and then they
+    /// stop: a picture being looked at before it is sent has those two and no more to give up, so
+    /// a card too narrow for them used to ask again for a removal it had already refused and spin
+    /// there forever, with nothing on screen saying why
+    #[test]
+    fn a_card_too_narrow_for_its_last_two_keys_stops_rather_than_spinning() {
+        let mut app = App::new(Theme::default());
+        // the one thing that leaves a card with exactly two keys: keep the one there, or send it
+        app.pending_avatar = Some("a picture".to_owned());
+        let viewer = Overlay::of(OverlayKind::Viewer, Vec::new());
+        // tall enough for the picture itself, and narrower than the two keys together
+        let area = Rect::new(0, 0, 24, 10);
+        let mut buf = Buffer::empty(area);
+        draw_picture(&mut buf, &app, &viewer, area);
+        let row: String = (0..area.width).map(|x| buf[(x, area.height - 2)].symbol().to_owned()).collect();
+        assert!(row.contains("keeps"), "the keys that are left are still said: {row:?}");
+    }
+
+    /// the line that is typed in is the last three rows of the card, and a card with fewer
+    /// than three of them puts it at its own top rather than three rows above it, and runs to
+    /// the last cell inside its edge rather than one past it
+    #[test]
+    fn a_card_too_short_for_the_typing_line_puts_it_at_its_own_top() {
+        let app = App::new(Theme::default());
+        let overlay = Overlay::of(OverlayKind::Palette, Vec::new());
+        // two rows is shorter than the line is tall, two columns narrower than its inset
+        let card = Rect::new(0, 0, 2, 2);
+        let area = Rect::new(0, 0, 8, 8);
+        let mut buf = Buffer::empty(area);
+        typing_line(&mut buf, &app.theme, &overlay, card, crate::app::SearchScope::People);
+        assert_eq!(buf.area, area, "the line is drawn inside the box it was given");
+    }
+
+    /// a line longer than the card drops its front rather than its end: the caret sits at the
+    /// end of what is being typed, so the letters beside it are the ones being edited
+    #[test]
+    fn a_typing_line_longer_than_the_card_drops_its_front() {
+        let app = App::new(Theme::default());
+        let mut overlay = Overlay::of(OverlayKind::Palette, Vec::new());
+        overlay.query =
+            "aaaabbbbccccddddeeeeffffgggghhhhiiiijjjjkkkkllllmmmmnnnnoooopppp".to_owned();
+        let card = Rect::new(0, 0, 40, 6);
+        let area = Rect::new(0, 0, 40, 6);
+        let mut buf = Buffer::empty(area);
+        typing_line(&mut buf, &app.theme, &overlay, card, crate::app::SearchScope::People);
+        // the line is the last three rows of the card, and its words are the middle one
+        let y = card.bottom().saturating_sub(3) + 1;
+        let row: String = (0..40).map(|x| buf[(x, y)].symbol().to_owned()).collect();
+        assert!(!row.contains("aaaa"), "the front of the line is dropped: {row:?}");
+        assert!(row.contains("pppp"), "and the end is what is beside the caret: {row:?}");
+    }
+
+    #[test]
+    fn a_popup_in_a_narrow_window_draws_and_does_not_fall_over() {
+        let app = App::new(Theme::default());
+        let mut regions = app.regions.get();
+        // a twenty-column terminal, with the member list taking the right hand six
+        regions.window = 20;
+        regions.messages = Rect::new(0, 0, 20, 10);
+        regions.members = Rect::new(14, 0, 6, 10);
+        regions.composer = Rect::new(0, 10, 20, 2);
+        app.regions.set(regions);
+        let area = Rect::new(0, 0, 20, 10);
+        let mut buf = Buffer::empty(area);
+        let long = |label: &str| OverlayItem {
+            label: label.to_owned(),
+            key: Some("enter".to_owned()),
+            description: Some("a description longer than the whole box is wide".to_owned()),
+        };
+        // a list whose rows are wider than the card, which is every popup in a box this size
+        let actions =
+            Overlay::of(OverlayKind::Actions, vec![long("reply"), long("copy the message id")]);
+        draw(&mut buf, &app, &actions, area);
+        // and the card that is placed against the member list rather than against the pane
+        let profile = Overlay::of(OverlayKind::Profile, vec![long("dm")]);
+        draw(&mut buf, &app, &profile, area);
+        assert_eq!(buf.area, area, "the box is drawn inside the window it was given");
+    }
+}
+

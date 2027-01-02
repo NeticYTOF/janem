@@ -360,3 +360,103 @@ impl Look {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// how bright a colour is, the way a screen is measured rather than the way its numbers
+    /// are written: a recipe can be wrong on paper and right to the eye, and this is the eye
+    fn lum(value: u32) -> f64 {
+        let channel = |shift: u32| {
+            let cell = ((value >> shift) & 0xff) as f64 / 255.0;
+            if cell <= 0.03928 { cell / 12.92 } else { ((cell + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+    }
+
+    /// how far apart two colours are, as the ratio a person reading a screen can tell apart
+    fn contrast(one: u32, other: u32) -> f64 {
+        let (a, b) = (lum(one), lum(other));
+        let (high, low) = if a > b { (a, b) } else { (b, a) };
+        (high + 0.05) / (low + 0.05)
+    }
+
+    #[test]
+    fn every_look_is_found_by_its_own_name_whatever_way_it_is_written() {
+        let mut names: Vec<&str> = Vec::new();
+        for look in Look::ALL {
+            let name = look.name();
+            assert_eq!(Look::named(name), Some(look), "{name} does not find itself");
+            assert_eq!(Look::named(&name.to_uppercase()), Some(look), "{name} is case sensitive");
+            assert_eq!(Look::named(&format!("  {name} ")), Some(look), "{name} keeps its spaces");
+            assert!(!names.contains(&name), "two looks are called {name}");
+            names.push(name);
+        }
+        assert_eq!(Look::named("no such look"), None);
+        // the picker offers these two as the first of each kind, so both have to be there
+        assert!(Look::ALL.contains(&Look::LIGHT), "the light one is not in the list");
+        assert!(Look::ALL.contains(&Look::DARK), "the dark one is not in the list");
+    }
+
+    #[test]
+    fn the_inks_are_as_dark_as_each_other_and_the_glazes_as_light() {
+        let spread = |colors: [u32; 8]| {
+            let (low, high) = colors
+                .iter()
+                .fold((f64::MAX, 0.0f64), |(low, high), color| (low.min(lum(*color)), high.max(lum(*color))));
+            high / low
+        };
+        // the file says each is as dark as the others. a shade either way is taste; twice as
+        // light as the rest is a name that will not be read on the paper it is written on
+        assert!(spread(INKS) < 1.5, "the inks are not equally dark: {:.2}x apart", spread(INKS));
+        assert!(spread(GLAZES) < 1.1, "the glazes are not equally light: {:.2}x apart", spread(GLAZES));
+    }
+
+    #[test]
+    fn every_look_can_be_read_on_its_own_paper() {
+        for look in Look::ALL {
+            let made = look.recipe();
+            let name = made.name;
+            // the paper says which kind of look it is, and the inks were chosen for that kind
+            assert_eq!(made.light, lum(made.paper) > 0.5, "{name}: the paper is not what it says");
+            let said = |what: &str, color: u32, least: f64| {
+                let ratio = contrast(color, made.paper);
+                assert!(ratio >= least, "{name}: {what} is {ratio:.1}:1 on its paper, under {least}:1");
+            };
+            said("the text", made.inks[0], 7.0);
+            said("a strong word", made.inks[1], 7.0);
+            said("a faint word", made.inks[3], 4.5);
+            said("the accent", made.accent, 4.5);
+            said("a focused line", made.lines[1], 3.0);
+        }
+    }
+
+    #[test]
+    fn the_signs_are_the_ones_for_the_paper_the_look_is_on() {
+        for look in Look::ALL {
+            let made = look.recipe();
+            let wanted = if made.light { ON_LIGHT } else { ON_DARK };
+            assert_eq!(made.signs, wanted, "{}: the signs are for the other paper", made.name);
+        }
+    }
+
+    #[test]
+    fn a_token_is_the_colour_the_recipe_names() {
+        // the one conversion in the file: three bytes out of a number, high to low
+        assert_eq!(hex(0x1f6785), Color::Rgb(0x1f, 0x67, 0x85));
+        assert_eq!(hex(0x000000), Color::Rgb(0, 0, 0));
+        for look in Look::ALL {
+            let made = look.recipe();
+            assert_eq!(look.color(Token::Text), hex(made.inks[0]), "{}: text", made.name);
+            assert_eq!(look.color(Token::TextStrong), hex(made.inks[1]), "{}: strong", made.name);
+            assert_eq!(look.color(Token::Danger), hex(made.signs[2]), "{}: danger", made.name);
+            assert_eq!(look.color(Token::BorderFocus), hex(made.lines[1]), "{}: focus", made.name);
+            assert_eq!(look.color(Token::Bg), hex(made.paper), "{}: paper", made.name);
+        }
+        // the surfaces are whatever the terminal has behind it, not a colour of the look's
+        for token in [Token::Surface, Token::Canvas, Token::SurfaceAlt, Token::Overlay, Token::MentionBg] {
+            assert_eq!(Look::Creme.color(token), Color::Reset, "{token:?} is not the terminal's own");
+        }
+    }
+}

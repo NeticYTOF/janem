@@ -66,9 +66,11 @@ replace it with the real one without guessing.
   one for the heartbeat, one for rest dispatch, one per long-lived subscription.
 - the interface runs a single loop on the main thread: poll input with a timeout,
   drain backend events, draw if anything changed.
-- the two talk over bounded channels in both directions. A full event channel
-  drops the oldest *low value* events (presence churn, typing) and never drops
-  message, ready or error events. The drop rule lives in the backend.
+- the two talk over bounded channels in both directions - 256 commands, 2048
+  events, 4096 signals - and the backend waits on them rather than dropping: a full
+  event channel holds the sender, so a message event cannot be lost behind a burst of typing.
+  The one place that does not wait is the gateway, which hands what it reads to an unbounded
+  line with a task in front of it, so a slow reader cannot stall the socket.
 
 Nothing in the interface blocks on the backend. Every operation that can take
 time has a visible pending state in `ui-spec.md`.
@@ -92,7 +94,7 @@ draws a snapshot and answers keys with an `Action` the binary carries out.
 | file | what it owns |
 | --- | --- |
 | `app.rs` | the state the screen is made of: `App`, `Snapshot`, the overlay kinds and the rows each one lists, the composer's cursor, drafts per channel, the selection in every pane. No drawing. |
-| `ui.rs`, `ui/` | every frame. `ui.rs` lays the screen out and holds the colour each person has; `side` is the rail, channels, posts and members, `talk` the conversation, `write` the composer, `popup` the overlays, and `forum`, `status`, `login` and `text` are what they say. Reads `App`, and only records in it where rows landed. |
+| `ui.rs`, `ui/` | every frame. `ui.rs` lays the screen out and holds the colour each person has; `side` is the rail, channels, posts and members, `talk` the conversation, `write` the composer, `popup` the overlays, and `forum`, `status`, `login`, `text`, `head` and `grid` are what their names say. Reads `App`, and only records in it where rows landed. |
 | `paint.rs` | what every pane is painted with: mixing and measuring colours, slabs, the dimming behind a popup, and the one list all the lists are. |
 | `motion.rs` | the clock and everything that moves by it. It stands still unless `run.rs` starts it. |
 | `run.rs` | keys to `Action`, and the state changes a key makes before the action goes out: what `esc` closes, what `enter` picks, what a click on a row means. The key sweep test lives here. |
@@ -128,10 +130,13 @@ whenever the backend says that channel changed.
 
 ## where the session lives
 
-The Discord session is stored in exactly one place: the Windows Credential Manager
-entry `janem` / `discord-session`. There is no file store and no fallback - if the
-platform store refuses a write, sign-in fails with a message saying so and nothing
-is kept. The value is never printed, never logged, never returned in a command's
+The Discord session is stored in exactly one place: the platform's own store, which on
+Windows is the Credential Manager, under the service `janem`. The first account is the
+entry `discord-session`, and every account after it is `discord-session:<user id>`, one
+entry per account, which is what makes more than one account possible at all. There is
+no file store and no fallback - if the platform store refuses a write, sign-in fails
+with a message saying so and nothing is kept. The value is never printed, never
+logged, never returned in a command's
 output and never drawn: the type that carries it through sign-in has a
 hand-written `Debug` that prints `<session redacted>`, and the progress state the
 interface draws does not carry it at all. Verification is by use - the probe
@@ -142,8 +147,10 @@ process boundary and there is no child process whose stdout could become a tool 
 
 ## the store
 
-On-disk caching is append-only NDJSON per channel plus a small index file per
-guild, written by the backend, no C dependencies and no database server. The
+On-disk caching is append-only NDJSON, one file per channel named by its id
+under `messages/`, written by the backend, no C dependencies and no database
+server. There is no index file: the channels the store has are the directory
+listing, which `Store::channels` reads. The
 cache is a convenience: if it is deleted the client still works, it just has no
 history to show before the gateway fills in. Nothing is ever read from the store
 that the gateway could contradict.

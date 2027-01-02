@@ -21,6 +21,23 @@ use crate::rest::Rest;
 use crate::state::{Cache, CacheView, GuildSummary, Page};
 use crate::store::Store;
 
+/// what time it is, in seconds since 1970
+///
+/// a timeout is chosen as a duration and sent as an instant, and this is the only place in the
+/// client that has to know the difference. the rest client is given the instant and does not
+/// read a clock of its own, so the moment a request carries is the moment the command was taken
+fn now_seconds() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| i64::try_from(since.as_secs()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+/// how long a connection has to be failing before it is offline rather than reconnecting. under
+/// this a lid or a tunnel is still "reconnecting" and the words would be wrong; over it a person
+/// has already started wondering, and the sentence they need is a different one
+const OFFLINE_AFTER: Duration = Duration::from_secs(300);
+
 /// where the connection stands. the interface draws this and never decides it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConnectionState {
@@ -94,8 +111,453 @@ pub enum Command {
         /// which
         message_id: MessageId,
     },
+    /// take somebody out of a guild
+    KickMember {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// who
+        user_id: UserId,
+    },
+    /// ban somebody from a guild
+    BanMember {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// who
+        user_id: UserId,
+        /// why, for the audit log
+        reason: Option<String>,
+    },
+    /// lift a ban
+    UnbanMember {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// who
+        user_id: UserId,
+    },
+    /// ask who is banned from a guild
+    ListBans {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+    },
+    /// ask what webhooks a channel or a guild has
+    Webhooks {
+        /// correlation id
+        nonce: String,
+        /// the channel whose webhooks are wanted, or none for the whole guild
+        channel_id: Option<ChannelId>,
+        /// the guild, when the whole server's are wanted
+        guild_id: Option<GuildId>,
+    },
+    /// ask what a server shows somebody who has just joined
+    WelcomeScreen {
+        /// correlation id
+        nonce: String,
+        /// which server
+        guild_id: GuildId,
+    },
+    /// change what a server shows somebody who has just joined
+    EditWelcomeScreen {
+        /// correlation id
+        nonce: String,
+        /// which server
+        guild_id: GuildId,
+        /// what to set. a field left out is a field left alone
+        edit: crate::rest::WelcomeScreenEdit,
+    },
+    /// ask what invites a channel has made
+    Invites {
+        /// correlation id
+        nonce: String,
+        /// which channel
+        channel_id: ChannelId,
+    },
+    /// take an invite back
+    RevokeInvite {
+        /// correlation id
+        nonce: String,
+        /// the code, or a link to it, as it was pasted
+        code: String,
+    },
+    /// ask what a server has scheduled
+    ScheduledEvents {
+        /// correlation id
+        nonce: String,
+        /// which server
+        guild_id: GuildId,
+    },
+    /// schedule an event somewhere named in words
+    ScheduledEventCreate {
+        /// correlation id
+        nonce: String,
+        /// which server
+        guild_id: GuildId,
+        /// what it is called
+        name: String,
+        /// what it is for
+        description: Option<String>,
+        /// when it starts, as an iso timestamp
+        start: String,
+        /// when it ends, when it has an end
+        end: Option<String>,
+        /// where it is
+        location: String,
+    },
+    /// change a scheduled event
+    ScheduledEventEdit {
+        /// correlation id
+        nonce: String,
+        /// which server
+        guild_id: GuildId,
+        /// which event
+        event: String,
+        /// what to set. a field left out is a field left alone
+        edit: crate::rest::ScheduledEventEdit,
+    },
+    /// remove a scheduled event
+    ScheduledEventDelete {
+        /// correlation id
+        nonce: String,
+        /// which server
+        guild_id: GuildId,
+        /// which event
+        event: String,
+    },
+    /// set or clear this account's custom status
+    CustomStatus {
+        /// correlation id
+        nonce: String,
+        /// what it says, when it says anything
+        text: Option<String>,
+        /// an emoji to put beside it
+        emoji: Option<String>,
+        /// when it goes away by itself, as an iso timestamp
+        expires_at: Option<String>,
+    },
+    /// forward a message into another channel
+    ForwardMessage {
+        /// correlation id
+        nonce: String,
+        /// where it goes
+        channel_id: ChannelId,
+        /// which message
+        message_id: MessageId,
+        /// the channel it is in now, which a forward may differ from
+        from: ChannelId,
+    },
+    /// send a poll into a channel
+    SendPoll {
+        /// correlation id
+        nonce: String,
+        /// where it goes
+        channel_id: ChannelId,
+        /// what is being asked
+        question: String,
+        /// the choices, two to ten of them
+        answers: Vec<String>,
+        /// how long it stays open, in hours
+        hours: u32,
+        /// whether a person may pick more than one
+        multiselect: bool,
+    },
+    /// ask which boosts this account has, and which are spent
+    BoostSlots {
+        /// correlation id
+        nonce: String,
+    },
+    /// spend one boost on a server
+    Boost {
+        /// correlation id
+        nonce: String,
+        /// which server
+        guild_id: GuildId,
+        /// which of the account's slots
+        slot: String,
+    },
+    /// ask what an invite leads to, before joining it
+    InvitePreview {
+        /// correlation id
+        nonce: String,
+        /// a link or a bare code, as it was pasted
+        code: String,
+    },
+    /// join the server an invite leads to
+    AcceptInvite {
+        /// correlation id
+        nonce: String,
+        /// a link or a bare code, as it was pasted
+        code: String,
+    },
+    /// make a sticker in a guild
+    StickerCreate {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// what it is called
+        name: String,
+        /// what it is for
+        description: String,
+        /// the words it is found by, comma separated
+        tags: String,
+        /// the picture, which has to be on disk because it goes up as a file
+        picture: std::path::PathBuf,
+    },
+    /// change a sticker
+    StickerEdit {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// which sticker
+        sticker: String,
+        /// what to set. a field left out is a field left alone
+        edit: crate::rest::StickerEdit,
+    },
+    /// remove a sticker
+    StickerDelete {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// which sticker
+        sticker: String,
+    },
+    /// make an emoji in a guild
+    EmojiCreate {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// what it is called
+        name: String,
+        /// the picture, as a data uri
+        image: String,
+        /// the only roles that may use it, or none for everybody
+        roles: Option<Vec<crate::ids::RoleId>>,
+    },
+    /// change an emoji
+    EmojiEdit {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// which emoji
+        emoji: crate::ids::EmojiId,
+        /// what to set. a field left out is a field left alone
+        edit: crate::rest::EmojiEdit,
+    },
+    /// remove an emoji
+    EmojiDelete {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// which emoji
+        emoji: crate::ids::EmojiId,
+    },
+    /// make a webhook in a channel, and hand back the url that carries its token
+    WebhookCreate {
+        /// correlation id
+        nonce: String,
+        /// the channel it posts into
+        channel_id: ChannelId,
+        /// what it posts as
+        name: String,
+        /// its picture, as a data uri, when it has one
+        avatar: Option<String>,
+    },
+    /// change a webhook
+    EditWebhook {
+        /// correlation id
+        nonce: String,
+        /// which webhook
+        webhook: u64,
+        /// what to set. a field left out is a field left alone
+        edit: crate::rest::WebhookEdit,
+    },
+    /// remove a webhook
+    DeleteWebhook {
+        /// correlation id
+        nonce: String,
+        /// which webhook
+        webhook: u64,
+    },
+    /// ask what auto-moderation rules a guild has
+    AutoModRules {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+    },
+    /// make an auto-moderation rule, or change one
+    AutoModRule {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// which rule, or none to make a new one
+        rule: Option<u64>,
+        /// the trigger type, which only a new rule has
+        trigger_type: Option<u8>,
+        /// what to set. a field left out is a field left alone
+        edit: crate::rest::AutoModRuleEdit,
+    },
+    /// remove an auto-moderation rule
+    DeleteAutoModRule {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// which rule
+        rule: u64,
+    },
+    /// ask what has been done in a guild
+    AuditLog {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// the entry to read back from, or none for the newest page
+        before: Option<u64>,
+    },
+    /// change the server itself
+    EditGuild {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// what to set. a field left out is a field left alone
+        edit: crate::rest::GuildEdit,
+    },
+    /// make a channel, or change one
+    ChannelEdit {
+        /// correlation id
+        nonce: String,
+        /// which guild, when making one
+        guild_id: Option<GuildId>,
+        /// which channel, when changing one
+        channel_id: Option<ChannelId>,
+        /// the type, which only a new channel has
+        kind: Option<u8>,
+        /// what to set. a field left out is a field left alone
+        edit: crate::rest::ChannelEdit,
+    },
+    /// set what a role or a person may do in one channel
+    SetPermission {
+        /// correlation id
+        nonce: String,
+        /// which channel
+        channel_id: ChannelId,
+        /// the role or the person the overwrite is for
+        overwrite: u64,
+        /// 0 for a role, 1 for a person
+        kind: u8,
+        /// what it allows, whole
+        allow: String,
+        /// what it denies, whole
+        deny: String,
+    },
+    /// take an overwrite off a channel
+    ClearPermission {
+        /// correlation id
+        nonce: String,
+        /// which channel
+        channel_id: ChannelId,
+        /// the role or the person
+        overwrite: u64,
+    },
+    /// move channels about in their categories
+    ReorderChannels {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// each channel's id and where it goes. the ids are numbers because a command is
+        /// printed when it goes wrong and the id newtypes are not
+        positions: Vec<(u64, i32)>,
+    },
+    /// remove a channel
+    DeleteChannel {
+        /// correlation id
+        nonce: String,
+        /// which
+        channel_id: ChannelId,
+    },
+    /// make a role, or change one
+    RoleEdit {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// which role, or none to make a new one
+        role_id: Option<crate::ids::RoleId>,
+        /// what to set. a field left out is a field left alone
+        edit: crate::rest::RoleEdit,
+    },
+    /// remove a role
+    DeleteRole {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// which role
+        role_id: crate::ids::RoleId,
+    },
+    /// put a role on somebody, or take it off
+    MemberRole {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// who
+        user_id: UserId,
+        /// which role
+        role_id: crate::ids::RoleId,
+        /// on, or off
+        on: bool,
+    },
+    /// ask what roles a guild has
+    ListRoles {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+    },
+    /// time somebody out for a while, or lift it
+    TimeOutMember {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// who
+        user_id: UserId,
+        /// how long from now, in seconds. none lifts the timeout
+        seconds: Option<u64>,
+        /// why, for the audit log
+        reason: Option<String>,
+    },
     /// react with a unicode glyph or a `name:id` custom emoji
     AddReaction {
+        /// correlation id
+        nonce: String,
+        /// where
+        channel_id: ChannelId,
+        /// which
+        message_id: MessageId,
+        /// the emoji
+        emoji: String,
+    },
+    /// react with a super reaction, which discord calls a burst. unlike an ordinary reaction
+    /// this never takes one back: it is asked for on purpose
+    BurstReaction {
         /// correlation id
         nonce: String,
         /// where
@@ -143,6 +605,14 @@ pub enum Command {
     },
     /// change the pronouns on this account's profile, empty to clear them
     EditPronouns { nonce: String, pronouns: String },
+    /// ask for this account's own profile, which is the only place the bio comes from,
+    /// and for the profile the server being read shows, when there is one
+    OwnProfile {
+        /// correlation id
+        nonce: String,
+        /// the server whose own pronouns to ask for as well
+        guild: Option<String>,
+    },
     /// change the bio on this account's profile
     EditBio {
         /// correlation id
@@ -356,6 +826,13 @@ pub enum Command {
         /// true to filter
         on: bool,
     },
+    /// deafen or undeafen yourself in the call that is going on
+    SetDeaf {
+        /// correlation id
+        nonce: String,
+        /// true to be deafened
+        on: bool,
+    },
     /// join a voice channel, or leave with no channel
     JoinVoice {
         /// which server
@@ -392,6 +869,13 @@ pub enum Command {
         channel_id: ChannelId,
         /// where the ones that are there end, for the ones after them
         before: Option<String>,
+    },
+    /// ask a server what it asks people when they join
+    FetchOnboarding {
+        /// correlation id
+        nonce: String,
+        /// which server
+        guild: GuildId,
     },
     /// start a post in a forum
     CreateForumPost {
@@ -452,6 +936,8 @@ pub enum Command {
         /// what was typed after it
         args: Vec<String>,
     },
+    /// ask for the categories the gif picker's strip offers
+    FetchGifCategories,
     /// ask for gifs for what was typed, or what is trending when it is empty
     SearchGifs {
         /// correlation id
@@ -467,6 +953,13 @@ pub enum Command {
         /// the line under the name, when there is one
         activity: Option<String>,
     },
+    /// make an invite to a channel, and hand back its code
+    CreateInvite {
+        /// correlation id
+        nonce: String,
+        /// which channel
+        channel_id: ChannelId,
+    },
     /// stop everything
     Shutdown,
 }
@@ -476,8 +969,171 @@ pub enum Command {
 pub enum ClientEvent {
     /// the answer to a question, ready to be listed
     Answer { rows: Vec<crate::Row> },
+    /// a code that lets somebody into a channel, made just now
+    Invite {
+        /// correlation id
+        nonce: String,
+        /// the code, which is what goes after `discord.gg/`
+        code: String,
+    },
+    /// the webhooks a channel or a guild has
+    Webhooks {
+        /// correlation id
+        nonce: String,
+        /// as discord keeps them
+        webhooks: Vec<crate::model::Webhook>,
+    },
+    /// what a server shows somebody who has just joined, as it now is
+    WelcomeScreen {
+        /// correlation id
+        nonce: String,
+        /// which server
+        guild_id: GuildId,
+        /// as discord answered
+        screen: crate::model::WelcomeScreen,
+    },
+    /// the invites a channel has made
+    Invites {
+        /// correlation id
+        nonce: String,
+        /// which channel
+        channel_id: ChannelId,
+        /// as discord keeps them
+        invites: Vec<crate::model::Invite>,
+    },
+    /// what a server has scheduled
+    ScheduledEvents {
+        /// correlation id
+        nonce: String,
+        /// which server
+        guild_id: GuildId,
+        /// as discord keeps them
+        events: Vec<crate::model::ScheduledEvent>,
+    },
+    /// a scheduled event was made or changed, and this is what it is now
+    ScheduledEventChanged {
+        /// correlation id
+        nonce: String,
+        /// as discord answered
+        event: crate::model::ScheduledEvent,
+    },
+    /// the boosts this account has
+    BoostSlots {
+        /// correlation id
+        nonce: String,
+        /// as discord keeps them, spent and free
+        slots: Vec<crate::model::BoostSlot>,
+    },
+    /// what an invite leads to
+    InvitePreview {
+        /// correlation id
+        nonce: String,
+        /// as discord answered
+        invite: crate::model::Invite,
+    },
+    /// a sticker was made or changed, and this is what it is now. the gateway does not tell
+    /// this crate about sticker changes - GUILD_STICKERS_UPDATE is not handled - so the answer
+    /// is where the screen learns. when that event is handled this can shrink to CommandOk
+    StickerChanged {
+        /// correlation id
+        nonce: String,
+        /// as discord answered
+        sticker: crate::model::Sticker,
+    },
+    /// a webhook was made, and this is the url that makes it work. the url is the credential:
+    /// it prints as a word, it is not written down, and it is dropped once it is on the
+    /// clipboard
+    WebhookUrl {
+        /// correlation id
+        nonce: String,
+        /// the webhook itself, without its token
+        webhook: crate::model::Webhook,
+        /// the url that posts as it, and the only copy of the token there is
+        url: crate::secret::SecretUrl,
+    },
+    /// a webhook was changed, and this is what it is now
+    WebhookChanged {
+        /// correlation id
+        nonce: String,
+        /// as discord answered
+        webhook: crate::model::Webhook,
+    },
+    /// the auto-moderation rules a guild has
+    AutoModRules {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// as discord keeps them
+        rules: Vec<crate::model::AutoModRule>,
+    },
+    /// an auto-moderation rule was made or changed, and this is what it is now
+    AutoModRuleChanged {
+        /// correlation id
+        nonce: String,
+        /// as discord answered
+        rule: crate::model::AutoModRule,
+    },
+    /// a page of a guild's audit log
+    AuditLog {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// what happened, and who the people in it are
+        page: crate::model::AuditPage,
+    },
+    /// a channel was made or changed, and this is what it is now
+    ChannelChanged {
+        /// correlation id
+        nonce: String,
+        /// as discord answered, which is what the channel is now
+        channel: crate::model::Channel,
+    },
+    /// a role was made or changed, and this is what it is now
+    RoleChanged {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// as discord answered, which is what the role is now
+        role: crate::model::Role,
+    },
+    /// the roles a guild has, highest first
+    Roles {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// highest first, as discord keeps them
+        roles: Vec<crate::model::Role>,
+    },
+    /// who is banned from a guild, and why
+    Bans {
+        /// correlation id
+        nonce: String,
+        /// which guild
+        guild_id: GuildId,
+        /// everybody on the list
+        bans: Vec<crate::model::Ban>,
+    },
     /// the connection state changed
     Connection(ConnectionState),
+    /// the account's own profile arrived: the bio is only there, so it is asked for once the
+    /// connection is up and the card can say what it is
+    OwnProfile {
+        /// what the profile says, when it says anything
+        bio: Option<String>,
+        /// and what it says about the person, which is a field of its own
+        pronouns: Option<String>,
+    },
+    /// what one server shows for you, which is the only place its own pronouns come from
+    OwnGuildProfile {
+        /// which server answered
+        guild: String,
+        /// what it shows, when it shows anything
+        pronouns: Option<String>,
+    },
     /// who is talking right now, from the sound that is actually arriving rather than
     /// from the flag anyone sends about themselves
     VoiceSpeaking {
@@ -580,6 +1236,13 @@ pub enum ClientEvent {
         /// which
         message_id: MessageId,
     },
+    /// messages were deleted at once, which is what a purge does
+    MessagesDeleted {
+        /// where
+        channel_id: ChannelId,
+        /// which ones, in the order discord named them
+        message_ids: Vec<MessageId>,
+    },
     /// a whole guild was marked read
     GuildAcked {
         /// which one
@@ -634,6 +1297,15 @@ pub enum ClientEvent {
         url: String,
         /// the local path, ready to draw
         path: String,
+    },
+    /// a file that is being kept has come a little further
+    AttachmentProgress {
+        /// the name the file is known by, which is the row that shows it
+        filename: String,
+        /// how many bytes are here now
+        got: u64,
+        /// how many there will be, when the server said
+        total: Option<u64>,
     },
     /// a face or an emoji is on disk, or is not to be had
     SmallReady {
@@ -691,6 +1363,11 @@ pub enum ClientEvent {
         messages: Vec<Message>,
         /// is there more before these
         more: bool,
+        /// whether what this page holds starts at the beginning of the channel, when the page
+        /// can say. `Some(false)` is a page read from a file that was cut back to its newest end,
+        /// so the oldest message in it is not the first thing said there; `None` is a page that
+        /// came from the network, which knows nothing about the top
+        begins_here: Option<bool>,
     },
     /// the page around a message was asked for, and this is over
     Jumped {
@@ -778,6 +1455,11 @@ pub enum ClientEvent {
     Stickers {
         /// what came back, the guild's own first
         stickers: Vec<crate::model::Sticker>,
+    },
+    /// the gif picker's strip, with the gif that stands for each one
+    GifCategories {
+        /// what came back
+        categories: Vec<crate::gifs::GifCategory>,
     },
     /// gifs for the picker
     Gifs {
@@ -954,7 +1636,23 @@ impl Client {
         let (outbound_tx, outbound_rx) = mpsc::unbounded_channel();
         let presence =
             gateway::presence_update(&config.presence.status, config.presence.activity.as_deref());
-        let store = config.cache_path().ok().and_then(|path| Store::open(path).ok());
+        // a client without a store still works: it keeps nothing and searches nothing. what it
+        // must not do is work while saying nothing, because the person then finds out days later
+        // that their history was never written. so the reason is said out loud here, once, and
+        // the client carries on
+        let store = match config.cache_path() {
+            Ok(path) => match Store::open(path) {
+                Ok(store) => Some(store),
+                Err(error) => {
+                    tracing::warn!(%error, "the store on disk would not open, so nothing will be kept or searched");
+                    None
+                }
+            },
+            Err(error) => {
+                tracing::warn!(%error, "there is no path for the store on disk, so nothing will be kept or searched");
+                None
+            }
+        };
         if let Some(store) = store.clone() {
             std::thread::spawn(move || store.trim_media(crate::store::MEDIA));
         }
@@ -1019,6 +1717,45 @@ fn keep_offered(offered: &Offered, place: u64, list: Arc<Vec<crate::model::AppCo
 /// or its answer being lost on the way
 fn has_no_commands(error: &Error) -> bool {
     matches!(error, Error::Permission(_) | Error::Http { status: 400 | 403 | 404, .. })
+}
+
+/// the mute and deafen flags a deafen key press puts on the gateway
+///
+/// discord refuses a self-deafened state that is not self-muted as well, so deafening mutes
+/// too. undeafening is not a mute though: it puts the microphone back to whatever it was,
+/// which is why this is not simply `on` for both
+fn deaf_flags(on: bool, muted: bool) -> (bool, bool) {
+    (on || muted, on)
+}
+
+/// what a voice state update about this account means to the call that is on
+///
+/// the channel is asked about first, because that is what makes the two answers different: a
+/// channel that changed is a move whatever the session did, and only a channel that stayed put
+/// leaves the session to say whether the call went on somewhere else. discord's note that "you
+/// cannot re-use the previous session during a channel change, even if the endpoint remains the
+/// same" is what found this, but the order does not rest on what a move does to the session id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Seat {
+    /// the channel changed: a move, and the call follows
+    Moved,
+    /// the same channel with another session: the call went on somewhere else
+    Taken,
+    /// the same channel and the same session: nothing to do
+    Same,
+}
+
+fn seat_change(open: bool, was_channel: &str, was_session: &str, channel: &str, session: &str) -> Seat {
+    if !open {
+        return Seat::Same;
+    }
+    if channel != was_channel {
+        return Seat::Moved;
+    }
+    if session != was_session {
+        return Seat::Taken;
+    }
+    Seat::Same
 }
 
 async fn run_loop(
@@ -1177,11 +1914,18 @@ async fn run_loop(
                     GatewaySignal::Latency(duration) => {
                         let _ = events.send(ClientEvent::Latency(duration)).await;
                     }
-                    GatewaySignal::Disconnected { reason, resumable } => {
-                        let _ = events
-                            .send(ClientEvent::Connection(ConnectionState::Reconnecting { resumable }))
-                            .await;
-                        tracing::info!(%reason, resumable, "gateway disconnected");
+                    GatewaySignal::Disconnected { reason, resumable, failing_for } => {
+                        // a network that has been gone for a while is offline, not reconnecting:
+                        // the words are different because what a person can do is different
+                        let state = if failing_for >= OFFLINE_AFTER {
+                            ConnectionState::Offline {
+                                reason: format!("no answer from discord for {}s", failing_for.as_secs()),
+                            }
+                        } else {
+                            ConnectionState::Reconnecting { resumable }
+                        };
+                        let _ = events.send(ClientEvent::Connection(state)).await;
+                        tracing::info!(%reason, resumable, failing_for = ?failing_for, "gateway disconnected");
                     }
                     GatewaySignal::AuthFailed { reason } => {
                         let _ = events
@@ -1197,7 +1941,14 @@ async fn run_loop(
                         // a session that was begun again is in no call, and the old one took
                         // this account out of the one it was in
                         if name == "READY" && voice_open {
-                            let _ = call_over.try_send((call_number, "discord started over".to_owned(), true));
+                            // the notice is how the call learns the gateway began again. it is not
+                            // waited on, because the pump must not stall behind a call, but a drop
+                            // is said out loud: a call that was not told looks connected with
+                            // nothing behind it, which is the quiet this whole path is written to
+                            // avoid
+                            if call_over.try_send((call_number, "discord started over".to_owned(), true)).is_err() {
+                                tracing::warn!("voice: the call was not told the gateway began again, its queue is full");
+                            }
                         }
                         if name == "VOICE_STATE_UPDATE" {
                             let mine = body.get("user_id").and_then(|id| id.as_str()).map(str::to_owned);
@@ -1211,27 +1962,41 @@ async fn run_loop(
                                 // call before it
                                 let session = crate::voice::session_from_state(&body).filter(|_| !channel.is_empty());
                                 match session {
-                                    // the call goes on in another client, which is where it is now
-                                    Some(session) if voice_open && session != ticket.session_id => {
-                                        stop_share(&mut share_wanted, &mut share_ticket, &mut share_task);
-                                        ticket = crate::voice::VoiceTicket::default();
-                                        hang_up(&mut voice_open, &mut voice_task, &mut callers_now);
-                                        watched = Watched::default();
-                                        let why = "the call was taken up somewhere else".to_owned();
-                                        let state = crate::voice::VoiceState::Closed(why);
-                                        let _ = events.send(ClientEvent::Voice { state }).await;
-                                    }
-                                    Some(session) => {
-                                        // moved to another channel, which is another call
-                                        if voice_open && channel != ticket.channel_id {
+                                    // a channel that changed is a move, whatever the session did;
+                                    // a channel that stayed put leaves the session to tell a call
+                                    // taken up elsewhere from nothing happening at all
+                                    Some(session) => match seat_change(
+                                        voice_open,
+                                        &ticket.channel_id,
+                                        &ticket.session_id,
+                                        &channel,
+                                        &session,
+                                    ) {
+                                        Seat::Moved => {
                                             stop_share(&mut share_wanted, &mut share_ticket, &mut share_task);
                                             hang_up(&mut voice_open, &mut voice_task, &mut callers_now);
                                             watched = Watched::default();
+                                            ticket.session_id = session;
+                                            ticket.guild_id = said("guild_id");
+                                            ticket.channel_id = channel;
                                         }
-                                        ticket.session_id = session;
-                                        ticket.guild_id = said("guild_id");
-                                        ticket.channel_id = channel;
-                                    }
+                                        // the channel is where it was and the session is not: the
+                                        // call went on somewhere else, which is where it is now
+                                        Seat::Taken => {
+                                            stop_share(&mut share_wanted, &mut share_ticket, &mut share_task);
+                                            ticket = crate::voice::VoiceTicket::default();
+                                            hang_up(&mut voice_open, &mut voice_task, &mut callers_now);
+                                            watched = Watched::default();
+                                            let why = "the call was taken up somewhere else".to_owned();
+                                            let state = crate::voice::VoiceState::Closed(why);
+                                            let _ = events.send(ClientEvent::Voice { state }).await;
+                                        }
+                                        Seat::Same => {
+                                            ticket.session_id = session;
+                                            ticket.guild_id = said("guild_id");
+                                            ticket.channel_id = channel;
+                                        }
+                                    },
                                     None if join_deadline.is_some() => {}
                                     None => {
                                         stop_share(&mut share_wanted, &mut share_ticket, &mut share_task);
@@ -1396,7 +2161,7 @@ async fn run_loop(
                             && let Some(store) = &store
                             && let Ok(message) = serde_json::from_value::<Message>(body.clone())
                         {
-                            let _ = store.append(&message);
+                            kept(store.append(&message));
                         }
                         // what was said since the old session ended was sent to nobody, so the
                         // conversation on screen is read again
@@ -1593,6 +2358,9 @@ async fn run_loop(
                 }
                 // the two that only change what he hears, never what anyone else hears
                 if let Command::MutePerson { user_id, muted } = &command {
+                    // a lock that is poisoned means a voice thread panicked: the call is in
+                    // trouble already, and a mute that does not land is not worth taking this
+                    // loop down for
                     if let Some(callers) = &callers_now
                         && let Ok(mut callers) = callers.lock()
                         && let Ok(id) = user_id.parse::<u64>()
@@ -1602,6 +2370,7 @@ async fn run_loop(
                     continue;
                 }
                 if let Command::PersonVolume { user_id, louder } = &command {
+                    // the same: a poisoned lock costs a volume, not the session
                     if let Some(callers) = &callers_now
                         && let Ok(mut callers) = callers.lock()
                         && let Ok(id) = user_id.parse::<u64>()
@@ -1622,6 +2391,24 @@ async fn run_loop(
                 }
                 if let Command::NoiseSuppression { on } = &command {
                     noise_on.store(*on, std::sync::atomic::Ordering::Relaxed);
+                    continue;
+                }
+                if let Command::SetDeaf { on, .. } = &command {
+                    // the frame that joins sets the voice state, so the same frame sets it
+                    // again with the speakers shut. outside a call there is nothing to send:
+                    // the interface keeps the flag and the next join takes it along
+                    let (guild, channel) = (ticket.guild_id.clone(), ticket.channel_id.clone());
+                    if !guild.is_empty() && !channel.is_empty() {
+                        // deafened is muted as well, and undeafened is only as muted as the
+                        // microphone already was: sending a mute on the way out of deafen would
+                        // leave the account silent while the screen said it was not
+                        let (self_mute, self_deaf) = deaf_flags(*on, muted);
+                        let payload =
+                            crate::voice::join(Some(guild.as_str()), Some(channel.as_str()), self_mute, self_deaf);
+                        let _ = outbound.send(payload);
+                        seat.1 = self_mute;
+                        seat.2 = self_deaf;
+                    }
                     continue;
                 }
                 if let Command::JoinVoice { guild_id, channel_id, self_mute, self_deaf, ring } = &command {
@@ -1741,6 +2528,19 @@ async fn run_loop(
                                 crate::diary::note(|| format!("no choices for a command: {err}"));
                             }
                         });
+                    } else if offered_is_here(&offered, place) {
+                        // the list is this channel's and the command is not in it: no
+                        // completions is the true answer, and what an empty list does to the
+                        // popup is the screen's rule rather than this one's
+                        let _ = events
+                            .send(ClientEvent::Choices { line: line.clone(), names: Vec::new() })
+                            .await;
+                    } else {
+                        // nothing true can be said about a list that is not here yet, so the
+                        // screen is told nothing and the reason is written down
+                        crate::diary::note(|| {
+                            format!("no completions for /{name}: its list is not here yet")
+                        });
                     }
                     continue;
                 }
@@ -1839,10 +2639,13 @@ async fn run_loop(
                 let place = match &command {
                     Command::SendMessage { channel_id, .. }
                     | Command::SendSticker { channel_id, .. }
+                    | Command::SendPoll { channel_id, .. }
+                    | Command::ForwardMessage { channel_id, .. }
                     | Command::Aloud { channel_id, .. } => Some((*channel_id, "said")),
                     Command::EditMessage { channel_id, .. }
                     | Command::DeleteMessage { channel_id, .. }
                     | Command::AddReaction { channel_id, .. }
+                    | Command::BurstReaction { channel_id, .. }
                     | Command::RemoveReaction { channel_id, .. }
                     | Command::VotePoll { channel_id, .. }
                     | Command::PinMessage { channel_id, .. } => Some((*channel_id, "changed")),
@@ -1920,6 +2723,17 @@ async fn mark_read(
     }
 }
 
+/// keep what the store said about a write, and say it when the write failed
+///
+/// a store that stops writing is the fault a person finds days later - the history is there
+/// until it is not - so a failure is written down rather than dropped, for the same reason the
+/// store's opening is logged in `Client::spawn`
+fn kept(written: Result<(), Error>) {
+    if let Err(error) = written {
+        crate::diary::note(|| format!("the history was not written: {}", error.message()));
+    }
+}
+
 /// keep the history on disk saying what the one on screen does about an edit or a deletion
 fn write_down(store: &Store, cache: &CacheView, name: &str, body: &Value) {
     let id = |value: &Value| value.as_str().and_then(|id| id.parse().ok()).map(MessageId);
@@ -1952,6 +2766,14 @@ fn offered_here(offered: &Offered, place: u64, name: &str, id: &str) -> Option<c
     let list = known.list.as_ref().filter(|_| known.place == place)?;
     let same = |command: &&crate::model::AppCommand| if id.is_empty() { command.name == name } else { command.id == id };
     list.iter().find(same).cloned()
+}
+
+/// whether the offered list held is the one for this place, and was read at all. a list that is
+/// not here yet says nothing about what a command offers, which is not the same as a list that
+/// is here and has no such command in it
+fn offered_is_here(offered: &Offered, place: u64) -> bool {
+    let known = offered.lock().expect("commands lock poisoned");
+    known.list.is_some() && known.place == place
 }
 
 /// what an app offered for its command is what the command takes there by those names
@@ -2039,12 +2861,18 @@ fn command_index_guild(name: &str, body: &Value) -> Option<GuildId> {
 /// that list rather than from what happens to be cached
 fn refresh_direct_messages(rest: Arc<Rest>, events: mpsc::Sender<ClientEvent>) {
     tokio::spawn(async move {
-        if let Ok(channels) = rest.direct_messages().await {
-            let _ = events
-                .send(ClientEvent::DirectMessages {
-                    channels: channels.into_iter().map(Box::new).collect(),
-                })
-                .await;
+        match rest.direct_messages().await {
+            Ok(channels) => {
+                let _ = events
+                    .send(ClientEvent::DirectMessages {
+                        channels: channels.into_iter().map(Box::new).collect(),
+                    })
+                    .await;
+            }
+            // the rail keeps what it has, and the reason it did not change is written down
+            Err(error) => {
+                crate::diary::note(|| format!("the direct messages were not read: {}", error.message()))
+            }
         }
     });
 }
@@ -2275,8 +3103,18 @@ fn apply_dispatch(cache: &CacheView, name: &str, body: &Value) -> Option<ClientE
         }
         "MESSAGE_DELETE_BULK" => {
             let channel_id = ChannelId::parse(body.get("channel_id")?.as_str()?).ok()?;
-            let message_id = MessageId::parse(body.get("ids")?.get(0)?.as_str()?).ok()?;
-            Some(ClientEvent::MessageDeleted { channel_id, message_id })
+            // every id, not the first of them: a purge takes a hundred messages, and saying one
+            // leaves ninety-nine rows on screen until the channel is asked for again
+            let message_ids: Vec<MessageId> = body
+                .get("ids")?
+                .as_array()?
+                .iter()
+                .filter_map(|id| MessageId::parse(id.as_str()?).ok())
+                .collect();
+            if message_ids.is_empty() {
+                return None;
+            }
+            Some(ClientEvent::MessagesDeleted { channel_id, message_ids })
         }
         "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" | "GUILD_ROLE_DELETE" | "GUILD_EMOJIS_UPDATE" => {
             Some(ClientEvent::GuildUpdated(GuildId::parse(body.get("guild_id")?.as_str()?).ok()?))
@@ -2337,6 +3175,15 @@ fn apply_dispatch(cache: &CacheView, name: &str, body: &Value) -> Option<ClientE
         | "USER_UPDATE" | "USER_GUILD_SETTINGS_UPDATE" | "NOTIFICATION_SETTINGS_UPDATE"
         | "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" | "RELATIONSHIP_REMOVE"
         | "CHANNEL_RECIPIENT_ADD" | "CHANNEL_RECIPIENT_REMOVE" => Some(ClientEvent::Moved),
+        // what a big server sends instead of its member list: who is around in it has changed,
+        // and that is only in the cache as well
+        "PASSIVE_UPDATE_V1" | "PASSIVE_UPDATE_V2" => Some(ClientEvent::Moved),
+        // bit 16 in `gateway::INTENTS` asks discord for the scheduled-event dispatches, and
+        // nothing routes them. `state.rs` has no notion of a scheduled event, so the cache does
+        // not keep one either: an event somebody else makes, changes or cancels reaches this
+        // match, changes nothing, and no screen hears about it. it shows up when something asks
+        // for the list again and not before. either that bit goes, or the three events get an
+        // arm here and a cache field to land in
         _ => None,
     })
 }
@@ -2531,6 +3378,413 @@ async fn handle_command(
                 Err(error) => fail(nonce, error).await,
             }
         }
+        // a kick is a request discord answers with nothing at all. the guild member remove it
+        // sends over the gateway is what tells everybody, including this client, that it
+        // happened, so the answer here is the one every command with nothing to show gives,
+        // and no event is invented to carry a confirmation the server never sent
+        Command::KickMember { nonce, guild_id, user_id } => {
+            match rest.kick_member(guild_id, user_id).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        // a ban and a lift are the same shape as a kick: discord answers with no body, and the
+        // gateway's ban add and ban remove are what say it happened
+        Command::BanMember { nonce, guild_id, user_id, reason } => {
+            match rest.ban_member(guild_id, user_id, reason.as_deref()).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::UnbanMember { nonce, guild_id, user_id } => {
+            match rest.unban_member(guild_id, user_id).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        // the list is the first of these that has something to say back, so it answers with an
+        // event carrying what discord sent rather than with CommandOk, which says nothing
+        Command::ListBans { nonce, guild_id } => match rest.bans(guild_id).await {
+            Ok(bans) => {
+                let _ = events.send(ClientEvent::Bans { nonce, guild_id, bans }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
+        Command::Webhooks { nonce, channel_id, guild_id } => {
+            let done = match (channel_id, guild_id) {
+                (Some(channel_id), _) => rest.webhooks(channel_id).await,
+                (None, Some(guild_id)) => rest.guild_webhooks(guild_id).await,
+                _ => Err(Error::Internal("a webhook list with no channel and no guild".to_owned())),
+            };
+            match done {
+                Ok(webhooks) => {
+                    let _ = events.send(ClientEvent::Webhooks { nonce, webhooks }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::WelcomeScreen { nonce, guild_id } => match rest.welcome_screen(guild_id).await {
+            Ok(screen) => {
+                let _ = events.send(ClientEvent::WelcomeScreen { nonce, guild_id, screen }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
+        // the answer is the whole screen, so it is handed back rather than dropped: the list
+        // discord kept is the one that was asked for, and a caller that guessed would guess
+        Command::EditWelcomeScreen { nonce, guild_id, edit } => {
+            match rest.edit_welcome_screen(guild_id, &edit).await {
+                Ok(screen) => {
+                    let _ = events.send(ClientEvent::WelcomeScreen { nonce, guild_id, screen }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::Invites { nonce, channel_id } => match rest.invites(channel_id).await {
+            Ok(invites) => {
+                let _ = events.send(ClientEvent::Invites { nonce, channel_id, invites }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
+        // discord answers a revoked invite with no body
+        Command::RevokeInvite { nonce, code } => match rest.revoke_invite(&code).await {
+            Ok(()) => {
+                let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
+        Command::ScheduledEvents { nonce, guild_id } => match rest.scheduled_events(guild_id).await {
+            Ok(events) => {
+                let _ = events.send(ClientEvent::ScheduledEvents { nonce, guild_id, events }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
+        Command::ScheduledEventCreate { nonce, guild_id, name, description, start, end, location } => {
+            match rest
+                .create_scheduled_event(
+                    guild_id,
+                    &name,
+                    description.as_deref(),
+                    &start,
+                    end.as_deref(),
+                    &location,
+                )
+                .await
+            {
+                Ok(event) => {
+                    let _ = events.send(ClientEvent::ScheduledEventChanged { nonce, event }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::ScheduledEventEdit { nonce, guild_id, event, edit } => {
+            match rest.edit_scheduled_event(guild_id, &event, &edit).await {
+                Ok(changed) => {
+                    let _ = events.send(ClientEvent::ScheduledEventChanged { nonce, event: changed }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::ScheduledEventDelete { nonce, guild_id, event } => {
+            match rest.delete_scheduled_event(guild_id, &event).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        // discord answers this one with no body at all, so there is nothing to carry back
+        Command::CustomStatus { nonce, text, emoji, expires_at } => {
+            match rest
+                .set_custom_status(text.as_deref(), emoji.as_deref(), expires_at.as_deref())
+                .await
+            {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::ForwardMessage { nonce, channel_id, message_id, from } => {
+            match rest.forward_message(channel_id, message_id, from, &nonce).await {
+                Ok(message) => {
+                    let _ = events
+                        .send(ClientEvent::CommandOk { nonce, message: Some(Box::new(message)) })
+                        .await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::SendPoll { nonce, channel_id, question, answers, hours, multiselect } => {
+            match rest
+                .send_poll(channel_id, &question, &answers, hours, multiselect, &nonce)
+                .await
+            {
+                Ok(message) => {
+                    let _ = events
+                        .send(ClientEvent::CommandOk { nonce, message: Some(Box::new(message)) })
+                        .await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::BoostSlots { nonce } => match rest.boost_slots().await {
+            Ok(slots) => {
+                let _ = events.send(ClientEvent::BoostSlots { nonce, slots }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
+        // a boost answers with nothing: the gateway sends GUILD_UPDATE with the new count
+        Command::Boost { nonce, guild_id, slot } => match rest.boost(guild_id, &slot).await {
+            Ok(()) => {
+                let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
+        Command::InvitePreview { nonce, code } => match rest.invite(&code).await {
+            Ok(invite) => {
+                let _ = events.send(ClientEvent::InvitePreview { nonce, invite }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
+        // joining answers with nothing: the gateway sends GUILD_CREATE for the new server,
+        // which is how every other server in the list arrived
+        Command::AcceptInvite { nonce, code } => match rest.accept_invite(&code).await {
+            Ok(()) => {
+                let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
+        Command::StickerCreate { nonce, guild_id, name, description, tags, picture } => {
+            match rest.create_sticker(guild_id, &name, &description, &tags, &picture).await {
+                Ok(sticker) => {
+                    let _ = events.send(ClientEvent::StickerChanged { nonce, sticker }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::StickerEdit { nonce, guild_id, sticker, edit } => {
+            match rest.edit_sticker(guild_id, &sticker, &edit).await {
+                Ok(changed) => {
+                    let _ = events.send(ClientEvent::StickerChanged { nonce, sticker: changed }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::StickerDelete { nonce, guild_id, sticker } => {
+            match rest.delete_sticker(guild_id, &sticker).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        // the three emoji commands answer with nothing rather than with the emoji: the gateway
+        // announces GUILD_EMOJIS_UPDATE to every client, this one included, and a second copy of
+        // the same change travelling by a different road is how the two get out of step
+        Command::EmojiCreate { nonce, guild_id, name, image, roles } => {
+            match rest.create_emoji(guild_id, &name, &image, roles.as_deref()).await {
+                Ok(_) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::EmojiEdit { nonce, guild_id, emoji, edit } => {
+            match rest.edit_emoji(guild_id, emoji, &edit).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::EmojiDelete { nonce, guild_id, emoji } => {
+            match rest.delete_emoji(guild_id, emoji).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::WebhookCreate { nonce, channel_id, name, avatar } => {
+            match rest.create_webhook(channel_id, &name, avatar.as_deref()).await {
+                Ok((webhook, url)) => {
+                    let _ = events.send(ClientEvent::WebhookUrl { nonce, webhook, url }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::EditWebhook { nonce, webhook, edit } => {
+            match rest.edit_webhook(webhook, &edit).await {
+                Ok(webhook) => {
+                    let _ = events.send(ClientEvent::WebhookChanged { nonce, webhook }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::DeleteWebhook { nonce, webhook } => match rest.delete_webhook(webhook).await {
+            Ok(()) => {
+                let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
+        Command::AutoModRules { nonce, guild_id } => match rest.auto_mod_rules(guild_id).await {
+            Ok(rules) => {
+                let _ = events.send(ClientEvent::AutoModRules { nonce, guild_id, rules }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
+        // the same split as a channel and a role: making one needs the trigger type, changing
+        // one needs the rule, and both answer with the rule as it now is
+        Command::AutoModRule { nonce, guild_id, rule, trigger_type, edit } => {
+            let done = match (rule, trigger_type) {
+                (None, Some(trigger_type)) => rest.create_auto_mod_rule(guild_id, trigger_type, &edit).await,
+                (Some(rule), _) => rest.edit_auto_mod_rule(guild_id, rule, &edit).await,
+                _ => Err(Error::Internal("an auto-mod rule with no rule and no trigger type".to_owned())),
+            };
+            match done {
+                Ok(rule) => {
+                    let _ = events.send(ClientEvent::AutoModRuleChanged { nonce, rule }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::DeleteAutoModRule { nonce, guild_id, rule } => {
+            match rest.delete_auto_mod_rule(guild_id, rule).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::AuditLog { nonce, guild_id, before } => {
+            match rest.audit_log(guild_id, before, None).await {
+                Ok(page) => {
+                    let _ = events.send(ClientEvent::AuditLog { nonce, guild_id, page }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        // the answer is the guild and it is not carried anywhere: the gateway's GUILD_UPDATE is
+        // what tells the interface, and a second copy through an event would be two answers to
+        // one question. the same shape as a nickname
+        Command::EditGuild { nonce, guild_id, edit } => match rest.edit_guild(guild_id, &edit).await {
+            Ok(()) => {
+                let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
+        // the same split as a role: making one needs the guild and the type, changing one needs
+        // the channel, and both answer with the channel as it now is
+        Command::ChannelEdit { nonce, guild_id, channel_id, kind, edit } => {
+            let done = match (guild_id, channel_id, kind) {
+                (Some(guild_id), None, Some(kind)) => rest.create_channel(guild_id, kind, &edit).await,
+                (None, Some(channel_id), _) => rest.edit_channel(channel_id, &edit).await,
+                // a command that says neither which channel nor which guild and type is a
+                // mistake in the caller rather than something discord can be asked
+                _ => Err(Error::Internal("a channel edit with no channel and no guild".to_owned())),
+            };
+            match done {
+                Ok(channel) => {
+                    let _ = events.send(ClientEvent::ChannelChanged { nonce, channel }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::SetPermission { nonce, channel_id, overwrite, kind, allow, deny } => {
+            match rest.set_permission(channel_id, overwrite, kind, &allow, &deny).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::ClearPermission { nonce, channel_id, overwrite } => {
+            match rest.clear_permission(channel_id, overwrite).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::ReorderChannels { nonce, guild_id, positions } => {
+            match rest.reorder_channels(guild_id, &positions).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::DeleteChannel { nonce, channel_id } => {
+            match rest.delete_channel(channel_id).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        // making a role and changing one are the same request with one field different, and
+        // both answer with the role as it now is, so both answer with the same event
+        Command::RoleEdit { nonce, guild_id, role_id, edit } => {
+            let done = match role_id {
+                Some(role_id) => rest.edit_role(guild_id, role_id, &edit).await,
+                None => rest.create_role(guild_id, &edit).await,
+            };
+            match done {
+                Ok(role) => {
+                    let _ = events.send(ClientEvent::RoleChanged { nonce, guild_id, role }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::DeleteRole { nonce, guild_id, role_id } => {
+            match rest.delete_role(guild_id, role_id).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::MemberRole { nonce, guild_id, user_id, role_id, on } => {
+            match rest.member_role(guild_id, user_id, role_id, on).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        Command::ListRoles { nonce, guild_id } => match rest.roles(guild_id).await {
+            Ok(roles) => {
+                let _ = events.send(ClientEvent::Roles { nonce, guild_id, roles }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
+        // a person chooses how long ("ten minutes"), and this is what knows what time it is, so
+        // the duration becomes an instant here rather than in the interface or in the request
+        Command::TimeOutMember { nonce, guild_id, user_id, seconds, reason } => {
+            let until = seconds.map(|left| now_seconds() + i64::try_from(left).unwrap_or(i64::MAX));
+            match rest.time_out_member(guild_id, user_id, until, reason.as_deref()).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
+        // no toggle here: an ordinary reaction is put on and taken off by the same key, and a
+        // burst is a different thing to ask for, so it is always put on
+        Command::BurstReaction { nonce, channel_id, message_id, emoji } => {
+            match rest.add_burst_reaction(channel_id, message_id, &emoji).await {
+                Ok(()) => {
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
         Command::AddReaction { nonce, channel_id, message_id, emoji } => {
             // picking one you already put there takes it back
             let mine = cache.read(|cache| {
@@ -2589,6 +3843,8 @@ async fn handle_command(
                     {
                         let writer = cache.writer();
                         let mut guard = writer.write().expect("cache lock poisoned");
+                        // a Channel always serialises: the fallback is unreachable, and a
+                        // null frame would be the loudest way to fail if it ever were not
                         let _ = guard.apply(
                             "CHANNEL_CREATE",
                             &serde_json::to_value(&thread).unwrap_or(Value::Null),
@@ -2620,6 +3876,40 @@ async fn handle_command(
             }
             Err(error) => fail(nonce, error).await,
         },
+        Command::OwnProfile { nonce, guild } => {
+            let me = cache.read(|cache| cache.me().cloned());
+            let Some(me) = me else {
+                let _ = events
+                    .send(ClientEvent::CommandFailed {
+                        nonce,
+                        error: crate::Error::Internal("no account is signed in yet".to_owned()),
+                    })
+                    .await;
+                return;
+            };
+            match rest.user_profile(me.id).await {
+                Ok(profile) => {
+                    let _ = events
+                        .send(ClientEvent::OwnProfile {
+                            bio: profile.bio.clone(),
+                            pronouns: profile.pronouns.clone(),
+                        })
+                        .await;
+                    // a server keeps its own pronouns, so the server being read is asked
+                    // as well; a server that will not answer leaves the card saying what an
+                    // empty answer does, which is what it said before
+                    if let Some(guild) = guild
+                        && let Ok(shown) = rest.guild_profile(me.id, &guild).await
+                    {
+                        let _ = events
+                            .send(ClientEvent::OwnGuildProfile { guild, pronouns: shown.pronouns })
+                            .await;
+                    }
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
         Command::EditBio { nonce, bio } => {
             match rest.edit_bio(&bio).await {
                 Ok(_) => {
@@ -2677,12 +3967,18 @@ async fn handle_command(
                     }
                     // the dm list is what the rail shows, so it is refreshed rather
                     // than guessed at
-                    if let Ok(channels) = rest.direct_messages().await {
-                        let _ = events
-                            .send(ClientEvent::DirectMessages {
-                                channels: channels.into_iter().map(Box::new).collect(),
-                            })
-                            .await;
+                    match rest.direct_messages().await {
+                        Ok(channels) => {
+                            let _ = events
+                                .send(ClientEvent::DirectMessages {
+                                    channels: channels.into_iter().map(Box::new).collect(),
+                                })
+                                .await;
+                        }
+                        // the group is made and the rail keeps what it has, with the reason kept
+                        Err(error) => {
+                            crate::diary::note(|| format!("the direct messages were not read: {}", error.message()))
+                        }
                     }
                     let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
                 }
@@ -2695,6 +3991,8 @@ async fn handle_command(
                     {
                         let writer = cache.writer();
                         let mut guard = writer.write().expect("cache lock poisoned");
+                        // a Channel always serialises: the fallback is unreachable, and a null
+                        // frame would be the loudest way to fail if it ever were not
                         let _ = guard.apply(
                             "CHANNEL_CREATE",
                             &serde_json::to_value(&channel).unwrap_or(Value::Null),
@@ -2708,7 +4006,11 @@ async fn handle_command(
                                 })
                                 .await;
                         }
-                        Err(_) => {}
+                        // the conversation is made and the rail keeps what it has, with the
+                        // reason kept: the same failure gets the same line as it does above
+                        Err(error) => {
+                            crate::diary::note(|| format!("the direct messages were not read: {}", error.message()))
+                        }
                     }
                     let _ = events
                         .send(ClientEvent::CommandOk { nonce, message: None })
@@ -2801,6 +4103,19 @@ async fn handle_command(
                 Err(error) => fail(nonce, error).await,
             }
         }
+        Command::FetchOnboarding { nonce, guild } => {
+            match rest.onboarding(guild).await {
+                Ok(answer) => {
+                    cache
+                        .writer()
+                        .write()
+                        .expect("cache lock poisoned")
+                        .keep_onboarding(guild, &answer);
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
+            }
+        }
         Command::FetchSmall { url } => {
             let path = small(store.as_ref(), &rest, &url).await;
             let _ = events.send(ClientEvent::SmallReady { url, path }).await;
@@ -2820,7 +4135,11 @@ async fn handle_command(
                 }
             };
             let path = directory.join(kept_name(message_id, &url, &filename));
-            if path.metadata().is_ok_and(|file| file.len() > 0) {
+            // the name is only there once the whole file has come, because it is written beside
+            // it and moved into place - so finding it is finding all of it, an empty file
+            // included. asking for a size above nought fetched every genuinely empty attachment
+            // again each time it was asked for
+            if path.metadata().is_ok_and(|file| file.is_file()) {
                 let path = path.to_string_lossy().into_owned();
                 let _ = events.send(ClientEvent::AttachmentReady { message_id, url, path }).await;
                 let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
@@ -2828,18 +4147,37 @@ async fn handle_command(
             }
             // a picture that is only drawn is not worth any amount of memory, and a file somebody
             // asked to keep is wanted whatever it weighs
+            // half a file is not a file. what comes is written beside it and put in its place
+            // only once all of it has come, so the check above can trust a file it finds: a
+            // connection that went in the middle leaves nothing that looks finished
+            let part = path.with_extension("part");
             let came = if keep {
-                rest.download_to(&url, &path).await
+                // each piece as it lands, so the row can say how far it has got. a progress
+                // note that cannot be sent is dropped rather than waited on: the next one is
+                // a moment away and the file is the thing worth keeping
+                let progress = events.clone();
+                let said = filename.clone();
+                rest.download_to_with(&url, &part, move |got, total| {
+                    let _ = progress.try_send(ClientEvent::AttachmentProgress {
+                        filename: said.clone(),
+                        got,
+                        total,
+                    });
+                })
+                .await
             } else {
-                rest.download(&url).await.and_then(|bytes| Ok(std::fs::write(&path, &bytes)?))
+                rest.download(&url).await.and_then(|bytes| Ok(std::fs::write(&part, &bytes)?))
             };
-            match came {
+            match came.map_err(crate::Error::from).and_then(|()| {
+                std::fs::rename(&part, &path).map_err(crate::Error::from)
+            }) {
                 Ok(()) => {
                     let path = path.to_string_lossy().into_owned();
                     let _ = events.send(ClientEvent::AttachmentReady { message_id, url, path }).await;
                     let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
                 }
                 Err(error) => {
+                    let _ = std::fs::remove_file(&part);
                     let reason = error.message();
                     crate::diary::note(|| {
                         let host = url.split('/').nth(2).unwrap_or_default();
@@ -2857,6 +4195,9 @@ async fn handle_command(
             // network, should not mean an empty channel for a second
             if before.is_none() && after.is_none() {
                 if let Some(store) = &store {
+                    // a cache that cannot be read costs the first frame, not the channel: the
+                    // page from the network is on its way either way, so this is silence that
+                    // is right
                     if let Ok(known) = store.recent(channel_id, limit as usize) {
                         if !known.is_empty() {
                             {
@@ -2872,11 +4213,14 @@ async fn handle_command(
                                     let _ = guard.keep_message(&body);
                                 }
                             }
+                            // the file this page came out of knows whether its top was cut off
+                            let begins_here = store.begins_here(channel_id).ok();
                             let _ = events
                                 .send(ClientEvent::HistoryPage {
                                     channel_id,
                                     messages: known,
                                     more: true,
+                                    begins_here,
                                 })
                                 .await;
                         }
@@ -2902,13 +4246,13 @@ async fn handle_command(
                         ask_about(guard.strangers(channel_id, &messages));
                     }
                     if let Some(store) = &store {
-                        let _ = store.append_page(&messages);
+                        kept(store.append_page(&messages));
                         if before.is_none() && after.is_none() {
-                            let _ = store.forget_after(&messages, known);
+                            kept(store.forget_after(&messages, known));
                         }
                     }
                     let _ = events
-                        .send(ClientEvent::HistoryPage { channel_id, messages, more })
+                        .send(ClientEvent::HistoryPage { channel_id, messages, more, begins_here: None })
                         .await;
                     if let Some(last) = cache.read(|cache| cache.overtaken(channel_id)) {
                         let reading = Reading::default();
@@ -2922,6 +4266,21 @@ async fn handle_command(
         Command::FetchThreads { nonce, guild_id } => {
             // discord only lists a server's threads for bots. the ones this account is in come
             // with the server, and the rest as their channels are looked at
+            // opening a server is when its questions matter, so that is when it is asked what
+            // they are. a server nobody has asked about is owed nothing, which is why the ask
+            // has to come from somewhere. it goes before the threads answer, so whoever asked
+            // for the server gets both in the one hand
+            // a server that will not answer about its questions costs the questions, not the
+            // threads: those are in the cache and go to the screen either way
+            if cache.read(|cache| cache.onboarding(guild_id).is_none())
+                && let Ok(answer) = rest.onboarding(guild_id).await
+            {
+                cache
+                    .writer()
+                    .write()
+                    .expect("cache lock poisoned")
+                    .keep_onboarding(guild_id, &answer);
+            }
             let threads = cache.read(|cache| cache.threads(guild_id));
             let _ = events.send(ClientEvent::Threads { nonce, guild_id, threads }).await;
         }
@@ -2940,7 +4299,7 @@ async fn handle_command(
                         ask_about(guard.strangers(channel_id, &messages));
                     }
                     if let Some(store) = &store {
-                        let _ = store.append_page(&messages);
+                        kept(store.append_page(&messages));
                     }
                     let _ = events.send(ClientEvent::Jumped { channel_id, message_id, read: true }).await;
                 }
@@ -2954,7 +4313,13 @@ async fn handle_command(
         Command::FetchMembers { .. } => {}
         Command::Chore { nonce, chore: crate::Chore::Read(channel) } => {
             let newest = cache.read(|cache| cache.channel(channel).and_then(|c| c.last_message_id));
-            let Some(newest) = newest else { return };
+            // a channel the cache has nothing for has nothing to mark, and that is still an
+            // answer: every other command here tells whoever asked, and a caller waiting on a
+            // number that never comes back is the quiet this file is written to avoid
+            let Some(newest) = newest else {
+                let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                return;
+            };
             match rest.ack(channel, newest).await {
                 Ok(()) => {
                     let body = serde_json::json!({ "channel_id": channel.to_string(), "message_id": newest.to_string() });
@@ -3037,6 +4402,8 @@ async fn handle_command(
                             let _ = events.send(event).await;
                         }
                     }
+                    // the vote went through, and whatever asked for it is told so
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
                 }
                 Err(error) => fail(nonce, error).await,
             }
@@ -3088,6 +4455,7 @@ async fn handle_command(
             }
         }
         Command::JoinVoice { .. } => {}
+        Command::SetDeaf { .. } => {}
         Command::ShareScreen { .. } => {}
         Command::Camera { .. } | Command::WatchShare { .. } => {}
         // both are handled above, because they touch the call's map rather than the rest
@@ -3109,28 +4477,64 @@ async fn handle_command(
             }
             let _ = events.send(ClientEvent::Stickers { stickers }).await;
         }
+        Command::CreateInvite { nonce, channel_id } => match rest.create_invite(channel_id).await {
+            Ok(code) => {
+                let _ = events.send(ClientEvent::Invite { nonce, code }).await;
+            }
+            Err(error) => fail(nonce, error).await,
+        },
         Command::SendSticker { nonce, channel_id, sticker_id } => {
-            if let Err(error) = rest.send_sticker(channel_id, &sticker_id, &nonce).await {
-                fail(nonce, error).await;
+            match rest.send_sticker(channel_id, &sticker_id, &nonce).await {
+                // the sticker call answers with the message it made, and nothing here wants
+                // it: the conversation is told by the gateway's own MESSAGE_CREATE, so this is
+                // fire and forget and the arm says so rather than binding what it drops
+                Ok(_) => {
+                    // it went through, and whatever asked for it is told so
+                    let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
+                }
+                Err(error) => fail(nonce, error).await,
             }
         }
         Command::PinMessage { nonce, channel_id, message_id, pinned } => {
             match rest.pin_message(channel_id, message_id, pinned).await {
                 Ok(()) => {
-                    // the pin list is what changed, so it is asked for again and
-                    // the picker is right the next time it opens
-                    if let Ok(messages) = rest.pins(channel_id).await {
-                        let messages = messages.into_iter().map(Box::new).collect();
-                        let _ = events.send(ClientEvent::Pins { channel_id, messages }).await;
+                    // the pin list is what changed, so it is asked for again and the picker is
+                    // right the next time it opens. a read that fails leaves the list it already
+                    // had, and the reason is kept rather than dropped
+                    match rest.pins(channel_id).await {
+                        Ok(messages) => {
+                            let messages = messages.into_iter().map(Box::new).collect();
+                            let _ = events.send(ClientEvent::Pins { channel_id, messages }).await;
+                        }
+                        Err(error) => {
+                            crate::diary::note(|| format!("the pin list was not read: {}", error.message()))
+                        }
                     }
                     let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
                 }
                 Err(error) => fail(nonce, error).await,
             }
         }
+        Command::FetchGifCategories => {
+            // a picker that asked and heard nothing stays empty with nothing said about why,
+            // so a failure is answered with no categories rather than with silence
+            let categories = match rest.gif_categories().await {
+                Ok(categories) => categories,
+                Err(error) => {
+                    crate::diary::note(|| format!("the gif categories were not read: {}", error.message()));
+                    Vec::new()
+                }
+            };
+            let _ = events.send(ClientEvent::GifCategories { categories }).await;
+        }
         Command::SearchGifs { nonce, query } => {
             let wanted = query.trim();
             let result = if wanted.is_empty() {
+                // the picker opens on what is trending, and the answer that carries the
+                // categories its strip offers is a different one, so both are asked for
+                if let Ok(categories) = rest.gif_categories().await {
+                    let _ = events.send(ClientEvent::GifCategories { categories }).await;
+                }
                 rest.gif_trending(48).await
             } else {
                 rest.gif_search(wanted, 48).await
@@ -3154,8 +4558,1826 @@ pub fn channel_title(channel: &Channel) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[tokio::test]
+    async fn opening_a_server_asks_what_it_asks_people_when_they_join() {
+        let prompts = json!({ "prompts": [{ "id": "1", "title": "what do you do", "type": 0,
+            "required": true, "options": [{ "id": "10", "title": "make things" }] }] })
+            .to_string()
+            .leak();
+        let (base, _asked) = answering(Box::leak(Box::new([("GET /guilds/10/onboarding", &*prompts)]))).await;
+        let mut bench = bench_with(&base, None);
+        bench
+            .commands
+            .send(Command::FetchThreads { nonce: "t".into(), guild_id: GuildId(10) })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(came, ClientEvent::Threads { .. }));
+        // the ask is made before the threads answer is sent, so by the time that is in hand the
+        // questions are in the cache
+        let kept = bench.cache.read(|cache| cache.onboarding(GuildId(10)).map(<[_]>::len));
+        assert_eq!(kept, Some(1), "the questions the server asks");
+    }
+
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn a_vote_and_a_sticker_answer_the_nonce_they_were_sent_with() {
+        // a sticker send is answered with the message it made, and this is that answer: the arm
+        // this test is about is the one that runs when the call works. a mock that refused it
+        // only ever reached the error arm, which answered the nonce even before the fix
+        let (base, _asked) = answering(&[(
+            "POST /channels/7/messages",
+            r#"{ "id": "5", "channel_id": "7", "author": { "id": "1", "username": "me" } }"#,
+        )])
+        .await;
+        let mut bench = bench(&base);
+        let asked = [
+            Command::VotePoll { nonce: "v".into(), channel_id: ChannelId(7), message_id: MessageId(5), answer: 1 },
+            Command::SendSticker { nonce: "s".into(), channel_id: ChannelId(7), sticker_id: "5".into() },
+        ];
+        for command in asked {
+            let nonce = match &command {
+                Command::VotePoll { nonce, .. } | Command::SendSticker { nonce, .. } => nonce.clone(),
+                _ => unreachable!("only the two that used to answer on failure alone"),
+            };
+            bench.commands.send(command).await.unwrap();
+            let mut answered = false;
+            for _ in 0..8 {
+                let came = tokio::time::timeout(std::time::Duration::from_secs(2), bench.events.recv())
+                    .await
+                    .expect("nothing came of it")
+                    .unwrap();
+                if matches!(&came, ClientEvent::CommandOk { nonce: sent, .. } if *sent == nonce) {
+                    answered = true;
+                    break;
+                }
+            }
+            assert!(answered, "the {nonce} was never answered");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_invite_comes_back_with_the_code_that_was_made() {
+        let (base, _asked) = answering(&[(
+            "POST /channels/7/invites",
+            r#"{ "code": "abc123", "channel": { "id": "7" } }"#,
+        )])
+        .await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::CreateInvite { nonce: "i".into(), channel_id: ChannelId(7) })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        match came {
+            ClientEvent::Invite { nonce, code } => assert_eq!((nonce.as_str(), code.as_str()), ("i", "abc123")),
+            other => panic!("an invite was asked for: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_kick_asks_discord_and_answers_with_nothing_to_show() {
+        let (base, mut asked) = answering(&[("DELETE /guilds/10/members/7", "null")]).await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::KickMember {
+                nonce: "k".into(),
+                guild_id: GuildId(10),
+                user_id: UserId(7),
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        // nothing is invented to carry a confirmation: discord sends none, and the gateway's
+        // member remove is what will say the kick happened
+        match came {
+            ClientEvent::CommandOk { nonce, message } => {
+                assert_eq!(nonce, "k");
+                assert!(message.is_none(), "a kick has nothing to show");
+            }
+            other => panic!("a kick was asked for: {other:?}"),
+        }
+        // and it went where discord documents it, with the method it documents
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("DELETE /guilds/10/members/7"), "{heard}");
+    }
+
+    #[tokio::test]
+    async fn a_ban_asks_discord_and_carries_the_reason_it_was_given() {
+        let (base, mut asked) = answering(&[("PUT /guilds/10/bans/7", "null")]).await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::BanMember {
+                nonce: "b".into(),
+                guild_id: GuildId(10),
+                user_id: UserId(7),
+                reason: Some("spamming the help channel".to_owned()),
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("PUT /guilds/10/bans/7"), "{heard}");
+        // the reason is a header and not a body: discord reads it from there, and a reason sent
+        // in the body is ignored, which would leave the audit log saying a ban with no reason
+        let lower = heard.to_lowercase();
+        assert!(lower.contains("x-audit-log-reason:"), "{heard}");
+        assert!(lower.contains("spamming the help channel"), "{heard}");
+    }
+
+    #[tokio::test]
+    async fn lifting_a_ban_is_a_delete_on_the_same_path() {
+        let (base, mut asked) = answering(&[("DELETE /guilds/10/bans/7", "null")]).await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::UnbanMember {
+                nonce: "u".into(),
+                guild_id: GuildId(10),
+                user_id: UserId(7),
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("DELETE /guilds/10/bans/7"), "{heard}");
+    }
+
+    #[tokio::test]
+    async fn the_ban_list_comes_back_as_bans_rather_than_as_json() {
+        let (base, mut asked) = answering(&[(
+            "GET /guilds/10/bans",
+            r#"[{ "user": { "id": "7", "username": "agn", "discriminator": "0" }, "reason": "spam" },
+                { "user": { "id": "8", "username": "bex", "discriminator": "0" }, "reason": null }]"#,
+        )])
+        .await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::ListBans { nonce: "l".into(), guild_id: GuildId(10) })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        match came {
+            ClientEvent::Bans { nonce, guild_id, bans } => {
+                // the ids are not Debug, so the number is compared rather than the newtype
+                assert_eq!((nonce.as_str(), guild_id.0), ("l", 10));
+                assert_eq!(bans.len(), 2);
+                assert_eq!(bans[0].user.username, "agn");
+                assert_eq!(bans[0].reason.as_deref(), Some("spam"));
+                // a ban with no reason is null in the answer, and that is a ban with no reason
+                // rather than a ban that failed to read
+                assert!(bans[1].reason.is_none(), "{:?}", bans[1].reason);
+            }
+            other => panic!("a ban list was asked for: {other:?}"),
+        }
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("GET /guilds/10/bans"), "{heard}");
+    }
+
+    #[tokio::test]
+    async fn a_timeout_is_chosen_in_minutes_and_sent_as_an_instant() {
+        let (base, mut asked) = answering(&[("PATCH /guilds/10/members/7", "null")]).await;
+        let mut bench = bench(&base);
+        let before = now_seconds();
+        bench
+            .commands
+            .send(Command::TimeOutMember {
+                nonce: "t".into(),
+                guild_id: GuildId(10),
+                user_id: UserId(7),
+                seconds: Some(600),
+                reason: Some("cooling off".to_owned()),
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("PATCH /guilds/10/members/7"), "{heard}");
+        assert!(heard.to_lowercase().contains("cooling off"), "{heard}");
+        // the body carries an instant, and it is the one ten minutes from when it was asked:
+        // the duration is what a person chose, the instant is what discord is told
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        let until = said
+            .get("communication_disabled_until")
+            .and_then(serde_json::Value::as_str)
+            .expect("an instant rather than a number of seconds");
+        let at = crate::barred::seconds(Some(until)).expect("an instant discord would read back");
+        assert!(
+            at >= before + 600 && at <= now_seconds() + 601,
+            "{until} is not ten minutes after {before}"
+        );
+    }
+
+    #[tokio::test]
+    async fn lifting_a_timeout_sends_a_null_rather_than_a_time() {
+        let (base, mut asked) = answering(&[("PATCH /guilds/10/members/7", "null")]).await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::TimeOutMember {
+                nonce: "t".into(),
+                guild_id: GuildId(10),
+                user_id: UserId(7),
+                seconds: None,
+                reason: None,
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        // null is how discord is told to lift one, and a missing field would leave the timeout
+        // where it was rather than taking it off
+        assert!(
+            said.get("communication_disabled_until").is_some_and(serde_json::Value::is_null),
+            "{said}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_roles_come_back_highest_first_with_their_permissions_intact() {
+        let (base, mut asked) = answering(&[(
+            "GET /guilds/10/roles",
+            r#"[{ "id": "31", "name": "moderator", "color": 14207353, "hoist": true, "position": 3,
+                  "permissions": "1099511627775", "managed": false, "mentionable": true },
+                { "id": "30", "name": "member", "color": 0, "position": 1, "permissions": "1024" }]"#,
+        )])
+        .await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::ListRoles { nonce: "r".into(), guild_id: GuildId(10) })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        match came {
+            ClientEvent::Roles { nonce, guild_id, roles } => {
+                assert_eq!((nonce.as_str(), guild_id.0), ("r", 10));
+                assert_eq!(roles.len(), 2);
+                // the order discord sent is the order a role list is read in, so it is kept
+                assert_eq!(roles[0].name, "moderator");
+                assert_eq!(roles[0].position, 3);
+                assert!(roles[0].hoist && roles[0].mentionable);
+                // 14207353 is d8c979, which is what the colour field is for
+                assert_eq!(roles[0].rgb(), Some((0xd8, 0xc9, 0x79)));
+                // the permissions are a bitfield written as a decimal string: a number that
+                // large does not survive a json number, so it is read as the string it is
+                assert_eq!(roles[0].permissions, "1099511627775");
+                // a field discord left out of the second role is not a role that failed
+                assert_eq!(roles[1].permissions, "1024");
+                assert!(roles[1].rgb().is_none(), "no colour is no colour");
+            }
+            other => panic!("a role list was asked for: {other:?}"),
+        }
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("GET /guilds/10/roles"), "{heard}");
+    }
+
+    #[tokio::test]
+    async fn a_role_goes_on_and_comes_off_through_the_same_path() {
+        let (base, mut asked) = answering(&[
+            ("PUT /guilds/10/members/7/roles/31", "null"),
+            ("DELETE /guilds/10/members/7/roles/31", "null"),
+        ])
+        .await;
+        let mut bench = bench(&base);
+        for on in [true, false] {
+            bench
+                .commands
+                .send(Command::MemberRole {
+                    nonce: "m".into(),
+                    guild_id: GuildId(10),
+                    user_id: UserId(7),
+                    role_id: crate::ids::RoleId(31),
+                    on,
+                })
+                .await
+                .unwrap();
+            let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+                .await
+                .expect("nothing came of it")
+                .unwrap();
+            assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+            let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+                .await
+                .expect("nothing was sent")
+                .unwrap();
+            // one path, two methods: putting a role on and taking it off differ in nothing else
+            let wanted = if on { "PUT" } else { "DELETE" };
+            assert!(
+                heard.starts_with(&format!("{wanted} /guilds/10/members/7/roles/31")),
+                "{heard}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn changing_one_field_of_a_role_sends_only_that_field() {
+        let role = r#"{ "id": "31", "name": "moderator", "color": 255, "position": 3, "permissions": "1024" }"#;
+        let (base, mut asked) = answering(&[
+            ("POST /guilds/10/roles", role),
+            ("PATCH /guilds/10/roles/31", role),
+        ])
+        .await;
+        let mut bench = bench(&base);
+        // a new role with nothing but a name: everything else is discord's default
+        bench
+            .commands
+            .send(Command::RoleEdit {
+                nonce: "c".into(),
+                guild_id: GuildId(10),
+                role_id: None,
+                edit: crate::rest::RoleEdit { name: Some("moderator".to_owned()), ..Default::default() },
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        match &came {
+            ClientEvent::RoleChanged { nonce, role, .. } => {
+                assert_eq!(nonce, "c");
+                assert_eq!(role.id.0, 31);
+            }
+            other => panic!("a role was made: {other:?}"),
+        }
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("POST /guilds/10/roles"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        assert_eq!(said, serde_json::json!({ "name": "moderator" }), "only the field that was named");
+
+        // and an edit that names only the colour sends only the colour: an absent field is a
+        // field discord leaves alone, so it must not be in the body at all
+        bench
+            .commands
+            .send(Command::RoleEdit {
+                nonce: "e".into(),
+                guild_id: GuildId(10),
+                role_id: Some(crate::ids::RoleId(31)),
+                edit: crate::rest::RoleEdit { color: Some(255), ..Default::default() },
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::RoleChanged { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("PATCH /guilds/10/roles/31"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        assert_eq!(said, serde_json::json!({ "color": 255 }), "only the field that was named");
+    }
+
+    #[tokio::test]
+    async fn removing_a_role_is_a_delete_that_answers_with_nothing() {
+        let (base, mut asked) = answering(&[("DELETE /guilds/10/roles/31", "null")]).await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::DeleteRole {
+                nonce: "d".into(),
+                guild_id: GuildId(10),
+                role_id: crate::ids::RoleId(31),
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("DELETE /guilds/10/roles/31"), "{heard}");
+    }
+
+    #[tokio::test]
+    async fn a_channel_is_made_with_its_type_and_changed_with_only_what_was_named() {
+        let channel = r#"{ "id": "7", "type": 0, "guild_id": "10", "name": "help" }"#;
+        let (base, mut asked) = answering(&[
+            ("POST /guilds/10/channels", channel),
+            ("PATCH /channels/7", channel),
+            ("DELETE /channels/7", "null"),
+        ])
+        .await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::ChannelEdit {
+                nonce: "n".into(),
+                guild_id: Some(GuildId(10)),
+                channel_id: None,
+                kind: Some(0),
+                edit: crate::rest::ChannelEdit { name: Some("help".to_owned()), ..Default::default() },
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        match &came {
+            ClientEvent::ChannelChanged { nonce, channel } => {
+                assert_eq!(nonce, "n");
+                assert_eq!(channel.id.0, 7);
+                assert_eq!(channel.name.as_deref(), Some("help"));
+            }
+            other => panic!("a channel was made: {other:?}"),
+        }
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("POST /guilds/10/channels"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        // the type goes with the creation and nowhere else, and only the name was named
+        assert_eq!(said, serde_json::json!({ "type": 0, "name": "help" }), "{said}");
+
+        // an edit names the topic and nothing else, and the type is not something an edit can
+        // carry: it is not in the struct, so it cannot be sent by accident
+        bench
+            .commands
+            .send(Command::ChannelEdit {
+                nonce: "e".into(),
+                guild_id: None,
+                channel_id: Some(ChannelId(7)),
+                kind: None,
+                edit: crate::rest::ChannelEdit {
+                    topic: Some("ask here".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::ChannelChanged { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("PATCH /channels/7"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        assert_eq!(said, serde_json::json!({ "topic": "ask here" }), "{said}");
+
+        // and removing one answers with nothing
+        bench
+            .commands
+            .send(Command::DeleteChannel { nonce: "d".into(), channel_id: ChannelId(7) })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("DELETE /channels/7"), "{heard}");
+    }
+
+    #[tokio::test]
+    async fn reordering_sends_every_channel_in_one_request() {
+        let (base, mut asked) = answering(&[("PATCH /guilds/10/channels", "null")]).await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::ReorderChannels {
+                nonce: "p".into(),
+                guild_id: GuildId(10),
+                positions: vec![(7, 0), (8, 1)],
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("PATCH /guilds/10/channels"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        // one request with the whole set, ids as strings because that is how discord writes them
+        assert_eq!(
+            said,
+            serde_json::json!([{ "id": "7", "position": 0 }, { "id": "8", "position": 1 }]),
+            "{said}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_overwrite_is_sent_whole_and_taken_off_whole() {
+        let (base, mut asked) = answering(&[
+            ("PUT /channels/7/permissions/31", "null"),
+            ("DELETE /channels/7/permissions/31", "null"),
+        ])
+        .await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::SetPermission {
+                nonce: "s".into(),
+                channel_id: ChannelId(7),
+                overwrite: 31,
+                kind: 0,
+                allow: "1024".to_owned(),
+                deny: "2048".to_owned(),
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("PUT /channels/7/permissions/31"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        // both halves are there because discord replaces the overwrite rather than merging it:
+        // a request that sent only the half being changed would clear the other half
+        assert_eq!(
+            said,
+            serde_json::json!({ "type": 0, "allow": "1024", "deny": "2048" }),
+            "{said}"
+        );
+
+        bench
+            .commands
+            .send(Command::ClearPermission { nonce: "c".into(), channel_id: ChannelId(7), overwrite: 31 })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("DELETE /channels/7/permissions/31"), "{heard}");
+    }
+
+    #[tokio::test]
+    async fn a_server_setting_left_out_is_left_alone_and_a_cleared_one_is_null() {
+        let (base, mut asked) = answering(&[("PATCH /guilds/10", "null")]).await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::EditGuild {
+                nonce: "g".into(),
+                guild_id: GuildId(10),
+                edit: crate::rest::GuildEdit {
+                    name: Some("the shed".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("PATCH /guilds/10"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        assert_eq!(said, serde_json::json!({ "name": "the shed" }), "{said}");
+
+        // clearing the system channel is a null and not a missing field: one says there is no
+        // system channel, the other says nothing about it at all
+        bench
+            .commands
+            .send(Command::EditGuild {
+                nonce: "g2".into(),
+                guild_id: GuildId(10),
+                edit: crate::rest::GuildEdit {
+                    system_channel_id: Some(None),
+                    ..Default::default()
+                },
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        assert_eq!(said, serde_json::json!({ "system_channel_id": null }), "{said}");
+    }
+
+    #[tokio::test]
+    async fn a_page_of_the_audit_log_carries_its_people_and_the_way_back() {
+        let (base, mut asked) = answering(&[(
+            "GET /guilds/10/audit-logs?before=99",
+            r#"{ "audit_log_entries": [
+                    { "id": "98", "action_type": 22, "user_id": "5", "target_id": "7", "reason": "spam" },
+                    { "id": "97", "action_type": 10, "user_id": "5", "target_id": "9" } ],
+                 "users": [ { "id": "5", "username": "agn" } ] }"#,
+        )])
+        .await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::AuditLog { nonce: "a".into(), guild_id: GuildId(10), before: Some(99) })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        match came {
+            ClientEvent::AuditLog { nonce, guild_id, page } => {
+                assert_eq!((nonce.as_str(), guild_id.0), ("a", 10));
+                assert_eq!(page.entries.len(), 2);
+                assert_eq!(page.entries[0].id, 98);
+                // the actor is an id on the entry and a person on the page, which is why the
+                // page carries both
+                assert_eq!(page.entries[0].user_id.map(|id| id.0), Some(5));
+                assert_eq!(page.users.len(), 1);
+                assert_eq!(page.users[0].username, "agn");
+                assert_eq!(page.entries[0].reason.as_deref(), Some("spam"));
+                // and the number is turned into words by the crate that knows discord's numbers
+                assert_eq!(crate::model::audit_action(22), Some("banned somebody"));
+                assert_eq!(crate::model::audit_action(10), Some("made a channel"));
+                // an action this build does not know says so rather than saying nothing
+                assert_eq!(crate::model::audit_action(9_999), None);
+            }
+            other => panic!("an audit log was asked for: {other:?}"),
+        }
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        // the page is asked for by the entry before it, not by an offset
+        assert!(heard.starts_with("GET /guilds/10/audit-logs?before=99"), "{heard}");
+    }
+
+    #[tokio::test]
+    async fn an_auto_mod_rule_is_made_with_its_trigger_type_and_changed_without_it() {
+        let rule = r#"{ "id": "4", "name": "no slurs", "event_type": 1, "trigger_type": 1,
+                        "trigger_metadata": { "keywords": ["badword"] },
+                        "actions": [{ "type": 1 }], "enabled": true,
+                        "exempt_roles": ["31"], "exempt_channels": ["7"] }"#;
+        let (base, mut asked) = answering(&[
+            (
+                "GET /guilds/10/auto-moderation/rules",
+                r#"[{ "id": "4", "name": "no slurs", "event_type": 1, "trigger_type": 1, "trigger_metadata": { "keywords": ["badword"] }, "actions": [{ "type": 1 }], "enabled": true, "exempt_roles": ["31"], "exempt_channels": ["7"] }]"#,
+            ),
+            ("POST /guilds/10/auto-moderation/rules", rule),
+            ("PATCH /guilds/10/auto-moderation/rules/4", rule),
+            ("DELETE /guilds/10/auto-moderation/rules/4", "null"),
+        ])
+        .await;
+        let mut bench = bench(&base);
+
+        // the list
+        bench
+            .commands
+            .send(Command::AutoModRules { nonce: "l".into(), guild_id: GuildId(10) })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        match &came {
+            ClientEvent::AutoModRules { rules, .. } => {
+                assert_eq!(rules.len(), 1);
+                assert_eq!(rules[0].name, "no slurs");
+                assert_eq!(rules[0].trigger_type, 1);
+                assert!(rules[0].enabled);
+                // the exemptions come back as ids the type knows how to read
+                assert_eq!(rules[0].exempt_roles[0].0, 31);
+                assert_eq!(rules[0].exempt_channels[0].0, 7);
+                // and the keywords are there, in the shape the trigger type gives them
+                assert_eq!(rules[0].trigger_metadata["keywords"][0], "badword");
+            }
+            other => panic!("an auto-mod list was asked for: {other:?}"),
+        }
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("GET /guilds/10/auto-moderation/rules"), "{heard}");
+
+        // making one: the trigger type goes with the creation and the metadata with it
+        bench
+            .commands
+            .send(Command::AutoModRule {
+                nonce: "c".into(),
+                guild_id: GuildId(10),
+                rule: None,
+                trigger_type: Some(1),
+                edit: crate::rest::AutoModRuleEdit {
+                    name: Some("no slurs".to_owned()),
+                    event_type: Some(1),
+                    trigger_metadata: Some(serde_json::json!({ "keywords": ["badword"] })),
+                    actions: Some(vec![crate::model::AutoModAction {
+                        kind: 1,
+                        metadata: serde_json::json!({}),
+                    }]),
+                    enabled: Some(true),
+                    ..Default::default()
+                },
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::AutoModRuleChanged { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("POST /guilds/10/auto-moderation/rules"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        assert_eq!(
+            said,
+            serde_json::json!({
+                "trigger_type": 1,
+                "name": "no slurs",
+                "event_type": 1,
+                "trigger_metadata": { "keywords": ["badword"] },
+                "actions": [{ "type": 1, "metadata": {} }],
+                "enabled": true
+            }),
+            "{said}"
+        );
+
+        // changing one names the switch and nothing else, and the trigger type is not in the
+        // struct so an edit cannot send it
+        bench
+            .commands
+            .send(Command::AutoModRule {
+                nonce: "e".into(),
+                guild_id: GuildId(10),
+                rule: Some(4),
+                trigger_type: None,
+                edit: crate::rest::AutoModRuleEdit { enabled: Some(false), ..Default::default() },
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::AutoModRuleChanged { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("PATCH /guilds/10/auto-moderation/rules/4"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        assert_eq!(said, serde_json::json!({ "enabled": false }), "{said}");
+
+        // and removing one answers with nothing
+        bench
+            .commands
+            .send(Command::DeleteAutoModRule { nonce: "d".into(), guild_id: GuildId(10), rule: 4 })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+    }
+
+    #[tokio::test]
+    async fn a_welcome_screen_is_read_and_written_as_the_whole_list() {
+        let (base, mut asked) = answering(&[
+            ("GET /guilds/10/welcome-screen", r#"{ "description": "come in", "welcome_channels": [{ "channel_id": "11", "description": "say hello", "emoji_name": "👋" }] }"#),
+            ("PATCH /guilds/10/welcome-screen", r#"{ "description": "come in", "welcome_channels": [{ "channel_id": "11", "description": "say hello" }] }"#),
+        ])
+        .await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::WelcomeScreen { nonce: "r".into(), guild_id: GuildId(10) })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        match &came {
+            ClientEvent::WelcomeScreen { screen, .. } => {
+                assert_eq!(screen.description.as_deref(), Some("come in"));
+                assert_eq!(screen.welcome_channels.len(), 1);
+                assert_eq!(screen.welcome_channels[0].channel_id, "11");
+            }
+            other => panic!("a welcome screen was asked for: {other:?}"),
+        }
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("GET /guilds/10/welcome-screen"), "{heard}");
+
+        // writing it names the whole list, because discord keeps the order it is given and a
+        // channel left out is a channel taken off the screen
+        bench
+            .commands
+            .send(Command::EditWelcomeScreen {
+                nonce: "w".into(),
+                guild_id: GuildId(10),
+                edit: crate::rest::WelcomeScreenEdit {
+                    channels: Some(vec![crate::model::WelcomeChannel {
+                        channel_id: "11".into(),
+                        description: "say hello".into(),
+                        ..Default::default()
+                    }]),
+                    ..Default::default()
+                },
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::WelcomeScreen { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        assert_eq!(said["welcome_channels"][0]["channel_id"], "11", "{said}");
+        assert_eq!(said["welcome_channels"][0]["description"], "say hello", "{said}");
+        // the description was not named, so it is not in the body at all
+        assert!(said.get("description").is_none(), "{said}");
+    }
+
+    #[tokio::test]
+    async fn an_invite_can_be_listed_with_its_uses_and_revoked_by_a_link() {
+        let (base, mut asked) = answering(&[
+            ("GET /channels/7/invites", r#"[{ "code": "abc123", "uses": 3, "max_uses": 0, "max_age": 86400, "temporary": false }]"#),
+            ("DELETE /invites/abc123", "null"),
+        ])
+        .await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::Invites { nonce: "l".into(), channel_id: ChannelId(7) })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        match &came {
+            ClientEvent::Invites { invites, .. } => {
+                assert_eq!(invites.len(), 1);
+                assert_eq!(invites[0].code, "abc123");
+                // how many people have come in by it, which is the reason to look at the list
+                assert_eq!(invites[0].uses, Some(3));
+            }
+            other => panic!("an invite list was asked for: {other:?}"),
+        }
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("GET /channels/7/invites"), "{heard}");
+
+        // a revoked invite is named by its code, and a pasted link is the same code
+        bench
+            .commands
+            .send(Command::RevokeInvite { nonce: "r".into(), code: "https://discord.gg/abc123".into() })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("DELETE /invites/abc123"), "{heard}");
+    }
+
+    #[tokio::test]
+    async fn a_scheduled_event_is_made_with_a_place_and_called_off_by_a_status() {
+        let (base, mut asked) = answering(&[
+            ("GET /guilds/10/scheduled-events", r#"[{ "id": "3", "name": "film night", "entity_type": 3, "entity_metadata": { "location": "the flat" }, "status": 1, "user_count": 4 }]"#),
+            ("POST /guilds/10/scheduled-events", r#"{ "id": "3", "name": "film night", "entity_type": 3, "entity_metadata": { "location": "the flat" }, "status": 1 }"#),
+            ("PATCH /guilds/10/scheduled-events/3", r#"{ "id": "3", "name": "film night", "status": 4 }"#),
+            ("DELETE /guilds/10/scheduled-events/3", "null"),
+        ])
+        .await;
+        let mut bench = bench(&base);
+
+        bench
+            .commands
+            .send(Command::ScheduledEvents { nonce: "l".into(), guild_id: GuildId(10) })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        match &came {
+            ClientEvent::ScheduledEvents { events, .. } => {
+                assert_eq!(events.len(), 1);
+                assert_eq!(events[0].name, "film night");
+                assert_eq!(events[0].user_count, Some(4));
+                // an external event says where it is in words rather than by a channel
+                assert_eq!(events[0].where_it_is(), "the flat");
+            }
+            other => panic!("a list was asked for: {other:?}"),
+        }
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("GET /guilds/10/scheduled-events"), "{heard}");
+        // the count is asked for, or every event arrives saying nobody is coming
+        assert!(heard.contains("with_user_count=true"), "{heard}");
+
+        bench
+            .commands
+            .send(Command::ScheduledEventCreate {
+                nonce: "c".into(),
+                guild_id: GuildId(10),
+                name: "film night".into(),
+                description: None,
+                start: "2027-01-09T20:00:00+05:30".into(),
+                end: None,
+                location: "the flat".into(),
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::ScheduledEventChanged { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        // type 3 with a place, and no channel id: an event in a channel is a different shape
+        assert_eq!(said["entity_type"], serde_json::json!(3), "{said}");
+        assert_eq!(said["entity_metadata"]["location"], "the flat", "{said}");
+        assert!(said.get("channel_id").is_none(), "{said}");
+        assert_eq!(said["scheduled_start_time"], "2027-01-09T20:00:00+05:30", "{said}");
+
+        // calling one off is a status, because discord keeps it in the list afterwards
+        bench
+            .commands
+            .send(Command::ScheduledEventEdit {
+                nonce: "e".into(),
+                guild_id: GuildId(10),
+                event: "3".into(),
+                edit: crate::rest::ScheduledEventEdit { status: Some(4), ..Default::default() },
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::ScheduledEventChanged { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        assert_eq!(said, serde_json::json!({ "status": 4 }), "{said}");
+
+        bench
+            .commands
+            .send(Command::ScheduledEventDelete { nonce: "d".into(), guild_id: GuildId(10), event: "3".into() })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+
+        // a bare date is not a start, and it is refused before it becomes a request
+        bench
+            .commands
+            .send(Command::ScheduledEventCreate {
+                nonce: "x".into(),
+                guild_id: GuildId(10),
+                name: "film night".into(),
+                description: None,
+                start: "2027-01-09".into(),
+                end: None,
+                location: "the flat".into(),
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandFailed { .. }), "{came:?}");
+    }
+
+    #[test]
+    fn the_audit_numbers_name_what_discord_says_they_name() {
+        // these were checked against discord's own table rather than remembered, because the
+        // remembered version had stickers and events the wrong way round and had a nickname
+        // change where a stage instance goes. an audit row with the wrong words on it is worse
+        // than a row with a number on it
+        for (number, wanted) in [
+            (13, "added a permission overwrite"),
+            (14, "changed a permission overwrite"),
+            (15, "deleted a permission overwrite"),
+            (16, "reordered channels"),
+            (28, "added a bot"),
+            (33, "reordered roles"),
+            (81, "changed an integration"),
+            (82, "removed an integration"),
+            (83, "started a stage"),
+            (85, "ended a stage"),
+            (90, "made a sticker"),
+            (92, "deleted a sticker"),
+            (100, "made an event"),
+            (102, "cancelled an event"),
+            (110, "made a thread"),
+            (140, "made an auto-mod rule"),
+            (142, "deleted an auto-mod rule"),
+            (145, "timed somebody out with auto-mod"),
+        ] {
+            assert_eq!(crate::model::audit_action(number), Some(wanted), "{number}");
+        }
+        // and one discord has not used is not guessed at
+        assert_eq!(crate::model::audit_action(999), None);
+    }
+
+    #[test]
+    fn a_burst_reaction_says_so_and_an_ordinary_one_does_not() {
+        // the same emoji can be on a message both ways at once, and the count is the whole
+        // number: what says which is which is the split
+        let both: crate::model::Reaction = serde_json::from_value(serde_json::json!({
+            "count": 5,
+            "me": false,
+            "emoji": { "id": null, "name": "🎉" },
+            "count_details": { "burst": 2, "normal": 3 },
+            "burst_colors": ["#ff0000", "#00ff00"],
+            "me_burst": true,
+            "burst": false
+        }))
+        .expect("a reaction discord would send");
+        assert_eq!(both.count, 5);
+        assert_eq!(both.burst_count(), 2);
+        assert!(!both.only_bursts());
+        assert!(both.me_burst);
+        assert_eq!(both.burst_colors.len(), 2);
+
+        // one that is only bursts is drawn as a burst
+        let only: crate::model::Reaction = serde_json::from_value(serde_json::json!({
+            "count": 2,
+            "me": false,
+            "emoji": { "id": null, "name": "🎉" },
+            "count_details": { "burst": 2, "normal": 0 },
+            "burst": true
+        }))
+        .expect("a burst reaction");
+        assert!(only.only_bursts());
+        assert_eq!(only.burst_count(), 2);
+
+        // and an ordinary one from an older frame, with no split at all, is ordinary
+        let plain: crate::model::Reaction = serde_json::from_value(serde_json::json!({
+            "count": 1,
+            "me": true,
+            "emoji": { "id": null, "name": "🎉" }
+        }))
+        .expect("a plain reaction");
+        assert_eq!(plain.burst_count(), 0);
+        assert!(!plain.only_bursts());
+        assert!(plain.burst_colors.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_burst_is_put_on_and_never_taken_off() {
+        let (base, mut asked) = answering(&[(
+            "PUT /channels/7/messages/9/reactions/",
+            "null",
+        )])
+        .await;
+        let mut bench = bench(&base);
+        for nonce in ["b1", "b2"] {
+            bench
+                .commands
+                .send(Command::BurstReaction {
+                    nonce: nonce.into(),
+                    channel_id: ChannelId(7),
+                    message_id: MessageId(9),
+                    emoji: "🎉".into(),
+                })
+                .await
+                .unwrap();
+            let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+                .await
+                .expect("nothing came of it")
+                .unwrap();
+            assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        }
+        // the same command twice is two puts on, not a put and a take back: a burst is asked
+        // for deliberately, so it does not behave like a reaction key
+        for _ in 0..2 {
+            let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+                .await
+                .expect("nothing was sent")
+                .unwrap();
+            assert!(heard.starts_with("PUT /channels/7/messages/9/reactions/"), "{heard}");
+            // the glyph is percent-encoded in the path, because an emoji is bytes and a path
+            // segment cannot hold them
+            assert!(heard.contains("/@me"), "{heard}");
+            let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+            let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+            assert_eq!(said, serde_json::json!({ "burst": true }), "{said}");
+        }
+        // and nothing else was sent
+        assert!(asked.try_recv().is_err(), "a third request went out");
+    }
+
+    #[tokio::test]
+    async fn a_custom_status_is_set_as_an_object_and_cleared_as_a_null() {
+        let (base, mut asked) = answering(&[("PATCH /users/@me/settings", "null")]).await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::CustomStatus {
+                nonce: "s".into(),
+                text: Some("in a call".into()),
+                emoji: Some("📞".into()),
+                expires_at: None,
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("PATCH /users/@me/settings"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        assert_eq!(
+            said,
+            serde_json::json!({ "custom_status": { "text": "in a call", "emoji_name": "📞" } }),
+            "{said}"
+        );
+
+        // clearing it is a null, which is not the same as an empty object: an empty object
+        // leaves the status where it was, and that is the fault this shape rules out
+        bench
+            .commands
+            .send(Command::CustomStatus { nonce: "c".into(), text: None, emoji: None, expires_at: None })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        assert_eq!(said, serde_json::json!({ "custom_status": null }), "{said}");
+    }
+
+    #[tokio::test]
+    async fn a_forward_names_the_channel_the_original_is_in_and_carries_no_words_of_its_own() {
+        let (base, mut asked) = answering(&[(
+            "POST /channels/8/messages",
+            r#"{ "id": "9", "channel_id": "8", "content": "" }"#,
+        )])
+        .await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::ForwardMessage {
+                nonce: "f".into(),
+                channel_id: ChannelId(8),
+                message_id: MessageId(9),
+                from: ChannelId(7),
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("POST /channels/8/messages"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        // type 1 is a forward. type 0 would be a reply, which is a different thing: it quotes
+        // the original and carries words of the person's own
+        assert_eq!(said["message_reference"]["type"], serde_json::json!(1), "{said}");
+        assert_eq!(said["message_reference"]["message_id"], "9", "{said}");
+        // the original's own channel, which is not where the forward goes
+        assert_eq!(said["message_reference"]["channel_id"], "7", "{said}");
+        assert_eq!(said["content"], serde_json::json!(""), "{said}");
+    }
+
+    #[tokio::test]
+    async fn a_poll_goes_out_as_a_message_and_its_bounds_are_checked_here() {
+        let (base, mut asked) = answering(&[(
+            "POST /channels/7/messages",
+            r#"{ "id": "9", "channel_id": "7", "content": "", "poll": { "question": { "text": "tea or coffee" } } }"#,
+        )])
+        .await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::SendPoll {
+                nonce: "p".into(),
+                channel_id: ChannelId(7),
+                question: "tea or coffee".into(),
+                answers: vec!["tea".into(), "coffee".into()],
+                hours: 24,
+                multiselect: false,
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        // a poll is a message, so the answer is the message that was made
+        match &came {
+            ClientEvent::CommandOk { message, .. } => {
+                assert!(message.is_some(), "a poll that was sent has a message");
+            }
+            other => panic!("a poll was sent: {other:?}"),
+        }
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        assert_eq!(said["poll"]["question"]["text"], "tea or coffee", "{said}");
+        assert_eq!(said["poll"]["answers"][0]["poll_media"]["text"], "tea", "{said}");
+        assert_eq!(said["poll"]["answers"][1]["poll_media"]["text"], "coffee", "{said}");
+        assert_eq!(said["poll"]["duration"], serde_json::json!(24), "{said}");
+        assert_eq!(said["poll"]["allow_multiselect"], serde_json::json!(false), "{said}");
+        // and no text beside the poll, which would be a message with a poll stuck on it
+        assert_eq!(said["content"], serde_json::json!(""), "{said}");
+
+        // one answer is not a poll, and it is refused before it becomes a request
+        bench
+            .commands
+            .send(Command::SendPoll {
+                nonce: "q".into(),
+                channel_id: ChannelId(7),
+                question: "tea".into(),
+                answers: vec!["tea".into()],
+                hours: 24,
+                multiselect: false,
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandFailed { .. }), "{came:?}");
+        // nothing was sent for it
+        assert!(asked.try_recv().is_err(), "a refused poll sent something");
+    }
+
+    #[tokio::test]
+    async fn a_boost_is_spent_from_a_free_slot_and_a_spent_one_is_not_offered() {
+        let (base, mut asked) = answering(&[
+            ("GET /users/@me/guilds/premium/subscription-slots", r#"[{ "id": "1", "premium_guild_subscription": { "id": "9", "guild_id": "10" } }, { "id": "2", "premium_guild_subscription": null }]"#),
+            ("PUT /guilds/10/premium/subscriptions", "null"),
+        ])
+        .await;
+        let mut bench = bench(&base);
+        bench.commands.send(Command::BoostSlots { nonce: "s".into() }).await.unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        match &came {
+            ClientEvent::BoostSlots { slots, .. } => {
+                assert_eq!(slots.len(), 2);
+                // the one already boosting a server says so, and the free one does not
+                assert!(slots[0].in_use());
+                assert!(!slots[1].in_use());
+            }
+            other => panic!("a boost list was asked for: {other:?}"),
+        }
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("GET /users/@me/guilds/premium/subscription-slots"), "{heard}");
+
+        bench
+            .commands
+            .send(Command::Boost { nonce: "b".into(), guild_id: GuildId(10), slot: "2".into() })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("PUT /guilds/10/premium/subscriptions"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        // one slot, named as the string discord reads ids in
+        assert_eq!(
+            said,
+            serde_json::json!({ "user_premium_guild_subscription_slot_ids": ["2"] }),
+            "{said}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_invite_is_previewed_from_a_pasted_link_and_joined_by_its_code() {
+        // what a person pastes is a link, and what the request needs is the code at the end
+        let (base, mut asked) = answering(&[
+            ("GET /invites/abc123", r#"{ "code": "abc123", "guild": { "id": "10", "name": "the server" }, "channel": { "id": "11", "name": "general", "type": 0 }, "member_count": 412 }"#),
+            ("POST /invites/abc123", "null"),
+        ])
+        .await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::InvitePreview { nonce: "p".into(), code: "https://discord.gg/abc123".into() })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        match &came {
+            ClientEvent::InvitePreview { invite, .. } => {
+                assert_eq!(invite.guild.as_ref().map(|guild| guild.name.as_str()), Some("the server"));
+                assert_eq!(invite.member_count, Some(412));
+                assert_eq!(invite.line(), "the server, 412 members");
+            }
+            other => panic!("a preview was asked for: {other:?}"),
+        }
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("GET /invites/abc123"), "{heard}");
+
+        bench
+            .commands
+            .send(Command::AcceptInvite { nonce: "a".into(), code: "discord.gg/abc123".into() })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("POST /invites/abc123"), "{heard}");
+
+        // something that is not a code is refused before it becomes a request
+        bench
+            .commands
+            .send(Command::AcceptInvite { nonce: "b".into(), code: "not a code".into() })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandFailed { .. }), "{came:?}");
+    }
+
+    #[tokio::test]
+    async fn a_sticker_goes_up_as_a_file_and_is_changed_as_json() {
+        // a sticker is too big for the data uri an emoji travels in, so this is the one
+        // administrative write that is multipart
+        let picture = std::env::temp_dir().join("janem-sticker-test.png");
+        std::fs::write(&picture, b"not really a png").unwrap();
+        let (base, mut asked) = answering(&[
+            ("POST /guilds/10/stickers", r#"{ "id": "5", "name": "party", "format_type": 1 }"#),
+            ("PATCH /guilds/10/stickers/5", r#"{ "id": "5", "name": "party time" }"#),
+            ("DELETE /guilds/10/stickers/5", "null"),
+        ])
+        .await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::StickerCreate {
+                nonce: "c".into(),
+                guild_id: GuildId(10),
+                name: "party".into(),
+                description: "a party".into(),
+                tags: "party,fun".into(),
+                picture: picture.clone(),
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        match &came {
+            ClientEvent::StickerChanged { sticker, .. } => assert_eq!(sticker.name, "party"),
+            other => panic!("a sticker was asked for: {other:?}"),
+        }
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("POST /guilds/10/stickers"), "{heard}");
+        // the words go up as form fields and the picture as a file, in one request
+        for wanted in ["name=\"name\"", "party,fun", "filename=\"janem-sticker-test.png\""] {
+            assert!(heard.contains(wanted), "{wanted} is not in {heard}");
+        }
+
+        // changing it is a json patch, and only the field that was named
+        bench
+            .commands
+            .send(Command::StickerEdit {
+                nonce: "e".into(),
+                guild_id: GuildId(10),
+                sticker: "5".into(),
+                edit: crate::rest::StickerEdit { name: Some("party time".into()), ..Default::default() },
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::StickerChanged { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("PATCH /guilds/10/stickers/5"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        assert_eq!(said, serde_json::json!({ "name": "party time" }), "{said}");
+
+        bench
+            .commands
+            .send(Command::StickerDelete { nonce: "d".into(), guild_id: GuildId(10), sticker: "5".into() })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let _ = std::fs::remove_file(&picture);
+    }
+
+    #[tokio::test]
+    async fn an_emoji_is_made_changed_and_removed_and_the_screen_hears_it_from_the_gateway() {
+        let (base, mut asked) = answering(&[
+            ("POST /guilds/10/emojis", r#"{ "id": "5", "name": "party" }"#),
+            ("PATCH /guilds/10/emojis/5", r#"{ "id": "5", "name": "party" }"#),
+            ("DELETE /guilds/10/emojis/5", "null"),
+        ])
+        .await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::EmojiCreate {
+                nonce: "c".into(),
+                guild_id: GuildId(10),
+                name: "party".into(),
+                image: "data:image/png;base64,AAA".into(),
+                roles: None,
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        // no emoji in the event: the gateway announces it, and this says the call worked
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("POST /guilds/10/emojis"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        // the picture goes in the body as a data uri, and no roles means no restriction
+        assert_eq!(
+            said,
+            serde_json::json!({ "name": "party", "image": "data:image/png;base64,AAA" }),
+            "{said}"
+        );
+
+        // changing it to everybody is an empty list, which is not the same as saying nothing
+        bench
+            .commands
+            .send(Command::EmojiEdit {
+                nonce: "e".into(),
+                guild_id: GuildId(10),
+                emoji: crate::ids::EmojiId(5),
+                edit: crate::rest::EmojiEdit { roles: Some(Vec::new()), ..Default::default() },
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("PATCH /guilds/10/emojis/5"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        assert_eq!(said, serde_json::json!({ "roles": [] }), "{said}");
+
+        bench
+            .commands
+            .send(Command::EmojiDelete { nonce: "d".into(), guild_id: GuildId(10), emoji: crate::ids::EmojiId(5) })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("DELETE /guilds/10/emojis/5"), "{heard}");
+    }
+
+    #[tokio::test]
+    async fn a_new_webhook_hands_over_a_url_and_the_event_never_prints_it() {
+        // the token is in the answer and nowhere else: it goes straight into the url, which is
+        // the only thing that leaves this call, and the url prints as a word
+        let (base, mut asked) = answering(&[(
+            "POST /channels/7/webhooks",
+            r#"{ "id": "4", "name": "the bot", "channel_id": "7", "guild_id": "10", "token": "a-token-nobody-should-see" }"#,
+        )])
+        .await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::WebhookCreate {
+                nonce: "c".into(),
+                channel_id: ChannelId(7),
+                name: "the bot".into(),
+                avatar: None,
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        let url = match &came {
+            ClientEvent::WebhookUrl { webhook, url, .. } => {
+                assert_eq!(webhook.id, 4);
+                assert_eq!(webhook.name, "the bot");
+                url.clone()
+            }
+            other => panic!("a webhook url was asked for: {other:?}"),
+        };
+        // the url is the credential, and it is whole
+        assert_eq!(
+            url.expose(),
+            "https://discord.com/api/webhooks/4/a-token-nobody-should-see"
+        );
+        // but nothing that prints the event, or writes it down, carries the token
+        let printed = format!("{came:?}");
+        assert!(!printed.contains("a-token-nobody-should-see"), "{printed}");
+        assert!(printed.contains("<redacted>"), "{printed}");
+        assert_eq!(serde_json::to_string(&url).unwrap(), "\"<redacted>\"");
+        // and the body names the webhook and nothing else
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("POST /channels/7/webhooks"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        assert_eq!(said, serde_json::json!({ "name": "the bot" }), "{said}");
+    }
+
+    #[tokio::test]
+    async fn a_webhook_list_has_no_token_in_it_and_a_change_names_one_field() {
+        // the answer discord gives carries a token. it is read past rather than into the type:
+        // model::Webhook has no field for it, so it cannot reach an event or a store file
+        let hook = r#"{ "id": "4", "name": "the bot", "channel_id": "7", "guild_id": "10",
+                        "avatar": null, "token": "a-token-nobody-should-see" }"#;
+        let (base, mut asked) = answering(&[
+            ("GET /guilds/10/webhooks", r#"[{ "id": "4", "name": "the bot", "channel_id": "7", "guild_id": "10", "token": "a-token-nobody-should-see" }]"#),
+            ("PATCH /webhooks/4", hook),
+            ("DELETE /webhooks/4", "null"),
+        ])
+        .await;
+        let mut bench = bench(&base);
+        bench
+            .commands
+            .send(Command::Webhooks { nonce: "w".into(), channel_id: None, guild_id: Some(GuildId(10)) })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        match &came {
+            ClientEvent::Webhooks { webhooks, .. } => {
+                assert_eq!(webhooks.len(), 1);
+                assert_eq!(webhooks[0].name, "the bot");
+                assert_eq!(webhooks[0].channel_id.map(|id| id.0), Some(7));
+            }
+            other => panic!("a webhook list was asked for: {other:?}"),
+        }
+        // and nothing about the token is in the event, however it is printed
+        assert!(!format!("{came:?}").contains("a-token-nobody-should-see"), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("GET /guilds/10/webhooks"), "{heard}");
+
+        // a change names the picture and nothing else
+        bench
+            .commands
+            .send(Command::EditWebhook {
+                nonce: "e".into(),
+                webhook: 4,
+                edit: crate::rest::WebhookEdit { avatar: Some(None), ..Default::default() },
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::WebhookChanged { .. }), "{came:?}");
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .expect("nothing was sent")
+            .unwrap();
+        assert!(heard.starts_with("PATCH /webhooks/4"), "{heard}");
+        let body = heard.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let said: serde_json::Value = serde_json::from_str(body).expect("a json body");
+        // taking the picture away is a null, which is not the same as leaving it alone
+        assert_eq!(said, serde_json::json!({ "avatar": null }), "{said}");
+
+        bench
+            .commands
+            .send(Command::DeleteWebhook { nonce: "d".into(), webhook: 4 })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(5), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        assert!(matches!(&came, ClientEvent::CommandOk { .. }), "{came:?}");
+    }
+
+    #[test]
+    fn a_passive_update_says_the_screen_is_behind() {
+        let cache = CacheView::new(Cache::new());
+        let body = json!({ "guild_id": "10", "ops": [{ "op": "SYNC", "range": [0, 99], "items": [] }] });
+        assert!(
+            matches!(apply_dispatch(&cache, "PASSIVE_UPDATE_V2", &body), Some(ClientEvent::Moved)),
+            "who is around in a big server changed, and only the cache knows"
+        );
+    }
 
     #[test]
     fn a_ready_dispatch_becomes_a_ready_event() {
@@ -3173,6 +6395,40 @@ mod tests {
                 assert_eq!(guilds[0].name, "hack club");
             }
             other => panic!("wrong event: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_connection_that_has_been_failing_for_five_minutes_is_offline() {
+        let mut bench = bench("http://127.0.0.1:1");
+        for (failing_for, wanted) in [
+            (Duration::from_secs(299), "reconnecting"),
+            (Duration::from_secs(301), "offline"),
+        ] {
+            bench
+                .signals
+                .send(GatewaySignal::Disconnected {
+                    reason: "gone".to_owned(),
+                    resumable: true,
+                    failing_for,
+                })
+                .await
+                .unwrap();
+            loop {
+                match bench.events.recv().await {
+                    Some(ClientEvent::Connection(state)) => {
+                        let said = match state {
+                            ConnectionState::Reconnecting { .. } => "reconnecting",
+                            ConnectionState::Offline { .. } => "offline",
+                            other => panic!("the wrong state for {failing_for:?}: {other:?}"),
+                        };
+                        assert_eq!(said, wanted, "{failing_for:?}");
+                        break;
+                    }
+                    Some(_) => continue,
+                    None => panic!("the client ended instead of saying where it stands"),
+                }
+            }
         }
     }
 
@@ -3313,6 +6569,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_purge_says_every_message_it_took() {
+        let mut bench = bench_with("http://127.0.0.1:9", None);
+        bench
+            .signals
+            .send(GatewaySignal::Dispatch {
+                name: "MESSAGE_DELETE_BULK".to_owned(),
+                body: json!({ "ids": ["3", "4", "5"], "channel_id": "7" }),
+                sequence: 1,
+            })
+            .await
+            .unwrap();
+        let mut taken = Vec::new();
+        while let Some(event) = bench.events.recv().await {
+            if let ClientEvent::MessagesDeleted { message_ids, .. } = event {
+                taken = message_ids;
+                break;
+            }
+        }
+        assert_eq!(taken, [MessageId(3), MessageId(4), MessageId(5)], "one event, every id");
+    }
+
+    #[tokio::test]
     async fn the_history_on_disk_hears_of_edits_and_deletions() {
         let folder = std::env::temp_dir().join(format!("janem-changes-{}", std::process::id()));
         let store = Store::open(&folder).unwrap();
@@ -3336,7 +6614,11 @@ mod tests {
             let signal = GatewaySignal::Dispatch { name: name.to_owned(), body, sequence: sequence as u64 + 1 };
             bench.signals.send(signal).await.unwrap();
         }
-        while !matches!(bench.events.recv().await, Some(ClientEvent::MessageDeleted { message_id: MessageId(3), .. })) {}
+        while !matches!(
+            bench.events.recv().await,
+            Some(ClientEvent::MessagesDeleted { message_ids, .. })
+                if message_ids == [MessageId(3), MessageId(4)]
+        ) {}
         bench.commands.send(Command::FetchHistory { channel_id: ChannelId(7), before: None, after: None, limit: 50 }).await.unwrap();
         while !matches!(bench.events.recv().await, Some(ClientEvent::HistoryPage { .. })) {}
         let shown = bench.cache.read(|cache| cache.messages(ChannelId(7), 50));
@@ -3380,7 +6662,17 @@ mod tests {
             let (nonce, url, filename) = ("1".to_owned(), format!("{base}/{what}"), what.to_owned());
             bench.commands.send(Command::FetchAttachment { nonce, message_id: MessageId(5), url, filename, keep }).await.unwrap();
             let wait = std::time::Duration::from_secs(20);
-            tokio::time::timeout(wait, bench.events.recv()).await.expect("nothing came of it").unwrap()
+            // a file somebody asked to keep says how far it has got while it comes, so the
+            // answer is the first thing said about it that is not a progress note
+            loop {
+                let came = tokio::time::timeout(wait, bench.events.recv())
+                    .await
+                    .expect("nothing came of it")
+                    .unwrap();
+                if !matches!(came, ClientEvent::AttachmentProgress { .. }) {
+                    return came;
+                }
+            }
         };
         let drawn = fetch(false, "film.mp4").await;
         let kept = fetch(true, "film.mp4").await;
@@ -3392,6 +6684,76 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
         assert!(matches!(drawn, ClientEvent::AttachmentFailed { .. }), "{drawn:?}");
         assert_eq!((size, left), (big as u64, 1), "{kept:?}");
+    }
+
+    #[tokio::test]
+    async fn a_file_that_comes_is_put_in_place_whole() {
+        let folder = std::env::temp_dir().join(format!("janem-whole-{}", std::process::id()));
+        // a string literal is already a &'static str, so there is nothing to leak: `leak` is a
+        // method on String, and asking a &str for it is what stopped this test module building
+        let body = "the whole thing";
+        let (base, _asked) = answering(Box::leak(Box::new([("GET /note.txt", &*body)]))).await;
+        let mut bench = bench_with(&base, Some(Store::open(&folder).unwrap()));
+        let url = format!("{base}/note.txt");
+        bench
+            .commands
+            .send(Command::FetchAttachment {
+                nonce: "1".to_owned(),
+                message_id: MessageId(6),
+                url,
+                filename: "note.txt".to_owned(),
+                keep: false,
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(20), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        let left: Vec<String> = std::fs::read_dir(folder.join("attachments"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(matches!(came, ClientEvent::AttachmentReady { .. }), "{came:?}");
+        assert_eq!(left.len(), 1, "one file, and nothing half written beside it: {left:?}");
+        assert!(!left[0].ends_with(".part"), "it is put in place under its own name: {left:?}");
+    }
+
+    #[tokio::test]
+    async fn a_file_that_is_already_there_is_not_fetched_again() {
+        let folder = std::env::temp_dir().join(format!("janem-kept-{}", std::process::id()));
+        let store = Store::open(&folder).unwrap();
+        // an empty attachment is a real attachment, and this one is already on disk under the
+        // name the fetch would give it
+        let url = "http://127.0.0.1:9/empty.txt".to_owned();
+        let directory = store.media_dir().unwrap();
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join(kept_name(MessageId(6), &url, "empty.txt"));
+        std::fs::write(&path, b"").unwrap();
+        let expected = path.to_string_lossy().into_owned();
+        let mut bench = bench_with("http://127.0.0.1:9", Some(store));
+        bench
+            .commands
+            .send(Command::FetchAttachment {
+                nonce: "1".to_owned(),
+                message_id: MessageId(6),
+                url,
+                filename: "empty.txt".to_owned(),
+                keep: false,
+            })
+            .await
+            .unwrap();
+        let came = tokio::time::timeout(std::time::Duration::from_secs(20), bench.events.recv())
+            .await
+            .expect("nothing came of it")
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&folder);
+        // nothing listens at that address, so a fetch would have come back as a failure
+        assert!(
+            matches!(&came, ClientEvent::AttachmentReady { path, .. } if path == &expected),
+            "{came:?}"
+        );
     }
 
     #[tokio::test]
@@ -3812,7 +7174,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_share_that_cannot_begin_does_not_end_the_call() {
+    async fn a_share_asked_for_with_no_call_says_why() {
         let mut bench = bench("http://127.0.0.1:9");
         bench.commands.send(Command::ShareScreen { on: true }).await.unwrap();
         let wait = std::time::Duration::from_secs(2);
@@ -3957,6 +7319,26 @@ mod tests {
         asked(&mut bench, 20).await;
         bench.commands.send(watch(None)).await.unwrap();
         assert_eq!(asked(&mut bench, 19).await, "guild:10:11:2");
+    }
+
+    #[test]
+    fn undeafening_puts_the_microphone_back_where_it_was() {
+        // deafening mutes as well, because discord refuses the other way round
+        assert_eq!(deaf_flags(true, false), (true, true));
+        // undeafening is not a mute: it goes back to what the microphone was
+        assert_eq!(deaf_flags(false, false), (false, false));
+        assert_eq!(deaf_flags(false, true), (true, false), "somebody who was muted stays muted");
+    }
+
+    #[test]
+    fn a_voice_state_is_a_move_a_takeover_or_nothing() {
+        // the channel is what decides, and the session only decides when it did not move
+        assert_eq!(seat_change(true, "11", "s", "11", "s"), Seat::Same, "nothing happened");
+        assert_eq!(seat_change(true, "11", "s", "12", "s"), Seat::Moved, "the channel changed");
+        assert_eq!(seat_change(true, "11", "s", "12", "t"), Seat::Moved, "a move is a move, whatever the session did");
+        assert_eq!(seat_change(true, "11", "s", "11", "t"), Seat::Taken, "same channel, another session");
+        // and there is nothing to move or take when no call is on
+        assert_eq!(seat_change(false, "11", "s", "12", "t"), Seat::Same);
     }
 
     #[test]
@@ -4536,8 +7918,18 @@ mod tests {
         let cache = CacheView::new(Cache::new());
         let joined = json!({ "guild_id": "10", "user_id": "9", "channel_id": "11" });
         assert!(matches!(apply_dispatch(&cache, "VOICE_STATE_UPDATE", &joined), Some(ClientEvent::Moved)));
+        // the event is built from the name, so a write the cache refused would still send it:
+        // this is what says the write landed, and the name of the test would not be true of a
+        // cache that heard nothing
+        let rooms = cache.read(|cache| cache.voice_rooms(GuildId(10)));
+        assert!(
+            rooms.iter().any(|(channel, people)| *channel == ChannelId(11)
+                && people.iter().any(|person| person.user.0 == 9)),
+            "where it went was not kept"
+        );
         let quiet = json!({ "guild_id": "10", "muted": true });
         assert!(matches!(apply_dispatch(&cache, "USER_GUILD_SETTINGS_UPDATE", &quiet), Some(ClientEvent::Moved)));
+        assert!(cache.read(|cache| cache.is_muted(10)), "the mute was not taken");
     }
 
     #[test]
@@ -4667,6 +8059,10 @@ mod tests {
 /// a filename that cannot escape the directory it is written into
 /// where a face or an emoji is on disk, fetching it the first time. only discord's own
 /// address is asked, since these are made out of what somebody else's account says
+///
+/// every failure here is a `None` rather than a sentence, on purpose: a picture that cannot
+/// be fetched is the letter the screen already draws for somebody with none, so there is
+/// nothing a person could do about it and one line per missing face would bury the diary
 async fn small(store: Option<&Store>, rest: &Rest, url: &str) -> Option<String> {
     let kept = url.strip_prefix("https://cdn.discordapp.com/")?;
     let directory = store?.media_dir().ok()?;

@@ -269,7 +269,10 @@ impl Sharp {
         }
         if let Some(number) = self.known.get(&key) {
             // the blocks may have been let go of and drawn again since
-            self.marks[usize::from(*number) - 1] = mark;
+            // numbers start at one, because nought is what an absent mark looks like in a
+            // cell's colour. a nought that ever got into this map would write the first
+            // slot rather than subtracting below it in the middle of a frame
+            self.marks[usize::from(*number).saturating_sub(1)] = mark;
             return Some(*number);
         }
         if self.marks.len() >= usize::from(u16::MAX) - 1 {
@@ -878,6 +881,24 @@ mod tests {
         .save(&path)
         .unwrap();
         path.to_string_lossy().into_owned()
+    }
+
+    /// a mark is numbered from one, because nought is what an absent mark looks like in a
+    /// cell's colour. a nought that ever got into the known map writes the first slot rather
+    /// than subtracting below it in the middle of a frame
+    #[test]
+    fn a_mark_number_of_nought_writes_the_first_slot() {
+        let mut sharp = Sharp::default();
+        sharp.wear(Protocol::Sixel, (10, 20));
+        let key: Known = ("someone".to_owned(), FACE, FACE, Some(Color::Red));
+        sharp.known.insert(key.clone(), 0);
+        sharp.marks.push(Mark::Face { url: "the old one".to_owned(), tile: Color::Red });
+        let number = sharp.number_of(key, Mark::Face { url: "the new one".to_owned(), tile: Color::Blue });
+        assert_eq!(number, Some(0), "a nought is given back as it was asked for");
+        assert!(
+            matches!(&sharp.marks[0], Mark::Face { url, .. } if url == "the new one"),
+            "and the first slot holds the mark that was asked for rather than the one before it"
+        );
     }
 
     #[test]

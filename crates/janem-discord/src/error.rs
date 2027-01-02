@@ -172,4 +172,34 @@ mod tests {
             other => panic!("wrong variant: {other:?}"),
         }
     }
+
+    #[test]
+    fn a_refused_body_keeps_discords_message_and_code() {
+        // discord's own code is the thing a person quotes when they report this, so it is
+        // kept beside the sentence rather than folded into it
+        let err = Error::from_http(400, r#"{"code":50035,"message":"Invalid Form Body"}"#);
+        match err {
+            Error::Http { status, message, code } => {
+                assert_eq!(status, 400);
+                assert_eq!(message, "Invalid Form Body");
+                assert_eq!(code, Some(50035));
+            }
+            other => panic!("wrong variant: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_body_that_is_not_json_is_still_an_error_with_a_sentence() {
+        // a proxy or a captive portal answers with html, and that must not turn into an empty
+        // sentence on the status line. a 5xx reads as protocol here because there is no class
+        // for discord's own failure, which is written down rather than changed: the classes are
+        // what the interface switches on, and that is not this crate's to move
+        let err = Error::from_http(502, "<html>bad gateway</html>");
+        assert_eq!(err.class(), ErrorClass::Protocol);
+        assert!(
+            err.message().contains("no message"),
+            "the sentence says there was none: {}",
+            err.message()
+        );
+    }
 }

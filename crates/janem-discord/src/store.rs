@@ -20,6 +20,17 @@ use crate::model::Message;
 const FULL: u64 = 32 * 1024 * 1024;
 /// and this much of its newest end is kept, which is more than anything reads back
 const KEPT: usize = 16 * 1024 * 1024;
+/// the line a cut file starts with. it is not a message and parses as one of nothing, so every
+/// reader that walks the lines skips it, and `begins_here` is the only thing that looks for it
+const MARK: &[u8] = b"{\"cut\":true}\n";
+/// the first line of every file this store makes: which shape its lines are in
+///
+/// a file without one was written before there was a version, and is read as version 1 for ever.
+/// it is never given one afterwards, because a line added to it now would sit in the middle of the
+/// file rather than at the top of it
+const VERSION: &[u8] = b"{\"v\":1}\n";
+/// the version this binary writes, and the only one it reads
+const KNOWN: u64 = 1;
 /// how much the pictures and files that were fetched may take, all together
 pub const MEDIA: u64 = 512 * 1024 * 1024;
 
@@ -66,8 +77,12 @@ impl Store {
         let within = |id: MessageId| Some(id) > oldest && Some(id) < newest;
         let lost = known.values().filter(|line| !line.gone && within(line.id) && !there.contains(&line.id));
         self.forget(first.channel_id, &lost.map(|line| line.id).collect::<Vec<_>>())?;
+        // a message that is here again is here again: a line saying it was deleted does not make
+        // the page's copy of it stale, it makes the page the thing that says otherwise
         let same = |message: &Message| {
-            known.get(&message.id).is_some_and(|line| line.gone || line.edited_timestamp == message.edited_timestamp)
+            known
+                .get(&message.id)
+                .is_some_and(|line| !line.gone && line.edited_timestamp == message.edited_timestamp)
         };
         self.write(&path, messages.iter().filter(|message| !same(message)))
     }
@@ -120,11 +135,20 @@ impl Store {
         let mut file = std::fs::OpenOptions::new().create(true).read(true).append(true).open(path)?;
         // a line that was cut short is ended first, or this one would be lost along with it
         let mut last = [b'\n'];
+        let mut empty = true;
         if file.seek(SeekFrom::End(0))? > 0 {
+            empty = false;
             file.seek(SeekFrom::End(-1))?;
             file.read_exact(&mut last)?;
         }
-        let whole = if last[0] == b'\n' { lines.to_owned() } else { format!("\n{lines}") };
+        // a new file starts with the version it was written in; an old one keeps the shape it has
+        let head: &[u8] = if empty { VERSION } else { &[] };
+        let head = String::from_utf8_lossy(head);
+        let whole = if last[0] == b'\n' {
+            format!("{head}{lines}")
+        } else {
+            format!("{head}\n{lines}")
+        };
         file.write_all(whole.as_bytes())?;
         let size = file.metadata()?.len();
         drop(file);
@@ -191,19 +215,82 @@ impl Store {
     /// an older page can have been written after newer messages, so more lines are read
     /// than asked for, and it is the ids that say which messages are the newest
     pub fn recent(&self, channel: ChannelId, limit: usize) -> Result<Vec<Message>, Error> {
-        let lines = tail(&self.channel_path(channel), (limit * 2).max(200))?;
-        let mut found: BTreeMap<MessageId, Message> = BTreeMap::new();
-        let mut gone = HashSet::new();
-        for line in &lines {
-            if let Ok(message) = serde_json::from_str::<Message>(line) {
-                found.insert(message.id, message);
-            } else if let Some(line) = about(line).filter(|line| line.gone) {
-                gone.insert(line.id);
+        let path = self.channel_path(channel);
+        // a line is not a message: edits and tombstones are lines too, so a channel with a lot of
+        // editing has many lines per message. read further back until there are enough messages or
+        // the file runs out, rather than handing back a short answer that looks like the whole
+        // history
+        self.same_shape(&path)?;
+        let mut want = (limit * 2).max(200);
+        let mut had = 0;
+        loop {
+            let lines = tail(&path, want)?;
+            let found = gather(&lines);
+            if found.len() >= limit || lines.len() <= had {
+                let over = found.len().saturating_sub(limit);
+                return Ok(found.into_values().skip(over).collect());
+            }
+            had = lines.len();
+            want = want.saturating_mul(4);
+        }
+    }
+
+    /// refuse a file this binary cannot read, rather than skipping its lines and reporting a
+    /// channel with nothing in it. a file with no version line was written before there was one and
+    /// is version 1 for ever; a file naming a version this binary does not know is left alone, and
+    /// said so
+    fn same_shape(&self, path: &Path) -> Result<(), Error> {
+        let mut file = match std::fs::File::open(path) {
+            Ok(file) => file,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => return Err(Error::Io(err)),
+        };
+        let mut first = [0u8; 64];
+        let got = file.read(&mut first)?;
+        let text = String::from_utf8_lossy(&first[..got]);
+        let line = text.split('\n').next().unwrap_or_default();
+        let named = serde_json::from_str::<serde_json::Value>(line.trim_ascii())
+            .ok()
+            .and_then(|line| line.get("v").and_then(serde_json::Value::as_u64));
+        match named {
+            None => Ok(()),
+            Some(version) if version == KNOWN => Ok(()),
+            Some(version) => Err(Error::Internal(format!(
+                "this channel's history was written by a newer janem (version {version}), so it is left alone rather than read wrongly"
+            ))),
+        }
+    }
+
+    /// whether what is kept for a channel starts at its beginning. a file that was cut back to
+    /// its newest end does not, and says so in a line of its own: the oldest message held is then
+    /// not the first thing said there, and a reader must not present it as one
+    pub fn begins_here(&self, channel: ChannelId) -> Result<bool, Error> {
+        let path = self.channel_path(channel);
+        let mut file = match std::fs::File::open(&path) {
+            Ok(file) => file,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(true),
+            Err(err) => return Err(Error::Io(err)),
+        };
+        // the first two lines are all of it: the version, then the marker when there is one. a
+        // line too long to be either is a message, which is the answer anyway
+        let mut first = [0u8; 128];
+        let got = file.read(&mut first)?;
+        let text = String::from_utf8_lossy(&first[..got]);
+        let mut marked = false;
+        for line in text.split('\n').take(2) {
+            let Ok(line) = serde_json::from_str::<serde_json::Value>(line.trim_ascii()) else {
+                break;
+            };
+            if line.get("cut").is_some() {
+                marked = true;
+                break;
+            }
+            // the version line is not the answer, and the marker after it may be
+            if line.get("v").is_none() {
+                break;
             }
         }
-        found.retain(|id, _| !gone.contains(id));
-        let over = found.len().saturating_sub(limit);
-        Ok(found.into_values().skip(over).collect())
+        Ok(!marked)
     }
 
     /// every channel this store has history for
@@ -253,6 +340,21 @@ struct Line {
     gone: bool,
 }
 
+/// the messages in a run of lines, by id, with the last line about one deciding what became of
+/// it: a tombstone takes a message out and a message that is here again puts it back, because the
+/// last line about one is what it says
+fn gather(lines: &[String]) -> BTreeMap<MessageId, Message> {
+    let mut found: BTreeMap<MessageId, Message> = BTreeMap::new();
+    for line in lines {
+        if let Ok(message) = serde_json::from_str::<Message>(line) {
+            found.insert(message.id, message);
+        } else if let Some(line) = about(line).filter(|line| line.gone) {
+            found.remove(&line.id);
+        }
+    }
+    found
+}
+
 fn about(line: &str) -> Option<Line> {
     serde_json::from_str(line).ok()
 }
@@ -295,7 +397,15 @@ fn cut(path: &Path) -> Result<(), Error> {
     let from = bytes[from..].iter().position(|byte| *byte == b'\n').map_or(from, |at| from + at + 1);
     // written beside it and moved over it, so a crash leaves one whole file or the other
     let beside = path.with_extension("cut");
-    std::fs::write(&beside, &bytes[from..])?;
+    // the top goes, and the file says so: without this line the oldest message left would look
+    // like the first one ever said in the channel
+    let mut kept = Vec::with_capacity(bytes.len() - from + MARK.len() + VERSION.len());
+    // the version goes with it: a cut file is a whole file, and a reader must not meet a file
+    // whose first line is a marker with no idea what shape the lines under it are
+    kept.extend_from_slice(VERSION);
+    kept.extend_from_slice(MARK);
+    kept.extend_from_slice(&bytes[from..]);
+    std::fs::write(&beside, &kept)?;
     std::fs::rename(&beside, path)?;
     Ok(())
 }
@@ -314,6 +424,45 @@ mod tests {
             "timestamp": "2026-12-20T17:00:00+00:00"
         }))
         .unwrap()
+    }
+
+    /// a file this store makes starts with the version it was written in
+    #[test]
+    fn a_new_file_says_which_version_it_is() {
+        let store = temp_store("version-new");
+        store.append(&message(1, 100)).unwrap();
+        let text = std::fs::read_to_string(store.channel_path(ChannelId(100))).unwrap();
+        assert_eq!(text.lines().next(), Some("{\"v\":1}"), "the first line is the version");
+        assert_eq!(store.recent(ChannelId(100), 10).unwrap().len(), 1, "and the message is under it");
+    }
+
+    /// a file written before there was a version is read as version 1 and never given a line it
+    /// did not have: one added now would sit in the middle of the file
+    #[test]
+    fn an_old_file_is_read_and_left_as_it_was() {
+        let store = temp_store("version-old");
+        let path = store.channel_path(ChannelId(100));
+        let line = serde_json::to_string(&message(1, 100)).unwrap();
+        std::fs::write(&path, format!("{line}\n")).unwrap();
+        assert_eq!(store.recent(ChannelId(100), 10).unwrap().len(), 1, "it reads as it always did");
+        store.append(&message(2, 100)).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("\"v\""), "no version line was added to a file that had none");
+        assert_eq!(store.recent(ChannelId(100), 10).unwrap().len(), 2);
+    }
+
+    /// a file from a newer janem is refused rather than read into a channel that looks empty
+    #[test]
+    fn a_file_from_a_newer_janem_is_refused_not_skipped() {
+        let store = temp_store("version-newer");
+        let path = store.channel_path(ChannelId(100));
+        let line = serde_json::to_string(&message(1, 100)).unwrap();
+        std::fs::write(&path, format!("{{\"v\":2}}\n{line}\n")).unwrap();
+        assert!(store.recent(ChannelId(100), 10).is_err(), "a version this binary does not know is not read");
+        assert!(
+            store.begins_here(ChannelId(100)).is_ok(),
+            "and the question of the marker is still answerable"
+        );
     }
 
     fn temp_store(name: &str) -> Temp {
@@ -369,6 +518,37 @@ mod tests {
     }
 
     #[test]
+    fn a_message_that_comes_back_clears_its_tombstone() {
+        let store = temp_store("comes-back");
+        let page: Vec<Message> = (1..=5).map(|id| message(id, 200)).collect();
+        store.append_page(&page).unwrap();
+        // a page with one missing out of the middle, which is what a short answer looks like
+        let short: Vec<Message> = (1..=5).filter(|id| *id != 3).map(|id| message(id, 200)).collect();
+        store.append_page(&short).unwrap();
+        let after: Vec<u64> = store.recent(ChannelId(200), 10).unwrap().iter().map(|m| m.id.0).collect();
+        assert_eq!(after, vec![1, 2, 4, 5], "the one the page left out is taken as deleted");
+        // and the whole page coming back puts it back, because the last line about one is what it says
+        store.append_page(&page).unwrap();
+        let back: Vec<u64> = store.recent(ChannelId(200), 10).unwrap().iter().map(|m| m.id.0).collect();
+        assert_eq!(back, vec![1, 2, 3, 4, 5], "a message that is here again is here again");
+    }
+
+    #[test]
+    fn recent_reads_past_a_tail_that_is_all_tombstones() {
+        let store = temp_store("buried");
+        for id in 1..=300 {
+            store.append(&message(id, 200)).unwrap();
+        }
+        // the newest 250 are deleted, so the end of the file is lines that are not messages at all
+        for id in 51..=300 {
+            store.forget(ChannelId(200), &[MessageId(id)]).unwrap();
+        }
+        let found = store.recent(ChannelId(200), 100).unwrap();
+        let ids: Vec<u64> = found.iter().map(|m| m.id.0).collect();
+        assert_eq!(ids, (1..=50).collect::<Vec<_>>(), "the fifty that are left are still found");
+    }
+
+    #[test]
     fn what_was_edited_or_deleted_is_read_back_that_way() {
         let store = temp_store("changes");
         let said = |store: &Store| -> Vec<String> {
@@ -408,6 +588,25 @@ mod tests {
         assert!(std::fs::metadata(&path).unwrap().len() <= KEPT as u64);
         let kept = store.recent(ChannelId(200), 10).unwrap();
         assert_eq!(kept.last().unwrap().content, "message 2");
+    }
+
+    #[test]
+    fn a_file_cut_back_says_it_does_not_start_at_the_beginning() {
+        let store = temp_store("cut-mark");
+        let channel = ChannelId(200);
+        assert!(store.begins_here(channel).unwrap(), "a channel with no history has nothing missing");
+        let path = store.channel_path(channel);
+        let line = serde_json::to_string(&message(1, 200)).unwrap() + "\n";
+        std::fs::write(&path, line.repeat(FULL as usize / line.len() + 2)).unwrap();
+        assert!(store.begins_here(channel).unwrap(), "a file that has not been cut starts at the top");
+        store.append(&message(2, 200)).unwrap();
+        assert!(!store.begins_here(channel).unwrap(), "the cut took the top and left a line saying so");
+        // and the line is not a message, so what reads the history back is unchanged
+        let kept = store.recent(channel, 10).unwrap();
+        assert_eq!(kept.last().unwrap().content, "message 2");
+        // the file is the same message over and over plus the second one, so two messages
+        // come back; what matters is that the marker did not become a third
+        assert_eq!(kept.len(), 2, "the marker is not one of them");
     }
 
     #[test]

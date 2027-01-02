@@ -99,7 +99,7 @@ fn main() {
         "thread" => {
             app.focus = Pane::Messages;
             app.thread_open = Some(("t1".into(), "the homelab box".into()));
-            app.snapshot.thread_parent = Some(("c1".into(), "general".into()));
+            app.snapshot.thread_parent = Some(("900000000000000001".into(), "general".into()));
         }
         // a channel somebody has been talking in all day, which is what a tall window is for
         "full" => {

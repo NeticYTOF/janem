@@ -693,6 +693,76 @@ mod socket_tests {
         assert!(parse_ip_discovery(&[0u8; 10]).is_none());
         assert!(parse_ip_discovery(&[0u8; 74]).is_none());
     }
+
+    #[cfg(feature = "dave")]
+    #[tokio::test]
+    async fn a_package_that_could_not_be_made_says_what_it_costs() {
+        use futures_util::sink::drain;
+        use tokio_tungstenite::tungstenite::Message;
+
+        // the error is not fatal: the call stays up and the status line goes on saying it is
+        // waiting, so this sentence is the only thing that would say why
+        let mut write = drain::<Message>();
+        let said = publish_key_package(&mut write, Err(crate::error::Error::Protocol("no key".into())))
+            .await
+            .expect("a package that cannot be made is not the end of the call");
+        let said = said.expect("there is something to say");
+        assert!(said.contains("no key"), "{said}");
+        assert!(said.contains("will not carry sound"), "the line names the consequence: {said}");
+
+        // and a package that could be made goes out rather than being talked about
+        let mut write = drain::<Message>();
+        assert_eq!(publish_key_package(&mut write, Ok(vec![1, 2, 3])).await, Ok(None));
+    }
+
+    #[cfg(feature = "dave")]
+    #[tokio::test]
+    async fn the_frames_that_came_with_the_handshake_are_handled_before_the_package_is_made() {
+        use futures_util::stream;
+        use tokio_tungstenite::tungstenite::Message;
+        type Said = Result<Message, tokio_tungstenite::tungstenite::Error>;
+
+        // the server's external sender package arrives with the handshake, so it is in the
+        // buffer the control loop starts with. a transition stands in for it here, because the
+        // loop answers every one of those whatever the group makes of the bytes
+        let early = vec![Message::Text(
+            serde_json::json!({ "op": 21, "d": { "transition_id": 7, "protocol_version": 1 } })
+                .to_string()
+                .into(),
+        )];
+        let written: std::sync::Arc<std::sync::Mutex<Vec<Message>>> = Default::default();
+        let seen = written.clone();
+        let write = futures_util::sink::unfold((), move |(), message: Message| {
+            let seen = seen.clone();
+            async move {
+                seen.lock().expect("the frames that were written").push(message);
+                Ok::<(), tokio_tungstenite::tungstenite::Error>(())
+            }
+        });
+        let (_keep, control) = tokio::sync::mpsc::unbounded_channel();
+        let dave = Some(std::sync::Arc::new(tokio::sync::Mutex::new(
+            dave::Dave::new(1, 42, 99).expect("a session starts"),
+        )));
+        // the loop holds the call up, so it is given a deadline rather than an end
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_millis(300),
+            control_loop(write, stream::pending::<Said>(), early, 1000, control, dave, Default::default()),
+        )
+        .await;
+
+        let written = written.lock().expect("the frames that were written");
+        let first = written.first().expect("something was written");
+        assert!(
+            matches!(first, Message::Text(_)),
+            "the answer to a frame that came with the handshake goes out before the key package"
+        );
+        assert!(
+            written
+                .iter()
+                .any(|frame| matches!(frame, Message::Binary(bytes) if bytes.first() == Some(&(dave::op::KEY_PACKAGE as u8)))),
+            "and the key package still goes out"
+        );
+    }
 }
 
 /// the task that owns the voice socket once the handshake is done: it beats on the
@@ -730,21 +800,24 @@ where
     let lost = |why: &str| Some(VoiceState::Lost(why.to_owned()));
     let quiet = || lost("the voice socket went quiet");
 
-    // nobody can be let into the group before they have said who they are
-    #[cfg(feature = "dave")]
-    if let Some(group) = &dave {
-        let package = group.lock().await.key_package();
-        if let Ok(package) = package
-            && write.send(Message::Binary(dave::key_package_message(&package).into())).await.is_err()
-        {
-            return quiet();
-        }
-    }
+    // the frames that came in before the key was handed over are handled first. the server's
+    // external sender package arrives on this socket and a key package is signed against it
+    // (see dave.rs), so a package made before it would be made against nothing
     for frame in early {
         for reply in handle_frame(&frame, &mut heard, &dave, &callers).await {
             if write.send(reply).await.is_err() {
                 return quiet();
             }
+        }
+    }
+    // nobody can be let into the group before they have said who they are
+    #[cfg(feature = "dave")]
+    if let Some(group) = &dave {
+        let package = group.lock().await.key_package();
+        match publish_key_package(&mut write, package).await {
+            Ok(Some(said)) => tracing::warn!("{said}"),
+            Ok(None) => {}
+            Err(()) => return quiet(),
         }
     }
     loop {
@@ -789,6 +862,40 @@ where
             }
         }
     }
+}
+
+/// publish the key package the group needs before it can let this client in
+///
+/// a package that cannot be made is not the end of the call: the call stays up and the status
+/// line goes on saying it is waiting for the key exchange. what it must not be is silent,
+/// because a call that never publishes a package never joins the group and never carries
+/// sound, and then that status line is the only thing anybody would have to go on. so an
+/// error comes back as the sentence to log, and a package that went out comes back as nothing
+/// to say. `Err` is the socket being gone, which is the call ending.
+#[cfg(feature = "dave")]
+async fn publish_key_package<W>(
+    write: &mut W,
+    package: Result<Vec<u8>, crate::error::Error>,
+) -> Result<Option<String>, ()>
+where
+    W: futures_util::Sink<tokio_tungstenite::tungstenite::Message> + Unpin,
+{
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message;
+
+    let package = match package {
+        Ok(package) => package,
+        Err(error) => {
+            return Ok(Some(format!(
+                "voice: no key package could be made, so this call cannot join the group and will not carry sound: {error}"
+            )))
+        }
+    };
+    write
+        .send(Message::Binary(dave::key_package_message(&package).into()))
+        .await
+        .map_err(|_| ())?;
+    Ok(None)
 }
 
 /// whether this is the server saying that it heard a heartbeat
@@ -984,8 +1091,11 @@ impl Callers {
     }
 
     pub fn left(&mut self, user_id: u64) {
+        // the stream goes with them and what this account set for them does not: a blip is not
+        // somebody new, and coming back at a hundred percent, unmuted, in the middle of a call
+        // they had been turned down in reads as the app being wrong. the whole of this is let go
+        // when the call ends, which is when the handle is dropped
         self.streams.retain(|_, known| *known != user_id);
-        self.settings.remove(&user_id);
     }
 
     pub fn user_for(&self, ssrc: u32) -> Option<u64> {
@@ -1154,14 +1264,6 @@ pub fn stream_create(guild_id: &str, channel_id: &str) -> Value {
     })
 }
 
-/// say whether the share is running or held
-pub fn stream_set_paused(guild_id: &str, channel_id: &str, user_id: &str, paused: bool) -> Value {
-    json!({
-        "op": 22,
-        "d": { "stream_key": stream_key(guild_id, channel_id, user_id), "paused": paused }
-    })
-}
-
 /// stop sharing
 pub fn stream_delete(guild_id: &str, channel_id: &str, user_id: &str) -> Value {
     stream_leave(&stream_key(guild_id, channel_id, user_id))
@@ -1272,10 +1374,6 @@ mod tests {
         assert_eq!(stream_key("", "22", "33"), "call:22:33");
         assert_eq!(stream_create("", "22")["d"]["type"], "call");
         assert!(voice_state("", "22", false, true)["d"]["guild_id"].is_null());
-        let paused = stream_set_paused("11", "22", "33", false);
-        assert_eq!(paused["op"], 22);
-        assert_eq!(paused["d"]["stream_key"], "guild:11:22:33");
-        assert_eq!(paused["d"]["paused"], false);
         let stopped = stream_delete("11", "22", "33");
         assert_eq!(stopped["op"], 19);
         assert_eq!(stopped["d"]["stream_key"], "guild:11:22:33");
@@ -1373,13 +1471,20 @@ mod tests {
     }
 
     #[test]
-    fn someone_leaving_takes_their_stream_and_their_volume_with_them() {
+    fn someone_leaving_takes_their_stream_and_keeps_their_volume() {
         let mut callers = Callers::new();
         callers.heard(5, 9);
         callers.set_gain(9, 40);
+        callers.mute(9, true);
         callers.left(9);
-        assert_eq!(callers.user_for(5), None);
-        assert_eq!(callers.person(9).gain, 100);
+        assert_eq!(callers.user_for(5), None, "the stream goes with them");
+        // what was set for them does not: somebody who drops for a second and comes back is the
+        // same person, and being turned down is about them rather than about their stream
+        let back = callers.person(9);
+        assert_eq!((back.gain, back.muted), (40, true));
+        // and a call that ends is a handle that is dropped, which is where it is forgotten
+        let fresh = Callers::new();
+        assert_eq!((fresh.person(9).gain, fresh.person(9).muted), (100, false));
     }
 
     use super::*;

@@ -1,4 +1,4 @@
-//! janem binary: reads the config, finds a session, starts the backend and hands
+﻿//! janem binary: reads the config, finds a session, starts the backend and hands
 //! the terminal to the ui.
 //!
 //! `janem tui --mock` runs the interface against mock state with no account and no
@@ -67,6 +67,14 @@ struct Cli {
     #[arg(long, global = true, default_value_t = 0)]
     viewer_zoom: u8,
 
+    /// write a post in a forum named here, so the frame shows the box a post is written in
+    #[arg(long, global = true)]
+    posting: Option<String>,
+
+    /// the words already typed in the search box, so the frame shows what they were read as
+    #[arg(long, global = true)]
+    search: Option<String>,
+
     /// which overlay to dump above the screen
     #[arg(long, global = true)]
     overlay: Option<String>,
@@ -80,6 +88,11 @@ struct Cli {
     #[arg(long, global = true)]
     focus: Option<String>,
 
+    /// which row of the rail the dumped screen is on, counting from nothing, so a server's or a
+    /// channel's actions can be drawn
+    #[arg(long, global = true, value_name = "ROW")]
+    guild: Option<usize>,
+
     /// draw what is asked for this many milliseconds after it happened, on its way in
     #[arg(long, global = true, value_name = "MS")]
     after: Option<f64>,
@@ -92,6 +105,13 @@ struct Cli {
     /// discord for is not asked
     #[arg(long, global = true, value_name = "KEYS")]
     press: Option<String>,
+    /// draw a notice of this kind before the frame: said, done or wrong
+    #[arg(long, global = true, value_name = "KIND")]
+    notice: Option<String>,
+
+    /// drag a pane's edge this far before drawing, as in rail+6, channels-4 or members+3
+    #[arg(long, global = true, value_name = "EDGE")]
+    drag: Option<String>,
 
     /// put this text in the composer before drawing, for checking the suggestions
     #[arg(long, global = true)]
@@ -106,6 +126,18 @@ struct Cli {
     /// grid of its posts
     #[arg(long, global = true)]
     forum: Option<String>,
+
+    /// say in the dumped frame that this version is out, for checking the notice
+    #[arg(long, global = true)]
+    latest: Option<String>,
+
+    /// draw the dumped frame as a deafened account, for checking the mark
+    #[arg(long, global = true)]
+    deafened: bool,
+
+    /// draw the dumped frame as an account in a call, for checking the header's mark
+    #[arg(long, global = true)]
+    in_call: bool,
 
     #[command(subcommand)]
     command: Option<Cmd>,
@@ -171,6 +203,28 @@ fn main() -> anyhow::Result<()> {
             app.screen = Screen::Login(login_fixture(&cli.login_state)?);
         } else {
             main_fixture(&mut app, &cli.state)?;
+        // one of the dms is a group, so a frame can show the mark that says so. it goes in
+        // both lists because the rail draws the dm list as the channel list when it is on dms
+        if let Some(mut group) = app.snapshot.dms.first().cloned() {
+            group.id = "900000000000000009".to_owned();
+            group.name = "agneya, orry, sleepy".to_owned();
+            group.is_group = true;
+            if app.snapshot.channels.iter().any(|row| row.id == app.snapshot.dms[0].id) {
+                app.snapshot.channels.push(group.clone());
+            }
+            app.snapshot.dms.push(group);
+        }
+        }
+        if cli.deafened {
+            app.self_deaf.set(true);
+        }
+        if cli.in_call {
+            // a call is on: the header says so, and the strip over the conversation says the
+            // room and how to leave it
+            app.voice = Some("c6".to_owned());
+        }
+        if let Some(version) = &cli.latest {
+            app.latest = std::sync::Arc::new(std::sync::Mutex::new(Some(version.clone())));
         }
         if let Some(name) = &cli.focus {
             use janem_tui::app::Pane;
@@ -181,6 +235,9 @@ fn main() -> anyhow::Result<()> {
                 "members" => Pane::Members,
                 other => anyhow::bail!("there is no pane called {other}"),
             };
+        }
+        if let Some(at) = cli.guild {
+            app.guild_index = at;
         }
         // the screen before anything happened to it, long enough ago to have settled
         let passes = |app: &App, ms: f64| {
@@ -208,6 +265,24 @@ fn main() -> anyhow::Result<()> {
             app.forum = Some(("c3".to_owned(), name.clone()));
             app.snapshot.messages.clear();
             app.snapshot.channel_name = name.clone();
+            // a forum is narrowed by its tags, so the list has them to offer: the ones
+            // the posts wear and one that nothing wears yet
+            app.forum_tag_list = vec![
+                ("1".to_owned(), "art".to_owned()),
+                ("2".to_owned(), "help".to_owned()),
+            ];
+            // one post is pinned and one is shut, so a frame shows both marks beside the tags of
+            // the post that carries one
+            if let Some(post) = app.snapshot.posts.first()
+                && let Ok(id) = post.id.parse()
+            {
+                app.standings.insert(id, janem_discord::Standing { pinned: true, ..Default::default() });
+            }
+            if let Some(post) = app.snapshot.posts.get(1)
+                && let Ok(id) = post.id.parse()
+            {
+                app.standings.insert(id, janem_discord::Standing { locked: true, ..Default::default() });
+            }
             // the first post has a picture on its way, so the frame shows what a tile
             // looks like before the picture lands as well as after
             if let Some(post) = app.snapshot.posts.first() {
@@ -226,17 +301,32 @@ fn main() -> anyhow::Result<()> {
         if cli.folders {
             // a dump has no account, so the frame is drawn with the folders a person
             // with two grouped servers and two loose ones would see
-            app.folders = vec![
+            // the ids come from the snapshot rather than being written out here, because a
+            // folder that names a server the account does not have groups nothing, and then
+            // the frame shows no folder at all
+            let ids: Vec<String> = app
+                .snapshot
+                .guilds
+                .iter()
+                .map(|row| row.id.clone())
+                .filter(|id| id != "dm")
+                .collect();
+            let mut folders = vec![
                 janem_tui::app::FolderRow { id: None, name: None, color: None, guilds: vec!["dm".to_owned()] },
                 janem_tui::app::FolderRow {
                     id: Some("1".to_owned()),
                     name: Some("work".to_owned()),
                     color: Some(3_447_003),
-                    guilds: vec!["1".to_owned(), "2".to_owned()],
+                    guilds: ids.iter().take(2).cloned().collect(),
                 },
-                janem_tui::app::FolderRow { id: None, name: None, color: None, guilds: vec!["3".to_owned()] },
-                janem_tui::app::FolderRow { id: None, name: None, color: None, guilds: vec!["4".to_owned()] },
             ];
+            folders.extend(ids.iter().skip(2).map(|id| janem_tui::app::FolderRow {
+                id: None,
+                name: None,
+                color: None,
+                guilds: vec![id.clone()],
+            }));
+            app.folders = folders;
             if !cli.open_folder {
                 app.closed_folders = vec!["1".to_owned()];
             }
@@ -256,6 +346,13 @@ fn main() -> anyhow::Result<()> {
                 app.pronouns_prompt();
             } else if kind == "nickname" {
                 app.nickname_prompt();
+            } else if kind == "pronouns-here" {
+                // the server's pronouns prompt: it needs a server open, and a dump has one
+                app.guild_pronouns_prompt();
+            } else if kind == "avatar-preview" {
+                // the picture row's preview: the picture in the viewer, with the line that says
+                // what the keys do, before anything is sent
+                app.preview_avatar("C:\\Users\\aarav\\.instinct\\viewer-fixture.png");
             } else if kind == "preview" {
                 // a held file drawn by the same path the composer uses, so the frame is
                 // the preview and not a copy of what the preview would draw
@@ -272,11 +369,15 @@ fn main() -> anyhow::Result<()> {
                 app.overlay = Some(overlay);
             } else if kind == "downloads" {
                 // a dump has fetched nothing, so the frame is drawn with one row in each
-                // of the three states a row can be in
+                // of the three states a row can be in, and the fetching one part way, so the
+                // frame shows what a count reads like as well as that there is one
                 app.downloads = vec![
                     janem_tui::app::DownloadRow {
                         name: "cron.log".to_owned(),
-                        state: janem_tui::app::DownloadState::Fetching,
+                        state: janem_tui::app::DownloadState::Fetching {
+                            got: 3_400_000,
+                            total: Some(9_200_000),
+                        },
                     },
                     janem_tui::app::DownloadRow {
                         name: "sample.png".to_owned(),
@@ -290,14 +391,213 @@ fn main() -> anyhow::Result<()> {
                     },
                 ];
                 app.open_overlay(janem_tui::OverlayKind::Downloads);
+            } else if kind == "server-levels" {
+                // the server's own news levels, opened the way the chord opens them
+                let _ = janem_tui::run::open_server_levels(&mut app);
+            } else if kind == "pace-lengths" {
+                // the thread's own paces, opened the way the chord opens them
+                app.focus = janem_tui::app::Pane::Messages;
+                app.thread_open = Some(("77".to_owned(), "the homelab box".to_owned()));
+                let _ = janem_tui::run::open_pace_lengths(&mut app);
+            } else if kind == "quiet-lengths" {
+                // the thread's own lengths, opened the way the chord opens them, with a thread
+                // open because a dump has none
+                app.focus = janem_tui::app::Pane::Messages;
+                app.thread_open = Some(("77".to_owned(), "the homelab box".to_owned()));
+                let _ = janem_tui::run::open_quiet_lengths(&mut app);
+            } else if kind == "delete-thread-confirm" {
+                // the thread's own delete question, asked through the function the chord calls.
+                // a dump has no thread open, so one is opened the way the app opens it, and the
+                // question is asked about that
+                app.focus = janem_tui::app::Pane::Messages;
+                app.thread_open = Some(("77".to_owned(), "the homelab box".to_owned()));
+                let _ = janem_tui::run::ask_to_delete_thread(&mut app);
+            } else if kind == "leave-confirm" {
+                // leaving a server asks first, so the frame is the question itself, asked
+                // through the same function the chord calls rather than written out here
+                let _ = janem_tui::run::ask_to_leave(&mut app);
+            } else if kind == "row-actions" {
+                // the rows about whatever is focused, opened the way the app opens them rather
+                // than written out here, so the frame is the list a person actually sees. a
+                // server or a channel builds its rows from the chores of the pane, which a dump
+                // has no key to fill, so the list is left empty for open_overlay to fill
+                if matches!(app.focus, janem_tui::app::Pane::Guilds | janem_tui::app::Pane::Channels) {
+                    app.chores.clear();
+                    app.open_overlay(janem_tui::OverlayKind::RowActions);
+                } else if let Some(member) = app
+                    .snapshot
+                    .members
+                    .iter()
+                    // somebody other than the account holder: a person's own rows are a real
+                    // list, but a duller thing to look at than somebody else's
+                    .find(|row| row.id != app.snapshot.me_id)
+                    .or_else(|| app.snapshot.members.first())
+                {
+                    let id = member.id.parse().map(janem_discord::UserId).unwrap_or(janem_discord::UserId(0));
+                    let name = member.name.clone();
+                    janem_tui::open_person(&mut app, id, &name);
+                }
+            } else if kind == "answers" {
+                // a dump has searched for nothing, so the list is given the people a "who
+                // reacted" would have found, which is the list a person is picked out of
+                app.answers = app
+                    .snapshot
+                    .members
+                    .iter()
+                    .take(3)
+                    .map(|member| janem_discord::Row {
+                        text: format!("{} put an emoji on it", member.name),
+                        person: member
+                            .id
+                            .parse()
+                            .ok()
+                            .map(|id| (janem_discord::UserId(id), member.name.clone())),
+                        ..Default::default()
+                    })
+                    .collect();
+                app.open_overlay(janem_tui::OverlayKind::Answers);
+                // the title a search across the whole server gives the list
+                app.answers_scope = Some("this server".to_owned());
+                app.open_overlay(janem_tui::OverlayKind::Answers);
             } else if kind == "call-audio" {
                 // a call with two people in it, so the card has something to say
+                // a call is in a voice channel, and moving somebody needs the room's number,
+                // so the fixture gives its channels numbers rather than the mock's letters
+                let room = |id: &str, name: &str| janem_tui::app::ChannelRow { closed: false,
+                    id: id.to_owned(),
+                    name: name.to_owned(),
+                    is_category: false,
+                    is_voice: true,
+                    is_forum: false,
+                    is_news: false,
+                    is_stage: false, is_group: false,
+                    unread: false,
+                    mentions: 0,
+                    slow_mode: 0,
+                    around: None,
+                };
+                app.snapshot.channels = vec![room("6", "lounge"), room("7", "study"), room("8", "the desk")];
+                app.channel_index = 0;
                 app.voice = app.snapshot.channels.first().map(|row| row.id.clone());
                 app.voice_members = vec![
                     janem_tui::app::VoiceRow::new("7".into(), "agneya".into(), false, false),
                     janem_tui::app::VoiceRow::new("8".into(), "orry".into(), true, false),
                 ];
                 app.open_overlay(janem_tui::OverlayKind::CallAudio);
+            } else if kind == "thread-tags" {
+                // the tags a thread read on its own can still change: the forum's tag list is in
+                // hand and the thread hangs off that forum, but the forum's post list was never
+                // opened, so nothing but the snapshot knows what the thread carries
+                app.thread_open = app
+                    .snapshot
+                    .threads
+                    .iter()
+                    .find(|row| !row.tags.is_empty())
+                    .map(|row| (row.id.clone(), row.name.clone()));
+                app.all_posts.clear();
+                app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+                app.forum_tag_list = vec![
+                    ("1".to_owned(), "ship it".to_owned()),
+                    ("2".to_owned(), "help".to_owned()),
+                ];
+                if let Some((id, _)) = app.thread_open.clone() {
+                    if let Ok(id) = id.parse::<u64>() {
+                        app.standings.insert(id, janem_discord::Standing { mine: true, ..Default::default() });
+                    }
+                }
+                app.focus = janem_tui::app::Pane::Messages;
+                app.chores.clear();
+                let _ = janem_tui::run::open_thread_tags(&mut app);
+            } else if kind == "thread-form" {
+                // the thread form, opened the way the list opens it. the form's values are read
+                // back out of the snapshot by the thread's id, so the dump opens the fixture's
+                // own thread: an id written out here is a row the snapshot does not have, and
+                // then the frame shows empty values that prove nothing
+                // a thread that carries tags, so the frame has the tags row to show as well as
+                // the name: the fixture's own forum post is the one
+                app.thread_open = app
+                    .snapshot
+                    .threads
+                    .iter()
+                    .find(|row| !row.tags.is_empty())
+                    .or_else(|| app.snapshot.threads.first())
+                    .map(|row| (row.id.clone(), row.name.clone()));
+                // the slow mode and the quiet time are held on the app rather than in the
+                // snapshot, so a dump that shows them has to put them in, the way the dms state
+                // puts in its quiet. both values are ones the two lists offer
+                if let Some((id, _)) = app.thread_open.clone() {
+                    if let Ok(id) = id.parse::<u64>() {
+                        app.standings.insert(id, janem_discord::Standing {
+                            pace: 10,
+                            quiet: Some(1440),
+                            ..Default::default()
+                        });
+                    }
+                }
+                app.focus = janem_tui::app::Pane::Messages;
+                app.chores.clear();
+                let _ = janem_tui::run::open_thread_form(&mut app);
+            } else if kind == "thread-rows" {
+                // a thread's own list, opened the way the app opens it, so the frame is the list a
+                // person sees with the key each row stands for beside it
+                app.thread_open = Some(("77".to_owned(), "the homelab box".to_owned()));
+                app.focus = janem_tui::app::Pane::Messages;
+                app.chores.clear();
+                app.open_overlay(janem_tui::OverlayKind::RowActions);
+            } else if kind == "move-rooms" {
+                // moving somebody to a room: a call to move them out of, and the list the chord
+                // opens over it, built by the chord's own function rather than written out here
+                let room = |id: &str, name: &str| janem_tui::app::ChannelRow { closed: false,
+                    id: id.to_owned(),
+                    name: name.to_owned(),
+                    is_category: false,
+                    is_voice: true,
+                    is_forum: false,
+                    is_news: false,
+                    is_stage: false, is_group: false,
+                    unread: false,
+                    mentions: 0,
+                    slow_mode: 0,
+                    around: None,
+                };
+                app.snapshot.channels = vec![room("6", "lounge"), room("7", "study"), room("8", "the desk")];
+                app.channel_index = 0;
+                app.focus = janem_tui::app::Pane::Channels;
+                app.voice = Some("6".to_owned());
+                app.voice_members = vec![
+                    janem_tui::app::VoiceRow::new("7".into(), "agneya".into(), false, false),
+                    janem_tui::app::VoiceRow::new("8".into(), "orry".into(), true, false),
+                ];
+                let _ = janem_tui::run::open_move_rooms(&mut app);
+            } else if kind == "settings-images" {
+                // the pictures row is below the fold of the settings list, so the frame that
+                // shows it opens the list with the cursor already on it
+                app.open_overlay(janem_tui::OverlayKind::Settings);
+                let at = app
+                    .overlay
+                    .as_ref()
+                    .and_then(|overlay| overlay.items.iter().position(|item| item.label == "images"));
+                if let (Some(at), Some(overlay)) = (at, app.overlay.as_mut()) {
+                    overlay.selected = at;
+                }
+            } else if kind == "pins" {
+                // a channel's pins, so the list of them can be looked at without a live session.
+                // the lines are what the app builds from the messages, time and all
+                app.snapshot.pins = vec![
+                    (
+                        "900000000000000001".to_owned(),
+                        "9:41 pm agneya: the homelab box is back up, finally, moved to the other switch. uptime agrees, see https://example.com/uptime".to_owned(),
+                    ),
+                    (
+                        "900000000000000002".to_owned(),
+                        "9:44 pm aarav: nice. is orry alive".to_owned(),
+                    ),
+                    (
+                        "900000000000000003".to_owned(),
+                        "9:47 pm orry: the backup job was failing, i fixed it".to_owned(),
+                    ),
+                ];
+                app.open_overlay(janem_tui::OverlayKind::Pins);
             } else if kind == "profile-you" {
                 // your own card, which is the only one that offers to change your name
                 app.member_index = app
@@ -310,7 +610,146 @@ fn main() -> anyhow::Result<()> {
                 if let Some(member) = app.snapshot.members.get(app.member_index) {
                     app.snapshot.me_id = member.id.clone();
                 }
+                // a dump has asked for no profile, so the card is given one to say
+                app.me_bio = Some("the homelab box, mostly\na second line nobody sees".to_owned());
+                app.me_pronouns = Some("he/him".to_owned());
                 app.open_overlay(janem_tui::OverlayKind::Profile);
+            } else if kind == "profile-nickname" {
+                // the nickname field being typed into where it sits, so the row can be looked
+                // at without a hand on the keys: the card is opened on the half this server
+                // keeps, the cursor is put on the nickname row, and the field is started
+                app.member_index = app
+                    .snapshot
+                    .members
+                    .iter()
+                    .position(|member| member.id == app.snapshot.me_id)
+                    .unwrap_or(0);
+                if let Some(member) = app.snapshot.members.get(app.member_index) {
+                    app.snapshot.me_id = member.id.clone();
+                }
+                app.card_here = true;
+                app.open_overlay(janem_tui::OverlayKind::Profile);
+                let at = app
+                    .overlay
+                    .as_ref()
+                    .and_then(|overlay| overlay.items.iter().position(|item| item.label == "nickname"));
+                if let (Some(at), Some(overlay)) = (at, app.overlay.as_mut()) {
+                    overlay.selected = at;
+                }
+                app.nickname_in_place();
+            } else if kind == "profile-name" {
+                // the name across discord being typed into where it sits: the card is opened
+                // on the account's own half and the field is started on the row
+                app.member_index = app
+                    .snapshot
+                    .members
+                    .iter()
+                    .position(|member| member.id == app.snapshot.me_id)
+                    .unwrap_or(0);
+                if let Some(member) = app.snapshot.members.get(app.member_index) {
+                    app.snapshot.me_id = member.id.clone();
+                }
+                app.open_overlay(janem_tui::OverlayKind::Profile);
+                let at = app
+                    .overlay
+                    .as_ref()
+                    .and_then(|overlay| overlay.items.iter().position(|item| item.label == "change your name"));
+                if let (Some(at), Some(overlay)) = (at, app.overlay.as_mut()) {
+                    overlay.selected = at;
+                }
+                let current = app
+                    .snapshot
+                    .members
+                    .get(app.member_index)
+                    .map(|member| member.name.clone())
+                    .unwrap_or_default();
+                app.name_in_place(&current);
+            } else if kind == "profile-bio" {
+                // the bio being typed into where it sits: the card is opened on the account's
+                // own half, the cursor is put on the row, and the field starts on the bio there
+                app.member_index = app
+                    .snapshot
+                    .members
+                    .iter()
+                    .position(|member| member.id == app.snapshot.me_id)
+                    .unwrap_or(0);
+                if let Some(member) = app.snapshot.members.get(app.member_index) {
+                    app.snapshot.me_id = member.id.clone();
+                }
+                app.me_bio = Some("homelab".to_owned());
+                app.open_overlay(janem_tui::OverlayKind::Profile);
+                let at = app
+                    .overlay
+                    .as_ref()
+                    .and_then(|overlay| overlay.items.iter().position(|item| item.label == "change your bio"));
+                if let (Some(at), Some(overlay)) = (at, app.overlay.as_mut()) {
+                    overlay.selected = at;
+                }
+                app.bio_in_place("homelab");
+            } else if kind == "profile-pronouns" {
+                // the pronouns being typed into where they sit: the card is opened on the
+                // account's own half, the cursor is put on the row, and the field starts there
+                app.member_index = app
+                    .snapshot
+                    .members
+                    .iter()
+                    .position(|member| member.id == app.snapshot.me_id)
+                    .unwrap_or(0);
+                if let Some(member) = app.snapshot.members.get(app.member_index) {
+                    app.snapshot.me_id = member.id.clone();
+                }
+                app.me_pronouns = Some("they/them".to_owned());
+                app.open_overlay(janem_tui::OverlayKind::Profile);
+                let at = app
+                    .overlay
+                    .as_ref()
+                    .and_then(|overlay| overlay.items.iter().position(|item| item.label == "change your pronouns"));
+                if let (Some(at), Some(overlay)) = (at, app.overlay.as_mut()) {
+                    overlay.selected = at;
+                }
+                app.pronouns_in_place("they/them");
+            } else if kind == "profile-picture" {
+                // the path to a new picture being typed where it sits: the card is opened on the
+                // account's own half, the cursor is put on the row, and the field starts empty
+                app.member_index = app
+                    .snapshot
+                    .members
+                    .iter()
+                    .position(|member| member.id == app.snapshot.me_id)
+                    .unwrap_or(0);
+                if let Some(member) = app.snapshot.members.get(app.member_index) {
+                    app.snapshot.me_id = member.id.clone();
+                }
+                app.open_overlay(janem_tui::OverlayKind::Profile);
+                let at = app
+                    .overlay
+                    .as_ref()
+                    .and_then(|overlay| overlay.items.iter().position(|item| item.label == "change your picture"));
+                if let (Some(at), Some(overlay)) = (at, app.overlay.as_mut()) {
+                    overlay.selected = at;
+                }
+                app.picture_in_place();
+            } else if kind == "poll" {
+                // the mock state carries no poll, so one is given to the message under the
+                // cursor: the list is what is being looked at, and an empty list would show
+                // neither the rows nor the ticks
+                if let Some(row) = app.snapshot.messages.get_mut(app.message_index)
+                    && row.poll_answers.is_empty()
+                {
+                    row.poll_answers = vec![
+                        (1, "ship it".to_owned()),
+                        (2, "ship it later".to_owned()),
+                        (3, "ship it and never speak of it".to_owned()),
+                    ];
+                }
+                // two ticked, so the ticks and the count on the last row are both on screen
+                app.poll_ticks = vec![1, 2];
+                app.open_overlay(janem_tui::OverlayKind::Poll);
+            } else if kind == "thread-edit" {
+                // the thread's own card, which has nothing to say until a thread is open
+                let thread = app.snapshot.threads.first().cloned();
+                app.thread_open = thread.as_ref().map(|row| (row.id.clone(), row.parent_id.clone()));
+                app.open_overlay(janem_tui::OverlayKind::ThreadEdit);
             } else if kind == "thread-rename" {
                 // the prompt a rename puts on screen, so the frame shows that box and not
                 // only the menu that opens it
@@ -320,12 +759,49 @@ fn main() -> anyhow::Result<()> {
                     // the same prompt the menu opens, so the frame is the one a person sees
                     app.rename_thread_prompt(&row.id, &row.name);
                 }
+            } else if kind == "settings-parts" {
+                // the settings with their parts down one side at a card too narrow for them,
+                // which is the shape the chord calls up
+                app.open_overlay(janem_tui::OverlayKind::Settings);
+                app.settings_parts = true;
+            } else if kind == "form-list" {
+                // a list opened from a form: the form stays under it, and the list has to
+                // leave the form readable rather than showing stray corners at the edge
+                app.open_overlay(janem_tui::OverlayKind::Settings);
+                let form = app.overlay.take();
+                app.open_overlay(janem_tui::OverlayKind::Accounts);
+                // put aside after the list is up, because opening a list clears what was
+                // put aside: escape still comes back to the form
+                app.back_to = form;
             } else {
-                app.open_overlay(overlay_kind(kind));
+                app.open_overlay(overlay_kind(kind)?);
             }
             // after the overlay is up, whichever way it went up: the fixture picture is
             // opened by the branch above rather than by open_overlay
             app.viewer_zoom = cli.viewer_zoom;
+        }
+        if let Some(words) = &cli.search {
+            // the search box's words are its filters, and a dump cannot type them: --press takes
+            // key names, not text, so they go in here
+            if let Some(overlay) = &mut app.overlay {
+                overlay.query = words.clone();
+            }
+        }
+        if let Some(forum) = &cli.posting {
+            // a post being written: the title on the box's first line, the post under it, and
+            // the tags the forum put on offer, which is the shape the row wants made into
+            // fields. it is set up here because no state fixture writes a post
+            app.forum = Some(("c3".to_owned(), forum.clone()));
+            // the forum a post is being written in is held by its id, which is what the banner
+            // looks the name up by, so a name put here would come out as "this forum"
+            app.posting = Some("c3".to_owned());
+            app.forum_tag_list = vec![
+                ("1".to_owned(), "ship it".to_owned()),
+                ("2".to_owned(), "help".to_owned()),
+            ];
+            app.post_tags = vec!["1".to_owned()];
+            app.composer = "the switch moved\n\nthe backup job runs again at four".to_owned();
+            app.editing = true;
         }
         app.channel_filter = cli.channel_filter.as_ref().map(|text| text.to_lowercase());
         if cli.after.is_some() {
@@ -339,6 +815,24 @@ fn main() -> anyhow::Result<()> {
                 passes(&app, 5000.0);
             }
         }
+        // the notice goes up before the keys are pressed, so a dump can show a card being
+        // dismissed: --notice wrong --press esc is the card and then esc taking it away
+        if let Some(kind) = cli.notice.as_deref() {
+            // a notice is drawn for a moment after something happens, so a dumped frame
+            // needs a way to ask for one rather than waiting for something to happen
+            match kind {
+                "done" => app.done("that worked"),
+                "wrong" => app.wrong("that did not work"),
+                "said" => app.notice = Some("just news".to_owned()),
+                // anything else is the words themselves, so a long one can be looked at in
+                // a frame the way a short one is
+                words => app.notice = Some(words.to_owned()),
+            }
+            // the card slides in and fades, and a still frame of a card halfway in is no
+            // use to anybody: with motion off every value is already where it is going,
+            // so what is printed is the card at rest
+            app.motion.set(false);
+        }
         for name in cli.press.iter().flat_map(|keys| keys.split_whitespace()) {
             let key = janem_tui::Key::parse(name).ok_or_else(|| anyhow::anyhow!("there is no key called {name}"))?;
             janem_tui::handle_key(&mut app, key.pressed());
@@ -348,6 +842,13 @@ fn main() -> anyhow::Result<()> {
                 passes(&app, 0.0);
             }
             app.motion.advance(ms);
+        }
+        if let Some(said) = cli.drag.as_deref() {
+            // the edges the mouse is resolved against come from a draw, so one frame
+            // goes out first and is thrown away: what is printed is the frame after the
+            // hand has let go
+            let _ = janem_tui::dump_frame(&app, width, height);
+            janem_tui::run::drag(&mut app, said).map_err(|why| anyhow::anyhow!(why))?;
         }
         let text = if cli.ansi {
             janem_tui::dump_frame_ansi(&app, width, height)
@@ -442,6 +943,18 @@ fn run_tui(
     mock: bool,
 ) -> anyhow::Result<()> {
     let mut app = App::new(theme);
+    // a newer version is asked about once, in the background: nothing on screen waits on
+    // the network to be drawn, and a client that cannot ask simply says nothing
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        let latest = app.latest.clone();
+        handle.spawn(async move {
+            if let Some(version) = janem_discord::update::latest().await
+                && let Ok(mut slot) = latest.lock()
+            {
+                *slot = Some(version);
+            }
+        });
+    }
     // the keys are a file, so they are read before the first frame is drawn
     app.load_keymap();
     // and the settings screen edits the same config the backend was started from
@@ -457,6 +970,7 @@ fn run_tui(
         activity: config.presence.activity.clone(),
         messages_per_channel: config.messages_per_channel,
         // which channel was last read in each server, straight out of the ui table
+        last_guild: ui_text(&config, "last_guild"),
         last_channels: config
             .ui
             .get("last_channels")
@@ -478,12 +992,24 @@ fn run_tui(
         // whether anything on screen moves
         motion: ui_flag(&config, "motion", true),
         clock24: ui_flag(&config, "clock24", false),
+        one_click: ui_flag(&config, "one_click", true),
         pictures: ui_flag(&config, "pictures", true),
         typing: ui_flag(&config, "typing", true),
         // the categories folded shut last time, from the same ui table
         folded: config
             .ui
             .get("folded")
+            .and_then(|value| value.as_array())
+            .map(|list| {
+                list.iter()
+                    .filter_map(|value| Some(value.as_str()?.to_owned()))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        // the folders left open last time, from the same ui table
+        open_folders: config
+            .ui
+            .get("open-folders")
             .and_then(|value| value.as_array())
             .map(|list| {
                 list.iter()
@@ -500,6 +1026,10 @@ fn run_tui(
     // them again every start
     app.channel_width.set(ui_number(&config, "channel_width", 23).clamp(12, 40));
     app.member_width.set(ui_number(&config, "member_width", 24).clamp(14, 40));
+    app.rail_width.set(ui_number(&config, "rail_width", 18).clamp(8, 40));
+    app.self_deaf.set(ui_flag(&config, "self_deaf", false));
+    // the lists put away last time stay away, and never the conversation
+    app.hidden.set((ui_number(&config, "hidden", 0) & 0b111) as u8);
 
     janem_tui::adapter::use_24_hours(app.settings.clock24);
     app.scenery = ui_flag(&config, "scenery", true);
@@ -521,9 +1051,17 @@ fn run_tui(
     // where reading got to in each channel, kept beside the cache so a restart does not
     // forget it
     app.read_marks_path = config.cache_path().ok().map(|dir| dir.join("read-marks.json"));
+    // and the words left in a box, kept the same way, so a restart does not lose them
+    //
+    // one file for whichever account is in use, which is right for one account and not yet
+    // right for two: switching accounts keeps them apart in memory (`App::set_aside`) but the
+    // file is written by whoever is in use when it is written. naming the file for the account
+    // fixes the start of a run, and it wants doing when a second account can be tried
+    app.drafts_path = config.cache_path().ok().map(|dir| dir.join("drafts.json"));
     // the call is written down beside the read marks, for a stream overlay to read
     app.voice_overlay_path = config.cache_path().ok().map(|dir| dir.join("voice-state.json"));
     app.load_read_marks();
+    app.load_drafts();
     // the file picker opens where it was last used, when that folder is still there
     if let Some(folder) = ui_text(&config, "last_folder") {
         let path = std::path::PathBuf::from(folder);
@@ -539,7 +1077,17 @@ fn run_tui(
     // the accounts janem holds a session for, and the one to open with
     let mut accounts = TokenStore::Secure.accounts().unwrap_or_default();
     let mut current = accounts.first().map(|account| account.id.clone());
-    match load_token(current.as_deref())? {
+    // a store that will not open does not end the program: the way in is the sign-in
+    // screen, and it says what went wrong rather than closing the window
+    let mut could_not_read: Option<String> = None;
+    let stored = match load_token(current.as_deref()) {
+        Ok(token) => token,
+        Err(why) => {
+            could_not_read = Some(format!("could not read the saved session: {why}"));
+            None
+        }
+    };
+    match stored {
         Some(token) => {
             // a session stored before janem knew about accounts is filed under the
             // account it belongs to, so the list and the store agree from now on
@@ -550,15 +1098,28 @@ fn run_tui(
                 accounts.push(account);
             }
             app.set_accounts(account_rows(&accounts), current);
-            let started = start_backend(&app, &config, token)?;
-            runtime = Some(started.0);
-            handle = Some(started.1);
-            live = Some(started.2);
-            app.enter_main();
+            // a session discord will not take is a reason to sign in again, not a
+            // reason to end the program
+            match start_backend(&app, &config, token) {
+                Ok(started) => {
+                    runtime = Some(started.0);
+                    handle = Some(started.1);
+                    live = Some(started.2);
+                    app.enter_main();
+                }
+                Err(why) => {
+                    app.screen = Screen::Login(SignIn::failed(format!(
+                        "the saved session was not accepted: {why}"
+                    )));
+                }
+            }
         }
         None => {
             app.set_accounts(account_rows(&accounts), current);
-            app.screen = Screen::Login(SignIn::default());
+            app.screen = Screen::Login(match could_not_read {
+                Some(why) => SignIn::failed(why),
+                None => SignIn::default(),
+            });
         }
     }
 
@@ -604,6 +1165,25 @@ fn run_tui(
                         }
                     }
                     None => Some("pick a channel first".to_owned()),
+                }
+            }
+            Action::Invite(channel) => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                match channel.parse::<u64>() {
+                    Ok(raw) => {
+                        let command = Command::CreateInvite {
+                            nonce: nonce(),
+                            channel_id: janem_discord::ChannelId(raw),
+                        };
+                        match runtime_handle.block_on(sender.send(command)) {
+                            Ok(()) => None,
+                            Err(err) => Some(format!("could not make an invite: {}", err.message())),
+                        }
+                    }
+                    None => Some("that channel has no id to invite to".to_owned()),
                 }
             }
             Action::SelectChannel(id) => {
@@ -687,6 +1267,21 @@ fn run_tui(
                     Err(err) => Some(format!("could not delete: {}", err.message())),
                 }
             }
+            Action::Playing { name } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                // discord's activity for a game is a type and a name, and nothing at all when
+                // the account has nothing to say it is playing
+                let command = Command::Playing(name.map(|name| {
+                    serde_json::json!({ "type": 0, "name": name })
+                }));
+                match runtime_handle.block_on(sender.send(command)) {
+                    Ok(()) => None,
+                    Err(err) => Some(format!("could not say what you are playing: {}", err.message())),
+                }
+            }
             Action::React { channel, message, emoji } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {
@@ -707,6 +1302,26 @@ fn run_tui(
                     Err(err) => Some(format!("could not react: {}", err.message())),
                 }
             }
+            Action::Unreact { channel, message, emoji } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet".to_owned());
+                };
+                let (Ok(channel_id), Ok(message_id)) = (channel.parse::<u64>(), message.parse::<u64>())
+                else {
+                    return Some("that reaction cannot be taken off".to_owned());
+                };
+                let command = Command::RemoveReaction {
+                    nonce: nonce(),
+                    channel_id: janem_discord::ChannelId(channel_id),
+                    message_id: janem_discord::MessageId(message_id),
+                    emoji,
+                };
+                match runtime_handle.block_on(sender.send(command)) {
+                    Ok(()) => None,
+                    Err(err) => Some(format!("could not take the reaction off: {}", err.message())),
+                }
+            }
             Action::Ask(_) | Action::Nickname { .. } | Action::GuildPronouns { .. } | Action::Note { .. } => {
                 let (Some(sender), Some(runtime)) = (sender.as_ref(), runtime_handle.as_ref()) else {
                     return Some("not connected yet".to_owned());
@@ -714,6 +1329,7 @@ fn run_tui(
                 let number = |id: &str| id.parse::<u64>().ok();
                 let command = match action {
                     Action::Ask(ask) => Some(Command::Ask { nonce: nonce(), ask }),
+            Action::OwnProfile { guild } => Some(Command::OwnProfile { nonce: nonce(), guild }),
                     Action::Nickname { guild, nick } => number(&guild).map(|id| Command::Nickname {
                         nonce: nonce(),
                         guild_id: janem_discord::GuildId(id),
@@ -1148,6 +1764,31 @@ fn run_tui(
                 let _ = runtime_handle.block_on(sender.send(command));
                 None
             }
+            Action::VotePollMany { message, answers } => {
+                let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
+                else {
+                    return Some("not connected yet, so the votes were not sent".to_owned());
+                };
+                let Some(channel) = app.composer_channel() else {
+                    return Some("the vote needs a channel".to_owned());
+                };
+                let (Ok(channel_id), Ok(message_id)) = (channel.parse::<u64>(), message.parse::<u64>())
+                else {
+                    return None;
+                };
+                // one command for each ticked answer: discord takes a vote on one answer at a
+                // time, and a poll that takes several counts them all
+                for answer in answers {
+                    let command = Command::VotePoll {
+                        nonce: nonce(),
+                        channel_id: janem_discord::ChannelId(channel_id),
+                        message_id: janem_discord::MessageId(message_id),
+                        answer,
+                    };
+                    let _ = runtime_handle.block_on(sender.send(command));
+                }
+                None
+            }
             Action::Talking { on } => {
                 let (Some(sender), Some(runtime_handle)) = (sender.as_ref(), runtime_handle.as_ref())
                 else {
@@ -1177,10 +1818,9 @@ fn run_tui(
                                 None,
                             );
                         }
-                        app.notice = Some(
-                            "signed out: the session was forgotten, restart janem to sign in again"
-                                .to_owned(),
-                        );
+                        // the run ends here and comes back with the sign-in screen,
+                        // so nobody is asked to restart anything
+                        app.sign_out_now = true;
                     }
                     Err(error) => {
                         return Some(format!("could not sign out: {}", error.message()));
@@ -1215,11 +1855,25 @@ fn run_tui(
                 let command = Command::JoinVoice {
                     guild_id: guild,
                     channel_id,
-                    self_mute: false,
-                    self_deaf: false,
+                    // a deafened client joins with the sound already off
+                    self_mute: app.deafened(),
+                    self_deaf: app.deafened(),
                     ring: false,
                 };
                 let _ = runtime_handle.block_on(sender.send(command));
+                None
+            }
+            Action::Deafen { on } => {
+                // the flag is remembered either way; inside a call the gateway is told as
+                // well, and outside one there is nothing to silence until the next join
+                if app.voice.is_some()
+                    && let (Some(sender), Some(runtime_handle)) =
+                        (sender.as_ref(), runtime_handle.as_ref())
+                {
+                    let command = Command::SetDeaf { nonce: nonce(), on };
+                    let _ = runtime_handle.block_on(sender.send(command));
+                }
+                app.notice = Some(if on { "deafened".to_owned() } else { "undeafened".to_owned() });
                 None
             }
             Action::Call { channel } => {
@@ -1231,8 +1885,8 @@ fn run_tui(
                 let command = Command::JoinVoice {
                     guild_id: None,
                     channel_id: Some(channel),
-                    self_mute: false,
-                    self_deaf: false,
+                    self_mute: app.deafened(),
+                    self_deaf: app.deafened(),
                     ring: true,
                 };
                 let _ = runtime_handle.block_on(sender.send(command));
@@ -1552,7 +2206,15 @@ fn run_tui(
         })?;
 
         match outcome {
-            janem_tui::Outcome::Quit => break,
+            janem_tui::Outcome::Quit => {
+                // the words in the box are work somebody did, so they go down before the
+                // window closes, and the backend is stopped rather than dropped: a socket
+                // left for the operating system to close is not a way out
+                app.keep_the_box();
+                app.keep_drafts();
+                leave(&mut handle, &mut runtime, &mut live);
+                break;
+            }
             janem_tui::Outcome::SignedIn(token) => {
                 // only now is there a session to swap to: the
                 // account in use has been up the whole time and goes before the new one starts
@@ -1562,6 +2224,40 @@ fn run_tui(
                 runtime = Some(started.0);
                 handle = Some(started.1);
                 live = Some(started.2);
+            }
+            janem_tui::Outcome::Refused { reason } => {
+                // the token is dead, so it goes, and the sign-in screen comes up saying
+                // what discord said rather than leaving the client on a dead session
+                leave(&mut handle, &mut runtime, &mut live);
+                let account = app.settings.account.clone();
+                // a session that could not be forgotten is said out loud, because the
+                // next start would try it again and be refused again with the same words
+                let left_behind = TokenStore::Secure
+                    .clear_for(account.as_deref())
+                    .err()
+                    .map(|why| why.message().to_owned());
+                if let Some(id) = account.as_deref() {
+                    let _ = TokenStore::Secure.forget_account(id);
+                }
+                let accounts = TokenStore::Secure.accounts().unwrap_or_default();
+                app.change_account();
+                app.set_accounts(account_rows(&accounts), None);
+                app.screen = Screen::Login(SignIn::failed(match left_behind {
+                    Some(why) => format!(
+                        "discord refused the session ({reason}), and it could not be forgotten ({why})"
+                    ),
+                    None => format!("discord refused the session ({reason}), so it was forgotten"),
+                }));
+            }
+            janem_tui::Outcome::SignOut => {
+                // the session was forgotten before this, so the client goes and the
+                // sign-in screen takes its place, with no restart asked for
+                leave(&mut handle, &mut runtime, &mut live);
+                let accounts = TokenStore::Secure.accounts().unwrap_or_default();
+                app.change_account();
+                app.set_accounts(account_rows(&accounts), None);
+                app.screen = Screen::Login(SignIn::default());
+                app.notice = Some("signed out".to_owned());
             }
             janem_tui::Outcome::Switch { account } => {
                 // the account being left is closed before the other one is read, so
@@ -1744,16 +2440,63 @@ fn main_fixture(app: &mut App, name: &str) -> anyhow::Result<()> {
     app.guild_index = 1;
     let room = &mut app.snapshot;
     match name {
+        // a server that asks questions when somebody joins, and the screen it opens with
+        "questions" => {
+            room.onboarding = vec![janem_discord::Prompt {
+                id: "1".to_owned(),
+                title: "what do you do".to_owned(),
+                dropdown: false,
+                required: true,
+                options: vec![
+                    janem_discord::PromptOption {
+                        id: "10".to_owned(),
+                        title: "make things".to_owned(),
+                        description: None,
+                        emoji: None,
+                        roles: vec![],
+                        channels: vec![],
+                    },
+                    janem_discord::PromptOption {
+                        id: "11".to_owned(),
+                        title: "break things".to_owned(),
+                        description: Some("and put them back".to_owned()),
+                        emoji: None,
+                        roles: vec![],
+                        channels: vec![],
+                    },
+                ],
+            }];
+            room.onboarding_owed = true;
+
+        }
+        // a server with one room in it the account may not look into: the room is in the list,
+        // drawn quiet, and the mark at the end of its row says why
+        "shut" => {
+            if let Some(at) = room.channels.iter().position(|row| row.name == "showcase") {
+                room.channels[at].closed = true;
+            }
+        }
         "ready" => {}
         "dms" => {
             app.guild_index = 0;
+            // the conversation is quiet until half past the hour, so a frame shows the row that
+            // opens the lengths saying when the quiet runs out
+            let until = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|since| since.as_millis() as i64 + 30 * 60 * 1000)
+                .unwrap_or_default();
             room.channels = room.dms.clone();
             room.channel_name = "sleepy".to_owned();
             room.channel_topic = None;
-            room.party = room.members.iter().filter(|member| member.name == "sleepy" || member.name == "aarav").cloned().collect();
+            // a dm is with the other person: the account holder is not one of its recipients,
+            // and listing them here made a one-to-one conversation read as a group
+            room.party = room.members.iter().filter(|member| member.name == "sleepy").cloned().collect();
             room.members.clear();
             room.member_count = 0;
             room.threads.clear();
+            // the quiet lives on the app rather than on the snapshot, and the snapshot is
+            // borrowed above, so it goes in once the room is finished with
+            app.standings.insert(300, janem_discord::Standing { muted: true, muted_until: Some(until), ..Default::default() });
         }
         // a server somebody has just made: a channel, and nobody in it who has said anything
         "empty" => {
@@ -1959,8 +2702,8 @@ fn ui_number(config: &Config, key: &str, fallback: u16) -> u16 {
     }
 }
 
-fn overlay_kind(kind: &str) -> janem_tui::OverlayKind {
-    match kind {
+fn overlay_kind(kind: &str) -> anyhow::Result<janem_tui::OverlayKind> {
+    Ok(match kind {
         "switcher" => janem_tui::OverlayKind::Switcher,
         "leader" => janem_tui::OverlayKind::Leader,
         "themes" => janem_tui::OverlayKind::Looks,
@@ -1983,6 +2726,10 @@ fn overlay_kind(kind: &str) -> janem_tui::OverlayKind {
     "accounts" => janem_tui::OverlayKind::Accounts,
     "colours" => janem_tui::OverlayKind::Colours,
     "people" => janem_tui::OverlayKind::People,
+    "answers" => janem_tui::OverlayKind::Answers,
+    "poll" => janem_tui::OverlayKind::Poll,
+    "onboarding" => janem_tui::OverlayKind::Onboarding,
+    "row-actions" => janem_tui::OverlayKind::RowActions,
     "files" => janem_tui::OverlayKind::Files,
     "thread-edit" => janem_tui::OverlayKind::ThreadEdit,
     "downloads" => janem_tui::OverlayKind::Downloads,
@@ -1992,9 +2739,19 @@ fn overlay_kind(kind: &str) -> janem_tui::OverlayKind {
     "move-to-folder" => janem_tui::OverlayKind::MoveToFolder,
     "streams" => janem_tui::OverlayKind::Streams,
     "call-audio" => janem_tui::OverlayKind::CallAudio,
+    // the rooms a person in a call can be moved to, drawn in the same box the row list uses
+    "move-rooms" => janem_tui::OverlayKind::RowActions,
+    // a thread's own row list, drawn in the same box
+    "thread-rows" => janem_tui::OverlayKind::RowActions,
+    // the thread form, drawn in the same box
+    "thread-form" => janem_tui::OverlayKind::RowActions,
+    "thread-tags" => janem_tui::OverlayKind::RowActions,
         "confirm" => janem_tui::OverlayKind::Confirm,
-        _ => janem_tui::OverlayKind::Palette,
-    }
+        // the palette is a name of its own now: anything else is a misspelling, and a dump
+        // that drew the palette for a name nobody checked is a frame that proves nothing
+        "palette" => janem_tui::OverlayKind::Palette,
+        other => anyhow::bail!("there is no overlay called {other}"),
+    })
 }
 
 fn load_theme(path: &Option<PathBuf>) -> Theme {

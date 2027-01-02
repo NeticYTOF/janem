@@ -20,13 +20,81 @@ const SUSPENDED: &str = "discord has suspended this account. its own app says wh
 pub(crate) const CAPTCHA: &str =
     "discord wants a captcha, which a terminal cannot show. scan a code instead";
 
+const EXPERIMENTS: &str = "https://discord.com/api/v9/experiments";
+
+/// the fingerprint discord handed out this run, asked for once
+static FINGERPRINT: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
 /// a client for the requests somebody makes before they have a session
-pub(crate) fn http() -> Result<reqwest::Client, String> {
+pub(crate) async fn http() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .user_agent(USER_AGENT)
+        .default_headers(headers(fingerprint().await.as_deref()))
         .timeout(std::time::Duration::from_secs(30))
         .build()
         .map_err(|_| "this machine would not make a secure connection".to_owned())
+}
+
+/// what every request before a session carries
+///
+/// discord reads two headers on a login: what the client is, and the fingerprint it gave
+/// out to a client that asked for one. concord sends both, and a request carrying neither
+/// is one more thing discord's risk check has to guess about
+fn headers(fingerprint: Option<&str>) -> reqwest::header::HeaderMap {
+    let mut headers = reqwest::header::HeaderMap::new();
+    if let Ok(value) = reqwest::header::HeaderValue::from_str(&super_properties()) {
+        headers.insert("X-Super-Properties", value);
+    }
+    if let Some(one) = fingerprint
+        && let Ok(value) = reqwest::header::HeaderValue::from_str(one)
+    {
+        headers.insert("X-Fingerprint", value);
+    }
+    headers
+}
+
+/// ask discord for a fingerprint, which is what its risk check reads on a login
+///
+/// nothing is asked twice: the first answer, even the first refusal, is the one this run
+/// keeps. a login is not held up by this - one that cannot be fetched is sent without it
+async fn fingerprint() -> Option<String> {
+    if let Some(known) = FINGERPRINT.get() {
+        return known.clone();
+    }
+    let found = async {
+        let client = reqwest::Client::builder()
+            .user_agent(USER_AGENT)
+            .timeout(std::time::Duration::from_secs(10))
+            .build()
+            .ok()?;
+        let said: serde_json::Value = client.post(EXPERIMENTS).send().await.ok()?.json().await.ok()?;
+        said.get("fingerprint")
+            .and_then(|one| one.as_str())
+            .map(str::to_owned)
+    }
+    .await;
+    let _ = FINGERPRINT.set(found.clone());
+    found
+}
+
+/// the blob discord reads about this client, base64 of a small json object
+fn super_properties() -> String {
+    use base64::Engine;
+    let said = serde_json::json!({
+        "os": "Windows",
+        "browser": "Discord Client",
+        "device": "",
+        "system_locale": "en-US",
+        "client_version": env!("CARGO_PKG_VERSION"),
+        "os_version": "",
+        "release_channel": "stable",
+        "client_build_number": 0,
+        "browser_user_agent": USER_AGENT,
+        "browser_version": "",
+        "referrer": "",
+        "referring_domain": "",
+    });
+    base64::engine::general_purpose::STANDARD.encode(said.to_string())
 }
 
 /// a request that never got an answer, without the address it was for
@@ -56,14 +124,14 @@ pub(crate) async fn check_password(login: Secret, password: Secret) -> LoginEven
         let body = json!({ "login": plain_login(login.show()), "password": password.show() });
         // it is in the request now, and this copy has nothing left to do
         drop(password);
-        post(http()?.post(LOGIN).json(&body)).await
+        post(http().await?.post(LOGIN).json(&body)).await
     };
     asked.await.map_or_else(LoginEvent::Refused, |(status, body)| read_login(status, &body))
 }
 
 /// have discord text a code
 pub(crate) async fn send_sms(ticket: Secret) -> LoginEvent {
-    let asked = async { post(http()?.post(TEXT).json(&json!({ "ticket": ticket.show() }))).await };
+    let asked = async { post(http().await?.post(TEXT).json(&json!({ "ticket": ticket.show() }))).await };
     asked.await.map_or_else(LoginEvent::Refused, |(status, body)| read_text_sent(status, &body))
 }
 
@@ -84,7 +152,7 @@ pub(crate) async fn check_code(
             "ticket": ticket.show(),
             "login_instance_id": instance.show(),
         });
-        post(http()?.post(format!("{CODE}/{kind}")).json(&body)).await
+        post(http().await?.post(format!("{CODE}/{kind}")).json(&body)).await
     };
     asked.await.map_or_else(LoginEvent::Refused, |(status, body)| read_code(status, &body))
 }
@@ -218,6 +286,31 @@ pub(crate) fn refusal(status: u16, body: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_request_carries_the_fingerprint_when_there_is_one() {
+        let with = super::headers(Some("abc123"));
+        assert_eq!(with.get("X-Fingerprint").map(|one| one.to_str().unwrap_or("")), Some("abc123"));
+        assert!(with.get("X-Super-Properties").is_some(), "both headers, always");
+        let without = super::headers(None);
+        assert!(without.get("X-Fingerprint").is_none(), "and none when there is none");
+        assert!(without.get("X-Super-Properties").is_some());
+    }
+
+    #[test]
+    fn a_login_says_what_the_client_is() {
+        use base64::Engine;
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(super_properties())
+            .expect("the blob is base64");
+        let said: serde_json::Value = serde_json::from_slice(&raw).expect("and it is json");
+        assert_eq!(said["os"], "Windows");
+        assert_eq!(said["browser"], "Discord Client");
+        assert_eq!(said["release_channel"], "stable");
+        // the user agent is the one every other request carries, so the two cannot drift
+        assert_eq!(said["browser_user_agent"], USER_AGENT);
+        assert!(said["client_version"].as_str().is_some_and(|one| !one.is_empty()));
+    }
+
     use super::*;
 
     fn said(event: LoginEvent) -> String {

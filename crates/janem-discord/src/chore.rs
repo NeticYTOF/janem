@@ -14,6 +14,9 @@ pub enum Chore {
     Mute { guild: Option<GuildId>, channel: Option<ChannelId>, minutes: Option<u32> },
     /// what a server tells you about: 0 everything, 1 mentions, 2 nothing
     ServerNews(GuildId, u8),
+    /// what one channel of a server tells you about: 0 everything, 1 mentions, 2 nothing. it
+    /// sits over the server's own answer, the way a thread's sits over its channel's
+    ChannelNews(GuildId, ChannelId, u8),
     /// leave a server
     LeaveGuild(GuildId),
     /// take a message off the list of recent mentions
@@ -76,6 +79,11 @@ pub(crate) fn request(chore: Chore, until: Option<String>) -> Option<(&'static s
             let server = guild.map_or_else(|| "@me".to_owned(), |guild| guild.to_string());
             ("PATCH", format!("/users/@me/guilds/{server}/settings"), Some(body))
         }
+        Chore::ChannelNews(guild, channel, level) => (
+            "PATCH",
+            format!("/users/@me/guilds/{guild}/settings"),
+            Some(json!({ "channel_overrides": { channel.to_string(): { "message_notifications": level } } })),
+        ),
         Chore::ServerNews(guild, level) => {
             ("PATCH", format!("/users/@me/guilds/{guild}/settings"), Some(json!({ "message_notifications": level })))
         }

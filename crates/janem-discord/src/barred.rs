@@ -16,6 +16,8 @@ const MEMBER: i64 = 10 * 60;
 pub enum Barred {
     /// the rules of the server are not accepted yet
     Rules,
+    /// the questions the server asks when somebody joins are not answered yet
+    Onboarding,
     Timeout(i64),
     Email,
     Phone,
@@ -29,7 +31,7 @@ impl Barred {
     pub fn until(self) -> Option<i64> {
         match self {
             Self::Timeout(at) | Self::NewAccount(at) | Self::NewMember(at) => Some(at),
-            Self::Rules | Self::Email | Self::Phone => None,
+            Self::Rules | Self::Onboarding | Self::Email | Self::Phone => None,
         }
     }
 
@@ -39,6 +41,7 @@ impl Barred {
         let left = self.until().map(|at| left(at - now)).unwrap_or_default();
         match self {
             Self::Rules => "accept this server's rules in discord to write here".to_owned(),
+            Self::Onboarding => "answer this server's questions in discord to write here".to_owned(),
             Self::Timeout(_) => format!("you are in a timeout here, {left} left"),
             Self::Email => "this server wants a verified email to write here".to_owned(),
             Self::Phone => "this server wants a verified phone to write here".to_owned(),
@@ -60,6 +63,17 @@ fn left(seconds: i64) -> String {
 
 pub(crate) fn seconds(at: Option<&str>) -> Option<i64> {
     chrono::DateTime::parse_from_rfc3339(at?).ok().map(|at| at.timestamp())
+}
+
+/// the other direction: a moment in the form discord reads, for a request that sets one
+///
+/// a timeout is an instant in the answer and an instant in the request, and the client is what
+/// knows what time it is, so whoever sets one works out when it ends and this says it the way
+/// discord wants to be told. rfc3339 with milliseconds, in utc, which is what discord writes
+pub(crate) fn instant(at: i64) -> String {
+    chrono::DateTime::from_timestamp(at, 0)
+        .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+        .unwrap_or_default()
 }
 
 /// what is known of the account itself. what discord did not say is not held against it

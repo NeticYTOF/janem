@@ -9,7 +9,7 @@
 //! and under them what went wrong or a sentence about what this does. A code to scan is the
 //! exception, because it needs the room.
 
-use janem_discord::sign_in::{Doing, MfaMethod, QrCode, Step, Way};
+use janem_discord::sign_in::{About, Doing, MfaMethod, QrCode, Step, Way};
 use janem_discord::SignIn;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -134,12 +134,18 @@ fn step(theme: &Theme, sign_in: &SignIn, width: usize) -> (Vec<Block>, &'static 
     let mut keys = "";
     // what went wrong is said where the sentence about the step would be, because once
     // something has gone wrong that is what somebody needs to read
+    // a complaint about one field is drawn under that field, so it is clear which one
+    // to change; anything else is said where the sentence about the step would be
+    let per_field = sign_in.about.is_some()
+        && matches!(sign_in.step, Step::Token | Step::Password);
     let outcome = |out: &mut Vec<Block>, text: &str| {
         out.push(air());
         out.push(match (&sign_in.error, sign_in.doing) {
             (_, Some(now)) => head(theme, doing(now), width, Token::Info),
-            (Some(why), None) => head(theme, why, width, Token::Danger),
+            (Some(why), None) if !per_field => head(theme, why, width, Token::Danger),
             (None, None) => about(theme, text, width),
+            // the field itself carries the words, so this says what the step is
+            _ => about(theme, text, width),
         });
     };
     let back = |keys| if sign_in.doing.is_some() { "esc stop" } else { keys };
@@ -170,6 +176,11 @@ fn step(theme: &Theme, sign_in: &SignIn, width: usize) -> (Vec<Block>, &'static 
             out.extend([title("paste a token"), air()]);
             let text = masked(sign_in.token.count());
             out.push(Block(0, vec![Line::Field("token", text, sign_in.typing())]));
+            if sign_in.about == Some(About::Token)
+                && let Some(why) = &sign_in.error
+            {
+                out.push(head(theme, why, width, Token::Danger));
+            }
             outcome(
                 &mut out,
                 "janem asks discord whose it is, then keeps it in this machine's own secure store and nowhere else.",
@@ -179,13 +190,29 @@ fn step(theme: &Theme, sign_in: &SignIn, width: usize) -> (Vec<Block>, &'static 
         Step::Password => {
             out.extend([title("email or phone, and password"), air()]);
             let typing = sign_in.typing();
+            let here = typing && !sign_in.on_password;
             out.push(Block(
                 0,
-                vec![
-                    Line::Field("email or phone", sign_in.login.show().to_owned(), typing && !sign_in.on_password),
-                    Line::Field("password", masked(sign_in.password.count()), typing && sign_in.on_password),
-                ],
+                vec![Line::Field("email or phone", sign_in.login.show().to_owned(), here)],
             ));
+            if sign_in.about == Some(About::Login)
+                && let Some(why) = &sign_in.error
+            {
+                out.push(head(theme, why, width, Token::Danger));
+            }
+            out.push(Block(
+                0,
+                vec![Line::Field(
+                    "password",
+                    masked(sign_in.password.count()),
+                    typing && sign_in.on_password,
+                )],
+            ));
+            if sign_in.about == Some(About::Password)
+                && let Some(why) = &sign_in.error
+            {
+                out.push(head(theme, why, width, Token::Danger));
+            }
             outcome(
                 &mut out,
                 "discord can lock an account for a while when a password turns up somewhere new, so scanning a code is the safer way in. the password is sent once and never kept. if discord wants a captcha, scan a code instead.",
@@ -370,8 +397,11 @@ fn lines(buf: &mut Buffer, app: &App, blocks: &[Block], area: Rect) {
 /// a line to type in: ruled under, with a mark in front of the one the letters go to
 fn field(buf: &mut Buffer, theme: &Theme, area: Rect, label: &str, text: &str, here: bool) {
     let style = theme.style(if here { Token::TextStrong } else { Token::Muted });
-    let x = area.x + 16;
-    paint::write(buf, area.x, area.y, x, &[Span::styled(label.to_owned(), style)]);
+    // the label takes sixteen cells where there are sixteen to spare. a narrow screen gives
+    // it less, because a field eleven cells wide shows the end of an address and nothing
+    // else, and the address is the thing being typed
+    let x = area.x + (area.width / 3).clamp(10, 16);
+    paint::write(buf, area.x, area.y, x, &[Span::styled(fit(label, (x - area.x).saturating_sub(2) as usize), style)]);
     let strip = Rect { x, width: area.right() - x, ..area };
     let rule = if here { Token::Accent } else { Token::BorderFocus };
     for at in strip.left()..strip.right() {
@@ -389,7 +419,12 @@ fn field(buf: &mut Buffer, theme: &Theme, area: Rect, label: &str, text: &str, h
         start = at;
     }
     let ink = theme.style(Token::Text).add_modifier(Modifier::UNDERLINED);
-    let words = [Span::styled(text[start..].to_owned(), ink)];
+    // a line that lost its start says so, rather than reading as an address that begins
+    // with the middle of one
+    let words = [Span::styled(
+        if start > 0 { format!("\u{2026}{}", &text[start..]) } else { text[start..].to_owned() },
+        ink,
+    )];
     let at = paint::write(buf, x + 1, area.y, strip.right(), &words);
     if here && at < strip.right() {
         buf[(at, area.y)].set_bg(theme.color(Token::Accent)).set_fg(theme.paper());
@@ -576,6 +611,29 @@ mod tests {
         app
     }
 
+    #[test]
+    fn a_notice_is_drawn_on_the_sign_in_screen() {
+        // signing out and a session that could not be kept both land on this screen, and
+        // the main screen's card is the only place either is ever said
+        let mut app = at([Pick(1)]);
+        app.wrong("the session could not be kept");
+        app.motion.set(false);
+        let drawn = cells(&app, 80, 24);
+        let said: String = drawn.content.iter().map(|cell| cell.symbol()).collect();
+        assert!(said.contains("could not be kept"), "the sign-in screen said nothing");
+    }
+
+    #[test]
+    fn a_notice_never_lands_on_a_code_to_scan() {
+        // a card across the corner of a code is a code that will not scan
+        let mut app = at([Pick(0), Qr(code())]);
+        app.wrong("the session could not be kept");
+        app.motion.set(false);
+        let drawn = cells(&app, 80, 24);
+        let said: String = drawn.content.iter().map(|cell| cell.symbol()).collect();
+        assert!(!said.contains("could not be kept"), "a card landed on the code");
+    }
+
     fn cells(app: &App, width: u16, height: u16) -> Buffer {
         let backend = ratatui::backend::TestBackend::new(width, height);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
@@ -600,6 +658,37 @@ mod tests {
     /// the words of a frame with the rows run together, so a sentence that wraps is one
     fn read(app: &App, width: u16, height: u16) -> String {
         crate::dump_frame(app, width, height).split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn a_complaint_sits_under_the_field_it_is_about() {
+        // the password step: the words go under the password, not over the whole screen
+        let app = after_password(vec![Refused("that is not it".into())]);
+        let text = crate::dump_frame(&app, 60, 20);
+        let rows: Vec<&str> = text.lines().collect();
+        let field = rows
+            .iter()
+            .position(|row| row.trim_start().starts_with("password"))
+            .expect("the password field is drawn");
+        // one blank line under the field is where the air between blocks goes
+        assert!(
+            rows[field + 1..=field + 2].iter().any(|row| row.contains("that is not it")),
+            "the complaint should sit under the password: {rows:?}"
+        );
+        assert_eq!(text.matches("that is not it").count(), 1, "said once, not twice");
+
+        // and the token step puts it under the token
+        let app = at([Pick(2), words(&"x".repeat(40)), Enter, Refused("no such token".into())]);
+        let text = crate::dump_frame(&app, 60, 20);
+        let rows: Vec<&str> = text.lines().collect();
+        let field = rows
+            .iter()
+            .position(|row| row.trim_start().starts_with("token"))
+            .expect("the token field is drawn");
+        assert!(
+            rows[field + 1..=field + 2].iter().any(|row| row.contains("no such token")),
+            "{rows:?}"
+        );
     }
 
     #[test]

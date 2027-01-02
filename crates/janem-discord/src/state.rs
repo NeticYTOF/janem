@@ -18,8 +18,86 @@ use crate::error::Error;
 use crate::ids::{ChannelId, GuildId, MessageId, UserId};
 use crate::model::{PermissionOverwrite, Channel, Guild, Member, Message, ReadState, Relationship, User};
 
+/// one answer a server's onboarding offers: what it says, and what taking it gives
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PromptOption {
+    pub id: String,
+    pub title: String,
+    pub description: Option<String>,
+    /// the emoji it is drawn with, when it has one
+    pub emoji: Option<String>,
+    /// the roles it hands out, as ids
+    pub roles: Vec<u64>,
+    pub channels: Vec<ChannelId>,
+}
+
+impl PromptOption {
+    fn from_json(raw: &Value) -> Option<Self> {
+        let id = raw.get("id")?.as_str()?.to_owned();
+        Some(Self {
+            id,
+            title: raw.get("title").and_then(Value::as_str).unwrap_or_default().to_owned(),
+            description: raw.get("description").and_then(Value::as_str).map(str::to_owned),
+            emoji: raw.get("emoji").and_then(|emoji| emoji.get("name")).and_then(Value::as_str).map(str::to_owned),
+            roles: ids(raw.get("role_ids")),
+            channels: ids(raw.get("channel_ids")).into_iter().map(ChannelId).collect(),
+        })
+    }
+}
+
+/// one question a server asks when somebody joins
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Prompt {
+    pub id: String,
+    pub title: String,
+    /// a dropdown rather than a set of buttons
+    pub dropdown: bool,
+    pub required: bool,
+    pub options: Vec<PromptOption>,
+}
+
+impl Prompt {
+    /// one question, as `GET /guilds/{id}/onboarding` writes it. a question with nothing to pick
+    /// is nothing to answer, so it is dropped rather than drawn empty
+    fn from_json(raw: &Value) -> Option<Self> {
+        let id = raw.get("id")?.as_str()?.to_owned();
+        let options: Vec<PromptOption> = raw
+            .get("options")
+            .and_then(Value::as_array)
+            .map(|list| list.iter().filter_map(PromptOption::from_json).collect())
+            .unwrap_or_default();
+        if options.is_empty() {
+            return None;
+        }
+        Some(Self {
+            id,
+            title: raw.get("title").and_then(Value::as_str).unwrap_or_default().to_owned(),
+            dropdown: raw.get("type").and_then(Value::as_u64) == Some(1),
+            required: raw.get("required").and_then(Value::as_bool).unwrap_or(false),
+            options,
+        })
+    }
+}
+
+/// the ids in a list. discord writes a snowflake as a string in the places this reads and as a
+/// number in others, and an id that is neither is not an id
+fn ids(raw: Option<&Value>) -> Vec<u64> {
+    raw.and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|id| id.as_u64().or_else(|| id.as_str().and_then(|text| text.parse().ok())))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// how many messages one channel keeps in memory before the oldest are dropped
 pub const MESSAGES_PER_CHANNEL: usize = 200;
+
+/// the member flag discord sets once somebody has answered a server's questions. it is `1 << 1`
+/// in the guild resource's member flags table (read 2026-12-28), and it sat at `1 << 14` here for a
+/// day, which is a flag about something else entirely
+const COMPLETED_ONBOARDING: u64 = 1 << 1;
 
 /// how many are kept of a channel nobody has opened lately: a couple of screens to show at
 /// once while discord is asked for its page again, and plenty for the inbox to look through
@@ -95,6 +173,9 @@ pub struct GuildSummary {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Standing {
     pub muted: bool,
+    /// when the quiet ends, in milliseconds since the epoch, when it is on and of a set length.
+    /// none while it is on for good, and none when it is off
+    pub muted_until: Option<i64>,
     /// how much it asked to be told of there: 0 everything, 1 only mentions, 2 nothing
     pub level: Option<u8>,
     /// what follows is about a thread
@@ -183,6 +264,8 @@ pub struct Cache {
     muted: HashMap<u64, Option<chrono::DateTime<chrono::Utc>>>,
     /// when this account joined each server, as the first id there could be from then
     joined: HashMap<GuildId, u64>,
+    /// the questions a server asks when somebody joins, once it has been asked what they are
+    onboarding: HashMap<GuildId, Vec<Prompt>>,
     messages: HashMap<ChannelId, VecDeque<Message>>,
     users: HashMap<UserId, User>,
     members: HashMap<GuildId, HashMap<UserId, Member>>,
@@ -224,6 +307,9 @@ pub struct Cache {
     /// how big a file each server takes from anybody
     takes: HashMap<GuildId, u64>,
     max_messages: usize,
+    /// the channels whose oldest held message is not the first in the channel: something went
+    /// off the front to make room, so there is more above what is held
+    above: HashSet<ChannelId>,
     /// the channels that were opened last, the one being read at the end
     opened: VecDeque<ChannelId>,
     /// goes up for a server whenever its people, their roles or their statuses change
@@ -302,11 +388,17 @@ impl Cache {
 
     fn trim(&mut self, channel: ChannelId) {
         let room = self.room(channel);
+        let mut cut = false;
         if let Some(list) = self.messages.get_mut(&channel)
             && list.len() > room
         {
             list.drain(..list.len() - room);
             list.shrink_to_fit();
+            cut = true;
+        }
+        if cut {
+            // what is left is not the first of the channel, and nothing else would say so
+            self.above.insert(channel);
         }
     }
 
@@ -331,6 +423,50 @@ impl Cache {
     /// one guild
     pub fn guild(&self, id: GuildId) -> Option<&Guild> {
         self.guilds.iter().find(|g| g.id == id)
+    }
+
+
+    /// the questions a server asks when somebody joins, once it has been asked what they are
+    pub fn onboarding(&self, guild: GuildId) -> Option<&[Prompt]> {
+        self.onboarding.get(&guild).map(Vec::as_slice).filter(|prompts| !prompts.is_empty())
+    }
+
+    /// whether this account still owes a server its answers. it is only owed once the questions
+    /// are known: a server nobody has asked about looks finished, rather than holding somebody at
+    /// a screen with nothing on it
+    pub fn owes_onboarding(&self, guild: GuildId) -> bool {
+        // only a question the server insists on holds anybody: a server whose questions are all
+        // ones you may skip lets you write, and discord's own client does the same
+        self.onboarding(guild).is_some_and(|prompts| prompts.iter().any(|prompt| prompt.required))
+            && self.own(guild).is_some_and(|own| own.flags & COMPLETED_ONBOARDING == 0)
+    }
+
+    /// keep the questions a server asks, from what `GET /guilds/{id}/onboarding` answered
+    pub fn keep_onboarding(&mut self, guild: GuildId, payload: &Value) {
+        let Some(prompts) = payload.get("prompts").and_then(Value::as_array) else { return };
+        let read: Vec<Prompt> = prompts.iter().filter_map(Prompt::from_json).collect();
+        self.onboarding.insert(guild, read);
+    }
+
+    /// whether this channel is one the account may not view
+    ///
+    /// `channels` leaves these out, because a list of places to read is not the place to name
+    /// the ones that cannot be read. this is how the ones that were left out can be said to be
+    /// there and shut, which is a different thing from not being there
+    pub fn closed(&self, id: ChannelId) -> bool {
+        self.hidden.contains(&id)
+    }
+
+    /// the channels of a guild this account may not view, by position: exactly the ones
+    /// `channels` leaves out
+    pub fn closed_channels(&self, guild: GuildId) -> Vec<&Channel> {
+        let mut list: Vec<&Channel> = self
+            .channels
+            .values()
+            .filter(|c| c.guild_id == Some(guild) && !c.is_category() && self.hidden.contains(&c.id))
+            .collect();
+        list.sort_by_key(|c| (c.position.unwrap_or(0), c.id.0));
+        list
     }
 
     /// a guild's channels, by position
@@ -572,7 +708,7 @@ impl Cache {
 
     /// whether a server, a category or a channel is muted at this moment. discord does not
     /// say when a mute of a set length runs out, so the end it was given is looked at here
-    fn is_muted(&self, id: u64) -> bool {
+    pub fn is_muted(&self, id: u64) -> bool {
         self.muted.get(&id).is_some_and(|until| until.is_none_or(|until| until > chrono::Utc::now()))
     }
 
@@ -603,8 +739,17 @@ impl Cache {
         if row.is_none() && !self.guilds.iter().any(|guild| guild.id.0 == id) {
             return None;
         }
+        // a mute with no end time lasts until it is undone, so the inner None means quiet
+        // rather than the absence of it: flattening the two together made every mute made
+        // without an end look like no mute at all
+        let quiet = self.muted.get(&id).copied().and_then(|until| match until {
+            None => Some(None),
+            Some(at) if at > chrono::Utc::now() => Some(Some(at)),
+            Some(_) => None,
+        });
         Some(Standing {
-            muted: self.is_muted(id),
+            muted: quiet.is_some(),
+            muted_until: quiet.flatten().map(|until| until.timestamp_millis()),
             level: self.levels.get(&id).copied(),
             followed: self.followed.contains(&ChannelId(id)),
             locked: row.is_some_and(Channel::is_locked),
@@ -804,6 +949,8 @@ impl Cache {
             "READY" => self.apply_ready(body)?,
             // the rest of what ready could not fit, sent as a second frame
             "READY_SUPPLEMENTAL" => self.apply_supplemental(body)?,
+            // discord starting a new session for this account: what a command is run under
+            "SESSIONS_REPLACE" => self.take_session(body),
             "GUILD_CREATE" => {
                 self.drop_gone(body);
                 self.take_followed(body);
@@ -917,7 +1064,10 @@ impl Cache {
             // the same members arrive this way whether the gateway chunked them or
             // the rest api paged them, so both go through one door
             "GUILD_MEMBERS_CHUNK" => self.apply_members(body)?,
-            "GUILD_MEMBER_LIST_UPDATE" => self.apply_member_list(body)?,
+            // what a server too big to send its list sends instead, in the same ops
+            "GUILD_MEMBER_LIST_UPDATE" | "PASSIVE_UPDATE_V1" | "PASSIVE_UPDATE_V2" => {
+                self.apply_member_list(body)?
+            }
             "USER_GUILD_SETTINGS_UPDATE" => {
                 self.forget_quiet(body);
                 self.apply_quiet(body)
@@ -938,10 +1088,13 @@ impl Cache {
         self.channels.remove(&id);
         self.messages.remove(&id);
         self.gaps.remove(&id);
+        self.above.remove(&id);
         self.ended.remove(&id);
         self.typing.remove(&id);
         self.read_state.remove(&id);
         self.followed.remove(&id);
+        self.hidden.remove(&id);
+        self.calls.remove(&id);
     }
 
     fn remember_user(&mut self, user: &User) {
@@ -989,6 +1142,7 @@ impl Cache {
         let reading = self.opened.back().copied();
         self.messages.retain(|channel, _| Some(*channel) == reading);
         self.gaps.retain(|channel, _| Some(*channel) == reading);
+        self.above.retain(|channel| Some(*channel) == reading);
         self.ended.clear();
         if let Some(guilds) = body.get("guilds").and_then(|v| v.as_array()) {
             // a server that was left in the meantime is not in the list
@@ -1069,12 +1223,30 @@ impl Cache {
     /// the snapshot discord sends after ready on an account with more than fits in one
     /// frame: the servers, the settings and the read state, each landing where ready
     /// would have put it. without it a big account opens with nothing marked unread
+    /// the session discord names when it starts one for this account. running a command
+    /// quotes it, so the one from sign-in is not good enough once it has been replaced
+    fn take_session(&mut self, body: &Value) {
+        let named = body
+            .as_array()
+            .and_then(|sessions| sessions.iter().find_map(|session| session.get("session_id")))
+            .or_else(|| body.get("session_id"))
+            .and_then(Value::as_str);
+        if let Some(named) = named {
+            self.session = named.to_owned();
+        }
+    }
+
     fn apply_supplemental(&mut self, body: &Value) -> Result<(), Error> {
         self.take_settings(body);
         self.take_read_state(body);
         for raw in body.get("guilds").and_then(Value::as_array).into_iter().flatten() {
             if raw.get("name").is_some() || raw.get("properties").is_some() {
-                let _ = self.apply_guild(raw);
+                // one server that will not read is left out rather than failing the whole
+                // frame, but the reason is written down: a server missing from the rail with
+                // nothing said anywhere is the fault this cache exists to avoid
+                if let Err(error) = self.apply_guild(raw) {
+                    crate::diary::note(|| format!("a server could not be read: {}", error.message()));
+                }
             } else if let Some(guild) = id_in(raw, "id").map(GuildId) {
                 // most of the time all there is to say about a server is who is in voice
                 let states = raw.get("voice_states").and_then(|all| crate::model::each(all).ok());
@@ -1173,11 +1345,21 @@ impl Cache {
             return;
         };
         let still: HashSet<u64> = sent.iter().filter_map(|raw| id_in(raw, "id")).collect();
-        self.channels.retain(|id, known| {
-            // a thread is not sent with the channels, and goes with the one it is in
-            let of = if matches!(known.kind, 10..=12) { known.parent_id } else { Some(*id) };
-            known.guild_id != Some(guild) || of.is_none_or(|id| still.contains(&id.0))
-        });
+        let gone: Vec<ChannelId> = self
+            .channels
+            .values()
+            .filter(|known| known.guild_id == Some(guild))
+            .filter(|known| {
+                // a thread is not sent with the channels, and goes with the one it is in
+                let of = if matches!(known.kind, 10..=12) { known.parent_id } else { Some(known.id) };
+                of.is_none_or(|id| !still.contains(&id.0))
+            })
+            .map(|known| known.id)
+            .collect();
+        // a channel deleted while nobody was listening leaves nothing behind under its id
+        for channel in gone {
+            self.lose(channel);
+        }
     }
 
     /// which threads of a server sent whole this account is in
@@ -1340,6 +1522,11 @@ impl Cache {
         // the owner and the administrators are held by none of it
         if self.granted(guild, None) == Some(u64::MAX) {
             return None;
+        }
+        // the questions a server asks come before anything else it holds: discord refuses the
+        // write with the same answer, and this says which of the two it is
+        if self.owes_onboarding(guild) {
+            return Some(crate::Barred::Onboarding);
         }
         let made = ((self.me.as_ref()?.id.0 >> 22) + 1_420_070_400_000) / 1000;
         let (email, phone) = self.verified;
@@ -1529,14 +1716,19 @@ impl Cache {
                 let listed = self.listed.entry(guild).or_default();
                 *listed = (*listed).max(from as usize + many.len());
             }
-            for raw in many.iter().chain(op.get("item")).filter_map(|item| item.get("member")) {
+            for item in many.iter().chain(op.get("item")) {
+                let Some(raw) = item.get("member") else { continue };
                 let Ok(member) = Member::deserialize(raw) else { continue };
                 let Some(user) = &member.user else { continue };
                 let id = user.id;
                 self.remember_user(user);
-                if let Some(status) = raw.pointer("/presence/status").and_then(Value::as_str) {
+                // a list sent by a server too big to send its members any other way carries the
+                // presence beside the member, and one sent for a list being read carries it
+                // inside. a presence read from the wrong one of those is an account shown offline
+                let presence = item.get("presence").or_else(|| raw.get("presence"));
+                if let Some(status) = presence.and_then(|at| at.get("status")).and_then(Value::as_str) {
                     self.presences.insert((guild, id), status_word(status));
-                    self.does(id, status_word(status), raw.get("presence").and_then(activities_in));
+                    self.does(id, status_word(status), presence.and_then(activities_in));
                 }
                 self.members.entry(guild).or_default().insert(id, member);
             }
@@ -1705,10 +1897,17 @@ impl Cache {
         let channel = message.channel_id;
         self.put(message);
         let room = self.room(channel);
+        let mut cut = false;
         if let Some(list) = self.messages.get_mut(&channel) {
             while list.len() > room {
                 list.pop_front();
+                cut = true;
             }
+        }
+        if cut {
+            // the oldest held is not the first of the channel any more, and a reader has to be
+            // able to ask for what went off the front rather than be shown this as the start
+            self.above.insert(channel);
         }
         Ok(())
     }
@@ -1840,7 +2039,17 @@ impl Cache {
                     reactions[at].me |= mine;
                 }
             }
-            (Some(true), None) => reactions.push(crate::model::Reaction { count: 1, me: mine, emoji }),
+            (Some(true), None) => reactions.push(crate::model::Reaction {
+                count: 1,
+                me: mine,
+                emoji,
+                // a reaction this client put on is an ordinary one: a burst is sent by a
+                // command of its own, and the gateway's own frame replaces this row anyway
+                count_details: None,
+                burst_colors: Vec::new(),
+                me_burst: false,
+                burst: false,
+            }),
             (Some(false), Some(at)) => {
                 if !mine || reactions[at].me {
                     reactions[at].count = reactions[at].count.saturating_sub(1);
@@ -2006,23 +2215,32 @@ impl Cache {
     fn leave(&mut self, id: GuildId) {
         self.guilds.retain(|g| g.id != id);
         self.emoji_turn += 1;
-        let (messages, typing, read) = (&mut self.messages, &mut self.typing, &mut self.read_state);
-        self.channels.retain(|channel, c| {
-            let stays = c.guild_id != Some(id);
-            if !stays {
-                messages.remove(channel);
-                typing.remove(channel);
-                read.remove(channel);
-            }
-            stays
-        });
-        let channels = &self.channels;
-        self.gaps.retain(|channel, _| channels.contains_key(channel));
-        self.hidden.retain(|channel| channels.contains_key(channel));
+        let gone: Vec<ChannelId> = self
+            .channels
+            .values()
+            .filter(|channel| channel.guild_id == Some(id))
+            .map(|channel| channel.id)
+            .collect();
+        // a channel goes the same way whether its server was left or the channel was deleted:
+        // everything held under it goes with it, a call in it included
+        let mut by_id: HashSet<u64> = gone.iter().map(|channel| channel.0).collect();
+        by_id.insert(id.0);
+        for channel in gone {
+            self.lose(channel);
+        }
         self.members.remove(&id);
         self.joined.remove(&id);
         self.crowds.remove(&id);
         self.takes.remove(&id);
+        self.onboarding.remove(&id);
+        self.listed.remove(&id);
+        self.wondered.retain(|(guild, _)| *guild != id);
+        self.hushed_everyone.remove(&id);
+        self.hushed_roles.remove(&id);
+        // what this account wanted told of there is kept under the server, a category or a
+        // channel, and joining again should not bring any of it back
+        self.muted.retain(|at, _| !by_id.contains(at));
+        self.levels.retain(|at, _| !by_id.contains(at));
         self.presences.retain(|(guild, _), _| *guild != id);
         self.voice.retain(|(guild, _), _| *guild != id);
     }
@@ -2042,6 +2260,11 @@ impl Cache {
     pub(crate) fn keep_page(&mut self, channel: ChannelId, page: &[Message], at: Page) {
         if matches!(at, Page::Newest(_)) {
             self.ended.insert(channel);
+        }
+        // a page asked for before the oldest that comes back with nothing in it is the beginning
+        // of the channel: there is nothing above what is held, whatever was dropped before
+        if page.is_empty() && matches!(at, Page::Before(_)) {
+            self.above.remove(&channel);
         }
         let ids: HashSet<MessageId> = page.iter().map(|message| message.id).collect();
         let latest = self.channels.get(&channel).and_then(|known| known.last_message_id);
@@ -2113,7 +2336,16 @@ impl Cache {
             gaps.insert(edge);
         } else {
             list.drain(..over);
+            // the oldest that is left is not the first of the channel any more
+            self.above.insert(channel);
         }
+    }
+
+    /// whether the oldest message held of a channel is the first in it. when it is not, something
+    /// went off the front to make room, and a reader must not present the oldest it has as the
+    /// start of the conversation: there is more above it to fetch
+    pub fn more_above(&self, channel: ChannelId) -> bool {
+        self.above.contains(&channel)
     }
 
     /// the messages held of a channel that something is missing after
@@ -2496,6 +2728,33 @@ fn about_a_channel(marker: &Value, kind: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_server_that_asks_questions_is_owed_until_they_are_answered() {
+        let mut cache = ready(json!([server("10", json!([{ "id": "11", "type": 0 }]), json!([]))]));
+        let guild = GuildId(10);
+        // nothing is owed until the questions have been asked for: a server nobody has asked
+        // about must not hold anybody at a screen with nothing on it
+        assert!(!cache.owes_onboarding(guild));
+        cache.keep_onboarding(guild, &json!({ "prompts": [
+            { "id": "1", "title": "what do you do", "type": 0, "required": true, "options": [
+                { "id": "10", "title": "make things", "role_ids": ["31"], "channel_ids": ["11"] },
+                { "id": "11", "title": "break things" } ] },
+            { "id": "2", "title": "nothing to pick", "options": [] } ] }));
+        let prompts = cache.onboarding(guild).expect("the questions");
+        assert_eq!(prompts.len(), 1, "a question with nothing to pick is not a question");
+        assert!(prompts[0].required && !prompts[0].dropdown);
+        assert_eq!(prompts[0].options[0].roles, [31]);
+        assert_eq!(prompts[0].options[0].channels, [ChannelId(11)]);
+        assert!(cache.owes_onboarding(guild), "the member has not answered");
+        assert_eq!(cache.barred(guild, 1_000_000), Some(crate::Barred::Onboarding));
+        // and the flag discord sets when they have is the one that lifts it
+        cache
+            .apply("GUILD_MEMBER_UPDATE", &json!({ "guild_id": "10", "user": { "id": "1", "username": "aarav" }, "flags": 2 }))
+            .unwrap();
+        assert!(!cache.owes_onboarding(guild), "answered, so nothing is owed");
+    }
+
     use super::*;
     use serde_json::json;
 
@@ -3529,7 +3788,9 @@ mod tests {
 
     #[test]
     fn a_server_that_is_left_takes_everything_about_it() {
-        let mut cache = Cache::new();
+        // who this account is matters here: a call says who it is ringing, and an account that
+        // does not know its own id cannot tell that the list it was sent is about it
+        let mut cache = ready(json!([]));
         cache
             .apply(
                 "GUILD_CREATE",
@@ -3538,8 +3799,74 @@ mod tests {
             .unwrap();
         cache.apply("MESSAGE_CREATE", &message_json(1, 7, "hey")).unwrap();
         cache.apply("PRESENCE_UPDATE", &json!({ "user": "9", "guild_id": "5", "status": "online" })).unwrap();
+        // a call going on in one of its channels, and somebody typing in it
+        cache.apply("CALL_CREATE", &json!({ "channel_id": "7", "ringing": ["1"] })).unwrap();
+        cache.apply("TYPING_START", &json!({ "channel_id": "7", "user_id": "9" })).unwrap();
+        assert!(cache.rings(ChannelId(7)), "it is ringing while the server is there");
         cache.apply("GUILD_DELETE", &json!({ "id": "5" })).unwrap();
         assert!(cache.messages.is_empty() && cache.presences.is_empty() && cache.channels.is_empty());
+        assert!(!cache.rings(ChannelId(7)), "a call in a channel that is gone is not ringing");
+        assert!(cache.calls().next().is_none() && cache.typing(ChannelId(7)).is_empty());
+    }
+
+    #[test]
+    fn a_channel_that_went_while_nobody_was_listening_takes_everything_with_it() {
+        let mut cache = Cache::new();
+        cache
+            .apply(
+                "GUILD_CREATE",
+                &json!({ "id": "5", "name": "here", "channels": [
+                    { "id": "7", "guild_id": "5", "type": 0 },
+                    { "id": "8", "guild_id": "5", "type": 0 } ] }),
+            )
+            .unwrap();
+        for channel in [7, 8] {
+            cache.apply("MESSAGE_CREATE", &message_json(channel, channel, "hey")).unwrap();
+        }
+        cache.apply("MESSAGE_ACK", &json!({ "channel_id": "7", "message_id": "7" })).unwrap();
+        cache.apply("TYPING_START", &json!({ "channel_id": "7", "user_id": "9" })).unwrap();
+        // the next whole server does not have 7 in it, which is what a channel deleted while
+        // janem was shut looks like
+        cache
+            .apply(
+                "GUILD_CREATE",
+                &json!({ "id": "5", "name": "here", "channels": [{ "id": "8", "guild_id": "5", "type": 0 }] }),
+            )
+            .unwrap();
+        assert!(cache.conversation(ChannelId(7)).next().is_none(), "nothing is held of it");
+        assert!(cache.read_state(ChannelId(7)).is_none(), "and nothing was read of it");
+        assert!(cache.typing(ChannelId(7)).is_empty() && cache.gaps(ChannelId(7)).is_empty());
+        assert_eq!(cache.conversation(ChannelId(8)).count(), 1, "the one still there is untouched");
+    }
+
+    #[test]
+    fn a_session_discord_starts_over_is_the_one_a_command_quotes() {
+        let mut cache = ready(json!([]));
+        cache
+            .apply("SESSIONS_REPLACE", &json!([{ "status": "online", "session_id": "the-new-one" }]))
+            .unwrap();
+        assert_eq!(cache.session(), "the-new-one");
+        // one that does not say which is no reason to forget the one that was named
+        cache.apply("SESSIONS_REPLACE", &json!([{ "status": "online" }])).unwrap();
+        assert_eq!(cache.session(), "the-new-one");
+    }
+
+    #[test]
+    fn a_server_too_big_to_send_its_list_in_full_is_still_believed() {
+        let mut cache = ready(json!([server("10", json!([{ "id": "11", "type": 0 }]), json!([]))]));
+        let guild = GuildId(10);
+        // the way a big server sends the list without being asked for it
+        cache
+            .apply(
+                "PASSIVE_UPDATE_V2",
+                &json!({ "guild_id": "10", "ops": [{ "op": "SYNC", "range": [0, 99], "items": [
+                    { "member": { "user": { "id": "42", "username": "sam" }, "roles": [] },
+                      "presence": { "status": "online", "activities": [] } } ] }] }),
+            )
+            .unwrap();
+        let named = cache.member(guild, UserId(42)).and_then(|member| member.user.as_ref());
+        assert_eq!(named.map(|user| user.username.as_str()), Some("sam"));
+        assert_eq!(cache.presence(guild, UserId(42)), "online");
     }
 
     #[test]
@@ -3565,9 +3892,38 @@ mod tests {
     }
 
     #[test]
+    fn a_channel_that_lost_its_top_says_there_is_more_above() {
+        let mut cache = Cache { max_messages: 2, ..Cache::new() };
+        cache.apply("MESSAGE_CREATE", &message_json(1, 200, "x")).unwrap();
+        assert!(!cache.more_above(ChannelId(200)), "nothing has gone off the front yet");
+        cache.apply("MESSAGE_CREATE", &message_json(2, 200, "x")).unwrap();
+        cache.apply("MESSAGE_CREATE", &message_json(3, 200, "x")).unwrap();
+        assert_eq!(cache.conversation(ChannelId(200)).next().map(|m| m.id), Some(MessageId(2)));
+        assert!(cache.more_above(ChannelId(200)), "the first of them went to make room");
+    }
+
+    #[test]
+    fn asking_above_the_oldest_and_finding_nothing_is_the_beginning() {
+        let mut cache = Cache { max_messages: 2, ..Cache::new() };
+        for id in 1..=3 {
+            cache.apply("MESSAGE_CREATE", &message_json(id, 200, "x")).unwrap();
+        }
+        assert!(cache.more_above(ChannelId(200)));
+        cache.keep_page(ChannelId(200), &[], Page::Before(MessageId(2)));
+        assert!(!cache.more_above(ChannelId(200)), "there is nothing above the oldest after all");
+    }
+
+    #[test]
     fn deleting_a_message_removes_it() {
         let mut cache = Cache::new();
         cache.apply("MESSAGE_CREATE", &message_json(11, 200, "hello")).unwrap();
+        // the setup says so out loud: with an empty cache the assertion below would pass
+        // without the delete having done anything at all
+        assert_eq!(
+            cache.messages(ChannelId(200), 10).len(),
+            1,
+            "the message was not kept to begin with"
+        );
         cache
             .apply("MESSAGE_DELETE", &json!({ "id": "11", "channel_id": "200" }))
             .unwrap();
@@ -3797,6 +4153,22 @@ mod tests {
         assert_eq!(cache.channels(GuildId(10)).len(), 1, "and now it does");
         cache.apply("GUILD_ROLE_UPDATE", &json!({ "guild_id": "10", "role": role("0") })).unwrap();
         assert!(cache.channels(GuildId(10)).is_empty());
+    }
+
+    #[test]
+    fn the_channels_a_role_closes_are_the_ones_listed_as_closed() {
+        let role = |can: &str| json!({ "id": "31", "name": "in", "permissions": can, "color": 0, "position": 1 });
+        let rooms = json!([{ "id": "11", "type": 0, "name": "general", "position": 2 },
+            { "id": "12", "type": 0, "name": "rules", "position": 1 }]);
+        let mut cache = ready(json!([server("10", rooms, json!([role("0")]))]));
+        // a channel that cannot be looked into is still known to be there, and is listed in the
+        // order it sits in, which is how the ones that can be read are listed
+        let closed: Vec<u64> = cache.closed_channels(GuildId(10)).iter().map(|c| c.id.0).collect();
+        assert_eq!(closed, [12, 11]);
+        assert!(cache.closed(ChannelId(11)) && !cache.closed(ChannelId(21)));
+        cache.apply("GUILD_ROLE_UPDATE", &json!({ "guild_id": "10", "role": role("1024") })).unwrap();
+        assert!(cache.closed_channels(GuildId(10)).is_empty(), "and nothing is shut now");
+        assert!(!cache.closed(ChannelId(11)));
     }
 
     #[test]

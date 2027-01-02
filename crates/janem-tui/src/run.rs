@@ -18,6 +18,40 @@ use crate::app::{App, OverlayKind, Pane, Screen};
 use janem_discord::sign_in::Step;
 use janem_discord::{LoginDriver, LoginEvent, LoginRequest, Secret, SignIn};
 
+/// what the pump owes the screen after a batch of events
+///
+/// this replaces two `bool`s that meant "rebuild now" and "rebuild when the gather timer allows".
+/// both were bools, so a site that set the wrong one compiled and left a frame up to a gather
+/// late, and nothing about either name said which was which. the arms are in order of urgency and
+/// `raise` only ever goes up
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+enum Rebuild {
+    /// nothing that is drawn has changed
+    #[default]
+    Nothing,
+    /// something changed out of sight: a busy server says so hundreds of times a second and
+    /// nobody can see it that fast, so it waits for the gather timer
+    WhenDue,
+    /// something on screen changed, and the next frame should be built from it
+    Now,
+}
+
+impl Live {
+    /// say what the screen is owed, keeping the more urgent of the two
+    fn raise(&mut self, owed: Rebuild) {
+        self.rebuild = self.rebuild.max(owed);
+    }
+
+    /// whether the snapshot should be rebuilt now, given whether the gather timer has come round
+    fn wants(&self, due: bool) -> bool {
+        match self.rebuild {
+            Rebuild::Nothing => false,
+            Rebuild::WhenDue => due,
+            Rebuild::Now => true,
+        }
+    }
+}
+
 /// a running backend the interface reads from
 pub struct Live {
     /// the backend's cache, for rebuilding the snapshot
@@ -28,14 +62,11 @@ pub struct Live {
     pub connection: janem_discord::ConnectionState,
     /// heartbeat round trip, when there is one
     pub latency_ms: Option<u128>,
-    /// set when something arrived and the snapshot needs rebuilding
-    dirty: bool,
+    /// what the pump owes the screen: nothing, a rebuild when the gather timer allows, or one
+    /// now. one field rather than two flags, so raising the wrong one is a type error
+    rebuild: Rebuild,
     /// which emoji the ones of every server were listed from
     emoji_turn: Option<(u64, bool)>,
-    /// set when something happened that is not in the conversation being read: somebody came
-    /// online, or another channel is talking. a busy server says so hundreds of times a
-    /// second and nobody can see it that fast, so those are gathered up
-    stale: bool,
     /// when the snapshot was last rebuilt
     rebuilt: Option<std::time::Instant>,
     /// the server and the channel the snapshot was made for
@@ -75,6 +106,11 @@ impl Live {
     const GATHER: std::time::Duration = std::time::Duration::from_millis(300);
     /// how long the people of a big server can
     const CROWD: std::time::Duration = std::time::Duration::from_secs(2);
+    /// how many of the backend's events one turn takes before the keyboard gets a look in. a
+    /// burst bigger than this waits in the channel, where the next turn comes back for it: a
+    /// thousand events handled before the next key is read is a keyboard that stops answering
+    /// while discord catches up
+    const A_TURN: usize = 256;
 
     /// wrap the pieces a client hands out
     pub fn new(
@@ -86,8 +122,7 @@ impl Live {
             events,
             connection: janem_discord::ConnectionState::Connecting,
             latency_ms: None,
-            dirty: true,
-            stale: false,
+            rebuild: Rebuild::Now,
             rebuilt: None,
             people: None,
             arrived: false,
@@ -147,7 +182,10 @@ impl Live {
 
     /// drain what the backend has said since the last frame
     fn pump(&mut self, app: &mut App) {
-        while let Ok(event) = self.events.try_recv() {
+        for _ in 0..Self::A_TURN {
+            let Ok(event) = self.events.try_recv() else {
+                break;
+            };
             self.heard += 1;
             if let janem_discord::ClientEvent::MessageCreated { message, .. } = &event
                 && app.heard.len() < 3
@@ -157,7 +195,16 @@ impl Live {
             match event {
                 janem_discord::ClientEvent::Connection(state) => {
                     self.connection = state;
-                    self.dirty = true;
+                    self.raise(Rebuild::Now);
+                }
+                janem_discord::ClientEvent::OwnProfile { bio, pronouns } => {
+                    app.me_bio = bio;
+                    app.me_pronouns = pronouns;
+                    self.raise(Rebuild::Now);
+                }
+                janem_discord::ClientEvent::OwnGuildProfile { guild, pronouns } => {
+                    app.me_guild_pronouns = Some((guild, pronouns));
+                    self.raise(Rebuild::Now);
                 }
                 janem_discord::ClientEvent::Latency(duration) => {
                     self.latency_ms = Some(duration.as_millis());
@@ -240,6 +287,7 @@ impl Live {
                         .map(|message| {
                             hit_row(
                                 message.author.display_name().to_string(),
+                                &crate::adapter::clock(&message.timestamp),
                                 &self.cache.read(|cache| crate::adapter::line_of(cache, message)),
                                 &message.id.to_string(),
                             )
@@ -257,7 +305,7 @@ impl Live {
                     }
                 }
                 janem_discord::ClientEvent::GuildAcked { .. } => {
-                    self.dirty = true;
+                    self.raise(Rebuild::Now);
                 }
                 janem_discord::ClientEvent::ThreadCreated { thread_id, name, .. } => {
                     app.thread_open = Some((thread_id.to_string(), name));
@@ -266,7 +314,7 @@ impl Live {
                 janem_discord::ClientEvent::MembersFetched { guild_id, count } => {
                     let _ = (guild_id, count);
                     self.arrived = true;
-                    self.dirty = true;
+                    self.raise(Rebuild::Now);
                 }
                 janem_discord::ClientEvent::MessageUpdated { channel_id, message } => {
                     // a pin is an update to the message, so an open pin list is only as
@@ -279,9 +327,9 @@ impl Live {
                         self.pins_dirty = true;
                     }
                     if Some(channel_id) == self.channel {
-                        self.dirty = true;
+                        self.raise(Rebuild::Now);
                     } else {
-                        self.stale = true;
+                        self.raise(Rebuild::WhenDue);
                     }
                 }
                 janem_discord::ClientEvent::PinsChanged(channel) => {
@@ -289,24 +337,32 @@ impl Live {
                     // so a pin in somebody else's channel costs nothing
                     if app.reading_channel().as_deref() == Some(channel.to_string().as_str()) {
                         self.pins_dirty = true;
-                        self.dirty = true;
+                        self.raise(Rebuild::Now);
                     }
+                }
+                janem_discord::ClientEvent::Invite { code, .. } => {
+                    // the code is the whole point of asking, so it goes where it can be pasted
+                    // before the notice says so
+                    let link = invite_link(&code);
+                    let _ = crate::clipboard::copy(&link);
+                    app.notice = Some(format!("an invite, on the clipboard: {link}"));
+                    self.raise(Rebuild::Now);
                 }
                 janem_discord::ClientEvent::ThreadsChanged(_) => {
                     // the list is asked for again on the next tick rather than here: this
                     // only drains events, and a request is a thing the loop sends. one ask
                     // per burst, which the cooldown in take_threads_refresh is for
                     self.threads_dirty = true;
-                    self.dirty = true;
+                    self.raise(Rebuild::Now);
                 }
                 janem_discord::ClientEvent::Threads { threads, .. } => {
                     // the list is replaced rather than added to: discord answers with the
                     // threads that are active now, so one that has gone quiet is gone
                     self.threads = threads;
-                    self.dirty = true;
+                    self.raise(Rebuild::Now);
                 }
                 // they are in the cache by now, which is where the list is made from
-                janem_discord::ClientEvent::DirectMessages { .. } => self.dirty = true,
+                janem_discord::ClientEvent::DirectMessages { .. } => self.raise(Rebuild::Now),
                 janem_discord::ClientEvent::VoiceSpeaking { user_ids } => {
                 for row in &mut app.voice_members {
                     row.speaking = user_ids.iter().any(|id| *id == row.user_id);
@@ -317,13 +373,13 @@ impl Live {
                 if let Some((_, name)) = &app.watching {
                     app.notice = Some(if paused { format!("{name} paused the share") } else { format!("{name}'s share goes on") });
                 }
-                self.dirty = true;
+                self.raise(Rebuild::Now);
             }
             janem_discord::ClientEvent::WatchEnded { reason } => {
                 app.watching = None;
                 (app.preview, app.preview_big) = (None, false);
                 app.notice = reason.or(app.notice.take());
-                self.dirty = true;
+                self.raise(Rebuild::Now);
             }
             janem_discord::ClientEvent::Share { user_id, columns, rows, blocks, watched } => {
                 // there is one place to draw in, and what was asked for goes before a camera
@@ -342,7 +398,7 @@ impl Live {
                     .or_else(|| app.watching.as_ref().map(|(_, name)| name.clone()))
                     .unwrap_or_else(|| "someone".to_owned());
                 app.preview = Some(crate::app::Preview { name, columns, rows, blocks });
-                self.dirty = true;
+                self.raise(Rebuild::Now);
             }
             janem_discord::ClientEvent::VoiceMembers { channel_id, members } => {
                 // a camera that was put away leaves its last picture behind otherwise
@@ -422,13 +478,13 @@ impl Live {
                     app.notice = Some(format!("{who} is calling, {key} on the conversation answers"));
                     app.callers.push((who, "is calling"));
                 }
-                self.dirty = true;
+                self.raise(Rebuild::Now);
             }
             janem_discord::ClientEvent::FriendRequest { name } => {
                 let key = app.keymap.keys_label(Binding::RowActions);
                 app.notice = Some(format!("{name} wants to be friends: {key} on the dms row answers"));
                 app.callers.push((name, "wants to be friends"));
-                self.dirty = true;
+                self.raise(Rebuild::Now);
             }
             janem_discord::ClientEvent::Voice { state } => {
                     // taken out of the call by somebody else. one that is only now being
@@ -563,6 +619,9 @@ impl Live {
                     }
                 }
                 janem_discord::ClientEvent::Answer { rows } => {
+                    // the scope belongs to the ask that is answering: another question's rows
+                    // must not say they were found where they were not
+                    app.answers_scope = app.answers_wanted.take();
                     // asked for by hand, but not worth taking the box away from somebody
                     if app.editing {
                         app.notice = Some("the answer arrived while you were typing, ask again".to_owned());
@@ -575,11 +634,18 @@ impl Live {
                         }
                         app.open_overlay(OverlayKind::Answers);
                     }
-                    self.dirty = true;
+                    self.raise(Rebuild::Now);
                 }
                 janem_discord::ClientEvent::MentionForgotten(id) => {
                     app.forget_mention(id);
-                    self.dirty = true;
+                    self.raise(Rebuild::Now);
+                }
+                janem_discord::ClientEvent::GifCategories { categories } => {
+                    // the strip is the names only: the picture beside each one is what a
+                    // terminal would have to draw, and the name is what a search uses
+                    app.snapshot.gif_categories =
+                        categories.iter().map(|category| category.name.clone()).collect();
+                    self.raise(Rebuild::Now);
                 }
                 janem_discord::ClientEvent::Gifs { gifs, .. } => {
                     if app.overlay.as_ref().is_none_or(|overlay| overlay.kind != OverlayKind::Gifs) {
@@ -614,8 +680,9 @@ impl Live {
                     app.snapshot.pins = messages
                         .iter()
                         .map(|message| {
-                            hit_row(
+                            pin_row(
                                 message.author.display_name().to_string(),
+                                &crate::adapter::clock(&message.timestamp),
                                 &self.cache.read(|cache| crate::adapter::line_of(cache, message)),
                                 &message.id.to_string(),
                             )
@@ -650,7 +717,7 @@ impl Live {
                             text,
                         },
                     );
-                    self.dirty = true;
+                    self.raise(Rebuild::Now);
                 }
                 janem_discord::ClientEvent::AttachmentReady { message_id, url, path } => {
                     app.failed_media.remove(&url);
@@ -663,7 +730,7 @@ impl Live {
                         if let Some(row) = app
                             .downloads
                             .iter_mut()
-                            .find(|row| row.name == name && row.state == crate::app::DownloadState::Fetching)
+                            .find(|row| row.name == name && matches!(row.state, crate::app::DownloadState::Fetching { .. }))
                         {
                             row.state = state;
                         }
@@ -684,13 +751,13 @@ impl Live {
                             .or_default()
                             .push(path);
                     }
-                    self.dirty = true;
+                    self.raise(Rebuild::Now);
                 }
                 janem_discord::ClientEvent::SmallReady { url, path } => {
                     if app.sharp.borrow_mut().came(url, path) {
                         app.talk.borrow_mut().relay();
                     }
-                    self.dirty = true;
+                    self.raise(Rebuild::Now);
                 }
                 janem_discord::ClientEvent::UserSettings { folders } => {
                     // they start shut, the way a drawer does: a list of everything at once is
@@ -698,9 +765,28 @@ impl Live {
                     let first = app.folders.is_empty();
                     app.folders = folder_rows(&folders);
                     if first {
-                        app.closed_folders = app.folders.iter().filter_map(|folder| folder.id.clone()).collect();
+                        // the ones left open last time stay open: a folder shut is a folder
+                        // somebody shut, and that is what the config remembers
+                        let open = &app.settings.open_folders;
+                        app.closed_folders = app
+                            .folders
+                            .iter()
+                            .filter_map(|folder| folder.id.clone())
+                            .filter(|id| !open.contains(id))
+                            .collect();
                     }
-                    self.dirty = true;
+                    self.raise(Rebuild::Now);
+                }
+                janem_discord::ClientEvent::AttachmentProgress { filename, got, total } => {
+                    // the row says how far the file has got. only a row that is still fetching
+                    // takes a count: one that has landed keeps the path it landed at
+                    if let Some(row) = app.downloads.iter_mut().find(|row| {
+                        row.name == filename
+                            && matches!(row.state, crate::app::DownloadState::Fetching { .. })
+                    }) {
+                        row.state = crate::app::DownloadState::Fetching { got, total };
+                    }
+                    self.raise(Rebuild::Now);
                 }
                 janem_discord::ClientEvent::AttachmentFailed { message_id, url, reason } => {
                     // a picture that was only passed by is not worth a sentence, and a file
@@ -725,18 +811,19 @@ impl Live {
                 }
                 janem_discord::ClientEvent::MessageCreated { channel_id, .. }
                 | janem_discord::ClientEvent::MessageDeleted { channel_id, .. }
+                | janem_discord::ClientEvent::MessagesDeleted { channel_id, .. }
                 | janem_discord::ClientEvent::TypingStarted { channel_id, .. }
                     if Some(channel_id) != self.channel =>
                 {
-                    self.stale = true;
+                    self.raise(Rebuild::WhenDue);
                 }
                 janem_discord::ClientEvent::Jumped { message_id, read, .. } => {
                     self.refresh(app);
                     app.jumped(&message_id.to_string(), read);
                 }
                 janem_discord::ClientEvent::PresenceUpdated { .. }
-                | janem_discord::ClientEvent::Moved => self.stale = true,
-                _ => self.dirty = true,
+                | janem_discord::ClientEvent::Moved => self.raise(Rebuild::WhenDue),
+                _ => self.raise(Rebuild::Now),
             }
         }
 
@@ -748,21 +835,26 @@ impl Live {
         }
         // a server or a channel that was just moved to is shown now, out of what is held of
         // it already, rather than when discord next says something
-        self.dirty |= self.built.is_some_and(|built| built != selected(app));
+        if self.built.is_some_and(|built| built != selected(app)) {
+            self.raise(Rebuild::Now);
+        }
         let due = self.rebuilt.is_none_or(|at| at.elapsed() >= Self::GATHER);
         // discord says when somebody starts typing and never when they stop, so in a quiet
         // conversation nothing else would come to take the line down
         let waited = self.rebuilt.is_none_or(|at| at.elapsed() >= Self::TYPING);
-        self.stale |= waited && !app.snapshot.typing.is_empty();
+        if waited && !app.snapshot.typing.is_empty() {
+            self.raise(Rebuild::WhenDue);
+        }
         // nor when a timeout is over
-        self.dirty |= app.barred.and_then(janem_discord::Barred::until).is_some_and(|at| at <= app.clock());
-        if self.dirty || (self.stale && due) {
+        if app.barred.and_then(janem_discord::Barred::until).is_some_and(|at| at <= app.clock()) {
+            self.raise(Rebuild::Now);
+        }
+        if self.wants(due) {
             let arrived = self.arrived;
             self.refresh(app);
             if arrived {
                 suggest_found(app);
             }
-            self.dirty = false;
             self.rebuilt = Some(std::time::Instant::now());
         }
     }
@@ -798,6 +890,14 @@ impl Live {
         } else {
             app.reconnecting_since = None;
         }
+        // a session discord has refused is not something to sit and watch on the status
+        // line: the run ends and the sign-in screen comes up, which is the only place a
+        // person can do anything about it
+        if let crate::app::Connection::AuthFailed { reason } = &app.snapshot.connection
+            && !matches!(was, crate::app::Connection::AuthFailed { .. })
+        {
+            app.refused = Some(reason.clone());
+        }
         // the list of people is made again when somebody in it changed. in a big server
         // somebody always has, so there it is made again every other second at the most
         let crowd = guild.map(|id| (id, self.cache.read(|cache| cache.crowd(id))));
@@ -810,7 +910,7 @@ impl Live {
             _ => None,
         };
         self.arrived = false;
-        self.stale = kept == Some(true);
+        self.rebuild = if kept == Some(true) { Rebuild::WhenDue } else { Rebuild::Nothing };
         if kept.is_none() {
             self.people = crowd.map(|(id, now)| (id, now, std::time::Instant::now()));
         }
@@ -879,6 +979,9 @@ impl Live {
             app.guild_index = at;
         }
         app.guild_index = app.guild_index.min(app.snapshot.guilds.len().saturating_sub(1));
+        // the server that was open when janem was last used is opened once, the first time
+        // the list of them is here
+        app.restore_remembered_guild();
         if moved && !app.snapshot.channels.is_empty() {
             // the list is another server's now, and the cursor was a place in the old one. what
             // was made for that place is made again before anybody sees it
@@ -1091,10 +1194,15 @@ fn selected(app: &App) -> (Option<janem_discord::GuildId>, Option<janem_discord:
 pub enum Action {
     /// nothing beyond what already changed in the app
     None,
+    /// draw the whole screen again
+    Redraw,
     /// leave
     Quit,
     /// a question whose answer is a list
     Ask(janem_discord::Ask),
+    /// ask for this account's own profile, so the card can say what the bio is, and for
+    /// what the server being read shows, when one is open
+    OwnProfile { guild: Option<String> },
     /// what this account is called in the server being read
     Nickname { guild: String, nick: String },
     /// the pronouns this server shows on your profile in it
@@ -1123,6 +1231,8 @@ pub enum Action {
     },
     /// send this text to the selected channel
     Send(String),
+    /// make an invite to this channel and copy the link
+    Invite(String),
     /// load this channel's history
     SelectChannel(String),
     /// change a message you wrote
@@ -1226,6 +1336,11 @@ pub enum Action {
         /// which channel, or none to leave
         channel: Option<String>,
     },
+    /// deafen or undeafen yourself, which silences the call both ways
+    Deafen {
+        /// true to be deafened
+        on: bool,
+    },
     /// watch somebody's share in the call, or stop
     WatchShare {
         /// whose, or none to stop
@@ -1264,6 +1379,13 @@ pub enum Action {
         message: String,
         /// which answer
         answer: u32,
+    },
+    /// send the answers ticked in a poll's list, together
+    VotePollMany {
+        /// which message
+        message: String,
+        /// the answers, by id
+        answers: Vec<u32>,
     },
     /// narrow a forum's post list to one tag, or clear the filter
     ForumFilter,
@@ -1427,8 +1549,22 @@ pub enum Action {
         /// the name to save it under
         filename: String,
     },
+    /// say what the account is playing, or clear it
+    Playing {
+        /// what it is, or nothing to clear it
+        name: Option<String>,
+    },
     /// react to a message
     React {
+        /// where
+        channel: String,
+        /// which
+        message: String,
+        /// the emoji, unicode or `name:id`
+        emoji: String,
+    },
+    /// take your own reaction off, which is what picking it again means
+    Unreact {
         /// where
         channel: String,
         /// which
@@ -1512,6 +1648,80 @@ fn as_typed(mut key: KeyEvent) -> KeyEvent {
 
 pub fn handle_key(app: &mut App, key: KeyEvent) -> Action {
     let key = as_typed(key);
+    // a field of your own card is typed into where it sits: letters go into it, enter sends
+    // it the way the prompt would, and esc puts the card back the way it was. this comes
+    // before everything else, because while a field is being typed into the card is not a
+    // list to walk any more
+    if app.card_edit.is_some()
+        && app.overlay.as_ref().is_some_and(|overlay| overlay.kind == OverlayKind::Profile)
+    {
+        match key.code {
+            // a chord is not a letter: ctrl+a used to put an "a" in the field. shift is not
+            // touched, because a capital and a shifted mark are how they are typed
+            KeyCode::Char(ch)
+                if !ch.is_control()
+                    && !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                if let Some(text) = app.card_edit.as_mut() {
+                    text.push(ch);
+                }
+            }
+            KeyCode::Backspace => {
+                if let Some(text) = app.card_edit.as_mut() {
+                    text.pop();
+                }
+            }
+            KeyCode::Enter => {
+                let text = app.card_edit.take().unwrap_or_default();
+                app.card_field = None;
+                return pick_prompt(app, &text);
+            }
+            KeyCode::Esc => {
+                app.card_edit = None;
+                app.card_field = None;
+                app.editing_nickname = false;
+                app.editing_bio = false;
+                app.editing_pronouns = false;
+                app.editing_avatar = false;
+                app.editing_playing = false;
+                app.prompt_guild = None;
+            }
+            _ => {}
+        }
+        return Action::None;
+    }
+    // the next key pressed after the talk key is asked for is the talk key, whatever else it
+    // would have done: nothing else can be reached until one is pressed or the asking is put
+    // away, or the key that changes it could change something else on the way
+    // q puts a list away rather than the client: a box that takes letters keeps them for what
+    // is being typed, and one that does not should not end the session on a stray key
+    if let Some(open) = &app.overlay
+        && !open.kind.typed()
+        // the leader window takes the next key whatever else it would do, and q is a leader
+        // letter like any other: closing the window there would lose the chord being typed
+        && open.kind != OverlayKind::Leader
+        && key.code == KeyCode::Char('q')
+        && !key.modifiers.contains(KeyModifiers::CONTROL)
+        && !key.modifiers.contains(KeyModifiers::ALT)
+    {
+        app.close_overlay();
+        return Action::None;
+    }
+    if app.capturing_key {
+        if app.keymap.lookup(&key) == Some(Binding::Dismiss) {
+            app.capturing_key = false;
+            app.close_overlay();
+            app.notice = Some("the talk key is unchanged".to_owned());
+        } else {
+            let held = crate::keymap::Key {
+                code: key.code,
+                ctrl: key.modifiers.contains(KeyModifiers::CONTROL),
+                alt: key.modifiers.contains(KeyModifiers::ALT),
+            };
+            app.set_talk_key(held);
+        }
+        return Action::None;
+    }
     // letting a key go is not doing something else
     let key = if repeats(app, &key) { KeyEvent::new(key.code, key.modifiers) } else { key };
     if key.kind == KeyEventKind::Press {
@@ -1570,6 +1780,12 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
 
     if ctrl && key.code == KeyCode::Char('c') {
+        // what is in front is a popup, so ctrl+c puts it away rather than the client: quitting
+        // is still one press when there is nothing over the screen
+        if app.overlay.is_some() {
+            app.close_overlay();
+            return Action::None;
+        }
         return Action::Quit;
     }
 
@@ -1582,7 +1798,11 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
     // a key that opens a chord does nothing on its own: it waits for its letter, and the
     // press after it is read as the chord rather than as text in the box
     if app.chord.is_none() {
-        if let Some(prefix) = app.keymap.chord_prefix(&key) {
+        // the leader window takes the next key whatever else it would do, and a chord's first
+        // key is one of them: ctrl+x can start a leader chord as well as a chord
+        if !app.leader
+            && let Some(prefix) = app.keymap.chord_prefix(&key)
+        {
             app.notice = Some(format!("{prefix} then a letter, ? lists the keys"));
             app.chord = Some(prefix);
             return Action::None;
@@ -1599,6 +1819,28 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
         return match app.keymap.chord(&prefix, letter) {
             Some(crate::keymap::Binding::RemoveLastAttachment) => take_last_file(app),
             Some(crate::keymap::Binding::CopyChannelId) => copy_channel_id(app),
+        Some(crate::keymap::Binding::CloseThread) => close_thread(app),
+        Some(crate::keymap::Binding::ArchivedThreads) => archived_threads(app),
+        Some(crate::keymap::Binding::ReadChannel) => read_channel(app),
+        Some(crate::keymap::Binding::LeaveServer) => ask_to_leave(app),
+        Some(crate::keymap::Binding::ServerNews) => toggle_server_news(app),
+        Some(crate::keymap::Binding::LockThread) => toggle_thread_lock(app),
+        Some(crate::keymap::Binding::PinPost) => pin_post_under_keys(app),
+        Some(crate::keymap::Binding::MoveToRoom) => open_move_rooms(app),
+        Some(crate::keymap::Binding::ThreadNews) => open_thread_news(app),
+        // the mentions list is a question the client answers, so the key hands it the same one
+        // the row hands it
+        Some(crate::keymap::Binding::MentionsInbox) => Action::Ask(janem_discord::Ask::Mentions(None)),
+        Some(crate::keymap::Binding::DeleteThread) => ask_to_delete_thread(app),
+        Some(crate::keymap::Binding::QuietThread) => open_quiet_lengths(app),
+        Some(crate::keymap::Binding::ServerLevels) => open_server_levels(app),
+        Some(crate::keymap::Binding::ServerMute) => server_mute_under_keys(app),
+        Some(crate::keymap::Binding::ServerDeafen) => server_deafen_under_keys(app),
+        Some(crate::keymap::Binding::Disconnect) => disconnect_under_keys(app),
+        Some(crate::keymap::Binding::RingAgain) => ring_again(app),
+        Some(crate::keymap::Binding::ThreadPace) => open_pace_lengths(app),
+            Some(crate::keymap::Binding::OwnProfile) => open_own_card(app),
+            Some(crate::keymap::Binding::SettingsParts) => toggle_settings_parts(app),
             Some(other) => {
                 app.notice = Some(format!("{} has no chord yet", other.name()));
                 Action::None
@@ -1648,12 +1890,15 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                 typed.push(ch);
                 typed
             }
+            // a chord may begin with a key that is not a letter, so any other key is written
+            // the way the file writes one: ctrl+x, alt+g, f2
             _ => {
-                app.leader = false;
-                app.leader_typed.clear();
-                app.close_overlay();
-                app.notice = Some("that is not a leader key".to_owned());
-                return Action::None;
+                let mut typed = app.leader_typed.clone();
+                if !typed.is_empty() {
+                    typed.push(' ');
+                }
+                typed.push_str(&crate::keymap::Key::written(&key));
+                typed
             }
         };
         match app.keymap.leader_step(&chord) {
@@ -1722,6 +1967,26 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
         }
     }
 
+    // the four panes answer to 1 to 4, in the order they are drawn. a number that voted
+    // for an answer above never reaches this, so a poll under the cursor keeps the digits it
+    // was given, and a number typed into the box is text like any other
+    if !app.editing
+        && app.overlay.is_none()
+        && key.modifiers.is_empty()
+        && let KeyCode::Char(digit @ '1'..='4') = key.code
+    {
+        let pane = match digit {
+            '1' => Pane::Guilds,
+            '2' => Pane::Channels,
+            '3' => Pane::Messages,
+            _ => Pane::Members,
+        };
+        // a jump into a pane nobody can see would be a jump into the dark
+        app.show(pane);
+        app.focus = pane;
+        return Action::None;
+    }
+
     // an open overlay takes the keyboard first
     if let Some((kind, typing)) =
         app.overlay.as_ref().map(|overlay| (overlay.kind, overlay.typing()))
@@ -1749,6 +2014,77 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
         if kind.typed() && app.keymap.lookup_in_composer(&key) == Some(Binding::PasteClipboard) {
             return paste_clipboard(app);
         }
+        // a row with levels moves with the arrows, without going into it and back: the row
+        // under the cursor says it takes them, so pressing one does what it says
+        // the gif picker's strip walks with the arrows: right and left move along the kinds of
+        // gif, and what the box holds becomes what that kind holds
+        if matches!(key.code, KeyCode::Left | KeyCode::Right)
+            && kind == OverlayKind::Gifs
+            && !app.snapshot.gif_categories.is_empty()
+        {
+            let step = if key.code == KeyCode::Right { 1 } else { -1 };
+            return gif_along_strip(app, step);
+        }
+        if matches!(key.code, KeyCode::Left | KeyCode::Right) && kind == OverlayKind::Settings {
+            let step = if key.code == KeyCode::Right { 1 } else { -1 };
+            let on = app.overlay.as_ref().and_then(|overlay| {
+                overlay.filtered().get(overlay.selected).map(|item| item.label.clone())
+            });
+            let mut action = Action::None;
+            match on.as_deref() {
+                Some("images") => {
+                    let said = app.cycle_pictures(step);
+                    app.notice = Some(said);
+                }
+                Some("status") => {
+                    if let Some(next) = app.step_choice(crate::app::Choice::Status, step) {
+                        app.notice = Some(format!("status: {next}"));
+                        action = Action::SetPresence {
+                            status: next,
+                            activity: app.settings.activity.clone(),
+                        };
+                    }
+                }
+                Some("notifications") => {
+                    if let Some(next) = app.step_choice(crate::app::Choice::Notifications, step) {
+                        app.notice = Some(format!("notifications: {next}"));
+                    }
+                }
+                Some("messages kept") => {
+                    if let Some(next) = app.step_choice(crate::app::Choice::Cache, step) {
+                        app.notice = Some(format!("messages kept: {next}"));
+                    }
+                }
+                // the arrows are not the key of a row that is not a level, and saying so
+                // would be noise on every other row of the list
+                _ => return Action::None,
+            }
+            let at = app.overlay.as_ref().map(|overlay| overlay.selected).unwrap_or(0);
+            app.open_overlay(OverlayKind::Settings);
+            if let Some(overlay) = &mut app.overlay {
+                overlay.selected = at;
+            }
+            return action;
+        }
+        // the arrows walk what is typed rather than the list, so a correction three words
+        // back is three presses away instead of a retype
+        if kind.filters() {
+            match key.code {
+                KeyCode::Left => {
+                    if let Some(overlay) = &mut app.overlay {
+                        overlay.move_cursor(-1);
+                    }
+                    return Action::None;
+                }
+                KeyCode::Right => {
+                    if let Some(overlay) = &mut app.overlay {
+                        overlay.move_cursor(1);
+                    }
+                    return Action::None;
+                }
+                _ => {}
+            }
+        }
         let page = (app.popup_rows.borrow().len() / 2).max(1) as isize;
         let step = match (wanted, key.code) {
             (Some(Binding::MoveUp), _) | (_, KeyCode::Up) => Some(-1),
@@ -1763,34 +2099,273 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
             }
             return Action::None;
         }
+        // the ends of a long list are one key away rather than a page at a time
+        match key.code {
+            // a line that can only be typed at its end is a line a typo is retyped in, so
+            // where there is a line the ends keys walk it and leave the list alone
+            KeyCode::Home if kind.filters() => {
+                if let Some(overlay) = &mut app.overlay {
+                    overlay.set_cursor(0);
+                }
+                return Action::None;
+            }
+            KeyCode::End if kind.filters() => {
+                if let Some(overlay) = &mut app.overlay {
+                    overlay.set_cursor(usize::MAX);
+                }
+                return Action::None;
+            }
+            KeyCode::Home => {
+                if let Some(overlay) = &mut app.overlay {
+                    overlay.select_first();
+                }
+                return Action::None;
+            }
+            KeyCode::End => {
+                if let Some(overlay) = &mut app.overlay {
+                    overlay.select_last();
+                }
+                return Action::None;
+            }
+            // and q leaves a list the way esc does, because a list that only leaves on the
+            // one key somebody does not press is a list that feels stuck. where a line is
+            // being typed in, a q is a q
+            _ if !typing && wanted == Some(Binding::Quit) => {
+                app.forget_pending();
+                app.close_overlay();
+                return Action::None;
+            }
+            _ => {}
+        }
+        // the key that belongs to this overlay, if one does, is looked up once: an arm below
+        // asks for one by name rather than repeating the lookup, and a key with no scope
+        // answers nothing here
+        let in_scope = app.keymap.lookup_in_scope(&key, kind.scope());
         match key.code {
             // the inbox answers "what is waiting" for everywhere or for one server, and
             // the thread list answers it for the server or for one channel: tab asks the
             // other question in both
-            KeyCode::Tab if kind == OverlayKind::Threads => {
+            _ if kind == OverlayKind::Threads && in_scope == Some(Binding::Narrow) => {
                 app.toggle_threads_scope();
                 return Action::None;
             }
-            KeyCode::Delete if kind == OverlayKind::Answers => {
+            // a row of the inbox is a mention or a dm that has been read: delete marks it
+            // read here and tells discord, so it stops being waiting news
+            // the downloads list only grows, so a key takes off the ones that are finished.
+            // it is that list's own key, read from [scope.downloads], rather than delete
+            // itself: the inbox's delete tells discord to forget a row and this one only
+            // takes a row off a list, so the two are separate keys and either can be moved
+            _ if app
+                .keymap
+                .lookup_in_scope(&key, kind.scope())
+                .is_some_and(|binding| binding == crate::keymap::Binding::ClearFinished) =>
+            {
+                let gone = app.forget_finished_downloads();
+                app.notice = Some(match gone {
+                    0 => "nothing finished to clear".to_owned(),
+                    1 => "one finished download cleared".to_owned(),
+                    many => format!("{many} finished downloads cleared"),
+                });
+                let at = app.overlay.as_ref().map(|overlay| overlay.selected).unwrap_or(0);
+                app.open_overlay(OverlayKind::Downloads);
+                if let Some(overlay) = &mut app.overlay {
+                    overlay.selected = at;
+                    overlay.clamp_selection();
+                }
+                return Action::None;
+            }
+            // a poll's list is ticked with space and the list stays up, because the ticks
+            // are the point and one press should not put it away
+            _ if app
+                .keymap
+                .lookup_in_scope(&key, kind.scope())
+                .is_some_and(|binding| binding == crate::keymap::Binding::TickPoll) =>
+            {
+                tick_poll(app);
+                return Action::None;
+            }
+            // a key that belongs to this overlay is read from the overlay's own table, so the
+            // same key can mean something else out in the lists
+            // the key belongs to two lists now - the inbox and the answers list - so the arm
+            // says which one it is reading rather than leaving that to the scope alone
+            _ if kind == OverlayKind::Inbox
+                && app
+                    .keymap
+                    .lookup_in_scope(&key, kind.scope())
+                    .is_some_and(|binding| binding == crate::keymap::Binding::ForgetRow) =>
+            {
+                return match app.forget_inbox_row() {
+                    Some(id) => Action::Chore(janem_discord::Chore::Forget(id)),
+                    None => Action::None,
+                };
+            }
+            // a row of the answers list is a mention too, and taking it off tells discord the
+            // same way the inbox's does, so it is the same key read in another list
+            _ if kind == OverlayKind::Answers && in_scope == Some(Binding::ForgetRow) => {
                 let on = app.overlay.as_ref().map(|overlay| overlay.selected);
                 let row = on.and_then(|at| app.answers.get(at)).filter(|row| row.mention);
                 let Some(id) = row.and_then(|row| row.message) else { return Action::None };
                 app.forget_mention(id);
                 return Action::Chore(janem_discord::Chore::Forget(id));
             }
-            KeyCode::Tab if kind == OverlayKind::Inbox => {
+            // your own card has two halves and tab is how the other one is asked for: the
+            // fields of the account and the ones this server keeps are not the same fields
+            _ if app
+                .snapshot
+                .members
+                .get(app.member_index)
+                .is_some_and(|member| member.id == app.snapshot.me_id)
+                && app
+                    .keymap
+                    .lookup_in_scope(&key, kind.scope())
+                    .is_some_and(|binding| binding == crate::keymap::Binding::OtherHalf) =>
+            {
+                app.card_here = !app.card_here;
+                let at = app.overlay.as_ref().map(|overlay| overlay.selected).unwrap_or(0);
+                app.open_overlay(OverlayKind::Profile);
+                if let Some(overlay) = &mut app.overlay {
+                    overlay.selected = at;
+                    overlay.clamp_selection();
+                }
+                return Action::None;
+            }
+            // tab moves between the two answers of a question waiting to be answered, rather
+            // than walking the list: there are only ever two, and the list is the question
+            _ if kind == OverlayKind::RowActions
+                && app.chore_asked.is_some()
+                && in_scope == Some(Binding::AnswerNext) =>
+            {
+                if let Some(overlay) = &mut app.overlay {
+                    let rows = overlay.items.len().max(1);
+                    overlay.selected = (overlay.selected + 1) % rows;
+                }
+                return Action::None;
+            }
+            _ if kind == OverlayKind::Inbox && in_scope == Some(Binding::Narrow) => {
                 app.toggle_inbox_scope();
+                return Action::None;
+            }
+            // the search box asks the channel as the words are typed. tab asks the whole
+            // server instead, and says so on the box while it is on
+            _ if kind == OverlayKind::Search && in_scope == Some(Binding::Narrow) => {
+                use crate::app::SearchScope;
+                // the box looks at the channel it was opened on, then the whole server, then
+                // the people in it, and round again
+                app.search_scope = match app.search_scope {
+                    SearchScope::Channel => SearchScope::Server,
+                    SearchScope::Server => SearchScope::People,
+                    SearchScope::People => SearchScope::Channel,
+                };
+                // the box is closed by the time the ask goes out, so where it was opened is
+                // kept now, while there is still a channel to read it from
+                app.search_channel = app.reading_channel().or(app.search_channel.take());
+                let scope = app.search_scope;
+                let title = match scope {
+                    SearchScope::Server => "search everywhere".to_owned(),
+                    SearchScope::People => "search the people".to_owned(),
+                    SearchScope::Channel => format!("search in #{}", app.snapshot.channel_name),
+                };
+                let narrow = app.keymap.first_label(Binding::Narrow);
+                let hint = match scope {
+                    SearchScope::Server => format!("enter asks the whole server   {narrow} the people"),
+                    SearchScope::People => {
+                        format!("the list narrows to the people here   {narrow} this channel")
+                    }
+                    SearchScope::Channel => format!("the list narrows as you type   {narrow} everywhere"),
+                };
+                // the people are already here, so turning the box to them fills the list and
+                // asks discord nothing; turning it back puts the hits it had back
+                let rows: Vec<crate::app::OverlayItem> = match scope {
+                    SearchScope::People => app
+                        .snapshot
+                        .members
+                        .iter()
+                        .map(|member| crate::app::OverlayItem {
+                            label: member.name.clone(),
+                            key: None,
+                            description: Some(member.id.clone()),
+                        })
+                        .collect(),
+                    _ => app
+                        .snapshot
+                        .search_results
+                        .iter()
+                        .map(|(id, label)| crate::app::OverlayItem {
+                            label: label.clone(),
+                            key: None,
+                            description: Some(id.clone()),
+                        })
+                        .collect(),
+                };
+                if let Some(overlay) = &mut app.overlay {
+                    overlay.title = Some(title);
+                    overlay.hint = Some(hint);
+                    overlay.items = rows;
+                    overlay.selected = 0;
+                }
                 return Action::None;
             }
             // closing and picking are in the file as well, so a list is picked and left
             // with the keys it says rather than with keys only the code knows. on a line that
             // is typed in, a letter the file gave to closing is a letter, so esc closes
             // there whatever the file says: a popup must never trap anybody
+            // marking read in the inbox is about the row under the cursor rather than a whole
+            // server: it acks that message's channel up to it and puts the list away, because a
+            // row that has been read has nothing left to do in a list of what is waiting
+            _ if kind == OverlayKind::Inbox && wanted == Some(Binding::Acknowledge) => {
+                let row = app.overlay.as_ref().and_then(|overlay| {
+                    overlay.filtered().get(overlay.selected).map(|item| crate::app::OverlayItem {
+                        label: item.label.clone(),
+                        key: item.key.clone(),
+                        description: item.description.clone(),
+                    })
+                });
+                let Some((channel, message)) = row
+                    .and_then(|item| item.description)
+                    .and_then(|said| {
+                        said.split_once(':').map(|(channel, message)| {
+                            (channel.to_owned(), message.to_owned())
+                        })
+                    })
+                else {
+                    return Action::None;
+                };
+                app.forget_inbox_row();
+                app.close_overlay();
+                app.notice = Some("marked read up to that one".to_owned());
+                return Action::Ack { channel, message };
+            }
+            // a digit gives the reaction on that row without walking to it: the list is long
+            // and the one wanted is usually a few rows down, which is how the reference does it.
+            // nought is the tenth, the key a poll's last answer takes, so the tenth row is one
+            // key away like the nine above it
+            KeyCode::Char(digit @ '0'..='9') if kind == OverlayKind::Reactions => {
+                let at = if digit == '0' { 9 } else { digit as usize - '1' as usize };
+                let row = app.overlay.as_ref().and_then(|overlay| {
+                    let rows = overlay.filtered();
+                    rows.get(at).map(|item| crate::app::OverlayItem {
+                        label: item.label.clone(),
+                        key: item.key.clone(),
+                        description: item.description.clone(),
+                    })
+                });
+                let Some(item) = row else {
+                    app.notice = Some("that row is not there".to_owned());
+                    return Action::None;
+                };
+                if let Some(overlay) = &mut app.overlay {
+                    overlay.selected = at;
+                }
+                return pick_reaction(app, Some(&item));
+            }
             _ if wanted == Some(Binding::Dismiss) || (typing && key.code == KeyCode::Esc) => {
+                app.forget_pending();
                 app.close_overlay();
                 if !app.editing {
                     app.cancel_edit();
                 }
+                // a prompt left without an answer still gives the card back
+                app.return_to_card();
                 return Action::None;
             }
             _ if wanted == Some(Binding::PinEmoji) => {
@@ -1802,7 +2377,14 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
             }
             KeyCode::Backspace if kind.filters() => {
                 if let Some(overlay) = &mut app.overlay {
-                    overlay.query.pop();
+                    overlay.erase_before();
+                    overlay.selected = 0;
+                }
+                return search_action(app);
+            }
+            KeyCode::Delete if kind.filters() => {
+                if let Some(overlay) = &mut app.overlay {
+                    overlay.erase_at();
                     overlay.selected = 0;
                 }
                 return search_action(app);
@@ -1814,7 +2396,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
         };
         if kind.filters() {
             if let Some(overlay) = &mut app.overlay {
-                overlay.query.push(letter);
+                overlay.type_at_cursor(&letter.to_string());
                 overlay.selected = 0;
             }
             return search_action(app);
@@ -2024,7 +2606,10 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                         app.notice = Some(if title.is_empty() || body.is_empty() {
                             "a post needs a title line and the post under it".to_owned()
                         } else if untagged {
-                            "a post here needs a tag, tab picks one".to_owned()
+                            format!(
+                                "a post here needs a tag, {} picks one",
+                                app.keymap.first_label(Binding::Complete)
+                            )
                         } else {
                             format!("the title is {} characters and discord takes 100", title.chars().count())
                         });
@@ -2162,7 +2747,7 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
                     } else {
                         "the files are kept, enter retries"
                     };
-                    app.notice = Some(format!("not connected - {what}"));
+                    app.wrong(format!("not connected - {what}"));
                     app.composer = text;
                     app.composer_at = None;
                     app.editing = true;
@@ -2295,12 +2880,281 @@ fn key_press(app: &mut App, key: KeyEvent) -> Action {
 }
 
 /// pick the row under the cursor of the popup that is open
+/// mark the channel under the keys read, which is the row the chores list had and nothing else
+fn read_channel(app: &mut App) -> Action {
+    let Some(channel) = app
+        .reading_channel()
+        .and_then(|id| id.parse::<u64>().ok())
+        .map(janem_discord::ChannelId)
+    else {
+        app.notice = Some("open a channel first".to_owned());
+        return Action::None;
+    };
+    // the badges go now and the line says so, the way the acknowledge key does
+    app.notice = Some("marking the channel read".to_owned());
+    Action::Chore(janem_discord::Chore::Read(channel))
+}
+
+/// the closed threads in the channel under the keys: a list of its own, which is where the
+/// chores row for it went
+fn archived_threads(app: &mut App) -> Action {
+    let Some(channel) = app
+        .reading_channel()
+        .and_then(|id| id.parse::<u64>().ok())
+        .map(janem_discord::ChannelId)
+    else {
+        app.notice = Some("open a channel first".to_owned());
+        return Action::None;
+    };
+    Action::Ask(janem_discord::Ask::Archived(channel, None))
+}
+
+/// leave the server under the keys, which the chores list offered and no key reached. the
+/// list is where it was found, so the chord is the way to it; the question it asks is what
+/// keeps it from being a key somebody presses by accident, because leaving takes an
+/// invitation to undo
+pub fn ask_to_leave(app: &mut App) -> Action {
+    let Some((id, name)) = app
+        .selected_guild()
+        .filter(|row| row.id != "dm")
+        .map(|row| (row.id.clone(), row.name.clone()))
+    else {
+        app.notice = Some("there is no server under the keys".to_owned());
+        return Action::None;
+    };
+    if id.parse::<u64>().is_err() {
+        app.notice = Some("this is not a server".to_owned());
+        return Action::None;
+    }
+    // one question at a time: another question's answer is dropped, because the row that
+    // says yes here is not the row that says yes there
+    forget_questions(app);
+    app.leaving_server = Some(id);
+    app.open_overlay(OverlayKind::Confirm);
+    if let Some(overlay) = &mut app.overlay {
+        // the confirmation is the one the delete uses, and its rows are the delete's unless
+        // they are replaced: leaving is not a delete, and its answer must not read like one
+        overlay.items = vec![
+            crate::app::OverlayItem {
+                label: "no, stay in it".to_owned(),
+                key: Some("n".to_owned()),
+                description: Some("nothing happens".to_owned()),
+            },
+            crate::app::OverlayItem {
+                label: "yes, leave it".to_owned(),
+                key: Some("y".to_owned()),
+                description: Some("needs an invitation".to_owned()),
+            },
+        ];
+        overlay.selected = 0;
+        overlay.title = Some(format!("leave {name}"));
+        // the box's own hint says what a yes does, and the confirmation's says it deletes:
+        // nothing here deletes anything, so it says what the keys do instead
+        overlay.hint = Some("y leaves it   esc stays".to_owned());
+    }
+    app.notice = Some(format!("leave {name}? y says yes, esc stays"));
+    Action::None
+}
+
+/// turn the server's news off, or back on: the row in its list says which way it stands, and
+/// this says the same thing in the status line, so a key pressed without the list open still
+/// reports what it did
+pub fn toggle_server_news(app: &mut App) -> Action {
+    let Some(id) = app.selected_guild().filter(|row| row.id != "dm").map(|row| row.id.clone()) else {
+        app.notice = Some("there is no server under the keys".to_owned());
+        return Action::None;
+    };
+    let Ok(guild) = id.parse::<u64>().map(janem_discord::GuildId) else {
+        app.notice = Some("this is not a server".to_owned());
+        return Action::None;
+    };
+    // off is the level discord calls only mentions, which is what the row calls news off
+    let off = app.standings.get(&guild.0).and_then(|now| now.level) == Some(2);
+    let level = if off { 0 } else { 2 };
+    app.notice = Some(if off { "turning the news for this server back on" } else { "turning the news for this server off" }.to_owned());
+    Action::Chore(janem_discord::Chore::ServerNews(guild, level))
+}
+
+/// lock the thread under the keys, or open it again. the list offers lock and unlock as two
+/// rows for one state that goes both ways; this is the one key for it, and it says which way
+/// it went because the row it stands for is whichever of the two the state calls for
+pub fn toggle_thread_lock(app: &mut App) -> Action {
+    let Some(thread) = about_here(app) else {
+        app.notice = Some("open a thread first".to_owned());
+        return Action::None;
+    };
+    let locked = app.standings.get(&thread.0).is_some_and(|now| now.locked);
+    app.notice = Some(if locked { "opening the thread again" } else { "locking the thread" }.to_owned());
+    Action::Chore(janem_discord::Chore::Lock(thread, !locked))
+}
+
+/// the news levels for the thread under the keys, opened in the box the row opens them in. the
+/// server's own levels are a key of their own, one level up
+pub fn open_thread_news(app: &mut App) -> Action {
+    let rows = thread_news_rows(app);
+    if rows.is_empty() {
+        app.notice = Some("there is no thread under the keys to tell you about".to_owned());
+        return Action::None;
+    }
+    app.chores = rows;
+    app.dim_chores.clear();
+    app.open_overlay(OverlayKind::RowActions);
+    if let Some(overlay) = &mut app.overlay {
+        overlay.title = Some("notify me".to_owned());
+    }
+    Action::None
+}
+
+/// every property of the thread under the keys in one list, so there is one place to look: its
+/// name, its slow mode and its quiet time. picking a row hands off to the same step the separate
+/// rows and keys take, so the form is a way in rather than a second way to change anything
+/// the thread under the keys, as the snapshot has it, for the values the form says
+fn thread_here(app: &App) -> Option<&crate::app::ThreadRow> {
+    let id = about_here(app)?.0.to_string();
+    app.snapshot.threads.iter().find(|row| row.id == id)
+}
+
+/// whether the thread under the keys was posted in a forum, which is the only place a thread
+/// carries tags at all
+fn in_a_forum(app: &App) -> bool {
+    thread_here(app).is_some_and(|row| {
+        !row.tags.is_empty()
+            || app
+                .snapshot
+                .channels
+                .iter()
+                .any(|channel| channel.id == row.parent_id && channel.is_forum)
+    })
+}
+
+pub fn open_thread_form(app: &mut App) -> Action {
+    if about_here(app).is_none() {
+        app.notice = Some("open a thread first".to_owned());
+        return Action::None;
+    }
+    // a post in a forum carries the forum's tags and a thread anywhere else carries none, so the
+    // row is there exactly where there is something for it to say
+    let mut chores = vec![("the name".to_owned(), Action::None)];
+    if in_a_forum(app) {
+        chores.push(("the tags".to_owned(), Action::None));
+    }
+    chores.push(("the slow mode".to_owned(), Action::None));
+    chores.push(("the quiet time".to_owned(), Action::None));
+    app.chores = chores;
+    app.dim_chores.clear();
+    app.open_overlay(OverlayKind::RowActions);
+    if let Some(overlay) = &mut app.overlay {
+        overlay.title = Some("this thread".to_owned());
+    }
+    Action::None
+}
+
+/// the tags a post carries, each to be put on or taken off, in the box the row list opens them in.
+/// the rows are the forum's own, so this is the list the post's row opens; a thread read without
+/// its forum open has none to offer, and says so rather than opening an empty box
+pub fn open_thread_tags(app: &mut App) -> Action {
+    let Some(thread) = about_here(app) else {
+        app.notice = Some("open a thread first".to_owned());
+        return Action::None;
+    };
+    let rows = tag_chores(app, janem_discord::ChannelId(thread.0));
+    if rows.is_empty() {
+        app.notice = Some("the tags are changed from the forum the post was made in".to_owned());
+        return Action::None;
+    }
+    app.chores = rows;
+    app.dim_chores.clear();
+    app.open_overlay(OverlayKind::RowActions);
+    if let Some(overlay) = &mut app.overlay {
+        overlay.title = Some("the tags".to_owned());
+    }
+    Action::None
+}
+
+/// the rooms a person in a call can be moved to, opened in the box the row list opens them in,
+/// the way the hush lengths are. the person is the one the keys are on in the call being read
+pub fn open_move_rooms(app: &mut App) -> Action {
+    let rows = move_rows(app);
+    if rows.is_empty() {
+        app.notice = Some("there is nobody in a call here to move".to_owned());
+        return Action::None;
+    }
+    // the title says who is going, because the rooms alone do not say whose move this is
+    let who = app.voice_members.get(app.voice_index).map(|member| member.name.clone());
+    app.chores = rows;
+    app.dim_chores.clear();
+    app.open_overlay(OverlayKind::RowActions);
+    if let Some(overlay) = &mut app.overlay {
+        overlay.title = Some(match who {
+            Some(name) => format!("move {name} to"),
+            None => "move to".to_owned(),
+        });
+    }
+    Action::None
+}
+
+/// pin the post under the keys in its forum, or take the pin off. the pin sits on the post the
+/// cursor is on, so this is the row's own toggle and needs nothing but the keys
+pub fn pin_post_under_keys(app: &mut App) -> Action {
+    let Some(thread) = about_here(app) else {
+        app.notice = Some("open a thread first".to_owned());
+        return Action::None;
+    };
+    let pinned = app.standings.get(&thread.0).is_some_and(|now| now.pinned);
+    app.notice = Some(if pinned { "taking the pin off" } else { "pinning the post" }.to_owned());
+    Action::Chore(janem_discord::Chore::PinPost(thread, !pinned))
+}
+
+/// forget whatever question was open, so one put away with esc leaves nothing behind for
+/// the next answer to be read as. every opener calls this before it sets its own
+fn forget_questions(app: &mut App) {
+    app.confirming = None;
+    app.leaving_server = None;
+    app.deleting_thread = None;
+}
+
+/// delete the thread under the keys, after asking. deleting cannot be taken back and the
+/// thread takes its posts with it, so it asks the way leaving a server does
+pub fn ask_to_delete_thread(app: &mut App) -> Action {
+    let Some(thread) = about_here(app) else {
+        app.notice = Some("open a thread first".to_owned());
+        return Action::None;
+    };
+    // the name is the thread's own when it is open, and the post's title when the keys are on
+    // a post in a forum, because that is what is being deleted
+    let name = app
+        .thread_open
+        .as_ref()
+        .filter(|(id, _)| id.parse::<u64>().ok() == Some(thread.0))
+        .map(|(_, name)| name.clone())
+        .or_else(|| app.snapshot.posts.get(app.post_index).map(|post| post.title.clone()))
+        .unwrap_or_else(|| "this thread".to_owned());
+    forget_questions(app);
+    app.deleting_thread = Some(thread.0.to_string());
+    app.open_overlay(OverlayKind::Confirm);
+    if let Some(overlay) = &mut app.overlay {
+        overlay.selected = 0;
+        overlay.title = Some(format!("delete {name}"));
+        overlay.hint = Some("y deletes it   esc keeps it".to_owned());
+    }
+    app.notice = Some(format!("delete {name}? y says yes, esc keeps it"));
+    Action::None
+}
+
 fn pick_overlay(app: &mut App, kind: OverlayKind) -> Action {
     // the people list is the one overlay where the pick adds a person instead of
     // closing, because picking several is the whole point of it
     if kind == OverlayKind::People {
         return pick_people(app);
     }
+    // a pick is a decision, so the list behind the actions is not put back over what the
+    // pick opened. the list itself is kept, because a pick that opens somebody's actions is
+    // the one case where it does come back
+    app.back_to = None;
+    let list = app.overlay.clone();
+    // the rows of the list being picked from, kept in case the pick opens a second list: going
+    // back to it has to put its own rows back with it
+    let rows_before = app.chores.clone();
     let picked = app
         .overlay
         .as_ref()
@@ -2309,8 +3163,15 @@ fn pick_overlay(app: &mut App, kind: OverlayKind) -> Action {
     // with it
     let typed = app.overlay.as_ref().map(|overlay| overlay.query.clone()).unwrap_or_default();
     app.close_overlay();
-    match kind {
+    let action = match kind {
         OverlayKind::Actions => pick_message_action(app, picked.as_ref()),
+        // the overlay is closed by now, so the row it was on is read from the copy taken
+        // before it went
+        OverlayKind::Onboarding => {
+            let at = list.as_ref().map(|overlay| overlay.selected).unwrap_or(0);
+            pick_onboarding(app, at)
+        }
+        OverlayKind::Poll => pick_poll(app, picked.as_ref()),
         OverlayKind::RowActions => pick_chore(app, picked.as_ref()),
         OverlayKind::Answers => pick_answer(app, picked.as_ref()),
         OverlayKind::Switcher => pick_switcher(app, picked.as_ref()),
@@ -2322,6 +3183,49 @@ fn pick_overlay(app: &mut App, kind: OverlayKind) -> Action {
         OverlayKind::Inbox => pick_inbox(app, picked.as_ref()),
         OverlayKind::Streams => pick_stream(app, picked.as_ref()),
         OverlayKind::Profile => pick_profile(app, picked.as_ref()),
+        // the box asks one channel as the words are typed, and the whole server on enter
+        // when tab has turned it to that: the ask is the same one /find makes
+        OverlayKind::Search if app.search_scope == crate::app::SearchScope::Server => {
+            let words = typed.trim().to_owned();
+            let channel = app
+                .search_channel
+                .clone()
+                .or_else(|| app.reading_channel())
+                .or_else(|| {
+                    app.snapshot
+                        .channels
+                        .iter()
+                        .find(|row| !row.is_category)
+                        .map(|row| row.id.clone())
+                })
+                .and_then(|id| id.parse::<u64>().ok());
+            let guild = app
+                .selected_guild()
+                .filter(|row| row.id != "dm")
+                .and_then(|row| row.id.parse::<u64>().ok())
+                .map(janem_discord::GuildId);
+            match (words.chars().count() >= 2, channel) {
+                (false, _) => {
+                    app.notice = Some("two letters at least".to_owned());
+                    Action::None
+                }
+                (true, None) => {
+                    app.notice = Some("pick a channel first, j and k walk the channel list".to_owned());
+                    Action::None
+                }
+                (true, Some(channel)) => {
+                    // the found list will say where it looked, when this ask is the one
+                    // that comes back
+                    app.answers_wanted = Some("this server".to_owned());
+                    Action::Ask(janem_discord::Ask::Search {
+                        guild,
+                        channel: janem_discord::ChannelId(channel),
+                        words,
+                        page: 0,
+                    })
+                }
+            }
+        }
         OverlayKind::Search => pick_search(app, picked.as_ref()),
         OverlayKind::Reactions => pick_reaction(app, picked.as_ref()),
         OverlayKind::Settings => pick_settings(app, picked.as_ref()),
@@ -2344,14 +3248,75 @@ fn pick_overlay(app: &mut App, kind: OverlayKind) -> Action {
         OverlayKind::Gifs => gif_enter(app, picked.as_ref(), &typed),
         OverlayKind::Stickers => pick_sticker(app, picked.as_ref()),
         _ => Action::None,
+    };
+    // a pick that opened somebody's actions remembers the list they were read in, so putting
+    // the actions away goes back to it rather than to the message under it
+    if app.back_to.is_none()
+        && app.overlay.as_ref().is_some_and(|overlay| overlay.kind == OverlayKind::RowActions)
+    {
+        app.back_to = list.clone();
+        app.back_chores = rows_before;
     }
+    // a pin picked out of the list lands on the message it names, and the list is a level of
+    // its own: putting the message away comes back to the pins rather than to the channel
+    if app.back_to.is_none()
+        && list.as_ref().is_some_and(|open| open.kind == OverlayKind::Pins)
+        && app.overlay.is_none()
+    {
+        app.back_to = list.clone();
+    }
+    // a form that a list was opened from stays under it: the list sits over the form rather
+    // than replacing it, and dismissing the list comes back to the form. the pick closes the
+    // form before it dispatches, so this is the only place left holding it
+    let from_form = list
+        .as_ref()
+        .is_some_and(|open| matches!(open.kind, OverlayKind::Settings | OverlayKind::Profile));
+    let opens_list = app.overlay.as_ref().is_some_and(|open| {
+        matches!(open.kind, OverlayKind::Colours | OverlayKind::Theme | OverlayKind::Choice | OverlayKind::Looks)
+    });
+    if from_form && opens_list && app.back_to.is_none() {
+        app.back_to = list.clone();
+    }
+    action
 }
 
 /// the keys of the call's card: how loud the person under the cursor is
 fn call_audio_key(app: &mut App, key: &KeyEvent) -> Action {
+    // the card's own hint says escape closes it, and none of the keys below know about escape, so
+    // without this the box stays up over everything with no way to put it away
+    if app.keymap.lookup(key) == Some(Binding::Dismiss) {
+        app.close_overlay();
+        return Action::None;
+    }
     match app.keymap.lookup(key) {
         Some(Binding::VoiceLouder) => return call_audio_step(app, true),
         Some(Binding::VoiceQuieter) => return call_audio_step(app, false),
+        // the key the channel list uses for the same job, on the person picked in the call,
+        // so muting somebody does not mean leaving the card to find the member list
+        Some(Binding::VoiceMute) => {
+            let Some((name, user, muted)) = app.voice_members.get(app.voice_index).map(|member| {
+                (member.name.clone(), member.user_id.parse::<u64>().ok(), member.muted)
+            }) else {
+                app.notice = Some("nobody in the call is picked".to_owned());
+                return Action::None;
+            };
+            let Some(guild) = app
+                .selected_guild()
+                .filter(|row| row.id != "dm")
+                .and_then(|row| row.id.parse::<u64>().ok())
+                .map(janem_discord::GuildId)
+            else {
+                app.notice = Some("a server mute belongs to a server".to_owned());
+                return Action::None;
+            };
+            let Some(user) = user.map(janem_discord::UserId) else {
+                app.notice = Some("that person has no id to mute".to_owned());
+                return Action::None;
+            };
+            let on = !muted;
+            app.notice = Some(format!("{} {name}", if on { "muted" } else { "unmuted" }));
+            return Action::Chore(janem_discord::Chore::ServerMute(guild, user, on));
+        }
         _ => {}
     }
     Action::None
@@ -2359,6 +3324,44 @@ fn call_audio_key(app: &mut App, key: &KeyEvent) -> Action {
 
 /// the keys of the picture viewer, which has a file up and no list
 fn viewer_key(app: &mut App, key: &KeyEvent) -> Action {
+    // a picture the picture row was given is looked at before it is sent: enter sends it, esc
+    // keeps the one that is there
+    if let Some(path) = app.pending_avatar.clone() {
+        // enter sends it, the way enter saves the line that named the picture, and the keys the
+        // viewer already gives to opening a file send it too
+        let sends = key.code == KeyCode::Enter
+            || matches!(
+                app.keymap.lookup_in_viewer(key),
+                Some(Binding::ViewerPlay | Binding::OpenSelected)
+            );
+        match app.keymap.lookup_in_viewer(key) {
+            _ if sends => {
+                app.pending_avatar = None;
+                app.close_overlay();
+                // the picture was a step of the card, so the card comes back to the row it
+                // was asked from
+                app.return_to_card();
+                return match App::avatar_data_uri(&path) {
+                    Ok(data_uri) => Action::EditAvatar { data_uri },
+                    Err(reason) => {
+                        app.notice = Some(reason);
+                        Action::None
+                    }
+                };
+            }
+            Some(Binding::Dismiss) => {
+                app.pending_avatar = None;
+                app.close_overlay();
+                app.return_to_card();
+                return Action::None;
+            }
+            // looking closer is part of judging the picture; saving it, copying its link,
+            // opening it elsewhere and the next file are all about a file, and this is a
+            // question about a picture that has not been sent
+            Some(Binding::ZoomIn | Binding::ZoomOut | Binding::ZoomToggle) => {}
+            _ => return Action::None,
+        }
+    }
     let files = app.viewer_files();
     let file = files.get(app.viewer_at).cloned();
     match app.keymap.lookup_in_viewer(key) {
@@ -2427,7 +3430,7 @@ fn save_viewed_into(app: &mut App, file: crate::app::ViewFile, folder: &std::pat
         return Action::None;
     };
     app.notice = Some(format!("fetching {}", file.name));
-    app.downloads.push(DownloadRow { name: file.name.clone(), state: DownloadState::Fetching });
+    app.downloads.push(DownloadRow { name: file.name.clone(), state: DownloadState::Fetching { got: 0, total: None } });
     app.saving.push((url.clone(), file.name.clone()));
     Action::FetchAttachment { message_id: id, url, filename: file.name }
 }
@@ -2473,16 +3476,18 @@ fn at_the_end(app: &App, was: usize) -> bool {
 fn half_page(app: &mut App, down: bool) -> Action {
     let was = (focused_index(app), app.reading_into.clone());
     if app.focus != Pane::Messages {
-        app.move_selection(if down { 10 } else { -10 });
+        // half a page of the list the keys are in, not a fixed ten rows: the same key has
+        // to move the same part of what is on screen at every size
+        let step = half_a_page(app);
+        app.move_selection(if down { step } else { -step });
         if at_the_end(app, was.0) {
-            app.notice =
-                Some(format!("that is the {} of the list", if down { "bottom" } else { "top" }));
+            app.say(format!("that is the {} of the list", if down { "bottom" } else { "top" }));
             return Action::None;
         }
         return selected_channel_action(app);
     }
     let Some(id) = app.selected_message().map(|row| row.id.clone()) else {
-        app.notice = Some("nothing here yet".to_owned());
+        app.say("nothing here yet");
         return Action::None;
     };
     let into = app.reading_into.take().filter(|(known, _)| *known == id).map(|(_, lines)| lines);
@@ -2499,16 +3504,31 @@ fn half_page(app: &mut App, down: bool) -> Action {
         return Action::None;
     }
     if down {
-        app.notice = Some("that is the newest message here".to_owned());
+        app.say("that is the newest message here");
         return Action::None;
     }
     match load_older(app) {
         Action::None => {
-            app.notice = Some("that is the top of the loaded history".to_owned());
+            app.say("that is the top of the loaded history");
             Action::None
         }
         older => older,
     }
+}
+
+/// how many rows half a page is in the list the keys are in
+///
+/// a side list keeps its top row for the title, and half of what is left is what the key
+/// promises. one row at least, so the key always moves
+fn half_a_page(app: &App) -> isize {
+    let regions = app.regions.get();
+    let area = match app.focus {
+        Pane::Guilds => regions.rail,
+        Pane::Channels => regions.channels,
+        Pane::Members => regions.members,
+        Pane::Messages => regions.messages,
+    };
+    area.height.saturating_sub(1).div_ceil(2).max(1) as isize
 }
 
 /// whether a file from outside has a message to go on: not into a box that is up, a post, or
@@ -2584,6 +3604,29 @@ fn paste_clipboard(app: &mut App) -> Action {
             app.notice = Some(why);
             Action::None
         }
+    }
+}
+
+impl Action {
+    /// whether this is a write that is hard to undo, which is the class that asks before it
+    /// happens
+    ///
+    /// the class is named here once rather than listed at every place that has to ask, so a new
+    /// member of it is one line and no caller can forget it. what a member is: something that
+    /// cannot be taken back by pressing the same key again - leaving a server, closing or
+    /// deleting a thread, blocking somebody, taking somebody out of a call or moving them to
+    /// another room
+    pub fn asks_first(&self) -> bool {
+        matches!(
+            self,
+            Action::Chore(
+                janem_discord::Chore::LeaveGuild(_)
+                    | janem_discord::Chore::Close(_)
+                    | janem_discord::Chore::DeleteThread(_)
+                    | janem_discord::Chore::Block(_)
+                    | janem_discord::Chore::Move(..)
+            )
+        )
     }
 }
 
@@ -2678,9 +3721,9 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
             app.reading_into = None;
             let newest = app.snapshot.messages.len().saturating_sub(1);
             if app.snapshot.messages.is_empty() {
-                app.notice = Some("nothing here yet".to_owned());
+                app.say("nothing here yet");
             } else if app.message_index == newest {
-                app.notice = Some("that is the newest message here".to_owned());
+                app.say("that is the newest message here");
             } else {
                 app.message_index = newest;
                 app.notice = None;
@@ -2695,12 +3738,21 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
             }
             Action::None
         }
+        // a screen another program has written over is fixed by forgetting every
+        // cache and drawing the lot again, which is the caller's job
+        Binding::Redraw => Action::Redraw,
         // a stray q should not close the client: ctrl+c still does it at once
         Binding::Quit => {
             ask_first(app, "quit janem", Action::Quit);
             Action::None
         }
         Binding::Compose => {
+            // a server that asks questions before it lets anybody write opens those instead of
+            // the box, which would only refuse what was typed into it
+            if app.snapshot.onboarding_owed {
+                app.open_overlay(OverlayKind::Onboarding);
+                return Action::None;
+            }
             app.editing = true;
             Action::None
         }
@@ -2774,7 +3826,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
                 return action;
             }
             if at_the_end(app, was) {
-                app.notice = Some(match app.focus {
+                app.say(match app.focus {
                     Pane::Messages => "that is the newest message here".to_owned(),
                     _ => "that is the bottom of the list".to_owned(),
                 });
@@ -2809,7 +3861,10 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         // key that goes round, and it is dealt with where the key is known
         Binding::PaneNext => {
             if app.focus == Pane::Members {
-                app.notice = Some("that is the last pane, tab goes round to the first".to_owned());
+                app.notice = Some(format!(
+                    "that is the last pane, {} goes round to the first",
+                    app.keymap.first_label(Binding::PaneNext)
+                ));
             } else {
                 app.focus_next(true);
             }
@@ -2817,7 +3872,10 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         }
         Binding::PanePrev => {
             if app.focus == Pane::Guilds {
-                app.notice = Some("that is the first pane, shift+tab goes round to the last".to_owned());
+                app.notice = Some(format!(
+                    "that is the first pane, {} goes round to the last",
+                    app.keymap.first_label(Binding::PanePrev)
+                ));
             } else {
                 app.focus_next(false);
             }
@@ -2846,6 +3904,15 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         // a closed folder under the cursor is the thing to open
         Binding::Open if app.focus == Pane::Guilds && in_closed_folder(app) => toggle_folder(app),
         Binding::Open => {
+            // your own card says what your bio is, and that only comes from the profile
+            let mine = app.focus == Pane::Members
+                && app.snapshot.members.get(app.member_index).is_some_and(|member| member.id == app.snapshot.me_id);
+            // enter on a message that has a thread opens the thread. the menu is still on the
+            // key that asks for the actions, so nothing is lost, and a message with no thread
+            // keeps the menu it had
+            if app.focus == Pane::Messages {
+                return open_message(app);
+            }
             app.open_overlay(match app.focus {
                 Pane::Messages => OverlayKind::Actions,
                 Pane::Members => OverlayKind::Profile,
@@ -2855,7 +3922,11 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
                 }
                 Pane::Channels => return go_in(app),
             });
-            Action::None
+            if mine {
+                Action::OwnProfile { guild: app.selected_guild().map(|guild| guild.id.clone()) }
+            } else {
+                Action::None
+            }
         }
         Binding::React => {
             if app.selected_message().is_none() {
@@ -2883,6 +3954,8 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         Binding::Search => {
             // what was found last time may have been somewhere else
             app.snapshot.search_results.clear();
+            // where the box was opened, kept for a search that goes to the whole server
+            app.search_channel = app.reading_channel();
             app.open_overlay(OverlayKind::Search);
             Action::None
         }
@@ -2946,6 +4019,85 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
             Action::None
         }
         Binding::OpenSelected => open_selected(app),
+        Binding::MuteChannel => open_mute_lengths(app),
+        Binding::CloseThread => close_thread(app),
+        Binding::ArchivedThreads => archived_threads(app),
+        Binding::ReadChannel => read_channel(app),
+        Binding::LeaveServer => ask_to_leave(app),
+        Binding::ServerNews => toggle_server_news(app),
+        Binding::LockThread => toggle_thread_lock(app),
+        Binding::PinPost => pin_post_under_keys(app),
+        Binding::MoveToRoom => open_move_rooms(app),
+        Binding::ThreadNews => open_thread_news(app),
+        Binding::MentionsInbox => Action::Ask(janem_discord::Ask::Mentions(None)),
+        Binding::DeleteThread => ask_to_delete_thread(app),
+        Binding::QuietThread => open_quiet_lengths(app),
+        Binding::ServerLevels => open_server_levels(app),
+        Binding::ServerMute => server_mute_under_keys(app),
+        Binding::ServerDeafen => server_deafen_under_keys(app),
+        Binding::Disconnect => disconnect_under_keys(app),
+        Binding::RingAgain => ring_again(app),
+        Binding::ThreadPace => open_pace_lengths(app),
+        Binding::OwnProfile => open_own_card(app),
+        // a key of one overlay's own: out in the lists there is no row of the inbox to take
+        // anything off, so it says where it does work
+        // a poll's list is the only place an answer is under the cursor, so out here the key
+        // says where it does work rather than ticking nothing
+        Binding::TickPoll => {
+            app.notice =
+                Some("that ticks an answer: the poll's list opens from the message's actions".to_owned());
+            Action::None
+        }
+        // the two halves are halves of your own card, so out in the lists there is nothing for
+        // the key to ask
+        Binding::OtherHalf => {
+            app.notice = Some(format!(
+                "that asks the other half of your card: {} opens it",
+                app.keymap.first_label(Binding::OwnProfile)
+            ));
+            Action::None
+        }
+        Binding::ForgetRow => {
+            app.notice = Some(format!(
+                "that takes a row off the inbox: {} opens it",
+                app.keymap.first_label(Binding::Inbox)
+            ));
+            Action::None
+        }
+        // a finished download is only under the cursor in the downloads list, so out here
+        // the key says where it does work
+        Binding::ClearFinished => {
+            app.notice = Some(format!(
+                "that clears finished downloads: {} opens the list",
+                app.keymap.first_label(Binding::Downloads)
+            ));
+            Action::None
+        }
+        // a list that holds two or three answers to its own question is the only place this
+        // key asks anything, so out here it says where it does work
+        Binding::AnswerNext => {
+            app.notice = Some(
+                "that walks the two answers of a question: it is the question's own key"
+                    .to_owned(),
+            );
+            Action::None
+        }
+        Binding::Narrow => {
+            app.notice = Some(
+                "that asks the other question a list can answer: the thread list, the inbox and the search box"
+                    .to_owned(),
+            );
+            Action::None
+        }
+        Binding::FollowThread => {
+            let Some(thread) = about_here(app) else {
+                app.notice = Some("there is no thread under the keys to follow".to_owned());
+                return Action::None;
+            };
+            // the same key does both, because a bell is a thing you ring and ring again
+            let followed = app.standings.get(&thread.0).is_some_and(|now| now.followed);
+            Action::Chore(janem_discord::Chore::Follow(thread, !followed))
+        }
         Binding::Acknowledge => {
             let guild = app.snapshot.guilds.get(app.guild_index).map(|row| row.id.clone());
             match guild {
@@ -2959,6 +4111,9 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
                         row.unread = 0;
                         row.mentions = 0;
                     }
+                    // the badges go now and the line says so, the way every other key that
+                    // changes something says what it changed
+                    app.notice = Some("marking the server read".to_owned());
                     Action::AckGuild { guild }
                 }
                 _ => {
@@ -3015,6 +4170,7 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
             });
             Action::None
         }
+        Binding::SettingsParts => toggle_settings_parts(app),
         Binding::ShareScreen => {
             // s shares the screen into the call and stops it again. one key, two
             // directions, and the status line says which one just happened
@@ -3039,6 +4195,16 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
         Binding::PaneNarrower => {
             app.resize_pane(false);
             Action::None
+        }
+        Binding::PaneHide => {
+            let said = app.toggle_pane();
+            app.say(said);
+            Action::None
+        }
+        Binding::VoiceDeafen => {
+            let on = !app.deafened();
+            app.deafened_set(on);
+            Action::Deafen { on }
         }
         // out of a call there is no camera to turn on, and the same letter with shift is the
         // themes, which is what whoever pressed this was after
@@ -3208,6 +4374,15 @@ fn dispatch(app: &mut App, binding: Binding) -> Action {
             Action::None
         }
         Binding::Dismiss => {
+            // a pin list is a level of its own: the message a pin jumped to goes back to the
+            // list it was picked from, the way a person's actions go back to the list they
+            // were read in
+            if app.overlay.is_none()
+                && let Some(back) = app.back_to.take().filter(|back| back.kind == OverlayKind::Pins)
+            {
+                app.overlay = Some(back);
+                return Action::None;
+            }
             if app.thread_open.take().is_some() {
                 // leaving a thread goes to the channel it hangs off rather than to
                 // whichever channel happened to be open when the thread was entered: a
@@ -3254,11 +4429,13 @@ fn pick_settings(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
         return Action::None;
     };
     match item.label.as_str() {
+        "talk key" => app.capture_talk_key(),
         "reload keys" => {
             app.reload_keymap();
             app.open_overlay(OverlayKind::Settings);
         }
         "account" => app.open_overlay(OverlayKind::Accounts),
+        "playing" => app.playing_prompt(),
         "theme" => app.open_overlay(OverlayKind::Looks),
         "single colours" => app.open_overlay(OverlayKind::Theme),
         "scenery" => {
@@ -3274,7 +4451,7 @@ fn pick_settings(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
             let on = app.toggle_noise();
             return Action::SetNoiseSuppression { on };
         }
-        row @ ("24 hour time" | "pictures" | "send typing") => {
+        row @ ("24 hour time" | "pictures" | "send typing" | "one click opens") => {
             let at = app.overlay.as_ref().map(|overlay| overlay.selected).unwrap_or(0);
             app.toggle_setting(row);
             app.open_overlay(OverlayKind::Settings);
@@ -3291,21 +4468,38 @@ fn pick_settings(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
                 overlay.selected = at;
             }
         }
+        "images" => {
+            // the levels are stepped where the row is, rather than in a list of their own
+            let said = app.cycle_pictures(1);
+            app.notice = Some(said);
+            let at = app.overlay.as_ref().map(|overlay| overlay.selected).unwrap_or(0);
+            app.open_overlay(OverlayKind::Settings);
+            if let Some(overlay) = &mut app.overlay {
+                overlay.selected = at;
+            }
+        }
         "status" => app.choose(crate::app::Choice::Status),
         "custom status" => app.edit_activity(),
         "messages kept" => app.choose(crate::app::Choice::Cache),
-        "sign out" => {
-            if app.confirm_signout {
-                app.confirm_signout = false;
-                app.close_overlay();
-                return Action::SignOut;
-            }
-            app.confirm_signout = true;
-            app.open_overlay(OverlayKind::Settings);
-        }
+        "sign out" => return ask_to_sign_out(app, OverlayKind::Settings),
         // every other row is a fact about the running client, not a setting
         _ => {}
     }
+    Action::None
+}
+
+/// the sign-out row asks before it does anything, and asks from wherever it was pressed
+///
+/// the card of your own account and the settings both offer it, so the second press has
+/// to put the same list back up rather than moving the person somewhere else
+fn ask_to_sign_out(app: &mut App, from: OverlayKind) -> Action {
+    if app.confirm_signout {
+        app.confirm_signout = false;
+        app.close_overlay();
+        return Action::SignOut;
+    }
+    app.confirm_signout = true;
+    app.open_overlay(from);
     Action::None
 }
 
@@ -3410,13 +4604,38 @@ fn pick_sticker(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
 /// typing a new search and pressing enter searches; pressing enter on the search
 /// that is already showing sends the gif under the cursor. one key for both jobs,
 /// with no hidden mode.
+/// move along the gif picker's strip: what is trending first, then each kind the server
+/// offered, and the search follows the one now under the eye
+fn gif_along_strip(app: &mut App, step: isize) -> Action {
+    let kinds: Vec<String> = std::iter::once(String::new())
+        .chain(app.snapshot.gif_categories.iter().cloned())
+        .collect();
+    let now = app
+        .overlay
+        .as_ref()
+        .map(|overlay| overlay.query.trim().to_owned())
+        .unwrap_or_default();
+    let at = kinds.iter().position(|kind| kind.eq_ignore_ascii_case(&now)).unwrap_or(0) as isize;
+    let next = (at + step).rem_euclid(kinds.len() as isize) as usize;
+    let query = kinds[next].clone();
+    app.gif_searched = Some(query.clone());
+    if let Some(overlay) = &mut app.overlay {
+        overlay.query = query.clone();
+    }
+    Action::SearchGifs { query }
+}
+
 fn gif_enter(app: &mut App, picked: Option<&crate::app::OverlayItem>, typed: &str) -> Action {
     if app.gif_searched.as_deref() != Some(typed) {
         app.gif_searched = Some(typed.to_owned());
         return Action::SearchGifs { query: typed.to_owned() };
     }
+    // nothing came back for these words, so there is no row to send: enter asks the same
+    // question again rather than doing nothing at all, which is what a search that failed
+    // on the way home leaves you with
     let Some(item) = picked else {
-        return Action::None;
+        app.notice = Some("looking again".to_owned());
+        return Action::SearchGifs { query: typed.to_owned() };
     };
     match item.description.clone() {
         Some(url) if url.starts_with("http") => Action::Send(url),
@@ -3424,8 +4643,53 @@ fn gif_enter(app: &mut App, picked: Option<&crate::app::OverlayItem>, typed: &st
     }
 }
 
+/// whether an answer is longer than discord takes, and what to say about it
+///
+/// the answer comes back with the count rather than being cut: a word taken off the end is
+/// the person's word changed without being told
+fn too_long(text: &str, most: usize) -> Option<String> {
+    let counted = text.trim().chars().count();
+    (counted > most).then(|| format!("that is {counted} characters and discord takes {most}"))
+}
+
+/// the prompt again, with the reason it was refused, so the answer can be fixed where it was
+/// typed instead of being found again on the card
+fn again(app: &mut App, title: &str, typed: &str, reason: &str) {
+    app.open_overlay(OverlayKind::Prompt);
+    if let Some(overlay) = &mut app.overlay {
+        overlay.title = Some(title.to_owned());
+        overlay.query = typed.to_owned();
+        overlay.hint = Some(reason.to_owned());
+    }
+}
+
 /// take the typed custom status and put it to work
 fn pick_prompt(app: &mut App, text: &str) -> Action {
+    let action = answer_prompt(app, text);
+    // a refused answer keeps the prompt up with the reason in its own line, so the card only
+    // comes back once the prompt is done with: a prompt about one field is not a reason to
+    // lose the card, and a refusal is not a reason to hide why
+    let still_asking = app
+        .overlay
+        .as_ref()
+        .is_some_and(|overlay| overlay.kind == OverlayKind::Prompt);
+    // a picture being looked at before it is sent is a step of its own: the card waits behind
+    // it rather than covering it, and the viewer's own keys put the card back
+    let looking = app
+        .overlay
+        .as_ref()
+        .is_some_and(|overlay| overlay.kind == OverlayKind::Viewer);
+    if !still_asking && !looking {
+        app.return_to_card();
+    }
+    action
+}
+
+/// what an answer to the open prompt does
+fn answer_prompt(app: &mut App, text: &str) -> Action {
+    // a prompt about a server answers for the server it was opened in, not for whichever one
+    // the rail has been moved to since
+    let opened = app.prompt_guild.take();
     // the channel list's filter: what was typed narrows the list, and an empty line
     // takes the narrowing off again
     if std::mem::take(&mut app.filtering_channels) {
@@ -3480,15 +4744,26 @@ fn pick_prompt(app: &mut App, text: &str) -> Action {
     }
     // a prompt opened to change your own bio answers that, and an empty line clears it
     if std::mem::take(&mut app.editing_bio) {
-        return Action::EditBio { bio: text.trim().chars().take(190).collect() };
+        let bio = text.trim().to_owned();
+        if let Some(said) = too_long(&bio, 190) {
+            app.editing_bio = true;
+            again(app, "your bio", text, &said);
+            return Action::None;
+        }
+        return Action::EditBio { bio };
     }
     // a prompt opened to set your picture answers with its path, and the file is read
     // here so a path that does not open says so instead of sending nothing
     if std::mem::take(&mut app.editing_avatar) {
         return match crate::app::App::avatar_data_uri(text) {
-            Ok(data_uri) => Action::EditAvatar { data_uri },
+            // the picture is looked at before it is sent, and the viewer's enter sends it
+            Ok(_) => {
+                app.preview_avatar(text);
+                Action::None
+            }
             Err(reason) => {
-                app.notice = Some(reason);
+                app.editing_avatar = true;
+                again(app, "the path to your picture", text, &reason);
                 Action::None
             }
         };
@@ -3496,33 +4771,71 @@ fn pick_prompt(app: &mut App, text: &str) -> Action {
     // a prompt opened to change the pronouns this server shows answers that, and an
     // empty line clears them
     if std::mem::take(&mut app.editing_guild_pronouns) {
-        let Some(guild) = app.selected_guild().map(|row| row.id.clone()) else {
+        let Some(guild) = opened.clone().or_else(|| app.selected_guild().map(|row| row.id.clone())) else {
             app.notice = Some("guild pronouns belong to a server".to_owned());
             return Action::None;
         };
-        return Action::GuildPronouns { guild, pronouns: text.trim().chars().take(40).collect() };
+        let pronouns = text.trim().to_owned();
+        if let Some(said) = too_long(&pronouns, 40) {
+            app.editing_guild_pronouns = true;
+            app.prompt_guild = Some(guild);
+            again(app, "your pronouns here", text, &said);
+            return Action::None;
+        }
+        return Action::GuildPronouns { guild, pronouns };
     }
     // a prompt opened to change your nickname answers that, and it belongs to the server
     // that is open, which is the one the card was drawn in
     if std::mem::take(&mut app.editing_nickname) {
-        let Some(guild) = app.selected_guild().map(|row| row.id.clone()) else {
+        let Some(guild) = opened.clone().or_else(|| app.selected_guild().map(|row| row.id.clone())) else {
             app.notice = Some("a nickname belongs to a server".to_owned());
             return Action::None;
         };
-        return Action::Nickname { guild, nick: text.trim().chars().take(32).collect() };
+        let nick = text.trim().to_owned();
+        if let Some(said) = too_long(&nick, 32) {
+            app.editing_nickname = true;
+            app.prompt_guild = Some(guild);
+            again(app, "your nickname here", text, &said);
+            return Action::None;
+        }
+        return Action::Nickname { guild, nick };
+    }
+    // a prompt opened to say what you are playing answers that, and an empty line clears it
+    if std::mem::take(&mut app.editing_playing) {
+        let name = text.trim().to_owned();
+        if let Some(said) = too_long(&name, 64) {
+            app.editing_playing = true;
+            again(app, "what you are playing", text, &said);
+            return Action::None;
+        }
+        let name = (!name.is_empty()).then_some(name);
+        app.playing_now = name.clone();
+        return Action::Playing { name };
     }
     // a prompt opened to change your own pronouns answers that, and an empty line clears them
     if std::mem::take(&mut app.editing_pronouns) {
-        return Action::EditPronouns { pronouns: text.trim().chars().take(40).collect() };
+        let pronouns = text.trim().to_owned();
+        if let Some(said) = too_long(&pronouns, 40) {
+            app.editing_pronouns = true;
+            again(app, "your pronouns", text, &said);
+            return Action::None;
+        }
+        return Action::EditPronouns { pronouns };
     }
     // a prompt opened to change your own name answers that, and nothing else
     if std::mem::take(&mut app.renaming_self) {
         let name = text.trim();
         if name.is_empty() {
-            app.notice = Some("a name cannot be empty".to_owned());
+            app.renaming_self = true;
+            again(app, "your name across discord", text, "a name cannot be empty");
             return Action::None;
         }
-        return Action::EditDisplayName { name: name.chars().take(32).collect() };
+        if let Some(said) = too_long(name, 32) {
+            app.renaming_self = true;
+            again(app, "your name across discord", text, &said);
+            return Action::None;
+        }
+        return Action::EditDisplayName { name: name.to_owned() };
     }
     // a prompt opened to rename a thread answers that, not the custom status
     if let Some(thread) = app.renaming_thread.take() {
@@ -3557,9 +4870,75 @@ pub fn handle_mouse(app: &mut App, mouse: MouseEvent) -> Action {
     action
 }
 
+/// stage a mouse drag on a pane's edge, for a frame that has to show a hand on the
+/// mouse rather than a key press
+///
+/// the regions the mouse is resolved against are written by a draw, so a frame has to
+/// have gone out before this is called. the words are the pane and how far to move it,
+/// as in `rail+6`, `channels-4` or `members+3`, which is a width a person could reach
+/// for without knowing where the edge sits on a given terminal
+pub fn drag(app: &mut App, said: &str) -> Result<(), String> {
+    let cut = said
+        .find(['+', '-'])
+        .ok_or_else(|| format!("{said} does not say how far to move the edge"))?;
+    let (what, far) = (&said[..cut], &said[cut..]);
+    let far: i32 = far
+        .parse()
+        .map_err(|_| format!("{far} is not a number of columns"))?;
+    let regions = app.regions.get();
+    // the edge is one column inside the list's right border, except the member list,
+    // whose edge is its left one because it grows to the left
+    let (column, row) = match what {
+        "rail" if regions.rail.width > 0 => (
+            regions.rail.x + regions.rail.width - 1,
+            regions.rail.y + 2.min(regions.rail.height.saturating_sub(1)),
+        ),
+        "channels" if regions.channels.width > 0 => (
+            regions.channels.x + regions.channels.width - 1,
+            regions.channels.y + 2.min(regions.channels.height.saturating_sub(1)),
+        ),
+        "members" if regions.members.width > 0 => (
+            regions.members.x,
+            regions.members.y + 2.min(regions.members.height.saturating_sub(1)),
+        ),
+        _ => {
+            return Err(format!(
+                "there is nothing called {what} to drag at this size, or no room for it"
+            ));
+        }
+    };
+    let at = |kind| MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    };
+    handle_mouse(app, at(MouseEventKind::Down(MouseButton::Left)));
+    if !(app.dragging.get() || app.dragging_members.get() || app.dragging_rail.get()) {
+        return Err(format!("the edge of {what} was not where it was expected"));
+    }
+    let moved = MouseEvent {
+        kind: MouseEventKind::Drag(MouseButton::Left),
+        column: (i32::from(column) + far).clamp(0, u16::MAX as i32) as u16,
+        row,
+        modifiers: KeyModifiers::NONE,
+    };
+    handle_mouse(app, moved);
+    handle_mouse(app, MouseEvent {
+        kind: MouseEventKind::Up(MouseButton::Left),
+        ..moved
+    });
+    Ok(())
+}
+
 fn mouse_event(app: &mut App, mouse: MouseEvent) -> Action {
     // the panes a click would land on are not on the screen while somebody signs in
     if matches!(app.screen, Screen::Login(_)) {
+        return Action::None;
+    }
+    // a notice is drawn over the conversation, so a click on it is not a click on a message
+    // under it: what is under it is a message nobody can see
+    if app.on_notice(mouse.column, mouse.row) {
         return Action::None;
     }
     let under = app.pane_at(mouse.column, mouse.row);
@@ -3571,9 +4950,12 @@ fn mouse_event(app: &mut App, mouse: MouseEvent) -> Action {
         // a drag that started on the channel list's right edge widens or narrows it,
         // and the width stays where it was let go
         MouseEventKind::Drag(MouseButton::Left)
-            if app.dragging.get() || app.dragging_members.get() =>
+            if app.dragging.get() || app.dragging_members.get() || app.dragging_rail.get() =>
         {
-            if app.dragging_members.get() {
+            if app.dragging_rail.get() {
+                let wanted = mouse.column.saturating_sub(regions.rail.x);
+                app.rail_width.set(crate::ui::grid::rail_setting(wanted, regions.window));
+            } else if app.dragging_members.get() {
                 // the member list grows to the left, so its width is what is left
                 // between the cursor and its right edge
                 let wanted = regions.members.right().saturating_sub(mouse.column);
@@ -3585,11 +4967,14 @@ fn mouse_event(app: &mut App, mouse: MouseEvent) -> Action {
             Action::None
         }
         MouseEventKind::Up(MouseButton::Left)
-            if app.dragging.get() || app.dragging_members.get() =>
+            if app.dragging.get() || app.dragging_members.get() || app.dragging_rail.get() =>
         {
             // the width is kept, the same way the keyboard keeps it, so a hand on the
             // mouse is not a second class way of setting it
-            if app.dragging_members.get() {
+            if app.dragging_rail.get() {
+                app.dragging_rail.set(false);
+                app.remember_rail_width();
+            } else if app.dragging_members.get() {
                 app.dragging_members.set(false);
                 app.remember_member_width();
             } else {
@@ -3655,7 +5040,23 @@ fn mouse_event(app: &mut App, mouse: MouseEvent) -> Action {
                     app.message_index = found;
                 }
                 app.open_overlay(OverlayKind::Actions);
-            } else if pane != Pane::Members {
+            } else if pane == Pane::Members {
+                // a right click on a person is the menu for that person: the same list
+                // enter opens on them, without having to put the keys there first
+                let found = app.member_rows.borrow().iter().position(|span| {
+                    span.is_some_and(|(top, bottom)| mouse.row >= top && mouse.row <= bottom)
+                });
+                let Some(found) = found else { return Action::None };
+                app.member_index = found;
+                let (id, name) = match app.snapshot.members.get(found) {
+                    Some(member) => match member.id.parse::<u64>() {
+                        Ok(id) => (id, member.name.clone()),
+                        Err(_) => return Action::None,
+                    },
+                    None => return Action::None,
+                };
+                return open_person(app, janem_discord::UserId(id), &name);
+            } else {
                 // the rows are posts while a forum is open
                 let posts = pane == Pane::Channels && app.forum.is_some();
                 let rows = match pane {
@@ -3678,6 +5079,16 @@ fn mouse_event(app: &mut App, mouse: MouseEvent) -> Action {
             Action::None
         }
         MouseEventKind::Down(MouseButton::Left) => {
+            // the servers' edge is the leftmost one, and the same gesture: one column
+            // inside the rail's right border
+            if regions.rail.width > 0
+                && mouse.column + 1 == regions.rail.x + regions.rail.width
+                && mouse.row >= regions.rail.y
+                && mouse.row < regions.rail.y + regions.rail.height
+            {
+                app.dragging_rail.set(true);
+                return Action::None;
+            }
             // the edge itself belongs to no pane, so it is checked first: one column
             // inside the channel list's right border
             if regions.channels.width > 0
@@ -3744,8 +5155,10 @@ fn mouse_event(app: &mut App, mouse: MouseEvent) -> Action {
                 {
                     app.message_index = found;
                 }
-                // two clicks in the same place, close together, mean the second thing a
-                // person expects a message to do: reply to it
+                // two clicks in the same place, close together, mean the second thing a person
+                // expects a message to do, which is what enter does: open it. replying has its
+                // own key, and a mouse that cannot help replying is a mouse that writes things
+                // nobody asked for
                 let now = std::time::Instant::now();
                 let mut last = app.last_click.borrow_mut();
                 let doubled = matches!(
@@ -3758,12 +5171,7 @@ fn mouse_event(app: &mut App, mouse: MouseEvent) -> Action {
                 *last = Some((now, mouse.column, mouse.row));
                 drop(last);
                 if doubled && !app.uncover() {
-                    if let Some(message) = app.snapshot.messages.get(app.message_index) {
-                        let to = (message.id.clone(), message.author.clone());
-                        app.notice = Some(format!("replying to {}", to.1));
-                        app.start_reply(to);
-                    }
-                    return Action::None;
+                    return open_message(app);
                 }
                 return selected_channel_action(app);
             }
@@ -3786,6 +5194,32 @@ fn mouse_event(app: &mut App, mouse: MouseEvent) -> Action {
                     None => Action::None,
                 };
             }
+            // a click on a branch opens that thread, the way a click on a forum's post reads the
+            // post: a thread is a channel of its own, and a branch is the only row in the list
+            // that is not its channel
+            if pane == Pane::Channels
+                && app.forum.is_none()
+                && let Some(at) = on(&app.thread_rows)
+                && let Some(thread) = app.snapshot.threads.get(at)
+            {
+                return Action::SelectChannel(thread.id.clone());
+            }
+            // the row that counts the threads past the third opens the channel's threads, the
+            // same list a click on the count in the header opens
+            if pane == Pane::Channels
+                && app.forum.is_none()
+                && let Some(at) = on(&app.more_rows)
+                && let Some(channel) = app.snapshot.channels.get(at)
+            {
+                app.threads_channel = Some(channel.id.clone());
+                app.open_overlay(OverlayKind::Threads);
+                return match app.snapshot.guilds.get(app.guild_index) {
+                    Some(guild) if guild.id != "dm" => Action::FetchThreads {
+                        guild: guild.id.clone(),
+                    },
+                    _ => Action::None,
+                };
+            }
             let clicked = match pane {
                 Pane::Guilds => on(&app.guild_rows),
                 Pane::Channels => on(&app.channel_rows),
@@ -3795,6 +5229,26 @@ fn mouse_event(app: &mut App, mouse: MouseEvent) -> Action {
             let Some(found) = clicked else {
                 return Action::None;
             };
+            // with one click opening off, a click only puts the cursor on the row: going in
+            // is the second click, or enter, which is what a hand that rests on the mouse
+            // expects of a list it is only looking through
+            if !app.settings.one_click {
+                let already = match pane {
+                    Pane::Guilds => app.guild_index == found,
+                    Pane::Channels => app.channel_index == found,
+                    Pane::Members => app.member_index == found,
+                    Pane::Messages => true,
+                };
+                if !already {
+                    match pane {
+                        Pane::Guilds => app.guild_index = found,
+                        Pane::Channels => app.channel_index = found,
+                        Pane::Members => app.member_index = found,
+                        Pane::Messages => {}
+                    }
+                    return Action::None;
+                }
+            }
             match pane {
                 Pane::Guilds => {
                     app.guild_index = found;
@@ -3856,6 +5310,13 @@ const RESTED: std::time::Duration = std::time::Duration::from_millis(140);
 pub enum Outcome {
     /// the person quit
     Quit,
+    /// the person signed out, so the session is gone and the sign-in screen is next
+    SignOut,
+    /// discord refused the session while the client was running
+    Refused {
+        /// why, in the backend's words
+        reason: String,
+    },
     /// the person signed in here, and this is the session to file and open
     SignedIn(Secret),
     /// the person asked for another account, so the caller owns the connection again
@@ -4663,21 +6124,47 @@ fn split_command(text: &str) -> Option<(String, Vec<String>)> {
 }
 
 /// ask the backend for results when the search box has enough in it
-fn search_action(app: &App) -> Action {
+fn search_action(app: &mut App) -> Action {
     let Some(overlay) = &app.overlay else {
         return Action::None;
     };
     if overlay.kind != OverlayKind::Search {
         return Action::None;
     }
-    let query = overlay.query.trim();
+    let query = overlay.query.trim().to_owned();
+    // the people are narrowed here rather than asked of discord: the member list is in hand,
+    // and a name is a short thing to match
+    if app.search_scope == crate::app::SearchScope::People {
+        let needle = query.to_lowercase();
+        let rows: Vec<crate::app::OverlayItem> = app
+            .snapshot
+            .members
+            .iter()
+            .filter(|member| needle.is_empty() || member.name.to_lowercase().contains(&needle))
+            .map(|member| crate::app::OverlayItem {
+                label: member.name.clone(),
+                key: None,
+                description: Some(member.id.clone()),
+            })
+            .collect();
+        if let Some(overlay) = &mut app.overlay {
+            overlay.items = rows;
+            overlay.selected = 0;
+        }
+        return Action::None;
+    }
+    // the whole server is asked on enter instead: a search across a server for every letter
+    // typed is a request per letter
+    if app.search_scope == crate::app::SearchScope::Server {
+        return Action::None;
+    }
     if query.chars().count() < 2 {
         return Action::None;
     }
     let Some(channel) = app.reading_channel() else {
         return Action::None;
     };
-    Action::Search { channel, query: query.to_owned() }
+    Action::Search { channel, query }
 }
 
 /// the row index of the pane with the focus, so a key that could not move can say so
@@ -4867,7 +6354,7 @@ fn download_failed(app: &mut App, url: &str, reason: &str) {
         if let Some(row) = app
             .downloads
             .iter_mut()
-            .find(|row| row.name == name && row.state == crate::app::DownloadState::Fetching)
+            .find(|row| row.name == name && matches!(row.state, crate::app::DownloadState::Fetching { .. }))
         {
             row.state = crate::app::DownloadState::Failed(reason.to_owned());
         }
@@ -4980,6 +6467,12 @@ fn call_audio_step(app: &mut App, up: bool) -> Action {
 fn go_in(app: &mut App) -> Action {
     if app.forum.is_none() {
         let Some(row) = app.selected_channel() else { return Action::None };
+        // a room this account may not view is not gone into: there is nothing in it to read
+        if row.closed {
+            let name = row.name.clone();
+            app.notice = Some(format!("{name} is shut to this account"));
+            return Action::None;
+        }
         if row.is_category {
             app.toggle_fold();
             return Action::None;
@@ -5063,6 +6556,7 @@ fn go_to(app: &mut App, guild: &str, channel: &str) -> Action {
         app.pending_channel = Some(channel.to_owned());
     } else {
         app.unfold_row(at);
+        app.remember_guild();
         app.remember_channel(channel);
     }
     app.focus = if read { Pane::Messages } else { Pane::Channels };
@@ -5077,7 +6571,12 @@ fn step_channel(app: &mut App, by: isize) -> Action {
         return Action::None;
     }
     let rows = &app.snapshot.channels;
-    let fits = |at: &usize| !(rows[*at].is_category || rows[*at].is_voice || rows[*at].is_forum || app.hidden_by_fold(*at));
+    let fits = |at: &usize| {
+        let row = &rows[*at];
+        // a room this account may not view is stepped over: it is listed so the shape of the
+        // server is not a lie, and there is nothing in it to go read
+        !(row.is_category || row.is_voice || row.is_forum || row.closed || app.hidden_by_fold(*at))
+    };
     let next = if by < 0 {
         (0..app.channel_index.min(rows.len())).rev().find(fits)
     } else {
@@ -5172,6 +6671,8 @@ fn toggle_folder(app: &mut App) -> Action {
         }
         None => app.closed_folders.push(id),
     }
+    // the rail is how it was left next time: what is open now is what is written down
+    app.save_open_folders();
     Action::None
 }
 
@@ -5243,7 +6744,7 @@ fn pick_download(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
         .iter()
         .find(|download| download.name == row.label)
         .map(|download| match &download.state {
-            crate::app::DownloadState::Fetching => {
+            crate::app::DownloadState::Fetching { .. } => {
                 format!("{} has not come back yet", download.name)
             }
             crate::app::DownloadState::Saved(path) => path.clone(),
@@ -5352,6 +6853,9 @@ fn delete_selected(app: &mut App) -> Action {
     };
     // deleting cannot be taken back, so it asks first. the answer is held here, and
     // the confirmation runs the delete only when the row that says yes is picked
+    // the question that is open is this one, so a prompt put away with esc leaves nothing
+    // for this answer to be read as
+    forget_questions(app);
     app.confirming = Some((channel, message));
     app.open_overlay(OverlayKind::Confirm);
     app.notice = Some("delete that message? y says yes, esc keeps it".to_owned());
@@ -5366,6 +6870,15 @@ fn pick_search(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Actio
     let Some(id) = item.description.clone() else {
         return Action::None;
     };
+    // a person picked out of the people search is opened rather than jumped to: what the row
+    // carries is their id, which is no message anywhere
+    if app.search_scope == crate::app::SearchScope::People {
+        let name = item.label.clone();
+        return match id.parse::<u64>() {
+            Ok(id) => open_person(app, janem_discord::UserId(id), &name),
+            Err(_) => Action::None,
+        };
+    }
     // a hit on screen is landed on now; a hit further back asks for the page around it
     // rather than refusing, because the list offered it and a row that cannot be gone
     // to is a row that should not have been offered
@@ -5420,10 +6933,42 @@ fn pick_files(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
 }
 
 /// the only thing on a member card that does something: mention them
+/// your own card, from the keys rather than from your row in the member list: it is the same
+/// card enter opens on yourself, so the cursor is put on you and the card is asked for the
+/// way that path asks for it
+fn open_own_card(app: &mut App) -> Action {
+    let me = app.snapshot.me_id.clone();
+    let Some(index) = app.snapshot.members.iter().position(|member| member.id == me) else {
+        // a server that has not said which member you are cannot show your card, and
+        // saying so is better than opening somebody else's
+        app.notice = Some("this server has not said which member you are".to_owned());
+        return Action::None;
+    };
+    app.member_index = index;
+    app.focus = Pane::Members;
+    // the account's own half of the card, not the half this server keeps for you
+    app.card_here = false;
+    app.open_overlay(OverlayKind::Profile);
+    Action::OwnProfile {
+        guild: app.selected_guild().map(|guild| guild.id.clone()),
+    }
+}
+
 fn pick_profile(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
     let Some(item) = picked else {
         return Action::None;
     };
+    // a row does what it says only when the card built it to do something: every one of those
+    // rows carries the enter key, and the rows that are the person's own words - their name,
+    // their handle, what they are doing - carry their status mark or nothing. so a member
+    // called "sign out" is a member with that name rather than the way out of the client
+    if item.key.as_deref() != Some("enter") {
+        return Action::None;
+    }
+    if item.label == "sign out" {
+        return ask_to_sign_out(app, OverlayKind::Profile);
+    }
+
     if item.label == "dm" {
         // the card is about one member, so the id comes from the selection rather
         // than from the row: nothing raw ends up on screen
@@ -5446,8 +6991,22 @@ fn pick_profile(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
         return who.map_or(Action::None, |(id, name)| open_person(app, id, &name));
     }
     if item.label == "change your bio" {
-        app.close_overlay();
-        app.bio_prompt();
+        // the field is edited where it sits, the way the nickname and the name are: the pick
+        // has already closed the card, so it is put back up with the cursor on this row
+        app.open_overlay(OverlayKind::Profile);
+        let at = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "change your bio"));
+        if let (Some(at), Some(overlay)) = (at, app.overlay.as_mut()) {
+            overlay.selected = at;
+        }
+        // the field starts on the bio the card drew, so it can be added to without typing the
+        // whole thing again, and a bio that is not set starts empty
+        let current = app.me_bio.clone().unwrap_or_default();
+        app.bio_in_place(&current);
+        // the card comes back to this row once the field is done with
+        app.card_return = Some("change your bio".to_owned());
         return Action::None;
     }
     if item.label == "change your name" {
@@ -5459,28 +7018,78 @@ fn pick_profile(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
             .get(app.member_index)
             .map(|member| member.name.clone())
             .unwrap_or_default();
-        app.close_overlay();
-        app.rename_self_prompt(&current);
+        // the pick has already closed the card, so it is put back up with the cursor on this
+        // row and the field is started on it, the way the nickname's is
+        app.open_overlay(OverlayKind::Profile);
+        let at = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "change your name"));
+        if let (Some(at), Some(overlay)) = (at, app.overlay.as_mut()) {
+            overlay.selected = at;
+        }
+        app.name_in_place(&current);
+        // the card comes back to this row once the prompt is done with
+        app.card_return = Some("change your name".to_owned());
         return Action::None;
     }
-    if item.label == "change your pronouns here" {
+    if item.label == "pronouns" {
         app.close_overlay();
         app.guild_pronouns_prompt();
+        // the card comes back to this row once the prompt is done with
+        app.card_return = Some("pronouns".to_owned());
         return Action::None;
     }
-    if item.label == "change your nickname here" {
-        app.close_overlay();
-        app.nickname_prompt();
+    if item.label == "nickname" {
+        // the field is edited where it sits rather than in a box of its own. the pick has
+        // already closed the card by the time this runs - every pick closes what it was
+        // picked from - so the card is put back up with the cursor on this row, and then the
+        // field is started on it
+        app.open_overlay(OverlayKind::Profile);
+        let at = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "nickname"));
+        if let (Some(at), Some(overlay)) = (at, app.overlay.as_mut()) {
+            overlay.selected = at;
+        }
+        app.nickname_in_place();
+        // the card comes back to this row once the field is done with
+        app.card_return = Some("nickname".to_owned());
         return Action::None;
     }
     if item.label == "change your pronouns" {
-        app.close_overlay();
-        app.pronouns_prompt();
+        // the field is edited where it sits, the way the nickname, the name and the bio are:
+        // the pick has already closed the card, so it is put back up with the cursor on this row
+        app.open_overlay(OverlayKind::Profile);
+        let at = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "change your pronouns"));
+        if let (Some(at), Some(overlay)) = (at, app.overlay.as_mut()) {
+            overlay.selected = at;
+        }
+        // the field starts on the pronouns the card drew, and one that is not set starts empty
+        let current = app.me_pronouns.clone().unwrap_or_default();
+        app.pronouns_in_place(&current);
+        // the card comes back to this row once the field is done with
+        app.card_return = Some("change your pronouns".to_owned());
         return Action::None;
     }
     if item.label == "change your picture" {
-        app.close_overlay();
-        app.avatar_prompt();
+        // the path is typed where it sits, the way the other fields are: the pick has already
+        // closed the card, so it is put back up with the cursor on this row
+        app.open_overlay(OverlayKind::Profile);
+        let at = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "change your picture"));
+        if let (Some(at), Some(overlay)) = (at, app.overlay.as_mut()) {
+            overlay.selected = at;
+        }
+        app.picture_in_place();
+        // the card comes back to this row once the field is done with
+        app.card_return = Some("change your picture".to_owned());
         return Action::None;
     }
     if item.label == "start a group dm" {
@@ -5515,11 +7124,14 @@ fn pick_people(app: &mut App) -> Action {
         return Action::None;
     };
     let index = overlay.selected;
-    let starting = overlay
+    // the row that starts the group dm is the last one the list builds, so it is found by where
+    // it is rather than by what it says: a member whose name is those words is a member, and a
+    // list that went by the words would start a group dm with whoever was already picked
+    let place = overlay
         .filtered()
         .get(index)
-        .map(|item| item.label == "start the group dm")
-        .unwrap_or(false);
+        .and_then(|picked| overlay.items.iter().position(|item| std::ptr::eq(item, *picked)));
+    let starting = place.is_some_and(|at| at + 1 == overlay.items.len());
     if starting {
         if app.group_picks.is_empty() {
             app.notice = Some("pick someone first: enter adds a person to it".to_owned());
@@ -5530,10 +7142,8 @@ fn pick_people(app: &mut App) -> Action {
         return Action::CreateGroupDm { users };
     }
     // the rows are the member list in order, so the row is the person. a filter leaves
-    // some of them out, so the row is found in the whole list first
-    let Some(place) = overlay.filtered().get(index).and_then(|picked| {
-        overlay.items.iter().position(|item| std::ptr::eq(item, *picked))
-    }) else {
+    // some of them out, and the row was found in the whole list above for the same reason
+    let Some(place) = place else {
         return Action::None;
     };
     let query = overlay.query.clone();
@@ -5552,7 +7162,8 @@ fn pick_people(app: &mut App) -> Action {
     app.open_overlay(OverlayKind::People);
     if let Some(overlay) = &mut app.overlay {
         overlay.query = query;
-        overlay.selected = index.min(overlay.items.len().saturating_sub(1));
+        overlay.selected = index;
+        overlay.clamp_selection();
     }
     Action::None
 }
@@ -5616,12 +7227,40 @@ fn pick_inbox(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
 /// one line for a list that shows a message: the author, a colon, and as much of the
 /// words as fits the narrowest box the list opens in, so the author's name cannot push
 /// the sentence out of the box and the sentence cannot push the author out
-fn hit_row(author: String, content: &str, id: &str) -> (String, String) {
-    let prefix = format!("{author}: ");
+/// a pin's row: who sent it and when, and the whole of what it said, because a pin is read as
+/// a message and the list wraps it rather than cutting it to one line
+fn pin_row(author: String, when: &str, content: &str, id: &str) -> (String, String) {
+    let line = if when.is_empty() {
+        format!("{author}: {content}")
+    } else {
+        format!("{when} {author}: {content}")
+    };
+    (id.to_owned(), line)
+}
+
+fn hit_row(author: String, when: &str, content: &str, id: &str) -> (String, String) {
+    // a hit that came out of a message says when it was sent as well as who sent it, so a list
+    // of them reads down as the conversation they came out of rather than as bare lines
+    let prefix = if when.is_empty() {
+        format!("{author}: ")
+    } else {
+        format!("{when} {author}: ")
+    };
     (
         id.to_owned(),
         crate::app::fit_words(&prefix, content, crate::app::ROW_ROOM),
     )
+}
+
+/// what enter on a message does: one that has a thread opens the thread, and one without keeps
+/// the menu the actions key asks for. the mouse asks the same question, so a double click and
+/// enter open the same thing rather than each having its own idea
+fn open_message(app: &mut App) -> Action {
+    if app.selected_message().is_some_and(|message| message.thread_id.is_some()) {
+        return open_thread(app);
+    }
+    app.open_overlay(OverlayKind::Actions);
+    Action::None
 }
 
 /// whether a pins list that just arrived is about the channel being read
@@ -5702,6 +7341,109 @@ fn pick_pin(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
 }
 
 /// what picking a row in the message actions overlay does
+/// tick or untick the answer under the cursor in a poll's list, keeping the cursor where it
+/// was, because somebody ticking four answers does not want to find the list again
+fn tick_poll(app: &mut App) {
+    let Some(on) = app.overlay.as_ref().map(|overlay| overlay.selected) else {
+        return;
+    };
+    let Some(answer) = app
+        .selected_message()
+        .and_then(|row| row.poll_answers.get(on))
+        .map(|(id, _)| *id)
+    else {
+        return;
+    };
+    if let Some(at) = app.poll_ticks.iter().position(|tick| *tick == answer) {
+        app.poll_ticks.remove(at);
+    } else {
+        app.poll_ticks.push(answer);
+    }
+    app.open_overlay(OverlayKind::Poll);
+    if let Some(overlay) = &mut app.overlay {
+        overlay.selected = on;
+        overlay.clamp_selection();
+    }
+}
+
+/// the poll's list: a row ticks, and the last row sends what is ticked
+/// tick an answer on a server's question, or say why the ticks cannot be sent
+///
+/// the rows are the questions with their answers under them, in that order, so the row the cursor
+/// is on says which answer it is without the row carrying an id the overlay would then draw
+fn pick_onboarding(app: &mut App, at: usize) -> Action {
+    let mut rows: Vec<Option<(String, String)>> = Vec::new();
+    for prompt in &app.snapshot.onboarding {
+        rows.push(None);
+        for option in &prompt.options {
+            rows.push(Some((prompt.id.clone(), option.id.clone())));
+        }
+    }
+    let send = rows.len();
+    rows.push(None);
+    if at == send {
+        app.notice = Some(
+            "discord publishes no way to record these answers, so the ticks stay here".to_owned(),
+        );
+        // the pick closed the list, and this one is not a pick that goes anywhere: the screen
+        // stays, with the cursor still on the row that said it
+        app.open_overlay(OverlayKind::Onboarding);
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = send;
+        }
+        return Action::None;
+    }
+    let Some(Some((question, answer))) = rows.get(at).cloned() else { return Action::None };
+    let one = app
+        .snapshot
+        .onboarding
+        .iter()
+        .find(|prompt| prompt.id == question)
+        .is_some_and(|prompt| prompt.dropdown);
+    let ticks = app.onboarding_picks.entry(question).or_default();
+    match ticks.iter().position(|id| *id == answer) {
+        Some(found) => {
+            ticks.remove(found);
+        }
+        None => {
+            // a question that takes one answer takes the new one instead of the old
+            if one {
+                ticks.clear();
+            }
+            ticks.push(answer);
+        }
+    }
+    // the rows are built again so the tick shows, and the cursor stays on the row it was on
+    app.open_overlay(OverlayKind::Onboarding);
+    if let Some(overlay) = &mut app.overlay {
+        overlay.selected = at;
+    }
+    Action::None
+}
+
+fn pick_poll(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
+    let Some(item) = picked else {
+        return Action::None;
+    };
+    if !item.label.starts_with("send ") {
+        if item.label == "nothing ticked" || item.label == "this message has no poll" {
+            app.notice = Some("nothing is ticked yet".to_owned());
+            return Action::None;
+        }
+        tick_poll(app);
+        return Action::None;
+    }
+    let Some(message) = app.selected_message().map(|row| row.id.clone()) else {
+        return Action::None;
+    };
+    if app.poll_ticks.is_empty() {
+        app.notice = Some("nothing is ticked yet".to_owned());
+        return Action::None;
+    }
+    let answers = std::mem::take(&mut app.poll_ticks);
+    Action::VotePollMany { message, answers }
+}
+
 fn pick_message_action(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
     let Some(item) = picked else {
         return Action::None;
@@ -5730,6 +7472,13 @@ fn pick_message_action(app: &mut App, picked: Option<&crate::app::OverlayItem>) 
             Action::None
         }
         "open thread" => open_thread(app),
+        "vote on the poll" => {
+            // a list opened again starts with nothing ticked, so an old answer cannot ride
+            // along with this one
+            app.poll_ticks.clear();
+            app.open_overlay(OverlayKind::Poll);
+            Action::None
+        }
         "play it" => match app.selected_message().and_then(crate::app::playable) {
             Some(url) => Action::Play { url },
             None => Action::None,
@@ -5761,12 +7510,14 @@ fn pick_message_action(app: &mut App, picked: Option<&crate::app::OverlayItem>) 
             // the same row pins and unpins: which one it is comes from the message itself,
             // so nobody has to know a second key
             let pinned = app.selected_message().is_some_and(|row| row.pinned);
-            app.notice = Some(if pinned {
-                "unpinned".to_owned()
-            } else {
-                "pinned, shift+p lists the pins".to_owned()
-            });
-            Action::PinMessage { channel, message, pinned: !pinned }
+            if pinned {
+                app.notice = Some("unpinned".to_owned());
+                return Action::PinMessage { channel, message, pinned: false };
+            }
+            // pinning puts a message at the top of the channel for everybody in it, so it is
+            // asked about first; unpinning puts it back and needs no question
+            ask_first(app, "pin this message", Action::PinMessage { channel, message, pinned: true });
+            Action::None
         }
         // copying is the one thing a chat client is used for every day, so it goes to
         // the clipboard through the terminal rather than being a row that says it is not
@@ -5841,7 +7592,7 @@ fn save_file(app: &mut App) -> Action {
     for (_, url, name) in &files {
         app.downloads.push(crate::app::DownloadRow {
             name: name.clone(),
-            state: crate::app::DownloadState::Fetching,
+            state: crate::app::DownloadState::Fetching { got: 0, total: None },
         });
         app.saving.push((url.clone(), name.clone()));
     }
@@ -5934,19 +7685,51 @@ fn save_picture_into(app: &mut App, folder: &std::path::Path) -> Action {
     Action::None
 }
 
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+
+    #[test]
+    fn copying_nothing_says_it_as_a_failure() {
+        let mut app = App::new(crate::theme::Theme::default());
+        copy_and_say(&mut app, None, "the text");
+        assert_eq!(app.notice_kind, crate::app::Notice::Wrong);
+    }
+
+    #[test]
+    fn half_a_page_is_half_the_list_and_not_a_fixed_ten() {
+        // the same key has to move the same part of what is on screen at every size, so a
+        // tall list moves further than a short one
+        let mut app = App::new(crate::theme::Theme::default());
+        app.focus = Pane::Channels;
+        let mut regions = app.regions.get();
+        regions.channels.height = 21;
+        app.regions.set(regions);
+        assert_eq!(half_a_page(&app), 10);
+        regions.channels.height = 7;
+        app.regions.set(regions);
+        assert_eq!(half_a_page(&app), 3);
+        regions.channels.height = 1;
+        app.regions.set(regions);
+        assert_eq!(half_a_page(&app), 1, "the key has to move even in a list of no height");
+    }
+}
+
 /// put something on the clipboard and say what went there
 ///
 /// the sentence names what was copied rather than saying "copied", because a clipboard
 /// is invisible and the only proof a person gets is the words
 fn copy_and_say(app: &mut App, text: Option<String>, what: &str) -> Action {
     let Some(text) = text else {
-        app.notice = Some("there is no message under the cursor".to_owned());
+        app.wrong("there is no message under the cursor");
         return Action::None;
     };
-    app.notice = Some(match crate::clipboard::copy(&text) {
-        Ok(()) => format!("copied {what}"),
-        Err(err) => format!("could not reach the clipboard: {err}"),
-    });
+    // a clipboard is invisible, so its answer is either news that it worked or news that
+    // it did not, and the card says which by its edge as well as by its words
+    match crate::clipboard::copy(&text) {
+        Ok(()) => app.done(format!("copied {what}")),
+        Err(err) => app.wrong(format!("could not reach the clipboard: {err}")),
+    }
     Action::None
 }
 
@@ -5965,6 +7748,19 @@ fn message_link(app: &App) -> Option<String> {
         .filter(|id| !id.is_empty() && id != "dm")
         .unwrap_or_else(|| "@me".to_owned());
     Some(format!("https://discord.com/channels/{guild}/{channel}/{}", message.id))
+}
+
+/// the link for an invite code
+///
+/// the code is what the server answers with and the link is what a person can paste, so the
+/// two are kept apart: the shape of the link is the one thing here that can be wrong, and it
+/// is the one thing a test can see. the arm that copies it cannot be read back from a test -
+/// the clipboard is an escape sequence on stdout - so the link is built here and tested here
+fn invite_link(code: &str) -> String {
+    // the scheme is for the paste rather than for the embed: a copied link goes into a
+    // terminal, a chat, an email and a browser bar, and a bare host is a link in only some of
+    // them. what discord's own composer makes of it afterwards is a different question
+    format!("https://discord.gg/{code}")
 }
 
 /// open the thread a row names, and move the rail to the channel it hangs off
@@ -6062,6 +7858,7 @@ fn pick_switcher(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
     }
     match found {
         Some(id) => {
+            app.remember_guild();
             app.remember_channel(&id);
             if let Some(at) = app.snapshot.channels.iter().position(|row| row.id == id) {
                 app.channel_index = at;
@@ -6113,6 +7910,24 @@ fn pick_stream(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Actio
 
 /// what enter does in the delete confirmation
 fn pick_confirm(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action {
+    // leaving a server is its own question, and it is taken whether or not it is the one that
+    // was asked, so a question put away with esc leaves nothing behind for a later answer
+    if let Some(thread) = app.deleting_thread.take() {
+        let yes = picked.is_some_and(|item| item.label.starts_with("yes"));
+        let deleting = thread.parse::<u64>().ok().map(janem_discord::ChannelId);
+        return match (yes, deleting) {
+            (true, Some(thread)) => Action::Chore(janem_discord::Chore::DeleteThread(thread)),
+            _ => Action::None,
+        };
+    }
+    if let Some(guild) = app.leaving_server.take() {
+        let yes = picked.is_some_and(|item| item.label.starts_with("yes"));
+        let leaving = guild.parse::<u64>().ok().map(janem_discord::GuildId);
+        return match (yes, leaving) {
+            (true, Some(guild)) => Action::Chore(janem_discord::Chore::LeaveGuild(guild)),
+            _ => Action::None,
+        };
+    }
     let Some((channel, message)) = app.confirming.take() else {
         return Action::None;
     };
@@ -6125,20 +7940,218 @@ fn pick_confirm(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Acti
 /// the list of what can be done to the thing the keys are on
 fn open_chores(app: &mut App) -> Action {
     app.chore_asked = None;
-    app.chores = chores(app).into_iter().filter_map(|(words, action)| as_it_stands(app, words, action)).collect();
+    let rows: Vec<(String, Action, Option<String>)> =
+        chores(app).into_iter().filter_map(|(words, action)| as_it_stands(app, words, action)).collect();
+    // the ones that cannot be picked stay in the list and are marked with the reason, so the
+    // box can draw them faint and say why rather than pretending they were never there
+    app.dim_chores = rows.iter().filter_map(|(words, _, why)| why.clone().map(|why| (words.clone(), why))).collect();
+    app.chores = rows.into_iter().map(|(words, action, _)| (words, action)).collect();
     if app.chores.is_empty() {
         app.notice = Some("there is nothing to do to this".to_owned());
     } else {
         app.open_overlay(OverlayKind::RowActions);
+        // the same rows mean different things over a server, a channel and a thread, so the
+        // list says which of them it is about rather than leaving the reader to work it out
+        // a forum is the channel the list is about when its posts are what is on screen, and
+        // its name is the one the pane is headed with, so the box says that rather than the
+        // channel the forum was opened from
+        let about = app
+            .forum
+            .as_ref()
+            .filter(|_| app.thread_open.is_none())
+            .map(|(_, name)| name.clone())
+            .or_else(|| app.thread_open.as_ref().map(|(_, name)| name.clone()))
+            .or_else(|| match app.focus {
+                Pane::Guilds => app.selected_guild().map(|row| row.name.clone()),
+                _ => app.selected_channel().map(|row| row.name.clone()),
+            });
+        if let Some(about) = about
+            && let Some(overlay) = &mut app.overlay
+        {
+            overlay.title = Some(format!("do what to {about}"));
+        }
     }
     Action::None
 }
 
-/// a row of that list, unless it is about making something what it is already. of a few that
-/// go together, the one that holds now says so
-fn as_it_stands(app: &App, words: String, action: Action) -> Option<(String, Action)> {
+/// the lengths a server or a channel can be quieted for, about whatever the keys are on
+fn mute_rows(app: &App) -> Vec<(String, Action)> {
+    use janem_discord::{ChannelId, Chore, GuildId};
+    let server = app.selected_guild().filter(|row| row.id != "dm").and_then(|row| row.id.parse::<u64>().ok()).map(GuildId);
+    // a server is quieted whole; a channel is quieted inside the server it is in
+    let channel = (app.focus != Pane::Guilds)
+        .then(|| app.selected_channel().and_then(|row| row.id.parse::<u64>().ok()).map(ChannelId))
+        .flatten();
+    [
+        ("15 minutes", Some(15)),
+        ("1 hour", Some(60)),
+        ("3 hours", Some(180)),
+        ("8 hours", Some(480)),
+        ("24 hours", Some(1440)),
+        ("until unmuted", Some(0)),
+    ]
+    .into_iter()
+    .map(|(words, minutes)| (words.to_owned(), Action::Chore(Chore::Mute { guild: server, channel, minutes })))
+    .collect()
+}
+
+/// the thread or post the keys are on, the way the list of rows finds it
+fn about_here(app: &App) -> Option<janem_discord::ChannelId> {
+    let about = match app.focus {
+        Pane::Messages => app.thread_open.as_ref().map(|(id, _)| id),
+        Pane::Channels if app.forum.is_some() => app.snapshot.posts.get(app.post_index).map(|post| &post.id),
+        _ => None,
+    };
+    about.and_then(|id| id.parse::<u64>().ok()).map(janem_discord::ChannelId)
+}
+
+/// a moment in milliseconds since the epoch, as the timestamp a clock reads
+fn when(ms: i64) -> String {
+    use chrono::{DateTime, Utc};
+    DateTime::from_timestamp_millis(ms).map(|at| at.with_timezone(&Utc).to_rfc3339()).unwrap_or_default()
+}
+
+/// the rooms somebody in the call can be moved to, about the person the keys are on
+fn move_rows(app: &App) -> Vec<(String, Action)> {
+    use janem_discord::{ChannelId, Chore, GuildId, UserId};
+    let Some(guild) = app.selected_guild().filter(|row| row.id != "dm").and_then(|row| row.id.parse::<u64>().ok()).map(GuildId) else {
+        return Vec::new();
+    };
+    let Some(member) = app.voice_members.get(app.voice_index) else { return Vec::new() };
+    let Some(user) = member.user_id.parse::<u64>().ok().map(UserId) else { return Vec::new() };
+    let here = app.selected_channel().map(|row| row.id.clone()).unwrap_or_default();
+    app.snapshot
+        .channels
+        .iter()
+        .filter(|other| other.is_voice && other.id != here)
+        .filter_map(|other| {
+            let to = other.id.parse::<u64>().ok().map(ChannelId)?;
+            Some((other.name.clone(), Action::Chore(Chore::Move(guild, user, Some(to)))))
+        })
+        .collect()
+}
+
+/// the levels a thread can tell you about, the one that holds marked as it is
+fn thread_news_rows(app: &App) -> Vec<(String, Action)> {
     use janem_discord::Chore;
-    let Action::Chore(chore) = &action else { return Some((words, action)) };
+    let Some(thread) = about_here(app) else { return Vec::new() };
+    let held = app.standings.get(&thread.0).and_then(|now| now.level);
+    [
+        ("everything", 2u8),
+        ("mentions only", 4),
+        ("nothing", 8),
+    ]
+    .into_iter()
+    .map(|(words, flag)| {
+        let now = held.is_some_and(|level| 2u64 << level == u64::from(flag));
+        (if now { format!("{words} (now)") } else { words.to_owned() }, Action::Chore(Chore::ThreadNews(thread, flag)))
+    })
+    .collect()
+}
+
+/// the levels one channel can tell you about, the one that holds marked as it is
+///
+/// a channel's own answer sits over its server's, so this is the list to open while the keys
+/// are on a channel rather than on the rail
+fn channel_news_rows(app: &App) -> Vec<(String, Action)> {
+    use janem_discord::{ChannelId, Chore, GuildId};
+    let Some(server) = app
+        .selected_guild()
+        .filter(|row| row.id != "dm")
+        .and_then(|row| row.id.parse::<u64>().ok())
+        .map(GuildId)
+    else {
+        return Vec::new();
+    };
+    let Some(channel) = app
+        .selected_channel()
+        .or_else(|| app.reading_channel().and_then(|id| app.snapshot.channels.iter().find(|row| row.id == id)))
+        .and_then(|row| row.id.parse::<u64>().ok())
+        .map(ChannelId)
+    else {
+        return Vec::new();
+    };
+    let held = app.standings.get(&channel.0).and_then(|now| now.level);
+    [
+        ("everything", 0u8),
+        ("mentions only", 1),
+        ("nothing", 2),
+    ]
+    .into_iter()
+    .map(|(words, level)| {
+        let now = held == Some(level);
+        (
+            if now { format!("{words} (now)") } else { words.to_owned() },
+            Action::Chore(Chore::ChannelNews(server, channel, level)),
+        )
+    })
+    .collect()
+}
+
+/// the levels a server can tell you about, the one that holds marked as it is
+fn news_rows(app: &App) -> Vec<(String, Action)> {
+    use janem_discord::{Chore, GuildId};
+    let Some(server) = app.selected_guild().filter(|row| row.id != "dm").and_then(|row| row.id.parse::<u64>().ok()).map(GuildId) else {
+        return Vec::new();
+    };
+    let held = app.standings.get(&server.0).and_then(|now| now.level);
+    [
+        ("everything", 0u8),
+        ("mentions only", 1),
+        ("nothing", 2),
+    ]
+    .into_iter()
+    .map(|(words, level)| {
+        let now = held == Some(level);
+        (if now { format!("{words} (now)") } else { words.to_owned() }, Action::Chore(Chore::ServerNews(server, level)))
+    })
+    .collect()
+}
+
+/// a row of that list, and whether it is one that would change nothing right now.
+///
+/// why this account may not do this to the thread under the keys, and what the list says when
+/// it may not. only the thread being looked at is asked about: every other chore is its own
+/// business, and a permission it does not need is not one to invent
+fn why_not(app: &App, chore: &janem_discord::Chore) -> Option<String> {
+    use janem_discord::Chore;
+    let thread = about_here(app)?;
+    let id = match chore {
+        Chore::Lock(id, _) | Chore::PinPost(id, _) | Chore::DeleteThread(id) | Chore::Pace(id, _) => id,
+        Chore::Archive(id, _) | Chore::Quiet(id, _) => id,
+        _ => return None,
+    };
+    if *id != thread {
+        return None;
+    }
+    let stands = app.standings.get(&thread.0).copied();
+    let locked = stands.is_some_and(|now| now.locked);
+    let moderator = app.may(janem_discord::permission::MANAGE_THREADS);
+    // whoever started it may close it, and anybody may open one that is not locked
+    let allowed = match chore {
+        Chore::Lock(..) | Chore::PinPost(..) | Chore::DeleteThread(_) | Chore::Pace(..) => moderator,
+        Chore::Archive(_, true) | Chore::Quiet(..) => moderator || stands.is_none_or(|now| now.mine),
+        Chore::Archive(_, false) => moderator || !locked,
+        _ => true,
+    };
+    (!allowed).then(|| match chore {
+        Chore::Archive(_, false) => "only a moderator can reopen a locked thread".to_owned(),
+        _ => "only a moderator can do that to this thread".to_owned(),
+    })
+}
+
+/// a row about making something what it already is stays in the list, dimmed: a list that
+/// quietly drops it is shorter than the thing it describes, and hides that the option is
+/// there at all. `None` is for a row that is not this list's business
+fn as_it_stands(app: &App, words: String, action: Action) -> Option<(String, Action, Option<String>)> {
+    use janem_discord::Chore;
+    let Action::Chore(chore) = &action else { return Some((words, action, None)) };
+    // a row this account may not use at all is the same shape as one that would change
+    // nothing: the option is there, it is just not available, and a notice that names which
+    // of the two it is keeps the faint row from being a mystery
+    if let Some(why) = why_not(app, chore) {
+        return Some((words, action, Some(why)));
+    }
     let at = |id: u64| app.standings.get(&id);
     let (known, already) = match *chore {
         Chore::Mute { guild, channel, minutes } => {
@@ -6151,23 +8164,34 @@ fn as_it_stands(app: &App, words: String, action: Action) -> Option<(String, Act
         Chore::PinPost(id, on) => (at(id.0), at(id.0).is_some_and(|now| now.pinned == on)),
         Chore::Quiet(id, minutes) => {
             let now = at(id.0).is_some_and(|now| now.quiet == Some(minutes));
-            return Some((if now { format!("{words} (now)") } else { words }, action));
+            return Some((if now { format!("{words} (now)") } else { words }, action, already_now(now)));
         }
         Chore::Pace(id, seconds) => {
             let now = at(id.0).is_some_and(|now| now.pace == seconds);
-            return Some((if now { format!("{words} (now)") } else { words }, action));
+            return Some((if now { format!("{words} (now)") } else { words }, action, already_now(now)));
+        }
+        Chore::ChannelNews(_, id, level) => {
+            let now = at(id.0).and_then(|now| now.level).is_some_and(|held| held == level);
+            return Some((if now { format!("{words} (now)") } else { words }, action, already_now(now)));
         }
         Chore::ServerNews(id, level) => {
             let now = at(id.0).is_some_and(|now| now.level.map(u32::from) == Some(u32::from(level)));
-            return Some((if now { format!("{words} (now)") } else { words }, action));
+            return Some((if now { format!("{words} (now)") } else { words }, action, already_now(now)));
         }
         Chore::ThreadNews(id, flag) => {
             let now = at(id.0).and_then(|now| now.level).is_some_and(|level| 2u64 << level == u64::from(flag));
-            return Some((if now { format!("{words} (now)") } else { words }, action));
+            return Some((if now { format!("{words} (now)") } else { words }, action, already_now(now)));
         }
         _ => (None, false),
     };
-    (known.is_none() || !already).then_some((words, action))
+    // a row about something this account knows nothing about is not dimmed: it is a thing that
+    // can be done, it is just not done yet
+    Some((words, action, already_now(known.is_some() && already)))
+}
+
+/// the notice a faint row gives when what it offers is what already is
+fn already_now(now: bool) -> Option<String> {
+    now.then(|| "that is what it already is".to_owned())
 }
 
 /// the tags of the open forum that this account may put on a post or take off
@@ -6176,18 +8200,36 @@ fn usable_tags(app: &App) -> Vec<(String, String)> {
     app.forum_tag_list.iter().filter(|(id, _)| any || !app.forum_tags_kept.contains(id)).cloned().collect()
 }
 
+/// the tags a post carries, by name, whether it was read in its forum's own list or opened as a
+/// thread of its own: the forum's list has the post, and a thread on its own has the snapshot's row
+fn tags_of(app: &App, thread: janem_discord::ChannelId) -> Option<Vec<String>> {
+    let id = thread.to_string();
+    if let Some(post) = app.all_posts.iter().find(|post| post.id == id) {
+        return Some(post.tags.clone());
+    }
+    app.snapshot.threads.iter().find(|row| row.id == id).map(|row| row.tags.clone())
+}
+
 /// a post's tags, each to be put on or taken off
 fn tag_chores(app: &App, thread: janem_discord::ChannelId) -> Vec<(String, Action)> {
     let stands = app.standings.get(&thread.0).copied().unwrap_or_default();
     let id = thread.to_string();
-    let Some(post) = app.all_posts.iter().find(|post| post.id == id) else { return Vec::new() };
-    if app.forum.is_none() || stands.closed || !(stands.mine || app.may(janem_discord::permission::MANAGE_THREADS)) {
+    let Some(carried) = tags_of(app, thread) else { return Vec::new() };
+    // the tag list in hand belongs to the forum that was opened, so a thread read on its own uses
+    // it only when the snapshot says the thread hangs off that same forum
+    let parent = app.snapshot.threads.iter().find(|row| row.id == id).map(|row| row.parent_id.clone());
+    let same_forum = match (&app.forum, &parent) {
+        (Some((forum, _)), Some(parent)) => forum == parent,
+        (Some(_), None) => true,
+        (None, _) => false,
+    };
+    if !same_forum || stands.closed || !(stands.mine || app.may(janem_discord::permission::MANAGE_THREADS)) {
         return Vec::new();
     }
     let worn: Vec<u64> = app
         .forum_tag_list
         .iter()
-        .filter(|(_, name)| post.tags.contains(name))
+        .filter(|(_, name)| carried.contains(name))
         .filter_map(|(id, _)| id.parse().ok())
         .collect();
     let row = |(id, name): (String, String)| {
@@ -6209,35 +8251,65 @@ fn tag_chores(app: &App, thread: janem_discord::ChannelId) -> Vec<(String, Actio
 }
 
 /// what can be done to the server, channel or thread under the keys, as the rows say it
+/// the menu the row-actions key opens: the chores of whatever is focused now, with the ones
+/// that would change nothing left out, which is what the key fills the list with
+pub(crate) fn menu_rows(app: &App) -> Vec<(String, Action, Option<String>)> {
+    chores(app).into_iter().filter_map(|(words, action)| as_it_stands(app, words, action)).collect()
+}
+
 fn chores(app: &App) -> Vec<(String, Action)> {
     use janem_discord::{ChannelId, Chore, GuildId};
     let number = |id: &str| id.parse::<u64>().ok();
     let mut out: Vec<(String, Action)> = Vec::new();
-    let server = app.selected_guild().filter(|row| row.id != "dm").and_then(|row| number(&row.id)).map(GuildId);
-    let quieting = |out: &mut Vec<(String, Action)>, guild, channel| {
-        for (words, minutes) in [
-            ("mute for 15 minutes", Some(15)),
-            ("mute for 1 hour", Some(60)),
-            ("mute for 8 hours", Some(480)),
-            ("mute for 24 hours", Some(1440)),
-            ("mute until unmuted", Some(0)),
-            ("unmute", None),
-        ] {
-            out.push((words.to_owned(), Action::Chore(Chore::Mute { guild, channel, minutes })));
+    // a forum's posts can be narrowed to one of its tags, and the rows say which one is on.
+    // they come before the thread's own actions, because they are about which posts are here
+    if app.forum.is_some() && !app.forum_tag_list.is_empty() {
+        let all = app.post_filter.is_none();
+        out.push((
+            if all { "tag: all (now)".to_owned() } else { "tag: all".to_owned() },
+            Action::None,
+        ));
+        for (id, name) in &app.forum_tag_list {
+            let now = app.post_filter.as_deref() == Some(id.as_str());
+            out.push((format!("tag: {name}{}", if now { " (now)" } else { "" }), Action::None));
         }
+    }
+    let server = app.selected_guild().filter(|row| row.id != "dm").and_then(|row| number(&row.id)).map(GuildId);
+    // one row opens the lengths, because seven rows of them push everything else off the list
+    let quieting = |out: &mut Vec<(String, Action)>, guild: Option<GuildId>, channel: Option<ChannelId>| {
+        // the row says whether the quiet is on and when it runs out. the lengths themselves cannot
+        // say which one holds: a mute of a set length is one end time, not a length anybody can
+        // work back to, so the row says the end instead
+        let held = guild
+            .and_then(|id| app.standings.get(&id.0))
+            .or_else(|| channel.and_then(|id| app.standings.get(&id.0)));
+        let words = match held {
+            Some(now) if now.muted && now.muted_until.is_some() => {
+                format!("mute for (until {})", crate::adapter::clock(&when(now.muted_until.unwrap_or_default())))
+            }
+            Some(now) if now.muted => "mute for (muted now)".to_owned(),
+            _ => "mute for".to_owned(),
+        };
+        out.push((words.to_owned(), Action::None));
+        // the row stays even when nothing is known to be muted: a list in janem dims the row
+        // that would change nothing rather than hiding it, and that rule beats following
+        // Discord's own menu here, which offers unmute only on something muted
+        out.push(("unmute".to_owned(), Action::Chore(Chore::Mute { guild, channel, minutes: None })));
     };
     // an open thread is what is being looked at, so it is what these are about, and so is the
     // post the cursor is on in a forum
-    let about = match app.focus {
-        Pane::Messages => app.thread_open.as_ref().map(|(id, _)| id),
-        Pane::Channels if app.forum.is_some() => app.snapshot.posts.get(app.post_index).map(|post| &post.id),
-        _ => None,
-    };
-    if let Some(thread) = about.and_then(|id| number(id)).map(ChannelId) {
+    if let Some(thread) = about_here(app) {
+        // a post in a forum is a thread underneath, but it is a post to the person deleting it
+        let post = app.forum.is_some();
+        // everything about the thread in one list, which is where the form is reached from
+        out.push(("everything about this thread".to_owned(), Action::None));
+        // the levels are a step of their own, the way the server's are
+        // one word for a thread and for a post in a forum. Discord's own menu says "this post"
+        // over a post, and janem would need a second label to say it, which is a second key in
+        // every list that looks the row up by its words - the smaller of the two costs is one
+        // word that is right about the thread and vague about the post
+        out.push(("tell me when it moves".to_owned(), Action::None));
         for (words, chore) in [
-            ("tell me everything here", Chore::ThreadNews(thread, 2)),
-            ("tell me mentions only", Chore::ThreadNews(thread, 4)),
-            ("tell me nothing", Chore::ThreadNews(thread, 8)),
             ("follow this thread", Chore::Follow(thread, true)),
             ("stop following", Chore::Follow(thread, false)),
             ("close the thread", Chore::Archive(thread, true)),
@@ -6246,7 +8318,7 @@ fn chores(app: &App) -> Vec<(String, Action)> {
             ("unlock", Chore::Lock(thread, false)),
             ("pin in the forum", Chore::PinPost(thread, true)),
             ("unpin from the forum", Chore::PinPost(thread, false)),
-            ("delete the thread", Chore::DeleteThread(thread)),
+            (if post { "delete the post" } else { "delete the thread" }, Chore::DeleteThread(thread)),
             ("close after an hour of quiet", Chore::Quiet(thread, 60)),
             ("close after a day of quiet", Chore::Quiet(thread, 1440)),
             ("close after three days of quiet", Chore::Quiet(thread, 4320)),
@@ -6257,19 +8329,12 @@ fn chores(app: &App) -> Vec<(String, Action)> {
             ("5 minutes between messages", Chore::Pace(thread, 300)),
             ("an hour between messages", Chore::Pace(thread, 3600)),
         ] {
-            let stands = app.standings.get(&thread.0).copied();
-            let (closed, locked) = stands.map_or((false, false), |now| (now.closed, now.locked));
-            let moderator = app.may(janem_discord::permission::MANAGE_THREADS);
-            // whoever started it may close it, and anybody may open one that is not locked
-            let allowed = match chore {
-                Chore::Lock(..) | Chore::PinPost(..) | Chore::DeleteThread(_) | Chore::Pace(..) => moderator,
-                Chore::Archive(_, true) | Chore::Quiet(..) => moderator || stands.is_none_or(|now| now.mine),
-                Chore::Archive(_, false) => moderator || !locked,
-                _ => true,
-            };
+            let closed = app.standings.get(&thread.0).is_some_and(|now| now.closed);
             // discord changes nothing about a closed one until it is opened again
             let shut = closed && matches!(chore, Chore::Lock(..) | Chore::PinPost(..) | Chore::Pace(..) | Chore::Quiet(..));
-            if allowed && !shut {
+            // a row this account may not use is not dropped here: it is offered faint with the
+            // reason instead, which `as_it_stands` asks `why_not` for
+            if !shut {
                 out.push((words.to_owned(), Action::Chore(chore)));
             }
         }
@@ -6287,17 +8352,38 @@ fn chores(app: &App) -> Vec<(String, Action)> {
         }
         out.push(("recent mentions".to_owned(), Action::Ask(janem_discord::Ask::Mentions(None))));
         let Some(guild) = server else { return out };
-        out.push(("mark the server read".to_owned(), Action::AckGuild { guild: guild.0.to_string() }));
-        quieting(&mut out, Some(guild), None);
-        for (words, level) in [("notify me of everything", 0), ("notify me of mentions only", 1), ("notify me of nothing", 2)] {
-            out.push((words.to_owned(), Action::Chore(Chore::ServerNews(guild, level))));
+        // a server with nothing unread has nothing to mark, so the row is not offered: a row
+        // that would do nothing is the same as one that is not there
+        let news = app.snapshot.guilds.iter().find(|row| row.id == guild.0.to_string()).is_some_and(|row| row.unread > 0);
+        if news {
+            out.push(("mark the server read".to_owned(), Action::AckGuild { guild: guild.0.to_string() }));
         }
+        // the folders the rail's servers are grouped in, when this one is in a folder: the key
+        // for them works from anywhere, but the server's own menu is where somebody looks
+        if app
+            .folders
+            .iter()
+            .any(|folder| folder.guilds.iter().any(|at| at == &guild.0.to_string()))
+        {
+            out.push(("folders".to_owned(), Action::None));
+        }
+        // one row that turns the server's news on and off, for the case that is nearly always
+        // the one wanted: everything when it is off, nothing when it is on. the levels
+        // themselves are rows of their own below it
+        let off = app.standings.get(&guild.0).and_then(|now| now.level) == Some(2);
+        out.push((
+            if off { "turn the server's news on".to_owned() } else { "turn the server's news off".to_owned() },
+            Action::Chore(Chore::ServerNews(guild, if off { 0 } else { 2 })),
+        ));
+        quieting(&mut out, Some(guild), None);
+        // the levels are a step of their own, the way the mute lengths are
+        out.push(("notify me".to_owned(), Action::None));
         out.push(("leave the server".to_owned(), Action::Chore(Chore::LeaveGuild(guild))));
         return out;
     }
     let Some(row) = app.selected_channel() else { return out };
-    let Some(channel) = number(&row.id).map(ChannelId) else { return out };
-    // the people in the call you are in, when the keys are on it
+    // the people in the call you are in, when the keys are on it. this is about them rather than
+    // about the channel, so it comes before the channel's own number is asked for
     if let Some(guild) = server
         && app.voice.as_deref() == Some(row.id.as_str())
         && let Some(member) = app.voice_members.get(app.voice_index)
@@ -6315,21 +8401,26 @@ fn chores(app: &App) -> Vec<(String, Action)> {
         }
         if app.may(permission::MOVE) {
             out.push((format!("disconnect {name}"), Action::Chore(Chore::Move(guild, user, None))));
-            for other in app.snapshot.channels.iter().filter(|other| other.is_voice && other.id != row.id) {
-                if let Some(to) = number(&other.id).map(ChannelId) {
-                    out.push((format!("move {name} to {}", other.name), Action::Chore(Chore::Move(guild, user, Some(to)))));
-                }
-            }
+            // the rooms are a step of their own: a row for each of them pushed everything else
+            // off the list, and the person is the one the keys are on either way
+            out.push((format!("move {name}"), Action::None));
         }
     }
+    let Some(channel) = number(&row.id).map(ChannelId) else { return out };
     if !row.is_category {
         out.push(("mark as read".to_owned(), Action::Chore(Chore::Read(channel))));
+    out.push(("make an invite".to_owned(), Action::Invite(channel.to_string())));
         // there are none in a voice channel
         if server.is_some() && !row.is_voice {
             out.push(("closed threads".to_owned(), Action::Ask(janem_discord::Ask::Archived(channel, None))));
         }
     }
     quieting(&mut out, server, Some(channel));
+    // a channel has an answer of its own, which sits over its server's, so its levels are a
+    // step of their own here the way the server's are on the rail
+    if server.is_some() {
+        out.push(("notify me".to_owned(), Action::None));
+    }
     if server.is_none() {
         if app.rung.contains(&row.id) {
             out.insert(0, ("decline the call".to_owned(), Action::Chore(Chore::Decline(channel))));
@@ -6339,7 +8430,10 @@ fn chores(app: &App) -> Vec<(String, Action)> {
         } else if !app.snapshot.calls.contains(&row.id) && app.shut_out().is_none() {
             out.push((format!("call {}", row.name), Action::Call { channel }));
         }
-        out.push(("close the dm, or leave the group".to_owned(), Action::Chore(Chore::Close(channel))));
+        // closing a dm and leaving a group are the same call, so the row says which one it is:
+        // a conversation with more than one other person in it is a group
+        let words = if app.snapshot.party.len() > 1 { "leave the group" } else { "close the dm" };
+        out.push((words.to_owned(), Action::Chore(Chore::Close(channel))));
     }
     out
 }
@@ -6348,11 +8442,39 @@ fn chores(app: &App) -> Vec<(String, Action)> {
 fn ask_first(app: &mut App, what: &str, action: Action) {
     app.chores = vec![("no".to_owned(), Action::None), (format!("yes, {what}"), Action::None)];
     app.open_overlay(OverlayKind::RowActions);
+    // the question names the thing being left. "leave the server?" is a question about
+    // nothing in particular, and a question with no name in it is the one people answer
+    // without looking at
+    let named = match &action {
+        Action::Chore(janem_discord::Chore::LeaveGuild(_)) => {
+            app.selected_guild().map(|row| row.name.clone())
+        }
+        Action::Chore(janem_discord::Chore::Close(_)) => {
+            app.selected_channel().map(|row| row.name.clone())
+        }
+        // a thread being deleted is named too: the one open in the pane knows its own name,
+        // and the list knows the names of the rest
+        Action::Chore(janem_discord::Chore::DeleteThread(id)) => {
+            let id = id.to_string();
+            app.thread_open
+                .as_ref()
+                .filter(|(open, _)| *open == id)
+                .map(|(_, name)| name.clone())
+                .or_else(|| app.snapshot.threads.iter().find(|row| row.id == id).map(|row| row.name.clone()))
+        }
+        _ => None,
+    };
+    if let Some(overlay) = &mut app.overlay {
+        overlay.title = Some(match named {
+            Some(name) => format!("{what} {name}?"),
+            None => format!("{what}?"),
+        });
+    }
     app.chore_asked = Some(action);
 }
 
 /// what can be done about somebody, whichever list or message they were found in
-fn open_person(app: &mut App, id: janem_discord::UserId, name: &str) -> Action {
+pub fn open_person(app: &mut App, id: janem_discord::UserId, name: &str) -> Action {
     use janem_discord::{Ask, Chore, model::Relationship};
     let (kind, ignored) = app.snapshot.relations.get(&id.0).copied().unwrap_or_default();
     let guild = app.selected_guild().and_then(|row| row.id.parse().ok()).map(janem_discord::GuildId);
@@ -6382,8 +8504,17 @@ fn open_person(app: &mut App, id: janem_discord::UserId, name: &str) -> Action {
         row(format!("block {name}"), Action::Chore(Chore::Block(id)));
     }
     app.chore_asked = None;
+    // where the person was read about is remembered, so putting their actions away goes back
+    // to the list they were found in rather than to the message under it
+    let back = app.overlay.clone().filter(|overlay| overlay.kind != OverlayKind::RowActions);
     app.chores = out;
     app.open_overlay(OverlayKind::RowActions);
+    // the list is about the person it was opened on, and says so, the same way the list about
+    // a channel or a server does
+    if let Some(overlay) = &mut app.overlay {
+        overlay.title = Some(format!("do what to {name}"));
+    }
+    app.back_to = back;
     Action::None
 }
 
@@ -6499,11 +8630,90 @@ fn pick_chore(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
         }
         return action;
     }
+    // a row that would change nothing says why rather than doing nothing at all: it is still
+    // in the list, so the option can be read, but it is not a thing that can be picked
+    if let Some((_, why)) = app.dim_chores.iter().find(|(words, _)| words == &label) {
+        app.notice = Some(why.clone());
+        return Action::None;
+    }
+    // "mute for" and "notify me" open their choices in the same box rather than putting them all
+    // in the list, and escape goes back to the list they were picked out of
+    // a tag row narrows the posts to that tag, and "tag: all" shows them all again
+    if let Some(name) = label.strip_prefix("tag: ") {
+        let name = name.trim_end_matches(" (now)");
+        app.post_filter = if name == "all" {
+            None
+        } else {
+            app.forum_tag_list.iter().find(|(_, tag)| tag == name).map(|(id, _)| id.clone())
+        };
+        // the filter is only words until the list is sifted, so a tag picked from this list
+        // has to do the same three steps the filter key does: narrow the posts, put the
+        // cursor at the top of what is left, and forget how far down the old list was asked
+        // for. without the first the row says "(now)" over a list that still shows every
+        // post, and without the other two the next page asked for narrows the list under a
+        // cursor that was counted against the wider one
+        app.sift_posts();
+        app.post_index = 0;
+        app.older_dry = (0, 0);
+        app.close_overlay();
+        return Action::None;
+    }
+    // the folders are a list of their own rather than a step of this one, so the row opens it
+    // the way the key does
+    if label == "folders" {
+        app.open_overlay(OverlayKind::Folders);
+        return Action::None;
+    }
+    // the thread form's rows are the same steps the separate rows and keys are, so they hand
+    // off to those rather than doing anything of their own
+    match label.as_str() {
+        "everything about this thread" => return open_thread_form(app),
+        "the name" => {
+            if let Some(thread) = about_here(app) {
+                let id = thread.0.to_string();
+                let name = app
+                    .snapshot
+                    .threads
+                    .iter()
+                    .find(|row| row.id == id)
+                    .map(|row| row.name.clone())
+                    .unwrap_or_default();
+                app.rename_thread_prompt(&id, &name);
+            }
+            return Action::None;
+        }
+        "the tags" => return open_thread_tags(app),
+        "the slow mode" => return open_pace_lengths(app),
+        "the quiet time" => return open_quiet_lengths(app),
+        _ => {}
+    }
+    let second = match label.as_str() {
+        "mute for" => Some((mute_rows(app), "mute for".to_owned())),
+        // the levels are the server's while the keys are on the rail, and the channel's own
+        // once they are on a channel
+        "notify me" => Some(match app.focus {
+            Pane::Guilds => (news_rows(app), "notify me".to_owned()),
+            _ => (channel_news_rows(app), "notify me".to_owned()),
+        }),
+        "tell me when it moves" => Some((thread_news_rows(app), "tell me when it moves".to_owned())),
+        words if words.starts_with("move ") => Some((move_rows(app), words.to_owned())),
+        _ => None,
+    };
+    if let Some((rows, title)) = second {
+        app.chores = rows;
+        app.open_overlay(OverlayKind::RowActions);
+        if let Some(overlay) = &mut app.overlay {
+            overlay.title = Some(title);
+        }
+        return Action::None;
+    }
     let Some(action) = app.chores.iter().find(|(words, _)| *words == label).map(|(_, action)| action.clone()) else {
         return Action::None;
     };
     let parting = matches!(action, Action::Chore(Chore::Unrelate(_))) && label.starts_with("remove ");
-    if parting || matches!(action, Action::Chore(Chore::LeaveGuild(_) | Chore::Close(_) | Chore::DeleteThread(_) | Chore::Block(_))) {
+    // a write that is hard to undo asks first, and the class it belongs to is named in one
+    // place rather than listed here: see `Action::asks_first`
+    if parting || action.asks_first() {
         ask_first(app, &label, action);
         return Action::None;
     }
@@ -6516,6 +8726,337 @@ fn pick_chore(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Action
     }
     app.notice = Some(format!("{label}: asked"));
     action
+}
+
+/// the parts of the settings down one side, or the headings over their rows: a card wide
+/// enough names its parts in a column, and this calls them down the side at any width so the
+/// two shapes can be judged against each other without resizing the terminal
+fn toggle_settings_parts(app: &mut App) -> Action {
+    app.settings_parts = !app.settings_parts;
+    app.notice = Some(if app.settings_parts {
+        "the settings parts are down one side".to_owned()
+    } else {
+        "the settings parts are headings again".to_owned()
+    });
+    Action::None
+}
+
+/// close the thread under the keys, said the same way whether a key or a chord asks
+fn close_thread(app: &mut App) -> Action {
+    let Some(thread) = about_here(app) else {
+        app.notice = Some("there is no thread under the keys to close".to_owned());
+        return Action::None;
+    };
+    app.notice = Some("closing the thread".to_owned());
+    Action::Chore(janem_discord::Chore::Archive(thread, true))
+}
+
+/// the lengths a hush can be, opened in the box the row list opens them in, so the key
+/// and the row end in the same place
+fn open_mute_lengths(app: &mut App) -> Action {
+    let rows = mute_rows(app);
+    if rows.is_empty() {
+        app.notice = Some("there is nothing here to hush".to_owned());
+        return Action::None;
+    }
+    app.chores = rows;
+    app.dim_chores.clear();
+    app.open_overlay(OverlayKind::RowActions);
+    if let Some(overlay) = &mut app.overlay {
+        overlay.title = Some("mute for".to_owned());
+    }
+    Action::None
+}
+
+/// the lengths a thread can be told to close itself after, opened in the box the row list
+/// opens them in, the way the hush lengths are
+pub fn open_quiet_lengths(app: &mut App) -> Action {
+    let Some(thread) = about_here(app) else {
+        app.notice = Some("there is no thread under the keys to close after a quiet spell".to_owned());
+        return Action::None;
+    };
+    // discord's own four lengths, and nothing shorter: these are the durations a thread's own
+    // settings offer, so the list says what discord would say
+    app.chores = [
+        ("close after an hour of quiet", 60),
+        ("close after a day of quiet", 1440),
+        ("close after three days of quiet", 4320),
+        ("close after a week of quiet", 10080),
+    ]
+    .into_iter()
+    .map(|(words, minutes)| (words.to_owned(), Action::Chore(janem_discord::Chore::Quiet(thread, minutes))))
+    .collect();
+    app.dim_chores.clear();
+    app.open_overlay(OverlayKind::RowActions);
+    if let Some(overlay) = &mut app.overlay {
+        overlay.title = Some("close after".to_owned());
+    }
+    Action::None
+}
+
+/// the levels a server's news can be at, opened in the box the row list opens them in, the
+/// way the hush lengths are. the row that holds is marked, so the list says where it stands
+pub fn open_server_levels(app: &mut App) -> Action {
+    // the levels are the server's while the keys are on the rail and the channel's own once they
+    // are on a channel, which is the same choice the "notify me" row makes with the same words
+    let (rows, missing) = match app.focus {
+        Pane::Guilds => (news_rows(app), "there is no server under the keys"),
+        _ => (channel_news_rows(app), "there is no channel under the keys"),
+    };
+    if rows.is_empty() {
+        app.notice = Some(missing.to_owned());
+        return Action::None;
+    }
+    app.chores = rows;
+    app.dim_chores.clear();
+    app.open_overlay(OverlayKind::RowActions);
+    if let Some(overlay) = &mut app.overlay {
+        overlay.title = Some("notify me".to_owned());
+    }
+    Action::None
+}
+
+/// server mute the person the keys are on in a call, or unmute them. the row in the call's
+/// list says which way it goes; this reads the same hush state and says the same thing in the
+/// status line, and it asks for the permission the row asks for
+pub fn server_mute_under_keys(app: &mut App) -> Action {
+    use janem_discord::permission;
+    let Some(guild) = app
+        .selected_guild()
+        .filter(|row| row.id != "dm")
+        .and_then(|row| row.id.parse::<u64>().ok())
+        .map(janem_discord::GuildId)
+    else {
+        app.notice = Some("there is no server under the keys".to_owned());
+        return Action::None;
+    };
+    let Some(member) = app.voice_members.get(app.voice_index) else {
+        app.notice = Some("the keys are on nobody in a call".to_owned());
+        return Action::None;
+    };
+    let Ok(user) = member.user_id.parse::<u64>().map(janem_discord::UserId) else {
+        app.notice = Some("that person has no id to mute".to_owned());
+        return Action::None;
+    };
+    if !app.may(permission::MUTE) {
+        app.notice = Some("you cannot mute people here".to_owned());
+        return Action::None;
+    }
+    let (name, on) = (member.name.clone(), !member.hush.mute);
+    app.notice = Some(format!("{} {name} for everyone", if on { "muting" } else { "unmuting" }));
+    Action::Chore(janem_discord::Chore::ServerMute(guild, user, on))
+}
+
+/// server deafen the person the keys are on in a call, or undeafen them. the row beside
+/// muting, and the same shape: the hush state says which way it goes and the permission is the
+/// one the row asks for
+pub fn server_deafen_under_keys(app: &mut App) -> Action {
+    use janem_discord::permission;
+    let Some(guild) = app
+        .selected_guild()
+        .filter(|row| row.id != "dm")
+        .and_then(|row| row.id.parse::<u64>().ok())
+        .map(janem_discord::GuildId)
+    else {
+        app.notice = Some("there is no server under the keys".to_owned());
+        return Action::None;
+    };
+    let Some(member) = app.voice_members.get(app.voice_index) else {
+        app.notice = Some("the keys are on nobody in a call".to_owned());
+        return Action::None;
+    };
+    let Ok(user) = member.user_id.parse::<u64>().map(janem_discord::UserId) else {
+        app.notice = Some("that person has no id to deafen".to_owned());
+        return Action::None;
+    };
+    if !app.may(permission::DEAFEN) {
+        app.notice = Some("you cannot deafen people here".to_owned());
+        return Action::None;
+    }
+    let (name, on) = (member.name.clone(), !member.hush.deaf);
+    app.notice = Some(format!("{} {name} for everyone", if on { "deafening" } else { "undeafening" }));
+    Action::Chore(janem_discord::Chore::ServerDeafen(guild, user, on))
+}
+
+/// take the person the keys are on out of the call. it goes one way only, so there is no
+/// state to read: the row says "disconnect <name>" and this says the same in the status line,
+/// and it asks for the permission the row asks for
+pub fn disconnect_under_keys(app: &mut App) -> Action {
+    use janem_discord::permission;
+    let Some(guild) = app
+        .selected_guild()
+        .filter(|row| row.id != "dm")
+        .and_then(|row| row.id.parse::<u64>().ok())
+        .map(janem_discord::GuildId)
+    else {
+        app.notice = Some("there is no server under the keys".to_owned());
+        return Action::None;
+    };
+    let Some(member) = app.voice_members.get(app.voice_index) else {
+        app.notice = Some("the keys are on nobody in a call".to_owned());
+        return Action::None;
+    };
+    let Ok(user) = member.user_id.parse::<u64>().map(janem_discord::UserId) else {
+        app.notice = Some("that person has no id to disconnect".to_owned());
+        return Action::None;
+    };
+    if !app.may(permission::MOVE) {
+        app.notice = Some("you cannot move people here".to_owned());
+        return Action::None;
+    }
+    app.notice = Some(format!("taking {} out of the call", member.name));
+    Action::Chore(janem_discord::Chore::Move(guild, user, None))
+}
+
+/// ring the call being read again. it is the dm's own row, and only while this account is in
+/// that call, because a call nobody is in is one to start rather than one to ring
+pub fn ring_again(app: &mut App) -> Action {
+    let Some(channel) = app
+        .reading_channel()
+        .or_else(|| app.selected_channel().map(|row| row.id.clone()))
+        .and_then(|id| id.parse::<u64>().ok())
+        .map(janem_discord::ChannelId)
+    else {
+        app.notice = Some("open the conversation whose call you are in".to_owned());
+        return Action::None;
+    };
+    if app.voice.as_deref() != Some(channel.0.to_string().as_str()) {
+        app.notice = Some("you are not in that call".to_owned());
+        return Action::None;
+    }
+    app.notice = Some("ringing them again".to_owned());
+    Action::Chore(janem_discord::Chore::Ring(channel))
+}
+
+/// the paces a thread can be told to take messages at, opened in the box the row list opens
+/// them in, the way the quiet lengths are
+pub fn open_pace_lengths(app: &mut App) -> Action {
+    let Some(thread) = about_here(app) else {
+        app.notice = Some("there is no thread under the keys to slow down".to_owned());
+        return Action::None;
+    };
+    app.chores = [
+        ("no wait between messages", 0u32),
+        ("10 seconds between messages", 10),
+        ("a minute between messages", 60),
+        ("5 minutes between messages", 300),
+        ("an hour between messages", 3600),
+    ]
+    .into_iter()
+    .map(|(words, seconds)| (words.to_owned(), Action::Chore(janem_discord::Chore::Pace(thread, seconds))))
+    .collect();
+    app.dim_chores.clear();
+    app.open_overlay(OverlayKind::RowActions);
+    if let Some(overlay) = &mut app.overlay {
+        overlay.title = Some("slow mode".to_owned());
+    }
+    Action::None
+}
+
+/// the key a row's action has, when it has one. the rows are built from what can be done rather
+/// than from the keymap, so the two are joined here by the chore each one sends
+fn binding_for(action: &Action) -> Option<crate::keymap::Binding> {
+    use crate::keymap::Binding;
+    use janem_discord::{Ask, Chore};
+    let binding = match action {
+        Action::Chore(chore) => match chore {
+            Chore::Read(_) => Binding::ReadChannel,
+            // no key beside the mute rows: x opens the list of lengths, and neither "mute for"
+            // nor "unmute" is that list
+            // no key beside a level: ctrl+x n turns the news off and back on, which is not
+            // the same as picking one of the three levels this list offers
+            Chore::LeaveGuild(_) => Binding::LeaveServer,
+            Chore::Follow(..) => Binding::FollowThread,
+            Chore::Archive(_, true) => Binding::CloseThread,
+            Chore::Lock(..) => Binding::LockThread,
+            Chore::PinPost(..) => Binding::PinPost,
+            Chore::Quiet(..) => Binding::QuietThread,
+            Chore::DeleteThread(_) => Binding::DeleteThread,
+            Chore::Pace(..) => Binding::ThreadPace,
+            Chore::ServerMute(..) => Binding::ServerMute,
+            Chore::ServerDeafen(..) => Binding::ServerDeafen,
+            Chore::Move(_, _, None) => Binding::Disconnect,
+            Chore::Ring(_) => Binding::RingAgain,
+            _ => return None,
+        },
+        Action::Ask(Ask::Archived(..)) => Binding::ArchivedThreads,
+        Action::Ask(Ask::Mentions(..)) => Binding::MentionsInbox,
+        // marking the server read is the acknowledge key's own action
+        Action::AckGuild { .. } => Binding::Acknowledge,
+        _ => return None,
+    };
+    Some(binding)
+}
+
+/// the key that does the same as a row, as the list draws it beside the row. it goes in the
+/// description column rather than into the row's words: the words are what the dim reasons and
+/// the tests match on, and a row that says its own key in its own words is a row nothing can
+/// look up
+pub(crate) fn key_beside(app: &App, action: &Action, words: &str) -> Option<String> {
+    // two rows open a list rather than doing one thing, so their action says nothing and the
+    // key that opens the same list is found by the row's own words
+    // the form's name row says the name the thread carries, so a field with no key of its own
+    // still says what it is set to
+    if words == "the name" {
+        let name = about_here(app)
+            .and_then(|thread| app.snapshot.threads.iter().find(|row| row.id == thread.0.to_string()))
+            .map(|row| row.name.clone())
+            .filter(|name| !name.is_empty());
+        if name.is_some() {
+            return name;
+        }
+    }
+    // the tags are the snapshot's, by name, and a post in a forum is the only thread that has any
+    if words == "the tags" {
+        if let Some(row) = thread_here(app) {
+            let tags = row.tags.join(", ");
+            return Some(if tags.is_empty() { "none".to_owned() } else { tags });
+        }
+    }
+    // the form's two settings are held on the app rather than in the snapshot, so they are read
+    // from there and said in the same column a key would sit in
+    if words == "the slow mode" || words == "the quiet time" {
+        let now = about_here(app).and_then(|thread| app.standings.get(&thread.0));
+        let said = match (words, now) {
+            ("the slow mode", Some(now)) => Some(match now.pace {
+                0 => "no wait".to_owned(),
+                10 => "10 seconds".to_owned(),
+                60 => "a minute".to_owned(),
+                300 => "5 minutes".to_owned(),
+                3600 => "an hour".to_owned(),
+                other => format!("{other} seconds"),
+            }),
+            // a thread that closes after no quiet spell at all is one that never closes by itself
+            ("the quiet time", Some(now)) => Some(match now.quiet {
+                None => "never".to_owned(),
+                Some(60) => "after an hour".to_owned(),
+                Some(1440) => "after a day".to_owned(),
+                Some(4320) => "after three days".to_owned(),
+                Some(10080) => "after a week".to_owned(),
+                Some(minutes) => format!("after {minutes} minutes"),
+            }),
+            _ => None,
+        };
+        if said.is_some() {
+            return said;
+        }
+    }
+    let opening = match words {
+        "mute for" => Some(Binding::MuteChannel),
+        "tell me when it moves" => Some(Binding::ThreadNews),
+        // the levels row and the levels key open the same list on the rail and in a channel
+        "notify me" => Some(Binding::ServerLevels),
+        // the row that turns the news off and back on is the key that does the same, and the
+        // three level rows inside that box are not: picking "mentions only" is not what it does
+        "turn the server's news off" | "turn the server's news on" => Some(Binding::ServerNews),
+        _ => None,
+    };
+    let binding = match opening {
+        Some(binding) => binding,
+        None => binding_for(action)?,
+    };
+    let key = app.keymap.keys_label(binding);
+    (!key.is_empty()).then(|| key.to_owned())
 }
 
 /// what picking a row in the reactions overlay does
@@ -6533,11 +9074,16 @@ fn pick_reaction(app: &mut App, picked: Option<&crate::app::OverlayItem>) -> Act
         }
         Some(emoji) => emoji.to_owned(),
     };
-    Action::React {
-        // in a thread that is the thread, and not the channel it is in
-        channel: app.reading_channel().unwrap_or_default(),
-        message: message.id.clone(),
-        emoji,
+    // picking one you already made takes it off: the row says which are yours, and a second
+    // press that put another one on would be the app arguing with its own screen
+    let already = message.reacted_with(&emoji);
+    // in a thread that is the thread, and not the channel it is in
+    let channel = app.reading_channel().unwrap_or_default();
+    let message = message.id.clone();
+    if already {
+        Action::Unreact { channel, message, emoji }
+    } else {
+        Action::React { channel, message, emoji }
     }
 }
 
@@ -6554,6 +9100,7 @@ fn selected_channel_action(app: &App) -> Action {
         };
     }
     match app.selected_channel() {
+        Some(channel) if channel.closed => Action::None,
         Some(channel) if !channel.is_category && channel.is_forum => {
             Action::FetchForumPosts { channel: channel.id.clone(), before: None }
         }
@@ -6585,6 +9132,7 @@ fn popup_mouse(app: &mut App, mouse: MouseEvent) -> Action {
             if !inside {
                 app.leader = false;
                 app.leader_typed.clear();
+                app.forget_pending();
                 app.close_overlay();
                 return Action::None;
             }
@@ -6884,7 +9432,7 @@ pub fn run(
             if let Some(channel) = app.reading_channel() {
                 let wanted = Action::FetchPins { channel };
                 if let Some(notice) = on_action(app, wanted) {
-                    app.notice = Some(notice);
+                    app.wrong(notice);
                 }
             }
         }
@@ -6907,7 +9455,7 @@ pub fn run(
                 // one picture is asked for at a time, and the next is looked for after it
                 look |= matches!(wanted, Action::FetchAttachment { .. });
                 if let Some(notice) = on_action(app, wanted) {
-                    app.notice = Some(notice);
+                    app.wrong(notice);
                 }
             }
             // faces and emoji are small, and a page of them comes at once
@@ -6919,29 +9467,34 @@ pub fn run(
             if rested && app.focused {
                 let wanted = wanted_ack(app);
                 if let Some(notice) = on_action(app, wanted) {
-                    app.notice = Some(notice);
+                    app.wrong(notice);
                 }
             }
+        }
+        // the refusal is acted on before anything else in this tick, so nothing is
+        // asked of a session that is already gone
+        if let Some(reason) = app.refused.take() {
+            return Ok(Outcome::Refused { reason });
         }
         // somebody whose name is being typed may not be known here yet
         let wanted = wanted_people(app);
         if wanted != Action::None
             && let Some(notice) = on_action(app, wanted)
         {
-            app.notice = Some(notice);
+            app.wrong(notice);
         }
         let wanted = wanted_posts(app);
         if wanted != Action::None
             && let Some(notice) = on_action(app, wanted)
         {
-            app.notice = Some(notice);
+            app.wrong(notice);
         }
         // and what goes in a command can be up to the app behind it
         let wanted = wanted_choices(app);
         if wanted != Action::None
             && let Some(notice) = on_action(app, wanted)
         {
-            app.notice = Some(notice);
+            app.wrong(notice);
         }
         // the window's own title says where this window is. it is written only when it
         // changes, because a title written every frame is a title that flickers
@@ -7057,6 +9610,12 @@ pub fn run(
                 app.notice = Some(crate::outside::play(&app.player, &url));
                 continue;
             }
+            Action::Redraw => {
+                terminal.clear()?;
+                app.sharp.borrow_mut().forget();
+                worn.clear();
+                continue;
+            }
             Action::Quit => return Ok(Outcome::Quit),
             // the client that is running stays up behind this, so somebody who changes their
             // mind has lost nothing
@@ -7081,6 +9640,11 @@ pub fn run(
             on_action(app, Action::Typing { channel });
         }
         each_file(app, action, &mut on_action);
+        // signing out ends this run rather than the program: the caller closes the
+        // session and comes back with the sign-in screen in its place
+        if std::mem::take(&mut app.sign_out_now) {
+            return Ok(Outcome::SignOut);
+        }
         if let Some(watch) = &mut watch {
             watch.took(Stopwatch::KEYS, started);
         }
@@ -7098,7 +9662,7 @@ fn each_file(app: &mut App, action: Action, mut on_action: impl FnMut(&mut App, 
         };
         if let Some(notice) = on_action(app, action) {
             not_asked(app, fetched.as_deref(), &notice);
-            app.notice = Some(notice);
+            app.wrong(notice);
         }
     }
 }
@@ -7126,6 +9690,49 @@ fn typing_in(app: &App, before: usize, last: &mut Option<(String, std::time::Ins
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_room_this_account_may_not_view_is_listed_and_stepped_over() {
+        let mut app = main_app();
+        app.loaded_channel = Some("900000000000000001".to_owned());
+        app.focus = Pane::Channels;
+        // one room the account may not look into, as the server says
+        let shut = app.snapshot.channels.iter().position(|row| row.name == "showcase").expect("a room");
+        app.snapshot.channels[shut].closed = true;
+        let on = |app: &App| app.selected_channel().map(|row| row.name.clone()).unwrap_or_default();
+
+        // it is in the list, and the mark at the end of the row says why it cannot be read
+        let frame = crate::dump_frame(&app, 80, 24);
+        assert!(frame.contains("showcase"), "a shut room is still listed");
+        assert!(frame.contains(app.theme.icons.closed_channel), "and it says it is shut");
+
+        // the keys walk past it rather than into it
+        handle_key(&mut app, key(KeyCode::Char('j')));
+        assert_eq!(on(&app), "help");
+        handle_key(&mut app, key(KeyCode::Char('j')));
+        assert_eq!(on(&app), "off-topic", "the shut room is not a step");
+        handle_key(&mut app, key(KeyCode::Char('k')));
+        assert_eq!(on(&app), "help");
+    }
+
+    /// enter on a shut room says why it will not open, rather than opening an empty room
+
+
+    #[test]
+
+    fn enter_on_a_shut_room_says_so_instead_of_opening_it()
+    {
+        let mut app = main_app();
+        app.focus = Pane::Channels;
+        let shut = app.snapshot.channels.iter().position(|row| row.name == "showcase").expect("a room");
+        app.snapshot.channels[shut].closed = true;
+        app.loaded_channel = Some("900000000000000001".to_owned());
+        app.channel_index = shut;
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert!(app.notice.as_deref().unwrap_or_default().contains("shut"));
+        assert_eq!(app.loaded_channel.as_deref(), Some("900000000000000001"), "and the room that was open stays open");
+    }
+
 
     #[test]
     fn typing_is_seen_in_each_channel_and_again_after_a_message() {
@@ -7328,6 +9935,25 @@ mod tests {
             .and_then(|item| item.description.clone())
             .unwrap_or_default();
         assert!(says.starts_with("off"), "the row should say off: {says}");
+    }
+
+    #[test]
+    fn a_drag_staged_for_a_frame_moves_the_edge_it_names() {
+        let mut app = main_app();
+        let path = std::env::temp_dir().join(format!("janem-stage-{}.toml", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        app.config_path = Some(path.clone());
+        // the regions are written by the draw pass, which is why the dump draws first
+        let _ = crate::dump_frame(&app, 140, 40);
+        let before = app.rail_width.get();
+        drag(&mut app, "rail+6").expect("the rail has an edge at 140 wide");
+        assert!(app.rail_width.get() > before, "the rail did not grow: {} was {}", app.rail_width.get(), before);
+        // and it is kept, the same way a hand on the mouse keeps it
+        let text = std::fs::read_to_string(&path).expect("the config was written");
+        assert!(text.contains("rail_width"), "{text}");
+        let _ = std::fs::remove_file(&path);
+        // a name that is not a pane is refused rather than silently doing nothing
+        assert!(drag(&mut app, "sideways+2").is_err());
     }
 
     #[test]
@@ -7669,6 +10295,117 @@ mod tests {
     }
 
     #[test]
+    fn q_puts_a_list_away_rather_than_the_client() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Actions);
+        // a list with nothing to type into closes on q, and the client stays up
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('q'))), Action::None);
+        assert!(app.overlay.is_none(), "the list is put away");
+
+        // a box that takes letters keeps them for what is being typed
+        app.open_overlay(OverlayKind::Search);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('q'))), Action::None);
+        let open = app.overlay.as_ref().expect("the search box is still up");
+        assert_eq!(open.query, "q", "the letter went into the box instead of closing it");
+    }
+
+    #[test]
+    fn the_talk_key_can_be_pressed_in_the_settings() {
+        let mut app = main_app();
+        let dir = std::env::temp_dir().join(format!("janem-talk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a place to keep the keys");
+        app.keymap_path = Some(dir.join("keymap.toml"));
+        app.open_overlay(OverlayKind::Settings);
+        let at = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "talk key"))
+            .expect("the row");
+        app.overlay.as_mut().unwrap().selected = at;
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+
+        // the box asks for a key, and the key that is pressed is taken as the answer rather
+        // than doing whatever else it would have done
+        assert!(app.capturing_key);
+        assert_eq!(app.overlay.as_ref().and_then(|overlay| overlay.title.clone()).as_deref(), Some("the talk key"));
+        assert_eq!(handle_key(&mut app, key(KeyCode::F(5))), Action::None);
+        assert!(!app.capturing_key);
+        assert!(app.overlay.is_none(), "the box goes when it has its answer");
+        assert_eq!(app.keymap.keys_label(crate::keymap::Binding::PushToTalk), "f5");
+        let said = app.notice.clone().unwrap_or_default();
+        assert!(said.contains("f5"), "{said:?}");
+
+        // a key that already does something is refused rather than taken quietly: it would
+        // do both, and the talk key would move the list every time it was pressed
+        let before = app.keymap.keys_label(crate::keymap::Binding::PushToTalk);
+        app.capture_talk_key();
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('j'))), Action::None);
+        assert_eq!(app.keymap.keys_label(crate::keymap::Binding::PushToTalk), before, "a key that is taken is refused");
+        let said = app.notice.clone().unwrap_or_default();
+        assert!(said.contains("already does something else"), "{said:?}");
+        assert!(app.keymap.keys_label(crate::keymap::Binding::MoveDown).contains('j'), "and the list still moves");
+
+        // and it is written where the keys are read from, so the next run has it
+        let path = dir.join("keymap.toml");
+        let text = std::fs::read_to_string(&path).expect("the file the keys are kept in");
+        let again = crate::keymap::Keymap::load(&path);
+        assert!(again.warnings.is_empty(), "{:?}", again.warnings);
+        assert_eq!(again.keymap.keys_label(crate::keymap::Binding::PushToTalk), "f5", "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_list_opened_from_the_settings_is_drawn_over_them() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Settings);
+        let at = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "single colours"))
+            .expect("the row that opens the colours");
+        app.overlay.as_mut().unwrap().selected = at;
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::Theme));
+        assert!(app.back_to.is_some(), "the settings stay under the list");
+
+        // both are on the screen at once, which is the whole of it: the list does not take
+        // the form away, it sits over it
+        let frame = crate::dump_frame(&app, 140, 40);
+        assert!(frame.contains("single colours"), "the list is up: {frame}");
+        // the form's own title, which the list does not have: the list sits on the form's bottom
+        // edge and is as tall as its own list, so which of the form's rows show depends on the
+        // list, and the title is the one part of the form that is always above it
+        assert!(frame.contains("settings"), "the settings are under it: {frame}");
+
+        // and dismissing the list comes back to them rather than to nothing
+        handle_key(&mut app, key(KeyCode::Esc));
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::Settings));
+    }
+
+    #[test]
+    fn a_connection_that_goes_leaves_the_window_open() {
+        let mut app = main_app();
+        let kept = app.snapshot.messages.len();
+        app.snapshot.connection = crate::app::Connection::Offline {
+            reason: "the socket closed".to_owned(),
+        };
+
+        // the window is still drawn, and it says why it cannot do anything. a client that
+        // closes on a dropped socket takes the words on screen with it
+        let frame = crate::dump_frame(&app, 80, 24);
+        assert!(frame.contains("offline: the socket closed"), "{frame}");
+        assert!(frame.contains("nothing new will arrive"), "{frame}");
+        assert_eq!(app.snapshot.messages.len(), kept, "nothing on screen is thrown away");
+
+        // and the keys still work, which is the difference between offline and stuck
+        app.focus = Pane::Messages;
+        let before = app.focus;
+        handle_key(&mut app, key(KeyCode::Tab));
+        assert_ne!(app.focus, before, "the panes still take the keys with no connection");
+    }
+
+    #[test]
     fn a_send_while_the_connection_is_down_keeps_the_words() {
         let mut app = main_app();
         app.snapshot.connection = crate::app::Connection::Offline {
@@ -7772,6 +10509,26 @@ mod tests {
         sent(&mut app, "d");
         app.post_accepted("d");
         assert!(app.sending_post.is_empty());
+    }
+
+    #[test]
+    fn an_edit_that_is_dropped_says_so() {
+        let mut app = main_app();
+        app.notice = None;
+        app.loaded_channel = Some("77".to_owned());
+        app.edit_target = Some("5".to_owned());
+        app.composer = "half a correction".to_owned();
+        app.stash_draft();
+        assert!(app.composer.is_empty(), "an edit does not follow the cursor");
+        assert!(app.drafts.get("77").is_none(), "and it is not kept as a draft either");
+        let said = app.notice.clone().unwrap_or_default();
+        assert!(said.contains("edit"), "the words went without a word: {said:?}");
+
+        // a box with nothing in it has nothing to lose, so nothing is said
+        app.notice = None;
+        app.edit_target = Some("6".to_owned());
+        app.stash_draft();
+        assert!(app.notice.is_none(), "an empty edit said something: {:?}", app.notice);
     }
 
     #[test]
@@ -7941,6 +10698,60 @@ mod tests {
     }
 
     #[test]
+    fn a_draft_survives_a_restart() {
+        let mut app = main_app();
+        let path = std::env::temp_dir().join(format!("janem-drafts-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        app.drafts_path = Some(path.clone());
+        // the words in the box are a draft as much as one put away is
+        let channel = app.reading_channel().expect("a channel to write in");
+        app.composer = "half a thought".to_owned();
+        app.keep_the_box();
+        app.keep_drafts();
+        assert_eq!(app.drafts.get(&channel).map(String::as_str), Some("half a thought"));
+        let text = std::fs::read_to_string(&path).expect("the drafts were written");
+        assert!(text.contains("half a thought"), "{text}");
+
+        // a second app, as if janem had been started again, reads it back
+        let mut again = main_app();
+        again.drafts_path = Some(path.clone());
+        again.load_drafts();
+        assert_eq!(again.drafts.get(&channel).map(String::as_str), Some("half a thought"));
+
+        // an empty box is not a draft, so it does not bring one back
+        app.composer.clear();
+        app.keep_the_box();
+        app.keep_drafts();
+        assert_eq!(app.drafts.get(&channel), None);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_draft_is_written_down_when_the_channel_changes() {
+        let mut app = main_app();
+        let path = std::env::temp_dir().join(format!("janem-switch-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        app.drafts_path = Some(path.clone());
+        // words in the box, then the channel changes: putting them away writes the file
+        let channel = app.reading_channel().expect("a channel to write in");
+        // a channel that is being written in has been opened, and the draft is filed under the
+        // channel whose page was asked for - the fixture had never opened one, so there was no
+        // channel to file anything under and the box was put away into nothing
+        app.loaded_channel = Some(channel.clone());
+        app.composer = "kept on the way out".to_owned();
+        app.stash_draft();
+        assert_eq!(app.drafts.get(&channel).map(String::as_str), Some("kept on the way out"));
+        let text = std::fs::read_to_string(&path).expect("the draft was written as it was put away");
+        assert!(text.contains("kept on the way out"), "{text}");
+        // and a restart reads that back without anybody having quit first
+        let mut again = main_app();
+        again.drafts_path = Some(path.clone());
+        again.load_drafts();
+        assert_eq!(again.drafts.get(&channel).map(String::as_str), Some("kept on the way out"));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
     fn copying_a_message_has_a_link_to_put_on_the_clipboard() {
         let mut app = main_app();
         app.channel_index = app
@@ -7967,6 +10778,44 @@ mod tests {
             .collect();
         assert!(labels.contains(&"copy link".to_owned()), "{labels:?}");
         assert!(labels.contains(&"copy text".to_owned()), "{labels:?}");
+    }
+
+    #[test]
+    fn an_invite_has_a_link_to_put_on_the_clipboard() {
+        // what the pump arm does with this is copy it and say so, and neither half can be read
+        // back from a test: the clipboard is an escape sequence on stdout and the notice is the
+        // app's own. what can be is the string, which is the part that can be wrong
+        assert_eq!(invite_link("abc123"), "https://discord.gg/abc123");
+        // the scheme is what makes it clickable where it is pasted, so it is part of the link
+        // rather than something the place it lands in is trusted to add
+        assert!(invite_link("abc123").starts_with("https://"));
+        // a code goes in whole, whatever the server sent: trimming one would make a link that
+        // looks right and goes nowhere
+        assert_eq!(invite_link("a-b_c"), "https://discord.gg/a-b_c");
+        assert_eq!(invite_link(""), "https://discord.gg/");
+    }
+
+    #[test]
+    fn a_channels_rows_offer_an_invite() {
+        // an invite is the one administrative thing janem can do, and it is a row rather than a
+        // key: nothing in the keymap should have to carry it
+        let mut app = main_app();
+        app.channel_index = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| !row.is_category && !row.is_voice)
+            .expect("a text channel");
+        app.open_overlay(OverlayKind::RowActions);
+        let labels: Vec<String> = app
+            .overlay
+            .as_ref()
+            .expect("the rows")
+            .items
+            .iter()
+            .map(|item| item.label.clone())
+            .collect();
+        assert!(labels.contains(&"make an invite".to_owned()), "{labels:?}");
     }
 
     #[test]
@@ -8390,7 +11239,7 @@ mod tests {
         fn in_a_thread() -> App {
             let mut app = main_app();
             app.focus = Pane::Messages;
-            app.thread_open = Some(("c1".to_owned(), "the homelab box".to_owned()));
+            app.thread_open = Some(("900000000000000001".to_owned(), "the homelab box".to_owned()));
             app
         }
         fn on_a_member() -> App {
@@ -8412,6 +11261,12 @@ mod tests {
         // every key the keymap offers, which is the set that promises to do something
         let mut keys: Vec<(String, KeyEvent)> = Vec::new();
         for binding in crate::keymap::Binding::ALL {
+            // a key that belongs to one overlay is read only there, and none of the states
+            // below is an overlay: this walk is about the keys that promise something
+            // everywhere, and the scoped ones are walked by their own tests
+            if !binding.scopes().is_empty() {
+                continue;
+            }
             for binding_key in crate::keymap::Keymap::defaults().keys(binding) {
                 let mut modifiers = KeyModifiers::NONE;
                 if binding_key.ctrl {
@@ -8473,12 +11328,12 @@ mod tests {
         // move to another channel the way the rail does: the key picks the row, and
         // the loop asks for that channel's history
         app.focus = Pane::Channels;
-        app.loaded_channel = Some("c1".to_owned());
+        app.loaded_channel = Some("900000000000000001".to_owned());
         app.channel_index = 2;
         assert!(matches!(wanted_channel(&mut app), Action::SelectChannel(_)));
         assert_eq!(app.composer, "", "the new channel starts empty");
         assert_eq!(
-            app.drafts.get("c1").map(String::as_str),
+            app.drafts.get("900000000000000001").map(String::as_str),
             Some("half a thought"),
             "the words were kept"
         );
@@ -8591,6 +11446,90 @@ mod tests {
         handle_key(&mut app, key(KeyCode::Char('i')));
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('q'))), Action::None);
         assert_eq!(app.composer, "q");
+    }
+
+    #[test]
+    fn the_server_that_was_open_last_is_opened_again_once() {
+        let mut app = main_app();
+        let wanted = app.snapshot.guilds.get(2).map(|row| row.id.clone()).expect("a server");
+        app.settings.last_guild = Some(wanted.clone());
+        app.guild_restored = false;
+        app.guild_index = 0;
+        app.restore_remembered_guild();
+        assert_eq!(
+            app.selected_guild().map(|row| row.id.clone()),
+            Some(wanted),
+            "the server that was open last is open again"
+        );
+        // asked once: coming back to the room does not drag the cursor back to it
+        app.guild_index = 0;
+        app.restore_remembered_guild();
+        assert_eq!(app.guild_index, 0);
+    }
+
+    #[test]
+    fn one_click_opening_is_a_setting_and_the_row_says_which_way_it_is() {
+        let mut app = main_app();
+        assert!(app.settings.one_click, "a click goes in until it is told not to");
+        app.open_overlay(OverlayKind::Settings);
+        let at = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "one click opens"))
+            .expect("the row");
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = at;
+        }
+        let said = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items[at].description.clone())
+            .unwrap_or_default();
+        assert!(said.contains("a click goes in"), "{said}");
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(!app.settings.one_click, "the row turned it off");
+        let said = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().find(|item| item.label == "one click opens"))
+            .and_then(|item| item.description.clone())
+            .unwrap_or_default();
+        assert!(said.contains("only picks it"), "{said}");
+    }
+
+    #[test]
+    fn the_settings_are_grouped_and_no_heading_is_a_row() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Settings);
+        let overlay = app.overlay.as_ref().expect("the settings are open");
+        let names: Vec<&str> = overlay.groups.iter().map(|(_, name)| *name).collect();
+        assert_eq!(
+            names,
+            ["you", "look", "messages", "sound and alerts", "keys", "about"],
+            "{names:?}"
+        );
+        // a heading is drawn over a row rather than being one, so the keys open on a thing
+        // that can be picked and no heading can ever be selected
+        assert!(overlay.items[overlay.selected].key.is_some(), "{:?}", overlay.items[overlay.selected]);
+        for (at, name) in &overlay.groups {
+            assert!(*at < overlay.items.len(), "the heading for {name} sits on a row");
+        }
+        let frame = crate::dump_frame(&app, 200, 50);
+        assert!(frame.contains("sound and alerts"), "{frame}");
+    }
+
+    #[test]
+    fn a_list_opened_from_a_form_comes_back_to_the_form() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Settings);
+        app.open_overlay(OverlayKind::Colours);
+        let open = |app: &App| app.overlay.as_ref().map(|overlay| overlay.kind);
+        assert_eq!(open(&app), Some(OverlayKind::Colours));
+        // escape puts the list away and leaves the form somebody was in, not the room
+        handle_key(&mut app, key(KeyCode::Esc));
+        assert_eq!(open(&app), Some(OverlayKind::Settings), "the settings come back");
+        handle_key(&mut app, key(KeyCode::Esc));
+        assert_eq!(open(&app), None);
     }
 
     #[test]
@@ -8742,23 +11681,121 @@ mod tests {
     }
 
     #[test]
+    fn a_row_that_is_fetching_says_how_far_it_has_got() {
+        use crate::app::{DownloadRow, DownloadState};
+        let mut app = main_app();
+        app.downloads.push(DownloadRow {
+            name: "cron.log".to_owned(),
+            state: DownloadState::Fetching { got: 3_400_000, total: Some(9_200_000) },
+        });
+        app.open_overlay(OverlayKind::Downloads);
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("fetching  3.4 MB of 9.2 MB"), "{frame}");
+        // and one whose server never said how big it is still says what has come
+        app.downloads[0].state = DownloadState::Fetching { got: 512_000, total: None };
+        // the list is drawn when it opens, so it is opened again on the row as it is now
+        app.open_overlay(OverlayKind::Downloads);
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("fetching  512 KB"), "{frame}");
+        // and nothing claims a whole it was never told
+        assert!(!frame.contains("512 KB of"), "{frame}");
+    }
+
+    #[test]
+    fn a_channel_can_be_told_what_to_tell_you_about() {
+        let mut app = main_app();
+        app.focus = Pane::Channels;
+        // the rail starts on the dms, so the test walks it to a server first
+        app.guild_index = app
+            .snapshot
+            .guilds
+            .iter()
+            .position(|row| row.id != "dm")
+            .expect("a server on the rail");
+        let channel = app.selected_channel().expect("a channel").id.clone();
+        let server = app.selected_guild().filter(|row| row.id != "dm").expect("a server").id.clone();
+        app.standings.insert(
+            channel.parse().expect("an id"),
+            janem_discord::Standing { level: Some(1), ..Default::default() },
+        );
+        // the list says which level holds now
+        let rows = channel_news_rows(&app);
+        let labels: Vec<String> = rows.iter().map(|(words, _)| words.clone()).collect();
+        assert!(labels.contains(&"mentions only (now)".to_owned()), "{labels:?}");
+        assert!(labels.contains(&"everything".to_owned()), "{labels:?}");
+        // and picking one asks discord to change that channel, not the whole server
+        let action = rows
+            .iter()
+            .find(|(words, _)| words == "everything")
+            .map(|(_, action)| action.clone())
+            .expect("a row");
+        assert!(
+            matches!(
+                &action,
+                Action::Chore(janem_discord::Chore::ChannelNews(guild, where_, 0))
+                    if guild.0.to_string() == server && where_.0.to_string() == channel
+            ),
+            "{action:?}"
+        );
+    }
+
+    #[test]
+    fn a_row_marked_read_in_the_inbox_acks_that_message_and_puts_the_list_away() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Inbox);
+        let row = app.overlay.as_ref().expect("the list is up").items[0].clone();
+        let (channel, message) = row
+            .description
+            .clone()
+            .expect("where it is")
+            .split_once(':')
+            .map(|(channel, message)| (channel.to_owned(), message.to_owned()))
+            .expect("a channel and a message");
+        // A is mark read, and in the inbox it is about the row under the cursor
+        let acked = handle_key(&mut app, key(KeyCode::Char('A')));
+        assert!(
+            matches!(&acked, Action::Ack { channel: where_, message: far } if where_ == &channel && far == &message),
+            "acked={acked:?}"
+        );
+        assert!(app.overlay.is_none(), "the list goes once the row is read");
+    }
+
+    #[test]
+    fn a_pin_jumped_to_goes_back_to_the_list_it_came_from() {
+        let mut app = main_app();
+        let id = app.snapshot.messages[0].id.clone();
+        app.snapshot.pins = vec![(id, "aarav: the box is back up".to_owned())];
+        app.open_overlay(OverlayKind::Pins);
+        let _ = handle_key(&mut app, key(KeyCode::Enter));
+        assert!(app.overlay.is_none(), "the list goes as the jump is made");
+        assert_eq!(app.focus, Pane::Messages);
+        // esc comes back to the pins rather than to the channel
+        assert_eq!(handle_key(&mut app, key(KeyCode::Esc)), Action::None);
+        let back = app.overlay.as_ref().expect("the pins are back");
+        assert_eq!(back.kind, OverlayKind::Pins);
+        // and esc again puts the list away rather than opening it over itself
+        let _ = handle_key(&mut app, key(KeyCode::Esc));
+        assert!(app.overlay.is_none(), "the second esc puts the list away");
+    }
+
+    #[test]
     fn a_fetch_that_fails_turns_its_row_from_fetching_to_failed() {
         let mut app = main_app();
         app.downloads = vec![
             crate::app::DownloadRow {
                 name: "cron.log".to_owned(),
-                state: crate::app::DownloadState::Fetching,
+                state: crate::app::DownloadState::Fetching { got: 0, total: None },
             },
             crate::app::DownloadRow {
                 name: "other.png".to_owned(),
-                state: crate::app::DownloadState::Fetching,
+                state: crate::app::DownloadState::Fetching { got: 0, total: None },
             },
         ];
         app.saving.push(("https://cdn/cron.log".to_owned(), "cron.log".to_owned()));
 
         // a failure for another message leaves both alone
         download_failed(&mut app, "https://cdn/other.png", "not this one");
-        assert_eq!(app.downloads[0].state, crate::app::DownloadState::Fetching);
+        assert!(matches!(app.downloads[0].state, crate::app::DownloadState::Fetching { .. }));
         assert_eq!(app.saving.len(), 1);
 
         download_failed(&mut app, "https://cdn/cron.log", "the server said no");
@@ -8766,7 +11803,7 @@ mod tests {
             app.downloads[0].state,
             crate::app::DownloadState::Failed("the server said no".to_owned())
         );
-        assert_eq!(app.downloads[1].state, crate::app::DownloadState::Fetching);
+        assert!(matches!(app.downloads[1].state, crate::app::DownloadState::Fetching { .. }));
         assert!(app.saving.is_empty());
     }
 
@@ -8779,7 +11816,7 @@ mod tests {
         for name in ["one.log", "two.log"] {
             app.downloads.push(crate::app::DownloadRow {
                 name: name.to_owned(),
-                state: crate::app::DownloadState::Fetching,
+                state: crate::app::DownloadState::Fetching { got: 0, total: None },
             });
             app.saving.push((format!("https://cdn/{name}"), name.to_owned()));
         }
@@ -9022,6 +12059,39 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_x_then_p_opens_your_own_card_from_anywhere() {
+        let mut app = main_app();
+        // the account is one of the server's members, which is what the card reads
+        let me = app
+            .snapshot
+            .members
+            .last()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        app.focus = Pane::Channels;
+        let guild = app.selected_guild().map(|guild| guild.id.clone());
+        let _ = handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Char('p'))),
+            Action::OwnProfile { guild },
+            "the chord asks for your own profile, the way enter on your own row does"
+        );
+        let labels: Vec<String> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|item| item.label.clone()).collect())
+            .unwrap_or_default();
+        assert!(
+            labels.contains(&"change your bio".to_owned()),
+            "the card that opened is your own: {labels:?}"
+        );
+        assert_eq!(app.focus, Pane::Members, "the keys are on the member you are");
+        assert!(app.chord.is_none(), "the prefix is spent");
+    }
+
+    #[test]
     fn the_member_card_offers_the_user_id_on_the_clipboard() {
         let mut app = main_app();
         app.member_index = 0;
@@ -9069,7 +12139,18 @@ mod tests {
             overlay.selected = at;
         }
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
-        assert!(app.editing_bio, "the prompt is open for the bio");
+        assert!(app.editing_bio, "the bio is being typed into the card");
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Profile),
+            "no prompt is opened for the bio"
+        );
+        assert_eq!(app.card_field.as_deref(), Some("change your bio"));
+        // the field starts on the bio the account has, so it is cleared to type a new one
+        let so_far = app.card_edit.clone().unwrap_or_default().chars().count();
+        for _ in 0..so_far {
+            let _ = handle_key(&mut app, key(KeyCode::Backspace));
+        }
         for ch in "homelab".chars() {
             let _ = handle_key(&mut app, key(KeyCode::Char(ch)));
         }
@@ -9078,8 +12159,12 @@ mod tests {
             Action::EditBio { bio: "homelab".to_owned() }
         );
         assert!(!app.editing_bio);
-        // and an empty line clears it, which is what discord does with a blank bio
-        app.bio_prompt();
+        assert!(app.card_edit.is_none() && app.card_field.is_none(), "and the field is done with");
+        // and an empty field clears it, which is what discord does with a blank bio
+        app.bio_in_place("homelab");
+        for _ in 0.."homelab".len() {
+            let _ = handle_key(&mut app, key(KeyCode::Backspace));
+        }
         assert_eq!(
             handle_key(&mut app, key(KeyCode::Enter)),
             Action::EditBio { bio: String::new() }
@@ -9115,12 +12200,10 @@ mod tests {
             let _ = handle_key(&mut app, key(KeyCode::Char(ch)));
         }
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
-        assert!(!app.editing_avatar);
-        assert!(
-            app.notice.as_deref().unwrap_or_default().contains("could not read that picture"),
-            "{:?}",
-            app.notice
-        );
+        // the prompt stays open with the reason in its own line, so the path can be fixed there
+        assert!(app.editing_avatar, "the picture prompt is still open");
+        let why = app.overlay.as_ref().and_then(|overlay| overlay.hint.clone()).unwrap_or_default();
+        assert!(why.contains("could not read that picture"), "{why:?}");
         // and a real picture goes as the data uri discord takes
         let dir = std::env::temp_dir().join(format!("janem-avatar-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("temp dir");
@@ -9130,11 +12213,30 @@ mod tests {
         for ch in path.to_string_lossy().chars() {
             let _ = handle_key(&mut app, key(KeyCode::Char(ch)));
         }
+        // the picture is looked at before it is sent, and the viewer's enter sends it
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.pending_avatar.is_some(), "the picture is up to be looked at");
+        // the keys that are about a file do nothing while this is a question about a picture
+        let saves = app.downloads.len();
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('s'))), Action::None);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('y'))), Action::None);
+        assert_eq!(app.downloads.len(), saves, "nothing was saved");
+        assert!(app.pending_avatar.is_some(), "and it is still up to be sent");
         assert_eq!(
             handle_key(&mut app, key(KeyCode::Enter)),
             Action::EditAvatar { data_uri: "data:image/png;base64,AQIDBA==".to_owned() }
         );
-        assert!(!app.editing_avatar);
+        assert!(app.pending_avatar.is_none());
+        // and esc leaves the one that is there alone
+        app.avatar_prompt();
+        for ch in path.to_string_lossy().chars() {
+            let _ = handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.pending_avatar.is_some());
+        assert_eq!(handle_key(&mut app, key(KeyCode::Esc)), Action::None);
+        assert!(app.pending_avatar.is_none(), "nothing was sent");
+        assert!(!matches!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::Viewer)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -9161,7 +12263,18 @@ mod tests {
             overlay.selected = at;
         }
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
-        assert!(app.editing_pronouns, "the prompt is open for the pronouns");
+        assert!(app.editing_pronouns, "the pronouns are being typed into the card");
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Profile),
+            "no prompt is opened for the pronouns"
+        );
+        assert_eq!(app.card_field.as_deref(), Some("change your pronouns"));
+        // the field starts on the pronouns the account has, so it is cleared to type new ones
+        let so_far = app.card_edit.clone().unwrap_or_default().chars().count();
+        for _ in 0..so_far {
+            let _ = handle_key(&mut app, key(KeyCode::Backspace));
+        }
         for ch in "he/him".chars() {
             let _ = handle_key(&mut app, key(KeyCode::Char(ch)));
         }
@@ -9170,11 +12283,232 @@ mod tests {
             Action::EditPronouns { pronouns: "he/him".to_owned() }
         );
         assert!(!app.editing_pronouns);
-        // and an empty answer clears them, which is what discord does with a blank one
-        app.pronouns_prompt();
+        assert!(app.card_edit.is_none() && app.card_field.is_none(), "and the field is done with");
+        // and an empty field clears them, which is what discord does with a blank one
+        app.pronouns_in_place("he/him");
+        for _ in 0.."he/him".len() {
+            let _ = handle_key(&mut app, key(KeyCode::Backspace));
+        }
         assert_eq!(
             handle_key(&mut app, key(KeyCode::Enter)),
             Action::EditPronouns { pronouns: String::new() }
+        );
+    }
+
+    /// the letters a field can hold are letters while it is being typed into: `j`, `k` and `s`
+    /// are not commands there, because a bio, a name and a path all need them
+    #[test]
+    fn a_field_keeps_its_letters_rather_than_reading_them_as_commands() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        app.open_overlay(OverlayKind::Profile);
+        let at = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "change your bio"))
+            .expect("the bio row");
+        if let Some(overlay) = app.overlay.as_mut() {
+            overlay.selected = at;
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        let so_far = app.card_edit.clone().unwrap_or_default().chars().count();
+        for _ in 0..so_far {
+            let _ = handle_key(&mut app, key(KeyCode::Backspace));
+        }
+        for ch in "jks".chars() {
+            let _ = handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert_eq!(app.card_edit.as_deref(), Some("jks"), "every letter went into the field");
+        // and nothing moved under it: the card is still up, on the row being typed into
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Profile),
+            "the card is still the card"
+        );
+        let on = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.get(overlay.selected))
+            .map(|item| item.label.clone());
+        assert_eq!(on.as_deref(), Some("change your bio"), "and the cursor is still on that row");
+    }
+
+    /// with nothing being typed into, `j` and `k` walk the card's rows
+    #[test]
+    fn j_and_k_walk_the_cards_rows_when_nothing_is_being_typed_into() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        app.open_overlay(OverlayKind::Profile);
+        let start = app.overlay.as_ref().map(|overlay| overlay.selected).unwrap_or(0);
+        let _ = handle_key(&mut app, key(KeyCode::Char('j')));
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.selected).unwrap_or(0),
+            start + 1,
+            "j goes down a row"
+        );
+        let _ = handle_key(&mut app, key(KeyCode::Char('k')));
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.selected).unwrap_or(0),
+            start,
+            "and k comes back up"
+        );
+        assert!(app.card_edit.is_none(), "nothing was being typed into");
+    }
+
+    /// ctrl+x p calls the settings parts down one side at any width, and puts them back
+    #[test]
+    fn the_settings_parts_can_be_called_down_one_side_and_put_back() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Settings);
+        assert!(!app.settings_parts, "the settings start as headings over their rows");
+        let chord = crossterm::event::KeyEvent::new(
+            KeyCode::Char('x'),
+            crossterm::event::KeyModifiers::CONTROL,
+        );
+        assert_eq!(handle_key(&mut app, chord), Action::None);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('y'))), Action::None);
+        assert!(app.settings_parts, "the parts are down one side now");
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Settings),
+            "and the settings are still the thing that is open"
+        );
+        // the same chord puts the headings back
+        let chord = crossterm::event::KeyEvent::new(
+            KeyCode::Char('x'),
+            crossterm::event::KeyModifiers::CONTROL,
+        );
+        let _ = handle_key(&mut app, chord);
+        let _ = handle_key(&mut app, key(KeyCode::Char('y')));
+        assert!(!app.settings_parts, "and the headings are back");
+    }
+
+    /// the settings row that says what the account is playing
+    #[test]
+    fn the_settings_say_what_the_account_is_playing() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Settings);
+        let at = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "playing"))
+            .expect("the playing row");
+        if let Some(overlay) = app.overlay.as_mut() {
+            overlay.selected = at;
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.editing_playing, "the prompt is open for it");
+        app.overlay.as_mut().unwrap().query = "concord".to_owned();
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::Playing { name: Some("concord".to_owned()) }
+        );
+        assert!(!app.editing_playing);
+        assert_eq!(app.playing_now.as_deref(), Some("concord"), "and the row says it now");
+        // an empty answer clears it, which is what discord does with a blank activity
+        app.playing_prompt();
+        app.overlay.as_mut().unwrap().query.clear();
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::Playing { name: None });
+        assert!(app.playing_now.is_none());
+    }
+
+    /// the header's phrase for a call: the room, and whether the screen is going out with it
+    #[test]
+    fn the_header_says_which_call_the_account_is_in() {
+        let mut app = main_app();
+        assert_eq!(app.call_label(), None, "no call, nothing to say");
+        app.voice = Some("c6".to_owned());
+        let said = app.call_label().unwrap_or_default();
+        assert!(said.starts_with("in "), "a call says which room: {said}");
+        assert!(!said.contains("sharing"), "and nothing about a screen that is not going out");
+        app.sharing = true;
+        let said = app.call_label().unwrap_or_default();
+        assert!(said.ends_with("sharing"), "sharing is said too: {said}");
+    }
+
+    /// an emoji in a typed line is one thing to walk over and one thing to take out
+    #[test]
+    fn an_emoji_in_a_typed_line_is_one_thing_to_walk_and_to_take_out() {
+        let mut overlay = crate::app::Overlay::of(OverlayKind::Prompt, Vec::new());
+        // a heart and the mark that makes it an emoji: two characters, one thing to walk over
+        overlay.type_at_cursor("a\u{2764}\u{fe0f}b");
+        assert_eq!(overlay.cursor(), 4, "the caret is at the end of what was typed");
+        overlay.move_cursor(-1);
+        assert_eq!(overlay.cursor(), 3, "one press steps back over the letter");
+        overlay.move_cursor(-1);
+        assert_eq!(overlay.cursor(), 1, "and one press walks the whole emoji, not half of it");
+        overlay.move_cursor(1);
+        assert_eq!(overlay.cursor(), 3, "and forward again, in one press");
+        assert!(overlay.erase_before());
+        assert_eq!(overlay.query, "ab", "backspace took the whole emoji and nothing else");
+        // a move longer than one thing is made of whole things too, so a key that means the
+        // start of the line lands on it rather than one thing short
+        overlay.move_cursor(-9);
+        assert_eq!(overlay.cursor(), 0, "the caret walks to the start and stops there");
+    }
+
+    #[test]
+    fn a_nickname_is_typed_into_the_card_and_esc_lets_go_of_it() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        app.card_here = true;
+        app.open_overlay(OverlayKind::Profile);
+        let at = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "nickname"))
+            .expect("the nickname row is on your own card's server half");
+        if let Some(overlay) = app.overlay.as_mut() {
+            overlay.selected = at;
+        }
+        let before = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items[at].description.clone())
+            .unwrap_or_default();
+
+        // enter on the row starts typing into it where it sits, and the card stays open
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert!(app.card_edit.is_some(), "the field is being typed into");
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Profile),
+            "no prompt is opened: the card is where the field is"
+        );
+        for ch in "xy".chars() {
+            handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert_eq!(app.card_edit.as_deref(), Some(format!("{before}xy").as_str()));
+
+        // esc puts the card back the way it was, and nothing is left set to answer later
+        handle_key(&mut app, key(KeyCode::Esc));
+        assert!(app.card_edit.is_none(), "esc lets go of the field");
+        assert!(!app.editing_nickname, "and nothing is left waiting for an answer");
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Profile),
+            "the card is still there to walk"
         );
     }
 
@@ -9190,19 +12524,34 @@ mod tests {
         app.snapshot.me_id = me;
         app.member_index = 0;
         let guild = app.selected_guild().map(|row| row.id.clone()).expect("a server to be open");
+        // the fields this server keeps are the other half of your own card
+        app.card_here = true;
         app.open_overlay(OverlayKind::Profile);
         let labels: Vec<String> = app
             .overlay
             .as_ref()
             .map(|overlay| overlay.items.iter().map(|item| item.label.clone()).collect())
             .unwrap_or_default();
-        assert!(labels.contains(&"change your nickname here".to_owned()), "{labels:?}");
-        let at = labels.iter().position(|label| label == "change your nickname here").unwrap_or(0);
+        assert!(labels.contains(&"nickname".to_owned()), "{labels:?}");
+        let at = labels.iter().position(|label| label == "nickname").unwrap_or(0);
         if let Some(overlay) = app.overlay.as_mut() {
             overlay.selected = at;
         }
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
-        assert!(app.editing_nickname, "the prompt is open for the nickname");
+        assert!(app.editing_nickname, "the field is being typed into");
+        // the field is the row itself, not a box: the card is still up and the words so far
+        // are in it, starting from the nickname this server has
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Profile),
+            "no prompt is opened for the nickname"
+        );
+        assert!(app.card_edit.is_some(), "the row is being typed into");
+        // the row starts on the nickname the fixture has, so it is cleared to type a new one
+        let so_far = app.card_edit.clone().unwrap_or_default().chars().count();
+        for _ in 0..so_far {
+            let _ = handle_key(&mut app, key(KeyCode::Backspace));
+        }
         for ch in "aarav".chars() {
             let _ = handle_key(&mut app, key(KeyCode::Char(ch)));
         }
@@ -9211,12 +12560,133 @@ mod tests {
             Action::Nickname { guild, nick: "aarav".to_owned() }
         );
         assert!(!app.editing_nickname);
+        assert!(app.card_edit.is_none(), "and the field is done with");
         // an empty answer puts the name on the account back
         app.nickname_prompt();
+        app.overlay.as_mut().unwrap().query.clear();
         assert_eq!(
             handle_key(&mut app, key(KeyCode::Enter)),
             Action::Nickname { guild: app.selected_guild().map(|row| row.id.clone()).unwrap_or_default(), nick: String::new() }
         );
+    }
+
+    #[test]
+    fn a_refused_answer_stays_in_the_prompt_with_the_reason() {
+        let mut app = main_app();
+        let me = app.snapshot.members.first().map(|member| member.id.clone()).expect("a member");
+        app.snapshot.me_id = me;
+        // a name that is left empty is refused where it was typed, not at the bottom of the screen
+        app.rename_self_prompt("aarav");
+        if let Some(overlay) = &mut app.overlay {
+            overlay.query.clear();
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.renaming_self, "the prompt is still open");
+        let overlay = app.overlay.as_ref().expect("the prompt is open");
+        assert_eq!(overlay.hint.as_deref(), Some("a name cannot be empty"));
+        // and so is a picture path that does not open
+        app.avatar_prompt();
+        for ch in "C:/nowhere.png".chars() {
+            let _ = handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.editing_avatar, "the picture prompt is still open");
+        let overlay = app.overlay.as_ref().expect("the prompt is open");
+        assert!(
+            overlay.hint.as_deref().is_some_and(|why| why.contains("could not read that picture")),
+            "{:?}",
+            overlay.hint
+        );
+    }
+
+    #[test]
+    fn every_prompt_on_your_card_says_what_an_answer_looks_like() {
+        let mut app = main_app();
+        let check = |app: &App| {
+            let overlay = app.overlay.as_ref().expect("the prompt is open");
+            assert!(overlay.hint.is_some(), "{:?} says nothing about an answer", overlay.title);
+        };
+        let opens: [fn(&mut App); 5] = [
+            App::bio_prompt,
+            App::avatar_prompt,
+            App::pronouns_prompt,
+            App::nickname_prompt,
+            App::guild_pronouns_prompt,
+        ];
+        for open in opens {
+            open(&mut app);
+            check(&app);
+        }
+        app.rename_self_prompt("aarav");
+        check(&app);
+    }
+
+    #[test]
+    fn a_nickname_goes_to_the_server_the_card_was_opened_in() {
+        let mut app = main_app();
+        let me = app.snapshot.members.first().map(|member| member.id.clone()).expect("a member");
+        app.snapshot.me_id = me;
+        let was = app.selected_guild().map(|row| row.id.clone()).expect("a server to be open");
+        app.nickname_prompt();
+        // the rail goes somewhere else before the answer is given
+        let other = app
+            .snapshot
+            .guilds
+            .iter()
+            .position(|guild| guild.id != was)
+            .expect("another server to go to");
+        app.guild_index = other;
+        // the box starts on the nickname the server has, so it is cleared to type a new one
+        app.overlay.as_mut().unwrap().query.clear();
+        for ch in "aarav".chars() {
+            let _ = handle_key(&mut app, key(KeyCode::Char(ch)));
+        }
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::Nickname { guild: was, nick: "aarav".to_owned() }
+        );
+    }
+
+    #[test]
+    fn the_server_pronouns_row_says_what_this_server_shows_and_nothing_else() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        let guild = app.selected_guild().map(|row| row.id.clone()).expect("a server to be open");
+        let said = |app: &App| {
+            app.overlay
+                .as_ref()
+                .and_then(|overlay| overlay.items.iter().find(|item| item.label == "pronouns"))
+                .and_then(|item| item.description.clone())
+        };
+        // nothing has been asked for yet, so the row says what an empty answer does
+        // the fields this server keeps are the other half of your own card
+        app.card_here = true;
+        app.open_overlay(OverlayKind::Profile);
+        assert_eq!(said(&app).as_deref(), Some("empty clears them"));
+        app.me_guild_pronouns = Some((guild.clone(), Some("they/them".to_owned())));
+        // the fields this server keeps are the other half of your own card
+        app.card_here = true;
+        app.open_overlay(OverlayKind::Profile);
+        assert_eq!(said(&app).as_deref(), Some("they/them"));
+        // a server that shows none says so rather than showing an empty column
+        app.me_guild_pronouns = Some((guild.clone(), None));
+        // the fields this server keeps are the other half of your own card
+        app.card_here = true;
+        app.open_overlay(OverlayKind::Profile);
+        assert_eq!(said(&app).as_deref(), Some("none set"));
+        // and an answer for another server is not this one's to show
+        app.me_guild_pronouns = Some(("9999".to_owned(), Some("she/her".to_owned())));
+        // the fields this server keeps are the other half of your own card
+        app.card_here = true;
+        app.open_overlay(OverlayKind::Profile);
+        assert_eq!(said(&app).as_deref(), Some("empty clears them"));
     }
 
     #[test]
@@ -9231,14 +12701,16 @@ mod tests {
         app.snapshot.me_id = me;
         app.member_index = 0;
         let guild = app.selected_guild().map(|row| row.id.clone()).expect("a server to be open");
+        // the fields this server keeps are the other half of your own card
+        app.card_here = true;
         app.open_overlay(OverlayKind::Profile);
         let labels: Vec<String> = app
             .overlay
             .as_ref()
             .map(|overlay| overlay.items.iter().map(|item| item.label.clone()).collect())
             .unwrap_or_default();
-        assert!(labels.contains(&"change your pronouns here".to_owned()), "{labels:?}");
-        let at = labels.iter().position(|label| label == "change your pronouns here").unwrap_or(0);
+        assert!(labels.contains(&"pronouns".to_owned()), "{labels:?}");
+        let at = labels.iter().position(|label| label == "pronouns").unwrap_or(0);
         if let Some(overlay) = app.overlay.as_mut() {
             overlay.selected = at;
         }
@@ -9283,7 +12755,19 @@ mod tests {
             overlay.selected = at;
         }
         assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
-        assert!(app.renaming_self, "the prompt is open for your own name");
+        assert!(app.renaming_self, "the name is being typed into the card");
+        // the field is the row itself, and it starts on the name the card drew, so it is
+        // cleared to type a new one
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Profile),
+            "no prompt is opened for the name"
+        );
+        let so_far = app.card_edit.clone().unwrap_or_default().chars().count();
+        assert!(so_far > 0, "the field starts on the name the account has");
+        for _ in 0..so_far {
+            let _ = handle_key(&mut app, key(KeyCode::Backspace));
+        }
         for ch in "Aarav".chars() {
             let _ = handle_key(&mut app, key(KeyCode::Char(ch)));
         }
@@ -9292,6 +12776,7 @@ mod tests {
             Action::EditDisplayName { name: "Aarav".to_owned() }
         );
         assert!(!app.renaming_self);
+        assert!(app.card_edit.is_none() && app.card_field.is_none(), "and the field is done with");
     }
 
     #[test]
@@ -9417,7 +12902,7 @@ mod tests {
 
         // once that server's channels are here, the channel is taken up and the jump
         // lands on the message
-        app.snapshot.channels = vec![crate::app::ChannelRow {
+        app.snapshot.channels = vec![crate::app::ChannelRow { closed: false,
             id: "999".to_owned(),
             name: "elsewhere".to_owned(),
             is_category: false,
@@ -9492,18 +12977,173 @@ mod tests {
             handle_key(app, key(KeyCode::Enter))
         };
         let _ = handle_key(&mut app, key(KeyCode::Char('.')));
+        // the lengths are a step of their own now
+        assert_eq!(pick(&mut app, "mute for"), Action::None);
         assert!(matches!(
-            pick(&mut app, "mute for 1 hour"),
+            pick(&mut app, "1 hour"),
             Action::Chore(janem_discord::Chore::Mute { minutes: Some(60), channel: None, .. })
         ));
         let _ = handle_key(&mut app, key(KeyCode::Char('.')));
         assert_eq!(pick(&mut app, "leave the server"), Action::None);
+        // the question names the server, because "leave the server?" is the one people answer
+        // without looking at
+        let name = app.snapshot.guilds[1].name.clone();
+        assert_eq!(
+            app.overlay.as_ref().and_then(|overlay| overlay.title.clone()),
+            Some(format!("leave the server {name}?")),
+            "the question names the server being left"
+        );
         assert_eq!(pick(&mut app, "no"), Action::None);
         assert!(app.overlay.is_none());
         let _ = handle_key(&mut app, key(KeyCode::Char('.')));
         assert_eq!(pick(&mut app, "leave the server"), Action::None);
         assert_eq!(
             pick(&mut app, "yes, leave the server"),
+            Action::Chore(janem_discord::Chore::LeaveGuild(janem_discord::GuildId(1)))
+        );
+    }
+
+    #[test]
+    fn the_folders_left_open_are_written_down_for_the_next_start() {
+        let mut app = main_app();
+        let path = std::env::temp_dir().join(format!("janem-open-folders-{}.toml", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        app.config_path = Some(path.clone());
+        let folders = || {
+            vec![
+                crate::app::FolderRow {
+                    id: Some("1".to_owned()),
+                    name: Some("work".to_owned()),
+                    color: None,
+                    guilds: vec!["1".to_owned()],
+                },
+                crate::app::FolderRow {
+                    id: Some("2".to_owned()),
+                    name: Some("play".to_owned()),
+                    color: None,
+                    guilds: vec!["2".to_owned()],
+                },
+            ]
+        };
+        app.folders = folders();
+        // they all start shut, so opening one is the thing worth writing down
+        app.closed_folders = vec!["1".to_owned(), "2".to_owned()];
+        app.guild_index = 1;
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('Z'))), Action::None);
+        assert_eq!(app.closed_folders, vec!["2".to_owned()]);
+        let written = janem_discord::Config::load(&path).expect("the config still loads");
+        let open: Vec<String> = written
+            .ui
+            .get("open-folders")
+            .and_then(|value| value.as_array())
+            .map(|list| list.iter().filter_map(|v| Some(v.as_str()?.to_owned())).collect())
+            .unwrap_or_default();
+        assert_eq!(open, vec!["1".to_owned()], "the folder that is open is the one written down");
+    }
+
+    #[test]
+    fn a_server_in_a_folder_offers_the_folders_and_the_row_opens_them() {
+        let mut app = main_app();
+        app.focus = Pane::Guilds;
+        app.guild_index = 1;
+        app.folders = vec![crate::app::FolderRow {
+            id: Some("1".to_owned()),
+            name: Some("work".to_owned()),
+            color: None,
+            guilds: vec![app.snapshot.guilds[1].id.clone()],
+        }];
+        let rows = chores(&app);
+        assert!(rows.iter().any(|(words, _)| words == "folders"), "{:?}", rows.iter().map(|(w, _)| w).collect::<Vec<_>>());
+        // and the row opens the folders rather than doing nothing
+        let _ = handle_key(&mut app, key(KeyCode::Char('.')));
+        let overlay = app.overlay.as_mut().expect("the list is up");
+        overlay.selected = overlay.items.iter().position(|item| item.label == "folders").expect("the row");
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::Folders));
+    }
+
+    #[test]
+    fn a_list_opened_from_the_profile_comes_back_to_the_profile() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Profile);
+        app.choose(crate::app::Choice::Status);
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::Choice));
+        assert!(app.back_to.is_some(), "the card stays under the list");
+        // escape puts the card back rather than leaving nothing on the screen
+        handle_key(&mut app, key(KeyCode::Esc));
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::Profile));
+    }
+
+    #[test]
+    fn the_voice_key_leaves_the_call_it_is_already_in() {
+        let mut app = main_app();
+        app.focus = Pane::Channels;
+        app.voice = Some("900000000000000001".to_owned());
+        match handle_key(&mut app, key(KeyCode::Char('v'))) {
+            Action::JoinVoice { channel: None } => {}
+            other => panic!("expected the call to be left, got {other:?}"),
+        }
+        assert!(app.voice.is_none(), "the call is left");
+        assert_eq!(app.voice_state, "left voice");
+    }
+
+    #[test]
+    fn a_forum_can_be_narrowed_to_a_tag_from_its_own_list() {
+        let mut app = main_app();
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        app.forum_tag_list = vec![("1".to_owned(), "art".to_owned()), ("2".to_owned(), "help".to_owned())];
+        app.focus = Pane::Messages;
+        let labels: Vec<String> = chores(&app).iter().map(|(words, _)| words.clone()).collect();
+        assert!(labels.contains(&"tag: all (now)".to_owned()), "{labels:?}");
+        assert!(labels.contains(&"tag: art".to_owned()), "{labels:?}");
+        // picking a tag narrows the posts to it and puts the box away
+        let _ = handle_key(&mut app, key(KeyCode::Char('.')));
+        let overlay = app.overlay.as_mut().expect("the list is up");
+        overlay.selected = overlay.items.iter().position(|item| item.label == "tag: art").expect("the row");
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(app.post_filter.as_deref(), Some("1"));
+        assert!(app.overlay.is_none(), "the box goes once a tag is picked");
+    }
+
+    #[test]
+    fn ctrl_c_puts_a_popup_away_before_it_puts_the_client_away() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Settings);
+        let ctrl_c = || KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert_eq!(handle_key(&mut app, ctrl_c()), Action::None);
+        assert!(app.overlay.is_none(), "the popup is what is closed first");
+        // and with nothing over the screen it is the client that goes
+        assert_eq!(handle_key(&mut app, ctrl_c()), Action::Quit);
+    }
+
+    #[test]
+    fn tab_moves_between_the_two_answers_of_a_question() {
+        let mut app = main_app();
+        app.focus = Pane::Guilds;
+        app.guild_index = 1;
+        let pick = |app: &mut App, label: &str| {
+            let overlay = app.overlay.as_mut().expect("the list is up");
+            overlay.selected = overlay.items.iter().position(|item| item.label == label).expect("the row");
+            handle_key(app, key(KeyCode::Enter))
+        };
+        let _ = handle_key(&mut app, key(KeyCode::Char('.')));
+        assert_eq!(pick(&mut app, "leave the server"), Action::None);
+        // the question is the list with two rows in it, not a box of its own
+        let labels: Vec<String> = app
+            .overlay
+            .as_ref()
+            .expect("the question")
+            .items
+            .iter()
+            .map(|item| item.label.clone())
+            .collect();
+        assert_eq!(labels.len(), 2, "{labels:?}");
+        assert_eq!(app.overlay.as_ref().expect("the question").selected, 0);
+        // tab puts the keys on the other answer without a walk down the list
+        assert_eq!(handle_key(&mut app, key(KeyCode::Tab)), Action::None);
+        assert_eq!(app.overlay.as_ref().expect("the question").selected, 1);
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
             Action::Chore(janem_discord::Chore::LeaveGuild(janem_discord::GuildId(1)))
         );
     }
@@ -9607,7 +13247,7 @@ mod tests {
                 tell("MESSAGE_CREATE", json!({ "id": id.to_string(), "channel_id": "61", "content": "x",
                     "timestamp": "2026-12-23T10:00:00+00:00", "author": { "id": "9", "username": "x" } }));
             }
-            live.dirty = true;
+            live.raise(Rebuild::Now);
             live.pump(&mut app);
             assert_eq!(app.message_index + 1, app.snapshot.messages.len());
         }
@@ -9615,7 +13255,7 @@ mod tests {
         app.message_index = 2;
         tell("MESSAGE_CREATE", json!({ "id": "26", "channel_id": "61", "content": "x",
             "timestamp": "2026-12-23T10:00:00+00:00", "author": { "id": "9", "username": "x" } }));
-        live.dirty = true;
+        live.raise(Rebuild::Now);
         live.pump(&mut app);
         assert_eq!(app.message_index, 2);
     }
@@ -9828,7 +13468,7 @@ mod tests {
             },
             crate::app::DownloadRow {
                 name: "sample.png".to_owned(),
-                state: crate::app::DownloadState::Fetching,
+                state: crate::app::DownloadState::Fetching { got: 0, total: None },
             },
             crate::app::DownloadRow {
                 name: "notes.zip".to_owned(),
@@ -9878,7 +13518,7 @@ mod tests {
     #[test]
     fn the_thread_menu_renames_the_thread_that_is_open() {
         let mut app = main_app();
-        app.thread_open = Some(("c6".to_owned(), "c1".to_owned()));
+        app.thread_open = Some(("c6".to_owned(), "900000000000000001".to_owned()));
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('E'))), Action::None);
         let overlay = app.overlay.as_ref().expect("the thread menu is open");
         assert_eq!(overlay.kind, OverlayKind::ThreadEdit);
@@ -9907,10 +13547,461 @@ mod tests {
         );
     }
 
+    /// open a box, put it away with esc, then answer the status prompt: the answer has to
+    /// become the status rather than the box that was left
+    fn answered_after_esc(mut app: crate::app::App, open: fn(&mut crate::app::App)) -> Action {
+        open(&mut app);
+        let _ = handle_key(&mut app, key(KeyCode::Esc));
+        assert!(app.overlay.is_none(), "esc puts the box away");
+        app.open_overlay(OverlayKind::Prompt);
+        app.overlay.as_mut().unwrap().query = "building".to_owned();
+        handle_key(&mut app, key(KeyCode::Enter))
+    }
+
+    /// the status an answer became, or a panic saying what it became instead
+    fn became_status(action: Action) -> String {
+        match action {
+            Action::SetPresence { activity, .. } => activity.unwrap_or_default(),
+            other => panic!("a plain prompt sets the status, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_bio_prompt_left_with_esc_does_not_write_a_bio_later() {
+        let action = answered_after_esc(main_app(), crate::app::App::bio_prompt);
+        assert_eq!(became_status(action), "building");
+    }
+
+    #[test]
+    fn a_picture_prompt_left_with_esc_does_not_send_a_picture_later() {
+        let action = answered_after_esc(main_app(), crate::app::App::avatar_prompt);
+        assert_eq!(became_status(action), "building");
+    }
+
+    #[test]
+    fn a_pronouns_prompt_left_with_esc_does_not_change_pronouns_later() {
+        let action = answered_after_esc(main_app(), crate::app::App::pronouns_prompt);
+        assert_eq!(became_status(action), "building");
+    }
+
+    #[test]
+    fn a_nickname_prompt_left_with_esc_does_not_set_a_nickname_later() {
+        let action = answered_after_esc(main_app(), crate::app::App::nickname_prompt);
+        assert_eq!(became_status(action), "building");
+    }
+
+    #[test]
+    fn a_server_pronouns_prompt_left_with_esc_does_not_change_them_later() {
+        let action = answered_after_esc(main_app(), crate::app::App::guild_pronouns_prompt);
+        assert_eq!(became_status(action), "building");
+    }
+
+    #[test]
+    fn a_name_prompt_left_with_esc_does_not_change_the_name_later() {
+        let action = answered_after_esc(main_app(), |app| app.rename_self_prompt("aarav"));
+        assert_eq!(became_status(action), "building");
+    }
+
+    #[test]
+    fn a_channel_filter_left_with_esc_does_not_eat_the_next_answer() {
+        let action = answered_after_esc(main_app(), |app| {
+            app.filtering_channels = true;
+            app.open_overlay(OverlayKind::Prompt);
+        });
+        assert_eq!(became_status(action), "building");
+    }
+
+    #[test]
+    fn a_folder_name_left_with_esc_does_not_eat_the_next_answer() {
+        let action = answered_after_esc(main_app(), |app| {
+            app.naming_folder = Some(0);
+            app.open_overlay(OverlayKind::Prompt);
+        });
+        assert_eq!(became_status(action), "building");
+    }
+
+    #[test]
+    fn the_sign_out_row_asks_again_after_the_card_was_left() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        let press = |app: &mut crate::app::App| {
+            app.open_overlay(OverlayKind::Profile);
+            let at = app
+                .overlay
+                .as_ref()
+                .and_then(|overlay| overlay.items.iter().position(|item| item.label == "sign out"))
+                .expect("the card offers signing out");
+            app.overlay.as_mut().unwrap().selected = at;
+            handle_key(app, key(KeyCode::Enter))
+        };
+        assert_eq!(press(&mut app), Action::None, "the first press only asks");
+        assert!(app.confirm_signout);
+        let _ = handle_key(&mut app, key(KeyCode::Esc));
+        assert!(!app.confirm_signout, "the question goes with the card");
+        assert_eq!(press(&mut app), Action::None, "so the next press asks again");
+    }
+
+    #[test]
+    fn a_bio_longer_than_discord_takes_comes_back_with_the_count() {
+        let mut app = main_app();
+        app.bio_prompt();
+        app.overlay.as_mut().unwrap().query = "a".repeat(240);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None, "nothing is sent");
+        assert!(app.editing_bio, "the prompt is still open for the bio");
+        let overlay = app.overlay.as_ref().expect("the prompt is still up");
+        assert_eq!(overlay.kind, OverlayKind::Prompt);
+        assert_eq!(overlay.query.chars().count(), 240, "what was typed is still there");
+        assert_eq!(overlay.hint.as_deref(), Some("that is 240 characters and discord takes 190"));
+        // and 190 exactly goes, whole
+        app.overlay.as_mut().unwrap().query = "b".repeat(190);
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::EditBio { bio: "b".repeat(190) }
+        );
+    }
+
+    #[test]
+    fn pronouns_longer_than_discord_takes_come_back_with_the_count() {
+        let mut app = main_app();
+        app.pronouns_prompt();
+        app.overlay.as_mut().unwrap().query = "p".repeat(41);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.editing_pronouns, "the prompt is still open for the pronouns");
+        assert_eq!(
+            app.overlay.as_ref().and_then(|overlay| overlay.hint.clone()),
+            Some("that is 41 characters and discord takes 40".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_nickname_longer_than_discord_takes_comes_back_with_the_count() {
+        let mut app = main_app();
+        let guild = app.selected_guild().map(|row| row.id.clone()).expect("a server to be open");
+        app.nickname_prompt();
+        app.overlay.as_mut().unwrap().query = "n".repeat(33);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.editing_nickname, "the prompt is still open for the nickname");
+        assert_eq!(
+            app.overlay.as_ref().and_then(|overlay| overlay.hint.clone()),
+            Some("that is 33 characters and discord takes 32".to_owned())
+        );
+        // and the shorter answer still goes to the server the prompt was opened in
+        app.overlay.as_mut().unwrap().query = "aarav".to_owned();
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::Nickname { guild, nick: "aarav".to_owned() }
+        );
+    }
+
+    #[test]
+    fn the_server_pronouns_longer_than_discord_takes_come_back_with_the_count() {
+        let mut app = main_app();
+        app.guild_pronouns_prompt();
+        app.overlay.as_mut().unwrap().query = "t".repeat(41);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.editing_guild_pronouns, "the prompt is still open for them");
+        assert_eq!(
+            app.overlay.as_ref().and_then(|overlay| overlay.hint.clone()),
+            Some("that is 41 characters and discord takes 40".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_name_longer_than_discord_takes_comes_back_with_the_count() {
+        let mut app = main_app();
+        app.rename_self_prompt("aarav");
+        app.overlay.as_mut().unwrap().query = "A".repeat(33);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.renaming_self, "the prompt is still open for the name");
+        assert_eq!(
+            app.overlay.as_ref().and_then(|overlay| overlay.hint.clone()),
+            Some("that is 33 characters and discord takes 32".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_card_says_what_this_server_calls_you() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        let said = |app: &App| {
+            app.overlay
+                .as_ref()
+                .and_then(|overlay| overlay.items.iter().find(|item| item.label == "nickname"))
+                .and_then(|item| item.description.clone())
+        };
+        // the fixture account has a nickname, so it is taken off for the first half
+        app.snapshot.members[0].nick = None;
+        // the fields this server keeps are the other half of your own card
+        app.card_here = true;
+        app.open_overlay(OverlayKind::Profile);
+        assert_eq!(said(&app).as_deref(), Some("the name on your account"), "with no nickname the row says so");
+        // and with one it says what it is, because that is the thing the row changes
+        app.snapshot.members[0].nick = Some("captain".to_owned());
+        // the fields this server keeps are the other half of your own card
+        app.card_here = true;
+        app.open_overlay(OverlayKind::Profile);
+        assert_eq!(said(&app).as_deref(), Some("captain"));
+    }
+
+    #[test]
+    fn the_card_says_which_handle_the_account_has() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        app.snapshot.members[0].name = "aarav".to_owned();
+        app.snapshot.members[0].username = "aarav_s".to_owned();
+        app.open_overlay(OverlayKind::Profile);
+        let labels: Vec<String> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|item| item.label.clone()).collect())
+            .unwrap_or_default();
+        assert!(labels.contains(&"@aarav_s".to_owned()), "the card shows the handle: {labels:?}");
+        // and a card whose name and handle are the same does not say it twice
+        app.snapshot.members[0].username = "aarav".to_owned();
+        app.open_overlay(OverlayKind::Profile);
+        let labels: Vec<String> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|item| item.label.clone()).collect())
+            .unwrap_or_default();
+        assert!(!labels.contains(&"@aarav".to_owned()), "said once is enough: {labels:?}");
+    }
+
+    #[test]
+    fn the_card_says_whether_there_is_a_picture_on_it() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        let said = |app: &App| {
+            app.overlay
+                .as_ref()
+                .and_then(|overlay| overlay.items.iter().find(|item| item.label == "change your picture"))
+                .and_then(|item| item.description.clone())
+        };
+        app.snapshot.members[0].avatar = None;
+        app.open_overlay(OverlayKind::Profile);
+        assert_eq!(said(&app).as_deref(), Some("no picture"));
+        // and one with a picture says so
+        app.snapshot.members[0].avatar = Some("a1b2c3".to_owned());
+        app.open_overlay(OverlayKind::Profile);
+        assert_eq!(said(&app).as_deref(), Some("a picture is set"));
+    }
+
+    #[test]
+    fn the_card_says_what_your_name_is_now() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        app.snapshot.members[0].name = "aarav".to_owned();
+        app.open_overlay(OverlayKind::Profile);
+        let said = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().find(|item| item.label == "change your name"))
+            .and_then(|item| item.description.clone());
+        assert_eq!(said.as_deref(), Some("aarav"), "the row shows the name it would change");
+    }
+
+    #[test]
+    fn the_card_says_what_the_bio_is() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        let said = |app: &App| {
+            app.overlay
+                .as_ref()
+                .and_then(|overlay| overlay.items.iter().find(|item| item.label == "change your bio"))
+                .and_then(|item| item.description.clone())
+        };
+        app.me_bio = None;
+        app.open_overlay(OverlayKind::Profile);
+        assert_eq!(said(&app).as_deref(), Some("no bio"));
+        // the first line is what there is room for, and an empty bio is no bio
+        app.me_bio = Some("the homelab box, mostly\na second line".to_owned());
+        app.open_overlay(OverlayKind::Profile);
+        assert_eq!(said(&app).as_deref(), Some("the homelab box, mostly \u{00b7} a second line"));
+        app.me_bio = Some("   ".to_owned());
+        app.open_overlay(OverlayKind::Profile);
+        assert_eq!(said(&app).as_deref(), Some("no bio"));
+    }
+
+    #[test]
+    fn the_pronouns_row_says_what_they_are_and_none_when_they_are_not() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        let said = |app: &App| {
+            app.overlay
+                .as_ref()
+                .and_then(|overlay| overlay.items.iter().find(|item| item.label == "change your pronouns"))
+                .and_then(|item| item.description.clone())
+        };
+        // nothing has been asked for yet, so nothing is known and the row says so
+        app.open_overlay(OverlayKind::Profile);
+        assert_eq!(said(&app).as_deref(), Some("none set"));
+        app.me_pronouns = Some("he/him".to_owned());
+        app.open_overlay(OverlayKind::Profile);
+        assert_eq!(said(&app).as_deref(), Some("he/him"));
+        // an empty answer to the prompt clears them, and a cleared profile has none
+        app.me_pronouns = Some("   ".to_owned());
+        app.open_overlay(OverlayKind::Profile);
+        assert_eq!(said(&app).as_deref(), Some("none set"));
+    }
+
+    #[test]
+    fn the_prompts_for_your_name_and_your_nickname_start_on_what_they_are() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        app.snapshot.members[0].name = "aarav".to_owned();
+        app.snapshot.members[0].nick = Some("captain".to_owned());
+        app.rename_self_prompt("aarav");
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.query.clone()).as_deref(),
+            Some("aarav"),
+            "the name box starts on the name"
+        );
+        app.nickname_prompt();
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.query.clone()).as_deref(),
+            Some("captain"),
+            "the nickname box starts on the nickname"
+        );
+        // and with no nickname there is nothing to start on
+        app.snapshot.members[0].nick = None;
+        app.nickname_prompt();
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.query.clone()).as_deref(), Some(""));
+    }
+
+    /// the card as a frame, at the two sizes a card is checked at, so the words on it can be
+    /// read rather than only asserted
+    #[test]
+    fn the_pronouns_prompts_start_on_what_they_change() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        let guild = app.selected_guild().map(|row| row.id.clone()).expect("a server to be open");
+        let boxed = |app: &App| app.overlay.as_ref().map(|overlay| overlay.query.clone());
+        app.me_pronouns = Some("he/him".to_owned());
+        app.pronouns_prompt();
+        assert_eq!(boxed(&app).as_deref(), Some("he/him"), "the box starts on the pronouns");
+        // and the box on screen is the one that says so
+        let frame = crate::dump_frame(&app, 80, 24);
+        eprintln!("---- pronouns prompt 80x24 ----\n{frame}");
+        assert!(frame.contains("he/him"), "{frame}");
+        // nothing known yet, so there is nothing to start on and an empty answer still clears
+        app.me_pronouns = None;
+        app.pronouns_prompt();
+        assert_eq!(boxed(&app).as_deref(), Some(""));
+        // a server's box starts on what that server shows, and only when it was the one that
+        // answered: another server's pronouns are not this one's
+        app.me_guild_pronouns = Some((guild.clone(), Some("they/them".to_owned())));
+        app.guild_pronouns_prompt();
+        assert_eq!(boxed(&app).as_deref(), Some("they/them"), "the server box starts on its own");
+        app.me_guild_pronouns = Some(("9999".to_owned(), Some("she/her".to_owned())));
+        app.guild_pronouns_prompt();
+        assert_eq!(boxed(&app).as_deref(), Some(""));
+    }
+
+    #[test]
+    fn the_card_at_both_sizes_says_what_the_bio_and_the_nickname_are() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        app.snapshot.members[0].nick = Some("captain".to_owned());
+        app.me_bio = Some("the homelab box, mostly\na second line nobody sees".to_owned());
+        app.me_pronouns = Some("he/him".to_owned());
+        app.open_overlay(OverlayKind::Profile);
+        // the two sizes a card is checked at, then the two a narrow window gives it, where
+        // the value under a label and the rows below it have to still fit
+        for (width, height) in [(80u16, 24u16), (140, 40), (60, 18), (40, 12)] {
+            // the account's own half: the bio and the pronouns
+            app.card_here = false;
+            app.open_overlay(OverlayKind::Profile);
+            let frame = crate::dump_frame(&app, width, height);
+            eprintln!("---- {width}x{height} ----\n{frame}");
+            if width >= 80 {
+                assert!(frame.contains("the homelab box"), "{width}x{height}:\n{frame}");
+                assert!(frame.contains("he/him"), "{width}x{height}:\n{frame}");
+            }
+            // and this server's half: the nickname, which is not the account's
+            app.card_here = true;
+            app.open_overlay(OverlayKind::Profile);
+            let frame = crate::dump_frame(&app, width, height);
+            eprintln!("---- {width}x{height}, this server ----\n{frame}");
+            if width >= 80 {
+                assert!(frame.contains("captain"), "{width}x{height}, this server:\n{frame}");
+            }
+        }
+    }
+
     #[test]
     fn a_prompt_closed_without_an_answer_does_not_rename_a_thread_later() {
         let mut app = main_app();
-        app.thread_open = Some(("c6".to_owned(), "c1".to_owned()));
+        app.thread_open = Some(("c6".to_owned(), "900000000000000001".to_owned()));
         let _ = handle_key(&mut app, key(KeyCode::Char('E')));
         let rename = app
             .overlay
@@ -9942,7 +14033,7 @@ mod tests {
     #[test]
     fn archiving_from_the_thread_menu_says_which_thread() {
         let mut app = main_app();
-        app.thread_open = Some(("c6".to_owned(), "c1".to_owned()));
+        app.thread_open = Some(("c6".to_owned(), "900000000000000001".to_owned()));
         let _ = handle_key(&mut app, key(KeyCode::Char('E')));
         let archive = app
             .overlay
@@ -10061,6 +14152,30 @@ mod tests {
             app.notice.as_deref().unwrap_or("").contains("cleared"),
             "{:?}",
             app.notice
+        );
+    }
+
+    #[test]
+    fn the_gif_picker_says_what_kinds_it_can_show() {
+        let mut app = main_app();
+        app.snapshot.gif_categories = vec!["reactions".to_owned(), "good morning".to_owned()];
+        app.open_overlay(OverlayKind::Gifs);
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("trending"), "the strip is up: {frame}");
+        assert!(frame.contains("reactions"), "the kinds are named: {frame}");
+        // right walks the strip and the search follows the kind now under the eye
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Right)),
+            Action::SearchGifs { query: "reactions".to_owned() }
+        );
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Right)),
+            Action::SearchGifs { query: "good morning".to_owned() }
+        );
+        // and left comes back along it rather than starting over
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Left)),
+            Action::SearchGifs { query: "reactions".to_owned() }
         );
     }
 
@@ -10576,6 +14691,7 @@ mod tests {
             Some("threads in hack club, unread first")
         );
         let glyph = app.theme.icons.thread;
+        let long = "the homelab box is back up, finally, moved to the other switch, and the fan is quieter than it was";
         let rows: Vec<(String, Option<String>)> = overlay
             .items
             .iter()
@@ -10588,11 +14704,18 @@ mod tests {
             vec![
                 (
                     format!("{glyph} the homelab box"),
-                    Some("unread in #general".to_owned())
+                    // and what was last said in it, so the row reads as a conversation
+                    Some(format!("unread in #general, 14 messages, 3 people, 4 reactions. {long}"))
                 ),
                 (
                     format!("{glyph} fan noise"),
-                    Some("in #off-topic".to_owned())
+                    Some("in #off-topic, 1 message, 1 person. the fan is quieter now".to_owned())
+                ),
+                (
+                    // a post in a forum is a thread underneath, and the row says the tags
+                    // the forum put on it by the names the forum gives them
+                    format!("{glyph} how do i ship a card"),
+                    Some("in #showcase, 3 messages, 2 people, tagged [ship it], 1 reaction. a card from a bot".to_owned())
                 ),
             ]
         );
@@ -10719,7 +14842,7 @@ mod tests {
         app.channel_index = 0;
         apply("TYPING_START", json!({ "channel_id": "6", "user_id": "9" }));
         live.rebuilt = None;
-        live.dirty = true;
+        live.raise(Rebuild::Now);
         live.pump(&mut app);
         assert_eq!(app.snapshot.typing.len(), 1, "somebody is typing");
         // the time runs out, which is not something anybody sends
@@ -10966,6 +15089,46 @@ mod tests {
     }
 
     #[test]
+    fn picking_a_reaction_you_already_made_takes_it_off() {
+        use janem_discord::permission;
+        let mut app = main_app();
+        app.granted = Some(permission::VIEW);
+        app.focus = Pane::Messages;
+        // in a thread the reaction goes to the thread, which is where the message is read
+        app.thread_open = Some(("22".to_owned(), "fans".to_owned()));
+        let at = app.message_index;
+        let message = app.snapshot.messages[at].id.clone();
+        // two of them on the message: one the account made, one somebody else did
+        app.snapshot.messages[at].reacted =
+            vec![(":cat:".into(), "cat:5".into()), (":zebra:".into(), "zebra:9".into())];
+        app.snapshot.messages[at].reactions_mine = vec![true, false];
+
+        let pick = |app: &mut App, which: &str| {
+            app.open_overlay(OverlayKind::Reactions);
+            let row = app
+                .overlay
+                .as_ref()
+                .and_then(|overlay| overlay.items.iter().position(|item| item.label.contains(which)))
+                .expect("the row for it");
+            if let Some(overlay) = app.overlay.as_mut() {
+                overlay.selected = row;
+            }
+            handle_key(app, key(KeyCode::Enter))
+        };
+
+        // yours comes off, and it is the emoji as it is sent that goes with it
+        assert_eq!(
+            pick(&mut app, "cat"),
+            Action::Unreact { channel: "22".into(), message: message.clone(), emoji: "cat:5".into() }
+        );
+        // somebody else's is put on rather than taken off: it is not yours to take away
+        assert_eq!(
+            pick(&mut app, "zebra"),
+            Action::React { channel: "22".into(), message, emoji: "zebra:9".into() }
+        );
+    }
+
+    #[test]
     fn a_call_is_not_left_for_a_channel_that_lets_nobody_in() {
         use janem_discord::permission;
         let mut app = main_app();
@@ -10998,7 +15161,13 @@ mod tests {
         app.member_index = 0;
         let frame = crate::dump_frame(&app, 160, 40);
         let rows: Vec<&str> = frame.lines().collect();
-        let at = rows.iter().position(|line| line.contains("  playing Rock")).unwrap_or_else(|| panic!("{frame}"));
+        // the pane is narrow, so the verb is dropped and the thing itself is cut at a whole
+        // word: "Rocket..." rather than "playing..." or "playing Rocket Le..."
+        let at = rows
+            .iter()
+            .position(|line| line.contains("Rocket\u{2026}"))
+            .unwrap_or_else(|| panic!("{frame}"));
+        assert!(!frame.contains("playin"), "a word is never cut in half: {frame}");
         assert!(rows[at - 1].contains("● aarav"), "{frame}");
         // only the first thing has room in the list
         assert!(!frame.contains("watching"), "{frame}");
@@ -11006,7 +15175,8 @@ mod tests {
         let landed = app.member_rows.borrow().clone();
         let (top, bottom) = landed[0].unwrap();
         assert_eq!((bottom - top, usize::from(bottom)), (1, at));
-        assert!(landed[1..].iter().flatten().all(|(top, bottom)| top == bottom), "{landed:?}");
+        // everybody is two rows now, because a picture is two rows tall
+        assert!(landed[1..].iter().flatten().all(|(top, bottom)| bottom - top == 1), "{landed:?}");
         // what they wrote is never taken for one of the card's own rows
         app.snapshot.members[0].doing = "dm\nplaying Rocket League".to_owned();
         app.open_overlay(OverlayKind::Profile);
@@ -11017,7 +15187,554 @@ mod tests {
     }
 
     #[test]
-    fn only_what_would_change_something_is_offered() {
+    fn a_dimmed_row_can_be_read_but_not_picked() {
+        use janem_discord::Standing;
+        let mut app = main_app();
+        app.snapshot.guilds[app.guild_index].id = "10".to_owned();
+        app.standings.insert(10, Standing { level: Some(2), ..Standing::default() });
+        app.focus = Pane::Guilds;
+        open_chores(&mut app);
+        let overlay = app.overlay.as_mut().expect("the list is up");
+        overlay.selected = overlay
+            .items
+            .iter()
+            .position(|item| item.label == "unmute")
+            .expect("the row is there to be read");
+        // picking it says why it does nothing, and the list stays so the next row can be picked
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(app.notice.as_deref(), Some("that is what it already is"));
+    }
+
+    #[test]
+    fn ctrl_x_then_t_closes_the_thread_under_the_keys() {
+        use janem_discord::{ChannelId, Chore};
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.thread_open = Some(("77".to_owned(), "a thread".to_owned()));
+        let ctrl_x = || KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
+        assert_eq!(handle_key(&mut app, ctrl_x()), Action::None);
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Char('t'))),
+            Action::Chore(Chore::Archive(ChannelId(77), true))
+        );
+        // with no thread under the keys it says so rather than closing nothing
+        app.thread_open = None;
+        assert_eq!(handle_key(&mut app, ctrl_x()), Action::None);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('t'))), Action::None);
+        assert_eq!(app.notice.as_deref(), Some("there is no thread under the keys to close"));
+    }
+
+    #[test]
+    fn a_dm_nobody_has_written_in_says_whose_conversation_it_is() {
+        let mut app = main_app();
+        // the rail on the dms, and the one dm the fixture has
+        let at = app.snapshot.guilds.iter().position(|row| row.id == "dm").expect("the dms are on the rail");
+        app.guild_index = at;
+        // the fixture's channel list is the server's, so the dm the rail would show is put in
+        // its place, with nothing written in it yet
+        app.snapshot.channels = app.snapshot.dms.clone();
+        app.snapshot.messages = Vec::new();
+        app.channel_index = 0;
+        let frame = crate::dump_frame(&app, 120, 40);
+        assert!(frame.contains("the start of your conversation with"), "{frame}");
+        // a server's channel is not somebody's conversation, so the line is not there
+        let mut app = main_app();
+        app.guild_index = 0;
+        app.channel_index = 0;
+        let frame = crate::dump_frame(&app, 120, 40);
+        assert!(!frame.contains("the start of your conversation with"), "{frame}");
+    }
+
+    #[test]
+    fn the_question_before_deleting_a_thread_names_it() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.thread_open = Some(("77".to_owned(), "the homelab box".to_owned()));
+        open_chores(&mut app);
+        // the list of what can be done to a thread is up; pick the one that deletes it
+        let overlay = app.overlay.as_mut().expect("the list is up");
+        overlay.selected = overlay
+            .items
+            .iter()
+            .position(|item| item.label.starts_with("delete"))
+            .expect("the row is there");
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        let asked = app.overlay.as_ref().expect("the question is up");
+        assert_eq!(asked.title.as_deref(), Some("delete the thread the homelab box?"));
+    }
+
+    #[test]
+    fn x_opens_the_lengths_a_hush_can_be() {
+        let mut app = main_app();
+        app.focus = Pane::Channels;
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('x'))), Action::None);
+        let overlay = app.overlay.as_ref().expect("the lengths are up");
+        assert_eq!(overlay.kind, OverlayKind::RowActions);
+        assert_eq!(overlay.title.as_deref(), Some("mute for"));
+        let rows: Vec<&str> = overlay.items.iter().map(|item| item.label.as_str()).collect();
+        assert!(rows.iter().any(|row| row.contains("1 hour")), "{rows:?}");
+        // a row from the list can be picked straight away, the way it can from the other list
+        let overlay = app.overlay.as_mut().unwrap();
+        overlay.selected = overlay.items.iter().position(|item| item.label.contains("1 hour")).unwrap();
+        assert!(matches!(handle_key(&mut app, key(KeyCode::Enter)), Action::Chore(_)));
+    }
+
+    #[test]
+    fn w_follows_the_thread_under_the_keys_and_w_again_stops_it() {
+        use janem_discord::{ChannelId, Chore, Standing};
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.thread_open = Some(("77".to_owned(), "a thread".to_owned()));
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Char('w'))),
+            Action::Chore(Chore::Follow(ChannelId(77), true))
+        );
+        // the same key stops it once the bell is rung
+        app.standings.insert(77, Standing { followed: true, ..Standing::default() });
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Char('w'))),
+            Action::Chore(Chore::Follow(ChannelId(77), false))
+        );
+        // with no thread under the keys it says so rather than following nothing
+        app.thread_open = None;
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('w'))), Action::None);
+        assert_eq!(app.notice.as_deref(), Some("there is no thread under the keys to follow"));
+    }
+
+    #[test]
+    fn ctrl_x_then_k_locks_the_thread_under_the_keys_and_opens_it_again() {
+        use janem_discord::{ChannelId, Chore, Standing};
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.thread_open = Some(("77".to_owned(), "a thread".to_owned()));
+        // the prefix opens the chord and runs nothing by itself
+        assert_eq!(handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL)), Action::None);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('k'))), Action::Chore(Chore::Lock(ChannelId(77), true)));
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("locking"),
+            "the line says which way it went: {:?}",
+            app.notice
+        );
+        // the same key opens it again once the thread says it is locked, and the chord is
+        // pressed again because a chord is the prefix and then the letter, every time
+        app.standings.insert(77, Standing { locked: true, ..Standing::default() });
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('k'))), Action::Chore(Chore::Lock(ChannelId(77), false)));
+        // with no thread under the keys it says so rather than locking nothing
+        app.thread_open = None;
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('k'))), Action::None);
+        assert_eq!(app.notice.as_deref(), Some("open a thread first"));
+    }
+
+    #[test]
+    fn ctrl_x_then_d_asks_before_deleting_the_thread() {
+        use janem_discord::{ChannelId, Chore};
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.thread_open = Some(("77".to_owned(), "a thread".to_owned()));
+        assert_eq!(handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL)), Action::None);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('d'))), Action::None, "nothing goes until it is answered");
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::Confirm));
+        assert_eq!(app.deleting_thread.as_deref(), Some("77"), "the thread waits for the answer");
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("delete a thread"),
+            "the line names what it would delete: {:?}",
+            app.notice
+        );
+        // the yes deletes that thread and nothing else
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = 1;
+        }
+        let ran = handle_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(ran, Action::Chore(Chore::DeleteThread(ChannelId(77))));
+        assert!(app.deleting_thread.is_none(), "the question is answered once");
+    }
+
+    #[test]
+    fn a_thread_question_put_away_leaves_the_message_question_its_own_answer() {
+        let mut app = main_app();
+        app.snapshot.me = "aarav".into();
+        app.focus = Pane::Messages;
+        app.message_index = 1;
+        app.thread_open = Some(("77".to_owned(), "a thread".to_owned()));
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        handle_key(&mut app, key(KeyCode::Char('d')));
+        app.close_overlay();
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('d'))), Action::None);
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = 1;
+        }
+        let ran = handle_key(&mut app, key(KeyCode::Enter));
+        assert!(matches!(ran, Action::Delete { .. }), "the message delete still deletes: {ran:?}");
+        assert!(app.deleting_thread.is_none(), "the thread question is gone");
+    }
+
+    #[test]
+    fn ctrl_x_then_q_opens_the_four_quiet_lengths_for_the_thread() {
+        use janem_discord::{ChannelId, Chore};
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.thread_open = Some(("77".to_owned(), "a thread".to_owned()));
+        assert_eq!(handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL)), Action::None);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('q'))), Action::None, "the lengths are picked from the list");
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::RowActions));
+        assert_eq!(app.overlay.as_ref().and_then(|overlay| overlay.title.clone()), Some("close after".to_owned()));
+        let rows: Vec<String> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|row| row.label.clone()).collect())
+            .unwrap_or_default();
+        assert_eq!(rows.len(), 4, "the four lengths discord offers: {rows:?}");
+        assert!(rows[0].contains("an hour"), "the first is the shortest: {rows:?}");
+        assert!(rows[3].contains("a week"), "the last is the longest: {rows:?}");
+        // the first row is the hour, and picking it is the chore for that many minutes
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = 0;
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::Chore(Chore::Quiet(ChannelId(77), 60)));
+    }
+
+    #[test]
+    fn the_quiet_lengths_say_so_when_no_thread_is_under_the_keys() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.thread_open = None;
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('q'))), Action::None);
+        assert!(app.overlay.is_none(), "no list is opened over nothing");
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("no thread"),
+            "it says why: {:?}",
+            app.notice
+        );
+    }
+
+    #[test]
+    fn ctrl_x_then_s_opens_the_servers_news_levels() {
+        use janem_discord::{Chore, GuildId};
+        let mut app = main_app();
+        app.guild_index = 1;
+        // the key follows the keys: on the rail it is the server's levels, on a channel that
+        // channel's, so this one puts the keys where the server is under them
+        app.focus = Pane::Guilds;
+        let id = app.snapshot.guilds[1].id.clone();
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('s'))), Action::None, "the level is picked from the list");
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::RowActions));
+        assert_eq!(app.overlay.as_ref().and_then(|overlay| overlay.title.clone()), Some("notify me".to_owned()));
+        let rows: Vec<String> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|row| row.label.clone()).collect())
+            .unwrap_or_default();
+        assert!(rows.len() >= 3, "the levels discord offers: {rows:?}");
+        assert!(rows.iter().any(|row| row.contains("mentions")), "one of them is mentions only: {rows:?}");
+        // the first row is a level, and picking it is that level for the server under the keys
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = 0;
+        }
+        let ran = handle_key(&mut app, key(KeyCode::Enter));
+        assert!(
+            matches!(ran, Action::Chore(Chore::ServerNews(guild, _)) if guild == GuildId(id.parse().unwrap())),
+            "the server under the keys gets the level: {ran:?}"
+        );
+    }
+
+    #[test]
+    fn ctrl_x_then_m_server_mutes_the_person_under_the_keys() {
+        use janem_discord::{permission, Chore, GuildId, UserId};
+        let mut app = main_app();
+        app.guild_index = 1;
+        let id = app.snapshot.guilds[1].id.clone();
+        app.granted = Some(permission::VIEW | permission::CONNECT | permission::MUTE);
+        app.voice = Some("900000000000000001".to_owned());
+        app.voice_members = vec![crate::app::VoiceRow::new("5".to_owned(), "orry".to_owned(), false, false)];
+        app.voice_index = 0;
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        let ran = handle_key(&mut app, key(KeyCode::Char('m')));
+        assert!(
+            matches!(ran, Action::Chore(Chore::ServerMute(guild, user, true))
+                if guild == GuildId(id.parse().unwrap()) && user == UserId(5)),
+            "the person under the keys is muted for the server: {ran:?}"
+        );
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("muting"),
+            "the line says what it did: {:?}",
+            app.notice
+        );
+        // with nobody under the keys it says so rather than muting nobody
+        app.voice_members.clear();
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('m'))), Action::None);
+        assert_eq!(app.notice.as_deref(), Some("the keys are on nobody in a call"));
+    }
+
+    #[test]
+    fn ctrl_x_then_e_server_deafens_the_person_under_the_keys() {
+        use janem_discord::{permission, Chore, GuildId, UserId};
+        let mut app = main_app();
+        app.guild_index = 1;
+        let id = app.snapshot.guilds[1].id.clone();
+        app.granted = Some(permission::VIEW | permission::CONNECT | permission::DEAFEN);
+        app.voice = Some("900000000000000001".to_owned());
+        app.voice_members = vec![crate::app::VoiceRow::new("5".to_owned(), "orry".to_owned(), false, false)];
+        app.voice_index = 0;
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        let ran = handle_key(&mut app, key(KeyCode::Char('e')));
+        assert!(
+            matches!(ran, Action::Chore(Chore::ServerDeafen(guild, user, true))
+                if guild == GuildId(id.parse().unwrap()) && user == UserId(5)),
+            "the person under the keys is deafened for the server: {ran:?}"
+        );
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("deafening"),
+            "the line says what it did: {:?}",
+            app.notice
+        );
+    }
+
+    #[test]
+    fn deafening_says_so_when_the_permission_is_not_held() {
+        use janem_discord::permission;
+        let mut app = main_app();
+        app.guild_index = 1;
+        app.granted = Some(permission::VIEW | permission::CONNECT);
+        app.voice_members = vec![crate::app::VoiceRow::new("5".to_owned(), "orry".to_owned(), false, false)];
+        app.voice_index = 0;
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('e'))), Action::None);
+        assert_eq!(app.notice.as_deref(), Some("you cannot deafen people here"));
+    }
+
+    #[test]
+    fn ctrl_x_then_o_disconnects_the_person_under_the_keys() {
+        use janem_discord::{permission, Chore, GuildId, UserId};
+        let mut app = main_app();
+        app.guild_index = 1;
+        let id = app.snapshot.guilds[1].id.clone();
+        app.granted = Some(permission::VIEW | permission::CONNECT | permission::MOVE);
+        app.voice = Some("900000000000000001".to_owned());
+        app.voice_members = vec![crate::app::VoiceRow::new("5".to_owned(), "orry".to_owned(), false, false)];
+        app.voice_index = 0;
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        let ran = handle_key(&mut app, key(KeyCode::Char('o')));
+        assert!(
+            matches!(ran, Action::Chore(Chore::Move(guild, user, None))
+                if guild == GuildId(id.parse().unwrap()) && user == UserId(5)),
+            "the person under the keys is taken out of the call: {ran:?}"
+        );
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("orry"),
+            "the line names who it moved: {:?}",
+            app.notice
+        );
+    }
+
+    #[test]
+    fn disconnecting_says_so_when_the_permission_is_not_held() {
+        use janem_discord::permission;
+        let mut app = main_app();
+        app.guild_index = 1;
+        app.granted = Some(permission::VIEW | permission::CONNECT);
+        app.voice_members = vec![crate::app::VoiceRow::new("5".to_owned(), "orry".to_owned(), false, false)];
+        app.voice_index = 0;
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('o'))), Action::None);
+        assert_eq!(app.notice.as_deref(), Some("you cannot move people here"));
+    }
+
+    #[test]
+    fn ctrl_x_then_g_rings_the_call_being_read_again() {
+        use janem_discord::{ChannelId, Chore};
+        let mut app = main_app();
+        app.loaded_channel = Some("900000000000000001".to_owned());
+        app.focus = Pane::Messages;
+        app.voice = Some("900000000000000001".to_owned());
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        let ran = handle_key(&mut app, key(KeyCode::Char('g')));
+        assert_eq!(ran, Action::Chore(Chore::Ring(ChannelId(900000000000000001))));
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("ringing"),
+            "the line says what it did: {:?}",
+            app.notice
+        );
+        // a call this account is not in is one to start, not one to ring
+        app.voice = None;
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('g'))), Action::None);
+        assert_eq!(app.notice.as_deref(), Some("you are not in that call"));
+    }
+
+    #[test]
+    fn ctrl_x_then_c_opens_the_five_paces_for_the_thread() {
+        use janem_discord::{ChannelId, Chore};
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.thread_open = Some(("77".to_owned(), "a thread".to_owned()));
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('b'))), Action::None, "the pace is picked from the list");
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::RowActions));
+        assert_eq!(app.overlay.as_ref().and_then(|overlay| overlay.title.clone()), Some("slow mode".to_owned()));
+        let rows: Vec<String> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|row| row.label.clone()).collect())
+            .unwrap_or_default();
+        assert_eq!(rows.len(), 5, "the five paces discord offers: {rows:?}");
+        assert!(rows[0].contains("no wait"), "the first is no wait at all: {rows:?}");
+        // the row picked is the chore for that many seconds
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = 1;
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::Chore(Chore::Pace(ChannelId(77), 10)));
+    }
+
+    #[test]
+    fn a_row_says_the_key_that_does_it() {
+        let mut app = main_app();
+        app.loaded_channel = Some("900000000000000001".to_owned());
+        app.focus = Pane::Messages;
+        open_chores(&mut app);
+        let overlay = app.overlay.as_ref().expect("the list is open");
+        let said = |row: &str| {
+            overlay
+                .items
+                .iter()
+                .find(|item| item.label == row)
+                .and_then(|item| item.description.clone())
+        };
+        // the words stay the words, so the dim reasons and every other lookup still match
+        assert!(app.chores.iter().any(|(words, _)| words == "mark as read"), "{:?}", app.chores);
+        assert_eq!(said("mark as read").as_deref(), Some("ctrl+x r"));
+        // a row that opens a list says the key that opens the same list
+        assert_eq!(said("mute for").as_deref(), Some("x"));
+        // a server's list says its keys the same way
+        app.guild_index = 1;
+        app.focus = Pane::Guilds;
+        open_chores(&mut app);
+        let overlay = app.overlay.as_ref().expect("the list is open");
+        let said = |row: &str| {
+            overlay
+                .items
+                .iter()
+                .find(|item| item.label == row)
+                .and_then(|item| item.description.clone())
+        };
+        assert_eq!(said("leave the server").as_deref(), Some("ctrl+x l"));
+        assert_eq!(said("turn the server's news off").as_deref(), Some("ctrl+x n"));
+        // the levels row opens the server's own levels here, and the key that opens them says so
+        assert_eq!(said("notify me").as_deref(), Some("ctrl+x s"));
+        // the mentions row is a question the client answers, and the key that asks it says so
+        assert_eq!(said("recent mentions").as_deref(), Some("ctrl+x u"));
+    }
+
+    #[test]
+    fn the_move_key_says_where_it_does_work_out_of_a_call() {
+        let mut app = main_app();
+        assert_eq!(app.keymap.chord("ctrl+x", 'v'), Some(crate::keymap::Binding::MoveToRoom));
+        // nobody is in a call in this fixture, so the key says so instead of opening an empty box
+        assert_eq!(open_move_rooms(&mut app), Action::None);
+        assert_eq!(app.notice.as_deref(), Some("there is nobody in a call here to move"));
+        assert!(app.overlay.is_none());
+    }
+
+    #[test]
+    fn a_chord_says_what_it_did() {
+        // the chord is pressed the way a terminal reports it: ctrl+x, then the letter
+        let mut app = main_app();
+        app.channel_index = 1;
+        app.loaded_channel = Some("900000000000000001".to_owned());
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert_eq!(app.notice.as_deref(), Some("ctrl+x then a letter, ? lists the keys"), "the prefix says it is waiting");
+        handle_key(&mut app, key(KeyCode::Char('r')));
+        assert_eq!(app.notice.as_deref(), Some("marking the channel read"), "the letter says what it did");
+    }
+
+    #[test]
+    fn the_levels_key_opens_the_levels_of_what_the_keys_are_on() {
+        use janem_discord::Chore;
+        let mut app = main_app();
+        app.guild_index = 1;
+        app.focus = Pane::Guilds;
+        assert_eq!(open_server_levels(&mut app), Action::None);
+        assert_eq!(app.overlay.as_ref().and_then(|overlay| overlay.title.clone()).as_deref(), Some("notify me"));
+        // on the rail the list is the server's own levels
+        assert!(matches!(app.chores.first().map(|(_, action)| action), Some(Action::Chore(Chore::ServerNews(..)))));
+        app.overlay = None;
+        // on a channel the same key opens that channel's levels instead
+        app.focus = Pane::Channels;
+        app.channel_index = 1;
+        app.loaded_channel = Some("900000000000000001".to_owned());
+        assert_eq!(open_server_levels(&mut app), Action::None);
+        assert!(matches!(app.chores.first().map(|(_, action)| action), Some(Action::Chore(Chore::ChannelNews(..)))));
+    }
+
+    #[test]
+    fn the_pin_key_pins_the_post_under_the_keys() {
+        use janem_discord::{ChannelId, Chore};
+        let mut app = main_app();
+        // the chord is ctrl+x f, and the keymap knows it under that name
+        assert_eq!(app.keymap.chord("ctrl+x", 'f'), Some(crate::keymap::Binding::PinPost));
+        app.focus = Pane::Channels;
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        app.post_index = 0;
+        let post: u64 = app.snapshot.posts.first().expect("a post in the fixture").id.parse().expect("a post id");
+        // a post with no pin on it gets one, and the line says which way it went
+        assert_eq!(pin_post_under_keys(&mut app), Action::Chore(Chore::PinPost(ChannelId(post), true)));
+        assert_eq!(app.notice.as_deref(), Some("pinning the post"));
+        // and the row that does the same thing says the key beside it
+        let row = Action::Chore(Chore::PinPost(ChannelId(post), true));
+        assert_eq!(key_beside(&app, &row, "pin in the forum").as_deref(), Some("ctrl+x f"));
+    }
+
+    #[test]
+    fn a_row_the_account_may_not_use_is_offered_dimmed_with_the_reason() {
+        use janem_discord::{permission, Standing};
+        let mut app = main_app();
+        app.snapshot.guilds[app.guild_index].id = "10".to_owned();
+        // a thread somebody else started, in a server where this account moderates nothing
+        app.focus = Pane::Messages;
+        app.thread_open = Some(("77".to_owned(), "a thread".to_owned()));
+        app.granted = Some(permission::VIEW | permission::CONNECT);
+        app.standings.insert(77, Standing::default());
+        open_chores(&mut app);
+        let words: Vec<String> = app.chores.iter().map(|(words, _)| words.clone()).collect();
+        // the row is there to be read: a list that drops it says the option does not exist
+        assert!(words.iter().any(|row| row == "lock"), "{words:?}");
+        let why = |app: &App, row: &str| {
+            app.dim_chores.iter().find(|(words, _)| words == row).map(|(_, why)| why.clone())
+        };
+        assert_eq!(
+            why(&app, "lock").as_deref(),
+            Some("only a moderator can do that to this thread"),
+            "{:?}",
+            app.dim_chores
+        );
+        // what anybody may do is not dimmed for the company it keeps
+        assert_eq!(why(&app, "follow this thread"), None, "{:?}", app.dim_chores);
+        // the other kind of faint row sits in the same list and gives its own reason: this
+        // account follows nothing here, so stopping is what it already is
+        assert_eq!(
+            why(&app, "stop following").as_deref(),
+            Some("that is what it already is"),
+            "{:?}",
+            app.dim_chores
+        );
+        // and picking it says which kind of faint row it is, rather than doing nothing at all
+        let overlay = app.overlay.as_mut().expect("the list is up");
+        overlay.selected = overlay.items.iter().position(|item| item.label == "lock").expect("the row is pickable-looking");
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(app.notice.as_deref(), Some("only a moderator can do that to this thread"));
+        // with the word that lets it moderate, the same row is an ordinary one
+        app.notice = None;
+        app.granted = Some(permission::VIEW | permission::CONNECT | permission::MANAGE_THREADS);
+        open_chores(&mut app);
+        assert_eq!(why(&app, "lock"), None, "{:?}", app.dim_chores);
+    }
+
+    #[test]
+    fn a_row_that_would_change_nothing_is_offered_dimmed() {
         use janem_discord::Standing;
         let mut app = main_app();
         app.snapshot.guilds[app.guild_index].id = "10".to_owned();
@@ -11030,23 +15747,34 @@ mod tests {
         app.focus = Pane::Guilds;
         // nothing is known, so nothing is left out
         let all = rows(&mut app);
-        assert!(has(&all, "unmute") && has(&all, "mute for 1 hour") && has(&all, "notify me of nothing"));
+        assert!(has(&all, "unmute") && has(&all, "mute for") && has(&all, "notify me"), "{all:?}");
         app.standings.insert(10, Standing { level: Some(2), ..Standing::default() });
         let now = rows(&mut app);
-        assert!(!has(&now, "unmute") && has(&now, "mute for 1 hour") && has(&now, "notify me of nothing (now)"), "{now:?}");
+        // the row is still there, because a list that hides it says the option does not exist:
+        // it is marked as the one that would change nothing
+        assert!(has(&now, "unmute") && has(&now, "mute for") && has(&now, "notify me"), "{now:?}");
+        assert!(app.dim_chores.iter().any(|(words, _)| words == "unmute"), "{:?}", app.dim_chores);
         app.standings.insert(10, Standing { muted: true, ..Standing::default() });
         let now = rows(&mut app);
-        assert!(has(&now, "unmute") && !has(&now, "mute for 1 hour"), "{now:?}");
+        // the row says the quiet is on, and the lengths do not pretend to know which one it was
+        assert!(has(&now, "unmute") && has(&now, "mute for (muted now)"), "{now:?}");
+        // and it says it on the screen, not only in the list it was built into
+        open_chores(&mut app);
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("mute for (muted now)"), "the row should say it on screen:\n{frame}");
+        app.overlay = None;
 
         app.focus = Pane::Messages;
         app.thread_open = Some(("22".to_owned(), "fans".to_owned()));
         app.standings.insert(22, Standing { followed: true, locked: true, level: Some(1), ..Standing::default() });
         let now = rows(&mut app);
-        for words in ["stop following", "close the thread", "unlock", "pin in the forum", "tell me mentions only (now)"] {
+        for words in ["stop following", "close the thread", "unlock", "pin in the forum", "tell me when it moves"] {
             assert!(has(&now, words), "{words}: {now:?}");
         }
+        // the ones about what is already so are still there to be read, marked as such
         for words in ["follow this thread", "reopen the thread", "lock", "unpin from the forum"] {
-            assert!(!has(&now, words), "{words}: {now:?}");
+            assert!(has(&now, words), "{words}: {now:?}");
+            assert!(app.dim_chores.iter().any(|(said, _)| said == words), "{words} should be dim: {:?}", app.dim_chores);
         }
         app.standings.insert(22, Standing { quiet: Some(1440), pace: 60, ..Standing::default() });
         let now = rows(&mut app);
@@ -11060,9 +15788,11 @@ mod tests {
         for words in ["unlock", "pin in the forum", "close after a week of quiet", "a minute between messages"] {
             assert!(!has(&now, words), "{words}: {now:?}");
         }
-        // somebody who looks after nothing here closes their own and no other
+        // somebody who looks after nothing here closes their own and no other: a row they may
+        // not use stays in the list to be read, faint, rather than being dropped
         app.granted = Some(janem_discord::permission::VIEW | janem_discord::permission::SEND);
         let closed = |mine, closed, locked| Standing { mine, closed, locked, ..Standing::default() };
+        let dim = |app: &App, words: &str| app.dim_chores.iter().any(|(said, _)| said == words);
         for (stands, words, offered) in [
             (closed(false, false, false), "close the thread", false),
             (closed(true, false, false), "close the thread", true),
@@ -11073,7 +15803,9 @@ mod tests {
         ] {
             app.standings.insert(22, stands);
             let now = rows(&mut app);
-            assert_eq!(has(&now, words), offered, "{words}, {stands:?}: {now:?}");
+            // the row is always there; `offered` says whether it can be picked or is faint
+            assert!(has(&now, words), "{words}, {stands:?}: {now:?}");
+            assert_eq!(!dim(&app, words), offered, "{words}, {stands:?}: {:?}", app.dim_chores);
         }
     }
 
@@ -11098,7 +15830,7 @@ mod tests {
             apply("MESSAGE_CREATE", body.clone());
             let message = Box::new(serde_json::from_value(body).unwrap());
             tell.try_send(janem_discord::ClientEvent::MessageCreated { channel_id: janem_discord::ChannelId(21), message }).unwrap();
-            live.dirty = true;
+            live.raise(Rebuild::Now);
             live.pump(app);
             app.take_notes().into_iter().map(|note| (note.title, note.body)).collect::<Vec<_>>()
         };
@@ -11296,6 +16028,46 @@ mod tests {
     }
 
     #[test]
+    fn a_thread_row_says_how_much_is_in_it_and_how_many_are_in_it() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Threads);
+        let overlay = app.overlay.as_ref().expect("the list is up");
+        let said = |name: &str| {
+            overlay
+                .items
+                .iter()
+                .find(|item| item.label.ends_with(name))
+                .and_then(|item| item.description.clone())
+                .unwrap_or_else(|| panic!("{name} is not in the list: {:?}", overlay.items))
+        };
+        assert!(
+            said("the homelab box")
+                .starts_with("unread in #general, 14 messages, 3 people, 4 reactions. the homelab box is back up"),
+            "{:?}",
+            said("the homelab box")
+        );
+        // one of each is said in the singular, not as "1 messages"
+        assert!(said("fan noise").starts_with("in #off-topic, 1 message, 1 person"), "{:?}", said("fan noise"));
+        // a post says the tags its forum put on it, by name
+        assert!(
+            said("how do i ship a card").starts_with("in #showcase, 3 messages, 2 people, tagged [ship it], 1 reaction"),
+            "{:?}",
+            said("how do i ship a card")
+        );
+        // a thread the server said nothing about says nothing, rather than saying zero
+        app.snapshot.threads[0].messages = None;
+        app.snapshot.threads[0].people = None;
+        app.snapshot.threads[0].reactions = 0;
+        app.open_overlay(OverlayKind::Threads);
+        let overlay = app.overlay.as_ref().unwrap();
+        let bare = overlay.items.iter().find(|item| item.label.ends_with("the homelab box")).unwrap();
+        assert_eq!(
+            bare.description.as_deref(),
+            Some("unread in #general. the homelab box is back up, finally, moved to the other switch, and the fan is quieter than it was")
+        );
+    }
+
+    #[test]
     fn of_two_threads_with_one_name_the_one_picked_is_opened() {
         for kind in [OverlayKind::Threads, OverlayKind::Switcher] {
             let mut app = main_app();
@@ -11308,6 +16080,11 @@ mod tests {
                     parent_id: parent.clone(),
                     unread: false,
                     last: id.to_owned(),
+                    last_words: String::new(),
+                    messages: None,
+                    people: None,
+                    tags: Vec::new(),
+                    reactions: 0,
                 })
                 .into();
             for id in ["31", "32"] {
@@ -11367,6 +16144,717 @@ mod tests {
         assert!(app.snapshot.search_results.is_empty());
     }
 
+    /// a test inserted above another one takes the attribute that sat above it, and the one
+    /// below stops running without anything failing. this reads this file and fails when a
+    /// function that looks like a test has nothing above it, so a lost attribute is a red
+    /// suite rather than a quiet one
+    #[test]
+    fn a_thread_row_keeps_the_whole_of_what_was_last_said() {
+        let mut app = main_app();
+        let long = "the homelab box is back up, finally, moved to the other switch, and the fan is quieter than it was";
+        if let Some(thread) = app.snapshot.threads.first_mut() {
+            thread.last_words = long.to_owned();
+        }
+        app.open_overlay(OverlayKind::Threads);
+        let said = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.first())
+            .and_then(|item| item.description.clone())
+            .unwrap_or_default();
+        assert!(said.contains(long), "the row should carry all of it: {said:?}");
+    }
+
+    #[test]
+    fn a_found_list_only_says_where_its_own_search_looked() {
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (sender, events) = tokio::sync::mpsc::channel(8);
+        let mut live = Live::new(cache, events);
+        let mut app = main_app();
+        let rows = || {
+            vec![janem_discord::Row {
+                text: "agneya: the homelab box".to_owned(),
+                ..Default::default()
+            }]
+        };
+        // the search across the server went out, and its answer comes back
+        app.answers_wanted = Some("this server".to_owned());
+        sender.try_send(janem_discord::ClientEvent::Answer { rows: rows() }).unwrap();
+        live.pump(&mut app);
+        assert_eq!(app.answers_scope.as_deref(), Some("this server"));
+        assert_eq!(
+            app.overlay.as_ref().and_then(|overlay| overlay.title.clone()).as_deref(),
+            Some("found in this server")
+        );
+        // and a question asked after it does not inherit where the search looked
+        app.close_overlay();
+        sender.try_send(janem_discord::ClientEvent::Answer { rows: rows() }).unwrap();
+        live.pump(&mut app);
+        assert_eq!(app.answers_scope, None);
+        assert_ne!(
+            app.overlay.as_ref().and_then(|overlay| overlay.title.clone()).as_deref(),
+            Some("found in this server")
+        );
+    }
+
+    #[test]
+    fn every_test_in_this_file_keeps_its_attribute() {
+        let source = include_str!("run.rs");
+        let lines: Vec<&str> = source.lines().collect();
+        let mut loose: Vec<String> = Vec::new();
+        for (at, line) in lines.iter().enumerate() {
+            // a test is a function of no arguments that gives nothing back, written at the
+            // top of the tests module rather than inside one
+            let Some(name) = line.strip_prefix("    fn ").and_then(|rest| rest.strip_suffix("() {")) else {
+                continue;
+            };
+            // an attribute is above it when it is declared; a blank line means the attribute
+            // that was there was taken by the test before
+            if at == 0 || !lines[at - 1].trim().is_empty() {
+                continue;
+            }
+            loose.push(name.to_owned());
+        }
+        assert!(
+            loose.is_empty(),
+            "these look like tests with no #[test] above them: {loose:?}"
+        );
+    }
+
+    #[test]
+    fn the_call_card_can_mute_the_person_it_has_picked() {
+        let mut app = main_app();
+        // a server mute carries the server's id, and the mock's ids are names
+        if let Some(at) = app.snapshot.guilds.iter().position(|row| row.id != "dm") {
+            app.snapshot.guilds[at].id = "1".to_owned();
+            app.guild_index = at;
+        }
+        app.voice = app.snapshot.channels.first().map(|row| row.id.clone());
+        app.voice_members = vec![
+            crate::app::VoiceRow::new("7".into(), "agneya".into(), false, false),
+            crate::app::VoiceRow::new("8".into(), "orry".into(), true, false),
+        ];
+        app.open_overlay(OverlayKind::CallAudio);
+        app.voice_index = 0;
+        // the key that mutes in the channel list mutes here too, and it says what it did
+        match handle_key(&mut app, key(KeyCode::Char('m'))) {
+            Action::Chore(janem_discord::Chore::ServerMute(guild, user, on)) => {
+                assert_eq!(user.0, 7);
+                assert!(on, "the first person is not muted yet");
+                assert_eq!(guild.0.to_string(), app.selected_guild().map(|row| row.id.clone()).unwrap_or_default());
+            }
+            other => panic!("{other:?} notice={:?}", app.notice),
+        }
+        assert_eq!(app.notice.as_deref(), Some("muted agneya"));
+        // and on somebody already muted it takes the mute off
+        app.voice_index = 1;
+        match handle_key(&mut app, key(KeyCode::Char('m'))) {
+            Action::Chore(janem_discord::Chore::ServerMute(_, user, on)) => {
+                assert_eq!(user.0, 8);
+                assert!(!on, "the second person is muted already");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(app.notice.as_deref(), Some("unmuted orry"));
+    }
+
+    #[test]
+    fn a_name_typed_in_letters_that_are_apart_is_still_found() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Switcher);
+        for letter in "gnrl".chars() {
+            handle_key(&mut app, key(KeyCode::Char(letter)));
+        }
+        let found = |app: &crate::app::App| -> Vec<String> {
+            app.overlay
+                .as_ref()
+                .map(|overlay| overlay.filtered().iter().map(|item| item.label.clone()).collect())
+                .unwrap_or_default()
+        };
+        assert!(
+            found(&app).iter().any(|label| label.contains("general")),
+            "gnrl should find general: {:?}",
+            found(&app)
+        );
+        // a word that is not in the name at all still finds nothing
+        for _ in 0..4 {
+            handle_key(&mut app, key(KeyCode::Backspace));
+        }
+        for letter in "zzz".chars() {
+            handle_key(&mut app, key(KeyCode::Char(letter)));
+        }
+        assert!(found(&app).is_empty(), "zzz should find nothing: {:?}", found(&app));
+    }
+
+    #[test]
+    fn delete_clears_the_downloads_that_are_finished() {
+        let mut app = main_app();
+        app.downloads = vec![
+            crate::app::DownloadRow { name: "cron.log".to_owned(), state: crate::app::DownloadState::Fetching { got: 0, total: None } },
+            crate::app::DownloadRow {
+                name: "sample.png".to_owned(),
+                state: crate::app::DownloadState::Saved("/downloads/sample.png".to_owned()),
+            },
+            crate::app::DownloadRow {
+                name: "notes.zip".to_owned(),
+                state: crate::app::DownloadState::Failed("no room on the disk".to_owned()),
+            },
+        ];
+        app.open_overlay(OverlayKind::Downloads);
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.items.len()), Some(3));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Delete)), Action::None);
+        // the one still coming stays, because it is still news
+        let names: Vec<String> =
+            app.overlay.as_ref().map(|overlay| overlay.items.iter().map(|item| item.label.clone()).collect()).unwrap_or_default();
+        assert_eq!(names, ["cron.log"]);
+        assert_eq!(app.notice.as_deref(), Some("2 finished downloads cleared"));
+        // and with nothing left to clear it says so rather than doing nothing at all
+        assert_eq!(handle_key(&mut app, key(KeyCode::Delete)), Action::None);
+        assert_eq!(app.notice.as_deref(), Some("nothing finished to clear"));
+    }
+
+    #[test]
+    fn the_search_box_can_ask_the_whole_server() {
+        let mut app = main_app();
+        // the id a real account's channel has is a number, and the ask carries one: the mock's
+        // ids are names so the frames read
+        if let Some(at) = app.snapshot.channels.iter().position(|row| !row.is_category) {
+            app.snapshot.channels[at].id = "7".to_owned();
+            app.channel_index = at;
+        }
+        app.open_overlay(OverlayKind::Search);
+        // as the words are typed it is the channel that is asked
+        for letter in "ups".chars() {
+            handle_key(&mut app, key(KeyCode::Char(letter)));
+        }
+        assert_eq!(app.search_scope, crate::app::SearchScope::Channel);
+        assert!(matches!(handle_key(&mut app, key(KeyCode::Char('t'))), Action::Search { .. }));
+        // tab turns it to the whole server, and then nothing is asked until enter
+        assert_eq!(handle_key(&mut app, key(KeyCode::Tab)), Action::None);
+        assert_eq!(app.search_scope, crate::app::SearchScope::Server);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('a'))), Action::None);
+        // the box says what it will ask before it asks it
+        let frame = crate::dump_frame(&app, 80, 24);
+        assert!(frame.contains("search everywhere"), "the box should say it is asking the server:\n{frame}");
+        let asked = handle_key(&mut app, key(KeyCode::Enter));
+        assert!(
+            matches!(&asked, Action::Ask(janem_discord::Ask::Search { words, .. }) if words == "upsta"),
+            "asked={asked:?} all={} kind={:?} notice={:?}",
+            app.search_scope == crate::app::SearchScope::Server,
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            app.notice
+        );
+        assert!(app.overlay.is_none(), "the box closes as the question goes out");
+        // the scope rides with the ask, and the answer to it is what puts it on the list
+        assert_eq!(app.answers_wanted.as_deref(), Some("this server"));
+        // a box opened again still asks the server, so it says so rather than the channel
+        app.open_overlay(OverlayKind::Search);
+        let title = app.overlay.as_ref().and_then(|overlay| overlay.title.clone());
+        assert_eq!(title.as_deref(), Some("search everywhere"));
+        // and turning it round the people and back says the channel again
+        assert_eq!(handle_key(&mut app, key(KeyCode::Tab)), Action::None);
+        assert_eq!(app.search_scope, crate::app::SearchScope::People);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Tab)), Action::None);
+        assert_eq!(app.search_scope, crate::app::SearchScope::Channel);
+        app.open_overlay(OverlayKind::Search);
+        let title = app.overlay.as_ref().and_then(|overlay| overlay.title.clone());
+        assert!(title.as_deref() != Some("search everywhere"), "{title:?}");
+    }
+
+    #[test]
+    fn the_search_box_can_be_turned_to_the_people() {
+        let mut app = main_app();
+        let name = app.snapshot.members[0].name.clone();
+        let first = name.chars().next().expect("a name has letters");
+        app.open_overlay(OverlayKind::Search);
+        // the channel, then the server, then the people
+        let _ = handle_key(&mut app, key(KeyCode::Tab));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Tab)), Action::None);
+        let overlay = app.overlay.as_ref().expect("the box is up");
+        assert_eq!(overlay.title.as_deref(), Some("search the people"));
+        assert!(overlay.items.iter().any(|item| item.label == name), "{:?}", overlay.items.len());
+        // typing narrows the list here rather than asking discord for anything
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char(first))), Action::None);
+        let needle = first.to_lowercase().to_string();
+        let overlay = app.overlay.as_ref().expect("the box is up");
+        assert!(
+            overlay.items.iter().all(|item| item.label.to_lowercase().contains(&needle)),
+            "{:?}",
+            overlay.items.iter().map(|item| item.label.clone()).collect::<Vec<_>>()
+        );
+        assert!(overlay.items.iter().any(|item| item.label == name), "the one typed is still there");
+        // and the one picked is opened rather than jumped to
+        let overlay = app.overlay.as_mut().expect("the box is up");
+        overlay.selected = overlay.items.iter().position(|item| item.label == name).expect("the row");
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        let opened = app.overlay.as_ref().expect("the rows about them");
+        assert_eq!(opened.kind, OverlayKind::RowActions);
+        assert_eq!(opened.title.as_deref(), Some(format!("do what to {name}").as_str()));
+    }
+
+    #[test]
+    fn the_rows_about_somebody_are_one_key_each() {
+        let mut app = main_app();
+        let (id, name) = {
+            let member = &app.snapshot.members[0];
+            (janem_discord::UserId(member.id.parse().expect("an id")), member.name.clone())
+        };
+        open_person(&mut app, id, &name);
+        let overlay = app.overlay.as_ref().expect("the rows about them");
+        assert_eq!(overlay.kind, OverlayKind::RowActions);
+        // and the list says who it is about rather than only what can be done
+        assert_eq!(overlay.title.as_deref(), Some(format!("do what to {name}").as_str()), "{:?}", overlay.title);
+        assert!(overlay.items.len() > 2, "there should be several rows to pick from");
+        // every row has a key, and the numbers run down the list in order
+        let keys: Vec<Option<&str>> = overlay.items.iter().map(|item| item.key.as_deref()).collect();
+        assert_eq!(keys, [Some("1"), Some("2"), Some("3"), Some("4"), Some("5"), Some("6"), Some("7")][..keys.len()].to_vec(), "{keys:?}");
+        // and the number does what the row says rather than only saying it
+        let wanted = app.chores[1].1.clone();
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('2'))), wanted);
+    }
+
+    #[test]
+    fn a_conversation_row_says_whether_it_closes_or_leaves() {
+        let mut app = main_app();
+        // stand on the conversations, with the one being read in the channel list
+        app.guild_index = app.snapshot.guilds.iter().position(|row| row.id == "dm").expect("the dms row on the rail");
+        let conversation = app.snapshot.dms[0].clone();
+        app.snapshot.channels = vec![conversation];
+        app.channel_index = 0;
+        app.snapshot.party.clear();
+        let rows = |app: &App| chores(app).into_iter().map(|(words, _)| words).collect::<Vec<_>>();
+        // one person on the other end is a dm, and the row says that is what it closes
+        let one = rows(&app);
+        assert!(one.iter().any(|row| row == "close the dm"), "{one:?}");
+        assert!(!one.iter().any(|row| row == "leave the group"), "{one:?}");
+        // more than one is a group, and the same call is named for what it does there
+        app.snapshot.party = app.snapshot.members.iter().take(2).cloned().collect();
+        let many = rows(&app);
+        assert!(many.iter().any(|row| row == "leave the group"), "{many:?}");
+        assert!(!many.iter().any(|row| row == "close the dm"), "{many:?}");
+    }
+
+    #[test]
+    fn a_quiet_of_a_set_length_says_when_it_ends() {
+        let mut app = main_app();
+        app.focus = Pane::Guilds;
+        app.snapshot.guilds[app.guild_index].id = "10".to_owned();
+        let until = 1_700_000_000_000 + 42 * 60 * 1000;
+        app.standings.insert(
+            10,
+            janem_discord::Standing { muted: true, muted_until: Some(until), ..janem_discord::Standing::default() },
+        );
+        open_chores(&mut app);
+        let rows: Vec<String> = app.chores.iter().map(|(words, _)| words.clone()).collect();
+        let row = rows.iter().find(|row| row.starts_with("mute for")).expect("the row");
+        assert!(row.starts_with("mute for (until "), "the row says when it ends: {row:?}");
+        // and it says it on the screen, not only in the list it was built into
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("mute for (until "), "the row should say it on screen:\n{frame}");
+    }
+
+    #[test]
+    fn the_call_card_closes_on_the_key_it_says_it_does() {
+        let mut app = main_app();
+        app.voice_members = vec![crate::app::VoiceRow::new("7".into(), "agneya".into(), false, false)];
+        app.open_overlay(OverlayKind::CallAudio);
+        let frame = crate::dump_frame(&app, 80, 24);
+        assert!(frame.contains("esc close"), "the card says escape closes it:\n{frame}");
+        handle_key(&mut app, key(KeyCode::Esc));
+        assert!(app.overlay.is_none(), "escape has to do what the card says");
+    }
+
+    #[test]
+    fn the_rooms_somebody_can_be_moved_to_are_a_step_of_their_own() {
+        let mut app = main_app();
+        app.guild_index = app.snapshot.guilds.iter().position(|row| row.id == "1").expect("a server row");
+        app.focus = Pane::Channels;
+        let room = |id: &str, name: &str| crate::app::ChannelRow { closed: false,
+            id: id.to_owned(),
+            name: name.to_owned(),
+            is_category: false,
+            is_voice: true,
+            is_forum: false,
+            is_news: false,
+            is_stage: false, is_group: false,
+            unread: false,
+            mentions: 0,
+            slow_mode: 0,
+            around: None,
+        };
+        app.snapshot.channels = vec![room("6", "lounge"), room("7", "study")];
+        app.channel_index = 0;
+        app.voice = Some("6".to_owned());
+        app.voice_members = vec![crate::app::VoiceRow {
+            hush: Default::default(),
+            user_id: "7".to_owned(),
+            name: "rohan".to_owned(),
+            muted: false,
+            deaf: false,
+            local_muted: false,
+            gain: 100,
+            speaking: true,
+            stream: false,
+            video: false,
+        }];
+        open_chores(&mut app);
+        let rows: Vec<String> = app.chores.iter().map(|(words, _)| words.clone()).collect();
+        assert!(rows.iter().any(|row| row == "move rohan"), "{rows:?}");
+        assert!(!rows.iter().any(|row| row.starts_with("move rohan to")), "the rooms are not in the first list: {rows:?}");
+        // the row opens the rooms, and a room picked is the move it says
+        let at = rows.iter().position(|row| row == "move rohan").expect("the row");
+        let one = char::from(b'1' + u8::try_from(at).expect("a row near the top"));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char(one))), Action::None);
+        assert_eq!(app.overlay.as_ref().and_then(|overlay| overlay.title.clone()).as_deref(), Some("move rohan"));
+        let rooms: Vec<String> = app.chores.iter().map(|(words, _)| words.clone()).collect();
+        assert_eq!(rooms, vec!["study".to_owned()], "{rooms:?}");
+        // the move asks first, like every other write that is hard to undo, so the room picked
+        // is a question rather than the move
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Char('1'))),
+            Action::None,
+            "the question comes first"
+        );
+        let labels: Vec<String> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|item| item.label.clone()).collect())
+            .unwrap_or_default();
+        let yes = labels
+            .iter()
+            .find(|label| label.starts_with("yes,"))
+            .cloned()
+            .unwrap_or_else(|| panic!("a yes is offered: {labels:?}"));
+        let answer = crate::app::OverlayItem {
+            label: yes,
+            key: None,
+            description: None,
+        };
+        let said = pick_chore(&mut app, Some(&answer));
+        assert!(
+            matches!(said, Action::Chore(janem_discord::Chore::Move(_, _, Some(to))) if to.0 == 7),
+            "{said:?}"
+        );
+    }
+
+    #[test]
+    fn a_threads_levels_are_a_step_of_their_own() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        app.thread_open = Some(("22".to_owned(), "fans".to_owned()));
+        app.standings.insert(22, janem_discord::Standing { level: Some(1), ..janem_discord::Standing::default() });
+        open_chores(&mut app);
+        let rows: Vec<String> = app.chores.iter().map(|(words, _)| words.clone()).collect();
+        assert!(rows.iter().any(|row| row == "tell me when it moves"), "{rows:?}");
+        assert!(!rows.iter().any(|row| row == "tell me mentions only"), "the levels are not in the first list: {rows:?}");
+        // the row opens the levels, and the one that holds says so
+        let at = rows.iter().position(|row| row == "tell me when it moves").expect("the row");
+        let one = char::from(b'1' + u8::try_from(at).expect("a row near the top"));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char(one))), Action::None);
+        assert_eq!(
+            app.overlay.as_ref().and_then(|overlay| overlay.title.clone()).as_deref(),
+            Some("tell me when it moves")
+        );
+        let levels: Vec<String> = app.chores.iter().map(|(words, _)| words.clone()).collect();
+        assert!(levels.iter().any(|row| row == "mentions only (now)"), "{levels:?}");
+        // escape goes back to the thread's own list, with its own rows
+        handle_key(&mut app, key(KeyCode::Esc));
+        let overlay = app.overlay.as_ref().expect("the list it came from");
+        assert_eq!(overlay.kind, OverlayKind::RowActions);
+        assert!(app.chores.iter().any(|(words, _)| words == "close the thread"), "{:?}", app.chores);
+        // and a level picked is the level it says
+        let rows: Vec<String> = app.chores.iter().map(|(words, _)| words.clone()).collect();
+        let at = rows.iter().position(|row| row == "tell me when it moves").expect("the row");
+        let one = char::from(b'1' + u8::try_from(at).expect("a row near the top"));
+        handle_key(&mut app, key(KeyCode::Char(one)));
+        let levels: Vec<String> = app.chores.iter().map(|(words, _)| words.clone()).collect();
+        let everything = levels.iter().position(|row| row == "everything").expect("the row");
+        let two = char::from(b'1' + u8::try_from(everything).expect("a row near the top"));
+        let said = handle_key(&mut app, key(KeyCode::Char(two)));
+        assert!(matches!(said, Action::Chore(janem_discord::Chore::ThreadNews(_, 2))), "{said:?}");
+    }
+
+    #[test]
+    fn the_news_levels_are_a_step_of_their_own() {
+        let mut app = main_app();
+        app.focus = Pane::Guilds;
+        app.guild_index = app.snapshot.guilds.iter().position(|row| row.id == "1").expect("a server row");
+        app.standings.insert(1, janem_discord::Standing { level: Some(2), ..janem_discord::Standing::default() });
+        open_chores(&mut app);
+        let rows: Vec<String> = app.chores.iter().map(|(words, _)| words.clone()).collect();
+        assert!(rows.iter().any(|row| row == "notify me"), "{rows:?}");
+        assert!(!rows.iter().any(|row| row == "notify me of nothing"), "the levels are not in the first list: {rows:?}");
+        // the row opens the levels, and the one that holds says so
+        let at = rows.iter().position(|row| row == "notify me").expect("the row");
+        let one = char::from(b'1' + u8::try_from(at).expect("a row near the top"));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char(one))), Action::None);
+        assert_eq!(app.overlay.as_ref().and_then(|overlay| overlay.title.clone()).as_deref(), Some("notify me"));
+        let levels: Vec<String> = app.chores.iter().map(|(words, _)| words.clone()).collect();
+        assert!(levels.iter().any(|row| row == "nothing (now)"), "{levels:?}");
+        // and a level picked is the level it says
+        let nothing = levels.iter().position(|row| row == "nothing (now)").expect("the row");
+        let two = char::from(b'1' + u8::try_from(nothing).expect("a row near the top"));
+        let said = handle_key(&mut app, key(KeyCode::Char(two)));
+        assert!(matches!(said, Action::Chore(janem_discord::Chore::ServerNews(_, 2))), "{said:?}");
+    }
+
+    #[test]
+    fn escape_from_a_second_list_goes_back_to_the_first() {
+        let mut app = main_app();
+        app.guild_index = app.snapshot.guilds.iter().position(|row| row.id == "dm").expect("the dms row on the rail");
+        app.snapshot.channels = vec![app.snapshot.dms[0].clone()];
+        app.channel_index = 0;
+        app.snapshot.party.clear();
+        open_chores(&mut app);
+        let rows: Vec<String> = app.chores.iter().map(|(words, _)| words.clone()).collect();
+        let at = rows.iter().position(|row| row == "mute for").expect("the row");
+        let one = char::from(b'1' + u8::try_from(at).expect("a row near the top"));
+        handle_key(&mut app, key(KeyCode::Char(one)));
+        assert_eq!(app.overlay.as_ref().and_then(|overlay| overlay.title.clone()).as_deref(), Some("mute for"));
+        // escape goes back a step rather than closing the whole box
+        handle_key(&mut app, key(KeyCode::Esc));
+        let overlay = app.overlay.as_ref().expect("the list it came from is back");
+        assert_eq!(overlay.kind, OverlayKind::RowActions);
+        assert_eq!(overlay.title.as_deref(), Some("do what to sleepy"));
+        // and its rows are its own again, so picking one picks what it says
+        let said = handle_key(&mut app, key(KeyCode::Char('1')));
+        assert!(
+            matches!(said, Action::Chore(janem_discord::Chore::Read(_))),
+            "the first row is mark as read, not one of the lengths: {said:?}"
+        );
+    }
+
+    #[test]
+    fn the_mute_lengths_are_a_step_of_their_own() {
+        let mut app = main_app();
+        app.guild_index = app.snapshot.guilds.iter().position(|row| row.id == "dm").expect("the dms row on the rail");
+        app.snapshot.channels = vec![app.snapshot.dms[0].clone()];
+        app.channel_index = 0;
+        app.snapshot.party.clear();
+        open_chores(&mut app);
+        let rows: Vec<String> = app.chores.iter().map(|(words, _)| words.clone()).collect();
+        assert!(rows.iter().any(|row| row == "mute for"), "{rows:?}");
+        assert!(!rows.iter().any(|row| row.starts_with("mute for 1")), "the lengths are not in the first list: {rows:?}");
+        // the row opens the lengths rather than muting for one of them
+        let at = rows.iter().position(|row| row == "mute for").expect("the row");
+        let one = char::from(b'1' + u8::try_from(at).expect("a row near the top"));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char(one))), Action::None);
+        let overlay = app.overlay.as_ref().expect("the lengths");
+        assert_eq!(overlay.kind, OverlayKind::RowActions);
+        assert_eq!(overlay.title.as_deref(), Some("mute for"));
+        let lengths: Vec<String> = app.chores.iter().map(|(words, _)| words.clone()).collect();
+        assert!(lengths.iter().any(|row| row == "3 hours"), "{lengths:?}");
+        // and one of them is the mute it says it is
+        let hour = lengths.iter().position(|row| row == "1 hour").expect("an hour");
+        let two = char::from(b'1' + u8::try_from(hour).expect("a row near the top"));
+        let said = handle_key(&mut app, key(KeyCode::Char(two)));
+        assert!(
+            matches!(said, Action::Chore(janem_discord::Chore::Mute { minutes: Some(60), .. })),
+            "{said:?}"
+        );
+    }
+
+    #[test]
+    fn a_post_is_called_a_post_when_it_is_deleted() {
+        let mut app = main_app();
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        app.focus = Pane::Channels;
+        app.post_index = 0;
+        let rows = |app: &App| chores(app).into_iter().map(|(words, _)| words).collect::<Vec<_>>();
+        let said = rows(&app);
+        assert!(said.iter().any(|row| row == "delete the post"), "{said:?}");
+        assert!(!said.iter().any(|row| row == "delete the thread"), "{said:?}");
+        // a thread is still a thread
+        app.forum = None;
+        app.focus = Pane::Messages;
+        app.thread_open = Some((app.snapshot.threads[0].id.clone(), app.snapshot.threads[0].name.clone()));
+        let said = rows(&app);
+        assert!(said.iter().any(|row| row == "delete the thread"), "{said:?}");
+        assert!(!said.iter().any(|row| row == "delete the post"), "{said:?}");
+    }
+
+    #[test]
+    fn a_post_that_is_pinned_or_shut_says_so_on_its_tile() {
+        let mut app = main_app();
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        app.snapshot.messages.clear();
+        let post = app.snapshot.posts[0].id.parse::<u64>().expect("a post id is a number");
+        app.standings.insert(post, janem_discord::Standing { locked: true, ..janem_discord::Standing::default() });
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("locked"), "the tile should say the post is locked:\n{frame}");
+        // a pinned one says that too, and says both when it is both
+        app.standings.insert(post, janem_discord::Standing { pinned: true, ..janem_discord::Standing::default() });
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("pinned"), "the tile should say the post is pinned:\n{frame}");
+        app.standings.insert(post, janem_discord::Standing { pinned: true, locked: true, ..janem_discord::Standing::default() });
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(frame.contains("pinned, locked"), "a post that is both should say both:\n{frame}");
+        // a post that is neither says nothing about it, so the mark means something
+        app.standings.clear();
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(!frame.contains("locked"), "an open post should carry no mark:\n{frame}");
+        assert!(!frame.contains("pinned"), "an open post should carry no mark:\n{frame}");
+    }
+
+    #[test]
+    fn the_list_of_rows_says_what_it_is_about() {
+        let mut app = main_app();
+        // over a conversation the rows are about that conversation, and the title names it
+        app.guild_index = app.snapshot.guilds.iter().position(|row| row.id == "dm").expect("the dms row on the rail");
+        app.snapshot.channels = vec![app.snapshot.dms[0].clone()];
+        app.channel_index = 0;
+        app.snapshot.party.clear();
+        open_chores(&mut app);
+        let title = app.overlay.as_ref().and_then(|overlay| overlay.title.clone()).unwrap_or_default();
+        assert_eq!(title, "do what to sleepy", "{title:?}");
+        // over a server they are about the server, not about whichever channel is under the keys
+        app.close_overlay();
+        app.focus = Pane::Guilds;
+        app.guild_index = app.snapshot.guilds.iter().position(|row| row.id == "1").expect("a server row");
+        open_chores(&mut app);
+        let title = app.overlay.as_ref().and_then(|overlay| overlay.title.clone()).unwrap_or_default();
+        assert_eq!(title, "do what to hack club", "{title:?}");
+    }
+
+    #[test]
+    fn a_list_longer_than_nine_says_what_the_numbers_are_for() {
+        let mut app = main_app();
+        // a post in a forum has the longest list of rows there is: news, follow, tags and the rest
+        app.forum = Some(("c3".to_owned(), "showcase".to_owned()));
+        app.focus = Pane::Channels;
+        app.post_index = 0;
+        open_chores(&mut app);
+        let overlay = app.overlay.as_ref().expect("the rows about the post");
+        assert!(overlay.items.len() > 9, "there should be more than nine rows, there are {}", overlay.items.len());
+        // the ninth is the last one with a number on it
+        assert!(overlay.items[8].key.is_some(), "{:?}", overlay.items[8].key);
+        // the tenth row carries nought, the key a poll's last answer already takes, so all ten
+        // are one press away. this test was written before that and asked for no key at all
+        assert_eq!(overlay.items[9].key.as_deref(), Some("0"), "the tenth row carries nought");
+        // and the box says so rather than leaving those rows looking unpickable
+        let hint = overlay.hint.clone().unwrap_or_default();
+        assert!(hint.contains("1 to 9 pick"), "{hint:?}");
+        assert!(hint.contains("enter"), "the hint still has to say what enter does: {hint:?}");
+    }
+
+    #[test]
+    fn an_empty_gif_search_is_asked_again_with_enter() {
+        let mut app = main_app();
+        app.snapshot.gifs.clear();
+        app.open_overlay(OverlayKind::Gifs);
+        app.gif_searched = Some("cat jam".to_owned());
+        if let Some(overlay) = &mut app.overlay {
+            overlay.query = "cat jam".to_owned();
+            overlay.items.clear();
+        }
+        // the picker says what enter will do, and it says it before the key is pressed
+        let frame = crate::dump_frame(&app, 140, 40);
+        assert!(frame.contains("enter tries again"), "the picker should say that enter tries again:\n{frame}");
+        // the same words came back with nothing, so enter asks again instead of doing nothing
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::SearchGifs { query: "cat jam".to_owned() }
+        );
+        assert_eq!(app.notice.as_deref(), Some("looking again"));
+    }
+
+    #[test]
+    fn a_person_picked_out_of_a_list_goes_back_to_it() {
+        let mut app = main_app();
+        let (id, name) = {
+            let member = &app.snapshot.members[0];
+            (janem_discord::UserId(member.id.parse().expect("an id")), member.name.clone())
+        };
+        app.open_overlay(OverlayKind::People);
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = 1;
+        }
+        open_person(&mut app, id, &name);
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::RowActions));
+        // putting the actions away puts back the list they were picked out of, on its own row
+        handle_key(&mut app, key(KeyCode::Esc));
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| (overlay.kind, overlay.selected)),
+            Some((OverlayKind::People, 1)),
+            "the list should come back where it was"
+        );
+        // and picking an action is a decision: the list does not come back over what it opened
+        open_person(&mut app, id, &name);
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert_ne!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::People),
+            "the list should not come back over the action that was picked"
+        );
+    }
+
+    #[test]
+    fn a_filter_is_corrected_where_the_caret_is() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Switcher);
+        let typed = |app: &crate::app::App| app.overlay.as_ref().map(|overlay| overlay.query.clone()).unwrap_or_default();
+        for letter in "genral".chars() {
+            handle_key(&mut app, key(KeyCode::Char(letter)));
+        }
+        assert_eq!(typed(&app), "genral");
+        // three back from the end is between the n and the r, so that is where the missing e goes
+        for _ in 0..3 {
+            handle_key(&mut app, key(KeyCode::Left));
+        }
+        handle_key(&mut app, key(KeyCode::Char('e')));
+        assert_eq!(typed(&app), "general");
+        // and backspace takes out the letter before the caret rather than the last one typed
+        handle_key(&mut app, key(KeyCode::Backspace));
+        assert_eq!(typed(&app), "genral");
+        // delete takes out the letter under the caret
+        handle_key(&mut app, key(KeyCode::Delete));
+        assert_eq!(typed(&app), "genal");
+        // the ends keys walk the line, and leave the list alone
+        handle_key(&mut app, key(KeyCode::Home));
+        handle_key(&mut app, key(KeyCode::Delete));
+        assert_eq!(typed(&app), "enal");
+        handle_key(&mut app, key(KeyCode::End));
+        handle_key(&mut app, key(KeyCode::Char('s')));
+        assert_eq!(typed(&app), "enals");
+        // the caret is where it is drawn, so the frame carries it
+        let frame = crate::dump_frame(&app, 80, 24);
+        assert!(frame.contains("enals"), "the line being typed is on the frame:\n{frame}");
+    }
+
+    #[test]
+    fn a_line_longer_than_the_card_is_dropped_from_the_front_and_not_from_the_caret() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Switcher);
+        // four letters at a time, so a run of them is a run no fixture name can answer for
+        let line = "aaaabbbbccccddddeeeeffffgggghhhhiiiijjjjkkkkllllmmmmnnnnoooopppp";
+        for letter in line.chars() {
+            handle_key(&mut app, key(KeyCode::Char(letter)));
+        }
+        // the caret is at the end of a line the card has no room for, so the front of the
+        // line is what goes: the caret stays in view and the letters beside it are the ones
+        // being edited, rather than the end of the line with a block at the left edge
+        let frame = crate::dump_frame(&app, 80, 24);
+        // the frame carries the whole query, but not from the typing line: with nothing
+        // matching, the message over the list says what found nothing and wraps the query over
+        // its own rows (popup.rs:254-261), which is why this frame has all of it. the typing
+        // line's rule - drop the front, keep the caret in view - is proved on the line itself
+        // in popup.rs, in a_typing_line_longer_than_the_card_drops_its_front
+        assert!(frame.contains("nothing matches"), "the list says what it found:\n{frame}");
+        assert!(
+            frame.contains("mmmmnnnnoooopppp"),
+            "the end of the line, where the caret is, is the part on the frame:\n{frame}"
+        );
+        // and walking the caret back to the front brings the front back with it
+        for _ in 0..line.chars().count() {
+            handle_key(&mut app, key(KeyCode::Left));
+        }
+        let frame = crate::dump_frame(&app, 80, 24);
+        assert!(
+            frame.contains("aaaabbbbcccc"),
+            "the front of the line is on the frame again when the caret is:\n{frame}"
+        );
+    }
+
     #[test]
     fn a_switcher_that_is_open_is_rebuilt_when_the_snapshot_changes() {
         let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
@@ -11404,7 +16892,7 @@ mod tests {
         app.guild_index = 1;
         app.open_overlay(OverlayKind::Threads);
         let shown = app.overlay.as_ref().map(|overlay| overlay.items.len()).unwrap_or(0);
-        assert_eq!(shown, 2, "the fixture's two threads");
+        assert_eq!(shown, 3, "the fixture's three threads");
 
         // the server answers with no active threads at all, and an event wakes the
         // snapshot: the list on screen follows rather than going stale behind it
@@ -11550,7 +17038,7 @@ mod tests {
         );
         // the list is the channel's, not the server's, and the click does not also land
         // on a message underneath
-        assert_eq!(app.threads_channel, Some("c1".to_owned()));
+        assert_eq!(app.threads_channel, Some("900000000000000001".to_owned()));
         let overlay = app.overlay.as_ref().expect("the thread list");
         assert_eq!(overlay.kind, OverlayKind::Threads);
         assert_eq!(
@@ -11578,6 +17066,40 @@ mod tests {
     }
 
     #[test]
+    fn enter_on_a_message_opens_its_thread_and_the_rest_keep_the_menu() {
+        let mut app = main_app();
+        app.focus = Pane::Messages;
+        let with = app
+            .snapshot
+            .messages
+            .iter()
+            .position(|message| message.thread_id.is_some())
+            .expect("a message that starts a thread");
+        let without = app
+            .snapshot
+            .messages
+            .iter()
+            .position(|message| message.thread_id.is_none())
+            .expect("a message with no thread");
+        // a message with nothing under it keeps the menu it always had
+        app.message_index = without;
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert!(
+            matches!(app.overlay.as_ref().map(|overlay| &overlay.kind), Some(OverlayKind::Actions)),
+            "a message with no thread opens the actions"
+        );
+        app.close_overlay();
+        // and one that starts a thread opens the thread, with no box left over it
+        app.message_index = with;
+        let id = app.snapshot.messages[with].thread_id.clone().expect("its thread");
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Action::OpenThread { id: got, .. } => assert_eq!(got, id),
+            other => panic!("expected the thread to open, got {other:?}"),
+        }
+        assert!(app.overlay.is_none(), "opening a thread leaves no box over it");
+    }
+
+    #[test]
     fn tab_narrows_the_thread_browser_to_the_channel_the_rail_is_on() {
         let mut app = main_app();
         app.guild_index = 1;
@@ -11585,7 +17107,7 @@ mod tests {
             .snapshot
             .channels
             .iter()
-            .position(|channel| channel.id == "c1")
+            .position(|channel| channel.id == "900000000000000001")
             .expect("the general channel");
         app.channel_index = at;
         app.open_overlay(OverlayKind::Threads);
@@ -11603,7 +17125,7 @@ mod tests {
         // tab again is the whole server, and the rows are still the server's order
         handle_key(&mut app, key(KeyCode::Tab));
         let overlay = app.overlay.as_ref().expect("the thread browser");
-        assert_eq!(overlay.items.len(), 2);
+        assert_eq!(overlay.items.len(), 3);
         assert_eq!(
             overlay.title.as_deref(),
             Some("threads in hack club, unread first")
@@ -11656,7 +17178,7 @@ mod tests {
             overlay
                 .items
                 .iter()
-                .any(|item| item.description.as_deref() == Some("unread in #general")),
+                .any(|item| item.description.as_deref().is_some_and(|said| said.starts_with("unread in #general"))),
             "{:?}",
             overlay.items.iter().map(|item| &item.description).collect::<Vec<_>>()
         );
@@ -11997,15 +17519,15 @@ mod tests {
 
     #[test]
     fn a_pin_row_fits_the_narrowest_box_the_list_opens_in() {
-        let (_, label) = hit_row("agneya".to_owned(), &"word ".repeat(60), "m1");
+        let (_, label) = hit_row("agneya".to_owned(), "", &"word ".repeat(60), "m1");
         assert!(label.chars().count() <= 58, "{label}");
         assert!(label.ends_with("..."), "{label}");
         // a long name takes its room from the sentence rather than pushing it out
-        let (_, long) = hit_row("a".repeat(40), &"word ".repeat(60), "m1");
+        let (_, long) = hit_row("a".repeat(40), "", &"word ".repeat(60), "m1");
         assert!(long.chars().count() <= 58, "{long}");
         assert!(long.starts_with(&"a".repeat(40)), "{long}");
         // a short one keeps every word
-        let (_, label) = hit_row("agneya".to_owned(), "the box is back up", "m1");
+        let (_, label) = hit_row("agneya".to_owned(), "9:41 pm", "the box is back up", "m1");
         assert!(!label.ends_with("..."), "{label}");
     }
 
@@ -12194,7 +17716,14 @@ mod tests {
 
 
     #[test]
-    fn a_double_click_on_a_message_starts_a_reply() {
+    fn a_double_click_on_a_message_opens_it_the_way_enter_does() {
+        // what enter does on that message, from an app nobody has clicked in
+        let mut keys = main_app();
+        let _ = crate::dump_frame(&keys, 100, 30);
+        keys.focus = Pane::Messages;
+        keys.message_index = 1;
+        let by_key = handle_key(&mut keys, key(KeyCode::Enter));
+
         let mut app = main_app();
         let _ = crate::dump_frame(&app, 100, 30);
         let rows = app.message_rows.borrow().clone();
@@ -12202,16 +17731,22 @@ mod tests {
         let (top, _) = rows[1];
         let at = click(regions.messages.x + 4, top);
 
-        // one click selects, and says nothing about replying
+        // one click selects, and opens nothing
         handle_mouse(&mut app, at);
         assert_eq!(app.message_index, 1);
-        assert!(app.reply_to.is_none());
+        assert!(app.overlay.is_none(), "one click opens nothing");
 
-        // the second one, in the same place and straight after, replies
-        handle_mouse(&mut app, at);
-        assert!(app.reply_to.is_some(), "a double click replies");
-        assert!(app.editing, "and the composer opens on it");
+        // the second one, in the same place and straight after, opens what the key opens
+        let by_mouse = handle_mouse(&mut app, at);
         assert_eq!(app.message_index, 1);
+        assert!(app.reply_to.is_none(), "a double click does not reply");
+        assert!(!app.editing, "and the composer stays shut");
+        assert_eq!(by_mouse, by_key, "the mouse and the key open the same thing");
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            keys.overlay.as_ref().map(|overlay| overlay.kind),
+            "and what is on screen is what the key puts there"
+        );
     }
 
     #[test]
@@ -12235,6 +17770,25 @@ mod tests {
         ));
     }
 
+
+    #[test]
+    fn dragging_the_servers_edge_widens_them() {
+        let mut app = main_app();
+        let _ = crate::dump_frame(&app, 140, 40);
+        let regions = app.regions.get();
+        let edge = regions.rail.x + regions.rail.width - 1;
+        let at = |kind, column| MouseEvent { kind, column, row: regions.rail.y + 2, modifiers: KeyModifiers::NONE };
+        // pressing on the edge starts a drag instead of picking a server
+        assert_eq!(handle_mouse(&mut app, at(MouseEventKind::Down(MouseButton::Left), edge)), Action::None);
+        assert!(app.dragging_rail.get(), "the edge is being dragged");
+        // dragging right widens them, and what it came to is what the grid draws
+        handle_mouse(&mut app, at(MouseEventKind::Drag(MouseButton::Left), regions.rail.x + 26));
+        let _ = crate::dump_frame(&app, 140, 40);
+        let want = crate::ui::grid::rail_cells(crate::ui::grid::rail_setting(26, 140), 140);
+        assert_eq!(app.regions.get().rail.width, want, "the servers are as wide as the cursor");
+        handle_mouse(&mut app, at(MouseEventKind::Up(MouseButton::Left), regions.rail.x + 26));
+        assert!(!app.dragging_rail.get());
+    }
 
     #[test]
     fn dragging_the_channel_edge_widens_the_list() {
@@ -12366,14 +17920,26 @@ mod tests {
         if let Some(overlay) = &mut app.overlay {
             overlay.selected = row;
         }
+        // pinning is asked about first, because it puts the message at the top of the channel
+        // for everybody in it
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::RowActions));
+        assert_eq!(app.overlay.as_ref().and_then(|overlay| overlay.title.clone()).as_deref(), Some("pin this message?"));
+        let yes = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label.starts_with("yes")))
+            .expect("the question has a yes");
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = yes;
+        }
         match handle_key(&mut app, key(KeyCode::Enter)) {
             Action::PinMessage { pinned, message, .. } => {
                 assert!(pinned, "an unpinned message is pinned");
                 assert_eq!(message, id);
             }
-            other => panic!("pin should ask discord to pin: {other:?}"),
+            other => panic!("yes should ask discord to pin: {other:?}"),
         }
-        assert!(app.notice.as_deref().unwrap_or_default().contains("pinned"));
 
         // once it is in the pin list, the same row takes it back out
         app.snapshot.messages[0].pinned = true;
@@ -12549,6 +18115,27 @@ mod tests {
         assert!(written.contains("# my theme"), "the file keeps what was there: {written}");
         assert!(written.contains("accent = \"red\""), "and gains the colour: {written}");
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_leader_chord_can_begin_with_a_key_that_is_not_a_letter() {
+        let mut app = main_app();
+        app.keymap = crate::keymap::Keymap::from_toml("[leader_chords]\n\"ctrl+x g\" = \"voice\"\n").0;
+        // space opens the window
+        let _ = handle_key(&mut app, key(KeyCode::Char(' ')));
+        assert!(app.leader, "the leader window should be open");
+        // ctrl+x is not a letter and it starts a chord, so the window waits for the letter after it
+        let ctrl_x = crossterm::event::KeyEvent::new(
+            KeyCode::Char('x'),
+            crossterm::event::KeyModifiers::CONTROL,
+        );
+        let _ = handle_key(&mut app, ctrl_x);
+        assert!(app.leader, "a chord beginning with ctrl+x keeps the window open");
+        assert_eq!(app.leader_typed, "ctrl+x");
+        // and the letter after it runs the chord
+        let _ = handle_key(&mut app, key(KeyCode::Char('g')));
+        assert!(!app.leader, "the chord runs and the window closes");
+        assert_eq!(app.leader_typed, "");
     }
 
     #[test]
@@ -12940,6 +18527,24 @@ mod tests {
     }
 
     #[test]
+    fn a_burst_is_taken_a_turn_at_a_time() {
+        let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
+        let (sender, events) = tokio::sync::mpsc::channel(Live::A_TURN + 8);
+        let mut live = Live::new(cache, events);
+        let mut app = main_app();
+        let burst = Live::A_TURN + 5;
+        for _ in 0..burst {
+            sender.try_send(janem_discord::ClientEvent::Moved).unwrap();
+        }
+        live.pump(&mut app);
+        // heard is a u64 and the share is a usize, so the share is widened rather than the
+        // count narrowed: nothing here is about the width of the counter
+        assert_eq!(live.heard, Live::A_TURN as u64, "one turn takes its share and leaves the rest");
+        live.pump(&mut app);
+        assert_eq!(live.heard, burst as u64, "and the turn after comes back for what was left");
+    }
+
+    #[test]
     fn the_picture_of_a_camera_goes_when_it_is_put_away() {
         let cache = janem_discord::CacheView::new(janem_discord::Cache::new());
         let (sender, events) = tokio::sync::mpsc::channel(8);
@@ -12961,6 +18566,490 @@ mod tests {
         assert!(app.preview.is_none());
     }
 
+
+    #[test]
+    fn a_poll_is_ticked_in_a_list_and_sent_all_at_once() {
+        let mut app = main_app();
+        if let Some(row) = app.snapshot.messages.get_mut(0) {
+            row.poll_answers = vec![
+                (1, "yes".to_owned()),
+                (2, "no".to_owned()),
+                (3, "maybe".to_owned()),
+            ];
+        }
+        app.message_index = 0;
+        let message = app.snapshot.messages[0].id.clone();
+
+        // the menu that answers a message offers the list
+        app.open_overlay(OverlayKind::Actions);
+        let labels: Vec<String> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|item| item.label.clone()).collect())
+            .unwrap_or_default();
+        assert!(labels.contains(&"vote on the poll".to_owned()), "{labels:?}");
+        let at = labels.iter().position(|label| label == "vote on the poll").unwrap_or(0);
+        if let Some(overlay) = app.overlay.as_mut() {
+            overlay.selected = at;
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Poll),
+            "the answers are a list of their own"
+        );
+
+        // space ticks the row under the cursor, and the list stays up to tick another
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char(' '))), Action::None);
+        assert_eq!(app.poll_ticks, vec![1]);
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Poll),
+            "ticking one answer does not put the list away"
+        );
+        assert_eq!(handle_key(&mut app, key(KeyCode::Down)), Action::None);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char(' '))), Action::None);
+        assert_eq!(app.poll_ticks, vec![1, 2]);
+
+        let labels: Vec<String> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|item| item.label.clone()).collect())
+            .unwrap_or_default();
+        assert_eq!(labels[0], "[x] yes", "the first answer is ticked");
+        assert_eq!(labels[1], "[x] no", "so is the second");
+        assert_eq!(labels[2], "[ ] maybe", "and the third is not");
+        assert_eq!(labels.last().map(String::as_str), Some("send 2 votes"));
+
+        // the last row sends what is ticked, together
+        for _ in 0..2 {
+            let _ = handle_key(&mut app, key(KeyCode::Down));
+        }
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Action::VotePollMany { message: said, answers } => {
+                assert_eq!(said, message, "the poll under the cursor");
+                assert_eq!(answers, vec![1, 2], "both ticks, in the order they were made");
+            }
+            _ => panic!("the ticks should be sent together"),
+        }
+        assert!(app.poll_ticks.is_empty(), "the ticks go with the votes");
+    }
+
+    #[test]
+    fn a_click_on_a_thread_branch_opens_that_thread() {
+        let mut app = main_app();
+        // the mock opens on the dms, and the dm list has no branches in it: a server's list is
+        // where a thread hangs, so the test stands in one
+        app.guild_index = app
+            .snapshot
+            .guilds
+            .iter()
+            .position(|guild| guild.id != "dm")
+            .unwrap_or(0);
+        // a thread under the first channel the list draws, because the mock carries none
+        let channel = app
+            .snapshot
+            .channels
+            .iter()
+            .find(|row| !row.is_category && !row.is_voice && !row.is_forum)
+            .map(|row| row.id.clone())
+            .expect("a text channel near the top of the list");
+        app.snapshot.threads.retain(|thread| thread.parent_id != channel);
+        app.snapshot.threads.push(crate::app::ThreadRow {
+            id: "t-click".to_owned(),
+            name: "the homelab box".to_owned(),
+            parent: "general".to_owned(),
+            parent_id: channel,
+            unread: false,
+            last: "9".to_owned(),
+            last_words: "it is back".to_owned(),
+            messages: Some(3),
+            people: Some(2),
+            tags: Vec::new(),
+            reactions: 0,
+        });
+        let _ = crate::dump_frame(&app, 80, 24);
+        // a branch was drawn, and the table says which row it is on
+        let drawn = app
+            .thread_rows
+            .borrow()
+            .iter()
+            .position(|span| span.is_some())
+            .expect("a thread branch is drawn");
+        let thread = app.snapshot.threads[drawn].id.clone();
+        let (top, _) = app.thread_rows.borrow()[drawn].expect("the branch's row");
+        let regions = app.regions.get();
+        let click = MouseEventKind::Down(MouseButton::Left);
+        assert_eq!(
+            handle_mouse(&mut app, wheel(click, regions.channels.x + 4, top)),
+            Action::SelectChannel(thread),
+            "a click on the branch opens the thread it is"
+        );
+    }
+
+    #[test]
+    fn delete_in_the_inbox_takes_the_row_off_the_list() {
+        let mut app = main_app();
+        app.snapshot.inbox = vec![inbox_row("c1", "9", "hello there")];
+        app.open_overlay(OverlayKind::Inbox);
+        match handle_key(&mut app, key(KeyCode::Delete)) {
+            Action::Chore(janem_discord::Chore::Forget(id)) => {
+                assert_eq!(id.0, 9, "the message the row was about");
+            }
+            _ => panic!("delete should take the row off the list"),
+        }
+        // and the same key in another list is nothing, because it belongs to the inbox
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Palette);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Delete)), Action::None);
+    }
+
+    #[test]
+    fn the_polls_space_belongs_to_the_polls_list() {
+        let keymap = crate::keymap::Keymap::defaults();
+        let space = KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE);
+        assert_eq!(
+            keymap.lookup_in_scope(&space, "poll"),
+            Some(crate::keymap::Binding::TickPoll),
+            "the poll's list reads space"
+        );
+        assert_eq!(
+            keymap.lookup_in_scope(&space, "inbox"),
+            None,
+            "another list does not"
+        );
+        // and it is written under the poll's own table, with the other keys that belong to one
+        // overlay
+        let text = keymap.to_toml();
+        let at = text.find("[scope.poll]").expect("the poll's own table");
+        assert!(text[at..].contains("tick_poll"), "{text}");
+        // space is still the leader everywhere else, and the file does not call that a clash
+        assert_eq!(
+            keymap.lookup(&space),
+            Some(crate::keymap::Binding::Leader),
+            "space out in the lists"
+        );
+        assert!(keymap.conflicts().is_empty(), "{:?}", keymap.conflicts());
+    }
+
+    #[test]
+    fn the_cards_tab_belongs_to_your_own_card() {
+        let keymap = crate::keymap::Keymap::defaults();
+        let tab = KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE);
+        assert_eq!(
+            keymap.lookup_in_scope(&tab, "profile"),
+            Some(crate::keymap::Binding::OtherHalf),
+            "the card reads tab"
+        );
+        assert_eq!(keymap.lookup_in_scope(&tab, "poll"), None, "another overlay does not");
+        // tab is still the pane key out in the lists, and the file does not call that a clash
+        assert_eq!(
+            keymap.lookup(&tab),
+            Some(crate::keymap::Binding::PaneNext),
+            "tab out in the lists"
+        );
+        assert!(keymap.conflicts().is_empty(), "{:?}", keymap.conflicts());
+        // and the file writes it under the card's own table
+        let text = keymap.to_toml();
+        let at = text.find("[scope.profile]").expect("the card's own table");
+        assert!(text[at..].contains("other_half"), "{text}");
+    }
+
+    #[test]
+    fn the_downloads_delete_belongs_to_the_downloads_list() {
+        let keymap = crate::keymap::Keymap::defaults();
+        let delete = KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE);
+        // delete means one thing in the inbox and another in the downloads list: the inbox's
+        // row is told to discord and a download row is only taken off a list, so they are two
+        // keys that happen to be on the same button rather than one key with two lifetimes
+        assert_eq!(
+            keymap.lookup_in_scope(&delete, "downloads"),
+            Some(crate::keymap::Binding::ClearFinished),
+            "the downloads list reads delete"
+        );
+        assert_eq!(
+            keymap.lookup_in_scope(&delete, "inbox"),
+            Some(crate::keymap::Binding::ForgetRow),
+            "and the inbox reads its own"
+        );
+        assert_eq!(keymap.lookup(&delete), None, "delete out in the lists is nothing");
+        assert!(keymap.conflicts().is_empty(), "{:?}", keymap.conflicts());
+        // and the file writes it under the downloads list's own table, so it can be moved
+        // off delete without touching the inbox's
+        let text = keymap.to_toml();
+        let at = text.find("[scope.downloads]").expect("the downloads list's own table");
+        assert!(text[at..].contains("clear_finished"), "{text}");
+    }
+
+    #[test]
+    fn tab_narrowing_belongs_to_the_lists_that_can_narrow() {
+        let keymap = crate::keymap::Keymap::defaults();
+        let tab = KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE);
+        // the three lists that hold two or three answers to their own question read tab,
+        // and the file keeps one key for all three
+        for scope in ["threads", "inbox", "search"] {
+            assert_eq!(
+                keymap.lookup_in_scope(&tab, scope),
+                Some(crate::keymap::Binding::Narrow),
+                "the {scope} list narrows on tab"
+            );
+        }
+        assert_eq!(
+            keymap.lookup_in_scope(&tab, "poll"),
+            None,
+            "a poll's list has one answer, so it does not narrow"
+        );
+        // tab is still the pane key out in the lists, and the file does not call that a clash
+        assert_eq!(
+            keymap.lookup(&tab),
+            Some(crate::keymap::Binding::PaneNext),
+            "tab out in the lists"
+        );
+        assert!(keymap.conflicts().is_empty(), "{:?}", keymap.conflicts());
+        // and it is written under each of the three lists' own tables
+        let text = keymap.to_toml();
+        for scope in ["threads", "inbox", "search"] {
+            // the heading, not the example in the comment above it: the comment says
+            // "[scope.inbox] then delete = [\"delete\"]" and finding that first made this test
+            // read the comment as the inbox's table
+            let at = text
+                .find(&format!("\n[scope.{scope}]"))
+                .unwrap_or_else(|| panic!("{scope} has a table of its own:\n{text}"));
+            let end = text[at + 1..]
+                .find("\n[scope.")
+                .map(|next| at + 1 + next)
+                .unwrap_or(text.len());
+            assert!(text[at..end].contains("narrow"), "{scope}'s table:\n{}", &text[at..end]);
+        }
+    }
+
+    #[test]
+    fn the_line_that_names_the_narrowing_key_reads_it_from_the_file() {
+        let mut app = main_app();
+        // a file that moved narrowing off tab: the inbox's own line names the key it reads
+        // now, because a line that spells out tab would send somebody to a key that does
+        // nothing there
+        let (moved, warnings) =
+            crate::keymap::Keymap::from_toml("[scope.inbox]\nnarrow = [\"ctrl+y\"]\n");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        app.keymap = moved;
+        app.open_overlay(OverlayKind::Inbox);
+        let title = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.title.clone())
+            .unwrap_or_default();
+        assert!(
+            title.contains("ctrl+y"),
+            "the inbox names the key it narrows on: {title}"
+        );
+        assert!(
+            !title.contains("tab"),
+            "and it does not name the one it used to: {title}"
+        );
+    }
+
+    #[test]
+    fn the_inboxs_delete_is_read_in_the_answers_list_too() {
+        let keymap = crate::keymap::Keymap::defaults();
+        let delete = KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE);
+        // one key, two lists: taking a row off the inbox and taking a mention off the answers
+        // list are the same act, so they are the same binding read in two scopes
+        assert_eq!(
+            keymap.lookup_in_scope(&delete, "answers"),
+            Some(crate::keymap::Binding::ForgetRow),
+            "the answers list reads the inbox's key"
+        );
+        assert_eq!(keymap.lookup(&delete), None, "and nothing out in the lists does");
+        assert!(keymap.conflicts().is_empty(), "{:?}", keymap.conflicts());
+        let text = keymap.to_toml();
+        let at = text.find("[scope.answers]").expect("the answers list has a table of its own");
+        assert!(text[at..].contains("forget_row"), "{text}");
+    }
+
+    #[test]
+    fn the_questions_tab_belongs_to_the_question() {
+        let keymap = crate::keymap::Keymap::defaults();
+        let tab = KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE);
+        // the two answers of a question are the list rather than a walk down it, so the key
+        // that steps between them belongs to the question and not to the lists
+        assert_eq!(
+            keymap.lookup_in_scope(&tab, "rowactions"),
+            Some(crate::keymap::Binding::AnswerNext),
+            "the question's own list reads tab"
+        );
+        // and tab is still the pane key out in the lists, which the file does not call a clash
+        assert_eq!(
+            keymap.lookup(&tab),
+            Some(crate::keymap::Binding::PaneNext),
+            "tab out in the lists"
+        );
+        assert!(keymap.conflicts().is_empty(), "{:?}", keymap.conflicts());
+        let text = keymap.to_toml();
+        let at = text
+            .find("[scope.rowactions]")
+            .expect("the question has a table of its own");
+        assert!(text[at..].contains("answer_next"), "{text}");
+    }
+
+    #[test]
+    fn a_notice_is_a_card_when_there_is_room_and_none_when_there_is_not() {
+        let mut app = main_app();
+        app.wrong("that is not a thing you can do here");
+        // a window with room for a card: the card is drawn, the mouse is told where it went,
+        // and the words are on the frame
+        let frame = crate::dump_frame(&app, 100, 30);
+        assert!(
+            app.regions.get().notice_card.is_some(),
+            "a card, at a size with room for one:\n{frame}"
+        );
+        assert!(frame.contains("not a thing you can do"), "the words are on the frame:\n{frame}");
+        // and a window with no room for one does not try to draw one over the conversation
+        let mut small = main_app();
+        small.wrong("that is not a thing you can do here");
+        let frame = crate::dump_frame(&small, 16, 5);
+        assert!(
+            small.regions.get().notice_card.is_none(),
+            "no room for a card, so none is drawn:\n{frame}"
+        );
+    }
+
+    #[test]
+    fn a_click_on_the_and_more_row_opens_that_channels_threads() {
+        let mut app = main_app();
+        // the mock opens on the dms, and the dm list has no branches: a server's list is where
+        // a thread hangs
+        app.guild_index = app
+            .snapshot
+            .guilds
+            .iter()
+            .position(|guild| guild.id != "dm")
+            .unwrap_or(0);
+        let channel = app
+            .snapshot
+            .channels
+            .iter()
+            .find(|row| !row.is_category && !row.is_voice && !row.is_forum)
+            .map(|row| row.id.clone())
+            .expect("a text channel near the top of the list");
+        // four threads, so the list draws three and counts the fourth
+        app.snapshot.threads.retain(|thread| thread.parent_id != channel);
+        for at in 0..4 {
+            app.snapshot.threads.push(crate::app::ThreadRow {
+                id: format!("t-more-{at}"),
+                name: format!("thread {at}"),
+                parent: "general".to_owned(),
+                parent_id: channel.clone(),
+                unread: false,
+                last: "9".to_owned(),
+                last_words: "it is back".to_owned(),
+                messages: Some(3),
+                people: Some(2),
+                tags: Vec::new(),
+                reactions: 0,
+            });
+        }
+        let _ = crate::dump_frame(&app, 80, 24);
+        let drawn = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| row.id == channel)
+            .expect("the channel's own row");
+        let (top, _) = app.more_rows.borrow()[drawn].expect("the and-more row is drawn");
+        let regions = app.regions.get();
+        let click = MouseEventKind::Down(MouseButton::Left);
+        match handle_mouse(&mut app, wheel(click, regions.channels.x + 4, top)) {
+            Action::FetchThreads { .. } => {}
+            _ => panic!("a click on the count should ask for the channel's threads"),
+        }
+        assert_eq!(
+            app.threads_channel,
+            Some(channel),
+            "the list is that channel's threads"
+        );
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Threads)
+        );
+    }
+
+    #[test]
+    fn disconnecting_somebody_from_a_call_asks_first() {
+        let mut app = main_app();
+        let move_it = janem_discord::Chore::Move(
+            janem_discord::GuildId(1),
+            janem_discord::UserId(2),
+            None,
+        );
+        app.chores = vec![(
+            "disconnect sleepy".to_owned(),
+            Action::Chore(move_it.clone()),
+        )];
+        let row = crate::app::OverlayItem {
+            label: "disconnect sleepy".to_owned(),
+            key: None,
+            description: None,
+        };
+        assert_eq!(
+            pick_chore(&mut app, Some(&row)),
+            Action::None,
+            "the question comes first"
+        );
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::RowActions)
+        );
+        let labels: Vec<String> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|item| item.label.clone()).collect())
+            .unwrap_or_default();
+        let yes = labels
+            .iter()
+            .find(|label| label.starts_with("yes,"))
+            .cloned()
+            .unwrap_or_else(|| panic!("a yes is offered: {labels:?}"));
+        assert!(yes.contains("disconnect sleepy"), "{yes}");
+        let answer = crate::app::OverlayItem {
+            label: yes,
+            key: None,
+            description: None,
+        };
+        assert_eq!(
+            pick_chore(&mut app, Some(&answer)),
+            Action::Chore(move_it),
+            "and yes is the action it was asking about"
+        );
+    }
+
+    #[test]
+    fn the_class_of_writes_that_ask_first_is_named_once() {
+        use janem_discord::Chore;
+        let guild = janem_discord::GuildId(1);
+        let channel = janem_discord::ChannelId(2);
+        let user = janem_discord::UserId(3);
+        for (what, action) in [
+            ("leaving a server", Action::Chore(Chore::LeaveGuild(guild))),
+            ("closing a channel", Action::Chore(Chore::Close(channel))),
+            ("deleting a thread", Action::Chore(Chore::DeleteThread(channel))),
+            ("blocking somebody", Action::Chore(Chore::Block(user))),
+            ("taking somebody out of a call", Action::Chore(Chore::Move(guild, user, None))),
+            (
+                "moving somebody to a room",
+                Action::Chore(Chore::Move(guild, user, Some(channel))),
+            ),
+        ] {
+            assert!(action.asks_first(), "{what} is a write that cannot be taken back");
+        }
+        // and what can be taken back does not ask
+        for (what, action) in [
+            ("a mute", Action::Chore(Chore::Mute { guild: Some(guild), channel: None, minutes: None })),
+            ("a pin", Action::Chore(Chore::PinPost(channel, true))),
+        ] {
+            assert!(!action.asks_first(), "{what} can be taken back");
+        }
+    }
 
     #[test]
     fn a_number_votes_for_that_answer_of_the_poll() {
@@ -12995,6 +19084,29 @@ mod tests {
         // and a number past the last answer does nothing either
         app.message_index = 0;
         assert_eq!(handle_key(&mut app, key(KeyCode::Char('9'))), Action::None);
+    }
+
+    #[test]
+    fn a_number_focuses_the_pane_it_names_unless_a_poll_wants_it() {
+        let mut app = main_app();
+        // a message with no poll under the cursor: the number is the pane's
+        app.message_index = 0;
+        app.snapshot.messages[0].poll_answers.clear();
+        for (digit, pane) in [
+            ('1', Pane::Guilds),
+            ('2', Pane::Channels),
+            ('3', Pane::Messages),
+            ('4', Pane::Members),
+        ] {
+            app.focus = Pane::Channels;
+            assert_eq!(handle_key(&mut app, key(KeyCode::Char(digit))), Action::None);
+            assert_eq!(app.focus, pane, "{digit} should focus {pane:?}");
+        }
+        // and a poll under the cursor takes the number first, without moving the keys
+        app.snapshot.messages[0].poll_answers = vec![(1, "yes".to_owned())];
+        app.focus = Pane::Members;
+        assert!(matches!(handle_key(&mut app, key(KeyCode::Char('1'))), Action::VotePoll { .. }));
+        assert_eq!(app.focus, Pane::Members, "a vote is not a jump");
     }
 
     #[test]
@@ -13373,9 +19485,173 @@ mod tests {
     }
 
     #[test]
+    fn the_channel_under_the_keys_can_be_marked_read_by_its_own_chord() {
+        let mut app = main_app();
+        app.loaded_channel = Some("900000000000000001".to_owned());
+        app.focus = Pane::Messages;
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        let ran = handle_key(&mut app, key(KeyCode::Char('r')));
+        assert!(
+            matches!(ran, Action::Chore(janem_discord::Chore::Read(channel)) if channel == janem_discord::ChannelId(900000000000000001)),
+            "the channel under the keys is the one marked read: {ran:?}"
+        );
+    }
+
+    #[test]
+    fn the_closed_threads_are_a_chord_of_their_own() {
+        let mut app = main_app();
+        app.loaded_channel = Some("900000000000000001".to_owned());
+        app.focus = Pane::Messages;
+        // the prefix opens the chord and runs nothing by itself
+        let opened = handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert_eq!(opened, Action::None);
+        let ran = handle_key(&mut app, key(KeyCode::Char('h')));
+        assert!(
+            matches!(ran, Action::Ask(janem_discord::Ask::Archived(channel, None)) if channel == janem_discord::ChannelId(900000000000000001)),
+            "the channel under the keys was asked for its closed threads: {ran:?}"
+        );
+    }
+
+    #[test]
+    fn ctrl_x_then_l_asks_before_leaving_the_server() {
+        let mut app = main_app();
+        app.guild_index = 1;
+        // the prefix opens the chord and runs nothing by itself
+        let opened = handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert_eq!(opened, Action::None);
+        let asked = handle_key(&mut app, key(KeyCode::Char('l')));
+        assert_eq!(asked, Action::None, "nothing is left until the question is answered");
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::Confirm));
+        assert!(app.leaving_server.is_some(), "the server waits for the answer");
+        let rows: Vec<String> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|row| row.label.clone()).collect())
+            .unwrap_or_default();
+        assert!(rows.iter().any(|row| row.starts_with("yes")), "the question offers a yes: {rows:?}");
+        assert!(rows.iter().any(|row| row.starts_with("no")), "and a way to stay: {rows:?}");
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("leave "),
+            "the line says which server is being left: {:?}",
+            app.notice
+        );
+        // the row that says no leaves the server alone and puts the question away
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = 0;
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.leaving_server.is_none(), "the question is answered once");
+    }
+
+    #[test]
+    fn answering_yes_to_leaving_sends_the_leave_of_that_server() {
+        let mut app = main_app();
+        app.guild_index = 1;
+        let id = app.snapshot.guilds[1].id.clone();
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        handle_key(&mut app, key(KeyCode::Char('l')));
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = 1;
+        }
+        let ran = handle_key(&mut app, key(KeyCode::Enter));
+        assert!(
+            matches!(ran, Action::Chore(janem_discord::Chore::LeaveGuild(guild)) if guild.0.to_string() == id),
+            "the server that was asked about is the one left: {ran:?}"
+        );
+        assert!(app.leaving_server.is_none(), "the question is answered once");
+    }
+
+    #[test]
+    fn a_leave_question_put_away_leaves_the_delete_its_own_answer() {
+        let mut app = main_app();
+        app.snapshot.me = "aarav".into();
+        app.guild_index = 1;
+        app.message_index = 1;
+        // a leave question put away with esc leaves nothing behind for the delete's answer
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        handle_key(&mut app, key(KeyCode::Char('l')));
+        app.close_overlay();
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('d'))), Action::None);
+        if let Some(overlay) = &mut app.overlay {
+            overlay.selected = 1;
+        }
+        let ran = handle_key(&mut app, key(KeyCode::Enter));
+        assert!(matches!(ran, Action::Delete { .. }), "the delete still deletes: {ran:?}");
+        assert!(app.leaving_server.is_none(), "the leave question is gone");
+    }
+
+    #[test]
+    fn ctrl_x_then_n_turns_the_servers_news_off_and_says_so() {
+        let mut app = main_app();
+        app.guild_index = 1;
+        let id = app.snapshot.guilds[1].id.clone();
+        // the prefix opens the chord and runs nothing by itself
+        assert_eq!(handle_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL)), Action::None);
+        let ran = handle_key(&mut app, key(KeyCode::Char('n')));
+        assert!(
+            matches!(ran, Action::Chore(janem_discord::Chore::ServerNews(guild, 2)) if guild.0.to_string() == id),
+            "the server under the keys has its news turned off: {ran:?}"
+        );
+        assert!(
+            app.notice.as_deref().unwrap_or_default().contains("off"),
+            "the line says what the key did: {:?}",
+            app.notice
+        );
+    }
+
+    #[test]
+    fn a_tick_on_a_question_is_kept_and_says_it_cannot_be_sent() {
+        let mut app = main_app();
+        app.snapshot.onboarding = vec![janem_discord::Prompt {
+            id: "1".into(),
+            title: "what do you do".into(),
+            dropdown: false,
+            required: true,
+            options: vec![
+                janem_discord::PromptOption { id: "10".into(), title: "make things".into(), ..Default::default() },
+                janem_discord::PromptOption { id: "11".into(), title: "break things".into(), ..Default::default() },
+            ],
+        }];
+        app.open_overlay(OverlayKind::Onboarding);
+        // the answers are the rows under the question, so the row after it is the first answer
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.selected), Some(0));
+        handle_key(&mut app, key(KeyCode::Char('j')));
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.selected),
+            Some(1),
+            "j walks the rows"
+        );
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(
+            app.onboarding_picks.get("1").map(Vec::as_slice),
+            Some(["10".to_owned()].as_slice()),
+            "the first answer is ticked"
+        );
+        // the tick shows on the row it was made on
+        let frame = crate::dump_frame(&app, 80, 24);
+        assert!(frame.contains("\u{2713} make things"), "the row says it is ticked");
+        // and the row that would send them says why it cannot
+        for _ in 0..3 {
+            handle_key(&mut app, key(KeyCode::Char('j')));
+        }
+        handle_key(&mut app, key(KeyCode::Enter));
+        let said = app.notice.clone().unwrap_or_default();
+        assert!(said.contains("no way to record"), "the notice says why: {said}");
+    }
+
+    #[test]
+    fn a_server_that_owes_answers_opens_its_questions_instead_of_the_box() {
+        let mut app = main_app();
+        app.snapshot.onboarding_owed = true;
+        handle_key(&mut app, key(KeyCode::Char('i')));
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.kind), Some(OverlayKind::Onboarding));
+        assert!(!app.editing, "the box did not open");
+    }
+
+    #[test]
     fn j_and_k_walk_the_channels_and_step_over_the_headings() {
         let mut app = main_app();
-        app.loaded_channel = Some("c1".to_owned());
+        app.loaded_channel = Some("900000000000000001".to_owned());
         app.focus = Pane::Channels;
         let on = |app: &App| app.selected_channel().map(|row| row.name.clone()).unwrap_or_default();
         // it starts on a channel, and the heading over it is not one
@@ -13781,7 +20057,7 @@ mod tests {
     }
 
     #[test]
-    fn answering_somebody_lets_go_of_the_message_being_changed() {
+    fn a_double_click_opens_a_message_rather_than_answering_it_even_while_one_is_being_changed() {
         let mut app = main_app();
         app.focus = Pane::Messages;
         app.composer = "half a thought".to_owned();
@@ -13791,6 +20067,9 @@ mod tests {
         handle_key(&mut app, key(KeyCode::Char('e')));
         assert!(app.edit_target.is_some());
         assert_eq!(app.composer_cursor(), app.composer.chars().count(), "the cursor is at the end of the words");
+        // a double click on another message opens it the way enter does, even with a message
+        // being changed and the composer holding words: it does not answer it, because
+        // answering has a key of its own and a mouse that writes is a mouse nobody asked for
         let _ = crate::dump_frame(&app, 120, 40);
         let other = (0..app.message_rows.borrow().len()).find(|at| *at != mine).unwrap();
         let (top, _) = app.message_rows.borrow()[other];
@@ -13798,9 +20077,8 @@ mod tests {
         for _ in 0..2 {
             handle_mouse(&mut app, MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column, row: top, modifiers: KeyModifiers::NONE });
         }
-        assert_eq!(app.reply_to.as_ref().map(|(id, _)| id.clone()), Some(app.snapshot.messages[other].id.clone()));
-        assert_eq!(app.edit_target, None, "enter would change the old message");
-        assert_eq!(app.composer, "half a thought");
+        assert_eq!(app.message_index, other, "the click landed on the other message");
+        assert!(app.reply_to.is_none(), "a double click opens a message, it does not answer it");
     }
 
     #[test]
@@ -13980,7 +20258,7 @@ mod tests {
             Some("not connected yet".to_owned())
         });
         assert_eq!(asked, ["one.log", "two.log", "three.log"]);
-        assert_eq!(app.downloads.iter().filter(|row| row.state == crate::app::DownloadState::Fetching).count(), 0);
+        assert_eq!(app.downloads.iter().filter(|row| matches!(row.state, crate::app::DownloadState::Fetching { .. })).count(), 0);
     }
 
     #[test]
@@ -14160,6 +20438,90 @@ mod tests {
         assert_eq!(app.reading_channel().as_deref(), Some("11"));
     }
 
+    /// a tag picked from the list narrows the posts the same way the key does, and the list
+    /// has to be sifted for it there and then: the row it was picked from says "(now)" over
+    /// the list, so a list that still shows every post is the screen disagreeing with itself
+    #[test]
+    fn a_tag_picked_from_the_list_narrows_the_posts() {
+        let mut app = App::new(Theme::default());
+        app.forum = Some(("12".to_owned(), "help".to_owned()));
+        app.forum_tag_list =
+            vec![("7".to_owned(), "solved".to_owned()), ("8".to_owned(), "ours".to_owned())];
+        let post = |id: u64, tags: &[&str]| crate::app::PostRow {
+            id: id.to_string(),
+            title: format!("post {id}"),
+            tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+        };
+        app.all_posts =
+            vec![post(1, &["solved"]), post(2, &[]), post(3, &["solved"]), post(4, &[])];
+        app.sift_posts();
+        assert_eq!(app.snapshot.posts.len(), 4, "the forum is open on every post");
+        app.post_index = 3;
+        app.older_dry = (3, 2);
+        let row = crate::app::OverlayItem {
+            label: "tag: solved (now)".to_owned(),
+            key: None,
+            description: None,
+        };
+        assert_eq!(pick_chore(&mut app, Some(&row)), Action::None);
+        assert_eq!(app.post_filter.as_deref(), Some("7"));
+        let shown: Vec<&str> = app.snapshot.posts.iter().map(|post| post.id.as_str()).collect();
+        assert_eq!(
+            shown,
+            ["1", "3"],
+            "the posts are narrowed when the row is picked, not on some later frame"
+        );
+        assert_eq!(
+            (app.post_index, app.older_dry),
+            (0, (0, 0)),
+            "and the cursor is at the top of what is left, not on the fourth row of four"
+        );
+    }
+
+    /// a row does what it says only when the card built it to do something. a member whose
+    /// name is "sign out" puts that name on their card's first row, and the first row is not
+    /// a row that does anything - it is the person
+    #[test]
+    fn a_member_named_sign_out_does_not_sign_the_account_out() {
+        let mut app = App::new(Theme::default());
+        let row = crate::app::OverlayItem {
+            label: "sign out".to_owned(),
+            // what the name row carries where a row that does something carries the key
+            key: Some("online".to_owned()),
+            description: None,
+        };
+        assert_eq!(pick_profile(&mut app, Some(&row)), Action::None);
+        assert!(
+            !app.confirm_signout,
+            "a member called sign out is a member, not the way out of the client"
+        );
+    }
+
+    /// the row that starts the group dm is the last one the list builds. a member whose name is
+    /// those words is a member, and picking them must not start anything
+    #[test]
+    fn a_member_named_start_the_group_dm_is_a_member() {
+        let mut app = App::new(Theme::default());
+        let member = crate::app::OverlayItem {
+            label: "start the group dm".to_owned(),
+            key: None,
+            description: None,
+        };
+        let start = crate::app::OverlayItem {
+            label: "start the group dm".to_owned(),
+            key: None,
+            description: Some("nobody picked yet".to_owned()),
+        };
+        let mut overlay = crate::app::Overlay::of(OverlayKind::People, vec![member, start]);
+        overlay.selected = 0;
+        app.overlay = Some(overlay);
+        assert_eq!(pick_people(&mut app), Action::None);
+        assert!(
+            app.notice.is_none(),
+            "the member's row is a person, not the row that starts a group dm"
+        );
+    }
+
     #[test]
     fn a_forum_goes_on_past_its_first_page() {
         use serde_json::json;
@@ -14249,6 +20611,46 @@ mod tests {
         assert!(app.pending_files.is_empty());
         assert_eq!(app.composer, path);
         std::fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
+    fn a_pasted_path_lands_on_the_picture_prompt_and_is_the_one_that_is_read() {
+        let mut app = main_app();
+        // the prompt the card's "change your picture" opens, with nothing typed into it
+        app.editing_avatar = true;
+        app.open_overlay(OverlayKind::Prompt);
+        let path = std::env::temp_dir().join("janem-pasted-picture-that-is-not-there.png");
+        let pasted = format!("{}\r\n", path.to_string_lossy());
+        assert_eq!(paste(&mut app, &pasted), Action::None);
+        let typed = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.query.clone())
+            .unwrap_or_default();
+        assert_eq!(
+            typed,
+            path.to_string_lossy(),
+            "the path lands on the line, without the line break the copy left behind"
+        );
+        // and that line is what the prompt answers with, so a path that does not open says so
+        // and leaves the prompt up to try another one
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Prompt),
+            "the prompt stays up for another path"
+        );
+        // the prompt asks again with the reason in the box, so the line it was given is still
+        // there to correct rather than lost
+        assert_eq!(
+            app.overlay
+                .as_ref()
+                .map(|overlay| overlay.query.clone())
+                .unwrap_or_default(),
+            path.to_string_lossy(),
+            "the path is still on the line to correct"
+        );
+        assert!(app.editing_avatar, "and it is still the picture it is asking for");
     }
 
     #[test]
@@ -14837,6 +21239,49 @@ mod tests {
     }
 
     #[test]
+    fn the_server_news_row_turns_it_on_and_off() {
+        let mut app = main_app();
+        app.focus = Pane::Guilds;
+        app.guild_index = 1;
+        let server = app.snapshot.guilds[1].id.parse::<u64>().expect("a server id");
+        fn row(app: &App) -> (String, Action) {
+            chores(app)
+                .into_iter()
+                .find(|(words, _)| words.contains("the server's news"))
+                .expect("the news row")
+        }
+        // nothing is known about the server's level, so the row offers to turn the news off
+        let (words, action) = row(&app);
+        assert_eq!(words, "turn the server's news off");
+        assert!(
+            matches!(action, Action::Chore(janem_discord::Chore::ServerNews(_, 2))),
+            "{action:?}"
+        );
+        // with the news already off, the same row turns it back on
+        app.standings.insert(server, janem_discord::Standing { level: Some(2), ..Default::default() });
+        let (words, action) = row(&app);
+        assert_eq!(words, "turn the server's news on");
+        assert!(
+            matches!(action, Action::Chore(janem_discord::Chore::ServerNews(_, 0))),
+            "{action:?}"
+        );
+    }
+
+    #[test]
+    fn a_server_with_nothing_unread_is_not_offered_a_mark() {
+        let mut app = main_app();
+        app.focus = Pane::Guilds;
+        app.guild_index = 1;
+        for row in &mut app.snapshot.guilds {
+            row.unread = 0;
+        }
+        let offered = |app: &App| chores(app).iter().any(|(words, _)| words == "mark the server read");
+        assert!(!offered(&app), "a caught up server has nothing to mark, so the row is not there");
+        app.snapshot.guilds[1].unread = 3;
+        assert!(offered(&app), "news on the server brings the row back");
+    }
+
+    #[test]
     fn a_message_that_merely_starts_with_attach_still_sends_as_text() {
         assert!(split_attach("attached the log").is_none());
         assert!(split_attach("/attach").is_none());
@@ -15136,7 +21581,7 @@ mod tests {
         };
         assert_eq!((std::fs::read_to_string(&paths[0]).unwrap(), content.as_str()), (long, ""));
         assert!(paths[0].ends_with("message.txt") && app.composer.is_empty());
-        app.sending_files = vec![("n".to_owned(), "c1".to_owned(), paths, content)];
+        app.sending_files = vec![("n".to_owned(), "900000000000000001".to_owned(), paths, content)];
         app.files_accepted("n");
         assert_eq!(left(), 0, "it stays behind after it is sent");
     }
@@ -15207,7 +21652,7 @@ mod tests {
         app.message_index = 0;
         app.snapshot.messages[0].attachment_urls = vec!["https://cdn/cron.log".to_owned()];
         let Action::FetchAttachment { url, .. } = save_file(&mut app) else { panic!("it is asked for") };
-        assert_eq!(app.downloads.last().map(|row| row.state.clone()), Some(crate::app::DownloadState::Fetching));
+        assert_eq!(app.downloads.last().map(|row| row.state.clone()), Some(crate::app::DownloadState::Fetching { got: 0, total: None }));
         not_asked(&mut app, Some(&url), "not connected yet");
         assert!(app.saving.is_empty());
         let state = app.downloads.last().map(|row| row.state.clone());
@@ -15317,6 +21762,379 @@ mod tests {
     }
 
     #[test]
+    fn your_own_card_has_a_half_for_everywhere_and_a_half_for_this_server() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me.clone();
+        app.member_index = 0;
+        app.open_overlay(OverlayKind::Profile);
+        let labels = |app: &App| {
+            app.overlay
+                .as_ref()
+                .map(|overlay| overlay.items.iter().map(|item| item.label.clone()).collect::<Vec<_>>())
+                .unwrap_or_default()
+        };
+        let title = |app: &App| app.overlay.as_ref().and_then(|overlay| overlay.title.clone());
+        let everywhere = labels(&app);
+        assert!(
+            everywhere.iter().any(|label| label == "change your bio"),
+            "the account's own fields are on the first half: {everywhere:?}"
+        );
+        assert!(
+            !everywhere.iter().any(|label| label == "nickname"),
+            "the server's fields are not on the first half: {everywhere:?}"
+        );
+        assert_eq!(title(&app).as_deref(), Some("you, everywhere"), "the box says which half it is");
+        handle_key(&mut app, key(KeyCode::Tab));
+        let here = labels(&app);
+        assert!(
+            here.iter().any(|label| label == "nickname"),
+            "the server's own field is on the second half: {here:?}"
+        );
+        assert!(
+            !here.iter().any(|label| label == "change your bio"),
+            "the account's fields are not on the second half: {here:?}"
+        );
+        assert!(
+            here.iter().any(|label| label == "sign out"),
+            "the way out is on both halves: {here:?}"
+        );
+        assert_eq!(title(&app).as_deref(), Some("you, in this server"), "and it says which half that is");
+        // somebody else's card is one card: there is nothing of yours to change on it
+        let other = app
+            .snapshot
+            .members
+            .iter()
+            .position(|row| row.id != me)
+            .unwrap_or(0);
+        app.close_overlay();
+        app.member_index = other;
+        app.open_overlay(OverlayKind::Profile);
+        let theirs = labels(&app);
+        assert!(
+            !theirs.iter().any(|label| label == "change your bio"),
+            "their card has none of your fields: {theirs:?}"
+        );
+        assert_eq!(title(&app), None, "and no halves to name");
+    }
+
+    /// a stage channel is marked as a stage rather than as a voice channel
+    #[test]
+    fn a_stage_channel_is_marked_as_one() {
+        let mut app = main_app();
+        let at = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| row.is_voice)
+            .expect("a voice channel to make a stage");
+        app.snapshot.channels[at].is_stage = true;
+        let stage = app.theme.icons.stage_channel;
+        let voice = app.theme.icons.voice_channel;
+        let frame = crate::dump_frame(&app, 80, 24);
+        assert!(frame.contains(stage), "the stage is marked as one: {frame}");
+        assert!(!frame.contains(voice), "and no longer as a voice channel: {frame}");
+        app.snapshot.channels[at].is_stage = false;
+        let frame = crate::dump_frame(&app, 80, 24);
+        assert!(frame.contains(voice), "a voice channel keeps its own mark: {frame}");
+    }
+
+    /// an announcement channel is marked as one in the list
+    #[test]
+    fn an_announcement_channel_is_marked_as_one() {
+        let mut app = main_app();
+        let at = app
+            .snapshot
+            .channels
+            .iter()
+            .position(|row| row.is_news)
+            .expect("an announcement channel in the list");
+        let mark = app.theme.icons.announcement_channel;
+        let frame = crate::dump_frame(&app, 80, 24);
+        assert!(frame.contains(mark), "the announcement channel is marked: {frame}");
+        // and with none in the list the mark is nowhere
+        app.snapshot.channels[at].is_news = false;
+        let frame = crate::dump_frame(&app, 80, 24);
+        assert!(!frame.contains(mark), "a plain channel keeps its own mark: {frame}");
+    }
+
+    /// delete in the inbox marks the row read: off the list here, and told to discord
+    #[test]
+    fn delete_in_the_inbox_marks_the_row_read_and_takes_it_off_the_list() {
+        let mut app = main_app();
+        // the ids discord sends are numbers, and the row carries the message's own
+        app.snapshot.inbox = vec![
+            inbox_row("1", "9001", "the first thing waiting"),
+            inbox_row("1", "9002", "the second thing waiting"),
+        ];
+        app.open_overlay(OverlayKind::Inbox);
+        let before = app.snapshot.inbox.len();
+        assert!(before > 1, "the inbox has rows: {before}");
+        let first = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.first())
+            .and_then(|item| item.description.clone())
+            .unwrap_or_default();
+        assert!(first.contains(':'), "the row says where it happened: {first:?}");
+        let said = handle_key(&mut app, key(KeyCode::Delete));
+        assert!(
+            matches!(said, Action::Chore(janem_discord::Chore::Forget(_))),
+            "discord is told the message was read: {said:?}"
+        );
+        assert_eq!(app.snapshot.inbox.len(), before - 1, "and the row is off the list");
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.items.len()),
+            Some(before - 1),
+            "the list on screen is one shorter"
+        );
+    }
+
+    /// a prompt opened from the card comes back to the card, on the row it was opened from
+    #[test]
+    fn a_prompt_from_the_card_gives_the_card_back_on_that_row() {
+        let mut app = main_app();
+        let me = app
+            .snapshot
+            .members
+            .first()
+            .map(|member| member.id.clone())
+            .expect("a member to be the account");
+        app.snapshot.me_id = me;
+        app.member_index = 0;
+        app.open_overlay(OverlayKind::Profile);
+        // the fields this server keeps are the other half of your own card, and one of them
+        // still opens a prompt
+        app.card_here = true;
+        app.open_overlay(OverlayKind::Profile);
+        let at = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "pronouns"))
+            .expect("the pronouns row");
+        if let Some(overlay) = app.overlay.as_mut() {
+            overlay.selected = at;
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Prompt),
+            "the server pronouns prompt is up"
+        );
+        // leaving it without an answer puts the card back, on the row it was opened from
+        handle_key(&mut app, key(KeyCode::Esc));
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Profile),
+            "the card is back"
+        );
+        let on = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.get(overlay.selected))
+            .map(|item| item.label.clone());
+        assert_eq!(on.as_deref(), Some("pronouns"), "with the cursor on that row");
+        // and an answer to a field typed into the card does the same
+        app.card_here = false;
+        app.open_overlay(OverlayKind::Profile);
+        let at = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "change your bio"))
+            .expect("the bio row");
+        if let Some(overlay) = app.overlay.as_mut() {
+            overlay.selected = at;
+        }
+        assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), Action::None);
+        assert!(app.editing_bio, "the bio field is up");
+        app.card_edit = Some("a new bio".to_owned());
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Action::EditBio { bio: "a new bio".to_owned() },
+            "the field sends what was typed into it"
+        );
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Profile),
+            "the card comes back after the answer too"
+        );
+        assert!(!app.editing_bio, "and the field is no longer the one waiting");
+    }
+
+    /// a settings row that is a level moves with the arrows, in place
+    #[test]
+    fn the_arrows_step_the_status_and_the_history_where_they_sit() {
+        let mut app = main_app();
+        app.settings.status = "online".to_owned();
+        app.settings.messages_per_channel = 500;
+        app.open_overlay(OverlayKind::Settings);
+        let to = |app: &mut App, label: &str| {
+            let at = app
+                .overlay
+                .as_ref()
+                .and_then(|overlay| overlay.items.iter().position(|item| item.label == label))
+                .unwrap_or(0);
+            if let Some(overlay) = app.overlay.as_mut() {
+                overlay.selected = at;
+            }
+            at
+        };
+        let at = to(&mut app, "status");
+        let said = handle_key(&mut app, key(KeyCode::Right));
+        assert!(
+            matches!(&said, Action::SetPresence { status, .. } if status == "idle"),
+            "the status moved one level and discord is told: {said:?}"
+        );
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.selected), Some(at), "the cursor stayed");
+        // and back the other way, round the end of the list
+        let said = handle_key(&mut app, key(KeyCode::Left));
+        assert!(
+            matches!(&said, Action::SetPresence { status, .. } if status == "online"),
+            "the other arrow goes back: {said:?}"
+        );
+        let said = handle_key(&mut app, key(KeyCode::Left));
+        assert!(
+            matches!(&said, Action::SetPresence { status, .. } if status == "invisible"),
+            "the first level wraps to the last: {said:?}"
+        );
+        // the history is a level too
+        to(&mut app, "messages kept");
+        handle_key(&mut app, key(KeyCode::Right));
+        assert_eq!(app.settings.messages_per_channel, 1000, "500 is followed by 1000");
+        handle_key(&mut app, key(KeyCode::Right));
+        assert_eq!(app.settings.messages_per_channel, 100, "and the last wraps to the first");
+    }
+
+    /// the pictures row has levels and the arrows move it, writing each step down
+    #[test]
+    fn the_arrows_step_the_pictures_row_and_keep_the_cursor_on_it() {
+        let mut app = main_app();
+        app.images = "auto".to_owned();
+        app.open_overlay(OverlayKind::Settings);
+        let at = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().position(|item| item.label == "images"))
+            .expect("the pictures row");
+        if let Some(overlay) = app.overlay.as_mut() {
+            overlay.selected = at;
+        }
+        let said = |app: &App| {
+            app.overlay
+                .as_ref()
+                .and_then(|overlay| overlay.items.iter().find(|item| item.label == "images"))
+                .and_then(|item| item.description.clone())
+                .unwrap_or_default()
+        };
+        let was = said(&app);
+        assert_eq!(handle_key(&mut app, key(KeyCode::Right)), Action::None);
+        assert_eq!(app.images, "blocks", "the arrow moved it one level");
+        // what the row says is what the terminal makes of the mode, and this terminal makes
+        // half blocks of both the first two, so the mode is what is checked above
+        assert!(!said(&app).is_empty(), "the row still says what a picture is: {}", said(&app));
+        let _ = was;
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.selected),
+            Some(at),
+            "the cursor stayed on the row that changed"
+        );
+        // and back the other way, all the way round
+        assert_eq!(handle_key(&mut app, key(KeyCode::Left)), Action::None);
+        assert_eq!(app.images, "auto", "the other arrow goes back");
+        assert_eq!(handle_key(&mut app, key(KeyCode::Left)), Action::None);
+        assert_eq!(app.images, "iterm2", "and it wraps rather than stopping");
+    }
+
+    /// a digit gives the reaction on that row without walking to it
+    #[test]
+    fn a_digit_gives_the_reaction_on_that_row() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Reactions);
+        let rows: Vec<Option<String>> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|item| item.description.clone()).collect())
+            .unwrap_or_default();
+        let at = rows
+            .iter()
+            .position(|row| row.as_deref().is_some_and(|sent| sent != "custom"))
+            .expect("a row with a reaction to send");
+        assert!(at < 9, "the row is one a digit can reach: {at}");
+        let sent = rows[at].clone().unwrap_or_default();
+        let digit = char::from(b'1' + at as u8);
+        let said = handle_key(&mut app, key(KeyCode::Char(digit)));
+        assert_eq!(
+            said,
+            Action::React {
+                channel: app.reading_channel().unwrap_or_default(),
+                message: app.selected_message().map(|message| message.id.clone()).unwrap_or_default(),
+                emoji: sent,
+            },
+            "the digit gave the reaction on row {at}"
+        );
+    }
+
+    #[test]
+    fn nought_gives_the_reaction_on_the_tenth_row() {
+        use janem_discord::permission;
+        let mut app = main_app();
+        app.granted = Some(permission::REACT);
+        // ten emoji from elsewhere, so the list is longer than the nine digits reach
+        app.far_emojis = (0..10)
+            .map(|at| {
+                let emoji = crate::app::EmojiRow {
+                    id: (100 + at).to_string(),
+                    name: format!("far{at}"),
+                    animated: false,
+                };
+                ((900 + at).to_string(), "elsewhere".to_owned(), emoji)
+            })
+            .collect();
+        app.open_overlay(OverlayKind::Reactions);
+        let rows: Vec<Option<String>> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|item| item.description.clone()).collect())
+            .unwrap_or_default();
+        assert!(rows.len() > 9, "the list is longer than the digits reach: {}", rows.len());
+        let tenth = rows[9].clone().expect("a reaction to send on the tenth row");
+        let said = handle_key(&mut app, key(KeyCode::Char('0')));
+        assert_eq!(
+            said,
+            Action::React {
+                channel: app.reading_channel().unwrap_or_default(),
+                message: app.selected_message().map(|message| message.id.clone()).unwrap_or_default(),
+                emoji: tenth,
+            },
+            "nought gave the reaction on the tenth row"
+        );
+    }
+
+    #[test]
+    fn a_list_longer_than_nine_gives_its_tenth_row_nought() {
+        let mut app = main_app();
+        // a list of ten, which is longer than the nine digits reach
+        app.chores = (0..10).map(|at| (format!("row {at}"), Action::None)).collect();
+        app.open_overlay(OverlayKind::RowActions);
+        let keys: Vec<Option<String>> = app
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.items.iter().map(|item| item.key.clone()).collect())
+            .unwrap_or_default();
+        assert_eq!(keys.len(), 10, "{keys:?}");
+        assert_eq!(keys[8], Some("9".to_owned()), "the ninth row is nine");
+        assert_eq!(keys[9], Some("0".to_owned()), "and the tenth is nought, so it is one key away");
+        // and the box says what the numbers are for, rather than leaving the tenth a mystery
+        let hint = app.overlay.as_ref().and_then(|overlay| overlay.hint.clone()).unwrap_or_default();
+        assert!(hint.contains("0 the tenth"), "{hint:?}");
+    }
+
+    #[test]
     fn the_profile_card_is_for_the_selected_member() {
         let mut app = main_app();
         // by name, because the member list is grouped by role and an index is not a
@@ -15331,6 +22149,72 @@ mod tests {
         let overlay = app.overlay.as_ref().expect("no card");
         assert_eq!(overlay.items[0].label, "aarav");
         assert!(overlay.items.iter().any(|item| item.label == "mention"));
+    }
+
+    #[test]
+    fn q_leaves_a_list_and_the_ends_are_one_key_away() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Settings);
+        // q closes a list rather than asking to leave janem
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('q'))), Action::None);
+        assert!(app.overlay.is_none(), "q should close the list");
+
+        // a card is a list with no line to type in, so the ends keys are the list's there
+        app.open_overlay(OverlayKind::Profile);
+        let rows = app.overlay.as_ref().map(|overlay| overlay.filtered().len()).unwrap_or(0);
+        handle_key(&mut app, key(KeyCode::End));
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.selected),
+            Some(rows.saturating_sub(1)),
+            "end should go to the last row"
+        );
+        handle_key(&mut app, key(KeyCode::Home));
+        assert_eq!(app.overlay.as_ref().map(|overlay| overlay.selected), Some(0));
+    }
+
+    #[test]
+    fn your_own_card_offers_to_sign_out_and_asks_first() {
+        let mut app = main_app();
+        app.member_index = app
+            .snapshot
+            .members
+            .iter()
+            .position(|member| member.name == "aarav")
+            .expect("the mock has aarav");
+        // the card of the account the client is running, which is the one that can
+        // offer to leave it
+        app.snapshot.me_id = app.snapshot.members[app.member_index].id.clone();
+        app.open_overlay(OverlayKind::Profile);
+        let item = app
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.items.iter().find(|item| item.label == "sign out"))
+            .cloned()
+            .expect("your own card offers sign out");
+
+        assert_eq!(pick_profile(&mut app, Some(&item)), Action::None);
+        assert!(app.confirm_signout, "the first press only asks");
+        // and it stays on the card rather than jumping to the settings
+        assert_eq!(
+            app.overlay.as_ref().map(|overlay| overlay.kind),
+            Some(OverlayKind::Profile)
+        );
+        assert_eq!(pick_profile(&mut app, Some(&item)), Action::SignOut);
+        assert!(!app.confirm_signout);
+    }
+
+    #[test]
+    fn a_control_chord_does_not_put_its_letter_in_a_card_field() {
+        let mut app = main_app();
+        app.open_overlay(OverlayKind::Profile);
+        app.card_edit = Some(String::new());
+        for chord in ['a', 'z', 'v'] {
+            handle_key(&mut app, KeyEvent::new(KeyCode::Char(chord), KeyModifiers::CONTROL));
+        }
+        assert_eq!(app.card_edit.as_deref(), Some(""), "a chord is not a letter");
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('B'), KeyModifiers::SHIFT));
+        assert_eq!(app.card_edit.as_deref(), Some("aB"), "a plain letter and a capital both go in");
     }
 
     #[test]

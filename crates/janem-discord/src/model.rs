@@ -1,19 +1,16 @@
 //! The Discord shapes janem passes around.
 //!
-//! Every struct is a strict reading of what discord sends, plus a `raw` escape
-//! hatch that keeps the original json so a field added tomorrow is not lost. All
-//! of them deserialize leniently: unknown fields are ignored, missing optional
-//! fields are `None`, and a malformed required field is a protocol error, not a
-//! panic.
+//! Every struct is a strict reading of what discord sends. All of them deserialize
+//! leniently: unknown fields are ignored, missing optional fields are `None`, and a
+//! malformed required field is a protocol error, not a panic. A field discord adds
+//! tomorrow is kept only by naming it here; there is no general escape hatch, because
+//! one that nothing fills and nothing reads is a promise the crate does not hold.
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::ids::{AttachmentId, ChannelId, EmojiId, GuildId, MessageId, RoleId, UserId};
-
-/// the untouched json a struct was built from
-pub type Raw = Option<Value>;
 
 /// a list where one thing janem cannot read costs that one thing and not the rest, because
 /// discord adds shapes to everything and a server is worth more than one odd emoji in it
@@ -103,8 +100,17 @@ pub struct User {
     pub bot: Option<bool>,
     #[serde(default)]
     pub system: Option<bool>,
+}
+
+/// somebody who is not allowed back into a server, and why
+///
+/// this is discord's ban object as the bans list returns it: the user, and the reason the
+/// person who banned them gave, which is null when they gave none
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct Ban {
+    pub user: User,
     #[serde(default)]
-    pub raw: Raw,
+    pub reason: Option<String>,
 }
 
 /// what discord answers a search with: the hits, grouped by the conversation they
@@ -134,6 +140,10 @@ pub struct Profile {
     pub user: User,
     #[serde(default)]
     pub bio: Option<String>,
+    /// what the account says about itself, up to forty characters. a profile with none
+    /// set sends none, and a private profile sends none whatever is set
+    #[serde(default)]
+    pub pronouns: Option<String>,
     #[serde(default)]
     pub banner: Option<String>,
     #[serde(default)]
@@ -248,8 +258,6 @@ pub struct Member {
     pub pending: bool,
     #[serde(default, deserialize_with = "or_default")]
     pub flags: u64,
-    #[serde(default)]
-    pub raw: Raw,
 }
 
 /// a role
@@ -269,8 +277,6 @@ pub struct Role {
     pub managed: bool,
     #[serde(default, deserialize_with = "or_default")]
     pub mentionable: bool,
-    #[serde(default)]
-    pub raw: Raw,
 }
 
 impl Role {
@@ -299,8 +305,6 @@ pub struct Emoji {
     /// the only roles that can use it, when there are any
     #[serde(default, deserialize_with = "each")]
     pub roles: Vec<RoleId>,
-    #[serde(default)]
-    pub raw: Raw,
 }
 
 impl Emoji {
@@ -324,11 +328,51 @@ impl Emoji {
 }
 
 /// one reaction summary on a message
+///
+/// a reaction can be ordinary, or a burst - discord's word for a super reaction - or both at
+/// once, which is why the count splits: `count` is the whole number and `count_details` says
+/// how much of it is bursts. a screen that draws them the same way is drawing two different
+/// things as one
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Reaction {
     pub count: u32,
     pub me: bool,
     pub emoji: Emoji,
+    /// how the count splits between ordinary reactions and bursts
+    #[serde(default)]
+    pub count_details: Option<ReactionCounts>,
+    /// the colours a burst draws in, as discord sends them
+    #[serde(default)]
+    pub burst_colors: Vec<String>,
+    /// whether one of the bursts on it is mine
+    #[serde(default)]
+    pub me_burst: bool,
+    /// whether this reaction is a burst at all
+    #[serde(default)]
+    pub burst: bool,
+}
+
+impl Reaction {
+    /// how many of the count are bursts, which is zero when discord did not say
+    pub fn burst_count(&self) -> u32 {
+        self.count_details.as_ref().map_or(0, |counts| counts.burst)
+    }
+
+    /// whether every one of them is a burst, which is when it is drawn as one
+    pub fn only_bursts(&self) -> bool {
+        self.burst || (self.count > 0 && self.burst_count() == self.count)
+    }
+}
+
+/// how a reaction's count splits
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ReactionCounts {
+    /// how many are bursts
+    #[serde(default)]
+    pub burst: u32,
+    /// how many are ordinary
+    #[serde(default)]
+    pub normal: u32,
 }
 
 /// an uploaded file on a message
@@ -348,8 +392,6 @@ pub struct Attachment {
     pub width: Option<u32>,
     #[serde(default)]
     pub height: Option<u32>,
-    #[serde(default)]
-    pub raw: Raw,
 }
 
 /// a slash command a channel offers
@@ -536,6 +578,185 @@ impl Sticker {
     }
 }
 
+/// one of the boosts this account pays for, and whether it is being used
+///
+/// a person buys boosts in a bundle and spends them one at a time, so the question before
+/// boosting is which of these are already spent. discord answers with the server a spent one
+/// is boosting and with nothing for a free one, and only which it is matters here: which
+/// server is a question for the guild's own list
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BoostSlot {
+    /// the slot's id, which is what spending it names
+    #[serde(default, deserialize_with = "or_default")]
+    pub id: String,
+    /// the boost that was placed with it, when one was
+    #[serde(default)]
+    pub premium_guild_subscription: Option<serde_json::Value>,
+}
+
+impl BoostSlot {
+    /// whether this slot is already boosting a server
+    pub fn in_use(&self) -> bool {
+        self.premium_guild_subscription.is_some()
+    }
+}
+
+/// an invite, seen before it is accepted: enough to say what it leads to
+///
+/// this is the preview rather than the thing made by `create_invite`: what a person needs
+/// before joining is the server's name, what it is for, and how many people are in it. the
+/// inviter is left out on purpose, because discord sends a whole user object there and a
+/// partial one would make the whole preview fail to parse
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Invite {
+    /// the code, which is the only part accepting it needs
+    #[serde(default, deserialize_with = "or_default")]
+    pub code: String,
+    /// the server it leads to, when it leads to one
+    #[serde(default)]
+    pub guild: Option<InviteGuild>,
+    /// the channel it opens
+    #[serde(default)]
+    pub channel: Option<InviteChannel>,
+    /// how many people are in that server
+    #[serde(default)]
+    pub member_count: Option<u32>,
+    /// how many people are in it right now
+    #[serde(default)]
+    pub presence_count: Option<u32>,
+    /// how many people have come in by it. this is what a channel's own list is looked at
+    /// for, and a preview leaves it empty
+    #[serde(default)]
+    pub uses: Option<u32>,
+    /// how many may come in by it, or zero for no limit
+    #[serde(default)]
+    pub max_uses: Option<u32>,
+    /// how long it lasts, in seconds, or zero for ever
+    #[serde(default)]
+    pub max_age: Option<u32>,
+    /// whether the people who come in by it are only in for the session
+    #[serde(default)]
+    pub temporary: Option<bool>,
+}
+
+impl Invite {
+    /// what a preview says: the server, and how big it is
+    pub fn line(&self) -> String {
+        let name = self.guild.as_ref().map(|guild| guild.name.clone()).unwrap_or_else(|| "a server".to_owned());
+        match self.member_count {
+            Some(count) => format!("{name}, {count} members"),
+            None => name,
+        }
+    }
+}
+
+/// the server an invite leads to, as much of it as the invite carries
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct InviteGuild {
+    #[serde(default, deserialize_with = "or_default")]
+    pub id: String,
+    #[serde(default, deserialize_with = "or_default")]
+    pub name: String,
+    /// what the server is for, which public ones fill in
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+/// the channel an invite opens
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct InviteChannel {
+    #[serde(default, deserialize_with = "or_default")]
+    pub id: String,
+    #[serde(default, deserialize_with = "or_default")]
+    pub name: String,
+    /// discord's channel type, as a number
+    #[serde(rename = "type", default, deserialize_with = "or_default")]
+    pub kind: u8,
+}
+
+/// what a server shows somebody who has just joined: a line about the place, and a few
+/// channels to start in
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WelcomeScreen {
+    /// the line at the top
+    #[serde(default)]
+    pub description: Option<String>,
+    /// the channels it offers, in the order it offers them
+    #[serde(default)]
+    pub welcome_channels: Vec<WelcomeChannel>,
+}
+
+/// one of the channels a welcome screen offers
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WelcomeChannel {
+    /// which channel
+    #[serde(default, deserialize_with = "or_default")]
+    pub channel_id: String,
+    /// what it says beside the channel
+    #[serde(default, deserialize_with = "or_default")]
+    pub description: String,
+    /// a custom emoji, by id, when one is used
+    #[serde(default)]
+    pub emoji_id: Option<String>,
+    /// a unicode emoji, when one is used
+    #[serde(default)]
+    pub emoji_name: Option<String>,
+}
+
+/// something a server has said is going to happen, and when
+///
+/// a scheduled event is either external - a place named in words, which is what this crate
+/// makes - or in a voice or stage channel, which is what `channel_id` carries. the times are
+/// the iso strings discord sends rather than parsed instants: what a screen shows is the
+/// string discord wrote, and turning it into a local time is the screen's business
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ScheduledEvent {
+    #[serde(default, deserialize_with = "or_default")]
+    pub id: String,
+    #[serde(default, deserialize_with = "or_default")]
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    /// when it starts, as discord writes it
+    #[serde(default)]
+    pub scheduled_start_time: Option<String>,
+    /// when it ends, when it was given an end
+    #[serde(default)]
+    pub scheduled_end_time: Option<String>,
+    /// 1 for a stage, 2 for voice, 3 for somewhere else
+    #[serde(rename = "entity_type", default, deserialize_with = "or_default")]
+    pub entity_type: u8,
+    /// 1 scheduled, 2 active, 3 finished, 4 cancelled
+    #[serde(default, deserialize_with = "or_default")]
+    pub status: u8,
+    /// where it is, in words, for one that is not in a channel
+    #[serde(default)]
+    pub entity_metadata: Option<ScheduledEventPlace>,
+    /// the channel it is in, for one that is
+    #[serde(default)]
+    pub channel_id: Option<String>,
+    /// how many said they are coming
+    #[serde(default)]
+    pub user_count: Option<u32>,
+}
+
+impl ScheduledEvent {
+    /// where it is, whichever kind it is
+    pub fn where_it_is(&self) -> String {
+        if let Some(place) = self.entity_metadata.as_ref().and_then(|meta| meta.location.as_deref()) {
+            return place.to_owned();
+        }
+        self.channel_id.clone().unwrap_or_default()
+    }
+}
+
+/// where a scheduled event that is not in a channel happens
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ScheduledEventPlace {
+    #[serde(default)]
+    pub location: Option<String>,
+}
+
 /// a poll on a message
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Poll {
@@ -630,8 +851,169 @@ pub struct Embed {
     pub image: Option<Value>,
     #[serde(default)]
     pub thumbnail: Option<Value>,
+}
+
+/// a webhook: something that posts into a channel under a name of its own
+///
+/// there is no token field, and that is deliberate rather than unfinished. a webhook's token
+/// lets anybody post as it, so it is a credential: it is read at the moment a link is asked for
+/// and dropped straight after, and a type that cannot hold one cannot leak one through an
+/// event, a store file or a log line
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct Webhook {
+    #[serde(deserialize_with = "crate::ids::number")]
+    pub id: u64,
+    pub name: String,
+    /// the channel it posts into
     #[serde(default)]
-    pub raw: Raw,
+    pub channel_id: Option<ChannelId>,
+    /// the server it belongs to, which discord leaves out of a channel's own list
+    #[serde(default)]
+    pub guild_id: Option<GuildId>,
+    /// the hash of its picture, if it has one
+    #[serde(default)]
+    pub avatar: Option<String>,
+}
+
+/// what an auto-moderation rule does when it fires
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AutoModAction {
+    /// 1 blocks the message, 2 sends an alert, 3 times the person out
+    #[serde(rename = "type")]
+    pub kind: u8,
+    /// the timeout's length, on a timeout, and nothing on the other two
+    #[serde(default)]
+    pub metadata: Value,
+}
+
+/// one auto-moderation rule
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AutoModRule {
+    #[serde(deserialize_with = "crate::ids::number")]
+    pub id: u64,
+    pub name: String,
+    /// 1 when a message is sent, 2 when somebody joins
+    #[serde(default)]
+    pub event_type: u8,
+    /// 1 keyword, 3 spam, 4 a keyword preset, 5 mention spam, 6 a member's profile. discord will
+    /// not change this after a rule exists, which is why it is not part of the edit
+    #[serde(default)]
+    pub trigger_type: u8,
+    /// what the trigger looks for: the keywords, the presets, the mention limit. the shape
+    /// depends on the trigger type, so this stays as it came
+    #[serde(default)]
+    pub trigger_metadata: Value,
+    #[serde(default, deserialize_with = "each")]
+    pub actions: Vec<AutoModAction>,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default, deserialize_with = "each")]
+    pub exempt_roles: Vec<RoleId>,
+    #[serde(default, deserialize_with = "each")]
+    pub exempt_channels: Vec<ChannelId>,
+}
+
+/// one line of a server's audit log
+///
+/// discord sends the person who did it as an id, and the person themselves in the page's
+/// `users`, so an entry on its own cannot say a name - which is why a page carries both
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct AuditEntry {
+    #[serde(deserialize_with = "crate::ids::number")]
+    pub id: u64,
+    /// what was done, as discord numbers it. `audit_action` says what a number means
+    #[serde(default)]
+    pub action_type: u16,
+    /// who did it, if discord said
+    #[serde(default)]
+    pub user_id: Option<UserId>,
+    /// what it was done to: a channel, a person, a role, or a message, by id
+    #[serde(default)]
+    pub target_id: Option<String>,
+    /// why, when the person who did it gave a reason
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// what changed, in discord's own shape. the sets differ by action and typing all of them
+    /// is a project of its own, so this stays as it came
+    #[serde(default)]
+    pub changes: Value,
+}
+
+/// a page of the audit log: what happened, and who the people in it are
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct AuditPage {
+    #[serde(default, rename = "audit_log_entries", deserialize_with = "each")]
+    pub entries: Vec<AuditEntry>,
+    #[serde(default, deserialize_with = "each")]
+    pub users: Vec<User>,
+}
+
+/// what an audit action number means, in the words an admin screen can put on a row
+///
+/// the numbers are discord's and they only ever grow, so this is a match that answers `None`
+/// for one it does not know: a screen can then say the number rather than nothing at all. it
+/// lives here because it is discord's numbering, not the interface's
+#[must_use]
+pub fn audit_action(action: u16) -> Option<&'static str> {
+    Some(match action {
+        1 => "changed the server",
+        10 => "made a channel",
+        11 => "changed a channel",
+        12 => "deleted a channel",
+        13 => "added a permission overwrite",
+        14 => "changed a permission overwrite",
+        15 => "deleted a permission overwrite",
+        16 => "reordered channels",
+        20 => "kicked somebody",
+        21 => "pruned inactive members",
+        22 => "banned somebody",
+        23 => "lifted a ban",
+        24 => "changed a member",
+        25 => "changed a member's roles",
+        26 => "moved a member between channels",
+        27 => "disconnected a member from a call",
+        28 => "added a bot",
+        30 => "made a role",
+        31 => "changed a role",
+        32 => "deleted a role",
+        33 => "reordered roles",
+        40 => "made an invite",
+        41 => "changed an invite",
+        42 => "deleted an invite",
+        50 => "made a webhook",
+        51 => "changed a webhook",
+        52 => "deleted a webhook",
+        60 => "added an emoji",
+        61 => "changed an emoji",
+        62 => "deleted an emoji",
+        72 => "deleted a message",
+        73 => "deleted messages",
+        74 => "pinned a message",
+        75 => "unpinned a message",
+        80 => "added an integration",
+        81 => "changed an integration",
+        82 => "removed an integration",
+        83 => "started a stage",
+        84 => "changed a stage",
+        85 => "ended a stage",
+        90 => "made a sticker",
+        91 => "changed a sticker",
+        92 => "deleted a sticker",
+        100 => "made an event",
+        101 => "changed an event",
+        102 => "cancelled an event",
+        110 => "made a thread",
+        111 => "changed a thread",
+        112 => "deleted a thread",
+        140 => "made an auto-mod rule",
+        141 => "changed an auto-mod rule",
+        142 => "deleted an auto-mod rule",
+        143 => "blocked a message with auto-mod",
+        144 => "flagged a message with auto-mod",
+        145 => "timed somebody out with auto-mod",
+        146 => "quarantined somebody with auto-mod",
+        _ => return None,
+    })
 }
 
 /// a permission overwrite on a channel
@@ -667,6 +1049,12 @@ pub struct Channel {
     pub position: Option<i32>,
     #[serde(default)]
     pub parent_id: Option<ChannelId>,
+    /// how many messages a thread holds, as the server counts them
+    #[serde(default)]
+    pub message_count: Option<u32>,
+    /// how many people are in a thread
+    #[serde(default)]
+    pub member_count: Option<u32>,
     #[serde(default, deserialize_with = "each")]
     pub permission_overwrites: Vec<PermissionOverwrite>,
     #[serde(default)]
@@ -697,8 +1085,6 @@ pub struct Channel {
     /// zero for newest activity first, one for creation order
     #[serde(default)]
     pub default_sort_order: Option<u8>,
-    #[serde(default)]
-    pub raw: Raw,
 }
 
 
@@ -861,8 +1247,6 @@ pub struct Message {
     /// what happened has been put in words, so a copy kept on disk is not put in them twice
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) told: bool,
-    #[serde(default)]
-    pub raw: Raw,
 }
 
 /// the mark discord puts on a message that is somebody else's, passed on
@@ -1152,8 +1536,6 @@ pub struct Guild {
     /// what is told to somebody who has not chosen: 0 everything, 1 only mentions
     #[serde(default)]
     pub default_message_notifications: Option<u8>,
-    #[serde(default)]
-    pub raw: Raw,
 }
 
 /// one person's place in voice, as a guild create sends it
@@ -1232,6 +1614,246 @@ mod tests {
         packed.format_type = 3;
         assert_eq!(packed.line(), "Wave (discord)");
         assert!(packed.url().ends_with(".gif"), "the format decides the file");
+    }
+
+    /// every field of a poll, read from the shape discord sends it in. this is the test that
+    /// fails when one of them is renamed: the parse still succeeds, the field sits at its
+    /// default, and the assertion that reads it is the only thing that would notice
+    #[test]
+    fn a_poll_is_read_field_by_field() {
+        let raw = serde_json::json!({
+            "question": { "text": "tea?" },
+            "answers": [
+                { "answer_id": 1, "poll_media": { "text": "yes" } },
+                { "answer_id": 2, "poll_media": { "emoji": { "name": "coffee" } } }
+            ],
+            "allow_multiselect": true,
+            "expiry": "2027-01-02T00:00:00+00:00",
+            "results": {
+                "is_finalized": true,
+                "answer_counts": [{ "id": 1, "count": 3, "me_voted": true }]
+            }
+        });
+        let poll: Poll = serde_json::from_value(raw).expect("a poll reads");
+        assert_eq!(poll.question.text, "tea?");
+        assert_eq!(poll.answers.len(), 2);
+        assert_eq!(poll.answers[0].answer_id, 1);
+        assert_eq!(poll.answers[0].poll_media.text, "yes");
+        assert_eq!(poll.answers[1].poll_media.text, "", "an answer can be an emoji alone");
+        assert!(poll.answers[1].poll_media.emoji.is_some(), "the emoji is read");
+        assert!(poll.allow_multiselect, "the flag is read");
+        assert_eq!(poll.expiry.as_deref(), Some("2027-01-02T00:00:00+00:00"));
+        let results = poll.results.expect("the results are read");
+        assert!(results.is_finalized);
+        assert_eq!(results.answer_counts.len(), 1);
+        assert_eq!(results.answer_counts[0].id, 1);
+        assert_eq!(results.answer_counts[0].count, 3);
+        assert!(results.answer_counts[0].me_voted);
+    }
+
+    /// the same poll with one field spelled another way parses anyway, because every field of a
+    /// poll has a default: nothing fails, nothing is logged, and the poll is quietly wrong. this
+    /// is the hole the test above is shaped to catch, written down so nobody mistakes a lenient
+    /// parse for a correct one
+    #[test]
+    fn a_poll_field_spelled_another_way_is_a_default_and_not_an_error() {
+        let renamed = serde_json::json!({
+            "question": { "text": "tea?" },
+            "answers": [{ "answerId": 1, "poll_media": { "text": "yes" } }]
+        });
+        let poll: Poll = serde_json::from_value(renamed).expect("a lenient parse");
+        assert_eq!(poll.answers[0].answer_id, 0, "`answerId` is not `answer_id`");
+        assert!(poll.results.is_none());
+        assert!(!poll.allow_multiselect);
+    }
+
+    /// a member as discord sends one, every field read. all ten are defaulted, so a fixture
+    /// that spells one wrongly parses into a member that says nothing about it
+    #[test]
+    fn a_member_is_read_field_by_field() {
+        let raw = serde_json::json!({
+            "user": { "id": "9", "username": "aarav" },
+            "nick": "a",
+            "roles": ["10", "11"],
+            "joined_at": "2026-01-01T00:00:00+00:00",
+            "premium_since": "2026-02-01T00:00:00+00:00",
+            "deaf": false,
+            "mute": true,
+            "communication_disabled_until": "2026-03-01T00:00:00+00:00",
+            "pending": true,
+            "flags": 2
+        });
+        let member: Member = serde_json::from_value(raw).expect("a member reads");
+        assert_eq!(member.user.expect("the user").id, UserId(9));
+        assert_eq!(member.nick.as_deref(), Some("a"));
+        assert_eq!(member.roles, vec![RoleId(10), RoleId(11)], "the roles are read as ids");
+        assert_eq!(member.joined_at.as_deref(), Some("2026-01-01T00:00:00+00:00"));
+        assert_eq!(member.premium_since.as_deref(), Some("2026-02-01T00:00:00+00:00"));
+        assert_eq!(member.deaf, Some(false), "a deaf member is not a member with no answer");
+        assert_eq!(member.mute, Some(true));
+        assert_eq!(
+            member.communication_disabled_until.as_deref(),
+            Some("2026-03-01T00:00:00+00:00")
+        );
+        assert!(member.pending);
+        assert_eq!(member.flags, 2);
+    }
+
+    /// the hole, for a member: a renamed `user` leaves a row with nobody in it, and the parse
+    /// succeeds. every place that reads a member has to answer for that, not the parser
+    #[test]
+    fn a_member_field_spelled_another_way_is_a_default_and_not_an_error() {
+        let renamed = serde_json::json!({ "person": { "id": "9", "username": "aarav" } });
+        let member: Member = serde_json::from_value(renamed).expect("a lenient parse");
+        assert!(member.user.is_none(), "`person` is not `user`");
+        assert!(member.roles.is_empty());
+        assert_eq!(member.flags, 0);
+    }
+
+    /// an invite preview, every field read
+    #[test]
+    fn an_invite_is_read_field_by_field() {
+        let raw = serde_json::json!({
+            "code": "abc123",
+            "guild": { "id": "10", "name": "the place", "description": "what it is for" },
+            "channel": { "id": "11", "name": "general", "type": 0 },
+            "member_count": 42,
+            "presence_count": 7,
+            "uses": 3,
+            "max_uses": 0,
+            "max_age": 86400,
+            "temporary": false
+        });
+        let invite: Invite = serde_json::from_value(raw).expect("an invite reads");
+        assert_eq!(invite.code, "abc123");
+        let guild = invite.guild.expect("the server");
+        assert_eq!(guild.id, "10");
+        assert_eq!(guild.name, "the place");
+        assert_eq!(guild.description.as_deref(), Some("what it is for"));
+        let channel = invite.channel.expect("the channel");
+        assert_eq!(channel.id, "11");
+        assert_eq!(channel.name, "general");
+        assert_eq!(channel.kind, 0);
+        assert_eq!(invite.member_count, Some(42));
+        assert_eq!(invite.presence_count, Some(7));
+        assert_eq!(invite.uses, Some(3));
+        assert_eq!(invite.max_uses, Some(0), "zero is no limit, which is a value");
+        assert_eq!(invite.max_age, Some(86400));
+        assert_eq!(invite.temporary, Some(false));
+        assert_eq!(invite.line(), "the place, 42 members");
+    }
+
+    /// and the hole for an invite: a code spelled another way is no code at all, and nothing
+    /// says so. accepting an invite needs the code, so this is the field that matters most
+    #[test]
+    fn an_invite_field_spelled_another_way_is_a_default_and_not_an_error() {
+        let renamed = serde_json::json!({
+            "invite_code": "abc123",
+            "guild": { "id": "10", "name": "the place" }
+        });
+        let invite: Invite = serde_json::from_value(renamed).expect("a lenient parse");
+        assert_eq!(invite.code, "", "`invite_code` is not `code`");
+        assert!(invite.uses.is_none());
+        assert_eq!(invite.line(), "the place", "no count is a line without one");
+    }
+
+    /// the rest of the fully-defaulted types, every field read from a full fixture. each of
+    /// them also parses from `{}`, so these assertions are the only thing between a renamed
+    /// field and a quiet zero
+    #[test]
+    fn the_small_types_are_read_field_by_field() {
+        let counts: ReactionCounts =
+            serde_json::from_value(serde_json::json!({ "burst": 3, "normal": 4 })).expect("counts");
+        assert_eq!((counts.burst, counts.normal), (3, 4));
+
+        let choice: CommandChoice =
+            serde_json::from_value(serde_json::json!({ "name": "blue", "value": 3 }))
+                .expect("a choice");
+        assert_eq!(choice.name, "blue");
+        assert_eq!(
+            choice.value,
+            serde_json::json!(3),
+            "a colour offered as a word is a number underneath"
+        );
+
+        let slot: BoostSlot = serde_json::from_value(serde_json::json!({
+            "id": "5",
+            "premium_guild_subscription": { "id": "6", "guild_id": "10" }
+        }))
+        .expect("a slot");
+        assert_eq!(slot.id, "5");
+        assert!(slot.in_use());
+        let free: BoostSlot =
+            serde_json::from_value(serde_json::json!({ "id": "7" })).expect("a free slot");
+        assert!(!free.in_use());
+
+        let screen: WelcomeScreen = serde_json::from_value(serde_json::json!({
+            "description": "come in",
+            "welcome_channels": [{
+                "channel_id": "11",
+                "description": "say hello",
+                "emoji_id": "12",
+                "emoji_name": null
+            }]
+        }))
+        .expect("a welcome screen");
+        assert_eq!(screen.description.as_deref(), Some("come in"));
+        let offered = &screen.welcome_channels[0];
+        assert_eq!(offered.channel_id, "11");
+        assert_eq!(offered.description, "say hello");
+        assert_eq!(offered.emoji_id.as_deref(), Some("12"));
+        assert!(offered.emoji_name.is_none());
+
+        let page: AuditPage = serde_json::from_value(serde_json::json!({
+            "audit_log_entries": [{
+                "id": "1",
+                "action_type": 20,
+                "user_id": "9",
+                "target_id": "11",
+                "reason": "why",
+                "changes": []
+            }],
+            "users": [{ "id": "9", "username": "aarav" }]
+        }))
+        .expect("an audit page");
+        assert_eq!(page.entries.len(), 1);
+        let entry = &page.entries[0];
+        assert_eq!(entry.id, 1);
+        assert_eq!(entry.action_type, 20);
+        assert_eq!(entry.user_id, Some(UserId(9)));
+        assert_eq!(entry.target_id.as_deref(), Some("11"));
+        assert_eq!(entry.reason.as_deref(), Some("why"));
+        assert_eq!(entry.changes, serde_json::json!([]));
+        assert_eq!(page.users.len(), 1, "the people are read beside the entries");
+        assert_eq!(page.users[0].id, UserId(9));
+
+        let hush: Hush =
+            serde_json::from_value(serde_json::json!({ "mute": true, "deaf": false, "suppress": true }))
+                .expect("a hush");
+        assert!(hush.mute);
+        assert!(!hush.deaf);
+        assert!(hush.suppress);
+
+        let folder: GuildFolder = serde_json::from_value(serde_json::json!({
+            "id": 5, "name": "work", "color": 16711680, "guild_ids": ["10", "11"]
+        }))
+        .expect("a folder");
+        assert_eq!(folder.id, Some(5));
+        assert_eq!(folder.name.as_deref(), Some("work"));
+        assert_eq!(folder.color, Some(16711680));
+        assert_eq!(folder.guild_ids, vec!["10".to_owned(), "11".to_owned()]);
+    }
+
+    /// the two of these a row is looked up by: a welcome channel's id and a boost slot's id
+    #[test]
+    fn a_key_spelled_another_way_is_a_default_and_not_an_error() {
+        let offered: WelcomeChannel = serde_json::from_value(serde_json::json!({ "channelId": "11" }))
+            .expect("a lenient parse");
+        assert_eq!(offered.channel_id, "", "`channelId` is not `channel_id`");
+        let slot: BoostSlot =
+            serde_json::from_value(serde_json::json!({ "slot": "5" })).expect("a lenient parse");
+        assert_eq!(slot.id, "", "`slot` is not `id`");
+        assert!(!slot.in_use());
     }
 
     #[test]
@@ -1317,11 +1939,25 @@ mod tests {
             permissions: "0".into(),
             managed: false,
             mentionable: false,
-            raw: None,
         };
         assert_eq!(role.rgb(), Some((0xE3, 0xA4, 0x4B)));
         let plain = Role { color: 0, ..role };
         assert_eq!(plain.rgb(), None);
+    }
+
+    #[test]
+    fn one_thing_in_a_list_that_cannot_be_read_costs_only_that_thing() {
+        // a server is worth more than one odd entry in it, which is the whole reason every
+        // list goes through `each` rather than failing the parse
+        let list: Each<Role> = serde_json::from_value(serde_json::json!([
+            { "id": "1", "name": "mod" },
+            { "id": "not an id", "name": "broken" },
+            { "id": "3", "name": "helper" }
+        ]))
+        .expect("the list reads");
+        assert_eq!(list.0.len(), 2, "the one that could not be read is the one that goes");
+        assert_eq!(list.0[0].name, "mod");
+        assert_eq!(list.0[1].name, "helper");
     }
 }
 #[cfg(test)]
@@ -1367,5 +2003,31 @@ mod profile_tests {
         let profile: Profile = serde_json::from_value(raw).expect("a bare profile");
         assert!(profile.bio.is_none());
         assert_eq!(profile.shared_server_count(), 0);
+    }
+
+    /// what a list reads through, for the tests below
+    #[derive(Debug, Deserialize)]
+    struct List {
+        #[serde(default, deserialize_with = "each")]
+        items: Vec<u64>,
+    }
+
+    // what `each` does with one unreadable thing is already held down in the module above, with a
+    // list of roles. what nothing held down is the two ways a list can be absent or wrong, which
+    // `each` promises as well: nothing there is an empty list, and something that is not a list is
+    // an error rather than a panic. it is `pub(crate)`, so this module is the only place either
+    // can be asserted
+    #[test]
+    fn a_list_that_is_not_there_is_empty_and_not_an_error() {
+        let list: List = serde_json::from_str(r#"{}"#).expect("a missing list is not a failure");
+        assert!(list.items.is_empty());
+        let null: List = serde_json::from_str(r#"{"items":null}"#).expect("a null list is not a failure");
+        assert!(null.items.is_empty());
+    }
+
+    #[test]
+    fn a_list_that_is_not_a_list_is_an_error_and_not_a_panic() {
+        let wrong = serde_json::from_str::<List>(r#"{"items":7}"#);
+        assert!(wrong.is_err(), "a number where a list belongs is a protocol error");
     }
 }

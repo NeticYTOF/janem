@@ -394,10 +394,23 @@ fn waiting(app: &App, key: &str, threads: u32, mentions: u32, unread: bool) -> V
 
 /// what a channel is, in one cell
 pub(super) fn glyph(theme: &Theme, channel: &ChannelRow) -> &'static str {
-    if channel.is_voice {
+    if channel.closed {
+        // a room this account may not view: the mark says so before the name is read
+        theme.icons.closed_channel
+    } else if channel.is_stage {
+        // a stage is a voice channel nobody may talk in: the mark says which it is before
+        // the row is read
+        theme.icons.stage_channel
+    } else if channel.is_voice {
         theme.icons.voice_channel
     } else if channel.is_forum {
         theme.icons.forum_channel
+    } else if channel.is_group {
+        // a dm with several people in it, which the name alone does not say
+        theme.icons.group_channel
+    } else if channel.is_news {
+        // a channel the server posts in reads as one at a glance rather than only by name
+        theme.icons.announcement_channel
     } else {
         theme.icons.text_channel
     }
@@ -439,6 +452,11 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
     // which channel each row belongs to, so a click on somebody sitting in a call is a
     // click on the call
     let mut owners: Vec<Option<usize>> = Vec::new();
+    // which thread each branch row is, by the row it was drawn on: a branch is a thing a click
+    // can open, and it is not a channel, so it cannot go in the table above
+    let mut branches_drawn: Vec<(usize, usize)> = Vec::new();
+    // and which channel each "and N more" row belongs to, by the row it was drawn on
+    let mut more_drawn: Vec<(usize, usize)> = Vec::new();
     let mut selected = None;
     let dms = app.selected_guild().is_some_and(|guild| guild.id == "dm");
     // a section that is opened comes down out of its heading, and a server's first one out of
@@ -533,7 +551,15 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
         let people = dms && app.snapshot.dms.iter().any(|dm| dm.id == channel.id);
         // nearly everything is a place to talk, so only what is not says what it is, at the end
         // of its row where it leaves the names in one straight column
-        if right.is_empty() && (channel.is_voice || channel.is_forum) {
+        if right.is_empty()
+            && (channel.closed
+                || channel.is_voice
+                || channel.is_forum
+                || channel.is_news
+                || channel.is_stage
+                // a group dm says so here too: it has no single person to be around
+                || channel.is_group)
+        {
             right.push(Span::styled(glyph(theme, channel), theme.style(Token::Faint)));
         }
         // and somebody who is around says so in the same place. who is not goes without: a
@@ -550,7 +576,11 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
             f32::from(channel.unread || channel.mentions > 0),
             400.0,
         );
-        let color = if (here && focused) || open {
+        let color = if channel.closed {
+            // a room this account may not view: it is drawn, and drawn quiet, because there
+            // is nothing in it to go and read
+            theme.color(Token::Faint)
+        } else if (here && focused) || open {
             theme.color(Token::TextStrong)
         } else {
             paint::mix(theme.color(Token::Muted), theme.color(Token::Unread), loud)
@@ -568,6 +598,56 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
             ..Row::default()
         });
         owners.push(Some(index));
+
+        // the threads that hang off this channel, under it and indented, so a channel with
+        // something moving in it says what rather than only that there is something. they are
+        // branches rather than rows the keys land on: the thread list is where they are
+        // picked from, and a branch that stole a step would make walking the channels slower
+        // a dm has no threads hanging off it, and the dm list has no room for branches either:
+        // it is a list of people, and a row under one of them would read as another person
+        if !channel.is_voice && !dms {
+            let hanging: Vec<(usize, &crate::app::ThreadRow)> = app
+                .snapshot
+                .threads
+                .iter()
+                .enumerate()
+                .filter(|(_, thread)| thread.parent_id == channel.id)
+                .collect();
+            for (at, thread) in hanging.iter().take(3) {
+                let tone = if thread.unread {
+                    theme.style(Token::Unread)
+                } else {
+                    theme.style(Token::Faint)
+                };
+                let mark = format!("  {} ", theme.icons.thread);
+                let room = width.saturating_sub(mark.chars().count());
+                // the row this branch is about to be drawn on, so a click on it opens the thread
+                branches_drawn.push((rows.len(), *at));
+                rows.push(Row {
+                    left: vec![
+                        Span::styled(mark, theme.style(Token::Faint)),
+                        Span::styled(fit(&plain(&thread.name), room), tone),
+                    ],
+                    inert: true,
+                    ..Row::default()
+                });
+                owners.push(None);
+            }
+            // three is as many as a list can show without the channels losing their shape,
+            // and the rest are counted rather than drawn
+            if hanging.len() > 3 {
+                more_drawn.push((rows.len(), index));
+                rows.push(Row {
+                    left: vec![Span::styled(
+                        format!("    and {} more", hanging.len() - 3),
+                        theme.style(Token::Faint),
+                    )],
+                    inert: true,
+                    ..Row::default()
+                });
+                owners.push(None);
+            }
+        }
 
         if channel.is_voice {
             let before = rows.len();
@@ -596,12 +676,14 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
         }
     }
     if rows.is_empty() {
-        let said = if reading.is_none() && app.snapshot.guilds.len() > 1 {
-            "pick a server, h moves there"
-        } else {
-            "no channels here yet"
+        // a filter that matches nothing is not a server with no channels in it, and saying
+        // so would send somebody looking for a server to pick
+        let said = match (&app.channel_filter, reading.is_none() && app.snapshot.guilds.len() > 1) {
+            (Some(wanted), _) => format!("nothing here matches {wanted}"),
+            (None, true) => "pick a server, h moves there".to_owned(),
+            (None, false) => "no channels here yet".to_owned(),
         };
-        for (at, line) in super::wrap(said, width).into_iter().enumerate() {
+        for (at, line) in super::wrap(&said, width).into_iter().enumerate() {
             let y = inner.y + at as u16;
             if y < inner.bottom() {
                 paint::write(buf, inner.x + 2, y, inner.right(), &[Span::styled(line, theme.style(Token::Faint))]);
@@ -610,6 +692,28 @@ fn channel_list(buf: &mut Buffer, app: &App, area: Rect, plane: Color) {
     }
     let offset = paint::list(buf, app, "channels", inner, &rows, selected, focused, plane);
     *app.channel_rows.borrow_mut() = landed(&owners, app.snapshot.channels.len(), offset, inner);
+    // the branches, in the same shape, so a click lands on the thread under the pointer rather
+    // than on the channel it hangs off
+    let mut branches = vec![None; app.snapshot.threads.len()];
+    for (row, thread) in branches_drawn {
+        if row < offset || row >= offset + inner.height as usize {
+            continue;
+        }
+        let y = inner.y + (row - offset) as u16;
+        branches[thread] = Some((y, y));
+    }
+    *app.thread_rows.borrow_mut() = branches;
+    // the row that says how many threads are past the third is a thing to press: it opens the
+    // channel's threads, which is the list the count is short for
+    let mut more = vec![None; app.snapshot.channels.len()];
+    for (row, channel) in more_drawn {
+        if row < offset || row >= offset + inner.height as usize {
+            continue;
+        }
+        let y = inner.y + (row - offset) as u16;
+        more[channel] = Some((y, y));
+    }
+    *app.more_rows.borrow_mut() = more;
 }
 
 fn room_for(right: &[Span]) -> usize {
@@ -765,7 +869,7 @@ fn presence_note(app: &App, width: usize) -> Option<&'static str> {
 }
 
 /// somebody in the list of people
-fn person_row<'a>(app: &App, member: &crate::app::MemberRow, width: usize) -> Row<'a> {
+fn person_row<'a>(app: &App, member: &crate::app::MemberRow, width: usize, face: bool) -> Row<'a> {
     let theme = &app.theme;
     let (dot, token) = presence(theme, &member.status);
     // a colour here is a role somebody was given. a made up one for everybody else would be a
@@ -786,18 +890,78 @@ fn person_row<'a>(app: &App, member: &crate::app::MemberRow, width: usize) -> Ro
     } else {
         Vec::new()
     };
-    Row {
-        left: vec![
-            Span::styled(format!("{dot} "), theme.style(token)),
-            Span::styled(
-                fit(&member.name, width.saturating_sub(2 + room_for(&right))),
-                Style::default().fg(color),
-            ),
-        ],
-        right,
-        key: member.id.clone(),
-        ..Row::default()
+    let mut left = Vec::new();
+    // a picture is three cells wide and two rows tall, so the top half of it goes on this
+    // row and the bottom half on the row under it, and the name starts after both
+    let mut taken = 0;
+    if face {
+        left.push(face_top(app, member));
+        taken = crate::sharp::FACE.0 as usize;
     }
+    left.push(Span::styled(format!("{dot} "), theme.style(token)));
+    left.push(Span::styled(
+        fit(&member.name, width.saturating_sub(2 + room_for(&right) + taken)),
+        Style::default().fg(color),
+    ));
+    Row { left, right, key: member.id.clone(), ..Row::default() }
+}
+
+
+
+/// the top of the block a person is drawn with: their first letter on a quiet ground, which
+/// the sharp pass swaps for the picture itself once it has come down
+fn face_top(app: &App, member: &crate::app::MemberRow) -> Span<'static> {
+    let letter = member
+        .name
+        .chars()
+        .next()
+        .map(|ch| ch.to_uppercase().to_string())
+        .unwrap_or_default();
+    // no ground of its own: the pane is one colour, and a box round every person would be
+    // a column of boxes. the picture brings its own when it lands
+    Span::styled(format!(" {letter} "), Style::default().fg(app.theme.color(Token::Muted)))
+}
+
+/// the row under it, which carries the lower half of the same block
+fn face_foot() -> Span<'static> {
+    Span::styled(" ".repeat(crate::sharp::FACE.0 as usize), Style::default())
+}
+
+/// what somebody is doing, in whole words only. a word cut in half reads as a fault in the
+/// drawing, so the line gives way at a word and says there was more. and if the verb is all
+/// that fits, the verb goes: "playing" on its own says nothing, "Rocket League" says what
+fn activity(line: &str, width: usize) -> String {
+    if line.chars().count() <= width {
+        return line.to_owned();
+    }
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let mut said = String::new();
+    for word in &words {
+        let next = if said.is_empty() { (*word).to_owned() } else { format!("{said} {word}") };
+        if next.chars().count() + 1 > width {
+            break;
+        }
+        said = next;
+    }
+    // only the first word fit, and there is more behind it
+    if said == words.first().copied().unwrap_or_default() && words.len() > 1 {
+        let mut rest = String::new();
+        for word in words.iter().skip(1) {
+            let next = if rest.is_empty() { (*word).to_owned() } else { format!("{rest} {word}") };
+            if next.chars().count() + 1 > width {
+                break;
+            }
+            rest = next;
+        }
+        if !rest.is_empty() {
+            return format!("{rest}\u{2026}");
+        }
+    }
+    if said.is_empty() {
+        // one word longer than the whole pane: there is nothing to give way at
+        return fit(line, width).to_string();
+    }
+    format!("{said}\u{2026}")
 }
 
 /// the people in the server, under the highest role each of them has
@@ -825,6 +989,9 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect) {
     }
 
     let width = (inner.width as usize).saturating_sub(3);
+    // a pane narrow enough that a block would eat the name is drawn the way it was: a picture
+    // is worth two rows of people, and only where the name survives it
+    let faces = inner.width >= 18;
     // a big server has thousands of people in it and a pane has room for forty, so the list
     // is counted out first and only the rows that show are made
     let members = &app.snapshot.members;
@@ -854,8 +1021,9 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect) {
             selected = Some(owners.len());
         }
         owners.push(Some(index));
-        // what they are doing goes on a row of its own under their name
-        if !members[index].doing.is_empty() {
+        // a picture is two rows tall, so everybody takes two rows when pictures are drawn,
+        // and what they are doing sits on the second one beside the lower half of it
+        if faces || !members[index].doing.is_empty() {
             owners.push(Some(index));
         }
     }
@@ -889,10 +1057,21 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect) {
         .map(|row| match (owners[row], owners.get(row + 1).copied().flatten()) {
             (Some(index), _) if row > 0 && owners[row - 1] == Some(index) => {
                 let line = members[index].doing.lines().next().unwrap_or_default();
-                let words = Span::styled(format!("  {}", fit(line, width.saturating_sub(2))), theme.style(Token::Faint));
-                Row { left: vec![words], inert: true, veiled: come(row), ..Row::default() }
+                // the block is three cells wide, so the words start under it and lose only
+                // the cell the block took: a pane this narrow cannot spare three
+                let (lead, room) = if faces { (3, 3) } else { (2, 2) };
+                let room = width.saturating_sub(room);
+                let said = if faces { activity(line, room) } else { fit(line, room).to_string() };
+                let words = Span::styled(format!("{}{said}", " ".repeat(lead)), theme.style(Token::Faint));
+                let mut left = vec![words];
+                if faces {
+                    left.insert(0, face_foot());
+                }
+                Row { left, inert: true, veiled: come(row), ..Row::default() }
             }
-            (Some(index), _) => Row { veiled: come(row), ..person_row(app, &members[index], width) },
+            (Some(index), _) => {
+                Row { veiled: come(row), ..person_row(app, &members[index], width, faces) }
+            }
             // the row over somebody is their group's heading
             (None, Some(index)) => {
                 let (here, role) = group_of(index);
@@ -928,6 +1107,39 @@ pub(super) fn members(buf: &mut Buffer, app: &App, area: Rect) {
     let list = (&rows[..], first, owners.len());
     let offset = paint::long_list(buf, app, "members", inner, list, selected, focused, plane);
     let mut places = landed(&owners, shown, offset, inner);
+    // the picture itself. every cell of the block is marked with which picture it is and
+    // which row of it, and the sharp pass puts the pixels there once the frame is done. a
+    // person with no picture, or one that has not come down yet, keeps their letter
+    if faces {
+        let left = inner.x + 2;
+        for (index, place) in places.iter().enumerate() {
+            let Some((top, _)) = *place else { continue };
+            if top + crate::sharp::FACE.1 > inner.bottom() {
+                continue;
+            }
+            let member = &members[index];
+            // a face is asked for by who it is and which picture it is, the same pair a
+            // message's face is built from, so the url a member and their own message ask for
+            // is one request for one account rather than two
+            let Some(url) = member
+                .avatar
+                .as_deref()
+                .and_then(|hash| crate::sharp::face_url(&format!("{}/{hash}", member.id)))
+            else {
+                continue;
+            };
+            let tile = buf[(left, top)].bg;
+            let Some(mark) = app.sharp.borrow_mut().face(url, tile) else { continue };
+            let [high, low] = mark.to_be_bytes();
+            for row in 0..crate::sharp::FACE.1 {
+                for x in left..left + crate::sharp::FACE.0 {
+                    let cell = &mut buf[(x, top + row)];
+                    cell.set_bg(tile);
+                    cell.underline_color = Color::Rgb(high, low, row as u8);
+                }
+            }
+        }
+    }
     // somebody who takes two rows is under the mouse on both
     for (item, pair) in owners.windows(2).enumerate().skip(offset).take((inner.height as usize).saturating_sub(1)) {
         if let (Some(owner), true) = (pair[0], pair[0] == pair[1])
@@ -954,6 +1166,41 @@ pub(super) fn presence(theme: &Theme, status: &str) -> (&'static str, Token) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_marker_wears_the_colour_the_account_gave_it() {
+        // a colour is a colour: no text frame can show one, so it is read off the drawn cell
+        // rather than claimed from a dump that prints characters only
+        let mut app = App::new(Theme::default());
+        app.snapshot = crate::app::mock_snapshot();
+        app.enter_main();
+        // a folder holds a server, and the rail draws a folder around one it can find
+        let server = app
+            .snapshot
+            .guilds
+            .iter()
+            .position(|row| row.id != "dm")
+            .expect("a server on the rail");
+        app.folders = vec![crate::app::FolderRow {
+            id: Some("1".to_owned()),
+            name: Some("work".to_owned()),
+            color: Some(0xE01B24),
+            guilds: vec![server.to_string()],
+        }];
+        let area = Rect::new(0, 0, 30, 12);
+        let mut buf = Buffer::empty(area);
+        guilds(&mut buf, &app, area);
+        let wanted = paint::legible(
+            Color::Rgb(0xE0, 0x1B, 0x24),
+            app.theme.paper(),
+            app.theme.color(Token::TextStrong),
+        );
+        let seen = (0..area.height)
+            .flat_map(|y| (0..area.width).map(move |x| (x, y)))
+            .any(|(x, y)| buf[(x, y)].style().fg == Some(wanted));
+        assert!(seen, "the folder's marker should wear the colour the account gave it");
+    }
+
 
     #[test]
     fn somebody_who_is_around_has_a_dot_and_nobody_else_does() {
@@ -993,6 +1240,31 @@ mod tests {
     }
 
     #[test]
+    fn a_person_with_a_picture_has_their_block_marked_for_it() {
+        let mut app = App::new(Theme::default());
+        app.snapshot = crate::app::mock_snapshot();
+        // a terminal that can take a picture is the only place a mark is worth making
+        app.sharp.borrow_mut().wear(crate::media::Protocol::Kitty, (8, 16));
+        app.sharp.borrow_mut().allow(true);
+        // one person has the hash discord gave their account, and the rest have none
+        app.snapshot.members[0].avatar = Some("a_12ab".to_owned());
+        let area = Rect::new(0, 0, 24, 14);
+        let mut buf = Buffer::empty(area);
+        members(&mut buf, &app, area);
+
+        let marked = buf
+            .content
+            .iter()
+            .filter(|cell| matches!(cell.underline_color, Color::Rgb(..)))
+            .count();
+        assert_eq!(
+            marked,
+            (crate::sharp::FACE.0 * crate::sharp::FACE.1) as usize,
+            "one block of marks, for the one person who has a picture"
+        );
+    }
+
+    #[test]
     fn a_folder_with_no_name_says_how_many_are_in_it() {
         let mut app = App::new(Theme::default());
         app.snapshot = crate::app::mock_snapshot();
@@ -1004,5 +1276,66 @@ mod tests {
         }];
         app.closed_folders = vec!["9".into()];
         assert!(rail(&app).iter().any(|entry| entry.row.name == "2 servers"));
+    }
+
+    #[test]
+    fn a_row_that_has_gone_is_drawn_for_the_moment_it_takes_to_leave() {
+        let app = App::new(Theme::default());
+        app.motion.advance(0.0);
+        let area = Rect::new(0, 0, 20, 6);
+        let said = |buf: &Buffer| {
+            (0..area.height)
+                .map(|y| (0..area.width).map(|x| buf[(x, y)].symbol().to_owned()).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let row = |key: &str, words: &str| Row {
+            key: key.to_owned(),
+            left: vec![Span::raw(words.to_owned())],
+            ..Row::default()
+        };
+        let three = [row("a", "one"), row("b", "two"), row("c", "three")];
+        let mut buf = Buffer::empty(area);
+        paint::list(&mut buf, &app, "gone-test", area, &three, Some(0), true, Color::Reset);
+        assert!(said(&buf).contains("three"), "{}", said(&buf));
+        // the third row goes, and is drawn where it was while it goes
+        let two = [row("a", "one"), row("b", "two")];
+        let mut buf = Buffer::empty(area);
+        paint::list(&mut buf, &app, "gone-test", area, &two, Some(0), true, Color::Reset);
+        assert!(said(&buf).contains("three"), "still drawn as it goes: {}", said(&buf));
+        // and it is gone once the moment is over
+        app.motion.advance(200.0);
+        let mut buf = Buffer::empty(area);
+        paint::list(&mut buf, &app, "gone-test", area, &two, Some(0), true, Color::Reset);
+        assert!(!said(&buf).contains("three"), "gone when it has gone: {}", said(&buf));
+    }
+
+    #[test]
+    fn a_list_that_is_another_list_altogether_fades_nothing() {
+        let app = App::new(Theme::default());
+        app.motion.advance(0.0);
+        let area = Rect::new(0, 0, 20, 6);
+        let said = |buf: &Buffer| {
+            (0..area.height)
+                .map(|y| (0..area.width).map(|x| buf[(x, y)].symbol().to_owned()).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let row = |key: &str, words: &str| Row {
+            key: key.to_owned(),
+            left: vec![Span::raw(words.to_owned())],
+            ..Row::default()
+        };
+        let mine = [row("a", "one"), row("b", "two"), row("c", "three")];
+        let mut buf = Buffer::empty(area);
+        paint::list(&mut buf, &app, "swap-test", area, &mine, Some(0), true, Color::Reset);
+        assert!(said(&buf).contains("one"), "{}", said(&buf));
+        // another list with none of the same rows is not rows leaving: nothing of it is left
+        let theirs = [row("d", "four"), row("e", "five"), row("f", "six")];
+        let mut buf = Buffer::empty(area);
+        paint::list(&mut buf, &app, "swap-test", area, &theirs, Some(0), true, Color::Reset);
+        let screen = said(&buf);
+        assert!(!screen.contains("one") && !screen.contains("three"), "left behind: {screen}");
+        assert!(screen.contains("four") && screen.contains("six"), "{screen}");
     }
 }

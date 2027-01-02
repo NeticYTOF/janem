@@ -217,6 +217,27 @@ impl StreamConnection {
     }
 }
 
+/// the handshake with a deadline around it, so a server that accepts and then says nothing is
+/// given up on rather than waited for. the voice side wraps its own handshake for the same reason
+/// (`voice::connect`), and the deadline is handed in so a test does not sit through fifteen
+/// seconds
+async fn within<F, T>(
+    patience: std::time::Duration,
+    what: &str,
+    work: F,
+) -> Result<T, crate::error::Error>
+where
+    F: std::future::Future<Output = Result<T, crate::error::Error>>,
+{
+    match tokio::time::timeout(patience, work).await {
+        Ok(result) => result,
+        Err(_) => Err(crate::error::Error::Network(format!(
+            "the {what} did not answer in {}s",
+            patience.as_secs()
+        ))),
+    }
+}
+
 /// open the share socket and do the whole handshake: hello, identify, the udp question,
 /// the protocol selection, the key, and the video status that makes the server expect a
 /// picture. what comes back is everything a sender needs.
@@ -228,7 +249,12 @@ pub async fn connect(
     fps: u32,
     kbps: u32,
 ) -> Result<StreamConnection, crate::error::Error> {
-    connect_at(ticket.url(), ticket, user_id, width, height, fps, kbps).await
+    within(
+        super::HANDSHAKE_TIMEOUT,
+        "share server",
+        connect_at(ticket.url(), ticket, user_id, width, height, fps, kbps),
+    )
+    .await
 }
 
 /// the handshake against a url of the caller's choosing, which is how a test can talk to
@@ -254,7 +280,8 @@ pub async fn connect_at(
 
 /// open the share of somebody else, to be sent the picture and the sound of it
 pub async fn watch(ticket: &StreamTicket, user_id: &str) -> Result<StreamConnection, crate::error::Error> {
-    watch_at(ticket.url(), ticket, user_id).await
+    within(super::HANDSHAKE_TIMEOUT, "share server", watch_at(ticket.url(), ticket, user_id))
+        .await
 }
 
 /// the same against a url of the caller's choosing. nothing is announced, because whoever
@@ -376,6 +403,33 @@ mod tests {
             endpoint: "turn.example.net:443".into(),
             token: "tok".into(),
             session_id: "sess".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_share_the_server_never_answers_is_given_up_on() {
+        // a listener that takes the connection and then says nothing at all
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
+        let at = format!("ws://{}", listener.local_addr().expect("an address"));
+        let held = tokio::spawn(async move {
+            // it takes the connection and holds it open without a word. dropping it here would
+            // be hanging up instead, and what comes back from that is the other end going away
+            // rather than the silence this is about
+            let (socket, _) = listener.accept().await.expect("a connection");
+            let _held = socket;
+            std::future::pending::<()>().await;
+        });
+        let said = within(
+            std::time::Duration::from_millis(50),
+            "share server",
+            watch_at(at, &ticket(), "1"),
+        )
+        .await;
+        held.abort();
+        match said {
+            Err(crate::error::Error::Network(why)) => assert!(why.contains("did not answer"), "{why}"),
+            Err(other) => panic!("the wrong kind of failure: {other}"),
+            Ok(_) => panic!("a server that says nothing has to be given up on"),
         }
     }
 

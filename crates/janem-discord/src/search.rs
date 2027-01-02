@@ -14,8 +14,9 @@ use crate::model::Message;
 /// how a query is matched
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Query {
-    /// the text to look for, lowercased
-    needle: String,
+    /// the words to look for, lowercased: every one of them has to be somewhere in the body,
+    /// in any order
+    words: Vec<String>,
     /// only this author, when set
     from: Option<String>,
     /// only messages with these things: image, file, link
@@ -32,7 +33,7 @@ impl Query {
     /// `before:2026-02-01`. anything unrecognised is searched for as words, so a
     /// half-typed filter never throws the query away
     pub fn parse(input: &str) -> Self {
-        let mut needle = String::new();
+        let mut words: Vec<String> = Vec::new();
         let mut from = None;
         let mut has = Vec::new();
         let mut after = None;
@@ -63,12 +64,9 @@ impl Query {
                     continue;
                 }
             }
-            if !needle.is_empty() {
-                needle.push(' ');
-            }
-            needle.push_str(&lower);
+            words.push(lower);
         }
-        Self { needle, from, has, after, before }
+        Self { words, from, has, after, before }
     }
 
     /// does this message match
@@ -100,17 +98,29 @@ impl Query {
                         .is_some_and(|kind| kind.starts_with("image/"))
                 }),
                 "file" => !message.attachments.is_empty(),
-                "link" => message.content.contains("http://") || message.content.contains("https://"),
+                // a link is a link whether it was typed into the body or came as a card: a
+                // link discord unfurled is on the message, and a person can see it
+                "link" => {
+                    message.content.contains("http://")
+                        || message.content.contains("https://")
+                        || message
+                            .embeds
+                            .iter()
+                            .any(|embed| embed.url.as_deref().is_some_and(|url| url.starts_with("http")))
+                }
                 _ => true,
             };
             if !matched {
                 return false;
             }
         }
-        if self.needle.is_empty() {
+        if self.words.is_empty() {
             return true;
         }
-        message.content.to_lowercase().contains(&self.needle)
+        // every word has to be there, in any order. discord's own search reads a query this way,
+        // and a phrase search hides a message that says the same things in another order
+        let body = message.content.to_lowercase();
+        self.words.iter().all(|word| body.contains(word))
     }
 }
 
@@ -181,9 +191,54 @@ mod tests {
     }
 
     #[test]
+    fn every_word_has_to_be_there_and_the_order_does_not_matter() {
+        let query = Query::parse("hello world");
+        assert!(query.matches(&msg_at("hello there world", "2026-02-02T10:00:00+00:00")));
+        assert!(query.matches(&msg_at("world, hello", "2026-02-02T10:00:00+00:00")));
+        assert!(
+            !query.matches(&msg_at("hello", "2026-02-02T10:00:00+00:00")),
+            "one of the words is not both of them"
+        );
+    }
+
+    #[test]
+    fn a_link_that_came_as_a_card_is_still_a_link() {
+        let query = Query::parse("has:link");
+        let card: Message = serde_json::from_value(serde_json::json!({
+            "id": "7",
+            "channel_id": "2",
+            "author": { "id": "3", "username": "agneya" },
+            "content": "look at this",
+            "timestamp": "2026-02-02T10:00:00+00:00",
+            "embeds": [{ "url": "https://example.com/story" }]
+        }))
+        .expect("a message with a card");
+        assert!(query.matches(&card), "the link is on the message, in its card");
+    }
+
+    #[test]
     fn has_file_needs_an_attachment() {
         let query = Query::parse("has:file");
         assert!(!query.matches(&msg_at("just words", "2026-02-02T10:00:00+00:00")));
+    }
+
+    #[test]
+    fn has_image_wants_a_picture_and_not_only_a_file() {
+        let query = Query::parse("has:image");
+        assert!(!query.matches(&msg_at("look", "2026-02-02T10:00:00+00:00")), "no file at all");
+        let with = |id: &str, name: &str, kind: &str| -> Message {
+            serde_json::from_value(serde_json::json!({
+                "id": id,
+                "channel_id": "2",
+                "author": { "id": "3", "username": "agneya" },
+                "content": "look",
+                "timestamp": "2026-02-02T10:00:00+00:00",
+                "attachments": [{ "id": "9", "filename": name, "content_type": kind }]
+            }))
+            .expect("a message with a file")
+        };
+        assert!(query.matches(&with("5", "a.png", "image/png")));
+        assert!(!query.matches(&with("6", "a.pdf", "application/pdf")), "a document is not a picture");
     }
 
     #[test]

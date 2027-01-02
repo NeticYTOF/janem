@@ -175,7 +175,9 @@ fn banner(app: &App) -> Option<(String, Token)> {
 pub(super) fn count(buf: &mut Buffer, app: &App, area: Rect) {
     let counted = app.sent_length();
     let most = app.snapshot.limits.message;
-    if counted <= most - 200 {
+    // the count is worth a row only near the end of the limit, and a limit smaller than the
+    // margin says it from the first letter rather than wrapping round to the top
+    if counted <= most.saturating_sub(200) {
         return;
     }
     let over = counted.saturating_sub(most);
@@ -223,7 +225,9 @@ pub(super) fn composer(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
         };
         let line = [Span::styled(fit(&said, room), theme.style(token))];
         paint::write(buf, from, field.y, area.right(), &line);
-        field = Rect { y: field.y + 1, height: field.height - 1, ..field };
+        // the strip gives the banner a row, and a box with no row to give keeps its own
+        // rather than wrapping round to sixty-five thousand
+        field = Rect { y: field.y + 1, height: field.height.saturating_sub(1), ..field };
     }
     paint::frame(buf, theme, field, edge);
     // what was in it has gone, and a light goes along the edge it left by
@@ -253,6 +257,25 @@ pub(super) fn composer(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
     };
     if input.height == 0 {
         return;
+    }
+    // a post is two fields in one box: the title on its first line and the post under the blank
+    // line after it. each says which it is at the end of its own row, where the words usually
+    // stop short, so the two are told apart without a cursor or a key of their own
+    if app.posting.is_some() && !app.composer.is_empty() {
+        let mark = |said: &str, y: u16, buf: &mut Buffer| {
+            let words = [Span::styled(format!(" {said} "), theme.style(Token::Faint))];
+            let wide = paint::width_of(&words) as u16;
+            if input.width > wide + 6 && y < input.bottom() {
+                paint::write(buf, input.right().saturating_sub(wide), y, input.right(), &words);
+            }
+        };
+        mark("title", input.y, buf);
+        // the post begins under the title and the blank line it is separated by, and a title
+        // long enough to wrap takes more than one row
+        let across = (input.width as usize).max(1);
+        let title = app.composer.split('\n').next().unwrap_or_default();
+        let rows = cell_width(title).div_ceil(across).max(1) as u16;
+        mark("post", input.y + rows + 1, buf);
     }
     if app.composer.is_empty() {
         let key = app.keymap.keys_label(Binding::Compose);
@@ -347,7 +370,10 @@ pub(super) fn composer(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
             &[Span::styled(text.clone(), theme.style(Token::Text))],
         );
         if index == row && focused {
-            buf[(input.x + column as u16, y)].set_style(cursor);
+            // a row can be a cell wider than the box when a character too wide for a cell of
+            // its own does not fit one, so the cursor is held inside the strip
+            let at = input.x + (column as u16).min(input.width.saturating_sub(1));
+            buf[(at, y)].set_style(cursor);
         }
     }
 }
@@ -382,7 +408,9 @@ pub(super) fn suggestions(buf: &mut Buffer, app: &App, area: Rect, column: Colum
     let shown = app.motion.enter("suggestions", 120.0);
     let up = ((tall as f32) * shown).round().max(3.0) as u16;
     // it stands on the strip, in line with the words being typed
-    let x = (area.x + column.text - 1).min(area.right() - wide);
+    // it stands where the words are being typed, and in a pane too narrow for that it is
+    // pulled back inside rather than wrapping round to the far edge
+    let x = area.x.saturating_add(column.text).saturating_sub(1).min(area.right() - wide);
     let card = Rect { x, y: area.bottom() - up, width: wide, height: up };
     let tone: Color = theme.color(Token::Overlay);
     paint::frame(buf, theme, card, theme.color(Token::BorderFocus));
@@ -431,3 +459,71 @@ pub(super) fn suggestions(buf: &mut Buffer, app: &App, area: Rect, column: Colum
 pub(super) fn sentence(theme: &Theme, text: &str, width: usize, token: Token) -> Vec<Span<'static>> {
     wrap(text, width).into_iter().map(|line| Span::styled(line, theme.style(token))).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// the box drawn in a pane narrower than the screen is ever allowed to be
+    #[test]
+    fn the_box_in_a_narrow_pane_draws_and_does_not_fall_over() {
+        // twenty columns is under the gate the whole screen is drawn behind, so the box is
+        // asked for on its own: it is the width a pane reaches when the window is small, and
+        // the gate is the only thing that ever stopped it being drawn there
+        let mut app = App::new(Theme::default());
+        let column = Column::of(20);
+        let area = Rect::new(0, 0, 20, 8);
+        let mut buf = Buffer::empty(area);
+        app.composer = "a draft long enough to need three rows in a box this wide".to_owned();
+        app.editing = true;
+        // a box with the row its banner needs and no more than that
+        composer(&mut buf, &app, Rect::new(0, 0, 20, 5), column);
+        // and a box with one row to give, which is the row the banner takes: the strip under
+        // it has nothing left rather than sixty-five thousand rows of border
+        composer(&mut buf, &app, Rect::new(0, 0, 20, 1), column);
+        // a suggestion list, which is placed against the words being typed
+        app.autocomplete = Some(crate::app::Autocomplete {
+            trigger: '@',
+            query: "aa".to_owned(),
+            title: None,
+            start: 0,
+            items: vec![("aarav".to_owned(), "aarav".to_owned())],
+            codes: vec!["1".to_owned()],
+            selected: 0,
+        });
+        suggestions(&mut buf, &app, area, column);
+        assert_eq!(buf.area, area, "the box is drawn inside the pane it was given");
+    }
+
+    /// a limit smaller than the margin the count waits for still counts, and a row too narrow
+    /// for the sentence says the numbers alone rather than dropping the count with it
+    #[test]
+    fn a_limit_smaller_than_the_margin_still_counts() {
+        let mut app = App::new(Theme::default());
+        // a limit under two hundred is not a discord limit, and it is the case that made the
+        // margin a subtraction that could go under: the count is said from the first letter
+        // rather than only near the end
+        app.snapshot.limits.message = 120;
+        app.composer = "a".repeat(150);
+        let said = |width: u16| {
+            let area = Rect::new(0, 0, width, 1);
+            let mut buf = Buffer::empty(area);
+            count(&mut buf, &app, area);
+            (0..area.width).map(|x| buf[(x, 0)].symbol().to_owned()).collect::<String>()
+        };
+        // sixty columns is wide enough for the sentence, so it names the overrun. the row has
+        // to be this wide because `count` keeps twenty-eight columns clear and only says the
+        // sentence when the whole of it fits - this test asked forty for it and was wrong
+        let wide = said(60);
+        assert!(wide.contains("150/120"), "the count is missing: {wide:?}");
+        assert!(wide.contains("30 over"), "the overrun is missing: {wide:?}");
+        // and forty is not, so the numbers are said alone rather than not at all
+        let narrow = said(40);
+        assert!(narrow.contains("150/120"), "the count is missing on a narrow row: {narrow:?}");
+        assert!(
+            !narrow.contains("over"),
+            "a row too narrow for the sentence said it anyway: {narrow:?}"
+        );
+    }
+}
+

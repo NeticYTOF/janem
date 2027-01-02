@@ -1,0 +1,8 @@
+﻿# The test binaries will not link on a Windows machine this small. With the default linker,
+# rustc-LLVM dies out of memory (rustc exit 0xc0000409, STATUS_STACK_BUFFER_OVERRUN) after a
+# clean type-check; RUSTFLAGS='-C linker=rust-lld' dies the same way. Linking std dynamically
+# keeps the link under the ceiling, and dropping debug info with it keeps the build small
+# enough to fit. Both flags are needed: prefer-dynamic on its own still ran the machine out of
+# memory. Plain `cargo build -p janem` links fine either way; it is only the test binaries.
+[target.'cfg(windows)']
+rustflags = ["-C", "prefer-dynamic", "-C", "debuginfo=0"]

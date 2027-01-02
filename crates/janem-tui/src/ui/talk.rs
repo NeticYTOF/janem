@@ -36,6 +36,25 @@ pub struct Memory {
     /// every message as it was last laid out, by its id, and what it was laid out from.
     /// a conversation is long and hardly any of it changes from one frame to the next
     laid: HashMap<String, (u64, Rc<Vec<Said>>)>,
+    /// the screen rows each message was drawn on last frame
+    rows: HashMap<String, (u16, u16)>,
+    /// where each message started in line space last frame, by its id: a message that goes
+    /// keeps the room it had where it stood, not at the end of the conversation
+    spots: HashMap<String, usize>,
+    /// the lines of a message that has gone, and where they were, while they take to leave
+    going: HashMap<String, ((u16, u16), Rc<Vec<Said>>)>,
+    /// how many rows those lines are holding, kept from the frame the message went so the
+    /// layout keeps them free on the frame after it as well
+    reserved: usize,
+    /// how many of those rows stopped being held on this frame
+    released: usize,
+    /// where the window was drawn on the last frame, which is where it stands when the room a
+    /// message gave back comes back
+    stood: usize,
+    /// where the window stood when the room came back, and the newest message of that moment:
+    /// the place is kept while nothing lands and the pane is not scrolled away, so a message
+    /// going does not shuffle the conversation under it
+    hold: Option<(usize, String)>,
 }
 
 impl Memory {
@@ -276,6 +295,9 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
         }
         state.finish()
     };
+    // where each message stood last frame, so one that goes can hold its own place
+    let was_spots = std::mem::take(&mut app.talk.borrow_mut().spots);
+    let mut spots: HashMap<String, usize> = HashMap::with_capacity(app.snapshot.messages.len());
     let mut before_this = std::mem::take(&mut app.talk.borrow_mut().laid);
     let mut laid = HashMap::with_capacity(app.snapshot.messages.len());
     for (index, message) in app.snapshot.messages.iter().enumerate() {
@@ -349,12 +371,103 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
         pieces.extend((0..lines.len()).map(|line| Piece::Line(index, Rc::clone(&lines), line)));
         laid.insert(id, (from, lines));
         spans.push((start, pieces.len().saturating_sub(1)));
+        spots.insert(message.id.clone(), start);
+    }
+
+    // a message on its way out keeps the place it stood on every frame of the fade, not only
+    // the one it went on: the room it held is put back at that place each frame, and a message
+    // with no place on the second frame gets no room at all, which drops everything above it
+    // by the rows it was holding
+    {
+        let live: std::collections::HashSet<&str> =
+            app.snapshot.messages.iter().map(|row| row.id.as_str()).collect();
+        let memory = app.talk.borrow();
+        for (id, spot) in &was_spots {
+            if live.contains(id.as_str()) || spots.contains_key(id) {
+                continue;
+            }
+            // it went on this frame, so it is still in the rows of the last one, or it is
+            // still taking its leave, so it is in `going`
+            if memory.going.contains_key(id) || memory.rows.contains_key(id) {
+                spots.insert(id.clone(), *spot);
+            }
+        }
     }
 
     app.talk.borrow_mut().laid = laid;
+    app.talk.borrow_mut().spots = spots;
+
+    // a message that has gone is drawn for the moment it takes to leave: where it was, under
+    // what is still there, veiled toward the paper, the way a row of a list is
+    {
+        let live: std::collections::HashSet<&str> =
+            app.snapshot.messages.iter().map(|row| row.id.as_str()).collect();
+        let mut memory = app.talk.borrow_mut();
+        let same = memory.channel == showing(app);
+        let was = std::mem::take(&mut memory.rows);
+        let mut going = if same { std::mem::take(&mut memory.going) } else { HashMap::new() };
+        if same {
+            for (id, rows) in &was {
+                if live.contains(id.as_str()) || going.contains_key(id) {
+                    continue;
+                }
+                if let Some((_, lines)) = before_this.get(id) {
+                    app.motion.fire(&format!("gone:talk:{id}"), 190.0);
+                    going.insert(id.clone(), (*rows, Rc::clone(lines)));
+                }
+            }
+        }
+        going.retain(|id, _| app.motion.fired(&format!("gone:talk:{id}")) < 1.0);
+        let before = memory.reserved;
+        memory.reserved = going.values().map(|(_, lines)| lines.len() + 1).sum();
+        memory.released = before.saturating_sub(memory.reserved);
+        memory.going = going;
+    }
 
     // who is typing gets a line of its own under the last thing said, not one that reads
     // as part of it, as long as that line does not cost the pane a message
+    // a message that is fading out keeps its rows in the layout while it goes, so the
+    // conversation under it does not slide into them and the fade happens where it can be
+    // seen. the count comes from the frame the message went, and on that very frame from the
+    // rows it had last frame, since `going` is only filled later in this one; the room comes
+    // back on the frame after it has gone
+    // the room a message that has gone leaves is held where it stood, not at the end of the
+    // conversation: held at the end, everything under a message taken out of the middle slid
+    // up into the gap and the air turned up at the bottom instead
+    {
+        let memory = app.talk.borrow();
+        let live: std::collections::HashSet<&str> =
+            app.snapshot.messages.iter().map(|row| row.id.as_str()).collect();
+        let mut placed: Vec<(usize, usize)> = Vec::new();
+        let mut at_end = 0usize;
+        for (id, spot) in &was_spots {
+            if live.contains(id.as_str()) {
+                continue;
+            }
+            // one more than the rows: the air that separates it from the message above goes
+            // with it, and without that the window scrolls back a row and everything below
+            // slides down while the fade runs
+            let lines = match (memory.going.get(id), memory.rows.get(id)) {
+                (Some((_, lines)), _) => lines.len() + 1,
+                // the frame it went: its rows are only known from where they were drawn
+                (None, Some(rows)) => usize::from(rows.1.saturating_sub(rows.0)) + 2,
+                _ => continue,
+            };
+            if *spot <= pieces.len() {
+                placed.push((*spot, lines));
+            } else {
+                at_end += lines;
+            }
+        }
+        placed.sort_by_key(|(spot, _)| *spot);
+        // from the top down, so a place already counted for stays a place
+        for (spot, lines) in placed.into_iter().rev() {
+            for _ in 0..lines {
+                pieces.insert(spot, Piece::Air);
+            }
+        }
+        pieces.extend((0..at_end).map(|_| Piece::Air));
+    }
     let full = inner.height as usize;
     let lines = pieces.len();
     if inner.height >= 16
@@ -364,7 +477,49 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
         pieces.push(Piece::Air);
     }
 
+    // when the room a message gave back comes back, the window does not take it up: it stays
+    // where it stood and the empty rows wait under the conversation
+    // the window is pinned for the whole of a leave, not only on the frame the room comes
+    // back. the pieces under a message that has gone can change while it fades - the message
+    // that follows may group with a different one and gain or lose its air, a day rule may
+    // move - and a target recomputed from them would ease the conversation up under the
+    // reader's eyes, a row or two of jitter in the middle of a fade. the last-message case
+    // never showed it because nothing under it changes
+    let fading = !app.talk.borrow().going.is_empty();
+    let released = app.talk.borrow().released;
+    if released > 0 || fading {
+        // the anchor may be the message that has just gone, so the place it stood is taken
+        // from where the window was drawn last frame rather than from the anchor
+        let at = app.talk.borrow().stood;
+        let newest = app.snapshot.messages.last().map(|row| row.id.clone()).unwrap_or_default();
+        app.talk.borrow_mut().hold = Some((at, newest));
+    }
+
     let window = window(app, &mut pieces, &mut spans, &mut opens, full);
+    // the gap stays open until something lands or the pane is scrolled away from the bottom
+    let newest_id = app.snapshot.messages.last().map(|row| row.id.clone()).unwrap_or_default();
+    let window = {
+        let mut memory = app.talk.borrow_mut();
+        match memory.hold.clone() {
+            // the window stays where it stood, even though that is now past the end of the
+            // conversation: the rows the message gave back are the blank ones under it
+            // a half page into a message is the pane being scrolled as surely as a walk up the
+            // list is, so it lets the hold go too
+            Some((at, held_for))
+                if held_for == newest_id
+                    && memory.top.is_none()
+                    && app.reading_into.is_none() =>
+            {
+                Window { target: at, from: at, more: false }
+            }
+            // something landed: the gap closes on it
+            Some(_) => {
+                memory.hold = None;
+                window
+            }
+            None => window,
+        }
+    };
     // when there is more under the window the bottom row says how much, and which key goes
     // there, so a channel that has grown under the window is not silent
     let below = app.below();
@@ -372,7 +527,11 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
     let height = full - usize::from(counted);
     let total = pieces.len();
     let bottom = total.saturating_sub(height);
+    // the rows a message has just stopped holding are let stand past the end of the
+    // conversation for as long as the window takes to ease into them, so the conversation
+    // above slides instead of dropping by them in one frame
     let skip = settle(app, &spans, window.target, bottom, height);
+    app.talk.borrow_mut().stood = skip;
     // at rest nothing is drawn of a message whose start is off the top. on the way there
     // it is, because a line that vanishes half way up a scroll reads as a flicker
     let from = if skip == window.target { window.from } else { skip };
@@ -398,6 +557,43 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
             ((top + start.saturating_sub(skip)) as u16, (top + last) as u16)
         })
         .collect();
+
+    // where every message is this frame, for the next one to know which has gone
+    {
+        let rows = app.message_rows.borrow();
+        let mut memory = app.talk.borrow_mut();
+        memory.rows = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, (top, _))| *top != u16::MAX)
+            .filter_map(|(index, rows)| {
+                app.snapshot.messages.get(index).map(|row| (row.id.clone(), *rows))
+            })
+            .collect();
+    }
+    // the lines of a message that has gone, where they were, under everything still there
+    {
+        let memory = app.talk.borrow();
+        for (id, (rows, lines)) in &memory.going {
+            let share = app.motion.fired(&format!("gone:talk:{id}"));
+            if share >= 1.0 {
+                continue;
+            }
+            for (offset, said) in lines.iter().enumerate() {
+                let y = rows.0.saturating_add(offset as u16);
+                if y >= inner.bottom() {
+                    break;
+                }
+                let line = Rect { y, height: 1, ..inner };
+                let from = inner.x + column.text + column.hang;
+                let end = (from + measure as u16).min(inner.right());
+                let right = paint::width_of(&said.right) as u16;
+                paint::write(buf, from, y, end.saturating_sub(right), &said.spans);
+                paint::write(buf, end.saturating_sub(right), y, end, &said.right);
+                paint::veil(buf, line, theme.paper(), share);
+            }
+        }
+    }
 
     let editing = app.edit_target.as_deref();
     let near = theme.near();
@@ -489,7 +685,9 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
                 // and one that has just come in arrives out of the page
                 let landed = app.motion.fired(&format!("landed:{}", message.id));
                 if landed < 1.0 {
-                    let words = Rect { x: inner.x + 1, width: inner.width - 1, ..line };
+                    // a pane one cell wide has no room to keep the mark on the left and a
+                    // word beside it, and it is the word that gives way
+                    let words = Rect { x: inner.x + 1, width: inner.width.saturating_sub(1), ..line };
                     let under = if tone == Color::Reset { theme.paper() } else { tone };
                     paint::veil(buf, words, under, 1.0 - landed);
                 }
@@ -514,11 +712,12 @@ pub(super) fn messages(buf: &mut Buffer, app: &App, area: Rect, column: Column) 
     if counted {
         let key = app.keymap.keys_label(Binding::Newest);
         let mut said = format!("{below} more below - {key} goes to the newest");
-        if cell_width(&said) + 1 > (inner.width - column.text) as usize {
+        if cell_width(&said) + 1 > (inner.width.saturating_sub(column.text)) as usize {
             // the count and the key are what the line is for
             said = format!("{below} more below - {key}");
         }
-        let y = inner.bottom() - 1;
+        // the last row of the pane, and a pane with no rows in it is a window being dragged
+        let y = inner.bottom().saturating_sub(1);
         let shown = app.motion.enter("below", 200.0);
         paint::write(
             buf,
@@ -593,6 +792,7 @@ fn window(
         let target = target.min(total - height);
         return Window { target, from: target, more: target + height < total };
     }
+
 
     let floor = floor(opens, total, height);
     let was = if memory.channel == showing(app) {
@@ -678,15 +878,26 @@ fn settle(app: &App, spans: &[(usize, usize)], target: usize, bottom: usize, hei
     let newest = messages.last();
     let newest_id = newest.map(|row| row.id.clone()).unwrap_or_default();
     let mut at = target as f32;
+    // where the window stood last frame, which is where it still stands while it eases
+    let mut stood = None;
+    // a message on its way out pins the window where it stood: the pieces under it can change
+    // while it fades, so the target and the place the window is remembered against both move,
+    // and easing between them is a row of jitter in the middle of a fade
+    let mut pinned = None;
     if memory.channel == channel {
         if let Some((id, rel)) = &memory.anchor
             && let Some(index) = messages.iter().position(|row| &row.id == id)
         {
             let was = spans[index].0 as f32 - rel;
-            // a jump of many screens is shown as the last screen of itself
-            let far = height as f32 * 1.5;
-            let from = was.clamp(target as f32 - far, target as f32 + far);
-            at = app.motion.chase(from, target as f32, 45.0);
+            stood = Some(was);
+            if memory.going.is_empty() {
+                // a jump of many screens is shown as the last screen of itself
+                let far = height as f32 * 1.5;
+                let from = was.clamp(target as f32 - far, target as f32 + far);
+                at = app.motion.chase(from, target as f32, 45.0);
+            } else {
+                pinned = Some(memory.stood as f32);
+            }
         }
         // a message sent from here comes back with a new id; that is not an arrival
         let known = messages.iter().rev().skip(1).any(|row| row.id == memory.newest);
@@ -700,7 +911,17 @@ fn settle(app: &App, spans: &[(usize, usize)], target: usize, bottom: usize, hei
             }
         }
     }
-    let at = at.clamp(0.0, bottom as f32);
+    // a window easing into rows that have just been given back stands past the end of the
+    // conversation until it arrives, rather than being cut to the new bottom on the first
+    // frame of the slide: a message leaving at the bottom would otherwise drop the
+    // conversation above it by every row it held in one frame
+    let stood = stood.map(|was| was.clamp(0.0, bottom as f32 + height as f32)).unwrap_or(bottom as f32);
+    // pinned, the window is not clamped to a bottom that has moved under it: it stays exactly
+    // where it stood until the message has gone
+    let at = match pinned {
+        Some(at) => at,
+        None => at.clamp(0.0, stood.max(bottom as f32)),
+    };
     let anchor = app.message_index.min(messages.len().saturating_sub(1));
     memory.anchor =
         messages.get(anchor).map(|row| (row.id.clone(), spans[anchor].0 as f32 - at));
@@ -768,10 +989,19 @@ fn nothing_said(buf: &mut Buffer, app: &App, area: Rect, column: Column) {
         }
         return;
     }
+    // a dm nobody has written in is not an empty channel: it is the start of something, and
+    // the line says whose conversation it is rather than asking for a message into the void
+    let said = match app.selected_guild() {
+        Some(guild) if guild.id == "dm" => app
+            .selected_channel()
+            .map(|row| format!("the start of your conversation with {}", row.name))
+            .unwrap_or_else(|| "no messages yet, say something".to_owned()),
+        _ => "no messages yet, say something".to_owned(),
+    };
     centre(
         buf,
         middle.saturating_sub(1),
-        &[Span::styled("no messages yet, say something", theme.style(Token::Muted))],
+        &[Span::styled(said, theme.style(Token::Muted))],
     );
     let key = app.keymap.keys_label(Binding::Compose);
     if middle < area.bottom() {
@@ -1290,6 +1520,11 @@ pub(super) fn typing(buf: &mut Buffer, app: &App, area: Rect, column: Column) {
         .map(|line| line.strip_suffix(" is typing").unwrap_or(line))
         .collect();
     let words = |text: &str| Span::styled(text.to_owned(), theme.style(Token::Muted));
+    // the dots are where the next plate will be, and what is left after them is what the
+    // sentence has to fit in
+    let start = area.x + column.text;
+    let from = (start + 4).max(start + column.hang);
+    let room = area.right().saturating_sub(from) as usize;
     if people.len() > 3 {
         spans.push(words("several people are typing"));
     } else {
@@ -1303,10 +1538,26 @@ pub(super) fn typing(buf: &mut Buffer, app: &App, area: Rect, column: Column) {
             ));
         }
         spans.push(words(if people.len() == 1 { " is typing" } else { " are typing" }));
+        // a sentence cut in the middle ends on "and" and nothing after it, so when the names do
+        // not fit the rest of them become a count rather than a cut
+        if paint::width_of(&spans) > room {
+            let first = people.first().copied().unwrap_or_default();
+            let rest = if people.len() > 1 {
+                format!(" and {} more are typing", people.len() - 1)
+            } else {
+                " is typing".to_owned()
+            };
+            spans = vec![
+                Span::styled(fit(first, 20), Style::default().fg(person(app, first, None))),
+                words(&rest),
+            ];
+            if paint::width_of(&spans) > room {
+                let many = format!("{} people are typing", people.len());
+                spans = vec![words(&fit(&many, room))];
+            }
+        }
     }
-    // the dots are where the next plate will be
-    let from = paint::write(buf, area.x + column.text, area.y, area.right(), &dots) + 1;
-    let from = from.max(area.x + column.text + column.hang);
+    paint::write(buf, start, area.y, from, &dots);
     paint::write(buf, from, area.y, area.right(), &spans);
     let shown = app.motion.enter("typing", 220.0);
     paint::veil(buf, area, theme.paper(), 1.0 - shown);
@@ -1314,17 +1565,40 @@ pub(super) fn typing(buf: &mut Buffer, app: &App, area: Rect, column: Column) {
 
 /// something janem has to say, on a card that slides in under the header and leaves by
 /// itself. it covers the oldest thing on screen rather than the newest
-pub(super) fn notice(buf: &mut Buffer, app: &App, area: Rect) {
+pub(super) fn notice(buf: &mut Buffer, app: &App, area: Rect) -> bool {
     let Some(said) = &app.notice else {
-        return;
+        return false;
     };
     let theme = &app.theme;
     let most = (area.width as usize).saturating_sub(8).min(72);
-    let lines: Vec<String> = wrap(said, most).into_iter().take(4).collect();
+    let wrapped = wrap(said, most);
+    let mut lines: Vec<String> = wrapped.iter().take(4).cloned().collect();
+    if wrapped.len() > lines.len()
+        && let Some(last) = lines.last_mut()
+    {
+        // the card holds four lines. the last of them ends in a mark that there is more,
+        // rather than stopping mid-sentence as if that were the whole of it
+        last.push('\u{2026}');
+    }
     let wide = lines.iter().map(|line| cell_width(line)).max().unwrap_or(0) as u16 + 4;
     let tall = lines.len() as u16 + 2;
+    // the edge says which kind of news this is: a card that something worked and a card
+    // that something did not should not look the same
+    let edge = match app.notice_kind {
+        crate::app::Notice::Wrong => Token::Danger,
+        crate::app::Notice::Done => Token::Info,
+        crate::app::Notice::Said => Token::Accent,
+    };
     if area.height < tall || area.width < wide + 1 {
-        return;
+        // there is no room for a card. the news goes on one line at the top instead, cut
+        // to what fits and in the colour of its kind, because news said nowhere is worse
+        // than news that covers the oldest line for the few seconds it is up
+        if area.height > 0 && area.width > 6 {
+            let one = fit(said, area.width.saturating_sub(2) as usize);
+            paint::write(buf, area.x + 1, area.y, area.right(), &[Span::styled(one, theme.style(edge))]);
+            return true;
+        }
+        return false;
     }
     let shown = app.motion.enter(&format!("notice:{said}"), 200.0);
     // the last quarter second is the way out
@@ -1337,7 +1611,12 @@ pub(super) fn notice(buf: &mut Buffer, app: &App, area: Rect) {
         width: wide.saturating_sub(late),
         height: tall,
     };
-    paint::frame(buf, theme, card, theme.color(Token::Accent));
+    // the mouse has to know where it went, or a click on the card lands on a message the
+    // person cannot see
+    let mut regions = app.regions.get();
+    regions.notice_card = Some(card);
+    app.regions.set(regions);
+    paint::frame(buf, theme, card, theme.color(edge));
     for (row, line) in lines.iter().enumerate() {
         let y = card.y + 1 + row as u16;
         paint::write(
@@ -1349,6 +1628,47 @@ pub(super) fn notice(buf: &mut Buffer, app: &App, area: Rect) {
         );
     }
     paint::veil(buf, card, theme.paper(), 1.0 - shown);
+    true
+}
+
+/// news the conversation had no room to say, in the foot of the window
+///
+/// the foot is drawn at every size, so it is where the news goes when neither the card nor
+/// the line over the conversation has anywhere to be: a window too short for both, or one
+/// whose conversation is not on screen at all
+pub(super) fn notice_in_foot(buf: &mut Buffer, app: &App, area: Rect) {
+    let Some(said) = &app.notice else {
+        return;
+    };
+    if area.height == 0 || area.width < 8 {
+        return;
+    }
+    let theme = &app.theme;
+    let edge = match app.notice_kind {
+        crate::app::Notice::Wrong => Token::Danger,
+        crate::app::Notice::Done => Token::Info,
+        crate::app::Notice::Said => Token::Accent,
+    };
+    // the dot at the start of the foot is how the connection is going, and that is the one
+    // thing the news does not get to cover: everything after it is the news's
+    let after = area.x.saturating_add(2);
+    paint::fill(buf, Rect { x: after, width: area.width.saturating_sub(2), ..area }, theme.color(Token::Surface));
+    // the foot is where a person looks for the keys, so it keeps them: the news takes what
+    // it needs from the left and the way to the keys stays at the far end
+    let keys = format!("{} keys", app.keymap.keys_label(crate::keymap::Binding::Help));
+    let keys_wide = cell_width(&keys) as u16;
+    let room = area.width.saturating_sub(4 + keys_wide + 2).max(8);
+    let one = fit(said, room as usize);
+    paint::write(buf, after + 1, area.y, area.right(), &[Span::styled(one, theme.style(edge))]);
+    if area.width > keys_wide + 4 {
+        paint::write(
+            buf,
+            area.right().saturating_sub(keys_wide + 1),
+            area.y,
+            area.right(),
+            &[Span::styled(keys, theme.style(Token::Faint))],
+        );
+    }
 }
 
 /// the one line a narrow screen gets about the call it is sitting in
@@ -1388,4 +1708,139 @@ pub(super) fn call_strip(buf: &mut Buffer, app: &App, area: Rect) {
         }
     }
     paint::write(buf, area.x, area.y, area.right(), &spans);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_floor_is_the_last_message_that_fits_whole_in_the_window() {
+        // three messages starting on lines 0, 5 and 12 of 20
+        let opens = [0, 5, 12];
+        let total = 20;
+        assert_eq!(floor(&opens, total, 20), 0, "everything fits, so the floor is the first message");
+        assert_eq!(floor(&opens, total, 15), 1, "the second fits and the third does not");
+        assert_eq!(floor(&opens, total, 8), 2);
+        assert_eq!(floor(&opens, total, 5), 2, "nothing fits whole, so it is the last message");
+        assert_eq!(floor(&[], 0, 5), 0, "no messages is no floor to find");
+    }
+
+    #[test]
+    fn half_a_page_walks_through_a_message_taller_than_the_window_first() {
+        // one message of ten lines in a window of six
+        let memory = Memory { height: 6, lengths: vec![10], ..Memory::default() };
+        assert_eq!(memory.half_page(0, None, false), (0, Some(2)), "up from nothing goes into it");
+        assert_eq!(memory.half_page(0, Some(0), true), (0, Some(3)), "and down from its start");
+        assert_eq!(
+            memory.half_page(0, Some(5), true),
+            (0, None),
+            "at its end there is nowhere down to go, and it does not leave the message"
+        );
+    }
+
+    #[test]
+    fn half_a_page_between_short_messages_moves_one_and_stops_at_the_ends() {
+        let memory = Memory { height: 6, lengths: vec![2, 2, 2], ..Memory::default() };
+        assert_eq!(memory.half_page(1, None, true), (2, None), "half a page down is the next message");
+        assert_eq!(memory.half_page(1, None, false), (0, None), "and up is the one before it");
+        assert_eq!(memory.half_page(2, None, true), (2, None), "the last message is the end");
+        assert_eq!(memory.half_page(0, None, false), (0, None), "and the first is the top");
+    }
+
+    #[test]
+    fn the_window_never_settles_past_the_end_of_the_conversation() {
+        let app = App::new(Theme::default());
+        // nothing has been drawn yet, so there is no message to remember the window against
+        let spans: Vec<(usize, usize)> = Vec::new();
+        assert_eq!(settle(&app, &spans, 5, 10, 4), 5, "a target inside the conversation is where it sits");
+        assert_eq!(settle(&app, &spans, 20, 10, 4), 10, "and one past the bottom is the bottom");
+    }
+
+    /// one message row with only the parts these tests read filled in. every field is named
+    /// on purpose: a field added to `MessageRow` stops this compiling, which is the loud way
+    /// to find out that a row is not what it was
+    fn row(id: &str, author: &str, at: Option<i64>) -> MessageRow {
+        MessageRow {
+            id: id.to_owned(),
+            author: author.to_owned(),
+            author_id: String::new(),
+            mine: false,
+            initials: String::new(),
+            author_hue: 0,
+            time: String::new(),
+            at,
+            body: String::new(),
+            written: None,
+            can_edit: false,
+            edited: false,
+            pinned: false,
+            mentions_me: false,
+            pending: false,
+            failed: false,
+            reactions: Vec::new(),
+            reacted: Vec::new(),
+            attachments: Vec::new(),
+            poll_answers: Vec::new(),
+            extras: Vec::new(),
+            medias: Vec::new(),
+            attachment_urls: Vec::new(),
+            attachment_is_image: false,
+            thread_id: None,
+            reply_to: None,
+            face: None,
+            names: Vec::new(),
+            reaction_ids: Vec::new(),
+            reactions_mine: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_message_with_nothing_above_it_is_never_grouped() {
+        let app = App::new(Theme::default());
+        assert!(!grouped(0, &app), "an empty conversation has nothing to group");
+    }
+
+    #[test]
+    fn messages_group_by_who_and_when_and_never_across_a_missing_clock() {
+        let mut app = App::new(Theme::default());
+        app.snapshot.messages = vec![
+            row("1", "agn", Some(1_000)),
+            row("2", "agn", Some(1_060)),
+            row("3", "agn", Some(1_060 + BREATH + 1)),
+            row("4", "zoe", Some(1_060 + BREATH + 2)),
+            row("5", "zoe", None),
+            row("6", "zoe", Some(1_000)),
+        ];
+        assert!(!grouped(0, &app), "the first message in a channel is never grouped");
+        assert!(grouped(1, &app), "a minute later, by the same person");
+        assert!(!grouped(2, &app), "past the breath, so the name goes back on");
+        assert!(!grouped(3, &app), "somebody else's message is never a group");
+        assert!(!grouped(4, &app), "a message with no clock is not put under one");
+        assert!(!grouped(5, &app), "and nothing is put under a message with no clock");
+    }
+
+    #[test]
+    fn what_is_new_says_how_much_and_who_said_the_last_of_it() {
+        let mut app = App::new(Theme::default());
+        app.snapshot.messages =
+            vec![row("1", "agn", None), row("2", "agn", None), row("3", "zoe", None)];
+        assert_eq!(new_since(&app, 2), "one new message from zoe");
+        assert_eq!(new_since(&app, 1), "2 new since you were last here, zoe last");
+        assert_eq!(new_since(&app, 3), "0 new since you were last here, zoe last", "nothing new is not one");
+    }
+
+    #[test]
+    fn the_conversation_in_a_narrow_pane_draws_and_does_not_fall_over() {
+        // twenty columns is under the gate the whole screen is drawn behind, and a message is
+        // drawn with a mark, two cells of gutter and the words in whatever is left of that
+        let mut app = App::new(Theme::default());
+        app.snapshot = crate::app::mock_snapshot();
+        let area = Rect::new(0, 0, 20, 10);
+        let mut buf = Buffer::empty(area);
+        messages(&mut buf, &app, area, Column::of(20));
+        // and a pane of one column, where every one of those cells has gone
+        messages(&mut buf, &app, Rect::new(0, 0, 4, 6), Column::of(4));
+        assert_eq!(buf.area, area, "the conversation is drawn inside the pane it was given");
+    }
 }

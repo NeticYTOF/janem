@@ -43,8 +43,18 @@ pub mod op {
 }
 
 /// intents janem asks for: guilds, members, emoji and stickers, who is in voice, presences,
-/// messages and content, reactions, typing, scheduled events, and the votes on a poll. what is
-/// not asked for never arrives, so everything that is handled has to be here
+/// messages and content, reactions, typing, and the votes on a poll. what is not asked for never
+/// arrives, so everything that is handled has to be here.
+///
+/// the other direction is not checked by anything: this list and the match in
+/// `client::apply_dispatch` are kept apart by hand, so a bit for something nothing routes is a
+/// subscription with no reader, and it costs a dispatch for every one of them. two have been
+/// found. scheduled events were the first: `1 << 16` was asked for and `GUILD_SCHEDULED_EVENT_*`
+/// was routed nowhere and kept in no cache field, so it is gone. putting it back means three arms
+/// in `apply_dispatch`, a cache field for the events in `state.rs`, and whichever screen draws
+/// them. stickers are the second and are still open: `GUILD_STICKERS_UPDATE` comes under the
+/// emoji and sticker bit and is not routed, which is why `StickerChanged` carries the answer
+/// instead (see `client.rs`'s note on it).
 pub const INTENTS: u64 = (1 << 0)
     | (1 << 1)
     | (1 << 3)
@@ -57,7 +67,6 @@ pub const INTENTS: u64 = (1 << 0)
     | (1 << 13)
     | (1 << 14)
     | (1 << 15)
-    | (1 << 16)
     | (1 << 24)
     | (1 << 25);
 
@@ -119,6 +128,9 @@ pub enum GatewaySignal {
         reason: String,
         /// whether a resume will work
         resumable: bool,
+        /// how long it has been failing to reach a welcome, zero when this ended a session that
+        /// had been working
+        failing_for: Duration,
     },
     /// the token is dead; nothing will work until it changes
     AuthFailed {
@@ -291,9 +303,48 @@ fn tries(before: u32, lasted: Duration) -> u32 {
     if lasted >= Duration::from_secs(60) { 1 } else { before.saturating_add(1) }
 }
 
+/// send one message, or say the socket has stopped taking them
+async fn say<W>(write: &mut W, message: WsMessage) -> Result<(), Error>
+where
+    W: futures_util::Sink<WsMessage> + Unpin,
+    <W as futures_util::Sink<WsMessage>>::Error: std::fmt::Debug,
+{
+    say_for(write, message, SEND_PATIENCE).await
+}
+
+/// the same with the deadline handed in, so a test does not sit through ten seconds
+///
+/// the sink's error type is asked for its debug form and nothing else: it is generic, it has
+/// neither Display nor Debug by default, and a debug string on a network failure says more than
+/// carrying a Display bound through every caller would. every sink this is used with is
+/// tungstenite's, whose error has both
+async fn say_for<W>(write: &mut W, message: WsMessage, patience: Duration) -> Result<(), Error>
+where
+    W: futures_util::Sink<WsMessage> + Unpin,
+    <W as futures_util::Sink<WsMessage>>::Error: std::fmt::Debug,
+{
+    match tokio::time::timeout(patience, write.send(message)).await {
+        Ok(Ok(())) => Ok(()),
+        // the debug form on purpose: the sink's error type is generic and has no Display bound,
+        // and a debug string on a network failure says more than a bound carried through every
+        // caller of this function would
+        Ok(Err(err)) => Err(Error::Network(format!("{err:?}"))),
+        Err(_) => Err(Error::Network("the socket stopped taking writes".into())),
+    }
+}
+
 /// how long a connection may take to come up. one that is neither made nor refused, as after
 /// a laptop was asleep, would otherwise be waited for until janem is closed
 const PATIENCE: Duration = Duration::from_secs(20);
+
+/// how long the socket gets to take one message. a write on a half-open connection does not
+/// fail, it waits: the kernel holds the bytes until its send buffer fills and then the write
+/// parks, with no tick and no ack check behind it, so the loop sits there while the status line
+/// still says connected. discord's heartbeat is about 41 s and an unanswered beat already costs a
+/// reconnect, so this only has to be short enough to name the real cause first and long enough
+/// never to fire on a healthy socket, where a message of a few hundred bytes goes out in
+/// milliseconds
+const SEND_PATIENCE: Duration = Duration::from_secs(10);
 
 /// run the socket loop until the shutdown token fires. `presence` is what to appear as from
 /// the start, and any that is sent later takes its place
@@ -307,6 +358,9 @@ pub async fn run(
 ) {
     let mut session = Session::default();
     let mut attempt: u32 = 0;
+    // when this run started failing to get a connection up. a connection that reaches the
+    // welcome clears it, because then the network is not what is wrong
+    let mut failing_since: Option<tokio::time::Instant> = None;
     // whoever reads these can be away for a while, as when a draft is open in an editor. the
     // socket is not to wait for them: discord hangs up on a connection that goes quiet
     let (mut waiting, mut line) = mpsc::unbounded_channel();
@@ -327,6 +381,7 @@ pub async fn run(
             None => url.clone(),
         };
         let began = tokio::time::Instant::now();
+        failing_since.get_or_insert(began);
 
         match connect_once(
             &token,
@@ -336,6 +391,7 @@ pub async fn run(
             &mut waiting,
             &mut shutdown,
             &mut outbound,
+            &mut failing_since,
         )
         .await
         {
@@ -345,7 +401,8 @@ pub async fn run(
                 return;
             }
             Ok(Outcome::Reconnect { reason, resumable }) => {
-                let _ = waiting.send(GatewaySignal::Disconnected { reason, resumable });
+                let failing_for = failing_since.map(|at| at.elapsed()).unwrap_or_default();
+                let _ = waiting.send(GatewaySignal::Disconnected { reason, resumable, failing_for });
                 if !resumable {
                     session.clear();
                 }
@@ -355,6 +412,7 @@ pub async fn run(
                 let _ = waiting.send(GatewaySignal::Disconnected {
                     reason: err.to_string(),
                     resumable: session.resumable(),
+                    failing_for: failing_since.map(|at| at.elapsed()).unwrap_or_default(),
                 });
                 // the address to come back to may be what is wrong, and the first one takes a
                 // session back as well
@@ -387,6 +445,7 @@ async fn connect_once(
     signals: &mut mpsc::UnboundedSender<GatewaySignal>,
     shutdown: &mut tokio::sync::watch::Receiver<bool>,
     outbound: &mut mpsc::UnboundedReceiver<Value>,
+    failing_since: &mut Option<tokio::time::Instant>,
 ) -> Result<Outcome, Error> {
     let greeted = async {
         let (ws, _response) = tokio_tungstenite::connect_async(url)
@@ -421,13 +480,13 @@ async fn connect_once(
     } else {
         identify(token, presence)
     };
-    write
-        .send(WsMessage::Text(first.to_string().into()))
-        .await
-        .map_err(|e| Error::Network(e.to_string()))?;
+    say(&mut write, WsMessage::Text(first.to_string().into())).await?;
 
     let mut heartbeat_timer = tokio::time::interval(interval);
     heartbeat_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // the first tick of a fresh interval is immediate, and the welcome has not arrived yet, so
+    // the first real beat waits its turn
+    heartbeat_timer.tick().await;
     let mut awaiting_ack = false;
     let mut last_heartbeat = std::time::Instant::now();
     // discord hangs up on whoever says anything before it has said who it is talking to, so
@@ -445,10 +504,8 @@ async fn connect_once(
                         resumable: session.resumable(),
                     });
                 }
-                write
-                    .send(WsMessage::Text(heartbeat(session.sequence).to_string().into()))
-                    .await
-                    .map_err(|e| Error::Network(e.to_string()))?;
+                let beat = WsMessage::Text(heartbeat(session.sequence).to_string().into());
+                say(&mut write, beat).await?;
                 awaiting_ack = true;
                 last_heartbeat = std::time::Instant::now();
             }
@@ -461,10 +518,7 @@ async fn connect_once(
                         if payload["op"] == op::PRESENCE_UPDATE {
                             *presence = payload.clone();
                         }
-                        write
-                            .send(WsMessage::Text(payload.to_string().into()))
-                            .await
-                            .map_err(|e| Error::Network(e.to_string()))?;
+                        say(&mut write, WsMessage::Text(payload.to_string().into())).await?;
                     }
                     // every sender is gone, so nothing is left to say and the
                     // client is on its way out
@@ -476,8 +530,7 @@ async fn connect_once(
                 let frame = match frame {
                     Some(Ok(WsMessage::Text(text))) => text,
                     Some(Ok(WsMessage::Ping(payload))) => {
-                        write.send(WsMessage::Pong(payload)).await
-                            .map_err(|e| Error::Network(e.to_string()))?;
+                        say(&mut write, WsMessage::Pong(payload)).await?;
                         continue;
                     }
                     Some(Ok(WsMessage::Close(frame))) => {
@@ -524,10 +577,8 @@ async fn connect_once(
                         let _ = signals.send(GatewaySignal::Latency(last_heartbeat.elapsed()));
                     }
                     op::HEARTBEAT => {
-                        write
-                            .send(WsMessage::Text(heartbeat(session.sequence).to_string().into()))
-                            .await
-                            .map_err(|e| Error::Network(e.to_string()))?;
+                        let beat = WsMessage::Text(heartbeat(session.sequence).to_string().into());
+                        say(&mut write, beat).await?;
                     }
                     op::RECONNECT => {
                         return Ok(Outcome::Reconnect {
@@ -548,6 +599,9 @@ async fn connect_once(
                     op::DISPATCH => {
                         let name = frame.t.clone().unwrap_or_default();
                         welcome |= matches!(name.as_str(), "READY" | "RESUMED");
+                        if welcome {
+                            *failing_since = None;
+                        }
                         if name == "READY" {
                             session.id = frame
                                 .d
@@ -738,6 +792,124 @@ mod tests {
                 next += 1;
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_socket_that_will_not_take_a_write_ends_the_connection_instead_of_hanging() {
+        /// a sink that is never ready: what a half-open connection's send buffer looks like
+        struct Stuck;
+        impl futures_util::Sink<WsMessage> for Stuck {
+            type Error = tokio_tungstenite::tungstenite::Error;
+            fn poll_ready(
+                self: std::pin::Pin<&mut Self>,
+                _: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<Result<(), Self::Error>> {
+                std::task::Poll::Pending
+            }
+            fn start_send(self: std::pin::Pin<&mut Self>, _: WsMessage) -> Result<(), Self::Error> {
+                unreachable!("nothing is ever ready to take one")
+            }
+            fn poll_flush(
+                self: std::pin::Pin<&mut Self>,
+                _: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<Result<(), Self::Error>> {
+                std::task::Poll::Pending
+            }
+            fn poll_close(
+                self: std::pin::Pin<&mut Self>,
+                _: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<Result<(), Self::Error>> {
+                std::task::Poll::Pending
+            }
+        }
+        let mut stuck = Stuck;
+        let said = say_for(&mut stuck, WsMessage::Text("{}".into()), Duration::from_millis(20)).await;
+        match said {
+            Err(Error::Network(why)) => assert!(why.contains("stopped taking writes"), "{why}"),
+            other => panic!("a stuck socket has to end the wait, and it gave {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_run_that_never_reaches_a_welcome_says_how_long_it_has_been_failing() {
+        // a listener that takes the connection and drops it before a hello, so nothing is ever
+        // identified and the failure clock never stops
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let (signals, mut heard) = mpsc::channel(64);
+        let (_stop, stopped) = tokio::sync::watch::channel(false);
+        let (_say, said) = mpsc::unbounded_channel();
+        tokio::spawn(run("t".to_owned(), url, presence_update("online", None), signals, stopped, said));
+        let closing = tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                drop(stream);
+            }
+        });
+        let mut first = None;
+        let mut later = None;
+        while later.is_none() {
+            match heard.recv().await {
+                Some(GatewaySignal::Disconnected { failing_for, .. }) => {
+                    if first.is_none() {
+                        first = Some(failing_for);
+                    } else {
+                        later = Some(failing_for);
+                    }
+                }
+                Some(_) => {}
+                None => panic!("the loop ended instead of trying again"),
+            }
+        }
+        closing.abort();
+        assert!(
+            first.unwrap() < Duration::from_millis(500),
+            "the first one has only just started: {:?}",
+            first
+        );
+        assert!(
+            later.unwrap() > Duration::ZERO,
+            "the second has been failing for the wait between them: {:?}",
+            later
+        );
+    }
+
+    #[tokio::test]
+    async fn a_session_that_reached_a_welcome_starts_the_failure_clock_again() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let (signals, mut heard) = mpsc::channel(64);
+        let (_stop, stopped) = tokio::sync::watch::channel(false);
+        let (_say, said) = mpsc::unbounded_channel();
+        tokio::spawn(run("t".to_owned(), url, presence_update("online", None), signals, stopped, said));
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let hello = json!({ "op": 10, "d": { "heartbeat_interval": 60000 } });
+            ws.send(WsMessage::Text(hello.to_string().into())).await.unwrap();
+            // wait for the identify, say who is being talked to, and hang up at once
+            let _ = ws.next().await;
+            let ready = json!({ "op": 0, "t": "READY", "s": 1, "d": { "session_id": "s" } });
+            ws.send(WsMessage::Text(ready.to_string().into())).await.unwrap();
+            let _ = ws.close(None).await;
+        });
+        let mut welcomed = false;
+        loop {
+            match heard.recv().await {
+                Some(GatewaySignal::Dispatch { name, .. }) if name == "READY" => welcomed = true,
+                Some(GatewaySignal::Disconnected { failing_for, .. }) => {
+                    assert!(welcomed, "the close came before the welcome, so this is the other test");
+                    assert_eq!(
+                        failing_for,
+                        Duration::ZERO,
+                        "a session that was up is not a connection that has been failing"
+                    );
+                    break;
+                }
+                Some(_) => {}
+                None => panic!("the loop ended without saying anything"),
+            }
+        }
+        server.abort();
     }
 
     #[test]

@@ -286,6 +286,12 @@ impl World {
     /// `free` is where nothing is written, and `page` where it does not matter if it is
     fn settle(&mut self, free: &[bool], page: &[bool], room: Room, passed: f32) {
         let columns = self.size.0;
+        // every read below takes its coordinates from this closure, and not one of them clamps
+        // to the buffer. that is safe only because a size change replaces the whole World - the
+        // caller's `*self = Self { ..Self::default() }` has no homes - so no home outlives the
+        // size it was placed at. the day somebody keeps the homes across a resize, which is what
+        // keeping the scene through one would mean, these four reads need the clamp written out
+        // in docs/ui-pending-rework.md under "settle, made mechanical"
         let cells = |patch: &Patch| {
             let (x, y) = (patch.x as usize / 2, patch.y as usize / 4);
             (x, y, patch.w as usize / 2, patch.h as usize / 4)

@@ -21,6 +21,8 @@ pub enum Binding {
     Quit,
     /// start typing a message
     Compose,
+    /// the parts of the settings down one side, or the headings over their rows
+    SettingsParts,
     /// show the key list
     Help,
     /// open settings
@@ -58,6 +60,8 @@ pub enum Binding {
     Voice,
     /// mute or unmute the person picked in the call
     VoiceMute,
+    /// deafen or undeafen yourself, which silences the call both ways
+    VoiceDeafen,
     /// turn the person picked in the call up
     VoiceLouder,
     /// turn the person picked in the call down
@@ -70,6 +74,10 @@ pub enum Binding {
     PaneWider,
     /// make the list the cursor is in narrower
     PaneNarrower,
+    /// hide the list the keys are in, or bring it back
+    PaneHide,
+    /// draw the whole screen again, for when a terminal has been written over
+    Redraw,
     /// start or stop sharing the screen into the call
     ShareScreen,
     /// start or stop sending the camera into the call
@@ -86,6 +94,52 @@ pub enum Binding {
     MembersMore,
     /// mark this server read
     Acknowledge,
+    /// follow the thread under the keys, or stop following it
+    FollowThread,
+    /// hush the server or channel under the keys for a while
+    MuteChannel,
+    /// close the thread under the keys
+    CloseThread,
+    ArchivedThreads,
+    ReadChannel,
+    LeaveServer,
+    ServerNews,
+    LockThread,
+    /// pin the post under the keys in the forum it is in, or take the pin off
+    PinPost,
+    /// move the person under the keys in a call to another room
+    MoveToRoom,
+    /// the news levels for the thread under the keys
+    ThreadNews,
+    /// the mentions that came in while nobody was looking
+    MentionsInbox,
+    DeleteThread,
+    QuietThread,
+    ServerLevels,
+    ServerMute,
+    ServerDeafen,
+    Disconnect,
+    RingAgain,
+    ThreadPace,
+    /// take the row under the cursor off the list it is in. a key of one overlay's own: it is
+    /// read only while that overlay is open, so delete out in the lists is still free
+    ForgetRow,
+    /// tick the answer under the cursor in a poll's list, without sending it
+    TickPoll,
+    /// ask the other half of your own card: the account's fields, or this server's
+    OtherHalf,
+    /// take the finished rows off the downloads list. a key of that list's own, so delete
+    /// out in the lists is still free, and the inbox's delete is a key of its own
+    ClearFinished,
+    /// ask the other question a list can answer: the server or one channel in the thread
+    /// list, everywhere or one server in the inbox, and the channel, the server or the
+    /// people in the search box. a key of those lists' own
+    Narrow,
+    /// the other answer to a question waiting to be answered. a key of that list's own: the
+    /// two answers are the list, so tab walks them rather than the rows
+    AnswerNext,
+    /// open your own card, the one that says what your name, bio and picture are
+    OwnProfile,
     /// start a thread on the selected message
     ThreadNew,
     /// open the thread on the selected message
@@ -209,11 +263,14 @@ const DEFAULT_LEADER: &[(char, Binding)] = &[
     ('/', Binding::Search),
     ('?', Binding::Help),
     ('q', Binding::Quit),
+    // a redraw is worth a chord of its own: the key it has is two fingers on a keyboard that
+    // has a ctrl, and a screen that came out wrong is the one moment somebody is not typing
+    ('l', Binding::Redraw),
 ];
 
 impl Binding {
     /// every binding, in the order the help overlay shows them
-    pub const ALL: [Binding; 82] = [
+    pub const ALL: [Binding; 113] = [
         Binding::RemoveLastAttachment,
         Binding::CopyChannelId,
         Binding::MoveDown,
@@ -222,6 +279,7 @@ impl Binding {
         Binding::PanePrev,
         Binding::PaneWider,
         Binding::PaneNarrower,
+        Binding::PaneHide,
         Binding::Open,
         Binding::OpenSelected,
         Binding::React,
@@ -243,17 +301,46 @@ impl Binding {
         Binding::MessageDelete,
         Binding::Pins,
         Binding::Acknowledge,
+        Binding::FollowThread,
+        Binding::MuteChannel,
+        Binding::CloseThread,
+        Binding::ArchivedThreads,
+        Binding::ReadChannel,
+        Binding::LeaveServer,
+        Binding::ServerNews,
+        Binding::LockThread,
+        Binding::PinPost,
+        Binding::MoveToRoom,
+        Binding::ThreadNews,
+        Binding::MentionsInbox,
+        Binding::DeleteThread,
+        Binding::QuietThread,
+        Binding::ServerLevels,
+        Binding::ServerMute,
+        Binding::ServerDeafen,
+        Binding::Disconnect,
+        Binding::RingAgain,
+        Binding::ThreadPace,
+        Binding::ForgetRow,
+        Binding::TickPoll,
+        Binding::OtherHalf,
+        Binding::ClearFinished,
+        Binding::Narrow,
+        Binding::AnswerNext,
+        Binding::OwnProfile,
         Binding::MembersMore,
         Binding::Compose,
         Binding::Search,
         Binding::Gifs,
         Binding::Voice,
         Binding::VoiceMute,
+        Binding::VoiceDeafen,
         Binding::VoiceLouder,
         Binding::VoiceQuieter,
         Binding::VoiceNext,
         Binding::VoicePrev,
         Binding::ShareScreen,
+    Binding::SettingsParts,
         Binding::Camera,
         Binding::NoiseFilter,
         Binding::AttachFile,
@@ -295,6 +382,7 @@ impl Binding {
         Binding::ZoomIn,
         Binding::ZoomOut,
         Binding::ZoomToggle,
+        Binding::Redraw,
         Binding::Quit,
     ];
 
@@ -322,13 +410,16 @@ impl Binding {
             Binding::Gifs => "gifs",
             Binding::Voice => "voice",
         Binding::VoiceMute => "voice-mute",
+        Binding::VoiceDeafen => "voice-deafen",
         Binding::VoiceLouder => "voice-louder",
         Binding::VoiceQuieter => "voice-quieter",
         Binding::VoiceNext => "voice-next",
         Binding::VoicePrev => "voice-prev",
         Binding::PaneWider => "pane-wider",
         Binding::PaneNarrower => "pane-narrower",
+        Binding::PaneHide => "pane-hide",
         Binding::ShareScreen => "share-screen",
+        Binding::SettingsParts => "settings-parts",
         Binding::Camera => "camera",
         Binding::NoiseFilter => "noise",
         Binding::AttachFile => "attach",
@@ -336,6 +427,33 @@ impl Binding {
         Binding::PreviewBig => "preview-big",
             Binding::MembersMore => "members_more",
             Binding::Acknowledge => "acknowledge",
+        Binding::FollowThread => "follow_thread",
+        Binding::MuteChannel => "mute_channel",
+        Binding::CloseThread => "close_thread",
+        Binding::ArchivedThreads => "archived_threads",
+        Binding::ReadChannel => "read_channel",
+        Binding::LeaveServer => "leave_server",
+        Binding::ServerNews => "server_news",
+        Binding::LockThread => "lock_thread",
+        Binding::PinPost => "pin_post",
+        Binding::MoveToRoom => "move_to_room",
+        Binding::ThreadNews => "thread_news",
+        Binding::MentionsInbox => "mentions_inbox",
+        Binding::DeleteThread => "delete_thread",
+        Binding::QuietThread => "quiet_thread",
+        Binding::ServerLevels => "server_levels",
+        Binding::ServerMute => "server_mute",
+        Binding::ServerDeafen => "server_deafen",
+        Binding::Disconnect => "disconnect",
+        Binding::RingAgain => "ring_again",
+        Binding::ThreadPace => "thread_pace",
+        Binding::ForgetRow => "forget_row",
+        Binding::TickPoll => "tick_poll",
+        Binding::OtherHalf => "other_half",
+        Binding::ClearFinished => "clear_finished",
+        Binding::Narrow => "narrow",
+        Binding::AnswerNext => "answer_next",
+        Binding::OwnProfile => "own_profile",
             Binding::ThreadNew => "thread_new",
             Binding::Threads => "threads",
             Binding::ThreadEdit => "thread_edit",
@@ -383,6 +501,7 @@ impl Binding {
             Binding::ZoomIn => "zoom_in",
             Binding::ZoomOut => "zoom_out",
             Binding::ZoomToggle => "zoom_toggle",
+            Binding::Redraw => "redraw",
         }
     }
 
@@ -410,32 +529,62 @@ impl Binding {
             Binding::Gifs => "find a gif",
             Binding::Voice => "join or leave voice",
         Binding::VoiceMute => "mute or unmute the person picked in the call",
+        Binding::VoiceDeafen => "deafen or undeafen yourself",
         Binding::VoiceLouder => "turn the person picked in the call up",
         Binding::VoiceQuieter => "turn the person picked in the call down",
         Binding::VoiceNext => "pick the next person in the call",
         Binding::VoicePrev => "pick the previous person in the call",
         Binding::PaneWider => "widen the list you are in",
+        Binding::PaneHide => "hide this list, or bring it back",
         Binding::PaneNarrower => "narrow the list you are in",
-        Binding::ShareScreen => "start or stop sharing your screen into the call",
-        Binding::Camera => "start or stop sending your camera into the call",
+        Binding::ShareScreen => "share your screen, or stop sharing",
+        Binding::SettingsParts => "the settings parts down one side, or the headings over the rows",
+        Binding::Camera => "send your camera, or stop sending",
         Binding::NoiseFilter => "turn the room filter on or off in a call",
         Binding::AttachFile => "pick a file to send with the next message",
         Binding::RemoveLastAttachment => "take the last file off the message",
         Binding::CopyChannelId => "put this channel's id on the clipboard",
         Binding::ForumFilter => "filter a forum's posts by one of its tags",
-        Binding::PreviewBig => "make a watched screen share big, or small again",
+        Binding::PreviewBig => "make a watched share big, or small",
             Binding::MembersMore => "load more members",
             Binding::Acknowledge => "mark this server read",
+        Binding::FollowThread => "follow this thread, or stop following",
+        Binding::MuteChannel => "hush the server or channel under the keys",
+        Binding::CloseThread => "close the thread under the keys",
+        Binding::ArchivedThreads => "the closed threads in this channel",
+        Binding::ReadChannel => "mark this channel read",
+        Binding::LeaveServer => "leave the server, after asking",
+        Binding::ServerNews => "turn the server's news off, or back on",
+        Binding::LockThread => "lock the thread, or open it again",
+        Binding::PinPost => "pin the post in its forum, or unpin it",
+        Binding::MoveToRoom => "move this person to another room",
+        Binding::ThreadNews => "the news levels for the thread under the keys",
+        Binding::MentionsInbox => "the mentions that came in while you were away",
+        Binding::DeleteThread => "delete the thread, after asking",
+        Binding::QuietThread => "close the thread after a quiet spell",
+        Binding::ServerLevels => "say how much of the server's news to get",
+        Binding::ServerMute => "server mute this person in the call",
+        Binding::ServerDeafen => "server deafen the person under the keys",
+        Binding::Disconnect => "disconnect this person from the call",
+        Binding::RingAgain => "ring the call being read again",
+        Binding::ThreadPace => "set how slowly the thread takes messages",
+        Binding::ForgetRow => "take this row off the list",
+        Binding::TickPoll => "tick this answer, without sending it",
+        Binding::OtherHalf => "ask the other half of your card",
+        Binding::ClearFinished => "take the finished rows off the downloads list",
+        Binding::Narrow => "ask the other question this list can answer",
+        Binding::AnswerNext => "the other answer to this question",
+        Binding::OwnProfile => "your own card, and what it lets you change",
             Binding::ThreadNew => "start a thread",
             Binding::Threads => "every active thread in this server",
             Binding::ThreadEdit => "rename the open thread, or archive it",
             Binding::Downloads => "the files janem fetched, and where they went",
             Binding::Debug => "what janem thinks it is doing",
-            Binding::ViewAttachment => "draw the picture on this message across the pane",
+            Binding::ViewAttachment => "draw this picture across the pane",
             Binding::Folders => "name the folders the servers are grouped in",
             Binding::MoveToFolder => "put this server in a folder, or take it out",
             Binding::FoldFolder => "open or close the folder this server is in",
-            Binding::Streams => "who is sharing a screen or showing a camera here",
+            Binding::Streams => "who is sharing a screen or a camera",
             Binding::CallAudio => "how loud each person in the call is",
             Binding::PaneFilter => "narrow the channel list to what matches",
             Binding::ThreadOpen => "open the thread",
@@ -448,7 +597,7 @@ impl Binding {
             Binding::Stickers => "send a sticker",
             Binding::JumpUnread => "jump to the first message you have not read",
         Binding::Newest => "jump to the newest message",
-        Binding::Fold => "fold the category you are in, and open it again",
+        Binding::Fold => "fold this category, or open it again",
             Binding::Send => "send what is in the box",
             Binding::Newline => "start a new line instead of sending",
             Binding::Complete => "take the suggestion picked",
@@ -463,7 +612,7 @@ impl Binding {
             Binding::RowActions => "mark, mute or leave what is under the keys",
             Binding::ChannelPrev => "the channel above, even while typing",
             Binding::ChannelNext => "the channel below, even while typing",
-            Binding::NextUnread => "the next channel with something new, in any server",
+            Binding::NextUnread => "the next channel with something new",
             Binding::Back => "back to the channel you were just in",
             Binding::ViewerCopyUrl => "copy the link to this file",
             Binding::ViewerSave => "save this file",
@@ -471,6 +620,7 @@ impl Binding {
             Binding::ZoomIn => "look closer",
             Binding::ZoomOut => "step back",
             Binding::ZoomToggle => "the whole picture, or a close look",
+            Binding::Redraw => "draw the screen again",
         }
     }
 
@@ -489,6 +639,7 @@ impl Binding {
             | Binding::ThreadOpen
             | Binding::ThreadNew
             | Binding::ThreadEdit
+            | Binding::FollowThread
             | Binding::MessageReply
             | Binding::MessageEdit
             | Binding::MessageDelete
@@ -498,7 +649,35 @@ impl Binding {
             | Binding::JumpUnread
             | Binding::Newest
             | Binding::Fold
-            | Binding::CopyChannelId => "channel",
+            | Binding::CopyChannelId
+            | Binding::MuteChannel => "channel",
+            Binding::CloseThread => "thread",
+            Binding::LockThread => "thread",
+        Binding::PinPost => "thread",
+        Binding::MoveToRoom => "channel",
+        Binding::ThreadNews => "thread",
+        Binding::MentionsInbox => "channel",
+            Binding::DeleteThread => "thread",
+            Binding::QuietThread => "thread",
+            Binding::ServerLevels => "channel",
+            Binding::ServerMute => "channel",
+            Binding::ServerDeafen => "channel",
+            Binding::Disconnect => "channel",
+            Binding::RingAgain => "channel",
+            Binding::ThreadPace => "thread",
+            Binding::ArchivedThreads => "channel",
+            Binding::ReadChannel => "channel",
+            Binding::LeaveServer => "channel",
+            Binding::ServerNews => "channel",
+            Binding::ForgetRow => "inbox",
+            Binding::TickPoll => "poll",
+            Binding::OtherHalf => "you",
+            Binding::ClearFinished => "downloads",
+            Binding::Narrow => "list",
+            Binding::AnswerNext => "list",
+            // your card is not about the message, the channel or the thread under the
+            // keys: it is about the account, so it is listed on its own
+            Binding::OwnProfile => "you",
             Binding::Send
             | Binding::Newline
             | Binding::Complete
@@ -515,6 +694,22 @@ impl Binding {
             | Binding::ZoomOut
             | Binding::ZoomToggle => "viewer",
             _ => "any",
+        }
+    }
+
+    /// the overlays a binding belongs to, when it means nothing anywhere else
+    ///
+    /// a key with a scope is read only while that overlay is open, so the same key can do
+    /// another thing out in the lists, and the file writes it where it belongs
+    pub const fn scopes(self) -> &'static [&'static str] {
+        match self {
+            Binding::ForgetRow => &["inbox", "answers"],
+            Binding::TickPoll => &["poll"],
+            Binding::OtherHalf => &["profile"],
+            Binding::ClearFinished => &["downloads"],
+            Binding::Narrow => &["threads", "inbox", "search"],
+            Binding::AnswerNext => &["rowactions"],
+            _ => &[],
         }
     }
 
@@ -674,6 +869,17 @@ impl Key {
         out
     }
 
+    /// the press a person just made, written the way the file writes a key, so a chord can
+    /// begin with a key that is not a letter
+    pub fn written(event: &KeyEvent) -> String {
+        Key {
+            code: event.code,
+            ctrl: event.modifiers.contains(KeyModifiers::CONTROL),
+            alt: event.modifiers.contains(KeyModifiers::ALT),
+        }
+        .label()
+    }
+
     /// read a key the way a person writes one: `j`, `enter`, `ctrl+k`, `shift+a`
     pub fn parse(text: &str) -> Option<Self> {
         let text = text.trim();
@@ -827,6 +1033,27 @@ impl Keymap {
         set(Binding::MessageDelete, &[plain(KeyCode::Char('d'))]);
         set(Binding::Pins, &[plain(KeyCode::Char('P'))]);
         set(Binding::Acknowledge, &[plain(KeyCode::Char('A'))]);
+        // delete takes a row off the list it is in, which only the inbox has a use for
+        set(Binding::ForgetRow, &[plain(KeyCode::Delete)]);
+        // space ticks an answer in a poll's list, which is the one place it means this
+        set(Binding::TickPoll, &[plain(KeyCode::Char(' '))]);
+        // tab asks the other half of your own card, which is the one place it means this
+        set(Binding::OtherHalf, &[plain(KeyCode::Tab)]);
+        // delete clears the finished rows off the downloads list, which is the one place it
+        // means this. the inbox's delete is a key of its own with a different lifetime
+        // behind it - that row is told to discord, a download row is only taken off the list
+        set(Binding::ClearFinished, &[plain(KeyCode::Delete)]);
+        // tab asks the other question a list can answer, which is the three lists that hold
+        // two or three answers to their own
+        set(Binding::Narrow, &[plain(KeyCode::Tab)]);
+        // tab moves between the two answers of a question, which is the list rather than a walk
+        // down it: there are only ever two, and the list is the question
+        set(Binding::AnswerNext, &[plain(KeyCode::Tab)]);
+    // w for watch: it is the row that says "tell me when it moves", and b is already back
+    set(Binding::FollowThread, &[plain(KeyCode::Char('w'))]);
+    // x, because every letter that means hush is spoken for: m is mute, h is half a page,
+    // b is back and z folds. the lengths open in the box the row list opens them in
+    set(Binding::MuteChannel, &[plain(KeyCode::Char('x'))]);
         set(Binding::MembersMore, &[plain(KeyCode::Char('n'))]);
         set(Binding::Compose, &[plain(KeyCode::Char('i'))]);
         // u for unread: the one letter left that a chat client would reach for
@@ -842,6 +1069,8 @@ impl Keymap {
         set(Binding::Stickers, &[plain(KeyCode::Char('G'))]);
         set(Binding::Voice, &[plain(KeyCode::Char('v'))]);
 set(Binding::VoiceMute, &[plain(KeyCode::Char('m'))]);
+        // alt+m is next to the key that mutes somebody else, and deafening is about you
+        set(Binding::VoiceDeafen, &[Key { code: KeyCode::Char('m'), ctrl: false, alt: true }]);
 set(Binding::VoiceLouder, &[plain(KeyCode::Char('+'))]);
 set(Binding::VoiceQuieter, &[plain(KeyCode::Char('-'))]);
 set(Binding::VoiceNext, &[plain(KeyCode::Char(']'))]);
@@ -849,8 +1078,10 @@ set(Binding::VoicePrev, &[plain(KeyCode::Char('['))]);
 set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         // the two angle brackets resize the channel list, the same thing a drag on its
         // edge does, for anyone without a mouse
-        set(Binding::PaneWider, &[plain(KeyCode::Char('>'))]);
-        set(Binding::PaneNarrower, &[plain(KeyCode::Char('<'))]);
+        set(Binding::PaneWider, &[plain(KeyCode::Char('>')), Key { code: KeyCode::Char('l'), ctrl: false, alt: true }]);
+        set(Binding::PaneNarrower, &[plain(KeyCode::Char('<')), Key { code: KeyCode::Char('h'), ctrl: false, alt: true }]);
+        // H for hide: the list the keys are in goes, and the same key brings it back
+        set(Binding::PaneHide, &[plain(KeyCode::Char('H'))]);
         // c for the camera, one letter away from the screen share
         set(Binding::Camera, &[plain(KeyCode::Char('c'))]);
         // f for the filter, on the same side of the keyboard as the other call keys
@@ -871,6 +1102,9 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         set(Binding::NextLook, &[plain(KeyCode::F(2))]);
         set(Binding::Help, &[plain(KeyCode::Char('?'))]);
         set(Binding::Dismiss, &[plain(KeyCode::Esc)]);
+        // ctrl+l is what every terminal client uses to draw over a screen that
+        // something else has written on, and the pane keys already have plain l
+        set(Binding::Redraw, &[Key { code: KeyCode::Char('l'), ctrl: true, alt: false }]);
         set(Binding::Quit, &[plain(KeyCode::Char('q'))]);
         // space is free outside the composer, which is where the leader is used
         set(Binding::Leader, &[plain(KeyCode::Char(' '))]);
@@ -939,6 +1173,63 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         let mut chords = BTreeMap::new();
         chords.insert(("ctrl+x".to_owned(), 'a'), Binding::RemoveLastAttachment);
         chords.insert(("ctrl+x".to_owned(), 'c'), Binding::CopyChannelId);
+        // the parts of the settings are a column once the card is wide enough, and a chord
+        // puts them down the side at any width, so the two shapes can be tried against each
+        // other without resizing the terminal. y, because every letter that would say what it
+        // does is taken by a row of its own and a layout choice has no row to speak for it
+        chords.insert(("ctrl+x".to_owned(), 'y'), Binding::SettingsParts);
+        // no plain letter is left for closing a thread, so it is a chord, the way taking a
+        // file off a message is: ctrl+x a is that one and ctrl+x c copies the channel
+        chords.insert(("ctrl+x".to_owned(), 't'), Binding::CloseThread);
+        chords.insert(("ctrl+x".to_owned(), 'h'), Binding::ArchivedThreads);
+        chords.insert(("ctrl+x".to_owned(), 'r'), Binding::ReadChannel);
+        // leaving a server is the one row in its list that pressing a key again cannot
+        // take back, so it is a chord of its own, and it asks before it goes
+        chords.insert(("ctrl+x".to_owned(), 'l'), Binding::LeaveServer);
+        // the server's news is one row that says which way it stands, so the key that
+        // stands for it says the same
+        chords.insert(("ctrl+x".to_owned(), 'n'), Binding::ServerNews);
+        // a locked thread is the one state a moderator changes from inside the thread, and
+        // the list offered lock and unlock as two rows for one thing that goes both ways
+        chords.insert(("ctrl+x".to_owned(), 'k'), Binding::LockThread);
+        // deleting a thread is the one row in a thread's list that cannot be taken back,
+        // so it asks first, the way leaving a server does
+        chords.insert(("ctrl+x".to_owned(), 'd'), Binding::DeleteThread);
+        // the four "close after ... of quiet" rows are lengths, so the key opens them the
+        // way the hush key opens its lengths
+        chords.insert(("ctrl+x".to_owned(), 'q'), Binding::QuietThread);
+        // the news levels are a step of their own in the server's list, so the key opens
+        // them the way the hush key opens its lengths
+        chords.insert(("ctrl+x".to_owned(), 's'), Binding::ServerLevels);
+        // muting somebody else in a call is the one row in the call's list a moderator
+        // reaches for, and the row says which way it goes
+        chords.insert(("ctrl+x".to_owned(), 'm'), Binding::ServerMute);
+        // deafening is the row beside muting, and it goes both ways the same way
+        chords.insert(("ctrl+x".to_owned(), 'e'), Binding::ServerDeafen);
+        // taking somebody out of a call is the third row beside those two, and it is the
+        // one that goes only one way
+        chords.insert(("ctrl+x".to_owned(), 'o'), Binding::Disconnect);
+        // ringing a call again is a dm's row and nothing else, and the call being read is
+        // what it rings
+        chords.insert(("ctrl+x".to_owned(), 'g'), Binding::RingAgain);
+        // the pace is five lengths, so the key opens them the way the quiet ones are
+        // opened rather than picking one. b and not c: c copies the channel's id already
+        chords.insert(("ctrl+x".to_owned(), 'b'), Binding::ThreadPace);
+        // p opens the card of the person under the keys, and your own card has no plain
+        // letter left either, so it is a chord the same way
+        chords.insert(("ctrl+x".to_owned(), 'p'), Binding::OwnProfile);
+// f, for a pin that keeps a post at the top of its forum. the letters either side of it are
+// taken, and f is the one left that says what it does
+chords.insert(("ctrl+x".to_owned(), 'f'), Binding::PinPost);
+// v, because every letter that spells move is spoken for: m is a server mute, o is the
+// disconnect and e is a deafen, and v is the one left of the word
+chords.insert(("ctrl+x".to_owned(), 'v'), Binding::MoveToRoom);
+// i, for the row that says "tell me when it moves": the letters either side of it are taken and
+// the news it opens is what the server's own s does one level up
+chords.insert(("ctrl+x".to_owned(), 'i'), Binding::ThreadNews);
+// u, for the row that says "recent mentions": every letter of the word is taken, and u is the
+// one left that is not already a chord
+chords.insert(("ctrl+x".to_owned(), 'u'), Binding::MentionsInbox);
         Self { bindings, leader, chords }
     }
 
@@ -948,6 +1239,11 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
     }
 
     /// the keys that fire a binding, written the way the overlay shows them
+    /// write the keys back where they were read from, after one has been changed here
+    pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
+        std::fs::write(path, self.to_toml())
+    }
+
     pub fn keys_label(&self, binding: Binding) -> String {
         let labels: Vec<String> = self.keys(binding).iter().map(Key::label).collect();
         if labels.is_empty() {
@@ -1035,6 +1331,17 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         self.lookup_where(event, Binding::in_emoji_picker)
     }
 
+    /// the binding this key fires inside one overlay, from the bindings that belong to it
+    pub fn lookup_in_scope(&self, event: &KeyEvent, scope: &str) -> Option<Binding> {
+        if scope.is_empty() {
+            return None;
+        }
+        Binding::ALL
+            .into_iter()
+            .filter(|binding| binding.scopes().contains(&scope))
+            .find(|binding| self.keys(*binding).iter().any(|key| key.matches(event)))
+    }
+
     /// the first key a binding has, for a hint with no room for the others
     pub fn first_label(&self, binding: Binding) -> String {
         self.keys(binding)
@@ -1048,6 +1355,10 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
     fn lookup_where(&self, event: &KeyEvent, place: fn(Binding) -> bool) -> Option<Binding> {
         Binding::ALL
             .into_iter()
+            // a key that belongs to one overlay is read through that overlay's scope and
+            // nowhere else, so it must not answer for the shared key it shares: space in the
+            // poll's list ticks an answer, and space out in the lists opens the leader
+            .filter(|binding| binding.scopes().is_empty())
             .filter(|binding| place(*binding))
             .find(|binding| self.keys(*binding).iter().any(|key| key.matches(event)))
     }
@@ -1059,6 +1370,11 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
             for second in Binding::ALL.into_iter().skip(index + 1) {
                 // two keys only clash where both can be read: enter sending a message
                 // and enter opening a row are the same key in two different places
+                // a key with a scope is read only inside its overlay, and there it is asked
+                // before the shared table, so it does not clash with the key it shares
+                if !first.scopes().is_empty() || !second.scopes().is_empty() {
+                    continue;
+                }
                 if !((first.in_lists() && second.in_lists())
                     || (first.in_composer() && second.in_composer())
                     || (first.in_viewer() && second.in_viewer())
@@ -1147,9 +1463,15 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
                     // and "g i" is two
                     let letters: Vec<&str> = key.split_whitespace().collect();
                     let chord = letters.join(" ");
-                    if letters.is_empty() || letters.iter().any(|letter| letter.chars().count() != 1) {
+                    // an element is a letter, or a key written the way a key is written, so a
+                    // chord can begin with ctrl+x or f2 and not only with a letter
+                    if letters.is_empty()
+                        || letters
+                            .iter()
+                            .any(|letter| letter.chars().count() != 1 && Key::parse(letter).is_none())
+                    {
                         warnings.push(format!(
-                            "leader_chords: {key} is not one letter or a chord like \"g i\""
+                            "leader_chords: {key} is not a key or a chord like \"g i\""
                         ));
                         continue;
                     }
@@ -1184,6 +1506,50 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
                 keymap.leader = leader;
                 continue;
             }
+            // the keys that belong to one overlay: a table per overlay, a line per binding
+            if name == "scope" {
+                let Some(scopes) = value.as_table() else {
+                    warnings.push(
+                        "scope should be a table of tables, like [scope.inbox] then forget_row = [\"delete\"]"
+                            .to_owned(),
+                    );
+                    continue;
+                };
+                for (scope, entries) in scopes {
+                    let Some(entries) = entries.as_table() else {
+                        warnings.push(format!("scope.{scope} should be a table"));
+                        continue;
+                    };
+                    for (name, target) in entries {
+                        let Some(binding) = Binding::from_name(name) else {
+                            warnings.push(format!("scope.{scope}: no such binding: {name}"));
+                            continue;
+                        };
+                        if !binding.scopes().contains(&scope.as_str()) {
+                            warnings.push(format!(
+                                "scope.{scope}: {} does not belong to {scope}",
+                                binding.name()
+                            ));
+                            continue;
+                        }
+                        let Some(list) = target.as_array() else {
+                            warnings.push(format!("scope.{scope}: {name} should be a list of keys"));
+                            continue;
+                        };
+                        let mut keys = Vec::new();
+                        for entry in list {
+                            match entry.as_str().and_then(Key::parse) {
+                                Some(key) => keys.push(key),
+                                None => warnings.push(format!(
+                                    "scope.{scope}: {name} has a key that is not text, or not a key i know"
+                                )),
+                            }
+                        }
+                        keymap.set(binding, keys);
+                    }
+                }
+                continue;
+            }
             let Some(binding) = Binding::from_name(&name) else {
                 warnings.push(format!("no such binding: {name}"));
                 continue;
@@ -1204,6 +1570,13 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
                 }
             }
             keymap.set(binding, keys);
+        }
+        // a box with no way out is a trap, so the key that closes one cannot be taken away
+        // with nothing put in its place: the file may move it, and where it lands is checked
+        // below, but it cannot leave it empty
+        if keymap.keys(Binding::Dismiss).is_empty() {
+            keymap.set(Binding::Dismiss, vec![Key { code: KeyCode::Esc, ctrl: false, alt: false }]);
+            warnings.push("dismiss had no key of its own, so esc is back: a box with no way out is a trap".to_owned());
         }
         for (key, first, second) in keymap.conflicts() {
             warnings.push(format!(
@@ -1236,6 +1609,11 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         );
         let mut group = "";
         for binding in Binding::ALL {
+            // a key that belongs to one overlay is written in that overlay's table below, not
+            // among the keys that work everywhere
+            if !binding.scopes().is_empty() {
+                continue;
+            }
             if binding.group() != group {
                 group = binding.group();
                 out.push_str(&format!("\n# {group}\n"));
@@ -1264,6 +1642,34 @@ set(Binding::ShareScreen, &[plain(KeyCode::Char('s'))]);
         );
         for ((prefix, letter), binding) in &self.chords {
             out.push_str(&format!("\"{prefix} {letter}\" = \"{}\"\n", binding.name()));
+        }
+        // the keys that belong to one overlay, in that overlay's own table: a key that is only
+        // read with a list open would be a lie in the table above
+        let mut scopes: Vec<&str> = Binding::ALL
+            .iter()
+            .flat_map(|binding| binding.scopes().iter().copied())
+            .collect();
+        scopes.sort_unstable();
+        scopes.dedup();
+        if !scopes.is_empty() {
+            out.push_str(
+                "\n# keys that belong to one overlay, read only while it is open.\n\
+                 # [scope.inbox] then delete = [\"delete\"]\n",
+            );
+        }
+        for scope in scopes {
+            out.push_str(&format!("\n[scope.{scope}]\n"));
+            for binding in Binding::ALL
+                .iter()
+                .filter(|binding| binding.scopes().contains(&scope))
+            {
+                let keys: Vec<String> = self
+                    .keys(*binding)
+                    .iter()
+                    .map(|key| format!("\"{}\"", key.label()))
+                    .collect();
+                out.push_str(&format!("{} = [{}]\n", binding.name(), keys.join(", ")));
+            }
         }
         out
     }
@@ -1389,6 +1795,42 @@ mod tests {
     }
 
     #[test]
+    fn a_key_that_belongs_to_one_overlay_is_read_only_there_and_written_there() {
+        let keymap = Keymap::defaults();
+        let delete = KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE);
+        assert_eq!(
+            keymap.lookup_in_scope(&delete, "inbox"),
+            Some(Binding::ForgetRow),
+            "the inbox reads delete"
+        );
+        assert_eq!(
+            keymap.lookup_in_scope(&delete, "palette"),
+            None,
+            "another overlay does not"
+        );
+        assert_eq!(keymap.lookup_in_scope(&delete, ""), None, "and no screen does");
+        // the file puts it in the overlay's own table, not among the keys that work everywhere
+        let text = keymap.to_toml();
+        // forget_row is read by two lists - the inbox and the answers list - so the file writes
+        // it once under each of their tables and nowhere else. this asked for one, which is the
+        // count for a binding only one list reads
+        assert_eq!(
+            text.matches("forget_row").count(),
+            2,
+            "written once under each overlay that reads it: {text}"
+        );
+        let at = text.find("[scope.inbox]").expect("the overlay's own table");
+        assert!(text[at..].contains("forget_row"), "and under that heading");
+        let (back, warnings) = Keymap::from_toml(&text);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(
+            back.lookup_in_scope(&delete, "inbox"),
+            Some(Binding::ForgetRow),
+            "and it is read back"
+        );
+    }
+
+    #[test]
     fn a_binding_that_only_runs_from_a_chord_shows_its_chord() {
         let keymap = Keymap::defaults();
         assert_eq!(
@@ -1496,6 +1938,13 @@ mod tests {
     }
 
     #[test]
+    fn the_key_that_closes_a_box_cannot_be_taken_away() {
+        let (keymap, warnings) = Keymap::from_toml("dismiss = []\n");
+        assert!(warnings.iter().any(|warning| warning.contains("no way out")), "{warnings:?}");
+        assert_eq!(keymap.keys(Binding::Dismiss), vec![Key { code: KeyCode::Esc, ctrl: false, alt: false }], "esc is back");
+    }
+
+    #[test]
     fn broken_toml_falls_back_to_the_defaults() {
         let (keymap, warnings) = Keymap::from_toml("quit = [\n");
         assert_eq!(warnings.len(), 1);
@@ -1527,5 +1976,29 @@ mod tests {
         assert!(!second.created);
         assert_eq!(second.keymap, Keymap::defaults());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_leader_can_draw_the_screen_again() {
+        let keymap = Keymap::defaults();
+        assert_eq!(keymap.leader_step("l"), LeaderStep::Run(Binding::Redraw));
+        // and it is in the window, so somebody can find it without knowing it
+        assert!(keymap.leader().contains_key("l"));
+    }
+
+    #[test]
+    fn redrawing_is_ctrl_l_and_nothing_else_wants_it() {
+        let keymap = Keymap::defaults();
+        let keys = keymap.keys(Binding::Redraw);
+        assert_eq!(keys.len(), 1, "one key draws the screen again");
+        let key = keys[0];
+        assert_eq!(key.code, KeyCode::Char('l'));
+        assert!(key.ctrl && !key.alt, "ctrl+l, so it does not fight the pane keys");
+        let taken = Binding::ALL
+            .into_iter()
+            .filter(|binding| *binding != Binding::Redraw)
+            .flat_map(|binding| keymap.keys(binding).to_vec())
+            .any(|other| other.code == key.code && other.ctrl == key.ctrl && other.alt == key.alt);
+        assert!(!taken, "ctrl+l is already spoken for");
     }
 }

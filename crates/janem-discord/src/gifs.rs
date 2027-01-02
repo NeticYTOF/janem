@@ -103,6 +103,42 @@ fn parse_one(item: &Value) -> Option<Gif> {
     Some(Gif { id, title, url, preview, width: size("width", 0), height: size("height", 1) })
 }
 
+/// a category the picker's strip offers, with the gif that stands for it
+///
+/// discord's `/gifs/trending` answer carries both: the names to put in the strip and one gif
+/// per category to draw beside it
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GifCategory {
+    /// what it is called, which is also the word a search for it uses
+    pub name: String,
+    /// the small gif that stands for it, empty when the answer carried none
+    pub preview: String,
+}
+
+/// read the categories out of what `/gifs/trending` returns
+///
+/// a category with no name is nothing anybody can pick, so it is dropped rather than shown
+/// as a blank in the strip
+pub fn parse_categories(body: &Value) -> Vec<GifCategory> {
+    let Some(categories) = body.get("categories").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    categories
+        .iter()
+        .filter_map(|item| {
+            let name = item.get("name").and_then(Value::as_str)?.trim().to_owned();
+            (!name.is_empty()).then(|| GifCategory {
+                name,
+                preview: item
+                    .get("src")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,6 +201,32 @@ mod tests {
         assert_eq!(gifs[0].url, "https://static.klipy.com/a.gif");
         assert_eq!(gifs[0].preview, "https://static.klipy.com/a-small.gif");
         assert_eq!(gifs[0].dims(), "220x229");
+    }
+
+    #[test]
+    fn the_strip_reads_the_categories_out_of_trending() {
+        let categories = parse_categories(&json!({
+            "categories": [
+                { "name": "reactions", "src": "https://media.tenor.com/one.gif" },
+                { "name": "   ", "src": "https://media.tenor.com/blank.gif" },
+                { "name": " good morning " },
+                { "src": "https://media.tenor.com/no-name.gif" }
+            ],
+            "gifs": []
+        }));
+        assert_eq!(categories.len(), 2, "{categories:?}");
+        assert_eq!(categories[0].name, "reactions");
+        assert_eq!(categories[0].preview, "https://media.tenor.com/one.gif");
+        // a category the answer gave no picture for still names something to search for
+        assert_eq!(categories[1].name, "good morning");
+        assert_eq!(categories[1].preview, "");
+    }
+
+    #[test]
+    fn a_body_with_no_categories_is_an_empty_strip_not_a_crash() {
+        assert!(parse_categories(&json!({})).is_empty());
+        assert!(parse_categories(&json!({ "categories": "nope" })).is_empty());
+        assert!(parse_categories(&json!({ "categories": [] })).is_empty());
     }
 
     #[test]

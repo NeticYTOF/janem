@@ -191,7 +191,7 @@ pub fn snapshot(
         }));
 
         // no guild means the dm rail is selected, and the channel list is the dms
-        let channels = match guild {
+        let mut channels: Vec<ChannelRow> = match guild {
             Some(guild_id) => cache
                 .channels(guild_id)
                 .into_iter()
@@ -201,6 +201,17 @@ pub fn snapshot(
                 .collect(),
             None => dms.iter().map(|channel| channel_row(cache, channel)).collect(),
         };
+
+        // a channel this account may not view is listed as shut rather than left out: leaving
+        // it out says the room is not there, and somebody then hunts for a room that is right there
+        if let Some(guild_id) = guild {
+            let shut = cache
+                .closed_channels(guild_id)
+                .into_iter()
+                .filter(|channel| !matches!(channel.kind, 10..=12))
+                .map(|channel| channel_row(cache, channel));
+            channels.extend(shut);
+        }
 
         // the emoji of the server being read, so a picker can offer what people here
         // actually use rather than only the unicode table
@@ -270,6 +281,8 @@ pub fn snapshot(
                                 .or_else(|| member.user.as_ref().map(|u| u.display_name().to_owned()))
                                 .unwrap_or_else(|| "someone".to_owned()),
                             username: member.user.as_ref().map(|u| u.username.clone()).unwrap_or_default(),
+                            nick: member.nick.clone(),
+                            avatar: member.user.as_ref().and_then(|u| u.avatar.clone()),
                             status: cache.presence(guild_id, user_id).to_owned(),
                             role_color,
                             bot: member.user.as_ref().and_then(|u| u.bot).unwrap_or(false),
@@ -327,6 +340,11 @@ pub fn snapshot(
         };
 
         Snapshot {
+            onboarding: guild
+                .and_then(|guild| cache.onboarding(guild))
+                .map(<[_]>::to_vec)
+                .unwrap_or_default(),
+            onboarding_owed: guild.is_some_and(|guild| cache.owes_onboarding(guild)),
             connection: connection_of(connection),
             me: cache.me().map(|u| u.display_name().to_owned()).unwrap_or_default(),
             me_id: me.map(|id| id.to_string()).unwrap_or_default(),
@@ -338,6 +356,7 @@ pub fn snapshot(
             pins: Vec::new(),
         stickers: Vec::new(),
         gifs: Vec::new(),
+        gif_categories: Vec::new(),
         commands: Vec::new(),
         posts: Vec::new(),
         // a thread hangs off a channel, and the header says which one
@@ -364,11 +383,41 @@ pub fn snapshot(
                     .unwrap_or_default(),
                 parent_id: thread.parent_id.map(|id| id.to_string()).unwrap_or_default(),
                 unread: cache.is_unread(thread.id),
+                messages: thread.message_count,
+                people: thread.member_count,
+                // the reactions on that same message: the row already reads it for what it
+                // said, so what people made of it comes from the same place
+                reactions: thread
+                    .last_message_id
+                    .and_then(|id| cache.message(thread.id, id))
+                    .and_then(|message| message.reactions.as_ref())
+                    .map(|reactions| reactions.iter().map(|one| one.count).sum())
+                    .unwrap_or(0),
+                // a post carries the ids of its forum's tags, and the row says the names
+                tags: thread
+                    .parent_id
+                    .and_then(|id| cache.channel(id))
+                    .map(|forum| {
+                        thread
+                            .applied_tags
+                            .iter()
+                            .filter_map(|tag| forum.available_tags.iter().find(|known| &known.id == tag))
+                            .map(|known| known.name.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default(),
                 // the newest message in the thread, which is what the browser sorts by.
                 // a thread with no message yet has nothing to sort on
                 last: thread
                     .last_message_id
                     .map(|id| id.to_string())
+                    .unwrap_or_default(),
+                // the whole of it: the row fits what it has room for, and a card cut here
+                // is a card that cannot show more of the words however wide it is
+                last_words: thread
+                    .last_message_id
+                    .and_then(|id| cache.message(thread.id, id))
+                    .map(|message| message.content.trim().to_owned())
                     .unwrap_or_default(),
             })
             .collect(),
@@ -394,6 +443,8 @@ pub fn snapshot(
                     joined: None,
                     name: user.display_name().to_owned(),
                     username: user.username.clone(),
+                    nick: None,
+                    avatar: user.avatar.clone(),
                     status: cache.around(user.id).unwrap_or("offline").to_owned(),
                     role_color: None,
                     role_position: 0,
@@ -441,7 +492,7 @@ pub fn connection_of(state: &ConnectionState) -> Connection {
         ConnectionState::Offline { reason } => Connection::Offline {
             reason: reason.clone(),
         },
-        ConnectionState::AuthFailed { .. } => Connection::AuthFailed,
+        ConnectionState::AuthFailed { reason } => Connection::AuthFailed { reason: reason.clone() },
     }
 }
 
@@ -452,11 +503,17 @@ fn channel_row(cache: &janem_discord::Cache, channel: &Channel) -> ChannelRow {
         _ => None,
     };
     ChannelRow {
+        closed: cache.closed(channel.id),
         id: channel.id.to_string(),
         name: channel.display_name(),
         is_category: channel.is_category(),
         is_voice: channel.is_spoken(),
         is_forum: channel.is_forum(),
+        // an announcement channel is one the server posts in, not one people talk in
+        is_news: channel.kind == 5,
+        is_stage: channel.kind == 13,
+        // a group dm is one with more than one person in it, and its name is the people
+        is_group: channel.kind == 3 || channel.recipients.as_ref().is_some_and(|people| people.len() > 1),
         unread: cache.is_unread(channel.id),
         slow_mode: channel.rate_limit_per_user.unwrap_or(0) as u64,
         around: person.and_then(|person| cache.around(person)),
@@ -520,6 +577,7 @@ fn fold_away(row: &mut MessageRow, why: &str) {
     row.reactions.clear();
     row.reacted.clear();
     row.reaction_ids.clear();
+    row.reactions_mine.clear();
     row.attachments.clear();
     row.attachment_urls.clear();
     row.poll_answers.clear();
@@ -551,6 +609,7 @@ fn message_row(message: &Message, me: Option<UserId>) -> MessageRow {
             .flatten()
             .map(|reaction| reaction.emoji.id.map(|id| id.to_string()))
             .collect(),
+        reactions_mine: message.reactions.iter().flatten().map(|reaction| reaction.me).collect(),
         id: message.id.to_string(),
         author: message.author.display_name().to_owned(),
         // what a webhook sends has an id that is nobody's
@@ -726,8 +785,12 @@ fn extras(message: &Message) -> Vec<String> {
         }
         card.retain(|line| !line.trim().is_empty());
         if card.len() > most {
-            card.truncate(most - 1);
-            card.push("\u{2026}".to_owned());
+            // the card keeps one of its rows for the ellipsis, and a budget of no rows at all
+            // keeps none rather than subtracting below zero
+            card.truncate(most.saturating_sub(1));
+            if most > 0 {
+                card.push("\u{2026}".to_owned());
+            }
         }
         // several cards on one message share the room, and the first has the most to say
         let room = 32usize.saturating_sub(lines.len());
@@ -837,15 +900,18 @@ fn poll_bar(count: f64, total: f64) -> String {
 /// one string on one line, cut with an ellipsis at `max`
 fn shorten(text: &str, max: usize) -> String {
     let flat = text.replace(['\r', '\n'], " ");
-    let mut out = String::with_capacity(flat.len().min(max));
-    for ch in flat.chars() {
-        if out.chars().count() >= max {
+    // where the cut falls is counted once, not once per character: this runs for every row of
+    // every message on every frame, and counting the output again each time is the square of the
+    // message's length - a long post was thousands of times more work than a short one
+    match flat.char_indices().nth(max) {
+        Some((at, _)) => {
+            let mut out = String::with_capacity(at + 3);
+            out.push_str(&flat[..at]);
             out.push('\u{2026}');
-            break;
+            out
         }
-        out.push(ch);
+        None => flat,
     }
-    out
 }
 
 /// an iso timestamp as a 12 hour clock time, in the machine's local zone
@@ -863,6 +929,23 @@ pub fn human_size(bytes: u64) -> Option<String> {
         }
         _ => format!("{:.1} GB", bytes as f64 / (1000.0 * 1000.0 * 1000.0)),
     })
+}
+
+#[cfg(test)]
+mod shorten_tests {
+    use super::shorten;
+
+    #[test]
+    fn a_line_is_cut_at_the_same_place_however_long_it_is() {
+        assert_eq!(shorten("abcdef", 3), "abc\u{2026}");
+        assert_eq!(shorten("abc", 3), "abc", "a line that fits is left alone");
+        assert_eq!(shorten("ab\ncd", 10), "ab cd", "a newline becomes a space");
+        assert_eq!(shorten("ab\r\ncd", 10), "ab  cd", "and a carriage return with it");
+        // the same answer for a body a hundred thousand characters long, which is the one that
+        // used to be counted out again for every character
+        assert_eq!(shorten(&"x".repeat(100_000), 5), "xxxxx\u{2026}");
+        assert_eq!(shorten("", 5), "");
+    }
 }
 
 #[cfg(test)]
@@ -890,7 +973,9 @@ fn with_times(content: &str) -> String {
         out.push_str(before);
         let said = from.find('>').and_then(|end| {
             let mut parts = from[3..end].split(':');
-            let when = Local.timestamp_opt(parts.next()?.parse().ok()?, 0).single()?;
+            // the hour the clocks go back has two of every minute, and `single` gives up on both of
+    // them: a message from that hour would have no time on it at all
+    let when = Local.timestamp_opt(parts.next()?.parse().ok()?, 0).earliest()?;
             let (day, seconds) = match parts.next() {
                 Some("t") => ("", false),
                 Some("T") => ("", true),
@@ -947,11 +1032,17 @@ pub fn use_24_hours(on: bool) {
     HOURS24.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// the shape a clock takes, given the setting. it is a function of its own so it can be
+/// tested without the process-wide flag the running client sets
+fn form(hours24: bool) -> &'static str {
+    if hours24 { "%H:%M" } else { "%-I:%M %p" }
+}
+
 pub fn clock(timestamp: &str) -> String {
     use chrono::{DateTime, Local};
     match DateTime::parse_from_rfc3339(timestamp) {
         Ok(parsed) => {
-            let form = if HOURS24.load(std::sync::atomic::Ordering::Relaxed) { "%H:%M" } else { "%-I:%M %p" };
+            let form = form(HOURS24.load(std::sync::atomic::Ordering::Relaxed));
             parsed.with_timezone(&Local).format(form).to_string().to_lowercase()
         }
         Err(_) => String::new(),
@@ -1254,13 +1345,37 @@ mod extras_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_refused_session_keeps_the_words_discord_used() {
+        let state = janem_discord::ConnectionState::AuthFailed {
+            reason: "closed 4004".to_owned(),
+        };
+        assert_eq!(
+            super::connection_of(&state),
+            crate::app::Connection::AuthFailed {
+                reason: "closed 4004".to_owned(),
+            },
+            "the reason is what the sign-in screen says, so it has to survive the trip"
+        );
+    }
+
     use super::*;
 
     #[test]
-    fn a_timestamp_becomes_a_lowercase_twelve_hour_clock() {
+    fn a_timestamp_becomes_a_lowercase_clock() {
+        // which hours are shown is one flag for the whole process, and the other tests in
+        // this binary can turn it over while this one runs, so what is asked for here is the
+        // shape every clock has. the choice itself is tested below, where nothing can move
         let text = clock("2026-12-20T17:41:00+00:00");
-        assert!(text.ends_with("pm") || text.ends_with("am"), "{text}");
         assert!(!text.contains('T'), "{text}");
+        assert!(!text.chars().any(|c| c.is_ascii_uppercase()), "{text}");
+        assert!(text.contains(':'), "{text}");
+    }
+
+    #[test]
+    fn the_hour_form_follows_the_setting() {
+        assert_eq!(super::form(true), "%H:%M");
+        assert_eq!(super::form(false), "%-I:%M %p");
     }
 
     #[test]

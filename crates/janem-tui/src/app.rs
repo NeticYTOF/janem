@@ -1,4 +1,4 @@
-//! View state: everything the interface owns, and nothing the backend owns.
+﻿//! View state: everything the interface owns, and nothing the backend owns.
 //!
 //! The interface never reads a socket and never holds a second copy of discord
 //! state. It draws from a [`Snapshot`], which the backend adapter fills from the
@@ -41,8 +41,11 @@ pub enum Connection {
         /// why it stopped, in the backend's words
         reason: String,
     },
-    /// the token is dead
-    AuthFailed,
+    /// the token is dead, and this is what the backend said when it found out
+    AuthFailed {
+        /// why, in the backend's words
+        reason: String,
+    },
 }
 
 impl Connection {
@@ -53,9 +56,24 @@ impl Connection {
             Self::Ready => "ready",
             Self::Reconnecting { .. } => "reconnecting",
             Self::Offline { .. } => "offline",
-            Self::AuthFailed => "auth failed",
+            Self::AuthFailed { .. } => "auth failed",
         }
     }
+}
+
+/// how a notice reads
+///
+/// a card that says a message was sent and a card that says it was not are not the same
+/// news, and the colour of the card is the fastest way to say which is which
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Notice {
+    /// just news
+    #[default]
+    Said,
+    /// something worked
+    Done,
+    /// something did not
+    Wrong,
 }
 
 /// one row in the server rail
@@ -139,6 +157,12 @@ pub struct ChannelRow {
     pub is_voice: bool,
     /// a forum, where the posts are threads rather than messages
     pub is_forum: bool,
+    /// an announcement channel, which the server posts in and people read
+    pub is_news: bool,
+    /// a stage channel, where a few speak and everybody else listens
+    pub is_stage: bool,
+    /// a dm with more than one person in it, so its name is a list of names rather than one
+    pub is_group: bool,
     /// unread
     pub unread: bool,
     /// mentions
@@ -148,6 +172,9 @@ pub struct ChannelRow {
     /// whether the person this is a conversation with is around, when it is one with a person
     /// and discord has said
     pub around: Option<&'static str>,
+    /// a channel this account may not view. it is listed, because a room that is there and
+    /// shut is a different thing from one that is not there, and it cannot be read
+    pub closed: bool,
 }
 
 /// a thread the server says is active, as the switcher lists it
@@ -167,6 +194,18 @@ pub struct ThreadRow {
     /// ids are snowflakes, so a list can put the thread that moved last at the top
     /// without asking any clock what time it is
     pub last: String,
+    /// what that message said, so the list reads as conversations rather than names. the id
+    /// above is for sorting; this is for reading
+    pub last_words: String,
+    /// how many messages it holds, when the server has said. a thread nobody has written in
+    /// says nothing rather than saying zero
+    pub messages: Option<u32>,
+    /// how many people are in it, when the server has said
+    pub people: Option<u32>,
+    /// the tags the forum it was posted in puts on it, by name
+    pub tags: Vec<String>,
+    /// how many reactions the newest message has, across every emoji
+    pub reactions: u32,
 }
 
 /// one file janem went and fetched, and where it stands
@@ -179,15 +218,27 @@ pub struct DownloadRow {
 }
 
 /// how a fetch ended
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DownloadState {
-    /// asked for, and nothing has come back yet
-    #[default]
-    Fetching,
+    /// asked for, and this much of it has come; the whole file too, when the server said how
+    /// big it is
+    Fetching {
+        /// the bytes here now
+        got: u64,
+        /// the bytes there will be, when the server said
+        total: Option<u64>,
+    },
     /// on disk, at this path
     Saved(String),
     /// it did not land, and this is why
     Failed(String),
+}
+
+impl Default for DownloadState {
+    /// a row is fetching from the moment it is made, with nothing come yet
+    fn default() -> Self {
+        DownloadState::Fetching { got: 0, total: None }
+    }
 }
 
 /// one post in a forum, as the channel list draws it
@@ -305,9 +356,21 @@ pub struct MessageRow {
     pub names: Vec<(String, String)>,
     /// the emoji of each reaction, when somebody made it: its id
     pub reaction_ids: Vec<Option<String>>,
+    /// which of them the signed-in account made, in the same order as `reacted`, so picking
+    /// one you already made takes it off instead of putting it on a second time
+    pub reactions_mine: Vec<bool>,
 }
 
 impl MessageRow {
+    /// did the account already react with this one, given as it is sent: `name:id` for a
+    /// custom emoji and the glyph for a unicode one
+    pub fn reacted_with(&self, emoji: &str) -> bool {
+        self.reacted
+            .iter()
+            .enumerate()
+            .any(|(at, (_, sent))| sent == emoji && self.reactions_mine.get(at).copied().unwrap_or(false))
+    }
+
     /// is there a spoiler in it: words, a card, or a picture
     pub fn hides(&self) -> bool {
         crate::markdown::hides(&self.body)
@@ -359,6 +422,61 @@ impl Autocomplete {
     }
 }
 
+/// the questions a server asks when somebody joins: one row for each, with the answers it
+/// offers under it. a question the server insists on says so, because that is the one holding
+/// the box shut
+fn onboarding_items(app: &App) -> Vec<OverlayItem> {
+    let mut rows = Vec::new();
+    for prompt in &app.snapshot.onboarding {
+        rows.push(OverlayItem {
+            label: format!(
+                "{}{}",
+                prompt.title,
+                if prompt.required { " (must answer)" } else { "" }
+            ),
+            key: None,
+            description: Some(if prompt.dropdown { "one of these".to_owned() } else { "any of these".to_owned() }),
+        });
+        for option in &prompt.options {
+            let ticked = app
+                .onboarding_picks
+                .get(&prompt.id)
+                .is_some_and(|picked| picked.iter().any(|id| *id == option.id));
+            rows.push(OverlayItem {
+                label: format!("{}{}", if ticked { "\u{2713} " } else { "  " }, option.title),
+                key: None,
+                description: Some(gives(option)),
+            });
+        }
+    }
+    // the answers are ticked here and cannot be sent: the last row says so rather than a key
+    // that looks like it sends and does nothing
+    rows.push(OverlayItem {
+        label: "send these answers".to_owned(),
+        key: None,
+        description: Some("discord publishes no way to record them".to_owned()),
+    });
+    rows
+}
+
+/// what taking an answer gives, in the words a person reads
+fn gives(option: &janem_discord::PromptOption) -> String {
+    let mut parts = Vec::new();
+    for (count, one, many) in [
+        (option.roles.len(), "role", "roles"),
+        (option.channels.len(), "channel", "channels"),
+    ] {
+        if count > 0 {
+            parts.push(format!("{count} {}", if count == 1 { one } else { many }));
+        }
+    }
+    if parts.is_empty() {
+        "gives nothing extra".to_owned()
+    } else {
+        format!("gives {}", parts.join(", "))
+    }
+}
+
 /// the day a message belongs to, in the words a person thinks in
 ///
 /// today and yesterday are said as words, because that is how someone reading a
@@ -367,7 +485,9 @@ impl Autocomplete {
 /// which is a message that came from somewhere that does not say
 pub fn day_label(at: i64, now: i64) -> String {
     use chrono::{Datelike, Local, TimeZone};
-    let Some(when) = Local.timestamp_opt(at, 0).single() else {
+    // the hour the clocks go back has two of every minute, and `single` gives up on both of
+    // them: a message from that hour would have no day over it at all
+    let Some(when) = Local.timestamp_opt(at, 0).earliest() else {
         return String::new();
     };
     let day = when.date_naive();
@@ -437,6 +557,10 @@ pub struct MemberRow {
     pub name: String,
     /// the name of the account, which somebody may know them by instead
     pub username: String,
+    /// what this server calls them, when it calls them something else
+    pub nick: Option<String>,
+    /// the hash of the picture on the account, when there is one
+    pub avatar: Option<String>,
     /// online, idle, dnd or offline
     pub status: String,
     /// role colour, when the member has one
@@ -478,6 +602,15 @@ pub struct ChoiceSearch {
     pub shut: bool,
 }
 
+/// where the search box looks: the channel being read, the whole server, or the people in it
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SearchScope {
+    #[default]
+    Channel,
+    Server,
+    People,
+}
+
 /// everything the interface draws, in one plain struct
 #[derive(Debug, Clone, Default)]
 pub struct Snapshot {
@@ -495,6 +628,10 @@ pub struct Snapshot {
     pub messages: Vec<MessageRow>,
     /// the messages something is missing right after, which is asked for on the way across
     pub gaps: Vec<String>,
+    /// the questions the server under the cursor asks when somebody joins
+    pub onboarding: Vec<janem_discord::Prompt>,
+    /// and whether one of them is still owed, which is what holds the box shut
+    pub onboarding_owed: bool,
     /// how much discord takes in one message here. it refuses more, so the box counts towards
     /// it and the send stops short of the refusal rather than finding out after
     pub limits: janem_discord::Limits,
@@ -515,6 +652,8 @@ pub struct Snapshot {
     pub pins: Vec<(String, String)>,
     /// gifs for the picker, as (title, the url to send, how big it is)
     pub gifs: Vec<(String, String, String)>,
+    /// the categories the picker's strip offers, by name, in the order the server put them
+    pub gif_categories: Vec<String>,
     /// stickers for the picker, as (the line to show, the id to send)
     pub stickers: Vec<(String, String)>,
     /// the slash commands this channel offers, in the order discord lists them
@@ -814,7 +953,27 @@ fn settings_items(app: &App) -> Vec<OverlayItem> {
         ),
         line("servers", app.snapshot.guilds.len().to_string()),
         line("channels here", app.snapshot.channels.iter().filter(|row| !row.is_category).count().to_string()),
-        line("images", crate::media::pictures_line(app.sharp.borrow().how())),
+        OverlayItem {
+            label: "images".to_owned(),
+            key: Some("enter".to_owned()),
+            // what is asked for, rather than what was resolved when the terminal was last
+            // asked: the row is the setting, and it has to say what the arrows just did. the
+            // key column is narrow, so the arrows are said here rather than cut to a letter
+            description: Some(format!(
+                "{} - left and right move it",
+                crate::media::pictures_line(crate::media::terminal(&app.images).0)
+            )),
+        },
+        OverlayItem {
+            label: "playing".to_owned(),
+            key: Some("enter".to_owned()),
+            // what discord shows under the account's name, and nothing when it has said nothing
+            description: Some(
+                app.playing_now
+                    .clone()
+                    .unwrap_or_else(|| "nothing - enter says what you are playing".to_owned()),
+            ),
+        },
     ];
     // the two that can be changed right here, with the value they have now
     items.push(OverlayItem {
@@ -884,6 +1043,16 @@ fn settings_items(app: &App) -> Vec<OverlayItem> {
             "off - the microphone sends what it hears".to_owned()
         }),
     });
+    // the servers have a width the keys can change; this is the row that says so and
+    // cycles it, so the key and the file are not the only ways
+    items.push(OverlayItem {
+        label: "servers wide".to_owned(),
+        key: Some("enter".to_owned()),
+        description: Some(format!(
+            "{} columns now, enter cycles them",
+            crate::ui::grid::rail_cells(app.rail_width.get(), app.regions.get().window)
+        )),
+    });
     items.push(OverlayItem {
         label: "motion".to_owned(),
         key: Some("enter".to_owned()),
@@ -893,8 +1062,23 @@ fn settings_items(app: &App) -> Vec<OverlayItem> {
             "off - everything is simply there".to_owned()
         }),
     });
+    // the key that talks in a call, taken here rather than only by editing the file
+    items.push(OverlayItem {
+        label: "talk key".to_owned(),
+        key: Some("enter".to_owned()),
+        description: Some(format!(
+            "{}, enter to press another",
+            app.keymap.keys_label(crate::keymap::Binding::PushToTalk)
+        )),
+    });
     for (label, on, when_on, when_off) in [
         ("24 hour time", app.settings.clock24, "on - 17:05", "off - 5:05 pm"),
+        (
+            "one click opens",
+            app.settings.one_click,
+            "on - a click goes in",
+            "off - a click only picks it",
+        ),
         ("pictures", app.settings.pictures, "on - drawn under the message", "off - named, and o opens them"),
         ("send typing", app.settings.typing, "on - others see the dots", "off - nobody is told"),
     ] {
@@ -962,10 +1146,11 @@ fn settings_items(app: &App) -> Vec<OverlayItem> {
 pub(crate) fn settings_group(label: &str) -> (u8, &'static str) {
     match label {
         "account" | "status" | "custom status" | "sign out" => (0, "you"),
-        "theme" | "scenery" | "motion" | "single colours" => (1, "look"),
+        "theme" | "scenery" | "motion" | "single colours" | "servers wide" => (1, "look"),
+        "one click opens" => (2, "messages"),
         "pictures" | "24 hour time" | "send typing" | "messages kept" => (2, "messages"),
         "notifications" | "noise filter" => (3, "sound and alerts"),
-        "keys" | "keymap problems" | "keymap problem" | "reload keys" => (4, "keys"),
+        "keys" | "keymap problems" | "keymap problem" | "reload keys" | "talk key" => (4, "keys"),
         _ => (5, "about"),
     }
 }
@@ -1002,6 +1187,15 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
             description: (!member.roles.is_empty()).then(|| member.roles.join(", ")),
         },
     ];
+    // the handle is how somebody finds the account, and it is not the name: a card that only
+    // says "aarav" leaves nothing to type into a search
+    if !member.username.is_empty() && member.username != member.name {
+        items.push(OverlayItem {
+            label: format!("@{}", member.username),
+            key: None,
+            description: None,
+        });
+    }
     let doing = member.doing.lines().map(|line| OverlayItem {
         // never the row's own words, because what a row does goes by those
         label: "now".to_owned(),
@@ -1018,7 +1212,7 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
         OverlayItem {
             label: "start a group dm".to_owned(),
             key: Some("enter".to_owned()),
-            description: Some("pick people, then start it".to_owned()),
+            description: Some("pick people".to_owned()),
         },
         OverlayItem {
             label: "mention".to_owned(),
@@ -1029,13 +1223,13 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
         OverlayItem {
             label: "full profile".to_owned(),
             key: Some("enter".to_owned()),
-            description: Some("bio, servers you share, your note".to_owned()),
+            description: Some("bio and servers".to_owned()),
         },
         OverlayItem {
             label: "copy user id".to_owned(),
             key: Some("enter".to_owned()),
             // the id itself is not shown: it is long, and it is going to the clipboard
-            description: Some("for a report or a link".to_owned()),
+            description: Some("to report or link".to_owned()),
         },
     ]);
 
@@ -1057,35 +1251,78 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
         items.push(OverlayItem {
             label: "change your bio".to_owned(),
             key: Some("enter".to_owned()),
-            description: Some("empty clears it".to_owned()),
+            // the whole of it on one line, its own lines kept apart by a mark rather than
+            // dropped: a bio with two lines used to show only the first, and the second was
+            // on nobody's screen. the prompt's line says an empty answer clears it
+            description: Some(match app.me_bio.as_deref() {
+                Some(bio) if !bio.trim().is_empty() => bio
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" \u{00b7} "),
+                _ => "no bio".to_owned(),
+            }),
         });
         items.push(OverlayItem {
             label: "change your name".to_owned(),
             key: Some("enter".to_owned()),
-            description: Some("across discord".to_owned()),
+            // what it is now; the prompt's title says the change goes across discord
+            description: Some(member.name.clone()),
         });
         items.push(OverlayItem {
             label: "change your picture".to_owned(),
             key: Some("enter".to_owned()),
-            description: Some("the path to a png, jpeg, gif or webp".to_owned()),
+            // the row says whether there is one, and the prompt says what to type
+            description: Some(if member.avatar.is_some() {
+                "a picture is set".to_owned()
+            } else {
+                "no picture".to_owned()
+            }),
         });
         items.push(OverlayItem {
             label: "change your pronouns".to_owned(),
             key: Some("enter".to_owned()),
-            description: Some("empty clears them".to_owned()),
+            // what they are, and an empty answer clears them, which the prompt's own line
+            // says; the row that changes this server's own is not this one
+            description: Some(match app.me_pronouns.as_deref() {
+                Some(pronouns) if !pronouns.trim().is_empty() => pronouns.to_owned(),
+                _ => "none set".to_owned(),
+            }),
         });
-        if app.selected_guild().is_some() {
+        if let Some(guild) = app.selected_guild().map(|guild| guild.id.clone()) {
             items.push(OverlayItem {
-                label: "change your nickname here".to_owned(),
+                label: "nickname".to_owned(),
                 key: Some("enter".to_owned()),
-                description: Some("empty puts your name back".to_owned()),
+                // the row changes this server's nickname, so it says what that is now rather
+                // than only what an empty answer does; the prompt's own line carries that
+                description: Some(member.nick.clone().unwrap_or_else(|| "the name on your account".to_owned())),
             });
             items.push(OverlayItem {
-                label: "change your pronouns here".to_owned(),
+                label: "pronouns".to_owned(),
                 key: Some("enter".to_owned()),
-                description: Some("empty clears them".to_owned()),
+                // what this server shows, once it has answered for this server; until then
+                // the row says what an empty answer does, as it did before the fetch existed
+                description: Some(match app.me_guild_pronouns.as_ref() {
+                    Some((answered, pronouns)) if *answered == guild => match pronouns {
+                        Some(pronouns) if !pronouns.trim().is_empty() => pronouns.clone(),
+                        _ => "none set".to_owned(),
+                    },
+                    _ => "empty clears them".to_owned(),
+                }),
             });
         }
+        // the card of the account the client is running is where a person looks for
+        // the way out of it, so the row belongs here and not only in the settings
+        items.push(OverlayItem {
+            label: "sign out".to_owned(),
+            key: Some("enter".to_owned()),
+            description: Some(if app.confirm_signout {
+                "press it again and the session goes".to_owned()
+            } else {
+                "asks first".to_owned()
+            }),
+        });
     }
     if member.bot {
         items.push(OverlayItem {
@@ -1093,6 +1330,27 @@ fn profile_items(app: &App) -> Vec<OverlayItem> {
             key: None,
             description: None,
         });
+    }
+    // your own card is a form with two halves: the account's own fields, which are true
+    // everywhere, and the ones this server keeps for you. tab asks the other half, and
+    // the halves are never on the screen together because one is not the other
+    if member.id == app.snapshot.me_id {
+        items.retain(|item| {
+            let this_server =
+                item.label == "nickname" || item.label == "pronouns";
+            // the way out is not a field of either half, so it is on both
+            item.label == "sign out" || this_server == app.card_here
+        });
+        if app.card_here && app.selected_guild().is_none() {
+            items.insert(
+                0,
+                OverlayItem {
+                    label: "no server open".to_owned(),
+                    key: None,
+                    description: Some("the account's own fields are on the other half".to_owned()),
+                },
+            );
+        }
     }
     items
 }
@@ -1240,6 +1498,41 @@ pub struct OverlayItem {
     pub description: Option<String>,
 }
 
+/// the last few lines of a log file, oldest first
+///
+/// a file that is not there, or that cannot be read, is no lines at all: the box says so
+/// rather than the interface failing to open
+fn log_lines(path: &std::path::Path, most: usize) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let lines: Vec<String> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(str::to_owned)
+        .collect();
+    lines[lines.len().saturating_sub(most)..].to_vec()
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::log_lines;
+
+    #[test]
+    fn the_log_is_read_from_the_end_and_a_missing_one_is_no_lines() {
+        let path = std::env::temp_dir().join(format!("janem-log-{}.txt", std::process::id()));
+        let body: String = (0..12).map(|at| format!("line {at}\n")).collect();
+        std::fs::write(&path, body).expect("a log to read");
+        let lines = log_lines(&path, 8);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(lines.len(), 8, "{lines:?}");
+        assert_eq!(lines.first().map(String::as_str), Some("line 4"));
+        assert_eq!(lines.last().map(String::as_str), Some("line 11"));
+        // a file that is not there is no lines rather than a failure
+        assert!(log_lines(std::path::Path::new("no such file"), 8).is_empty());
+    }
+}
+
 /// which overlay is up
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayKind {
@@ -1259,6 +1552,10 @@ pub enum OverlayKind {
     Answers,
     /// emoji to react with
     Reactions,
+    /// the questions a server asks when somebody joins
+    Onboarding,
+    /// a poll's answers, to tick several and send them together
+    Poll,
     /// one member's card
     Profile,
     /// theme, keys, notifications, cache
@@ -1352,6 +1649,22 @@ impl OverlayKind {
             )
     }
 
+    /// the name this overlay's own keys are filed under, when it has any. an overlay with no
+    /// scope of its own reads no scoped keys
+    pub const fn scope(self) -> &'static str {
+        match self {
+            Self::Inbox => "inbox",
+            Self::Poll => "poll",
+            Self::Profile => "profile",
+            Self::Downloads => "downloads",
+            Self::Threads => "threads",
+            Self::Search => "search",
+            Self::Answers => "answers",
+            Self::RowActions => "rowactions",
+            _ => "",
+        }
+    }
+
     /// the title drawn on the frame
     pub const fn title(self) -> &'static str {
         match self {
@@ -1361,6 +1674,7 @@ impl OverlayKind {
             Self::Links => "links",
             Self::Actions => "message",
             Self::RowActions => "do what",
+            Self::Onboarding => "questions",
             Self::Answers => "found",
             Self::Reactions => "react",
             Self::Profile => "member",
@@ -1389,6 +1703,7 @@ impl OverlayKind {
             Self::MoveToFolder => "put this server in",
             Self::Streams => "sharing here",
             Self::CallAudio => "the call",
+            Self::Poll => "the poll",
         }
     }
 
@@ -1403,10 +1718,15 @@ impl OverlayKind {
         match self {
             Self::Confirm => format!("y deletes it   {close} keeps it"),
             Self::Looks => format!("{pick} keep it   {close} put it back"),
-            Self::Reactions => {
-                format!("{pick} pick   {} pin   {close} close", keymap.first_label(Binding::PinEmoji))
-            }
+            Self::Reactions => format!(
+                "{pick} pick   1-9 pick a row   {} pin   {close} close",
+                keymap.first_label(Binding::PinEmoji)
+            ),
             Self::Prompt => format!("{pick} saves   {close} cancels   empty clears it"),
+            // the settings rows that are levels move with the arrows, and the list says so
+            // once rather than on every row of it
+            Self::Settings => format!("{pick} pick   left and right step a level   {close} close"),
+            Self::Inbox => format!("{pick} go   delete marks it read   {close} close"),
             // a card that only reads has nothing to pick, so it does not offer a key
             // that would do nothing
             Self::Streams | Self::Debug | Self::Keymap => format!("{close} close"),
@@ -1446,6 +1766,9 @@ pub struct Regions {
     pub composer: ratatui::layout::Rect,
     /// the theme's name on the bottom line, the same way: pressing it opens the list
     pub look_button: Option<(u16, u16, u16)>,
+    /// the notice card, when one was drawn: it sits over the conversation, and a click on
+    /// it is not a click on what is under it
+    pub notice_card: Option<ratatui::layout::Rect>,
 }
 
 /// somewhere to go: one channel, in whichever server
@@ -1489,6 +1812,8 @@ pub struct Settings {
     pub messages_per_channel: usize,
     /// the channel last read in each server, so opening a server goes back to it
     pub last_channels: std::collections::BTreeMap<String, String>,
+    /// the server that was open when janem was last used, so it opens on it again
+    pub last_guild: Option<String>,
     /// whether a mention or a dm pops up on the desktop
     pub notifications: bool,
     /// whether the room is taken out of the microphone before it is sent
@@ -1497,6 +1822,8 @@ pub struct Settings {
     pub motion: bool,
     /// whether times are written out of twenty four
     pub clock24: bool,
+    /// whether one click opens a server or a channel, or only puts the cursor on it
+    pub one_click: bool,
     /// whether pictures are fetched and drawn in the conversation
     pub pictures: bool,
     /// whether others are told when something is being typed
@@ -1507,6 +1834,9 @@ pub struct Settings {
     pub account: Option<String>,
     /// the categories of the channel list that are folded shut, by id
     pub folded: Vec<String>,
+    /// the rail's folders somebody left open, by id: every other one starts shut, the way a
+    /// drawer does, and this is what keeps the rail how it was left
+    pub open_folders: Vec<String>,
 }
 
 impl Default for Settings {
@@ -1516,15 +1846,18 @@ impl Default for Settings {
             activity: None,
             messages_per_channel: janem_discord::Config::default().messages_per_channel,
             last_channels: std::collections::BTreeMap::new(),
+        last_guild: None,
             notifications: true,
             noise_suppression: true,
             motion: true,
             clock24: false,
+        one_click: true,
             pictures: true,
             typing: true,
             accounts: Vec::new(),
             account: None,
             folded: Vec::new(),
+            open_folders: Vec::new(),
         }
     }
 }
@@ -1794,6 +2127,45 @@ pub fn playable(row: &MessageRow) -> Option<String> {
 ///
 /// built here rather than in the table so it can offer to go to the message this one
 /// answers, which only exists when it is a reply
+/// a poll's answers as rows that can be ticked, and a last row that sends the ticks
+fn poll_items(app: &App) -> Vec<OverlayItem> {
+    let Some(row) = app.selected_message() else {
+        return Vec::new();
+    };
+    let mut items: Vec<OverlayItem> = row
+        .poll_answers
+        .iter()
+        .map(|(id, text)| OverlayItem {
+            // the tick is the whole of the state, so it is drawn rather than described
+            label: format!(
+                "{} {text}",
+                if app.poll_ticks.contains(id) { "[x]" } else { "[ ]" }
+            ),
+            key: Some("space".to_owned()),
+            description: None,
+        })
+        .collect();
+    if items.is_empty() {
+        return vec![OverlayItem {
+            label: "this message has no poll".to_owned(),
+            key: None,
+            description: None,
+        }];
+    }
+    let count = app.poll_ticks.len();
+    items.push(OverlayItem {
+        // nothing ticked says so, rather than offering to send nothing
+        label: match count {
+            0 => "nothing ticked".to_owned(),
+            1 => "send 1 vote".to_owned(),
+            other => format!("send {other} votes"),
+        },
+        key: Some("enter".to_owned()),
+        description: None,
+    });
+    items
+}
+
 fn action_items(app: &App) -> Vec<OverlayItem> {
     use crate::keymap::Binding;
     use janem_discord::permission;
@@ -1821,6 +2193,11 @@ fn action_items(app: &App) -> Vec<OverlayItem> {
         item("copy message id".to_owned(), Some("I"), None),
         item("translate".to_owned(), Some("T"), None),
     ];
+    // a poll is answered by ticking answers in a list, which is where a poll with more
+    // than one answer to give needs somewhere to be ticked
+    if app.selected_message().is_some_and(|row| !row.poll_answers.is_empty()) {
+        items.push(item("vote on the poll".to_owned(), None, Some("tick one or several")));
+    }
     if let Some(row) = app.selected_message().filter(|row| row.hides()) {
         let (label, at) = if app.covers(row) { ("show what is hidden", 0) } else { ("hide it again", items.len()) };
         items.insert(at, item(label.to_owned(), None, None));
@@ -1866,19 +2243,15 @@ fn action_items(app: &App) -> Vec<OverlayItem> {
 /// nothing, and it shows the action's own key beside it for anyone who would rather
 /// press that
 fn leader_items(app: &App) -> Vec<OverlayItem> {
-    let typed = app.leader_typed.trim();
-    app.keymap
-        .leader()
-        .iter()
-        // while a chord is being typed the window narrows to the ones it could become
-        .filter(|(chord, _)| chord.starts_with(typed))
+    leader_rows(app)
+        .into_iter()
         .map(|(chord, binding)| OverlayItem {
             label: chord.clone(),
             // the chord is the label, so it is not repeated in the key column
             key: None,
-            description: Some(match app.keymap.keys(*binding).first() {
+            description: Some(match app.keymap.keys(binding).first() {
                 // the action's own key, when it is not the chord that just ran it
-                Some(key) if key.label() != *chord => {
+                Some(key) if key.label() != chord => {
                     format!("{} ({})", binding.label(), key.label())
                 }
                 Some(_) => binding.label().to_owned(),
@@ -1886,6 +2259,33 @@ fn leader_items(app: &App) -> Vec<OverlayItem> {
             }),
         })
         .collect()
+}
+
+/// the leader's chords in the order the window shows them: by where they work, then by chord,
+/// so the window is a few named runs of rows rather than one long alphabet
+fn leader_rows(app: &App) -> Vec<(String, crate::keymap::Binding)> {
+    let typed = app.leader_typed.trim();
+    let mut rows: Vec<(String, crate::keymap::Binding)> = app
+        .keymap
+        .leader()
+        .iter()
+        // while a chord is being typed the window narrows to the ones it could become
+        .filter(|(chord, _)| chord.starts_with(typed))
+        .map(|(chord, binding)| (chord.clone(), *binding))
+        .collect();
+    rows.sort_by(|a, b| a.1.group().cmp(b.1.group()).then(a.0.cmp(&b.0)));
+    rows
+}
+
+/// where each run of the leader window's rows works, for the headings over them
+fn leader_groups(app: &App) -> Vec<(usize, &'static str)> {
+    let mut groups: Vec<(usize, &'static str)> = Vec::new();
+    for (at, (_, binding)) in leader_rows(app).iter().enumerate() {
+        if groups.last().is_none_or(|(_, name)| *name != binding.group()) {
+            groups.push((at, binding.group()));
+        }
+    }
+    groups
 }
 
 /// the accounts janem holds a session for, the one in use marked, and a way to add one
@@ -1927,6 +2327,9 @@ pub struct Overlay {
     pub items: Vec<OverlayItem>,
     /// what has been typed into the filter
     pub query: String,
+    /// where the caret sits in the filter, counted in characters from the start. the end
+    /// is stored as no caret at all, the way the box keeps its own
+    pub at: Option<usize>,
     /// the selected row
     pub selected: usize,
     /// what the box says about its keys, when the kind's own wording is wrong for it: a
@@ -1941,7 +2344,107 @@ pub struct Overlay {
 impl Overlay {
     /// build an overlay of a kind with its rows already filled
     pub fn of(kind: OverlayKind, items: Vec<OverlayItem>) -> Self {
-        Self { kind, items, query: String::new(), selected: 0, title: None, hint: None, groups: Vec::new(), shown: usize::MAX }
+        Self { kind, items, query: String::new(), at: None, selected: 0, title: None, hint: None, groups: Vec::new(), shown: usize::MAX }
+    }
+
+    /// where the caret sits in what is typed, counted in characters from the start
+    pub fn cursor(&self) -> usize {
+        let end = self.query.chars().count();
+        self.at.map(|at| at.min(end)).unwrap_or(end)
+    }
+
+    /// put the caret somewhere; the end is stored as no caret at all
+    pub fn set_cursor(&mut self, at: usize) {
+        let end = self.query.chars().count();
+        self.at = if at >= end { None } else { Some(at) };
+    }
+
+    /// type where the caret is rather than always at the end
+    pub fn type_at_cursor(&mut self, text: &str) {
+        let at = self.cursor();
+        let byte = self.query.char_indices().nth(at).map_or(self.query.len(), |(byte, _)| byte);
+        self.query.insert_str(byte, text);
+        self.set_cursor(at + text.chars().count());
+    }
+
+    /// the whole thing at this index, as (where it starts, how many characters it takes): an
+    /// emoji and the marks on a letter are one thing to walk over and to take out, the way the
+    /// composer's own cursor walks them
+    fn whole_at(&self, at: usize) -> (usize, usize) {
+        use unicode_segmentation::UnicodeSegmentation;
+        let mut seen = 0;
+        for one in self.query.graphemes(true) {
+            let width = one.chars().count();
+            if seen + width > at {
+                return (seen, width);
+            }
+            seen += width;
+        }
+        (seen, 0)
+    }
+
+    /// take out the whole thing before the caret, and say whether there was one
+    pub fn erase_before(&mut self) -> bool {
+        let at = self.cursor();
+        if at == 0 {
+            return false;
+        }
+        let (start, width) = self.whole_at(at);
+        // inside a thing: take out the part of it before the caret. on a boundary: take out the
+        // whole thing that ends there, which is the thing before the caret
+        let (start, end) = if width > 0 && start < at {
+            (start, at)
+        } else {
+            let (before, width) = self.whole_at(at - 1);
+            (before, before + width.max(1))
+        };
+        let byte = |at: usize| self.query.char_indices().nth(at).map_or(self.query.len(), |(byte, _)| byte);
+        self.query.replace_range(byte(start)..byte(end), "");
+        self.set_cursor(start);
+        true
+    }
+
+    /// take out the whole thing under the caret, which is what delete means
+    pub fn erase_at(&mut self) -> bool {
+        let at = self.cursor();
+        if at >= self.query.chars().count() {
+            return false;
+        }
+        let (start, width) = self.whole_at(at);
+        let (start, end) = if width > 0 { (start, start + width) } else { (at, at + 1) };
+        let byte = |at: usize| self.query.char_indices().nth(at).map_or(self.query.len(), |(byte, _)| byte);
+        self.query.replace_range(byte(start)..byte(end), "");
+        self.set_cursor(start);
+        true
+    }
+
+    /// move the caret by whole things, stopping at both ends
+    pub fn move_cursor(&mut self, delta: isize) {
+        let end = self.query.chars().count();
+        let now = self.cursor();
+        // a move of more than one thing is made one thing at a time, so a key that means the
+        // end of the line walks there whole by whole rather than stopping at the next thing
+        let mut to = now;
+        for _ in 0..delta.unsigned_abs() {
+            let step = if delta < 0 {
+                let (start, width) = self.whole_at(to);
+                if width > 0 && start < to {
+                    // the caret is inside a thing, so it goes to where that thing starts
+                    start
+                } else {
+                    // the caret is on a boundary, so it goes to the start of the thing before
+                    self.whole_at(to.saturating_sub(1)).0
+                }
+            } else {
+                let (_, width) = self.whole_at(to);
+                (to + width.max(1)).min(end)
+            };
+            if step == to {
+                break;
+            }
+            to = step;
+        }
+        self.set_cursor(to);
     }
 
     /// the rows that match the filter, in order
@@ -1961,9 +2464,24 @@ impl Overlay {
             return self.found();
         }
         let needle = plain(&self.query);
+        // the keys list keeps what each key does in the words beside it, not in the
+        // key itself, so looking only at the key would say a person's own help list
+        // does not know the name they just typed. the heading in front of the words is
+        // dropped, or every row would answer to the name of the group it sits under
+        let keys = self.kind == OverlayKind::Keymap;
         self.items
             .iter()
-            .filter(|item| plain(&item.label).contains(&needle))
+            .filter(|item| {
+                if plain(&item.label).contains(&needle) {
+                    return true;
+                }
+                if !keys {
+                    return false;
+                }
+                let words = item.description.as_deref().unwrap_or_default();
+                let words = words.split_once(": ").map_or(words, |(_, rest)| rest);
+                plain(words).contains(&needle)
+            })
             .collect()
     }
 
@@ -1978,12 +2496,23 @@ impl Overlay {
             // the glyph in front of a name is not part of it
             let name = label.trim_start_matches(|ch: char| !ch.is_alphanumeric());
             let place = plain(item.description.as_deref().unwrap_or_default());
-            if !words.iter().all(|word| label.contains(word) || place.contains(word)) {
+            // a word that is not in the name in one piece can still be in it in letters:
+            // "gnrl" finds "general", which is how a name is typed when it is not being read
+            let apart = |word: &str| {
+                let mut letters = name.chars();
+                word.chars().all(|wanted| letters.any(|ch| ch == wanted))
+            };
+            let whole = words.iter().all(|word| label.contains(word) || place.contains(word));
+            if !whole && !words.iter().all(|word| apart(word)) {
                 continue;
             }
             let first = words.first().copied().unwrap_or_default();
             let begins = |text: &str| text.split(|ch: char| !ch.is_alphanumeric()).any(|word| word.starts_with(first));
-            let rank = if name == typed.trim() {
+            let rank = if !whole {
+                // letters that are apart are the last resort, after every name that holds
+                // the word in one piece
+                5
+            } else if name == typed.trim() {
                 0
             } else if name.starts_with(first) {
                 1
@@ -2007,6 +2536,16 @@ impl Overlay {
         self.kind.typed() || !self.query.is_empty()
     }
 
+    /// the first row, which is where the list starts however it was filtered
+    pub fn select_first(&mut self) {
+        self.selected = 0;
+    }
+
+    /// the last row of the list as it is filtered now
+    pub fn select_last(&mut self) {
+        self.selected = self.filtered().len().saturating_sub(1);
+    }
+
     /// move the selection, clamped
     pub fn move_selection(&mut self, delta: isize) {
         let len = self.filtered().len();
@@ -2014,6 +2553,15 @@ impl Overlay {
             return;
         }
         self.selected = (self.selected as isize + delta).clamp(0, len as isize - 1) as usize;
+    }
+
+    /// put the highlight back on a row that is there. the rows are read through the filter, and
+    /// only the first `shown` of them are drawn, so it is that list and not `items` that says how
+    /// many there are: a list rebuilt under a typed filter used to leave the cursor past the end,
+    /// with nothing highlighted and the press doing nothing at all
+    pub fn clamp_selection(&mut self) {
+        let last = self.filtered().len().saturating_sub(1);
+        self.selected = self.selected.min(last);
     }
 }
 
@@ -2047,6 +2595,9 @@ pub struct App {
     pub guild_index: usize,
     /// selected channel
     pub channel_index: usize,
+    /// the answers ticked on a server's questions, by question: what would be sent if discord
+    /// published a way to send it
+    pub onboarding_picks: std::collections::HashMap<String, Vec<String>>,
     /// selected message
     pub message_index: usize,
     /// selected member
@@ -2060,6 +2611,8 @@ pub struct App {
     pub composer_at: Option<usize>,
     /// a one line message for the status bar, like a failed send
     pub notice: Option<String>,
+    /// how that notice reads: news, something that worked, or something that did not
+    pub notice_kind: Notice,
     /// true while the composer has the keyboard
     pub editing: bool,
     /// the message being replied to, as (id, author), shown above the composer
@@ -2070,6 +2623,29 @@ pub struct App {
     pub screen: Screen,
     /// the overlay above it, when one is open
     pub overlay: Option<Overlay>,
+    /// the list somebody was picked out of, put back when what was opened about them is put
+    /// away: a name read out of "who reacted" should not lose the rest of them
+    pub back_to: Option<Overlay>,
+    /// the rows that list held, because the rows of the one opened from it took their place:
+    /// a list put back with another list's rows in it picks the wrong thing
+    pub back_chores: Vec<(String, crate::run::Action)>,
+    /// the rows of the list that are open that would change nothing right now, by the words
+    /// they say: they are drawn faint and cannot be picked, because a row that quietly
+    /// disappears is a list shorter than the thing it describes
+    pub dim_chores: Vec<(String, String)>,
+    /// where the search box looks: the channel being read, the whole server, or the people in
+    /// it. the channel is asked as the words are typed, the server on enter, and the people are
+    /// narrowed out of the member list with no ask at all
+    pub search_scope: SearchScope,
+    /// the channel the search box was opened on, so a search sent to the whole server still
+    /// knows where it was asked from after the box has closed
+    pub search_channel: Option<String>,
+    /// where the search that filled the found list looked, when it was the whole server rather
+    /// than the channel: a list of hits with no place attached reads as the channel it is over
+    pub answers_scope: Option<String>,
+    /// the scope the next answer will have looked in, taken when the ask goes out and spent
+    /// when the answer arrives, so another question's rows do not inherit it
+    pub answers_wanted: Option<String>,
     /// decoded images, kept between frames
     pub media: std::cell::RefCell<crate::media::ImageCache>,
     /// and the same as real pictures, where the terminal takes them
@@ -2099,6 +2675,9 @@ pub struct App {
     pub editing_nickname: bool,
     /// the prompt that changes the pronouns this server shows for you is open
     pub editing_guild_pronouns: bool,
+    /// the server a prompt about a server was opened in, so the answer goes there even if the
+    /// rail has moved since
+    pub prompt_guild: Option<String>,
     /// has the direct message list been asked for yet
     pub dm_requested: bool,
     /// the servers whose threads have been asked for, so a channel row can say when a
@@ -2139,6 +2718,8 @@ pub struct App {
     pub keymap: crate::keymap::Keymap,
     /// where the keymap file is, when there is one
     pub keymap_path: Option<std::path::PathBuf>,
+    /// whether the next key pressed is being taken as the one that talks in a call
+    pub capturing_key: bool,
     /// what was wrong with the keymap file, in words, for the settings screen
     pub keymap_warnings: Vec<String>,
     /// the settings that can be changed from the settings screen
@@ -2175,6 +2756,11 @@ pub struct App {
     pub choosing_token: Option<crate::theme::Token>,
     /// the message a delete is waiting to be sure about, as (channel, message)
     pub confirming: Option<(String, String)>,
+    /// the server a leave is waiting to be sure about, as the server's id. not `leaving`,
+    /// which is already the call this account is on its way out of
+    pub leaving_server: Option<String>,
+    /// the thread a delete is waiting to be sure about, as the thread's id
+    pub deleting_thread: Option<String>,
     /// which setting a list of values is choosing for
     pub choosing: Option<Choice>,
     /// the gif search the picker is showing, so typing a new one searches again
@@ -2236,6 +2822,8 @@ pub struct App {
     pub downloads: Vec<DownloadRow>,
     /// the picture the viewer is drawing, by the path it is cached at
     pub viewing: Option<String>,
+    /// the picture the picture row was given, while it is being looked at before it is sent
+    pub pending_avatar: Option<String>,
     /// the message whose files the viewer is walking, when they are a message's rather than
     /// the ones held under the box
     pub viewer_message: Option<String>,
@@ -2308,6 +2896,10 @@ pub struct App {
     pub notice_since: std::time::Instant,
     /// the notice that clock belongs to
     pub notice_last: Option<String>,
+    /// whether something was said since the last frame looked at the notice. the same words
+    /// said again are a new sentence, and a key pressed twice must not leave a card that
+    /// was on its way out
+    pub notice_fresh: std::cell::Cell<bool>,
     /// everyone sitting in the voice channel joined, in the order the server said
     pub voice_members: Vec<VoiceRow>,
     /// which of them the keys act on
@@ -2329,6 +2921,9 @@ pub struct App {
     pub read_marks: std::collections::HashMap<String, String>,
     /// where those marks are kept between runs, when there is somewhere to keep them
     pub read_marks_path: Option<std::path::PathBuf>,
+    /// the words left in each channel's box, kept between runs: a half written message is
+    /// work somebody did, and losing it to a quit is not something a client gets to do
+    pub drafts_path: Option<std::path::PathBuf>,
     /// the folder the file picker is showing
     pub files_at: std::path::PathBuf,
     /// when the connection started reconnecting, so the status line can say how long
@@ -2380,6 +2975,8 @@ pub struct App {
     /// a click lands on is not the channel's own index
     pub channel_rows: std::cell::RefCell<Vec<Option<(u16, u16)>>>,
     /// the same for the member list, which draws an ONLINE and an OFFLINE heading
+    /// whether the server that was open last time has been asked for yet
+    pub guild_restored: bool,
     pub member_rows: std::cell::RefCell<Vec<Option<(u16, u16)>>>,
     /// where and when the last left click landed, so a second one close in time and
     /// place counts as a double click
@@ -2387,15 +2984,68 @@ pub struct App {
     /// how wide the channel list is, which a drag on its edge can change. it is a share
     /// of the window rather than a count of cells: `ui::grid` turns one into the other
     pub channel_width: std::cell::Cell<u16>,
+    /// how wide the servers are, which the keyboard can change the way the channel list's
+    /// own width is changed
+    pub rail_width: std::cell::Cell<u16>,
+    /// which panes are hidden by hand, one bit each: the servers, the channels and the
+    /// people. the conversation is never one of them
+    pub hidden: std::cell::Cell<u8>,
+    /// whether this account is deafened: the call hears nothing from here, and the line
+    /// over the panes says so
+    pub self_deaf: std::cell::Cell<bool>,
     /// how wide the member list is, which the keyboard can change the way a drag
     /// changes the channel list
     pub member_width: std::cell::Cell<u16>,
+    /// the newest version of janem there is, once the check for one has come back. empty
+    /// until then, and empty for good when there is no network to ask over
+    pub latest: std::sync::Arc<std::sync::Mutex<Option<String>>>,
     /// true while that edge is being dragged
     pub dragging: std::cell::Cell<bool>,
     /// true while the member list's own edge is being dragged
     pub dragging_members: std::cell::Cell<bool>,
+    /// true while the servers' own edge is being dragged
+    pub dragging_rail: std::cell::Cell<bool>,
     /// true when signing out has been asked for once and wants a second press
+    /// the answers ticked in a poll's list, by id, before they are sent
+    pub poll_ticks: Vec<u32>,
+    /// where each thread branch was drawn, by its thread's index, so a click on a branch can
+    /// open the thread it is. the rows are not the channels', so they have a table of their own
+    pub thread_rows: std::cell::RefCell<Vec<Option<(u16, u16)>>>,
+    /// where each channel's "and N more" row was drawn, by the channel's index, so a click on
+    /// it opens that channel's threads
+    pub more_rows: std::cell::RefCell<Vec<Option<(u16, u16)>>>,
     pub confirm_signout: bool,
+    /// the bio on this account's own profile, once the profile has been asked for: it is the
+    /// only place the bio comes from, and the card says what it is
+    pub me_bio: Option<String>,
+    /// the pronouns on this account's own profile, from the same answer: the card says what
+    /// they are rather than only what an empty answer does
+    pub me_pronouns: Option<String>,
+    /// what the server being read shows for you, and which server answered: an answer for
+    /// another server is not this one's
+    pub me_guild_pronouns: Option<(String, Option<String>)>,
+    /// the row of your own card a prompt was opened from, so the card comes back with the
+    /// cursor on it once the prompt is answered or left
+    pub card_return: Option<String>,
+    /// which half of your own card is open: what is true everywhere, or what is true in
+    /// this server. the server's half is not the account's, so they are not on the screen
+    /// at the same time
+    pub card_here: bool,
+    /// the field of your own card being typed into where it sits, and the words so far: the
+    /// inventory's form edits a field in place rather than in a box of its own
+    pub card_edit: Option<String>,
+    /// which row of the card that is: the label the field is drawn on
+    pub card_field: Option<String>,
+    /// whether the settings name their parts down one side whatever the card's width
+    pub settings_parts: bool,
+    /// what the account says it is playing, if it has said
+    pub playing_now: Option<String>,
+    /// whether the playing prompt is the one waiting for an answer
+    pub editing_playing: bool,
+    /// the person signed out, and this run ends so the sign-in screen can come up
+    pub sign_out_now: bool,
+    /// discord refused the session, and this run ends so the sign-in screen can come up
+    pub refused: Option<String>,
     /// true while a watched share is drawn big
     pub preview_big: bool,
     /// the clock everything that moves is asked by, still until the loop starts it
@@ -2411,6 +3061,9 @@ pub struct App {
     /// how far each list was scrolled last frame, so a list stays still while the cursor
     /// walks about inside it
     pub list_offsets: std::cell::RefCell<std::collections::HashMap<String, usize>>,
+    /// the rows each list drew last frame, so a row that has gone can be drawn for the moment it
+    /// takes to leave
+    pub list_rows: std::cell::RefCell<std::collections::HashMap<String, Vec<crate::paint::Drawn>>>,
     /// where the popup is, and the row each of its entries was drawn on, for the mouse
     pub popup_area: std::cell::Cell<ratatui::layout::Rect>,
     /// the screen row and the entry on it
@@ -2448,13 +3101,29 @@ impl App {
             message_index: 0,
             member_index: 0,
             composer: String::new(),
+            onboarding_picks: std::collections::HashMap::new(),
             composer_at: None,
             notice: None,
+        notice_kind: Notice::Said,
             editing: false,
             reply_to: None,
             edit_target: None,
             screen: Screen::default(),
             overlay: None,
+            back_to: None,
+            back_chores: Vec::new(),
+        dim_chores: Vec::new(),
+            search_scope: SearchScope::default(),
+            search_channel: None,
+            answers_scope: None,
+            answers_wanted: None,
+            card_here: false,
+        card_edit: None,
+        card_field: None,
+        settings_parts: false,
+        playing_now: None,
+        editing_playing: false,
+            card_return: None,
             media: std::cell::RefCell::new(crate::media::ImageCache::new()),
             sharp: Default::default(),
             hush: Default::default(),
@@ -2468,6 +3137,7 @@ impl App {
     editing_pronouns: false,
     editing_nickname: false,
     editing_guild_pronouns: false,
+    prompt_guild: None,
             dm_requested: false,
         threads_asked: std::collections::HashSet::new(),
         names_asked: std::collections::HashSet::new(),
@@ -2486,12 +3156,15 @@ impl App {
             group_picks: Vec::new(),
             keymap: crate::keymap::Keymap::defaults(),
             keymap_path: None,
+            capturing_key: false,
             keymap_warnings: Vec::new(),
             settings: Settings::default(),
             config_path: None,
             theme_path: None,
             choosing_token: None,
             confirming: None,
+        leaving_server: None,
+        deleting_thread: None,
             told: std::collections::HashSet::new(),
             rung: std::collections::HashSet::new(),
             callers: Vec::new(),
@@ -2531,11 +3204,13 @@ impl App {
             voice_state: String::new(),
             notice_since: std::time::Instant::now(),
             notice_last: None,
+        notice_fresh: std::cell::Cell::new(false),
             saving: Vec::new(),
             more_files: Vec::new(),
             failed_media: std::collections::HashMap::new(),
             downloads: Vec::new(),
             viewing: None,
+            pending_avatar: None,
             viewer_zoom: 0,
             viewer_message: None,
             viewer_at: 0,
@@ -2543,6 +3218,7 @@ impl App {
             editor_wanted: false,
             pinned_emoji: Vec::new(),
             list_offsets: Default::default(),
+            list_rows: Default::default(),
             popup_area: Default::default(),
             popup_rows: Default::default(),
             folders: Vec::new(),
@@ -2580,6 +3256,7 @@ impl App {
     watch_paused: false,
     read_marks: std::collections::HashMap::new(),
     read_marks_path: None,
+    drafts_path: None,
     reconnecting_since: None,
     voice_sound: true,
     inbox_server: None,
@@ -2597,13 +3274,27 @@ impl App {
     visible_messages: std::cell::RefCell::new(Vec::new()),
     message_rows: std::cell::RefCell::new(Vec::new()),
     channel_rows: std::cell::RefCell::new(Vec::new()),
+    guild_restored: false,
     member_rows: std::cell::RefCell::new(Vec::new()),
     last_click: std::cell::RefCell::new(None),
     channel_width: std::cell::Cell::new(23),
     member_width: std::cell::Cell::new(24),
+    rail_width: std::cell::Cell::new(18),
+    hidden: std::cell::Cell::new(0),
+    self_deaf: std::cell::Cell::new(false),
+    latest: std::sync::Arc::new(std::sync::Mutex::new(None)),
     dragging: std::cell::Cell::new(false),
     dragging_members: std::cell::Cell::new(false),
+    dragging_rail: std::cell::Cell::new(false),
+    poll_ticks: Vec::new(),
+    thread_rows: std::cell::RefCell::new(Vec::new()),
+    more_rows: std::cell::RefCell::new(Vec::new()),
     confirm_signout: false,
+    me_bio: None,
+    me_pronouns: None,
+    me_guild_pronouns: None,
+    sign_out_now: false,
+    refused: None,
     preview_big: false,
             motion: crate::motion::Motion::default(),
             leaving: Default::default(),
@@ -2637,6 +3328,7 @@ impl App {
             // the line itself is the only thing to see, so there are no rows
             items: Vec::new(),
             query: current,
+            at: None,
             selected: 0,
             hint: None,
             groups: Vec::new(),
@@ -2655,6 +3347,7 @@ impl App {
         self.open_overlay(OverlayKind::Prompt);
         if let Some(overlay) = &mut self.overlay {
             overlay.title = Some("your bio".to_owned());
+            overlay.hint = Some("190 characters   empty clears it".to_owned());
             // empty, and an empty answer clears it: discord takes a blank bio
             overlay.query = String::new();
         }
@@ -2693,10 +3386,21 @@ impl App {
     /// the prompt that changes the pronouns this server shows on your profile
     pub fn guild_pronouns_prompt(&mut self) {
         self.editing_guild_pronouns = true;
+        self.prompt_guild = self.selected_guild().map(|row| row.id.clone());
+        // what this server shows, once it has answered for this server: the box starts on it
+        // so an answer is an edit, and an empty answer still clears it. a server that has not
+        // answered, or answered for another one, starts the box empty
+        let now = match (self.prompt_guild.as_deref(), self.me_guild_pronouns.as_ref()) {
+            (Some(guild), Some((answered, pronouns))) if guild == answered => {
+                pronouns.clone().unwrap_or_default()
+            }
+            _ => String::new(),
+        };
         self.open_overlay(OverlayKind::Prompt);
         if let Some(overlay) = &mut self.overlay {
             overlay.title = Some("your pronouns here".to_owned());
-            overlay.query = String::new();
+            overlay.hint = Some("40 characters   empty clears them".to_owned());
+            overlay.query = now;
         }
     }
 
@@ -2704,23 +3408,82 @@ impl App {
     ///
     /// a nickname belongs to one server, so this prompt only exists while one is open;
     /// an empty answer clears it back to the name on the account
+    /// start typing the nickname where it sits on the card rather than in a box of its own
+    ///
+    /// the flags the prompt would set are set, so the answer goes out through the same
+    /// `answer_prompt` and the same checks; what is different is that no prompt is opened,
+    /// so the card stays where it is and the field is edited in the row it is drawn on
+    pub fn nickname_in_place(&mut self) {
+        self.editing_nickname = true;
+        self.prompt_guild = self.selected_guild().map(|row| row.id.clone());
+        self.card_field = Some("nickname".to_owned());
+        self.card_edit = Some(
+            self.snapshot
+                .members
+                .get(self.member_index)
+                .and_then(|member| member.nick.clone())
+                .unwrap_or_default(),
+        );
+    }
+
     pub fn nickname_prompt(&mut self) {
         self.editing_nickname = true;
+        self.prompt_guild = self.selected_guild().map(|row| row.id.clone());
+        // the box starts on the nickname this server has, so changing one letter does not
+        // mean typing the whole name again; an empty answer still puts the name back
+        let current = self
+            .snapshot
+            .members
+            .get(self.member_index)
+            .and_then(|member| member.nick.clone())
+            .unwrap_or_default();
         self.open_overlay(OverlayKind::Prompt);
         if let Some(overlay) = &mut self.overlay {
             overlay.title = Some("your nickname here".to_owned());
-            overlay.query = String::new();
+            overlay.hint = Some("32 characters   empty puts your name back".to_owned());
+            overlay.query = current;
+        }
+    }
+
+    /// the picture the picture row was given, shown before it is sent
+    ///
+    /// the picture is looked at in the viewer, with the line that says what the keys do, so a
+    /// path that reads is never sent sight unseen
+    pub fn preview_avatar(&mut self, path: &str) {
+        self.pending_avatar = Some(path.to_owned());
+        self.viewing = Some(path.to_owned());
+        self.viewer_zoom = 0;
+        let mut overlay = Overlay::of(OverlayKind::Viewer, Vec::new());
+        overlay.title = Some("your new picture".to_owned());
+        overlay.hint = Some("enter sends it   esc keeps the one that is there".to_owned());
+        self.overlay = Some(overlay);
+    }
+
+    /// the prompt that says what the account is playing, which is the line under its name
+    /// everywhere discord shows it
+    pub fn playing_prompt(&mut self) {
+        self.editing_playing = true;
+        // the box starts on what it says now, so a name can be changed without typing it again
+        let now = self.playing_now.clone().unwrap_or_default();
+        self.open_overlay(OverlayKind::Prompt);
+        if let Some(overlay) = &mut self.overlay {
+            overlay.title = Some("what you are playing".to_owned());
+            overlay.hint = Some("64 characters   empty clears it".to_owned());
+            overlay.query = now;
         }
     }
 
     /// the prompt that changes the pronouns on this account's profile
     pub fn pronouns_prompt(&mut self) {
         self.editing_pronouns = true;
+        // the box starts on what they are, so an answer is an edit; an empty answer still
+        // clears them, and discord takes a blank one
+        let now = self.me_pronouns.clone().unwrap_or_default();
         self.open_overlay(OverlayKind::Prompt);
         if let Some(overlay) = &mut self.overlay {
             overlay.title = Some("your pronouns".to_owned());
-            // empty, and an empty answer clears them: discord takes a blank answer
-            overlay.query = String::new();
+            overlay.hint = Some("40 characters   empty clears them".to_owned());
+            overlay.query = now;
         }
     }
 
@@ -2730,20 +3493,60 @@ impl App {
         self.open_overlay(OverlayKind::Prompt);
         if let Some(overlay) = &mut self.overlay {
             overlay.title = Some("the path to your picture".to_owned());
+            overlay.hint = Some("a path to a png, jpeg, gif or webp".to_owned());
             // empty: the card behind it already draws the picture that is there
             overlay.query = String::new();
         }
     }
 
     /// the prompt that changes the name discord shows for this account
+    /// start typing the name across discord where it sits on the card, the way the nickname
+    /// is typed into its row: the flag the prompt sets is set, so the answer goes out through
+    /// the same `answer_prompt`, and no prompt is opened
+    pub fn name_in_place(&mut self, current: &str) {
+        self.renaming_self = true;
+        self.card_field = Some("change your name".to_owned());
+        self.card_edit = Some(current.to_owned());
+    }
+
+    /// start typing the bio across discord where it sits on the card, the way the name is
+    /// typed into its row: the flag the prompt sets is set, so the answer goes out through the
+    /// same `answer_prompt`, and no prompt is opened
+    pub fn bio_in_place(&mut self, current: &str) {
+        self.editing_bio = true;
+        self.card_field = Some("change your bio".to_owned());
+        self.card_edit = Some(current.to_owned());
+    }
+
+    /// start typing the pronouns across discord where it sits on the card, the way the name is
+    /// typed into its row: the flag the prompt sets is set, so the answer goes out through the
+    /// same `answer_prompt`, and no prompt is opened
+    pub fn pronouns_in_place(&mut self, current: &str) {
+        self.editing_pronouns = true;
+        self.card_field = Some("change your pronouns".to_owned());
+        self.card_edit = Some(current.to_owned());
+    }
+
+    /// start typing the path to a new picture where it sits on the card, the way the name is
+    /// typed into its row: the flag the prompt sets is set, so the answer goes out through the
+    /// same `answer_prompt`, which reads the file and puts the picture up to be looked at
+    /// before it is sent
+    pub fn picture_in_place(&mut self) {
+        self.editing_avatar = true;
+        self.card_field = Some("change your picture".to_owned());
+        // empty: the card already draws the picture that is there
+        self.card_edit = Some(String::new());
+    }
+
     pub fn rename_self_prompt(&mut self, current: &str) {
         self.renaming_self = true;
         self.open_overlay(OverlayKind::Prompt);
         if let Some(overlay) = &mut self.overlay {
             overlay.title = Some("your name across discord".to_owned());
-            // the box starts empty: the card behind it already says what the name is
-            overlay.query = String::new();
-            let _ = current;
+            overlay.hint = Some("32 characters   a name cannot be empty".to_owned());
+            // the box starts on the name the account has, so one letter can be changed
+            // without typing the whole name again
+            overlay.query = current.to_owned();
         }
     }
 
@@ -2783,6 +3586,104 @@ impl App {
     /// returns the new status when the change is one only the gateway can carry,
     /// so the caller can send it
     /// write the member list's current width down, for a drag that just ended
+    /// the version that is out, when it is newer than the one running
+    /// whether the account is deafened
+    pub fn deafened(&self) -> bool {
+        self.self_deaf.get()
+    }
+
+    /// the call the account is in, in one phrase for the header: the room it is in, and
+    /// whether the screen is going out with it. the strip over the conversation says the same
+    /// thing at length and says how to leave; this is the one mark that says a call is on at
+    /// all, above everything else
+    pub fn call_label(&self) -> Option<String> {
+        let channel = self.voice.as_deref()?;
+        let room = self
+            .snapshot
+            .channels
+            .iter()
+            .find(|row| row.id == channel)
+            .map(|row| row.name.clone())
+            .unwrap_or_default();
+        Some(match (room.trim().is_empty(), self.sharing) {
+            (true, true) => "in a call, sharing".to_owned(),
+            (true, false) => "in a call".to_owned(),
+            (false, true) => format!("in {room}, sharing"),
+            (false, false) => format!("in {room}"),
+        })
+    }
+
+    /// remember being deafened in the file, so the next start comes up the same way
+    pub fn deafened_set(&mut self, on: bool) {
+        self.self_deaf.set(on);
+        self.save_setting("ui", "self_deaf", if on { "on" } else { "off" });
+    }
+
+    /// whether a point is on the notice card that was drawn last frame
+    pub fn on_notice(&self, x: u16, y: u16) -> bool {
+        self.regions.get().notice_card.is_some_and(|card| {
+            x >= card.x && x < card.right() && y >= card.y && y < card.bottom()
+        })
+    }
+
+    /// whether a pane is hidden by hand
+    pub fn hides(&self, pane: Pane) -> bool {
+        let bit = match pane {
+            Pane::Guilds => 1,
+            Pane::Channels => 2,
+            Pane::Members => 4,
+            Pane::Messages => 0,
+        };
+        self.hidden.get() & bit != 0
+    }
+
+    /// bring a pane back, which a jump into it does: keys in a pane nobody can see are keys
+    /// in the dark
+    pub fn show(&mut self, pane: Pane) {
+        let bit = match pane {
+            Pane::Guilds => 1,
+            Pane::Channels => 2,
+            Pane::Members => 4,
+            Pane::Messages => 0,
+        };
+        self.hidden.set(self.hidden.get() & !bit);
+    }
+
+    /// hide the pane the keys are in, or bring it back. the conversation stays whatever is
+    /// asked: a client with nothing to read is not a client
+    pub fn toggle_pane(&mut self) -> String {
+        // the digit is the way back: once the list has gone the keys fall to the
+        // conversation, and there the hide key answers for the conversation instead
+        let (bit, name, digit) = match self.focus {
+            Pane::Guilds => (1u8, "the servers", "1"),
+            Pane::Channels => (2, "the channels", "2"),
+            Pane::Members => (4, "the people", "4"),
+            Pane::Messages => {
+                return "the conversation stays, there would be nothing to read".to_owned();
+            }
+        };
+        self.hidden.set(self.hidden.get() ^ bit);
+        let hidden = self.hidden.get() & bit != 0;
+        if hidden {
+            // the keys fall to the conversation: they were in the list that just went
+            self.focus = Pane::Messages;
+        }
+        // remembered in the file, so the lists that were put away stay away
+        if !self.save_setting("ui", "hidden", &self.hidden.get().to_string()) {
+            self.notice = Some("this list is hidden for this run only".to_owned());
+        }
+        if hidden {
+            format!("{name} hidden, {digit} brings them back")
+        } else {
+            format!("{name} back")
+        }
+    }
+
+    pub fn newer_version(&self) -> Option<String> {
+        let latest = self.latest.lock().ok()?.clone()?;
+        janem_discord::update::newer(env!("CARGO_PKG_VERSION"), &latest).then_some(latest)
+    }
+
     pub fn remember_member_width(&mut self) -> bool {
         let width = self.member_width.get();
         self.save_setting("ui", "member_width", &width.to_string())
@@ -2792,6 +3693,12 @@ impl App {
     ///
     /// a drag sets the width on every event it fires, so the file is written once, when
     /// the hand lets go, rather than a hundred times on the way across the screen
+    /// write the servers' current width down, for a drag that just ended
+    pub fn remember_rail_width(&mut self) -> bool {
+        let width = self.rail_width.get();
+        self.save_setting("ui", "rail_width", &width.to_string())
+    }
+
     pub fn remember_channel_width(&mut self) -> bool {
         let width = self.channel_width.get();
         self.save_setting("ui", "channel_width", &width.to_string())
@@ -2821,7 +3728,7 @@ impl App {
             return;
         };
         if let Err(err) = std::fs::write(&path, text) {
-            self.notice = Some(format!("could not keep where you were reading: {err}"));
+            self.wrong(format!("could not keep where you were reading: {err}"));
         }
     }
 
@@ -2854,6 +3761,50 @@ impl App {
             .is_some_and(|mark| mark != &newest);
         if behind {
             self.remember_read_mark(&channel, &newest);
+        }
+    }
+
+    /// keep every draft where it will be found again, whole: a half written file would lose
+    /// all of them at once
+    ///
+    /// this writes what is put away, not what is in the box: the box belongs to the channel
+    /// being read, and `keep_the_box` puts it here first
+    pub fn keep_drafts(&mut self) {
+        let Some(path) = self.drafts_path.clone() else {
+            return;
+        };
+        let Ok(text) = serde_json::to_string(&self.drafts) else {
+            return;
+        };
+        if let Err(err) = std::fs::write(&path, text) {
+            self.wrong(format!("could not keep your drafts: {err}"));
+        }
+    }
+
+    /// put the words in the box away as this channel's draft, or take the draft away when the
+    /// box is empty: a channel left blank has nothing to bring back
+    pub fn keep_the_box(&mut self) {
+        let Some(channel) = self.composer_channel() else {
+            return;
+        };
+        let said = self.composer.clone();
+        if said.trim().is_empty() {
+            self.drafts.remove(&channel);
+        } else {
+            self.drafts.insert(channel, said);
+        }
+    }
+
+    /// read the drafts back, quietly: no file yet is the first run, not a problem
+    pub fn load_drafts(&mut self) {
+        let Some(path) = self.drafts_path.clone() else {
+            return;
+        };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return;
+        };
+        if let Ok(drafts) = serde_json::from_str(&text) {
+            self.drafts = drafts;
         }
     }
 
@@ -2900,6 +3851,7 @@ impl App {
     pub fn resize_pane(&mut self, wider: bool) {
         let (which, width, low, high) = match self.focus {
             Pane::Members => ("the member list", &self.member_width, 14, 40),
+            Pane::Guilds => ("the servers", &self.rail_width, 8, 40),
             // the message list takes what is left, so its key acts on the list beside
             // it rather than pretending to resize something that has no width of its own
             _ => ("the channel list", &self.channel_width, 12, 40),
@@ -2909,14 +3861,18 @@ impl App {
         let next = next.clamp(low, high);
         width.set(next);
         // remembered in the file, so a width is set once rather than every start
-        let key = if which == "the member list" { "member_width" } else { "channel_width" };
+        let key = match which {
+            "the member list" => "member_width",
+            "the servers" => "rail_width",
+            _ => "channel_width",
+        };
         let saved = self.save_setting("ui", key, &next.to_string());
         // the setting is a share of the window, so what is said is what it came to here
         let window = self.regions.get().window;
-        let wide = if which == "the member list" {
-            crate::ui::grid::people_cells(next, window)
-        } else {
-            crate::ui::grid::channel_cells(next, window)
+        let wide = match which {
+            "the member list" => crate::ui::grid::people_cells(next, window),
+            "the servers" => crate::ui::grid::rail_cells(next, window),
+            _ => crate::ui::grid::channel_cells(next, window),
         };
         self.notice = Some(match (next == now, saved) {
             (true, _) => format!("{which} stays at {wide} columns"),
@@ -2993,11 +3949,32 @@ impl App {
     /// a notice is a sentence about something that just happened, so it gets a few
     /// seconds and then goes. a sentence that stays forever stops being read, and the
     /// status line is where the things that matter are supposed to be
+    /// say something that worked
+    pub fn done(&mut self, said: impl Into<String>) {
+        self.say(said);
+        self.notice_kind = Notice::Done;
+    }
+
+    /// say something, which is news either way, and start its clock whatever the last one
+    /// said: the same words said again are a new sentence
+    pub fn say(&mut self, said: impl Into<String>) {
+        self.notice = Some(said.into());
+        self.notice_kind = Notice::Said;
+        self.notice_fresh.set(true);
+    }
+
+    /// say something that did not work, which reads differently from news
+    pub fn wrong(&mut self, said: impl Into<String>) {
+        self.say(said);
+        self.notice_kind = Notice::Wrong;
+    }
+
     pub fn age_notices(&mut self) {
         match self.notice.clone() {
             None => self.notice_last = None,
             Some(text) => {
-                if self.notice_last.as_deref() != Some(text.as_str()) {
+                let again = self.notice_fresh.replace(false);
+                if again || self.notice_last.as_deref() != Some(text.as_str()) {
                     // a new sentence starts its own clock, so a quick second notice is
                     // not cut short by the one before it
                     self.notice_last = Some(text);
@@ -3015,7 +3992,7 @@ impl App {
     pub fn voice_closed(&mut self, reason: &str) {
         self.out_of_call();
         self.voice_state = format!("voice: {reason}");
-        self.notice = Some(format!("voice: {reason}"));
+        self.wrong(format!("voice: {reason}"));
     }
 
     /// why nobody hears this account in the call it is in, or why it hears nobody, when that
@@ -3082,15 +4059,35 @@ impl App {
                 description: Some(if said.is_empty() { server.to_owned() } else { format!("{said}, {server}") }),
             }
         };
-        let thread_row = |thread: &ThreadRow| OverlayItem {
-            label: format!("{} {}", self.theme.icons.thread, thread.name),
-            key: Some(format!("thread:{}", thread.id)),
-            description: Some(match (thread.unread, thread.parent.is_empty()) {
+        let thread_row = |thread: &ThreadRow| {
+            let mut said = match (thread.unread, thread.parent.is_empty()) {
                 (true, false) => format!("unread in #{}", thread.parent),
                 (false, false) => format!("in #{}", thread.parent),
                 (true, true) => "unread".to_owned(),
                 (false, true) => "thread".to_owned(),
-            }),
+            };
+            // how much is in it and how many are in it, when the server has said: a row that
+            // says nothing about them is a row the server told nothing about
+            if let Some(many) = thread.messages {
+                said.push_str(&format!(", {many} message{}", if many == 1 { "" } else { "s" }));
+            }
+            if let Some(many) = thread.people {
+                said.push_str(&format!(", {many} {}", if many == 1 { "person" } else { "people" }));
+            }
+            if !thread.tags.is_empty() {
+                said.push_str(&format!(", tagged [{}]", thread.tags.join(", ")));
+            }
+            if thread.reactions > 0 {
+                said.push_str(&format!(", {} reaction{}", thread.reactions, if thread.reactions == 1 { "" } else { "s" }));
+            }
+            if !thread.last_words.is_empty() {
+                said.push_str(&format!(". {}", thread.last_words));
+            }
+            OverlayItem {
+                label: format!("{} {}", self.theme.icons.thread, thread.name),
+                key: Some(format!("thread:{}", thread.id)),
+                description: Some(said),
+            }
         };
         let mut items: Vec<OverlayItem> = Vec::new();
         let mut groups = Vec::new();
@@ -3245,8 +4242,13 @@ impl App {
     pub fn toggle_setting(&mut self, row: &str) {
         let (name, value) = match row {
             "24 hour time" => ("clock24", &mut self.settings.clock24),
+            "one click opens" => ("one_click", &mut self.settings.one_click),
             "pictures" => ("pictures", &mut self.settings.pictures),
             "send typing" => ("typing", &mut self.settings.typing),
+            "servers wide" => {
+                self.notice = Some(self.cycle_rail_width());
+                return;
+            }
             _ => return,
         };
         *value = !*value;
@@ -3255,6 +4257,116 @@ impl App {
         if !self.save_setting("ui", name, if on { "on" } else { "off" }) {
             self.notice = Some(format!("{row} is changed for this run only"));
         }
+    }
+
+    /// the inbox row under the cursor is marked read: it comes off the list here and the
+    /// backend is told, so it does not come back with the next fetch
+    pub fn forget_inbox_row(&mut self) -> Option<janem_discord::MessageId> {
+        let (on, place) = {
+            let overlay = self
+                .overlay
+                .as_ref()
+                .filter(|overlay| overlay.kind == OverlayKind::Inbox)?;
+            let rows = overlay.filtered();
+            let item = rows.get(overlay.selected)?;
+            (overlay.selected, item.description.clone()?)
+        };
+        // the row keeps where it happened in its description, channel and message apart
+        let (channel, message) = place.split_once(':')?;
+        let id = message.parse::<u64>().ok()?;
+        let gone = self
+            .snapshot
+            .inbox
+            .iter()
+            .position(|row| row.channel == channel && row.message_id == message)?;
+        self.snapshot.inbox.remove(gone);
+        self.open_overlay(OverlayKind::Inbox);
+        if let Some(overlay) = &mut self.overlay {
+            overlay.selected = on.min(overlay.items.len().saturating_sub(1));
+        }
+        Some(janem_discord::MessageId(id))
+    }
+
+    /// the card a prompt was opened from comes back, with the cursor on the row that was
+    /// being changed: changing one field should not leave the card to be found again
+    pub fn return_to_card(&mut self) {
+        let Some(label) = self.card_return.take() else {
+            return;
+        };
+        self.open_overlay(OverlayKind::Profile);
+        if let Some(overlay) = &mut self.overlay {
+            overlay.selected = overlay
+                .items
+                .iter()
+                .position(|item| item.label == label)
+                .unwrap_or(0);
+        }
+    }
+
+    /// a row that is a level rather than an on and off, stepped where it sits
+    ///
+    /// the same rows the list of its own shows, one at a time, so changing one thing does not
+    /// mean opening a list and coming back to the row it was on
+    pub fn step_choice(&mut self, choice: Choice, step: isize) -> Option<String> {
+        let rows: Vec<String> = choice_items(choice).into_iter().map(|item| item.label).collect();
+        if rows.is_empty() {
+            return None;
+        }
+        let now = match choice {
+            Choice::Status => self.settings.status.clone(),
+            Choice::Notifications => if self.settings.notifications { "on" } else { "off" }.to_owned(),
+            Choice::Cache => self.settings.messages_per_channel.to_string(),
+        };
+        let at = rows.iter().position(|row| *row == now).unwrap_or(0) as isize;
+        let count = rows.len() as isize;
+        let next = rows[(((at + step) % count + count) % count) as usize].clone();
+        // the row is changed here, where the list would have been: the same value the list
+        // would have set, so the two ways of changing it cannot disagree
+        self.apply_choice(&next);
+        match choice {
+            Choice::Status => self.settings.status = next.clone(),
+            Choice::Notifications => self.settings.notifications = next == "on",
+            Choice::Cache => {
+                if let Ok(kept) = next.parse::<usize>() {
+                    self.settings.messages_per_channel = kept;
+                }
+            }
+        }
+        Some(next)
+    }
+
+    /// how a picture is drawn is a row with levels rather than an on and off, so it moves a
+    /// step at a time and each step is written down: auto asks the terminal, and the rest say
+    /// what to draw with
+    pub fn cycle_pictures(&mut self, step: isize) -> String {
+        const MODES: [&str; 5] = ["auto", "blocks", "sixel", "kitty", "iterm2"];
+        let at = MODES.iter().position(|mode| *mode == self.images).unwrap_or(0) as isize;
+        let count = MODES.len() as isize;
+        let next = MODES[((at + step) % count + count) as usize % MODES.len()];
+        self.images = next.to_owned();
+        let (how, _) = crate::media::terminal(&self.images);
+        let said = crate::media::pictures_line(how);
+        if !self.save_setting("ui", "images", next) {
+            return format!("{said}, for this run only");
+        }
+        said
+    }
+
+    /// the servers' width is a row as well as a key: it cycles, and it is written down
+    pub fn cycle_rail_width(&mut self) -> String {
+        let next = match self.rail_width.get() {
+            ..=20 => 24,
+            21..=27 => 30,
+            28..=34 => 36,
+            _ => 18,
+        };
+        self.rail_width.set(next);
+        let window = self.regions.get().window;
+        let wide = crate::ui::grid::rail_cells(next, window);
+        if !self.save_setting("ui", "rail_width", &next.to_string()) {
+            return format!("the servers: {wide} columns, for this run only");
+        }
+        format!("the servers: {wide} columns")
     }
 
     /// turn the room filter on or off, remember it, and say what it is now
@@ -3305,13 +4417,13 @@ impl App {
                     Ok(count) if count > 0 => {
                         self.settings.messages_per_channel = count;
                         let saved = self.save_setting("", "messages_per_channel", &count.to_string());
-                        self.notice = Some(if saved {
-                            format!("messages kept: {count}, from the next start")
+                        if saved {
+                            self.done(format!("messages kept: {count}, from the next start"));
                         } else {
-                            format!("messages kept: {count}, for this run only")
-                        });
+                            self.wrong(format!("messages kept: {count}, for this run only"));
+                        }
                     }
-                    _ => self.notice = Some(format!("{value} is not a number of messages")),
+                    _ => self.wrong(format!("{value} is not a number of messages")),
                 }
                 None
             }
@@ -3359,11 +4471,11 @@ impl App {
             let entry = ("look".to_owned(), format!("\"{name}\""));
             janem_discord::config::patch(&path, "", &[entry]).is_ok()
         });
-        self.notice = Some(if kept {
-            format!("theme: {name}")
+        if kept {
+            self.done(format!("theme: {name}"));
         } else {
-            format!("theme: {name}, for this run only")
-        });
+            self.wrong(format!("theme: {name}, for this run only"));
+        }
     }
 
     /// put on the look after this one and keep it, for flipping through them in place
@@ -3397,7 +4509,7 @@ impl App {
         match janem_discord::config::patch(&path, "color", &[entry]) {
             Ok(()) => true,
             Err(err) => {
-                self.notice = Some(format!("could not write {}: {err}", path.display()));
+                self.wrong(format!("could not write {}: {err}", path.display()));
                 false
             }
         }
@@ -3405,14 +4517,13 @@ impl App {
 
     fn save_setting(&mut self, section: &str, key: &str, value: &str) -> bool {
         let Some(path) = self.config_path.clone() else {
-            self.notice =
-                Some("there is no config file on this system, so nothing was saved".to_owned());
+            self.wrong("there is no config file on this system, so nothing was saved");
             return false;
         };
         match janem_discord::config::patch(&path, section, &[(key.to_owned(), value.to_owned())]) {
             Ok(()) => true,
             Err(err) => {
-                self.notice = Some(format!("could not write {}: {err}", path.display()));
+                self.wrong(format!("could not write {}: {err}", path.display()));
                 false
             }
         }
@@ -3437,14 +4548,63 @@ impl App {
         }
     }
 
+    /// the prompt that takes the next key pressed as the one that talks in a call
+    ///
+    /// the file is where the keys live, and it is the only place they were changed from
+    /// before this: asking for the key here writes it back there rather than keeping a
+    /// second answer for the length of one session
+    pub fn capture_talk_key(&mut self) {
+        self.capturing_key = true;
+        self.open_overlay(OverlayKind::Prompt);
+        if let Some(overlay) = &mut self.overlay {
+            overlay.title = Some("the talk key".to_owned());
+            // short enough to keep the instruction on a narrow terminal: the hint is cut
+            // from the front, and "press a key" is the half that has to survive
+            overlay.hint = Some(format!(
+                "press a key   {} keeps it",
+                self.keymap.keys_label(crate::keymap::Binding::Dismiss)
+            ));
+            overlay.query = self.keymap.keys_label(crate::keymap::Binding::PushToTalk);
+        }
+    }
+
+    /// keep the key that was pressed for talking, in the file the keys are read from
+    pub fn set_talk_key(&mut self, key: crate::keymap::Key) {
+        self.capturing_key = false;
+        let label = key.label();
+        // a key that already does something would do both, and the second of them without
+        // saying so: a talk key that quietly moves the list as well costs a conversation
+        if let Some(already) = self
+            .keymap
+            .lookup(&key.pressed())
+            .filter(|binding| *binding != crate::keymap::Binding::PushToTalk)
+        {
+            self.close_overlay();
+            self.wrong(format!("{label} already does something else ({already:?}), so talk is unchanged"));
+            return;
+        }
+        self.keymap.set(crate::keymap::Binding::PushToTalk, vec![key]);
+        match self.keymap_path.clone() {
+            Some(path) => match self.keymap.save(&path) {
+                Ok(()) => self.done(format!("talk is {label}")),
+                Err(error) => self.wrong(format!(
+                    "talk is {label} for now: could not write {}: {error}",
+                    path.display()
+                )),
+            },
+            None => self.wrong(format!("talk is {label} for now: there is no keymap file to keep it in")),
+        }
+        self.close_overlay();
+    }
+
     /// read the keymap file again, after it has been edited
     pub fn reload_keymap(&mut self) {
         self.load_keymap();
-        self.notice = Some(match self.keymap_warnings.len() {
-            0 => "keys reloaded".to_owned(),
-            1 => "keys reloaded, with one problem: settings says which".to_owned(),
-            count => format!("keys reloaded, with {count} problems: settings says which"),
-        });
+        match self.keymap_warnings.len() {
+            0 => self.done("keys reloaded"),
+            1 => self.wrong("keys reloaded, with one problem: settings says which"),
+            count => self.wrong(format!("keys reloaded, with {count} problems: settings says which")),
+        }
     }
 
     /// which pane is under a point, if any
@@ -3543,6 +4703,9 @@ impl App {
         self.theme_path = was.theme_path;
         self.channel_width = was.channel_width;
         self.member_width = was.member_width;
+        self.rail_width = was.rail_width;
+        self.hidden = was.hidden;
+        self.self_deaf = was.self_deaf;
         self.scenery = was.scenery;
         self.files_at = was.files_at;
         self.read_marks = was.read_marks;
@@ -3986,7 +5149,7 @@ impl App {
         let size = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
         let most = self.snapshot.limits.file;
         if size > most {
-            self.notice = Some(format!(
+            self.wrong(format!(
                 "{} is {} and discord takes at most {}: it is not picked",
                 name_of(&path),
                 janem_discord::size_words(size),
@@ -3995,7 +5158,7 @@ impl App {
             return false;
         }
         if self.pending_files.len() >= MAX_ATTACHMENTS {
-            self.notice = Some(format!(
+            self.wrong(format!(
                 "a message carries {MAX_ATTACHMENTS} files: send these before picking another"
             ));
             return false;
@@ -4021,6 +5184,8 @@ impl App {
             kept.push('\n');
         }
         kept.push_str(&words);
+        // written as it is kept, so a draft survives more than a clean quit
+        self.keep_drafts();
     }
 
     /// put the box's text away under the channel it was being written for
@@ -4037,7 +5202,7 @@ impl App {
         if !self.pending_files.is_empty() {
             let many = self.pending_files.len() > 1;
             self.pending_files.clear();
-            self.notice = Some(
+            self.wrong(
                 if many {
                     "the files picked for that channel were dropped"
                 } else {
@@ -4049,7 +5214,20 @@ impl App {
         let Some(channel) = self.box_for.take().or_else(|| self.loaded_channel.clone()) else {
             return;
         };
-        if self.edit_target.take().is_some() | self.posting.take().is_some() {
+        let editing = self.edit_target.take().is_some();
+        let posting = self.posting.take().is_some();
+        if editing | posting {
+            // words typed into an edit or a post go with the thing they were about rather than
+            // following the cursor, and they are not kept as a draft - but they do not go
+            // quietly either: the files picked for the channel being left are said to be
+            // dropped, and a half written correction is worth at least as much
+            if !self.composer.trim().is_empty() {
+                self.wrong(if editing {
+                    "the edit you were writing was dropped: it belonged to that message"
+                } else {
+                    "the post you were writing was dropped: it belonged to that forum"
+                });
+            }
             self.composer.clear();
             self.composer_at = None;
             return;
@@ -4059,6 +5237,7 @@ impl App {
         self.keep_words(channel, self.composer.clone());
         self.composer.clear();
         self.composer_at = None;
+        self.keep_drafts();
     }
 
     /// bring back what was being written for the channel being opened
@@ -4162,10 +5341,36 @@ impl App {
 
     /// open one of the overlays with the rows that fit the current state
     pub fn open_overlay(&mut self, kind: OverlayKind) {
+        // the search box remembers the channel it was opened on, so a search sent to the whole
+        // server knows where it was asked from after the box has closed
+        if kind == OverlayKind::Search {
+            self.search_channel = self.reading_channel();
+            // a search that has not been asked yet has not looked anywhere
+            self.answers_scope = None;
+        }
         // whatever a box was opened for, it was not a rename: the thread menu sets that
         // again after it builds its prompt, and a prompt closed without an answer leaves
         // nothing behind for the next one to act on
         self.renaming_thread = None;
+        // and it was not a prompt from the card either: the card sets that again after it
+        // opens one, so a prompt opened from anywhere else gives nothing back to the card
+        self.card_return = None;
+        self.back_to = None;
+        // a list opened from a form leaves the form under it, and escape comes back to the
+        // form rather than to nothing: a card or the settings are a place somebody was in,
+        // not something to lose because they opened a list from it
+        if self.overlay.as_ref().is_some_and(|open| {
+            matches!(open.kind, OverlayKind::Settings | OverlayKind::Profile)
+                && matches!(
+                    kind,
+                    OverlayKind::Colours
+                        | OverlayKind::Theme
+                        | OverlayKind::Choice
+                        | OverlayKind::Looks
+                )
+        }) {
+            self.back_to = self.overlay.take();
+        }
         self.overlay = Some(match kind {
             OverlayKind::Links => {
                 // the rows are the links on the message under the cursor, in the order
@@ -4183,11 +5388,32 @@ impl App {
             }
             OverlayKind::Profile => {
                 let mut overlay = Overlay::of(kind, profile_items(self));
+                // your own card says which half of it is open and that there is another,
+                // because a form that quietly hides half its fields reads as missing them
+                let mine = self
+                    .snapshot
+                    .members
+                    .get(self.member_index)
+                    .is_some_and(|member| member.id == self.snapshot.me_id);
+                if mine {
+                    overlay.title = Some(if self.card_here {
+                        "you, in this server".to_owned()
+                    } else {
+                        "you, everywhere".to_owned()
+                    });
+                    overlay.hint = Some(format!(
+                        "{}   {} the other half",
+                        kind.hint(&self.keymap),
+                        self.keymap.first_label(crate::keymap::Binding::OtherHalf)
+                    ));
+                }
                 // the first row is who it is, and the cursor starts on the first thing that
                 // can be done
                 overlay.selected = usize::from(overlay.items.len() > 1);
                 overlay
             }
+            OverlayKind::Onboarding => Overlay::of(kind, onboarding_items(self)),
+            OverlayKind::Poll => Overlay::of(kind, poll_items(self)),
             OverlayKind::People => Overlay::of(kind, people_items(self)),
             OverlayKind::Actions => Overlay::of(kind, action_items(self)),
             OverlayKind::Answers => {
@@ -4198,22 +5424,56 @@ impl App {
                     description: Some(at.to_string()),
                 };
                 let mut overlay = Overlay::of(kind, self.answers.iter().enumerate().map(item).collect());
+                // where it looked, when that was not the channel under the list
+                if let Some(scope) = &self.answers_scope {
+                    overlay.title = Some(format!("found in {scope}"));
+                }
                 if self.answers.iter().any(|row| row.mention) {
                     overlay.hint = Some(format!("delete takes one off   {}", kind.hint(&self.keymap)));
                 }
                 overlay
             }
-            OverlayKind::RowActions => Overlay::of(
-                kind,
-                self.chores
+            OverlayKind::RowActions => {
+                // the key that opens this menu fills the list before it opens it, and so does
+                // every menu that sets its rows itself (the confirm, the mute lengths, the news
+                // levels). a list that is empty is one nobody filled: a dump, which has no key
+                // to press, so it is filled here for whatever pane is focused
+                if self.chores.is_empty() {
+                    let rows = crate::run::menu_rows(self);
+                    self.dim_chores = rows
+                        .iter()
+                        .filter_map(|(words, _, why)| why.clone().map(|why| (words.clone(), why)))
+                        .collect();
+                    self.chores = rows.into_iter().map(|(words, action, _)| (words, action)).collect();
+                }
+                let items: Vec<OverlayItem> = self
+                    .chores
                     .iter()
-                    .map(|(words, _)| OverlayItem {
+                    .enumerate()
+                    .map(|(at, (words, action))| OverlayItem {
                         label: words.clone(),
-                        key: (words == "no").then(|| "n".to_owned()).or_else(|| words.starts_with("yes").then(|| "y".to_owned())),
-                        description: None,
+                        // a yes or a no keeps its own letter, and every other row is numbered,
+                        // so the row wanted is one key away instead of a walk down the list
+                        key: (words == "no")
+                            .then(|| "n".to_owned())
+                            .or_else(|| words.starts_with("yes").then(|| "y".to_owned()))
+                            // 0 is the tenth, the key a poll's last answer already takes, so
+                            // the row after the ninth is one key away rather than a walk
+                            .or_else(|| (at < 9).then(|| (at + 1).to_string()))
+                            .or_else(|| (at == 9).then(|| "0".to_owned())),
+                        // and the chord that does the same thing sits in the column beside it,
+                        // so the list teaches the key to somebody who opened the list
+                        description: crate::run::key_beside(self, action, words),
                     })
-                    .collect(),
-            ),
+                    .collect();
+                let mut overlay = Overlay::of(kind, items);
+                // the numbers run one to nine and then nought for the tenth, so a longer list
+                // says what they are for rather than leaving its last row looking unpickable
+                if overlay.items.len() > 9 {
+                    overlay.hint = Some(format!("1 to 9 pick, 0 the tenth   {}", kind.hint(&self.keymap)));
+                }
+                overlay
+            }
             OverlayKind::Files => {
                 // the box names the folder it is showing, because a list of names with no
                 // place attached to it is a list of names
@@ -4306,8 +5566,8 @@ impl App {
                             "reconnecting, the gap is lost".to_owned()
                         }
                         Connection::Offline { reason } => format!("offline: {reason}"),
-                        Connection::AuthFailed => {
-                            "signed out: discord refused the session".to_owned()
+                        Connection::AuthFailed { reason } => {
+                            format!("signed out: discord refused the session ({reason})")
                         }
                     },
                 );
@@ -4348,6 +5608,27 @@ impl App {
                 );
                 fact("version", env!("CARGO_PKG_VERSION").to_owned());
                 drop(fact);
+                // the log is a file, and this box is where somebody looks when something went
+                // wrong: its last few lines, read once as the box opens rather than per frame
+                match std::env::var_os("JANEM_LOG") {
+                    Some(path) => {
+                        let path = std::path::PathBuf::from(path);
+                        let lines = log_lines(&path, 8);
+                        if lines.is_empty() {
+                            let said = format!("{} is empty or could not be read", path.display());
+                            rows.push(OverlayItem { label: "log".to_owned(), key: None, description: Some(said) });
+                        } else {
+                            for line in lines {
+                                rows.push(OverlayItem { label: "log".to_owned(), key: None, description: Some(line) });
+                            }
+                        }
+                    }
+                    None => rows.push(OverlayItem {
+                        label: "log".to_owned(),
+                        key: None,
+                        description: Some("nothing is being written: JANEM_LOG names the file".to_owned()),
+                    }),
+                }
                 let mut overlay = Overlay::of(kind, rows);
                 // nothing here is picked, so the hint names the one key that does anything
                 overlay.hint = Some(format!(
@@ -4356,7 +5637,8 @@ impl App {
                 ));
                 overlay
             }
-            OverlayKind::Downloads => Overlay::of(
+            OverlayKind::Downloads => {
+                let mut overlay = Overlay::of(
                 kind,
                 self.downloads
                     .iter()
@@ -4365,13 +5647,25 @@ impl App {
                         label: row.name.clone(),
                         key: None,
                         description: Some(match &row.state {
-                            DownloadState::Fetching => "fetching".to_owned(),
+                            DownloadState::Fetching { got, total } => {
+                // a count is only worth reading with a size on it, so it is said in the same
+                // words a file is said in elsewhere
+                let got = crate::adapter::human_size(*got).unwrap_or_else(|| format!("{got} bytes"));
+                match total.and_then(|total| crate::adapter::human_size(total)) {
+                    Some(total) => format!("fetching  {got} of {total}"),
+                    None => format!("fetching  {got}"),
+                }
+            }
                             DownloadState::Saved(path) => format!("saved  {path}"),
                             DownloadState::Failed(why) => format!("failed  {why}"),
                         }),
                     })
                     .collect(),
-            ),
+                );
+                // the list only grows while janem is open, so the key that empties it says so
+                overlay.hint = Some("delete clears the ones that are done".to_owned());
+                overlay
+            }
             OverlayKind::ThreadEdit => Overlay::of(
                 kind,
                 vec![
@@ -4404,9 +5698,10 @@ impl App {
                         .retain(|item| item.key.as_deref() == Some(id.as_str()));
                     overlay.items = narrowed.items;
                 }
+                let narrow = self.keymap.first_label(crate::keymap::Binding::Narrow);
                 overlay.title = Some(match name {
-                    Some(name) => format!("inbox in {name}, tab for everywhere"),
-                    None => "inbox everywhere, tab for one server".to_owned(),
+                    Some(name) => format!("inbox in {name}, {narrow} for everywhere"),
+                    None => format!("inbox everywhere, {narrow} for one server"),
                 });
                 overlay
             }
@@ -4431,11 +5726,43 @@ impl App {
                         label: format!("{} {}", self.theme.icons.thread, thread.name),
                         // two threads can have the same name, so the row knows which it is
                         key: Some(format!("thread:{}", thread.id)),
-                        description: Some(match (thread.unread, thread.parent.is_empty()) {
-                            (true, false) => format!("unread in #{}", thread.parent),
-                            (false, false) => format!("in #{}", thread.parent),
-                            (true, true) => "unread".to_owned(),
-                            (false, true) => "thread".to_owned(),
+                        description: Some({
+                            let mut place = match (thread.unread, thread.parent.is_empty()) {
+                                (true, false) => format!("unread in #{}", thread.parent),
+                                (false, false) => format!("in #{}", thread.parent),
+                                (true, true) => "unread".to_owned(),
+                                (false, true) => "thread".to_owned(),
+                            };
+                            // how much is in it and how many are in it, when the server has
+                            // said: a row that says nothing about them was told nothing
+                            if let Some(many) = thread.messages {
+                                place.push_str(&format!(", {many} message{}", if many == 1 { "" } else { "s" }));
+                            }
+                            if let Some(many) = thread.people {
+                                place.push_str(&format!(", {many} {}", if many == 1 { "person" } else { "people" }));
+                            }
+                            // the tags the forum put on it, by the names the forum gives them
+                            if !thread.tags.is_empty() {
+                                place.push_str(&format!(", tagged [{}]", thread.tags.join(", ")));
+                            }
+                            // what people made of the newest message, when they made anything
+                            if thread.reactions > 0 {
+                                place.push_str(&format!(
+                                    ", {} reaction{}",
+                                    thread.reactions,
+                                    if thread.reactions == 1 { "" } else { "s" }
+                                ));
+                            }
+                            // what was last said in it: a thread list is read to find the
+                            // conversation that moved, and a name is not a conversation
+                            // a full stop between the facts and what was said, because two
+                            // spaces disappear when the row wraps and "1 reaction a card from a
+                            // bot" then reads as one sentence
+                            if thread.last_words.is_empty() {
+                                place
+                            } else {
+                                format!("{place}. {}", thread.last_words)
+                            }
                         }),
                     })
                     .collect();
@@ -4450,8 +5777,9 @@ impl App {
                         .find(|channel| channel.id == id)
                         .map(|channel| channel.name.clone())
                 });
+                let narrow = self.keymap.first_label(crate::keymap::Binding::Narrow);
                 overlay.title = Some(match (narrowed, self.snapshot.guilds.get(self.guild_index)) {
-                    (Some(name), _) => format!("threads in #{name}, tab for the server"),
+                    (Some(name), _) => format!("threads in #{name}, {narrow} for the server"),
                     (None, Some(guild)) if guild.id != "dm" => {
                         format!("threads in {}, unread first", guild.name)
                     }
@@ -4463,12 +5791,37 @@ impl App {
             OverlayKind::Search => {
                 let mut overlay = overlay_for(kind, &self.snapshot, &self.keymap);
                 // search runs over one channel's messages, so the box says which one: a
-                // list of hits with no channel attached reads as the whole server
-                overlay.title = Some(if self.snapshot.channel_name.is_empty() {
-                    "search".to_owned()
-                } else {
-                    format!("search in #{}", self.snapshot.channel_name)
+                // list of hits with no channel attached reads as the whole server. once the
+                // box has been turned to the whole server it says that, because a box opened
+                // again still asks the server and must not read as the channel
+                overlay.title = Some(match self.search_scope {
+                    SearchScope::Server => "search everywhere".to_owned(),
+                    SearchScope::People => "search the people".to_owned(),
+                    SearchScope::Channel if self.snapshot.channel_name.is_empty() => "search".to_owned(),
+                    SearchScope::Channel => format!("search in #{}", self.snapshot.channel_name),
                 });
+                if self.search_scope != SearchScope::Channel {
+                    let narrow = self.keymap.first_label(crate::keymap::Binding::Narrow);
+                    overlay.hint = Some(match self.search_scope {
+                        SearchScope::Server => {
+                            format!("enter asks the whole server   {narrow} the people")
+                        }
+                        _ => format!("the list narrows to the people here   {narrow} this channel"),
+                    });
+                }
+                // the people are already here, so the list is them and discord is not asked
+                if self.search_scope == SearchScope::People {
+                    overlay.items = self
+                        .snapshot
+                        .members
+                        .iter()
+                        .map(|member| OverlayItem {
+                            label: member.name.clone(),
+                            key: None,
+                            description: Some(member.id.clone()),
+                        })
+                        .collect();
+                }
                 overlay
             }
             OverlayKind::Pins => {
@@ -4492,7 +5845,22 @@ impl App {
                     let sent = item.description.as_deref();
                     self.may(janem_discord::permission::REACT) && !there.iter().any(|(_, code)| Some(code.as_str()) == sent)
                 });
-                overlay.items.splice(0..0, there.iter().map(|(shown, code)| row(format!("{shown}  on this message"), code.clone())));
+                overlay.items.splice(
+                    0..0,
+                    there.iter().enumerate().map(|(at, (shown, code))| {
+                        // one you made says so, because picking it takes it off rather than
+                        // putting it on a second time
+                        let mine = self.selected_message().is_some_and(|message| {
+                            message.reactions_mine.get(at).copied().unwrap_or(false)
+                        });
+                        let said = if mine {
+                            format!("{shown}  yours, on this message")
+                        } else {
+                            format!("{shown}  on this message")
+                        };
+                        row(said, code.clone())
+                    }),
+                );
                 // the pinned ones come first, in the order they were pinned
                 let place = |item: &OverlayItem| {
                     let sent = item.description.as_deref();
@@ -4509,9 +5877,28 @@ impl App {
                 }
                 overlay
             }
-            OverlayKind::Settings => Overlay::of(kind, settings_items(self)),
+            OverlayKind::Settings => {
+                // the rows are already sorted into groups; this says where each group starts
+                // so the box can put its name over it. nothing is added to the list itself, so
+                // the keys never land on a heading
+                let items = settings_items(self);
+                let mut groups: Vec<(usize, &'static str)> = Vec::new();
+                for (at, item) in items.iter().enumerate() {
+                    let (_, name) = settings_group(&item.label);
+                    if groups.last().map(|(_, last)| *last) != Some(name) {
+                        groups.push((at, name));
+                    }
+                }
+                let mut overlay = Overlay::of(kind, items);
+                overlay.groups = groups;
+                overlay
+            }
             OverlayKind::Accounts => Overlay::of(kind, account_items(self)),
-            OverlayKind::Leader => Overlay::of(kind, leader_items(self)),
+            OverlayKind::Leader => {
+                let mut overlay = Overlay::of(kind, leader_items(self));
+                overlay.groups = leader_groups(self);
+                overlay
+            }
             OverlayKind::Streams => Overlay::of(kind, stream_items(self)),
             OverlayKind::CallAudio => Overlay::of(kind, call_items(self)),
             OverlayKind::Looks => {
@@ -4544,7 +5931,7 @@ impl App {
             (None, Some(id)) => self.inbox_server = Some(id),
             (Some(_), _) => self.inbox_server = None,
             (None, None) => {
-                self.notice = Some("the inbox has no server to narrow to: pick one on the rail".to_owned());
+                self.wrong("the inbox has no server to narrow to: pick one on the rail");
                 return;
             }
         }
@@ -4683,17 +6070,68 @@ impl App {
         self.settle_jump();
         self.jump_asked.take_if(|asked| asked == message);
         if self.jump_to.take_if(|(_, wanted)| wanted == message).is_some() && read {
-            self.notice = Some("that message is not there any more".to_owned());
+            self.wrong("that message is not there any more");
         }
+    }
+
+    /// take the fetches that are done off the list, and say how many went
+    ///
+    /// the list only grows while janem is open, and a row that is finished has said all it
+    /// is going to say. one still being fetched stays, because it is still news
+    pub fn forget_finished_downloads(&mut self) -> usize {
+        let before = self.downloads.len();
+        self.downloads.retain(|row| matches!(row.state, DownloadState::Fetching { .. }));
+        before - self.downloads.len()
     }
 
     /// close whatever is on top
     pub fn close_overlay(&mut self) {
-        self.overlay = None;
+        // a list that somebody was picked out of comes back when what was opened about them is
+        // put away, and it comes back where it was: the row the keys were on is still the row
+        // they are on
+        let back = self.back_to.take().filter(|_| {
+            self.overlay.as_ref().is_some_and(|overlay| {
+                matches!(
+                    overlay.kind,
+                    OverlayKind::RowActions
+                        | OverlayKind::Colours
+                        | OverlayKind::Theme
+                        | OverlayKind::Choice
+                        | OverlayKind::Looks
+                )
+            })
+        });
+        // a list of rows that was put back needs its own rows back, or picking from it looks
+        // them up in the list that was opened from it
+        if back.as_ref().is_some_and(|overlay| overlay.kind == OverlayKind::RowActions) {
+            self.chores = std::mem::take(&mut self.back_chores);
+        }
+        self.overlay = back;
         // a look that was only being tried on comes off with the list
         if let Some(look) = self.look_before.take() {
             self.theme.wear(look);
         }
+    }
+
+    /// forget the box that was open, so one put away without an answer leaves nothing behind
+    /// for the next one to act on
+    ///
+    /// this is not in `close_overlay` because `pick_overlay` closes the overlay before it calls
+    /// `pick_prompt`: a box that was answered still has to know what it was for
+    pub fn forget_pending(&mut self) {
+        self.filtering_channels = false;
+        self.naming_folder = None;
+        self.editing_bio = false;
+        self.editing_avatar = false;
+        self.editing_guild_pronouns = false;
+        self.editing_nickname = false;
+        self.editing_pronouns = false;
+        self.renaming_self = false;
+        self.renaming_thread = None;
+        self.prompt_guild = None;
+        // the sign-out row is armed by its first press, and a list that goes away puts its
+        // question away with it
+        self.confirm_signout = false;
     }
 
     /// the selected guild row
@@ -5018,10 +6456,21 @@ fn newest_first(a: &str, b: &str) -> std::cmp::Ordering {
             }
         }
         self.save_folds();
-        self.notice = Some(if closed {
-            format!("{name} is folded")
+        // a category is stored in capitals because the list draws it as a label, and a card
+        // is a sentence: a name in one case comes down whole, and a name with capitals of
+        // its own only loses its first letter
+        let said = if name.chars().any(char::is_lowercase) {
+            match name.chars().next() {
+                Some(first) => first.to_lowercase().collect::<String>() + &name[first.len_utf8()..],
+                None => name,
+            }
         } else {
-            format!("{name} is open")
+            name.to_lowercase()
+        };
+        self.say(if closed {
+            format!("{said} is folded")
+        } else {
+            format!("{said} is open")
         });
         Some(id)
     }
@@ -5049,6 +6498,20 @@ fn newest_first(a: &str, b: &str) -> std::cmp::Ordering {
         self.save_setting("ui", "folded", &value);
     }
 
+    /// write which of the rail's folders are open into the config, so the rail is how it was
+    /// left rather than every folder shut again
+    pub fn save_open_folders(&mut self) {
+        let list: Vec<String> = self
+            .folders
+            .iter()
+            .filter_map(|folder| folder.id.clone())
+            .filter(|id| !self.closed_folders.contains(id))
+            .map(|id| format!("\"{id}\""))
+            .collect();
+        let value = format!("[{}]", list.join(", "));
+        self.save_setting("ui", "open-folders", &value);
+    }
+
     /// whether the cursor has no business on a row: a fold hides it, or it is the heading
     /// of an open category. a folded category is the one heading the cursor lands on,
     /// because it stands in for the channels inside it and is how they are got back
@@ -5058,7 +6521,7 @@ fn newest_first(a: &str, b: &str) -> std::cmp::Ordering {
                 .snapshot
                 .channels
                 .get(index)
-                .is_some_and(|row| row.is_category && !self.folded(&row.id))
+                .is_some_and(|row| row.closed || (row.is_category && !self.folded(&row.id)))
     }
 
     /// step over the rows that are hidden and the ones that are headings, so a key press
@@ -5150,6 +6613,35 @@ fn newest_first(a: &str, b: &str) -> std::cmp::Ordering {
         }
     }
 
+    /// open on the server that was open last time, once the list of them has arrived
+    ///
+    /// asked once and only once: a server that is not in the list any more leaves the cursor
+    /// where it was rather than keeping the question open for the rest of the run
+    pub fn restore_remembered_guild(&mut self) {
+        if self.guild_restored || self.snapshot.guilds.is_empty() {
+            return;
+        }
+        self.guild_restored = true;
+        let Some(wanted) = self.settings.last_guild.as_deref() else {
+            return;
+        };
+        if let Some(at) = self.snapshot.guilds.iter().position(|row| row.id == wanted) {
+            self.guild_index = at;
+        }
+    }
+
+    /// keep which server is open, so the next run opens on it
+    pub fn remember_guild(&mut self) {
+        let Some(guild) = self.selected_guild().map(|row| row.id.clone()) else {
+            return;
+        };
+        if self.settings.last_guild.as_deref() == Some(guild.as_str()) {
+            return;
+        }
+        self.settings.last_guild = Some(guild.clone());
+        self.save_setting("ui", "last_guild", &format!("\"{guild}\""));
+    }
+
     /// remember the channel being read in this server, and write it to the config
     pub fn remember_channel(&mut self, channel: &str) {
         let Some(guild) = self.selected_guild().map(|row| row.id.clone()) else {
@@ -5178,6 +6670,12 @@ fn newest_first(a: &str, b: &str) -> std::cmp::Ordering {
     /// put the cursor where somebody arriving in this server wants it: the channel they are on
     /// their way to, the one they read last, or the first one there is to read
     pub fn land(&mut self) {
+        // a server whose channels are not here yet has no row to be on, so the cursor is left
+        // where it is rather than set to nought. unfold_row would return early anyway, and
+        // safety that depends on a distant early return is safety a refactor removes silently
+        if self.snapshot.channels.is_empty() {
+            return;
+        }
         let rows = &self.snapshot.channels;
         let at = |id: &String| rows.iter().position(|row| row.id == *id && !row.is_category);
         let last = self.selected_guild().and_then(|guild| self.settings.last_channels.get(&guild.id));
@@ -5242,13 +6740,13 @@ pub fn mock_snapshot() -> Snapshot {
     ];
 
     let channels = vec![
-        ChannelRow { id: "c0".into(), name: "TEXT CHANNELS".into(), is_category: true, is_voice: false, is_forum: false, unread: false, mentions: 0, slow_mode: 0, around: None },
-        ChannelRow { id: "c1".into(), name: "general".into(), is_category: false, is_voice: false, is_forum: false, unread: true, mentions: 0, slow_mode: 0, around: None },
-        ChannelRow { id: "c2".into(), name: "help".into(), is_category: false, is_voice: false, is_forum: false, unread: true, mentions: 2, slow_mode: 0, around: None },
-        ChannelRow { id: "c3".into(), name: "showcase".into(), is_category: false, is_voice: false, is_forum: true, unread: false, mentions: 0, slow_mode: 0, around: None },
-        ChannelRow { id: "c4".into(), name: "off-topic".into(), is_category: false, is_voice: false, is_forum: false, unread: false, mentions: 0, slow_mode: 0, around: None },
-        ChannelRow { id: "c5".into(), name: "VOICE".into(), is_category: true, is_voice: false, is_forum: false, unread: false, mentions: 0, slow_mode: 0, around: None },
-        ChannelRow { id: "c6".into(), name: "lounge".into(), is_category: false, is_voice: true, is_forum: false, unread: false, mentions: 0, slow_mode: 0, around: None },
+        ChannelRow { closed: false, id: "c0".into(), name: "TEXT CHANNELS".into(), is_category: true, is_voice: false, is_forum: false, is_news: false, is_stage: false, is_group: false, unread: false, mentions: 0, slow_mode: 0, around: None },
+        ChannelRow { closed: false, id: "900000000000000001".into(), name: "general".into(), is_category: false, is_voice: false, is_forum: false, is_news: false, is_stage: false, is_group: false, unread: true, mentions: 0, slow_mode: 0, around: None },
+        ChannelRow { closed: false, id: "c2".into(), name: "help".into(), is_category: false, is_voice: false, is_forum: false, is_news: false, is_stage: false, is_group: false, unread: true, mentions: 2, slow_mode: 0, around: None },
+        ChannelRow { closed: false, id: "c3".into(), name: "showcase".into(), is_category: false, is_voice: false, is_forum: true, is_news: false, is_stage: false, is_group: false, unread: false, mentions: 0, slow_mode: 0, around: None },
+        ChannelRow { closed: false, id: "c4".into(), name: "off-topic".into(), is_category: false, is_voice: false, is_forum: false, is_news: true, is_stage: false, is_group: false, unread: false, mentions: 0, slow_mode: 0, around: None },
+        ChannelRow { closed: false, id: "c5".into(), name: "VOICE".into(), is_category: true, is_voice: false, is_forum: false, is_news: false, is_stage: false, is_group: false, unread: false, mentions: 0, slow_mode: 0, around: None },
+        ChannelRow { closed: false, id: "c6".into(), name: "lounge".into(), is_category: false, is_voice: true, is_forum: false, is_news: false, is_stage: true, is_group: false, unread: false, mentions: 0, slow_mode: 0, around: None },
     ];
 
     let messages = vec![
@@ -5258,6 +6756,7 @@ pub fn mock_snapshot() -> Snapshot {
             face: None,
             names: Vec::new(),
             reaction_ids: Vec::new(),
+            reactions_mine: Vec::new(),
             id: "m1".into(),
             author: "agneya".into(),
             mine: false,
@@ -5289,6 +6788,7 @@ pub fn mock_snapshot() -> Snapshot {
             face: None,
             names: Vec::new(),
             reaction_ids: Vec::new(),
+            reactions_mine: Vec::new(),
             id: "m2".into(),
             author: "aarav".into(),
             mine: true,
@@ -5320,6 +6820,7 @@ pub fn mock_snapshot() -> Snapshot {
             face: None,
             names: Vec::new(),
             reaction_ids: Vec::new(),
+            reactions_mine: Vec::new(),
             id: "m3".into(),
             author: "agneya".into(),
             mine: false,
@@ -5358,6 +6859,7 @@ pub fn mock_snapshot() -> Snapshot {
             face: None,
             names: Vec::new(),
             reaction_ids: Vec::new(),
+            reactions_mine: Vec::new(),
             id: "m4".into(),
             author: "aarav".into(),
             mine: true,
@@ -5386,12 +6888,12 @@ pub fn mock_snapshot() -> Snapshot {
     ];
 
     let mut members = vec![
-        MemberRow { id: "1".into(), roles: vec!["maintainer".into()], joined: Some("2025-11-03".into()), name: "agneya".into(), username: "agneya".into(), status: "online".into(), role_color: Some((0x6f, 0xa8, 0xd9)), role_position: 2, bot: false, doing: String::new() },
-        MemberRow { id: "2".into(), roles: vec!["owner".into()], joined: Some("2024-02-11".into()), name: "aarav".into(), username: "aarav".into(), status: "online".into(), role_color: Some((0xe3, 0xa4, 0x4b)), role_position: 5, bot: false, doing: String::new() },
-        MemberRow { id: "3".into(), roles: vec!["bot".into()], joined: None, name: "orry".into(), username: "orry".into(), status: "online".into(), role_color: None, role_position: 1, bot: true, doing: String::new() },
-        MemberRow { id: "4".into(), roles: vec![], joined: None, name: "someone".into(), username: "someone".into(), status: "idle".into(), role_color: None, role_position: 0, bot: false, doing: String::new() },
-        MemberRow { id: "5".into(), roles: vec![], joined: None, name: "sleepy".into(), username: "sleepy".into(), status: "dnd".into(), role_color: None, role_position: 0, bot: false, doing: String::new() },
-        MemberRow { id: "6".into(), roles: vec![], joined: None, name: "gone".into(), username: "gone".into(), status: "offline".into(), role_color: None, role_position: 0, bot: false, doing: String::new() },
+        MemberRow { id: "1".into(), roles: vec!["maintainer".into()], joined: Some("2025-11-03".into()), name: "agneya".into(), username: "agneya".into(), nick: None, avatar: None, status: "online".into(), role_color: Some((0x6f, 0xa8, 0xd9)), role_position: 2, bot: false, doing: String::new() },
+        MemberRow { id: "2".into(), roles: vec!["owner".into()], joined: Some("2024-02-11".into()), name: "aarav".into(), username: "aarav".into(), nick: Some("captain".into()), avatar: None, status: "online".into(), role_color: Some((0xe3, 0xa4, 0x4b)), role_position: 5, bot: false, doing: String::new() },
+        MemberRow { id: "3".into(), roles: vec!["bot".into()], joined: None, name: "orry".into(), username: "orry".into(), nick: None, avatar: None, status: "online".into(), role_color: None, role_position: 1, bot: true, doing: String::new() },
+        MemberRow { id: "4".into(), roles: vec![], joined: None, name: "someone".into(), username: "someone".into(), nick: None, avatar: None, status: "idle".into(), role_color: None, role_position: 0, bot: false, doing: String::new() },
+        MemberRow { id: "5".into(), roles: vec![], joined: None, name: "sleepy".into(), username: "sleepy".into(), nick: None, avatar: None, status: "dnd".into(), role_color: None, role_position: 0, bot: false, doing: String::new() },
+        MemberRow { id: "6".into(), roles: vec![], joined: None, name: "gone".into(), username: "gone".into(), nick: None, avatar: None, status: "offline".into(), role_color: None, role_position: 0, bot: false, doing: String::new() },
     ];
     // the mock is ordered the way the adapter orders a real server, so the frame shows
     // the headings in the order a person would see them
@@ -5399,6 +6901,8 @@ pub fn mock_snapshot() -> Snapshot {
 
     Snapshot {
         relations: Default::default(),
+        onboarding: Vec::new(),
+        onboarding_owed: false,
         connection: Connection::Ready,
         me: "aarav".into(),
         me_id: String::new(),
@@ -5419,12 +6923,12 @@ pub fn mock_snapshot() -> Snapshot {
         limits: Default::default(),
         search_results: vec![("m1".into(), "agneya: the homelab box is back up".into())],
         thread_parent: None,
-        dms: vec![ChannelRow {
+        dms: vec![ChannelRow { closed: false,
             id: "300".into(),
             name: "sleepy".into(),
             is_category: false,
             is_voice: false,
-            is_forum: false,
+            is_forum: false, is_news: false, is_stage: false, is_group: false,
             unread: true,
             mentions: 0,
             slow_mode: 0,
@@ -5435,9 +6939,14 @@ pub fn mock_snapshot() -> Snapshot {
                 id: "900000000000000001".into(),
                 name: "the homelab box".into(),
                 parent: "general".into(),
-                parent_id: "c1".into(),
+                parent_id: "900000000000000001".into(),
                 unread: true,
                 last: "900000000000000009".into(),
+                last_words: "the homelab box is back up, finally, moved to the other switch, and the fan is quieter than it was".into(),
+                messages: Some(14),
+                people: Some(3),
+                tags: Vec::new(),
+                reactions: 4,
             },
             ThreadRow {
                 id: "900000000000000002".into(),
@@ -5446,6 +6955,26 @@ pub fn mock_snapshot() -> Snapshot {
                 parent_id: "c4".into(),
                 unread: false,
                 last: "900000000000000008".into(),
+                last_words: "the fan is quieter now".into(),
+                // one message from one person: the row says so in the singular
+                messages: Some(1),
+                people: Some(1),
+                tags: Vec::new(),
+                reactions: 0,
+            },
+            // a post in a forum is a thread underneath, and it carries the forum's tags
+            ThreadRow {
+                id: "900000000000000003".into(),
+                name: "how do i ship a card".into(),
+                parent: "showcase".into(),
+                parent_id: "c3".into(),
+                unread: false,
+                last: "900000000000000007".into(),
+                last_words: "a card from a bot".into(),
+                messages: Some(3),
+                people: Some(2),
+                tags: vec!["ship it".to_owned()],
+                reactions: 1,
             },
         ],
         inbox: vec![
@@ -5598,6 +7127,13 @@ pub fn mock_snapshot() -> Snapshot {
                 "300x300".into(),
             ),
         ],
+        // the strip a person picks a kind of gif from, in the order the server put them
+        gif_categories: vec![
+            "reactions".into(),
+            "good morning".into(),
+            "shipping it".into(),
+            "celebration".into(),
+        ],
         members,
         typing: vec!["agneya is typing".into()],
         channel_name: "general".into(),
@@ -5610,6 +7146,103 @@ pub fn mock_snapshot() -> Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_setting_that_cannot_be_written_says_so_as_a_failure() {
+        let mut app = App::new(Theme::default());
+        app.config_path = None;
+        assert!(!app.save_setting("look", "name", "dusk"), "it said it was saved");
+        assert_eq!(app.notice_kind, Notice::Wrong);
+    }
+
+    #[test]
+    fn a_reaction_is_yours_only_when_the_row_says_so() {
+        let mut app = App::new(Theme::default());
+        app.snapshot = mock_snapshot();
+        let at = app.message_index;
+        app.snapshot.messages[at].reacted = vec![
+            (":cat:".to_owned(), "cat:5".to_owned()),
+            (":zebra:".to_owned(), "zebra:9".to_owned()),
+        ];
+        app.snapshot.messages[at].reactions_mine = vec![true, false];
+        let row = app.snapshot.messages[at].clone();
+        assert!(row.reacted_with("cat:5"), "the one the account made");
+        assert!(!row.reacted_with("zebra:9"), "and not the one somebody else made");
+        assert!(!row.reacted_with("cat"), "the label is not what is sent");
+        // a row with fewer flags than reactions is nobody's rather than everybody's
+        let mut short = row.clone();
+        short.reactions_mine = vec![true];
+        assert!(short.reacted_with("cat:5"));
+        assert!(!short.reacted_with("zebra:9"), "a missing flag is not a yes");
+    }
+
+    #[test]
+    fn the_leader_window_is_runs_of_rows_under_their_own_names() {
+        let mut app = App::new(Theme::default());
+        app.snapshot = mock_snapshot();
+        app.leader = true;
+        app.open_overlay(OverlayKind::Leader);
+        let overlay = app.overlay.as_ref().expect("the leader window");
+        let rows = leader_rows(&app);
+        assert_eq!(overlay.items.len(), rows.len(), "every chord has a row");
+        assert!(overlay.groups.len() > 1, "one long list is what this is not: {:?}", overlay.groups);
+        for (at, name) in &overlay.groups {
+            assert_eq!(rows[*at].1.group(), *name, "the heading at {at} names the run it starts");
+        }
+        // the rows run group by group, so no heading is said twice
+        let names: Vec<&str> = rows.iter().map(|(_, binding)| binding.group()).collect();
+        let mut sorted = names.clone();
+        sorted.sort_unstable();
+        assert_eq!(names, sorted, "the rows run group by group");
+        assert_eq!(overlay.items[0].label, rows[0].0, "the rows are the chords in that order");
+    }
+
+    #[test]
+    fn hiding_a_list_says_the_digit_that_brings_it_back() {
+        // after the list goes the keys fall to the conversation, where the hide key answers
+        // for the conversation, so the way back is the digit that jumps into the list
+        let mut app = App::new(Theme::default());
+        app.focus = Pane::Members;
+        let mut regions = app.regions.get();
+        regions.members.width = 20;
+        app.regions.set(regions);
+        let said = app.toggle_pane();
+        assert!(app.hides(Pane::Members));
+        assert!(said.contains('4'), "{said}");
+        assert!(!said.contains("hide"), "{said}");
+    }
+
+    #[test]
+    fn the_same_words_said_again_start_their_own_clock() {
+        // a key pressed twice says the same thing twice, and the second saying must not be
+        // cut short by the first one's clock
+        let mut app = App::new(Theme::default());
+        app.say("that is the bottom of the list");
+        app.age_notices();
+        app.notice_since = std::time::Instant::now() - std::time::Duration::from_secs(8);
+        app.age_notices();
+        assert!(app.notice.is_some(), "it went before its nine seconds");
+        app.say("that is the bottom of the list");
+        app.age_notices();
+        assert!(app.notice.is_some(), "the second saying was cut short by the first");
+        assert!(app.notice_since.elapsed().as_secs() < 2, "the clock did not start again");
+    }
+
+    #[test]
+    fn a_click_on_the_notice_card_is_not_a_click_on_what_is_under_it() {
+        let app = App::new(Theme::default());
+        let mut regions = app.regions.get();
+        regions.notice_card = Some(ratatui::layout::Rect::new(10, 2, 20, 4));
+        app.regions.set(regions);
+        assert!(app.on_notice(10, 2), "the near corner of the card is on it");
+        assert!(app.on_notice(29, 5), "the far corner of the card is on it");
+        assert!(!app.on_notice(9, 2), "a column before the card is not on it");
+        assert!(!app.on_notice(30, 5), "a column after the card is not on it");
+        assert!(!app.on_notice(10, 6), "a row below the card is not on it");
+        // and with no card drawn, nothing is on it
+        app.regions.set(crate::app::Regions::default());
+        assert!(!app.on_notice(10, 2), "a click landed on a card that is not there");
+    }
 
     #[test]
     fn a_notice_goes_after_a_few_seconds_and_a_new_one_starts_its_own_clock() {
@@ -5861,6 +7494,45 @@ mod tests {
     }
 
     #[test]
+    fn the_servers_width_is_a_row_that_cycles_and_comes_back_round() {
+        let mut app = App::new(crate::Theme::default());
+        let first = app.rail_width.get();
+        let said = app.cycle_rail_width();
+        assert_ne!(app.rail_width.get(), first, "the row widens them");
+        assert!(said.contains("columns"), "{said}");
+        for _ in 0..3 {
+            app.cycle_rail_width();
+        }
+        assert_eq!(app.rail_width.get(), first, "four steps come back round");
+    }
+
+    #[test]
+    fn the_defaults_are_what_the_help_says() {
+        use crate::keymap::Binding;
+        let mut app = App::new(Theme::default());
+        app.snapshot = mock_snapshot();
+        app.enter_main();
+        app.open_overlay(OverlayKind::Keymap);
+        let rows = &app.overlay.as_ref().unwrap().items;
+        // every binding the file gives a key has a line in the key help, and the line names
+        // that key: a binding with a default that the help leaves out is a key nobody can
+        // find, and one the help names with another key is a line that lies
+        let missing: Vec<&str> = Binding::ALL
+            .iter()
+            .filter(|binding| !app.keymap.keys_label(**binding).is_empty())
+            .filter(|binding| {
+                // the keys list puts the keys in the row's label and what they do in its
+                // description (app.rs:8038), so the row is found by its label. this compared
+                // the key column, which that list does not use, so every binding looked missing
+                let label = app.keymap.keys_label(**binding);
+                !rows.iter().any(|row| row.label == label)
+            })
+            .map(|binding| binding.label())
+            .collect();
+        assert!(missing.is_empty(), "not in the key help: {missing:?}");
+    }
+
+    #[test]
     fn the_palette_lists_every_action_the_keymap_offers() {
         use crate::keymap::Binding;
         let mut app = App::new(Theme::default());
@@ -5926,6 +7598,22 @@ mod tests {
         app.snapshot.limits.file *= 5;
         assert!(app.hold_file(path.to_string_lossy().to_string()));
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// a server whose channels have not arrived has no row to be on, so the cursor stays where
+    /// it is rather than being put on the first row of an empty list
+    #[test]
+    fn landing_in_a_server_with_no_channels_leaves_the_cursor_alone() {
+        let mut app = App::new(Theme::default());
+        // nothing has been heard from discord yet, which is the state a slow connection leaves
+        // the app in and the state a server with every channel hidden leaves it in too
+        app.snapshot.channels.clear();
+        app.channel_index = 5;
+        app.land();
+        assert_eq!(
+            app.channel_index, 5,
+            "the cursor is left where it was rather than set to nought for a list with no rows"
+        );
     }
 
     #[test]
@@ -6108,10 +7796,16 @@ pub(crate) const PALETTE: &[(&str, crate::keymap::Binding, &str)] = {
         ("the channel below", Binding::ChannelNext, "switch"),
         ("widen the list you are in", Binding::PaneWider, "pane"),
         ("narrow the list you are in", Binding::PaneNarrower, "pane"),
+        ("hide the list you are in, or bring it back", Binding::PaneHide, "pane"),
         ("search this channel", Binding::Search, "search"),
         ("send a message", Binding::Compose, "compose"),
         ("write it in your editor", Binding::OpenInEditor, "compose"),
         ("paste what you copied", Binding::PasteClipboard, "compose"),
+        (
+            "the settings parts down one side, or the headings over the rows",
+            Binding::SettingsParts,
+            "settings",
+        ),
         ("empty the box without sending it", Binding::ClearInput, "compose"),
         (
             "take the last file off the message",
@@ -6136,6 +7830,33 @@ pub(crate) const PALETTE: &[(&str, crate::keymap::Binding, &str)] = {
         ("how loud each person in the call is", Binding::CallAudio, "voice"),
         ("every thread in this server", Binding::Threads, "thread"),
         ("mark channel read", Binding::Acknowledge, "channel"),
+        ("follow the thread under the keys", Binding::FollowThread, "thread"),
+        ("hush this for a while", Binding::MuteChannel, "channel"),
+        ("close the thread under the keys", Binding::CloseThread, "thread"),
+        ("the closed threads in this channel", Binding::ArchivedThreads, "channel"),
+        ("mark this channel read", Binding::ReadChannel, "channel"),
+        ("leave the server under the keys", Binding::LeaveServer, "channel"),
+        ("turn the server's news off, or back on", Binding::ServerNews, "channel"),
+        ("lock the thread under the keys, or open it again", Binding::LockThread, "thread"),
+        ("pin the post under the keys in its forum, or take the pin off", Binding::PinPost, "thread"),
+        ("move the person under the keys in a call to another room", Binding::MoveToRoom, "channel"),
+        ("the news levels for the thread under the keys", Binding::ThreadNews, "thread"),
+        ("the mentions that came in while you were away", Binding::MentionsInbox, "channel"),
+        ("delete the thread under the keys, after asking", Binding::DeleteThread, "thread"),
+        ("close the thread after a quiet spell", Binding::QuietThread, "thread"),
+        ("say how much of the server's news to get", Binding::ServerLevels, "channel"),
+        ("server mute the person under the keys in a call", Binding::ServerMute, "channel"),
+        ("server deafen the person under the keys", Binding::ServerDeafen, "channel"),
+        ("disconnect the person under the keys from the call", Binding::Disconnect, "channel"),
+        ("ring the call being read again", Binding::RingAgain, "channel"),
+        ("set how slowly the thread takes messages", Binding::ThreadPace, "thread"),
+        ("take this row off the list", Binding::ForgetRow, "inbox"),
+        ("ask the other half of your card", Binding::OtherHalf, "you"),
+        (
+            "your own card, and what it lets you change",
+            Binding::OwnProfile,
+            "you",
+        ),
         ("jump to the first message you have not read", Binding::JumpUnread, "channel"),
         ("jump to the newest message", Binding::Newest, "channel"),
         ("half a page up", Binding::HalfPageUp, "channel"),
@@ -6155,6 +7876,7 @@ pub(crate) const PALETTE: &[(&str, crate::keymap::Binding, &str)] = {
         ("pick the next person in the call", Binding::VoiceNext, "voice"),
         ("pick the previous person", Binding::VoicePrev, "voice"),
         ("mute or unmute that person", Binding::VoiceMute, "voice"),
+        ("deafen yourself", Binding::VoiceDeafen, "voice"),
         ("turn that person up", Binding::VoiceLouder, "voice"),
         ("turn that person down", Binding::VoiceQuieter, "voice"),
         ("make a share big", Binding::PreviewBig, "voice"),
@@ -6165,6 +7887,7 @@ pub(crate) const PALETTE: &[(&str, crate::keymap::Binding, &str)] = {
         ("change the theme", Binding::Looks, "app"),
         ("next theme", Binding::NextLook, "app"),
         ("show keys", Binding::Help, "help"),
+        ("draw the screen again", Binding::Redraw, "app"),
         ("quit", Binding::Quit, "app"),
     ]
 };
@@ -6232,6 +7955,9 @@ pub(crate) fn overlay_for(
         // the message actions are built in open_overlay, because they depend on the
         // message under the cursor
         OverlayKind::Actions => Vec::new(),
+        // and a poll's answers, because the ticks are the app's own record of them
+        OverlayKind::Onboarding => Vec::new(),
+        OverlayKind::Poll => Vec::new(),
         // built in open_overlay, from what the keys are on
         OverlayKind::RowActions | OverlayKind::Answers => Vec::new(),
         // and who is sharing, because it reads the app's own call as well as the snapshot
@@ -6334,4 +8060,156 @@ pub(crate) fn overlay_for(
     };
 
     Overlay::of(kind, items)
+}
+
+#[cfg(test)]
+mod keymap_filter_tests {
+    use super::*;
+
+    #[test]
+    fn typing_in_the_keys_list_finds_a_key_by_what_it_does() {
+        let mut app = App::new(Theme::default());
+        app.open_overlay(OverlayKind::Keymap);
+        let overlay = app.overlay.as_mut().expect("the keys list is open");
+        overlay.query = "deafen".to_owned();
+        let words: Vec<String> = overlay
+            .filtered()
+            .iter()
+            .filter_map(|item| item.description.clone())
+            .collect();
+        assert!(
+            words.iter().any(|said| said.contains("deafen")),
+            "typing in the keys list found nothing: {words:?}"
+        );
+        // the heading a row sits under is not part of the match, or the group's name
+        // would bring back every row in it
+        overlay.query = "any: ".to_owned();
+        assert!(
+            overlay.filtered().is_empty(),
+            "a heading matched as if it were words"
+        );
+    }
+
+    #[test]
+    fn a_list_that_shrinks_under_a_typed_filter_keeps_the_cursor_on_a_row() {
+        let mut app = App::new(Theme::default());
+        app.open_overlay(OverlayKind::Keymap);
+        let overlay = app.overlay.as_mut().expect("the keys list is open");
+        overlay.query = "deafen".to_owned();
+        let rows = overlay.filtered().len();
+        assert!(rows > 0, "the filter found nothing to be on");
+        // the cursor was on a row the filter has just taken away
+        overlay.selected = rows + 5;
+        overlay.clamp_selection();
+        assert!(overlay.selected < rows, "the cursor is past the end of what is drawn");
+    }
+}
+
+#[cfg(test)]
+mod highlight_tests {
+    use super::{App, Overlay, OverlayItem, OverlayKind, Pane};
+
+    fn items(labels: &[&str]) -> Vec<OverlayItem> {
+        labels
+            .iter()
+            .map(|label| OverlayItem { label: (*label).to_owned(), key: None, description: None })
+            .collect()
+    }
+
+    /// every list is read through its filter, so it is the filtered length that bounds the
+    /// highlight rather than the number of rows the popup was built from
+    #[test]
+    fn the_highlight_is_inside_the_list_after_every_move_and_every_filter() {
+        // the invariant a shrunk list broke: the cursor stayed past the end, nothing was lit,
+        // and the key that would have used the row did nothing at all
+        let long = ["reply", "react", "copy the id", "edit", "delete", "pin", "a message"];
+        for labels in [&long[..], &long[..1], &[]] {
+            let mut overlay = Overlay::of(OverlayKind::Actions, items(labels));
+            for query in ["", "r", "re", "reply", "zzzz", "  "] {
+                overlay.query = query.to_owned();
+                overlay.clamp_selection();
+                let drawn = overlay.filtered().len();
+                assert!(drawn == 0 || overlay.selected < drawn, "{labels:?} {query:?}: after a clamp");
+                for delta in [-9isize, -1, 0, 1, 9] {
+                    overlay.move_selection(delta);
+                    let drawn = overlay.filtered().len();
+                    assert!(
+                        drawn == 0 || overlay.selected < drawn,
+                        "{labels:?} {query:?} {delta}: after a move"
+                    );
+                }
+                overlay.select_first();
+                let drawn = overlay.filtered().len();
+                assert!(drawn == 0 || overlay.selected < drawn, "{labels:?} {query:?}: after first");
+                overlay.select_last();
+                let drawn = overlay.filtered().len();
+                assert!(drawn == 0 || overlay.selected < drawn, "{labels:?} {query:?}: after last");
+            }
+        }
+    }
+
+    /// a filter that matches nothing is a list of no rows, and a cursor on a row that is not
+    /// there is the state the old clamp left behind
+    #[test]
+    fn a_filter_that_takes_every_row_away_leaves_the_highlight_on_nothing() {
+        let mut overlay = Overlay::of(OverlayKind::Actions, items(&["reply", "react"]));
+        overlay.select_last();
+        overlay.query = "nothing here matches this".to_owned();
+        overlay.clamp_selection();
+        assert_eq!(overlay.filtered().len(), 0, "the filter was meant to find nothing");
+        assert_eq!(overlay.selected, 0, "with nothing to be on, the highlight is the first row");
+        // and it stays there rather than walking off a list that has no rows
+        overlay.move_selection(1);
+        overlay.move_selection(-1);
+        overlay.select_last();
+        assert_eq!(overlay.selected, 0);
+    }
+
+    /// the same invariant one level up, where the panes read from: a cursor in a pane has to be
+    /// on a row that is drawn, in every pane, after any move
+    #[test]
+    fn the_cursor_in_every_pane_stays_inside_its_list() {
+        for pane in [Pane::Guilds, Pane::Channels, Pane::Messages, Pane::Members] {
+            let mut app = App::new(crate::Theme::default());
+            app.snapshot = crate::app::mock_snapshot();
+            app.enter_main();
+            app.focus = pane;
+            let index = |app: &App| match pane {
+                Pane::Guilds => app.guild_index,
+                Pane::Channels => app.channel_index,
+                Pane::Messages => app.message_index,
+                Pane::Members => app.member_index,
+            };
+            let len = |app: &App| match pane {
+                Pane::Guilds => app.snapshot.guilds.len(),
+                Pane::Channels => app.snapshot.channels.len(),
+                Pane::Messages => app.snapshot.messages.len(),
+                Pane::Members => app.snapshot.members.len(),
+            };
+            // a folded category hides the rows inside it and the keys step over them after the
+            // clamp, so what is checked is where the cursor ended up rather than the clamp. that
+            // is the whole point of this test: "the clamp ran" is what a reader will assume it
+            // asserts, and it is not what it asserts
+            for delta in [1isize, 1, 1, 1, 1, -1, -1, -7, 7, 0, 40, -40] {
+                app.move_selection(delta);
+                assert!(
+                    len(&app) == 0 || index(&app) < len(&app),
+                    "{pane:?} after {delta}: {} of {}",
+                    index(&app),
+                    len(&app)
+                );
+            }
+            // and the same walk with nothing in the list at all
+            match pane {
+                Pane::Guilds => app.snapshot.guilds.clear(),
+                Pane::Channels => app.snapshot.channels.clear(),
+                Pane::Messages => app.snapshot.messages.clear(),
+                Pane::Members => app.snapshot.members.clear(),
+            }
+            for delta in [1isize, -1, 5] {
+                app.move_selection(delta);
+                assert!(len(&app) == 0 || index(&app) < len(&app), "{pane:?} on an empty list");
+            }
+        }
+    }
 }

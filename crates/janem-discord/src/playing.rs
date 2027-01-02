@@ -3,6 +3,7 @@
 //! `rich_presence = true` is in the config, and it stays out of the way when Discord has the pipe.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -40,10 +41,13 @@ async fn listen(rest: Arc<Rest>, said: watch::Sender<Option<Value>>) -> std::io:
     use tokio::net::windows::named_pipe::ServerOptions;
     let path = r"\\.\pipe\discord-ipc-0";
     let mut next = ServerOptions::new().first_pipe_instance(true).create(path)?;
+    let owner = Arc::new(AtomicU64::new(0));
+    let mut me = 0u64;
     loop {
         next.connect().await?;
         let pipe = std::mem::replace(&mut next, ServerOptions::new().create(path)?);
-        tokio::spawn(talk(pipe, Arc::clone(&rest), said.clone()));
+        me += 1;
+        tokio::spawn(talk(pipe, Arc::clone(&rest), said.clone(), Arc::clone(&owner), me));
     }
 }
 
@@ -58,17 +62,25 @@ async fn listen(rest: Arc<Rest>, said: watch::Sender<Option<Value>>) -> std::io:
     }
     let _ = std::fs::remove_file(&path);
     let listener = tokio::net::UnixListener::bind(&path)?;
+    let owner = Arc::new(AtomicU64::new(0));
+    let mut me = 0u64;
     loop {
         let (pipe, _) = listener.accept().await?;
-        tokio::spawn(talk(pipe, Arc::clone(&rest), said.clone()));
+        me += 1;
+        tokio::spawn(talk(pipe, Arc::clone(&rest), said.clone(), Arc::clone(&owner), me));
     }
 }
 
 /// one program, until it goes. what it said it was doing goes with it
-async fn talk(mut pipe: impl AsyncRead + AsyncWrite + Unpin, rest: Arc<Rest>, said: watch::Sender<Option<Value>>) {
+async fn talk(
+    mut pipe: impl AsyncRead + AsyncWrite + Unpin,
+    rest: Arc<Rest>,
+    said: watch::Sender<Option<Value>>,
+    owner: Arc<AtomicU64>,
+    me: u64,
+) {
     let mut app = String::new();
     let mut name = String::new();
-    let mut mine = false;
     while let Ok((kind, body)) = read(&mut pipe).await {
         let reply = match kind {
             // hello
@@ -84,8 +96,12 @@ async fn talk(mut pipe: impl AsyncRead + AsyncWrite + Unpin, rest: Arc<Rest>, sa
             }
             1 if body.get("cmd").and_then(Value::as_str) == Some("SET_ACTIVITY") => {
                 let asked = body.pointer("/args/activity").filter(|asked| asked.is_object());
-                mine = asked.is_some();
-                let _ = said.send(asked.map(|asked| activity(asked, &app, &name)));
+                // what is showing belongs to the app that put it there: another app going away,
+                // or clearing its own, must not take this one's down
+                if asked.is_some() || owner.load(Ordering::Relaxed) == me {
+                    let _ = said.send(asked.map(|asked| activity(asked, &app, &name)));
+                }
+                owner.store(if asked.is_some() { me } else { 0 }, Ordering::Relaxed);
                 (1, json!({ "cmd": "SET_ACTIVITY", "data": asked, "evt": null, "nonce": body.get("nonce") }))
             }
             // a ping
@@ -97,8 +113,9 @@ async fn talk(mut pipe: impl AsyncRead + AsyncWrite + Unpin, rest: Arc<Rest>, sa
             break;
         }
     }
-    if mine {
+    if owner.load(Ordering::Relaxed) == me {
         let _ = said.send(None);
+        owner.store(0, Ordering::Relaxed);
     }
 }
 
@@ -151,7 +168,7 @@ mod tests {
         let (mut app, ours) = tokio::io::duplex(4096);
         let (said, heard) = watch::channel(None);
         let rest = Arc::new(Rest::with_base("t".to_owned(), "http://127.0.0.1:1").expect("a client"));
-        let served = tokio::spawn(talk(ours, rest, said));
+        let served = tokio::spawn(talk(ours, rest, said, Arc::new(AtomicU64::new(1)), 1));
         write(&mut app, 0, &json!({ "v": 1, "client_id": "55" })).await.expect("hello");
         assert_eq!(read(&mut app).await.expect("ready").1["evt"], "READY");
         let doing = json!({ "cmd": "SET_ACTIVITY", "nonce": "1", "args": { "activity": { "details": "editing", "secrets": {} } } });
@@ -161,6 +178,38 @@ mod tests {
         assert_eq!((now["details"].as_str(), now["name"].as_str(), now.get("secrets")), (Some("editing"), Some("a game"), None));
         drop(app);
         served.await.expect("served");
+        assert!(heard.borrow().is_none());
+    }
+
+    #[tokio::test]
+    async fn one_app_going_away_does_not_clear_what_another_app_is_playing() {
+        let (said, heard) = watch::channel(None);
+        let rest = Arc::new(Rest::with_base("t".to_owned(), "http://127.0.0.1:1").expect("a client"));
+        let owner = Arc::new(AtomicU64::new(0));
+        let hello = json!({ "v": 1, "client_id": "55" });
+        // the app that says what it is doing
+        let (mut first, ours) = tokio::io::duplex(4096);
+        let one = tokio::spawn(talk(ours, Arc::clone(&rest), said.clone(), Arc::clone(&owner), 1));
+        write(&mut first, 0, &hello).await.expect("hello");
+        assert_eq!(read(&mut first).await.expect("ready").1["evt"], "READY");
+        let doing = json!({ "cmd": "SET_ACTIVITY", "nonce": "1", "args": { "activity": { "details": "editing" } } });
+        write(&mut first, 1, &doing).await.expect("set");
+        assert_eq!(read(&mut first).await.expect("answered").1["nonce"], "1");
+        // a second app that never sets anything, and goes away
+        let (mut second, theirs) = tokio::io::duplex(4096);
+        let two = tokio::spawn(talk(theirs, Arc::clone(&rest), said.clone(), Arc::clone(&owner), 2));
+        write(&mut second, 0, &hello).await.expect("hello");
+        assert_eq!(read(&mut second).await.expect("ready").1["evt"], "READY");
+        drop(second);
+        two.await.expect("served");
+        assert_eq!(
+            heard.borrow().as_ref().and_then(|now| now["details"].as_str()),
+            Some("editing"),
+            "the first app is still running, so what it is playing stays"
+        );
+        // and when the app that put it there goes, it goes
+        drop(first);
+        one.await.expect("served");
         assert!(heard.borrow().is_none());
     }
 }

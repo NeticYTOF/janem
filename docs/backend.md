@@ -23,8 +23,17 @@ Ready      -> Reconnecting     socket dropped, we will retry
 Reconnecting -> Resuming       we still hold a session id and sequence
 Resuming   -> Ready            resumed, replay follows
 Resuming   -> Reconnecting     resume refused, next attempt identifies fresh
-Ready      -> Offline          shutdown, or retries exhausted
+Reconnecting -> Offline        no connection has reached a welcome for five minutes
+Offline    -> Ready            a connection finally got through, and the retrying never stopped
 ```
+
+`Offline` is a state and not an ending. The socket loop keeps retrying at the same capped
+backoff whether the state says reconnecting or offline, and the only thing the state changes is
+what the status line can honestly say: under five minutes a person is told it is reconnecting,
+past that they are told it is offline and for how long. The five minutes is `OFFLINE_AFTER` in
+`client.rs`, and the number arrives on the `Disconnected` signal as `failing_for`, measured from
+the last connection that reached a welcome rather than from the last close, so a session that
+keeps flapping never counts as an outage.
 
 The interface draws this state; it never decides it.
 
@@ -37,12 +46,12 @@ has no nonce.
 
 | command | what it does | result |
 | --- | --- | --- |
-| `SendMessage` | post to a channel, optionally as a reply | `MessageSent` with the optimistic id replaced by the real message |
+| `SendMessage` | post to a channel, optionally as a reply | `MessageCreated` with the optimistic id replaced by the real message |
 | `EditMessage` | edit one of your own messages | `MessageUpdated` |
 | `DeleteMessage` | delete one of your own messages | `MessageDeleted` |
-| `AddReaction` / `RemoveReaction` | react with a unicode or custom emoji | `ReactionAdded` / `ReactionRemoved` |
+| `AddReaction` / `RemoveReaction` | react with a unicode or custom emoji | `MessageUpdated`: the message is what changed, so a reaction goes out the way an edit does |
 | `FetchHistory` | page backwards from a message id, or from the top | `HistoryPage` |
-| `FetchMembers` | load or search a guild's member list | `MembersLoaded` |
+| `FetchMembers` | load or search a guild's member list | `MembersFetched` |
 | `AckMessage` | mark a channel read up to a message | `ReadStateUpdated` |
 | `Typing` | start a typing indicator, throttled by the backend | none |
 | `RunCommand` | run a slash command in a channel as an interaction, with the words after its name as its options | `CommandOk`, or `CommandFailed` with discord's reason or with the option that is missing or wrong |
@@ -54,7 +63,7 @@ not what discord reads for a subcommand. A subcommand with nothing inside it sen
 options at all rather than an empty list.
 
 Sending a message is optimistic. The interface draws the message immediately with
-the nonce as its id, and `MessageSent` carries both the nonce and the real
+the nonce as its id, and `MessageCreated` carries both the nonce and the real
 message so the row is replaced in place instead of appearing twice. If the send
 fails, `CommandFailed` carries the nonce and the interface marks that row failed
 with a retry action.
@@ -72,11 +81,11 @@ Events are the only way state changes reach the interface.
 | `MessageCreated` | channel id, message | appends, or fills a pending row |
 | `MessageUpdated` | channel id, message | replaces that row |
 | `MessageDeleted` | channel id, message id | strikes the row or removes it |
-| `ReactionAdded` / `ReactionRemoved` | channel, message, emoji, user | updates the reaction bar on that row |
+| `MessageUpdated` again | channel, message | a reaction or a poll vote going on or coming off arrives as the message that changed, so the row is re-read rather than patched |
 | typing in the cache | channel, user, name, the moment it arrived | the cache keeps the entry and `typing()` leaves out anything older than ten seconds, so the line goes on its own. discord sends nothing when somebody stops or sends, so no event and no timer can say it: the clock is the only honest source |
 | `PresenceUpdated` | guild, user, status | recolours a member row |
 | voice states in the cache | guild, user, channel, whether they are muted or deafened, from the guild create and from every voice state update | `voice_rooms()` groups them by channel, so the interface can draw who is sitting in every voice channel rather than only the one it is in. a state with no channel is somebody leaving voice and their place goes with it, and the state is keyed by guild and user, so somebody moving between channels is in one room and not two |
-| `MembersLoaded` | guild, members, whether it was a search | fills the member pane |
+| `MembersFetched` | guild, members, whether it was a search | fills the member pane |
 | `HistoryPage` | channel, messages, whether more exist | prepends and keeps the scroll anchored |
 | `ReadStateUpdated` | channel, last read id, mention count | clears or sets the unread marker |
 | `CommandOk` / `CommandFailed` | nonce, result or typed error | resolves the pending row or shows the failure |
@@ -432,6 +441,10 @@ a stream is three gateway messages on the ordinary socket, not the voice one:
   `guild:<guild_id>:<channel_id>:<user_id>`
 - `STREAM_DELETE` (19) with `{ stream_key }` to stop
 
+janem sends the first and the last of those and not the pause: there is no pause in the interface,
+and the number 22 is now the voice socket's dave execute transition as well, so a pause helper
+would have to take its number from this reference and not from `voice::op`.
+
 and one voice state: `VOICE_STATE_UPDATE` (4) with `self_video: true` in the same
 channel, which is what tells discord this client is sending video.
 
@@ -448,10 +461,10 @@ is new is the codec, the rtp payload type for video, the frame clock, and the fa
 frames are drawn rather than played.
 
 the packet shape is read now, and it is different from sound in three ways that would
-each have cost a day of silence. video is sealed with the `xsalsa20_poly1305_lite` mode,
-which is a counter in the first four bytes of the nonce with the counter also appended to
-the packet, not the header nonce audio uses. the header carries a marker bit on the last
-packet of a frame. and every packet carries one rtp extension, a playout delay of zero,
+each have cost a day of silence. video is sealed with `aead_xchacha20_poly1305_rtpsize`, the
+same mode sound uses, which `stream.rs`'s tests assert when the mode is chosen: a counter in
+the first four bytes of the nonce with the counter also appended to the packet. the header
+carries a marker bit on the last packet of a frame. and every packet carries one rtp extension, a playout delay of zero,
 which discord expects and which is easy to omit and then wonder why nothing arrives.
 
 `voice/video.rs` has all of it with tests: the header with its marker bit, the extension,

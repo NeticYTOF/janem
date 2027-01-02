@@ -8,14 +8,20 @@ pub struct Icons {
     pub selection: &'static str,
     /// a text channel
     pub text_channel: &'static str,
+    /// a channel this account may not view: it is there, and shut
+    pub closed_channel: &'static str,
     /// a voice channel
     pub voice_channel: &'static str,
     /// a category header
     pub category: &'static str,
     /// a forum channel
     pub forum_channel: &'static str,
+    /// a dm with more than one person in it
+    pub group_channel: &'static str,
     /// an announcement channel
     pub announcement_channel: &'static str,
+    /// a stage channel, where people listen rather than talk
+    pub stage_channel: &'static str,
     /// a thread
     pub thread: &'static str,
     /// unread dot
@@ -46,6 +52,8 @@ pub struct Icons {
     pub pending: &'static str,
     /// the typing indicator
     pub typing: &'static str,
+    /// a deafened account
+    pub deafened: &'static str,
 }
 
 impl Icons {
@@ -53,11 +61,16 @@ impl Icons {
     pub const fn nerd() -> Self {
         Self {
             selection: "\u{258c} ",
+            closed_channel: "⊘",
             text_channel: "#",
             voice_channel: "\u{266a}",
             category: "\u{25be}",
             forum_channel: "\u{2261}",
+            // a group: a diamond, because the ring is a stage and the arrow is a thread
+            group_channel: "\u{25c8}",
             announcement_channel: "\u{25b6}",
+            // a stage: a ring rather than the note a voice channel carries
+            stage_channel: "\u{25c9}",
             thread: "\u{21b3}",
             unread: "\u{25cf}",
             online: "\u{25cf}",
@@ -73,6 +86,7 @@ impl Icons {
             failed: "!",
             pending: "\u{2026}",
             typing: "\u{2026}",
+            deafened: "\u{2716}",
         }
     }
 
@@ -80,11 +94,14 @@ impl Icons {
     pub const fn unicode() -> Self {
         Self {
             selection: "> ",
+            closed_channel: "⊘",
             text_channel: "#",
             voice_channel: "~",
             category: "v",
             forum_channel: "=",
+            group_channel: "@",
             announcement_channel: "!",
+            stage_channel: "o",
             thread: ">",
             unread: "*",
             online: "o",
@@ -100,6 +117,7 @@ impl Icons {
             failed: "!",
             pending: "~",
             typing: "...",
+            deafened: "x",
         }
     }
 }

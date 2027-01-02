@@ -41,7 +41,6 @@ futures-util.workspace = true
 getrandom.workspace = true
 keyring = { version = "3", optional = true, features = ["windows-native"] }
 qrcode.workspace = true
-rand.workspace = true
 rsa.workspace = true
 reqwest.workspace = true
 serde.workspace = true

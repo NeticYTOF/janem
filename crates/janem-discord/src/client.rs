@@ -3394,7 +3394,14 @@ mod tests {
 
     #[tokio::test]
     async fn a_vote_and_a_sticker_answer_the_nonce_they_were_sent_with() {
-        let (base, _asked) = answering(&[]).await;
+        // a sticker send is answered with the message it made, and this is that answer: the arm
+        // this test is about is the one that runs when the call works. a mock that refused it
+        // only ever reached the error arm, which answered the nonce even before the fix
+        let (base, _asked) = answering(&[(
+            "POST /channels/7/messages",
+            r#"{ "id": "5", "channel_id": "7", "author": { "id": "1", "username": "me" } }"#,
+        )])
+        .await;
         let mut bench = bench(&base);
         let asked = [
             Command::VotePoll { nonce: "v".into(), channel_id: ChannelId(7), message_id: MessageId(5), answer: 1 },

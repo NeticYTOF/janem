@@ -4460,11 +4460,17 @@ async fn handle_command(
         Command::PinMessage { nonce, channel_id, message_id, pinned } => {
             match rest.pin_message(channel_id, message_id, pinned).await {
                 Ok(()) => {
-                    // the pin list is what changed, so it is asked for again and
-                    // the picker is right the next time it opens
-                    if let Ok(messages) = rest.pins(channel_id).await {
-                        let messages = messages.into_iter().map(Box::new).collect();
-                        let _ = events.send(ClientEvent::Pins { channel_id, messages }).await;
+                    // the pin list is what changed, so it is asked for again and the picker is
+                    // right the next time it opens. a read that fails leaves the list it already
+                    // had, and the reason is kept rather than dropped
+                    match rest.pins(channel_id).await {
+                        Ok(messages) => {
+                            let messages = messages.into_iter().map(Box::new).collect();
+                            let _ = events.send(ClientEvent::Pins { channel_id, messages }).await;
+                        }
+                        Err(error) => {
+                            crate::diary::note(|| format!("the pin list was not read: {}", error.message()))
+                        }
                     }
                     let _ = events.send(ClientEvent::CommandOk { nonce, message: None }).await;
                 }

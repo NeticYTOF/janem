@@ -3520,3 +3520,37 @@ different post than Enter opens, because `sift_posts` (`app.rs:5976`) replaces `
 itself and every caller that can shrink it resets or clamps `post_index` afterwards (`run.rs:1118`,
 `:4130`, `:8608`).
 
+
+## `ui/text.rs`, read line by line (no build: the window is closed)
+
+195 lines at `97bc44c`. This is the module every screen measures with, and its own opening line is
+the rule the whole interface is held to: cells, not letters.
+
+**1. Six functions, one test, and the test is about `wrap`.**
+`fit`, `fit_keys`, `fit_tail`, `fit_path`, `wrap_kept` and `draft_rows` have nothing holding them.
+The single test, `a_word_wider_than_the_line_goes_on_under_itself`, covers `wrap` alone. `fit` is
+the one every row in the client goes through: it cuts a title to a width, prefers a word boundary,
+and appends the ellipsis. A change to it is a change to every list on every screen, and nothing
+would say so. If one test is written into this module, it is `fit` at widths 0, 1, 2, 3 and a width
+that lands exactly on a word boundary.
+
+**2. `fit_tail` counts letters where the rest of the file counts cells.**
+`:72` tests `text.chars().count() <= room`, and `:79` subtracts `kept` (the extension's
+`chars().count()`) from `room`. Every other function here uses `cell_width`. A file name with a
+wide character in it therefore comes back wider than the room it was given, which is the one thing
+the module exists to prevent. The fix is to make both of those `cell_width`.
+
+**3. `fit_keys` promises whole keys and does not always keep the promise.**
+`:56` removes parts until the joined hint fits, never removing a part that starts with `esc` or
+`q `, and when every part is one of those it removes the last. Then `:60` calls `fit` on what is
+left, which can still cut the final key mid-word with an ellipsis. The promise in the doc comment
+("whole ones only") is true while more than one part remains and false at the end. Either the last
+step should be to drop parts until it fits with none cut, or the comment should say the tail may be
+cut.
+
+Not findings, checked and dropped: `fit`'s `out.truncate(out.trim_end_matches(..).len())` is sound
+because the trimmed value is a prefix of `out` and its byte length is therefore a boundary; the
+`width - 1` arithmetic in `fit` and `fit_path` cannot underflow for any `width >= 1` because both
+functions return early at 0; and `wrap`'s handling of a word wider than the line is right, including
+the leading-space case, which is what its one test is about.
+
